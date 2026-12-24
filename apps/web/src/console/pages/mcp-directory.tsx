@@ -238,7 +238,7 @@ export function McpDirectory({
                   {trying ? "Trying the address…" : "Try this address"}
                 </Button>
                 <p className="m-0 text-[12px] text-muted-foreground">
-                  The gateway connects with no credential to find out how the server signs in, its name and its tools.
+                  Locksmith connects with no credential to find out how the server signs in, its name and its tools.
                 </p>
                 {tried?.url === address && tried.problem && (
                   <p role="alert" className="m-0 text-[13px] text-destructive">
@@ -584,7 +584,7 @@ function ServerDetail({
               </>
             ) : (
               <>
-                {e.credential_hint}, kept as a secret in Locksmith. The gateway sends it in the{" "}
+                {e.credential_hint}, kept as a secret in Locksmith and sent in the{" "}
                 <span className="mono">{e.header}</span> header, so agents never hold it.
               </>
             )}

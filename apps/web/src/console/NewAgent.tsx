@@ -533,7 +533,7 @@ export function NewAgent({ db, onClose }: { db: NewAgentDb; onClose: () => void 
                     </CommandList>
                   </Command>
                   <FieldDescription>
-                    The agent uses these through the gateway and never sees a value. You can also give access later from
+                    The agent uses these through Locksmith and never sees a value. You can also give access later from
                     Grants.
                   </FieldDescription>
                 </Field>

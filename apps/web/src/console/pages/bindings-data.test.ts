@@ -282,7 +282,7 @@ test("a Google binding is read back as it was saved, and belongs to its project"
   expect(domainOf(b)).toEqual({ key: "gcp:123", label: "Google Cloud project 123" });
   expect(targetOf(b)).toBe(spec.provider);
   expect(hostOf(b)).toBeNull();
-  expect(signInOf(b)).toBe("reports@acme.iam.gserviceaccount.com, calls signed in by the gateway");
+  expect(signInOf(b)).toBe("reports@acme.iam.gserviceaccount.com, calls signed in by Locksmith");
 });
 
 test("a binding's host comes from its origin, URL or host; an AWS role has none", () => {

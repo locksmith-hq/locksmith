@@ -291,7 +291,7 @@ const DISCOVERIES: Record<string, Seed> = {
     who: "codex-billing, run by Dana Okafor",
     lines: [
       [41, "user: the refund fails, key is sk_live_••••••••", true],
-      [42, "assistant: I will use the gateway instead."],
+      [42, "assistant: I will use Locksmith instead."],
     ],
   },
 };

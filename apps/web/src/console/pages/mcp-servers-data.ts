@@ -509,7 +509,7 @@ export function formProblems(f: ServerForm, editing = false): Partial<Record<For
   }
   if (f.auth === "oauth" && !signedIn(f)) out.signIn = "Sign in first.";
   if (f.auth === "secret_header") {
-    if (!f.secretId) out.secret = "Pick the secret the gateway signs in with.";
+    if (!f.secretId) out.secret = "Pick the secret to sign in with.";
     if (!f.header.trim()) out.header = "Name the header.";
     const t = templateProblem(f.template);
     if (t) out.template = t;
@@ -1372,7 +1372,7 @@ export function serverIssues(
   else if (s.enabled && s.status === "needs_sign_in")
     out.push({
       id: "sign_in",
-      text: s.check_problem ? asSentence(s.check_problem) : "It refused the gateway's sign-in.",
+      text: s.check_problem ? asSentence(s.check_problem) : "It refused Locksmith's sign-in.",
       fix: "settings",
       fixLabel: "Reconnect",
     });

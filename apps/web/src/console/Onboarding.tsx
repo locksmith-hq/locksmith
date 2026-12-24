@@ -213,7 +213,7 @@ export function memberSetupOf(i: MemberSetupInput): SetupStep[] {
   if (i.write)
     steps.push(
       step("connect", "Connect your AI tool", "#/mcp", "Connect", i.agents > 0),
-      step("call", "Make a first gateway call", "#/access/sessions", "Watch", i.sessions > 0),
+      step("call", "Make a first agent call", "#/access/sessions", "Watch", i.sessions > 0),
     );
   if (i.canTwoFactor) steps.push(step("two-factor", "Turn on 2FA", "#/account", "Turn on", i.twoFactor));
   if (i.write)
@@ -290,7 +290,7 @@ const TOURS: Record<string, TourStep[]> = {
     at(ACT, "Give access", "Pick agents, then keys, environments or whole projects."),
   ],
   call: [
-    at(HEAD, "Sessions", "The gateway makes the call for the agent. It never sees the value."),
+    at(HEAD, "Sessions", "Locksmith makes the call for the agent. It never sees the value."),
     at('main [data-slot="session-card"]', "Every call", "Each session lands here. Revoke it at any time."),
   ],
   sync: [

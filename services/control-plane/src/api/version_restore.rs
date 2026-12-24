@@ -166,7 +166,7 @@ pub async fn restore(
                 ),
                 ResealError::Setup | ResealError::Unavailable => ApiError::new(
                     Kind::Unavailable,
-                    "The gateway could not restore this version. Nothing changed; try again.",
+                    "Locksmith could not restore this version. Nothing changed; try again.",
                 ),
             });
         }
@@ -372,7 +372,7 @@ pub async fn store(
                 let copied_from: Option<Uuid> = row.try_get("from_secret_id")?;
                 if copied_from.is_some_and(|from| opened != Some(from)) {
                     return Err(ApiError::conflict(
-                        "the gateway did not open the source secret of this copy",
+                        "Locksmith did not open the source secret of this copy",
                     ));
                 }
                 // The lock gives concurrent writes to one secret consecutive versions.

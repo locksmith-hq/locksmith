@@ -590,13 +590,13 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     kind: "relay.denied",
     product: "Agent Gateway",
     label: "Request blocked",
-    about: "The gateway refused an agent's request.",
+    about: "Locksmith refused an agent's request.",
   },
   {
     kind: "git.denied",
     product: "Agent Gateway",
     label: "Git request blocked",
-    about: "The gateway refused a git call.",
+    about: "Locksmith refused a git call.",
   },
   {
     kind: "workspace.held",

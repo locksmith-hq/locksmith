@@ -852,6 +852,28 @@ export const settings = [
       "That app's client secret. Only the gateway holds it: it exchanges the code and refreshes the tokens, and seals the tokens to the project's environment key, so the server and the browser never see them. Set both halves or neither.",
   },
   {
+    name: "LOCKSMITH_MCP_OAUTH_GITHUB_CLIENT_ID",
+    group: "gateway",
+    default: "unset: an admin enters an app of their own to connect GitHub's MCP server with OAuth",
+    meaning:
+      "The app this install signs users in to GitHub's MCP server with, so nobody types a client ID. Register a GitHub App with the callback URL `<LOCKSMITH_GATEWAY_PUBLIC_URL>/oauth/callback`, expiring user tokens, and the permissions agents may need; let any account install it if your users' repositories are not all in one organization. It is not the app of `LOCKSMITH_GITHUB_APP_ID`, which syncs secrets. Needs `LOCKSMITH_GATEWAY_PUBLIC_URL` and `LOCKSMITH_GATEWAY_CONSOLE_URL`.",
+  },
+  {
+    name: "LOCKSMITH_MCP_OAUTH_GITHUB_CLIENT_SECRET",
+    group: "gateway",
+    secret: true,
+    default: "unset",
+    meaning:
+      "That app's client secret. Only the gateway holds it, and sends it only to GitHub. Set both halves or neither.",
+  },
+  {
+    name: "LOCKSMITH_MCP_OAUTH_GITHUB_APP_SLUG",
+    group: "gateway",
+    default: "unset: users are not shown where to choose repositories",
+    meaning:
+      "That app's name in its URL: `acme-mcp` for `https://github.com/apps/acme-mcp`. Set, users are led to choose the repositories it can reach. Leave it unset for an OAuth app, which reaches everything its user can.",
+  },
+  {
     name: "GOOGLE_APPLICATION_CREDENTIALS",
     group: "gateway",
     default: "unset",

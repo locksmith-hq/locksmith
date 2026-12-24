@@ -16,7 +16,7 @@ import { Empty, Head, Icon, SectionHead, ago, warn } from "../kit";
 import type { remote } from "../live";
 import { Modal, ModalBody, ModalClose, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { ServerLogo } from "./mcp-logo";
-import { McpSignIn } from "./McpSignIn";
+import { ChooseRepositories, McpSignIn } from "./McpSignIn";
 
 type AccountsApi = Pick<
   typeof remote,
@@ -111,6 +111,26 @@ function SignInModal({
   onClose: () => void;
 }) {
   const [name, setName] = useState("");
+  /** Signed in with Locksmith's app: where its user picks the repositories, the last step. */
+  const [installUrl, setInstallUrl] = useState("");
+  if (installUrl)
+    return (
+      <Modal onClose={onClose}>
+        <ModalHeader
+          icon={<ServerLogo catalogKey={server.catalog_key} icon={server.icon} name={server.display_name} size={18} />}
+        >
+          <ModalTitle>Signed in to {server.display_name}</ModalTitle>
+        </ModalHeader>
+        <ModalBody>
+          <ChooseRepositories url={installUrl} />
+        </ModalBody>
+        <ModalFooter>
+          <ModalClose asChild>
+            <Button type="button">Done</Button>
+          </ModalClose>
+        </ModalFooter>
+      </Modal>
+    );
   return (
     <Modal onClose={onClose}>
       <ModalHeader
@@ -136,7 +156,12 @@ function SignInModal({
               ),
             )
           }
-          onDone={onDone}
+          onDone={(flow) => {
+            // Signing in again keeps the repositories already chosen.
+            if (!account && flow.install_url) setInstallUrl(flow.install_url);
+            else onClose();
+            onDone();
+          }}
         />
       </ModalBody>
     </Modal>
@@ -312,6 +337,14 @@ export function AccountsTab({
                               },
                             ]),
                         { label: "Rename", run: () => setAsked({ kind: "rename", account: a }) },
+                        ...(a.install_url?.startsWith("https://")
+                          ? [
+                              {
+                                label: "Choose repositories",
+                                run: () => void window.open(a.install_url!, "_blank", "noopener,noreferrer"),
+                              },
+                            ]
+                          : []),
                         ...(a.status === "connected" && !noAccess
                           ? [{ label: "Sign in again", run: () => setAsked({ kind: "again", account: a }) }]
                           : []),
@@ -375,7 +408,6 @@ export function AccountsTab({
           call={call}
           onClose={() => setAsked(null)}
           onDone={() => {
-            setAsked(null);
             say(`Signed in to ${server.display_name}`);
             void refresh();
           }}

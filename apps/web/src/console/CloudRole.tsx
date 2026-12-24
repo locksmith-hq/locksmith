@@ -145,7 +145,7 @@ function TestSignIn({ label, ready, test }: { label: string; ready: boolean; tes
         {testing ? "Testing…" : label}
       </Button>
       <p role="status" className={error ? "m-0 text-[13px] text-destructive" : "m-0 text-[13px] text-muted-foreground"}>
-        {error ?? (reached ? `The gateway signed in to ${reached}.` : "")}
+        {error ?? (reached ? `Locksmith signed in to ${reached}.` : "")}
       </p>
     </div>
   );
@@ -224,7 +224,7 @@ export function CloudRoleSetup({ s }: { s: Secret }) {
       <div>
         <h3 className="m-0 text-sm font-semibold">Trust in your cloud</h3>
         <p className="m-0 text-[13px] text-muted-foreground">
-          The gateway signs in with its own identity. No key is stored, so there is nothing to rotate.
+          Locksmith signs in with its own identity. No key is stored, so there is nothing to rotate.
         </p>
       </div>
       <ToggleGroup

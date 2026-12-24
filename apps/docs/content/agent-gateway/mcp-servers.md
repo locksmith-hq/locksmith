@@ -73,9 +73,16 @@ Agents use the account marked **Default**. Under **Your agents** you can pick an
 account can be renamed, made the default or disconnected. You see and change only your own accounts. When a vendor ends
 a sign-in, the account shows **Sign-in needed**: choose **Sign in again**.
 
-**A client ID of your own.** Locksmith registers itself with the vendor when the vendor allows it. Some vendors, such
-as GitHub, don't. The form then asks for the client ID and client secret of an OAuth app you create there, and shows
-the redirect URI to give it. The browser seals the client secret before it is sent.
+**Nothing to register.** Locksmith registers itself with the vendor when the vendor allows it. GitHub does not, so
+Locksmith signs users in with a GitHub App of its own. That app reaches only the repositories you pick: after signing
+in, select **Choose repositories** and install it on your account or organization. An organization may ask an owner to
+approve the install. To change the choice later, use **Choose repositories** in the account's menu.
+
+**An app of your own.** An admin who prefers their own app at the vendor selects **Use your own app** while adding the
+server, registers an app there with the redirect URI shown, and enters its client ID and client secret. The browser
+seals the client secret before it is sent. Some vendors take no registration and Locksmith has no app there; the form
+then asks for one. So does a self-hosted install with no GitHub App for this
+([`LOCKSMITH_MCP_OAUTH_GITHUB_CLIENT_ID`](../self-hosting/settings.md)).
 
 An agent identity belongs to no user, so it has no account to use: connect its server with a secret in a header.
 OAuth works for servers on the public internet, not for private addresses. The gateway needs its public address

@@ -55,8 +55,8 @@ const ERRORS: Record<string, string> = {
     "The other system's address is private or internal. On a self-hosted install, list its host in LOCKSMITH_INTERNAL_HOSTS and have a workspace owner or admin press Save again on the connection; otherwise use its public address.",
   decrypt: "A value could not be opened. Save it again, then run the sync.",
   some_keys_failed: "Some keys could not be written; the others were.",
-  gateway_unavailable: "The gateway did not answer. Run it again.",
-  gateway_malformed: "The gateway gave an answer Locksmith could not read. Run it again.",
+  gateway_unavailable: "Locksmith did not answer. Run it again.",
+  gateway_malformed: "The answer could not be read. Run it again.",
   gateway_setup: "Locksmith is not set up to reach the gateway. Ask whoever runs it to set the gateway address.",
   too_many: "There are more than 500 keys to import. Give the sync a prefix that picks fewer.",
   seal_key: "The environment's seal key could not be opened. Try again, or ask a workspace owner to check the gateway.",
@@ -277,7 +277,7 @@ function ImportModal({
         <ModalHeader icon={companyIcon(sync.provider)}>
           <ModalTitle>Import from {system}</ModalTitle>
           <ModalDescription>
-            Copies the keys at {Object.values(sync.scope).join(" / ") || system} into {sync.env}. The gateway reads them
+            Copies the keys at {Object.values(sync.scope).join(" / ") || system} into {sync.env}. Locksmith reads them
             and encrypts each value to the environment key; the API never sees one.
           </ModalDescription>
           <DocsLink topic="integrations" />
@@ -517,8 +517,8 @@ export function SyncModal({
                 </Field>
                 <FieldDescription>Off: nothing is sent until someone presses Run now.</FieldDescription>
                 <FieldDescription>
-                  Locksmith reads the values there only to skip the ones that did not change. They stay in the gateway
-                  and are never stored.
+                  Locksmith reads the values there only to skip the ones that did not change. They stay in Locksmith and
+                  are never stored.
                 </FieldDescription>
               </>
             ),

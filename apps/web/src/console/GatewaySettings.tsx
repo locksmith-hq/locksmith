@@ -142,7 +142,7 @@ export function GatewaySettings({
         </SettingRow>
         <SettingRow
           title="Remove the credential from responses"
-          about="The gateway strips the credential and its common encodings from every response before the agent sees it. If it cannot be sure, it withholds the response."
+          about="Locksmith strips the credential and its common encodings from every response before the agent sees it. If it cannot be sure, it withholds the response."
         >
           <span className="set-fixed">Always on</span>
         </SettingRow>
@@ -157,7 +157,7 @@ export function GatewaySettings({
           title={db.paused ? "Agents are paused" : "Stop every agent at once"}
           about={
             db.paused
-              ? "No agent can use the gateway until you resume. Grants and sign-ins are kept."
+              ? "No agent can use Locksmith until you resume. Grants and sign-ins are kept."
               : "Use it if you think an agent is doing something it should not. Within 10 seconds every agent is refused until you resume. Secrets, grants and sign-ins are kept, and users can still unlock and export."
           }
         >

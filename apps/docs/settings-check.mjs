@@ -39,6 +39,13 @@ const READ_ELSEWHERE = {
     "services/gateway/src/oauth_broker.rs",
     'format!("{prefix}_CLIENT_SECRET")',
   ],
+  // Built from the vendor's name.
+  ...Object.fromEntries(
+    ["CLIENT_ID", "CLIENT_SECRET", "APP_SLUG"].map((part) => [
+      `LOCKSMITH_MCP_OAUTH_GITHUB_${part}`,
+      ["services/gateway/src/mcp_apps.rs", `name("${part}")`],
+    ]),
+  ),
   LOCKSMITH_GITHUB_APP_FILE: [
     "services/gateway/src/github_app_setup.rs",
     'ENV_FILE: &str = "LOCKSMITH_GITHUB_APP_FILE"',

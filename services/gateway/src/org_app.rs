@@ -62,6 +62,8 @@ pub struct Shared {
     pub credentials: Option<Arc<dyn crate::credential::CredentialSources>>,
     /// For the token endpoints of MCP servers' sign-ins: public addresses only.
     pub oauth_http: reqwest::Client,
+    /// The apps those sign-ins may be made with.
+    pub mcp_apps: Arc<crate::mcp_apps::McpApps>,
 }
 
 /// One org's router and what it runs in the background.
@@ -151,6 +153,7 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
         shared.unwrapper.clone(),
         decryptor.clone(),
         shared.oauth_http.clone(),
+        shared.mcp_apps.clone(),
     ));
     let credentials = shared.credentials.as_ref().map(|s| {
         s.for_org(crate::credential::SourceParts {

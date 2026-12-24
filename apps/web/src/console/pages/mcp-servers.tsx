@@ -571,7 +571,7 @@ const SIGN_IN_LABEL: Record<SignInChoice, string> = {
   none: "No sign-in",
 };
 
-/** How the gateway signs in: each user's own account (OAuth), one secret in a header, or nothing. A catalog server
+/** Sign-in method: each user's own account (OAuth), one secret in a header, or nothing. A catalog server
  * offers only the ways it has. */
 function CredentialFields({
   f,
@@ -594,7 +594,7 @@ function CredentialFields({
   const url = f.url.trim();
   return (
     <FieldSet>
-      <FieldLegend>How the gateway signs in</FieldLegend>
+      <FieldLegend>Sign-in method</FieldLegend>
       {choices.length > 1 && (
         <ToggleGroup
           type="single"
@@ -675,7 +675,7 @@ function CredentialFields({
           )}
         </>
       ) : (
-        <FieldDescription>The gateway calls the server without a credential.</FieldDescription>
+        <FieldDescription>No credential is sent to the server.</FieldDescription>
       )}
     </FieldSet>
   );
@@ -755,7 +755,7 @@ function UserInputFields({ f, set, error }: { f: ServerForm; set: (p: Partial<Se
       <Item className="rounded-none border-0 border-b border-border px-0 py-3 last:border-b-0">
         <ItemContent>
           <ItemTitle>Dynamic skills</ItemTitle>
-          <ItemDescription>Serve skills whose files change without a digest the gateway can check.</ItemDescription>
+          <ItemDescription>Serve skills whose files change without a digest Locksmith can check.</ItemDescription>
         </ItemContent>
         <ItemActions>
           <Switch
@@ -891,7 +891,7 @@ function ConnectModal({
           <>
             <ModalTitle>{title}</ModalTitle>
             <ModalDescription>
-              The gateway signs in and lists the server's tools first. It is saved only if that works.
+              Locksmith connects and lists the server's tools first. It is saved only if that works.
             </ModalDescription>
             <DocsLink topic="mcp" />
           </>
@@ -979,7 +979,7 @@ function ConnectModal({
                 )}
                 <Field data-invalid={!!errs.slug || undefined}>
                   <FieldLabel required htmlFor="mcp-slug">
-                    Address on the gateway
+                    Address for agents
                   </FieldLabel>
                   <InputGroup>
                     <InputGroupAddon>
@@ -1299,7 +1299,7 @@ const KINDS = {
     title: "Tools",
     column: "Tool",
     one: "tool",
-    empty: "No tools seen yet. They appear the first time an agent lists this server's tools through the gateway.",
+    empty: "No tools seen yet. They appear the first time an agent lists this server's tools through Locksmith.",
     changed: "Changed, calls held",
   },
   skill: {
@@ -1307,7 +1307,7 @@ const KINDS = {
     column: "Skill",
     one: "skill",
     empty:
-      "No skills seen yet. They appear the first time an agent lists this server's skills through the gateway. A skill is instructions and files an agent reads, so a rule allows or hides it by the name skill.<name>.",
+      "No skills seen yet. They appear the first time an agent lists this server's skills through Locksmith. A skill is instructions and files an agent reads, so a rule allows or hides it by the name skill.<name>.",
     changed: "New version, hidden",
   },
 } as const;
@@ -2134,7 +2134,7 @@ function RulesTab({
     call((x) => x.deleteMcpRule(server.id, r.id)).then(
       () => {
         setRules((l) => l.filter((x) => x.id !== r.id));
-        say("Exception deleted. The gateway applies it within seconds.");
+        say("Exception deleted. Locksmith applies it within seconds.");
       },
       (e: Error) => {
         warn(e.message);
@@ -2724,7 +2724,7 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
       />
       {server.require_secret_grant && (
         <Alert className="mb-4">
-          <AlertDescription>Moved from a gateway binding: an agent also needs a grant on its secret.</AlertDescription>
+          <AlertDescription>Moved from a binding: an agent also needs a grant on its secret.</AlertDescription>
         </Alert>
       )}
       <Problem message={part} />

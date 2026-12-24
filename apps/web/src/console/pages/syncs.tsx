@@ -355,6 +355,7 @@ export function SyncModal({
   onMade: (y: LiveSync) => void;
 }) {
   const envs = envsOf(project);
+  const asksProject = !!onProject && projects.length > 1;
   const [connId, setConnId] = useState(connectionId ?? connections[0]?.id ?? "");
   const conn = connections.find((c) => c.id === connId);
   const provider = providers.find((p) => p.id === conn?.provider);
@@ -421,24 +422,27 @@ export function SyncModal({
             name: "Details",
             body: (
               <>
-                {onProject && projects.length > 1 && (
+                {/* Side by side when both are asked, so the step fits. */}
+                <div className={asksProject ? "grid gap-5 sm:grid-cols-2" : "contents"}>
+                  {asksProject && (
+                    <Field>
+                      <FieldLabel required>Project</FieldLabel>
+                      <Dropdown aria-required value={project} onChange={onProject} aria-label="Project">
+                        {projects.map((x) => (
+                          <Option key={x}>{x}</Option>
+                        ))}
+                      </Dropdown>
+                    </Field>
+                  )}
                   <Field>
-                    <FieldLabel required>Project</FieldLabel>
-                    <Dropdown aria-required value={project} onChange={onProject} aria-label="Project">
-                      {projects.map((x) => (
-                        <Option key={x}>{x}</Option>
+                    <FieldLabel required>Environment</FieldLabel>
+                    <Dropdown aria-required key={project} name="env" aria-label="Environment">
+                      {envs.map((e) => (
+                        <Option key={e}>{e}</Option>
                       ))}
                     </Dropdown>
                   </Field>
-                )}
-                <Field>
-                  <FieldLabel required>Environment</FieldLabel>
-                  <Dropdown aria-required key={project} name="env" aria-label="Environment">
-                    {envs.map((e) => (
-                      <Option key={e}>{e}</Option>
-                    ))}
-                  </Dropdown>
-                </Field>
+                </div>
                 <Field>
                   <FieldLabel htmlFor="sync-prefix">Name prefix</FieldLabel>
                   <Input id="sync-prefix" name="prefix" maxLength={64} placeholder="APP_" autoComplete="off" />

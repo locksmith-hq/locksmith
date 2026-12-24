@@ -62,6 +62,7 @@ fn binding(secret_id: Uuid, role: &str, vend: bool) -> AwsBinding {
         secret_id,
         role_arn: format!("arn:aws:iam::{ACCOUNT}:role/{role}"),
         region: REGION.to_owned(),
+        sign_in: AwsSignIn::Key,
         external_id: Some("ext-gw-1".to_owned()),
         vend,
         unrestricted: false,
@@ -97,6 +98,27 @@ fn grant(secret_id: Uuid, mode: &str, scope: Option<AwsGrantScope>) -> Grant {
         limits: Vec::new(),
         agent_docs: 0,
         limit_grants: Vec::new(),
+    }
+}
+
+/// The gateway's own AWS identity, as a Lambda's environment holds it. Fakes, never in any output.
+struct GatewayIdentity;
+
+const IDENTITY_KEY_ID: &str = "ASIAGATEWAYITSELF001";
+const IDENTITY_SECRET: &str = "gateway-identity-fake-secret-not-real-9Kd";
+
+impl crate::aws_role::Env for GatewayIdentity {
+    fn var(&self, name: &str) -> Option<String> {
+        let value = match name {
+            "AWS_ACCESS_KEY_ID" => IDENTITY_KEY_ID,
+            "AWS_SECRET_ACCESS_KEY" => IDENTITY_SECRET,
+            "AWS_SESSION_TOKEN" => "gateway-identity-fake-token",
+            _ => return None,
+        };
+        Some(value.to_owned())
+    }
+    fn file(&self, _: &str) -> Option<String> {
+        None
     }
 }
 
@@ -174,7 +196,22 @@ impl Harness {
         )
         .with_approvals(approvals.clone())
         .with_console_links(crate::approvals::testkit::console())
-        .with_aws(AwsOptions { sts_endpoint: sts });
+        .with_aws(AwsOptions {
+            identity: sts.as_ref().map(|sts| Identity {
+                trust: crate::aws_role::AwsTrust {
+                    sts_endpoint: Some(sts.clone()),
+                    env: Arc::new(GatewayIdentity),
+                    own_account: Default::default(),
+                },
+                http: crate::http_client::build(
+                    Duration::from_secs(5),
+                    Duration::from_secs(10),
+                    None,
+                )
+                .unwrap(),
+            }),
+            sts_endpoint: sts,
+        });
         let app =
             app::build(AppState::new(Arc::new(ReadyFlag::new(true))).with_relay(Arc::new(relay)));
         Self {
@@ -825,4 +862,160 @@ async fn aws_floci_issues_scoped_credentials() {
         (AwsEventKind::Issued, VEND, REGION, Some(1200))
     );
     assert_eq!(h.fetches(), 1, "one decrypt");
+}
+
+/// A binding that stores no key: the gateway assumes the role itself, with the cloud role's id as external id.
+fn role_binding(role: &str) -> AwsBinding {
+    AwsBinding {
+        sign_in: AwsSignIn::Role,
+        external_id: Some("sec_cloudrole0001".to_owned()),
+        ..binding(VEND, role, true)
+    }
+}
+
+/// An STS that says whose account the gateway is in, and answers an assume with `reply`.
+async fn role_sts(own_account: &str, reply: ResponseTemplate) -> MockServer {
+    let sts = MockServer::start().await;
+    let identity = format!(
+        "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>{own_account}</Account>\
+         </GetCallerIdentityResult></GetCallerIdentityResponse>"
+    );
+    for (action, reply) in [
+        (
+            "Action=GetCallerIdentity",
+            ResponseTemplate::new(200).set_body_string(identity),
+        ),
+        ("Action=AssumeRole", reply),
+    ] {
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::body_string_contains(action))
+            .respond_with(reply)
+            .mount(&sts)
+            .await;
+    }
+    sts
+}
+
+/// The assumes the STS was asked for.
+async fn assumes(sts: &MockServer) -> Vec<std::collections::HashMap<String, String>> {
+    let reqs = sts.received_requests().await.unwrap();
+    reqs.iter()
+        .map(|r| {
+            url::form_urlencoded::parse(&r.body)
+                .into_owned()
+                .collect::<std::collections::HashMap<_, _>>()
+        })
+        .filter(|f| f["Action"] == "AssumeRole")
+        .collect()
+}
+
+#[tokio::test]
+async fn a_cloud_role_is_assumed_with_the_gateways_identity_and_no_stored_key() {
+    let sts = role_sts("111122223333", sts_ok(MOCK_SECRET)).await;
+    let h = Harness::start(
+        vec![role_binding("agents")],
+        vec![grant(VEND, "delegate", Some(s3_scope()))],
+        Some(format!("{}/", sts.uri())),
+        MemoryAudit::default(),
+    );
+    let (status, body) = h.post(json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let answer: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer["AccessKeyId"], MOCK_KEY);
+    assert_eq!(answer["SessionToken"], MOCK_TOKEN);
+    assert!(!body.contains(IDENTITY_KEY_ID) && !body.contains(IDENTITY_SECRET));
+    assert_eq!(h.fetches(), 0, "nothing is decrypted");
+    let asked = assumes(&sts).await;
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["ExternalId"], "sec_cloudrole0001");
+    assert_eq!(
+        asked[0]["RoleSessionName"],
+        format!("locksmith-{}", AGENT.simple())
+    );
+    assert!(asked[0]["Policy"].contains("s3:GetObject"));
+    assert_eq!(h.audit.aws_events().len(), 1);
+}
+
+#[tokio::test]
+async fn a_cloud_role_is_not_assumed_for_a_call_that_is_refused() {
+    let sts = role_sts("111122223333", sts_ok(MOCK_SECRET)).await;
+    let off = AwsBinding {
+        vend: false,
+        ..role_binding("agents")
+    };
+    for (binding, grants, why) in [
+        (
+            off,
+            vec![grant(VEND, "delegate", Some(s3_scope()))],
+            "vend_disabled",
+        ),
+        (role_binding("agents"), Vec::new(), "no_grant"),
+        (
+            role_binding("agents"),
+            vec![grant(VEND, "relay", Some(s3_scope()))],
+            "no_grant",
+        ),
+    ] {
+        let h = Harness::start(
+            vec![binding],
+            grants,
+            Some(format!("{}/", sts.uri())),
+            MemoryAudit::default(),
+        );
+        let (status, body) = h.post(json!({})).await;
+        assert_eq!((status, slug(&body).as_str()), (StatusCode::FORBIDDEN, why));
+    }
+    assert_eq!(sts_calls(&sts).await, 0, "AWS is not asked");
+}
+
+#[tokio::test]
+async fn a_role_aws_refuses_or_of_the_gateways_own_account_gives_nothing() {
+    let refused = ResponseTemplate::new(403).set_body_string(
+        "<ErrorResponse><Error><Code>AccessDenied</Code><Message>not trusted</Message></Error></ErrorResponse>",
+    );
+    for (own, reply, why, asked) in [
+        ("111122223333", refused, "role_refused", 1),
+        (
+            "111122223333",
+            ResponseTemplate::new(503),
+            "sts_unreachable",
+            1,
+        ),
+        // Locksmith's own account: not even asked.
+        (ACCOUNT, sts_ok(MOCK_SECRET), "role_refused", 0),
+        // An STS that hands back the gateway's own secret.
+        ("111122223333", sts_ok(IDENTITY_SECRET), "role_refused", 1),
+    ] {
+        let sts = role_sts(own, reply).await;
+        let h = Harness::start(
+            vec![role_binding("agents")],
+            vec![grant(VEND, "delegate", Some(s3_scope()))],
+            Some(format!("{}/", sts.uri())),
+            MemoryAudit::default(),
+        );
+        let (status, body) = h.post(json!({})).await;
+        assert_eq!(
+            (status, slug(&body).as_str()),
+            (StatusCode::BAD_GATEWAY, why)
+        );
+        assert!(!body.contains("not trusted") && !body.contains(IDENTITY_SECRET));
+        assert_eq!(assumes(&sts).await.len(), asked);
+    }
+    // A gateway with no AWS identity.
+    let h = Harness::start(
+        vec![role_binding("agents")],
+        vec![grant(VEND, "delegate", Some(s3_scope()))],
+        None,
+        MemoryAudit::default(),
+    );
+    let (_, body) = h.post(json!({})).await;
+    assert_eq!(slug(&body), "aws_identity_missing");
+}
+
+#[test]
+fn a_cloud_role_without_its_external_id_is_not_a_binding() {
+    let mut b = role_binding("agents");
+    assert_eq!(b.validate(), Ok(()));
+    b.external_id = None;
+    assert_eq!(b.validate(), Err("aws_binding.external_id"));
 }

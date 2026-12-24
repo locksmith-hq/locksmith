@@ -653,7 +653,7 @@ async fn apply(
     let actor = asker.map_or(audit::DEV_AUTH_ACTOR, Actor::User);
     match kind {
         ChangeKind::Value => {
-            versions::refuse_dynamic(c, at.secret_id).await?;
+            versions::refuse_valueless(c, at.secret_id).await?;
             versions::store(
                 c,
                 org_id,

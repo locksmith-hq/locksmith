@@ -247,7 +247,6 @@ pub async fn prepare_with(
             config::ENV_AWS_STS_ENDPOINT
         );
     }
-    let jwks: Arc<dyn crate::auth::JwksSource> = Arc::new(jwks);
     let oauth_http = match crate::sync_run::client(
         false,
         Arc::new(crate::internal_hosts::InternalHosts::default()),
@@ -259,6 +258,12 @@ pub async fn prepare_with(
             return Err(StartFailed);
         }
     };
+    // One trust for syncs and agents, so the gateway's own account is read once.
+    let aws_trust = crate::aws_role::AwsTrust {
+        sts_endpoint: config.aws_sts_endpoint.clone(),
+        ..Default::default()
+    };
+    let jwks: Arc<dyn crate::auth::JwksSource> = Arc::new(jwks);
     let shared = Shared {
         oauth_http: oauth_http.clone(),
         control_plane: control_plane.clone(),
@@ -271,6 +276,10 @@ pub async fn prepare_with(
         elicitation,
         aws: crate::aws::AwsOptions {
             sts_endpoint: config.aws_sts_endpoint.clone(),
+            identity: Some(crate::aws::Identity {
+                trust: aws_trust.clone(),
+                http: oauth_http.clone(),
+            }),
         },
         upkeep: config.upkeep,
         // GW-2: the shared gateway pins a granted secret with no binding on its first relay.
@@ -356,10 +365,6 @@ pub async fn prepare_with(
         console_url: config.console_url.clone(),
         http: oauth_http.clone(),
     });
-    let aws_trust = crate::aws_role::AwsTrust {
-        sts_endpoint: config.aws_sts_endpoint.clone(),
-        ..Default::default()
-    };
     // Syncs to other systems: the control plane asks this gateway to run one (it reads the sync back from there).
     let syncs = crate::sync_run::router(
         crate::sync_run::SyncState::new(

@@ -430,12 +430,32 @@ impl GitSpec {
     }
 }
 
+/// How the gateway signs in to assume the role.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AwsSignIn {
+    /// With the access key the secret holds.
+    #[default]
+    Key,
+    /// With the gateway's own identity, no key anywhere: the secret is a cloud role, and its public id is the external
+    /// id the role must require.
+    Role,
+}
+
+impl AwsSignIn {
+    fn is_key(&self) -> bool {
+        *self == Self::Key
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AwsSpec {
     secret_id: String,
     role_arn: String,
     region: String,
+    #[serde(default, skip_serializing_if = "AwsSignIn::is_key")]
+    sign_in: AwsSignIn,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     external_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -490,6 +510,17 @@ impl AwsSpec {
         }
         if !region(&self.region) {
             return Err(invalid("spec.region", "must be an AWS region"));
+        }
+        if self.sign_in == AwsSignIn::Role {
+            if self.external_id.is_some() {
+                return Err(invalid(
+                    "spec.external_id",
+                    "is the cloud role's own id, which Locksmith fills in",
+                ));
+            }
+            if self.version.is_some() {
+                return Err(invalid("spec.version", "is not a field of a cloud role"));
+            }
         }
         if let Some(id) = &self.external_id {
             let n = id.chars().count();
@@ -572,6 +603,9 @@ pub struct Spec {
     pub secret_id: Uuid,
     /// Other secrets the binding combines (SB-1): each must be the org's.
     pub others: Vec<Uuid>,
+    /// It signs in with the gateway's own identity, so its secret must be a cloud role; every other binding needs a
+    /// secret that has a value.
+    pub cloud_role: bool,
 }
 
 /// Parse `spec` as `kind`'s spec. An unknown field, a missing one or a wrong type is a `400`
@@ -594,6 +628,7 @@ pub fn parse(kind: BindingKind, spec: Map<String, Value>) -> Result<Spec, ApiErr
             json,
             secret_id,
             others: Vec::new(),
+            cloud_role: false,
         })
     }
     let v = Value::Object(spec);
@@ -610,7 +645,9 @@ pub fn parse(kind: BindingKind, spec: Map<String, Value>) -> Result<Spec, ApiErr
         }
         BindingKind::Aws => {
             let s = shaped::<AwsSpec>(kind, v)?.checked()?;
-            stored(&s, &s.secret_id)
+            let mut out = stored(&s, &s.secret_id)?;
+            out.cloud_role = s.sign_in == AwsSignIn::Role;
+            Ok(out)
         }
         BindingKind::Mcp => {
             let s = shaped::<McpSpec>(kind, v)?.checked()?;

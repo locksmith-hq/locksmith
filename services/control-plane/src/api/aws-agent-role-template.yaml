@@ -1,0 +1,45 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  A role Locksmith assumes to give your agents short-lived AWS credentials. It trusts the Locksmith gateway only with
+  this cloud role's own external id. An agent gets at most what this role allows, narrowed by what it was granted.
+
+Parameters:
+  TrustedPrincipal:
+    Type: String
+    Description: The Locksmith gateway's AWS identity (shown in Locksmith when you add the role).
+  ExternalId:
+    Type: String
+    Description: This cloud role's external id (shown in Locksmith when you add the role).
+    AllowedPattern: "[A-Za-z0-9_+=,.@:/-]{2,1224}"
+  ManagedPolicyArns:
+    Type: CommaDelimitedList
+    Description: The managed policies that say the most an agent may ever do, separated by commas.
+    Default: arn:aws:iam::aws:policy/ReadOnlyAccess
+  RoleName:
+    Type: String
+    Default: locksmith-agents
+    Description: The role's name.
+
+Resources:
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Ref RoleName
+      Description: Locksmith gives agents short-lived credentials of this role.
+      MaxSessionDuration: 3600
+      ManagedPolicyArns: !Ref ManagedPolicyArns
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref TrustedPrincipal
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+
+Outputs:
+  RoleArn:
+    Description: Paste it into Locksmith.
+    Value: !GetAtt Role.Arn

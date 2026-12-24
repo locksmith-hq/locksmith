@@ -2250,7 +2250,7 @@
             "type": "boolean"
           },
           "external_id": {
-            "description": "The external id the role requires: this workspace's public id.",
+            "description": "The external id the role requires: this workspace's public id, or a cloud role's own.",
             "type": "string"
           },
           "principal": {
@@ -10026,6 +10026,10 @@
       "NewSecret": {
         "additionalProperties": false,
         "properties": {
+          "cloud_role": {
+            "description": "A cloud role: it stands for a role in a cloud account and never has a value. Only the project's admins make one,\nand it is fixed from then on.",
+            "type": "boolean"
+          },
           "description": {
             "type": "string"
           },
@@ -11633,6 +11637,10 @@
           "items": {
             "items": {
               "properties": {
+                "cloud_role": {
+                  "description": "A cloud role: the gateway assumes a role in the customer's cloud account with its own identity, so there is no\nstored value and no versions, and `POST .../versions` answers `409`.",
+                  "type": "boolean"
+                },
                 "created_at": {
                   "format": "date-time",
                   "type": "string"
@@ -11698,6 +11706,7 @@
                 "restricted",
                 "decoy",
                 "dynamic",
+                "cloud_role",
                 "created_at",
                 "updated_at"
               ],
@@ -13759,6 +13768,10 @@
       },
       "Secret": {
         "properties": {
+          "cloud_role": {
+            "description": "A cloud role: the gateway assumes a role in the customer's cloud account with its own identity, so there is no\nstored value and no versions, and `POST .../versions` answers `409`.",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -13824,6 +13837,7 @@
           "restricted",
           "decoy",
           "dynamic",
+          "cloud_role",
           "created_at",
           "updated_at"
         ],
@@ -41485,6 +41499,104 @@
           }
         ],
         "summary": "Update secret metadata",
+        "tags": [
+          "secrets"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/aws-role": {
+      "get": {
+        "operationId": "get_secret_aws_role",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Environment id",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Secret id",
+            "in": "path",
+            "name": "secret_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsRoleSetup"
+                }
+              }
+            },
+            "description": "The trust settings"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "What the AWS role behind a cloud role must trust, and the template that makes it",
         "tags": [
           "secrets"
         ]

@@ -75,24 +75,27 @@ export const PRESETS: Record<Preset, { name: string; about: string; rules: Limit
   everything: { name: "Everything", about: "It asks for nothing.", rules: [], access: OPEN },
   read_only: {
     name: "Read only, ask before changes",
-    about: "GET, HEAD and OPTIONS calls, git clone and git fetch go through. The rest waits for approval.",
+    about:
+      "GET, HEAD and OPTIONS calls, git clone and git fetch go through. Other calls, pushes, databases and cloud credentials wait for approval.",
     rules: [{ effect: "allow", methods: ["GET", "HEAD", "OPTIONS"] }, { effect: "approve" }],
     access: { git: "approve_push", databases: "approve", cloud: "approve", mcp: "rules" },
   },
   deletes: {
     name: "Ask before deletes",
     about:
-      "DELETE calls, pushes that delete or force, databases and cloud credentials wait for approval. The rest goes through.",
+      "DELETE calls, pushes that delete or force, databases and cloud credentials wait for approval. Other calls and pushes go through.",
     rules: [{ effect: "approve", methods: ["DELETE"] }, { effect: "allow" }],
     access: { git: "approve_delete", databases: "approve", cloud: "approve", mcp: "rules" },
   },
   every_time: {
     name: "Ask every time",
-    about: "Every call, push, database connection and cloud credential waits for approval.",
+    about: "Every HTTP call, push, database connection and cloud credential waits for approval.",
     rules: [{ effect: "approve" }],
     access: { git: "approve_push", databases: "approve", cloud: "approve", mcp: "rules" },
   },
 };
+/** The choices that ask leave MCP tool calls to the servers' own rules, so say it wherever one is shown. */
+const MCP_HINT = "MCP servers follow their own access rules.";
 const PRESET_KEYS = Object.keys(PRESETS) as Preset[];
 
 /** The choice that limits are, or `custom` when they are none of them. */
@@ -197,7 +200,7 @@ export function AgentLimits({
             {preset === "everything"
               ? "None: it can make any call its access reaches."
               : preset !== "custom"
-                ? `${PRESETS[preset].name}. ${PRESETS[preset].about}`
+                ? `${PRESETS[preset].name}. ${PRESETS[preset].about} ${MCP_HINT}`
                 : rules.length > 0
                   ? "The first rule that matches an HTTP call decides. A call that matches none is refused."
                   : "Any HTTP call its access reaches is allowed."}
@@ -350,7 +353,7 @@ function LimitsModal({
           {choice !== "custom" && choice !== "everything" && (
             <p className="m-0 text-[13px] text-muted-foreground">
               A method is a hint: some services change things on GET, and many read with POST. For those, use custom
-              rules.
+              rules. {MCP_HINT}
             </p>
           )}
           {choice === "custom" && (

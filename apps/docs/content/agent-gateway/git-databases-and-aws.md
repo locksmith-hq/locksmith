@@ -63,6 +63,9 @@ Open the agent in the console, choose **Limit what this agent can do**, and pick
 The choices go by HTTP method. Some services change things on `GET`, and many read with `POST`, so use custom rules for
 those.
 
+None of these choices holds a call to an MCP server's tool: each server's own access rules decide that. To keep an agent
+off MCP servers, use custom rules and refuse them.
+
 Custom rules match [HTTP calls](./http-relay.md#ask-before-a-call) by method, host and path. Access that is not an HTTP
 call has a choice for each kind:
 

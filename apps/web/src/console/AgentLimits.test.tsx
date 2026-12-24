@@ -130,6 +130,7 @@ test("one choice is saved as ordinary limits, and is read back as that choice", 
     expect(presetOf(saved)).toBe(preset);
     rerender(<AgentLimits agent="ci-bot" limits={saved} onSave={onSave} />);
     await waitFor(() => expect(screen.getByText(name)).toBeTruthy());
+    expect(screen.getByText(/MCP servers follow their own access rules/)).toBeTruthy();
     expect(screen.queryByRole("list")).toBeNull();
   }
 });

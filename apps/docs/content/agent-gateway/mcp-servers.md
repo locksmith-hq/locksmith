@@ -119,7 +119,7 @@ sends at most one disconnect alert every six hours.
 The gateway records the tools a server offers the first time an agent lists them. Each tool starts **not reviewed**.
 On the server's **Tools** tab, each one has an operation: **Query** (only reads), **Mutation** (creates or changes
 things) or **Delete** (deletes things, or can't be undone). It starts from the hints the server sends about its own
-tools, or as **Not set** when the server sends none. The hints are only the server's word, so click **Confirm**, or
+tools, or as **Not set** when they don't settle it. The hints are only the server's word, so click **Confirm**, or
 pick another operation, to review the tool.
 
 When a server changes a tool's description, the tool goes back to unreviewed, so a tool that changed what it does

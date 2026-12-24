@@ -7,6 +7,7 @@ import {
   formFromCatalog,
   formFromServer,
   formProblems,
+  hintsAbove,
   isSkill,
   localDay,
   newRuleBody,
@@ -178,7 +179,8 @@ test("a tool's operation is its review's, else what the server's hints point to"
   ) => operationOf({ risk, read_only_hint, destructive_hint });
   expect(op(true, null)).toBe("read");
   expect(op(true, false)).toBe("read");
-  expect(op(false, null)).toBe("write");
+  // MCP takes a tool that is not read-only as possibly destructive unless told otherwise, so nothing is suggested.
+  expect(op(false, null)).toBeNull();
   expect(op(false, false)).toBe("write");
   expect(op(null, true)).toBe("destructive");
   // A server that says both is taken at its more dangerous word, and one that says nothing gets no guess.
@@ -186,6 +188,17 @@ test("a tool's operation is its review's, else what the server's hints point to"
   expect(op(null, null)).toBeNull();
   // A review wins over any hint.
   expect(op(true, null, "write")).toBe("write");
+});
+
+test("hints that are more dangerous than the review stand out, others do not", () => {
+  const above = (risk: McpServerTool["risk"], read_only_hint: boolean | null, destructive_hint: boolean | null) =>
+    hintsAbove({ risk, read_only_hint, destructive_hint });
+  expect(above("read", null, true)).toBe("destructive");
+  expect(above("read", false, false)).toBe("write");
+  expect(above("destructive", null, true)).toBeNull();
+  expect(above("write", true, null)).toBeNull();
+  expect(above("read", null, null)).toBeNull();
+  expect(above("unreviewed", null, true)).toBeNull();
 });
 
 test("slugs are lower case and unique", () => {

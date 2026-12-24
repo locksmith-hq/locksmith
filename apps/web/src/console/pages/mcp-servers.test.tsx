@@ -375,6 +375,18 @@ test("an operation taken from the server's hints waits for a review, and one cli
   await waitFor(() => expect(screen.queryByText("Not reviewed")).toBeNull());
 });
 
+test("a reviewed query whose server now says it deletes shows a warning and keeps its review", async () => {
+  fake.listMcpServerTools.mockResolvedValueOnce([
+    tool("get_issue", "read", { read_only_hint: true }),
+    tool("sync_repo", "read", { destructive_hint: true }),
+  ]);
+  render(<McpServers sub="s1/tools" say={vi.fn()} />);
+  const row = (await screen.findByText("sync_repo")).closest("tr")!;
+  expect(within(row).getByRole("combobox")).toHaveTextContent("Query");
+  expect(within(row).getByText("Server says Delete")).toBeTruthy();
+  expect(screen.getAllByText(/^Server says/)).toHaveLength(1);
+});
+
 test("a member sees each tool's operation but cannot change it, and has no Settings tab", async () => {
   members[0]!.role = "Member";
   render(<McpServers sub="s1/tools" say={vi.fn()} />);

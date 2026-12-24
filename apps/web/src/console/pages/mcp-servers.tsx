@@ -107,6 +107,7 @@ import {
   reasonLabel,
   serverIssues,
   STATUS_LABEL,
+  hintsAbove,
   operationLabel,
   operationOf,
   ruleLabel,
@@ -1383,6 +1384,7 @@ function ToolsTab({
             <TableBody>
               {toolsInReviewOrder(tools).map((t) => {
                 const operation = operationOf(t);
+                const above = hintsAbove(t);
                 return (
                   <TableRow
                     key={t.name}
@@ -1448,10 +1450,18 @@ function ToolsTab({
                             </Button>
                           )}
                         </span>
-                      ) : t.reviewed_at ? (
-                        `${personName(t.reviewed_by)}, ${ago(secs(t.reviewed_at))}`
                       ) : (
-                        "—"
+                        <span className="grid justify-items-start gap-1">
+                          {t.reviewed_at ? `${personName(t.reviewed_by)}, ${ago(secs(t.reviewed_at))}` : "—"}
+                          {above && (
+                            <Pill
+                              tone="warning"
+                              title="The server's own hints are more dangerous than the reviewed operation"
+                            >
+                              Server says {operationLabel(above)}
+                            </Pill>
+                          )}
+                        </span>
                       )}
                     </TableCell>
                   </TableRow>

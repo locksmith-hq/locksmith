@@ -225,16 +225,25 @@ export function rulesBySubject(rules: readonly McpRule[]): SubjectGroup[] {
 export const expired = (r: Pick<McpRule, "expires_at">, nowMs = Date.now()) =>
   r.expires_at !== null && Date.parse(r.expires_at) <= nowMs;
 
-/**
- * The operation a tool shows: the one a reviewer gave it, else the one the server's own hints point to. Hints are only
- * the server's word, so a tool that goes by them still waits for a review. `null` when nobody said.
- */
-export function operationOf(t: Pick<McpServerTool, "risk" | "read_only_hint" | "destructive_hint">): Operation | null {
-  if (t.risk !== "unreviewed") return t.risk;
+type Hints = Pick<McpServerTool, "read_only_hint" | "destructive_hint">;
+
+/** The operation a server's own hints point to: only its word, never a review. `null` when they don't settle it. */
+function hintedOperation(t: Hints): Operation | null {
   // The more careful reading wins when a server says both.
   if (t.destructive_hint) return "destructive";
   if (t.read_only_hint) return "read";
-  return t.read_only_hint === false || t.destructive_hint === false ? "write" : null;
+  // MCP takes a tool that is not read-only as possibly destructive unless the server says it isn't: a reviewer picks.
+  return t.destructive_hint === false ? "write" : null;
+}
+
+/** The operation a tool shows: the one a reviewer gave it, else the one its hints point to, still to be reviewed. */
+export const operationOf = (t: Hints & Pick<McpServerTool, "risk">): Operation | null =>
+  t.risk === "unreviewed" ? hintedOperation(t) : t.risk;
+
+/** The operation the server hints at when it is more dangerous than the one a reviewer gave the tool. */
+export function hintsAbove(t: Hints & Pick<McpServerTool, "risk">): Operation | null {
+  const hinted = hintedOperation(t);
+  return t.risk !== "unreviewed" && hinted && RANK[hinted] > RANK[t.risk] ? hinted : null;
 }
 
 /**
@@ -1121,7 +1130,7 @@ export function sampleState(secretId: string | null = null): SampleState {
           reviewed_at: null,
           description: "Merge a pull request, then delete its branch.",
           previous_description: "Merge a pull request.",
-          read_only_hint: false,
+          destructive_hint: false,
         }),
         tool("delete_repository", "destructive", { description: "Delete a repository and everything in it." }),
         tool("run_workflow", "unreviewed", {

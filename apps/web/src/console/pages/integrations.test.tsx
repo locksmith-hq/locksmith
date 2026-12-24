@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { sampleProviders } from "../sampleProviders";
 import { beforeEach, expect, test, vi } from "vitest";
 
 const connection = (id: string, name: string, config: Record<string, string>) => ({
@@ -40,6 +41,13 @@ vi.mock("../data", async (importOriginal) => {
 const fake = {
   listWorkspaceConnections: vi.fn(async (): Promise<unknown[]> => []),
   deleteConnection: vi.fn(async () => {}),
+  sealConnectionToken: vi.fn(async () => "sealed-ref"),
+  createConnection: vi.fn(async (_project: string | null, _body: unknown) => ({
+    ...connection("c9", "Company Bitbucket", {}),
+    project_id: null,
+    all_projects: true,
+    shared_with: [],
+  })),
   listIntegrationProviders: vi.fn(async () => [
     { id: "gitlab", name: "GitLab", auth: [], config: [], scope: [], capabilities: {}, available: true },
   ]),
@@ -163,6 +171,28 @@ test("an owner or admin connects and manages the workspace's connections with no
   // No project: nothing to open and nothing to sync yet.
   expect(screen.queryByRole("link", { name: /Open Acme GitHub/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Add a sync to Acme GitHub" })).toBeNull();
+});
+
+test("a project's admin adds connections on the project's Integrations tab, not on the global page", async () => {
+  access.projects = ["billing"];
+  render(<LiveIntegrations />);
+  expect(await screen.findByText(/Add one to a project on its Integrations tab/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add connection" })).toBeNull();
+});
+
+test("connecting on the global page names no project, before or after", async () => {
+  access.admin = true;
+  fake.listIntegrationProviders.mockResolvedValueOnce(sampleProviders.filter((p) => p.id === "bitbucket") as never);
+  render(<LiveIntegrations />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add connection" }));
+  fireEvent.click(screen.getAllByRole("button", { name: /Bitbucket/ }).at(-1)!);
+  expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+  fireEvent.change(screen.getByLabelText(/token/i), { target: { value: "token" } });
+  fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
+  expect(await screen.findByText("Company Bitbucket")).toBeTruthy();
+  expect(fake.createConnection).toHaveBeenCalledWith(null, expect.objectContaining({ name: "Bitbucket" }));
+  // Connecting ends here: no form for a sync opens by itself, so none asks for a project.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 test("a sync to a workspace connection asks which project it is for", async () => {

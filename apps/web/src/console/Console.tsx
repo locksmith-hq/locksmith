@@ -2051,7 +2051,6 @@ function Integrations({ say }: { say: (note: string) => void }) {
       {adding && (
         <AddConnection
           providers={sampleProviders}
-          projects={seed.projects.map((p) => p.id)}
           onClose={() => setAdding(false)}
           onConnect={async ({ project, provider, body }) => {
             const category = SYNC_CATALOG.find((t) => t.id === provider.id)?.category;

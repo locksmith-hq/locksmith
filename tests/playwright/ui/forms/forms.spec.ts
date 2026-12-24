@@ -298,7 +298,7 @@ test("connecting each system from a project's page fits", async ({ page }) => {
     await page.evaluate(async ([url, id]) => (await import(url!)).connectInProject(id), [MOUNT, p.id] as const);
     await page.getByRole("dialog").getByRole("region").getByRole("button").first().click();
     await expect(page.getByRole("form", { name: `Connect ${p.name}` })).toBeVisible();
-    await expect(page.getByRole("combobox", { name: "Project" })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Project" })).toHaveCount(0);
     await fits(page, `Connect ${p.name} for a project`);
     await page.evaluate(async (url) => (await import(url)).clear(), MOUNT);
   }

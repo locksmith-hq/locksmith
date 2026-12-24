@@ -45,14 +45,12 @@ export function addSync(provider: string) {
   );
 }
 
-/** Adding `provider` from a project's page as an owner: for that project, or for all of them. */
+/** Adding `provider` from a project's page: for that project only. */
 export function connectInProject(provider: string) {
   draw(
     <AddConnection
       providers={sampleProviders.filter((p) => p.id === provider)}
-      projects={["acme-api"]}
       project="acme-api"
-      workspace
       onClose={nothing}
       onConnect={async () => {}}
     />,

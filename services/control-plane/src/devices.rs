@@ -365,7 +365,7 @@ pub(crate) async fn tell(
     let Some(mailer) = state.mailer() else {
         return;
     };
-    let time_zone: Option<String> = state
+    let time_zone: Result<Option<String>, sql::Error> = state
         .db()
         .with_account(user_id, move |c| {
             Box::pin(async move {
@@ -375,8 +375,9 @@ pub(crate) async fn tell(
                     .await
             })
         })
-        .await
-        .unwrap_or_else(|_: sql::Error| None);
+        .await;
+    // Without it the mail gives the time in UTC.
+    let time_zone = time_zone.unwrap_or(None);
     let now = OffsetDateTime::now_utc();
     let mail = new_device_mail(
         to,

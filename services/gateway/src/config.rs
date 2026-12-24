@@ -224,6 +224,8 @@ pub struct Config {
     pub mcp_state_key: Option<SecretBytes>,
     /// [`ENV_PUBLIC_URL`]: where browsers reach this gateway (the OAuth broker's redirect URI is under it).
     pub public_url: Option<Url>,
+    /// Signs identity tokens Google Cloud accepts ([`crate::workload_issuer::ENV_KEY`]).
+    pub issuer: Option<std::sync::Arc<crate::workload_issuer::Issuer>>,
     /// The install's OAuth apps for connections (`LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_ID` and `_CLIENT_SECRET`).
     pub oauth_apps: crate::oauth_broker::Apps,
     /// Making the install's own GitHub App ([`crate::github_app_setup::ENV_FILE`]).
@@ -1127,6 +1129,22 @@ impl Config {
             None => None,
             Some(v) => Some(Url::parse(&v).map_err(|_| ConfigError::Invalid(ENV_PUBLIC_URL))?),
         };
+        let issuer = {
+            use crate::workload_issuer::{BadIssuer, ENV_KEY, ENV_OTHER_KEYS, Issuer};
+            Issuer::from_settings(
+                nonempty(ENV_KEY).map(zeroize::Zeroizing::new),
+                nonempty(ENV_OTHER_KEYS).as_deref(),
+                public_url.as_ref(),
+            )
+            .map_err(|e| {
+                ConfigError::Invalid(match e {
+                    BadIssuer::Key => ENV_KEY,
+                    BadIssuer::OtherKeys => ENV_OTHER_KEYS,
+                    BadIssuer::PublicUrl => ENV_PUBLIC_URL,
+                })
+            })?
+            .map(std::sync::Arc::new)
+        };
         let oauth_apps =
             crate::oauth_broker::Apps::from_lookup(&get).map_err(ConfigError::OAuthAppHalf)?;
         // With no app in the environment, the one the manifest flow saved.
@@ -1154,6 +1172,7 @@ impl Config {
 
         Ok(Self {
             public_url,
+            issuer,
             oauth_apps,
             github_setup,
             console_url,

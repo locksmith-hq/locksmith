@@ -22,6 +22,7 @@ const SOURCES = [
   "services/gateway/src/gcp_trust.rs",
   "services/gateway/src/ssm_env.rs",
   "services/gateway/src/short_lived_redis.rs",
+  "services/gateway/src/workload_issuer.rs",
   ...readdirSync(join(ROOT, "services/server/src"))
     .filter((f) => f.endsWith(".rs"))
     .map((f) => `services/server/src/${f}`),

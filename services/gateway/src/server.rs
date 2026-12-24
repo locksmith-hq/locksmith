@@ -414,6 +414,11 @@ pub async fn prepare_with(
             .ok()
         })
         .map_or_else(axum::Router::new, crate::mcp_registry::router);
+    // The files Google Cloud reads to check the identity tokens this gateway signs.
+    let issuer = config
+        .issuer
+        .clone()
+        .map_or_else(axum::Router::new, crate::workload_issuer::router);
     let added = extensions.routes.map_or_else(axum::Router::new, |routes| {
         routes(RouteParts {
             control_plane: control_plane.clone(),
@@ -475,6 +480,7 @@ pub async fn prepare_with(
                 .merge(mcp_registry)
                 .merge(oauth)
                 .merge(github_app_setup)
+                .merge(issuer)
                 .merge(added),
             rate_limits,
         ),

@@ -86,6 +86,21 @@ impl Default for PoolSettings {
     }
 }
 
+/// How long a request waits for an on-demand database. A paused Aurora takes about 15 s to resume, and 30 s or more
+/// after a day unused. Below the 60 s after which a CDN in front of the API gives up.
+const WAKE_TIMEOUT: Duration = Duration::from_secs(40);
+
+impl PoolSettings {
+    /// For a database that pauses when idle (`LOCKSMITH_DB_ON_DEMAND=1`): the request that wakes it waits for it
+    /// instead of failing.
+    pub fn on_demand() -> Self {
+        Self {
+            acquire_timeout: WAKE_TIMEOUT,
+            ..Self::default()
+        }
+    }
+}
+
 /// The app-role (`locksmith_app`) connection pool, reachable only through tenant transactions.
 /// No `Debug`: the pool's connect options hold the password.
 #[derive(Clone)]

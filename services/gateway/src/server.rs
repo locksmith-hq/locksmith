@@ -238,7 +238,14 @@ pub async fn prepare_with(
             }
         };
         jwks = jwks.with_sigv4(signer.clone());
-        control_plane = control_plane.with_sigv4(signer);
+        // Such an API runs only while it is called, and so may its database.
+        control_plane = match control_plane.with_sigv4(signer).waiting_for_wake() {
+            Ok(c) => c,
+            Err(_) => {
+                tracing::error!("control-plane client could not be configured");
+                return Err(StartFailed);
+            }
+        };
     }
     let control_plane = Arc::new(control_plane);
     if config.aws_sts_endpoint.is_some() {

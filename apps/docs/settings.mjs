@@ -160,7 +160,7 @@ export const settings = [
     group: "server",
     default: "`0`",
     meaning:
-      "`1` leaves the database alone while nobody uses the server: the readiness check (after its first success), notifications, automatic syncs and audit checkpoints run only within two minutes of a request that used it. Use it with a database that pauses when idle, such as Aurora Serverless.",
+      "`1` leaves the database alone while nobody uses the server: the readiness check (after its first success), notifications, automatic syncs and audit checkpoints run only within two minutes of a request that used it. A request also waits up to 40 seconds for the database to wake, instead of 3. Use it with a database that pauses when idle, such as Aurora Serverless.",
   },
   {
     name: "LOCKSMITH_BIND",

@@ -129,6 +129,8 @@ export async function fill({ api, org }: Owner, origin = "https://api.example.co
   // The production environment a new project starts with is the one the console opens.
   const w = await Workspace.ensure(api, org, "app", "production");
   await w.secret("DATABASE_URL", value());
+  // A run that was stopped half-way on an install with one workspace left its key there, and a key has one binding.
+  if (TARGET.shared) await w.remove("STRIPE_API_KEY");
   await w.agentsOnKey(origin, "STRIPE_API_KEY", value());
 }
 

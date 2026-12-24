@@ -139,8 +139,15 @@ LOCKSMITH_DEV_AUTH=1 LOCKSMITH_ALLOW_DEV_AUTH=1 LOCKSMITH_BIND=127.0.0.1:8080 LO
   LOCKSMITH_CORE_URL="http://127.0.0.1:${LOCKSMITH_CORE_PORT}" \
   SMTP_HOST=127.0.0.1 SMTP_PORT=1025 SMTP_FROM=locksmith@locksmith.test \
   "$api_bin" >"$logs/control-plane.log" 2>&1 &
-pids+=($!)
+api_pid=$!
+pids+=("$api_pid")
 wait_for http://127.0.0.1:8080/readyz "the Rust API" "$logs/control-plane.log"
+# Another API already on :8080 would answer readyz while ours has exited on the taken port.
+if ! kill -0 "$api_pid" 2>/dev/null; then
+  echo "e2e-dev: the API exited (is :8080 already in use?)" >&2
+  tail -n 40 "$logs/control-plane.log" >&2
+  exit 1
+fi
 # The gateway the API itself calls (LOCKSMITH_GATEWAY_URL, :8090): it checks an MCP server before the API saves it and
 # seals share links. Set up like the fixtures' gateways (fixtures/gateways.ts) so it reaches the HTTPS mocks.
 bundle="${LOCKSMITH_DEV_MOCK_TLS:-$HOME/.locksmith-dev/mock-tls}/bundle.pem"

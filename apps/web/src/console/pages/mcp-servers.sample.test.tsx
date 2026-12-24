@@ -40,7 +40,7 @@ test("a custom server is added with the access chosen, and its exceptions open n
   await next(form);
   await user.click(within(form).getByRole("radio", { name: "No sign-in" }));
   await next(form);
-  await pick("Project admins may allow", "Queries and changes");
+  await pick("Project admins may allow", "Queries and mutations");
   await pick("Users' agents, queries", "Allowed");
   await user.click(within(form).getByRole("button", { name: "Add server" }));
   await waitFor(() =>
@@ -70,10 +70,12 @@ test("the list is searched by name and each row leads to its tabs", async () => 
 
 test("reviewing a tool sets its kind and takes it off what waits for a review", async () => {
   open(`${GITHUB}/tools`);
-  await pick("Risk of run_workflow", "Change");
-  await waitFor(() => expect(say).toHaveBeenCalledWith("run_workflow is now a change tool"));
-  await pick("Risk of run_workflow", "Not reviewed");
+  await pick("Operation of run_workflow", "Mutation");
+  await waitFor(() => expect(say).toHaveBeenCalledWith("run_workflow is now a mutation tool"));
+  await pick("Operation of run_workflow", "Clear review");
   await waitFor(() => expect(say).toHaveBeenLastCalledWith("run_workflow is back to not reviewed"));
+  // It is not set again, because its server gave no hint to go by.
+  expect(screen.getByRole("combobox", { name: "Operation of run_workflow" })).toHaveTextContent("Not set");
 });
 
 test("an exception for one agent on named tools is added, decides for that agent, and is deleted", async () => {
@@ -117,7 +119,7 @@ test("an exception for one agent on named tools is added, decides for that agent
 
 test("an exception can go by kind, for a user's or a project's agents", async () => {
   for (const [who, box, kind] of [
-    ["A user's agents", "User", "Queries and changes"],
+    ["A user's agents", "User", "Queries and mutations"],
     ["A project's agents", "Project", "Queries only"],
   ] as const) {
     open(`${GITHUB}/rules`);

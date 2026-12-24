@@ -94,6 +94,9 @@
       "project": [
         "**/*.{ts,tsx}"
       ],
+      "ignoreBinaries": [
+        "openssl"
+      ],
       "ignoreDependencies": [
         "react",
         "react-dom"

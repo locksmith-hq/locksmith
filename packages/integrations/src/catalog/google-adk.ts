@@ -1,5 +1,5 @@
-import { agent } from "../helpers";
-import { AGENT_ID_ENV, AGENT_SECRET_ENV, lit } from "../render";
+import { agent, pythonSignIn } from "../helpers";
+import { lit } from "../render";
 import type { Integration } from "../types";
 
 export const googleAdk: Integration = {
@@ -21,13 +21,7 @@ from google.adk.tools.mcp_tool import McpToolset, StreamableHTTPConnectionParams
 from google.adk.tools.mcp_tool.mcp_session_manager import create_mcp_http_client
 from mcp.client.oauth import ClientCredentialsAuth
 
-sign_in = ClientCredentialsAuth(
-    ${lit(t.url)},
-    issuer=${lit(t.issuer)},
-    client_id=os.environ["${AGENT_ID_ENV}"],
-    client_secret=os.environ["${AGENT_SECRET_ENV}"],
-    scopes=["agent"],
-)
+${pythonSignIn(t)}
 
 
 def signed_in(headers=None, timeout=None, auth=None):

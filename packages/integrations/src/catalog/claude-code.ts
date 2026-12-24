@@ -22,10 +22,8 @@ export const claudeCode: Integration = {
       command: (s) =>
         s.transport === "stdio"
           ? `claude mcp add ${sh(s.name)} -- ${[s.command, ...s.args].map(sh).join(" ")}`
-          : s.auth === "token"
-            ? `claude mcp add --transport http ${sh(s.name)} ${sh(s.url)} \\\n  --header "Authorization: Bearer \${${s.tokenEnv}}"`
-            : // For every project, not only this folder; the login opens the browser without a stop inside Claude Code.
-              `claude mcp add --transport http --scope user ${sh(s.name)} ${sh(s.url)}\nclaude mcp login ${sh(s.name)}`,
+          : // For every project, not only this folder; the login opens the browser without a stop inside Claude Code.
+            `claude mcp add --transport http --scope user ${sh(s.name)} ${sh(s.url)}\nclaude mcp login ${sh(s.name)}`,
       note: (s) =>
         oauth(s)
           ? `Paste both lines in a terminal: your browser opens to sign in. If your Claude Code has no login command, run /mcp inside it and pick ${s.name}.`
@@ -38,8 +36,7 @@ export const claudeCode: Integration = {
       format: "json",
       value: (s) => ({
         mcpServers: {
-          [s.name]:
-            s.transport === "http" ? { type: "http", ...entry(s, "url", (e) => `\${${e}}`) } : entry(s, "url", String),
+          [s.name]: { ...(s.transport === "http" ? { type: "http" } : {}), ...entry(s) },
         },
       }),
       note: (s) =>

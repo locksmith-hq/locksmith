@@ -31,10 +31,7 @@ type SignIn =
     }
   /** Code that runs without a user signs in with its agent's id and enrollment secret (OAuth client credentials) and
    * renews by itself. `issuer` is the only place a client may send that secret. */
-  | { auth: "agent"; issuer: string }
-  /** The client sends a bearer token it was given. `tokenEnv` is the environment variable that holds it: snippets name
-   * it and never hold a token themselves. */
-  | { auth: "token"; tokenEnv: string };
+  | { auth: "agent"; issuer: string };
 
 /** A template returns null when the method does not apply to this server (for example a deeplink for stdio). */
 type Template<T> = (s: Server) => T | null;
@@ -43,8 +40,6 @@ type Template<T> = (s: Server) => T | null;
 type Note = string | Template<string>;
 
 export type Method =
-  /** A listing in the client's own marketplace or directory: one click to install. */
-  | { kind: "marketplace"; label: string; href: Template<string>; note?: Note }
   /** A link that opens the client, or its settings page on the web, with the server filled in. */
   | { kind: "deeplink"; label: string; href: Template<string>; note?: Note }
   /** Steps in the client's settings screen. */
@@ -70,7 +65,7 @@ export interface Integration {
   kind: "ide" | "app" | "framework";
   /** The client's own documentation for adding an MCP server. */
   docs: string;
-  /** Methods in the order a person should prefer them: marketplace, deeplink, steps, cli, config, code. */
+  /** Methods in the order a person should prefer them: deeplink, steps, cli, config, code. */
   methods: Method[];
 }
 
@@ -79,7 +74,7 @@ export interface Rendered {
   kind: Method["kind"];
   label: string;
   note?: string;
-  /** For marketplace and deeplink. */
+  /** For deeplink. */
   href?: string;
   /** What to show or copy: a command, a file's contents, code or numbered steps. */
   text?: string;

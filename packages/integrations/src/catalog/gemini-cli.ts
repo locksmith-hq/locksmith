@@ -16,10 +16,8 @@ export const geminiCli: Integration = {
       command: (s) =>
         s.transport === "stdio"
           ? `gemini mcp add ${sh(s.name)} ${[s.command, ...s.args].map(sh).join(" ")}`
-          : s.auth === "token"
-            ? `gemini mcp add --transport http ${sh(s.name)} ${sh(s.url)} \\\n  --header "Authorization: Bearer \$${s.tokenEnv}"`
-            : // For every project, not only this folder.
-              `gemini mcp add --scope user --transport http ${sh(s.name)} ${sh(s.url)}`,
+          : // For every project, not only this folder.
+            `gemini mcp add --scope user --transport http ${sh(s.name)} ${sh(s.url)}`,
       note: signIn,
     },
     {
@@ -27,7 +25,7 @@ export const geminiCli: Integration = {
       label: "Settings file",
       file: "~/.gemini/settings.json",
       format: "json",
-      value: (s) => ({ mcpServers: { [s.name]: entry(s, "httpUrl", (e) => `$${e}`) } }),
+      value: (s) => ({ mcpServers: { [s.name]: entry(s, "httpUrl") } }),
       note: signIn,
     },
   ],

@@ -15,9 +15,7 @@ export const other: Integration = {
           : [
               "Transport: Streamable HTTP",
               `URL: ${s.url}`,
-              s.auth === "token"
-                ? `Header: Authorization: Bearer <the token in ${s.tokenEnv}>`
-                : "Sign-in: OAuth. The client finds the sign-in itself and opens Locksmith in the browser.",
+              "Sign-in: OAuth. The client finds the sign-in itself and opens Locksmith in the browser.",
             ],
     },
   ],

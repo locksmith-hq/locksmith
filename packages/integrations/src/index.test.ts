@@ -6,12 +6,10 @@ import { describe, expect, it } from "vitest";
 import { ICONS, INTEGRATIONS, render, type Server } from "./index";
 
 const URL_ = "https://gateway.example.test/mcp";
-const ENV = "LOCKSMITH_MCP_TOKEN";
 const ISSUER = "https://gateway.example.test/v1/oauth";
 const SERVERS: Record<string, Server> = {
   agent: { transport: "http", name: "locksmith", url: URL_, auth: "agent", issuer: ISSUER },
   oauth: { transport: "http", name: "locksmith", url: URL_, auth: "oauth" },
-  token: { transport: "http", name: "locksmith", url: URL_, auth: "token", tokenEnv: ENV },
   stdio: { transport: "stdio", name: "locksmith", command: "smith", args: ["mcp"] },
 };
 
@@ -59,17 +57,14 @@ describe("catalog", () => {
         it(`renders valid output for ${shape}`, () => {
           for (const r of render(i, server)) {
             const all = `${r.text ?? ""}${r.href ?? ""}`;
-            // A browser sign-in never asks for a token; a token is only ever named by its variable.
-            if (shape === "oauth") expect(all).not.toMatch(/Bearer|LOCKSMITH_MCP_TOKEN|locksmith-token/);
-            // Agent code signs in with its id and enrollment secret, sent only to the issuer, and never a fixed token.
+            // Nothing asks for a token to paste.
+            expect(all).not.toMatch(/Bearer|_TOKEN/);
+            // Agent code signs in with its id and enrollment secret, sent only to the issuer.
             if (shape === "agent" && i.kind === "framework") {
               expect(all).toContain("LOCKSMITH_AGENT_ID");
               expect(all).toContain("LOCKSMITH_ENROLLMENT_SECRET");
               expect(all).toContain(ISSUER);
-              expect(all).not.toMatch(/Bearer|LOCKSMITH_MCP_TOKEN/);
             }
-            if (shape === "token" && r.kind !== "steps" && r.kind !== "deeplink")
-              expect(all).toMatch(/LOCKSMITH_MCP_TOKEN|input:locksmith-token/);
             if (server.transport === "http" && r.kind !== "cli" && r.kind !== "deeplink")
               expect(decodeURIComponent(all)).toContain(URL_);
             if (r.kind === "config") {
@@ -97,7 +92,7 @@ describe("catalog", () => {
 describe("deeplinks", () => {
   it("Cursor's carries the same server its config file does", () => {
     const cursor = INTEGRATIONS.find((i) => i.id === "cursor")!;
-    for (const s of [SERVERS.oauth!, SERVERS.token!, SERVERS.stdio!]) {
+    for (const s of [SERVERS.oauth!, SERVERS.stdio!]) {
       const [link, file] = render(cursor, s);
       const config = new URL(link!.href!).searchParams.get("config")!;
       const fromLink = JSON.parse(Buffer.from(config, "base64").toString("utf8"));
@@ -105,7 +100,7 @@ describe("deeplinks", () => {
     }
   });
 
-  it("VS Code's decodes to the server, and is not offered with a token", () => {
+  it("VS Code's decodes to the server", () => {
     const vscode = INTEGRATIONS.find((i) => i.id === "vscode")!;
     const [link] = render(vscode, SERVERS.oauth!);
     expect(JSON.parse(decodeURIComponent(link!.href!.slice("vscode:mcp/install?".length)))).toEqual({
@@ -113,7 +108,6 @@ describe("deeplinks", () => {
       type: "http",
       url: URL_,
     });
-    expect(render(vscode, SERVERS.token!).some((r) => r.kind === "deeplink")).toBe(false);
   });
 });
 
@@ -136,7 +130,7 @@ describe("signing in through the browser", () => {
   it("Gemini CLI's sign-in names the server as it was added", () => {
     const s = { ...SERVERS.oauth!, name: "locksmith-gateway" } as Server;
     expect(first("gemini-cli", s).note).toContain("/mcp auth locksmith-gateway");
-    expect(first("gemini-cli", SERVERS.token!).note).toBeUndefined();
+    expect(first("gemini-cli", SERVERS.stdio!).note).toBeUndefined();
   });
 
   it("the Claude app opens with the address filled in", () => {

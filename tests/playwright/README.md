@@ -43,6 +43,9 @@ tests/playwright/
   backend/               requests across the services, no browser, one folder per service
     api/                 project `api`: the Rust API                               (dev stack)
     gateway/             project `gateway`: agents on the gateway                  (dev stack)
+    frameworks/          project `frameworks`: the console's code for each agent framework, run with the framework's
+                         newest release, and the official MCP conformance tests; nightly and with E2E_FRAMEWORKS=1,
+                         because it installs packages from the internet                (dev stack)
 ```
 
 A folder with only a README has no tests yet; the README says how to start it.
@@ -75,6 +78,7 @@ just e2e-prepare                 # once, online: build the images, fetch crates 
 just e2e                         # dev stack, every project on it (works offline after the above)
 just e2e --project=web           # one project
 just e2e -g "machines"           # one test, by title
+E2E_FRAMEWORKS=1 just e2e --project=frameworks   # each agent framework, needs the internet and uv (under a minute)
 just e2e --grep-invert @slow     # the fast tier, as a pull request runs it
 just e2e up                      # keep the stack running, so the next runs start in seconds (`just e2e down` stops it)
 just e2e quick                   # the fast tier with a short summary; also `full` (everything) and `review`
@@ -133,7 +137,7 @@ With a stack already up, run Playwright directly: `cd tests/playwright && E2E_ST
 - Every console test checks that the browser never calls an `/internal` route or a secret's material, and that the
   API answers no call with a server error (the automatic `calls` fixture in `fixtures/console.ts`).
 - No test prints, logs or saves a secret value. Passwords here are dev-only.
-- Offline: nothing the tests drive reaches the internet. After one prepare (or one run) online, runs need no network
+- Offline: nothing the tests drive reaches the internet, except the `frameworks` project. After one prepare (or one run) online, runs need no network
   until a dependency is added or a base image changes: the compose images `locksmith-dev/core` and
   `locksmith-dev/keycloak` carry a hash of the files they are built from, and `scripts/e2e-dev.sh` rebuilds one only
   when that hash changes.

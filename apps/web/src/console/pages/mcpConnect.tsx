@@ -42,7 +42,6 @@ const KINDS: [Integration["kind"] | "all", string][] = [
 ];
 
 const HOW: Record<Rendered["kind"], string> = {
-  marketplace: "From its marketplace",
   deeplink: "One click",
   steps: "In its settings",
   cli: "One command",

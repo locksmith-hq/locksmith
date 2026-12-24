@@ -562,14 +562,9 @@ function TextField({
 }
 
 const ALL_CHOICES: readonly SignInChoice[] = ["oauth", "secret_header", "none"];
-const SIGN_IN_LABEL: Record<SignInChoice, string> = {
-  oauth: "OAuth",
-  secret_header: "A secret in a header",
-  none: "No sign-in",
-};
 
-/** Sign-in method: each user's own account (OAuth), one secret in a header, or nothing. A catalog server
- * offers only the ways it has. */
+/** Sign-in method: each user's own account (OAuth), or a header with one secret for everyone. Under Header a
+ * checkbox leaves the header out. A catalog server offers only the ways it has. */
 function CredentialFields({
   f,
   set,
@@ -589,23 +584,21 @@ function CredentialFields({
 }) {
   const chosen = secrets.find((s) => s.id === f.secretId);
   const url = f.url.trim();
+  const takesHeader = choices.includes("secret_header");
   return (
     <FieldSet>
       <FieldLegend>Sign-in method</FieldLegend>
-      {choices.length > 1 && (
+      {choices.includes("oauth") && choices.length > 1 && (
         <ToggleGroup
           type="single"
           variant="outline"
           size="sm"
-          value={f.auth}
-          onValueChange={(v) => v && set({ auth: v as ServerForm["auth"] })}
+          value={f.auth === "oauth" ? "oauth" : "header"}
+          onValueChange={(v) => v && set({ auth: v === "oauth" ? "oauth" : takesHeader ? "secret_header" : "none" })}
           aria-label="Sign-in"
         >
-          {choices.map((c) => (
-            <ToggleGroupItem key={c} value={c}>
-              {SIGN_IN_LABEL[c]}
-            </ToggleGroupItem>
-          ))}
+          <ToggleGroupItem value="oauth">OAuth</ToggleGroupItem>
+          <ToggleGroupItem value="header">Header</ToggleGroupItem>
         </ToggleGroup>
       )}
       {f.auth === "oauth" ? (
@@ -628,51 +621,68 @@ function CredentialFields({
           />
           {errs.signIn && <FieldError>{errs.signIn}</FieldError>}
         </Field>
-      ) : f.auth === "secret_header" ? (
+      ) : (
         <>
-          <Field data-invalid={!!errs.secret || undefined}>
-            <FieldLabel required id="mcp-secret">
-              Secret
-            </FieldLabel>
-            <SecretPicker
-              chosen={chosen}
-              offered={offered}
-              onPick={(s) => set({ secretId: s.id, secretVersion: null })}
-              onClear={() => set({ secretId: "", secretVersion: null })}
-            />
-            {errs.secret ? (
-              <FieldError>{errs.secret}</FieldError>
-            ) : (
-              <FieldDescription>
-                {hint ? `${hint}. ` : ""}Agents never see it. A secret used by a binding or another server is not
-                listed.
-              </FieldDescription>
-            )}
-          </Field>
-          {chosen && (
-            <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
-              <TextField
-                id="mcp-header"
-                required
-                label="Header"
-                value={f.header}
-                error={errs.header}
-                onChange={(header) => set({ header })}
+          {takesHeader && choices.includes("none") && (
+            <Field orientation="horizontal">
+              <Checkbox
+                id="mcp-no-header"
+                checked={f.auth === "none"}
+                onCheckedChange={(on) => set({ auth: on === true ? "none" : "secret_header" })}
               />
-              <TextField
-                id="mcp-template"
-                required
-                label="Value"
-                value={f.template}
-                error={errs.template}
-                hint="{secret} is where the key goes."
-                onChange={(template) => set({ template })}
-              />
-            </div>
+              <FieldLabel htmlFor="mcp-no-header" className="font-normal">
+                Connect without an auth header
+              </FieldLabel>
+            </Field>
+          )}
+          {f.auth === "none" ? (
+            <FieldDescription>
+              {takesHeader ? "No credential is sent to the server." : "This server takes no credential."}
+            </FieldDescription>
+          ) : (
+            <>
+              <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
+                <TextField
+                  id="mcp-header"
+                  required
+                  label="Header"
+                  value={f.header}
+                  error={errs.header}
+                  onChange={(header) => set({ header })}
+                />
+                <TextField
+                  id="mcp-template"
+                  required
+                  label="Value"
+                  value={f.template}
+                  error={errs.template}
+                  hint="{secret} becomes the value of the secret below."
+                  onChange={(template) => set({ template })}
+                />
+              </div>
+              <Field data-invalid={!!errs.secret || undefined}>
+                <FieldLabel required id="mcp-secret">
+                  Secret
+                </FieldLabel>
+                <SecretPicker
+                  short
+                  chosen={chosen}
+                  offered={offered}
+                  onPick={(s) => set({ secretId: s.id, secretVersion: null })}
+                  onClear={() => set({ secretId: "", secretVersion: null })}
+                />
+                {errs.secret ? (
+                  <FieldError>{errs.secret}</FieldError>
+                ) : (
+                  <FieldDescription>
+                    {hint ? `${hint}. ` : ""}Agents never see it. A secret used by a binding or another server is not
+                    listed.
+                  </FieldDescription>
+                )}
+              </Field>
+            </>
           )}
         </>
-      ) : (
-        <FieldDescription>No credential is sent to the server.</FieldDescription>
       )}
     </FieldSet>
   );

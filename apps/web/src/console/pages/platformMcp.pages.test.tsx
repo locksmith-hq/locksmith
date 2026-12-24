@@ -2,8 +2,9 @@
 // disconnecting a client, and the steps to connect a tool. The sample keeps each change for the rest of the file.
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi, onTestFinished } from "vitest";
 import { Mcp } from "./platformMcp";
+import { account, agents, type Agent } from "../data";
 import { Gallery, integrationFor } from "./mcpConnect";
 import { useClients, useTools } from "./platform-store";
 
@@ -105,11 +106,33 @@ test("connecting to the gateway: a coding tool signs in as its user, agent code 
   expect(screen.queryByRole("button", { name: /^Cursor/ })).toBeNull();
   await user.click(screen.getAllByRole("listitem")[0]!.querySelector("button")!);
   const code = await screen.findByRole("dialog");
-  expect(code).toHaveTextContent("Give it the agent's ID and access key");
+  expect(code).toHaveTextContent("Create the agent");
+  expect(within(code).getByRole("link", { name: "Agents" })).toHaveAttribute("href", "#/access/agents");
   expect(code).toHaveTextContent("LOCKSMITH_AGENT_ID");
   expect(code).toHaveTextContent("LOCKSMITH_ENROLLMENT_SECRET");
   expect(code).toHaveTextContent("/v1/oauth");
   expect(code).toHaveTextContent("https://gateway.example/mcp");
+});
+
+test("the steps say when the user's own tool has connected", async () => {
+  const [mine] = agents.filter((a) => a.profile?.type === "person");
+  const me = "me@acme.example";
+  account.email = me;
+  onTestFinished(() => void delete account.email);
+  const at = (list: Agent[]) => <Gallery where="cloud" url="https://gateway.example/mcp" agents={list} />;
+  const joins = (name: string, email: string): Agent => ({
+    ...mine!,
+    name,
+    profile: { ...mine!.profile!, person: { user_id: "u", email } },
+  });
+  const { rerender } = render(at(agents));
+  const panel = await steps(/^Cursor/);
+  expect(within(panel).getByRole("status")).toHaveTextContent("Waiting for Cursor to sign in");
+  const other = joins("their-cursor", "someone@else.example");
+  rerender(at([...agents, other]));
+  expect(within(panel).getByRole("status")).toHaveTextContent("Waiting");
+  rerender(at([...agents, other, joins("my-cursor", me)]));
+  expect(within(panel).getByRole("status")).toHaveTextContent("Connected. It is my-cursor under Agents.");
 });
 
 test("connecting on the laptop runs the smith command and needs the desktop app", async () => {

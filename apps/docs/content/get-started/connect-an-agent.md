@@ -51,8 +51,9 @@ marketplace under Customize > Plugins and install `locksmith-gateway`.
 
 The agent stays signed in for the workspace's sign-in length, counted from when you clicked Allow: 90 days, unless an owner or admin picks 30, 60, 180 or 365 days. A week before it ends, you're told in the inbox and by email, and you sign the agent in again the same way. Agent identities don't have a sign-in length.
 
-Any other MCP client that supports OAuth for MCP connects the same way to `<gateway>/mcp`. The console's Connect page
-shows the exact lines for your install.
+Any other MCP client that supports OAuth for MCP connects the same way to `<gateway>/mcp`. In the console, open
+**Agent Gateway** > **Agents** and choose **Connect an AI tool**: pick your tool, then click its link or paste its lines, and
+allow it in the browser. The page says when the tool is connected.
 
 > [!SELF-HOSTED]
 > A self-hosted install lists the plugin in its own marketplace, with its gateway address built in, so nobody types a

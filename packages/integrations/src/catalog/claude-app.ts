@@ -8,6 +8,17 @@ export const claudeApp: Integration = {
   docs: "https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp",
   methods: [
     {
+      kind: "deeplink",
+      label: "Add to Claude",
+      href: (s) => {
+        const o = oauth(s);
+        return o
+          ? `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Locksmith&connectorUrl=${encodeURIComponent(o.url)}`
+          : null;
+      },
+      note: "Opens Claude with Locksmith filled in. Choose Add, then Connect.",
+    },
+    {
       kind: "steps",
       label: "Custom connector",
       steps: (s) => {

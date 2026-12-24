@@ -9,11 +9,13 @@ import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } fr
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@locksmith-hq/ui/item";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@locksmith-hq/ui/sheet";
+import { Spinner } from "@locksmith-hq/ui/spinner";
 import { StepList, StepListItem } from "@locksmith-hq/ui/step-list";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
-import { ChevronDown, ExternalLink } from "lucide-react";
+import { ChevronDown, CircleCheck, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
 import { defaultIssuer, mcpAddresses, readIssuer } from "../agentLogin";
+import { account, type Agent } from "../data";
 import { isLive } from "../live";
 
 export type Where = "cloud" | "hub" | "local";
@@ -73,7 +75,7 @@ function Way({ r, client }: { r: Rendered; client: string }) {
   if (r.href)
     return (
       <Button asChild>
-        <a href={r.href}>
+        <a href={r.href} {...(r.href.startsWith("https:") ? { target: "_blank", rel: "noreferrer" } : {})}>
           <Logo id={client} size={18} /> {r.label}
         </a>
       </Button>
@@ -101,13 +103,59 @@ function Way({ r, client }: { r: Rendered; client: string }) {
   );
 }
 
-function Steps({ i, server }: { i: Integration; server: Server }) {
+/** The user's agent that connected while the panel was open, by name: each Allow makes a new agent. */
+function useConnected(agents: readonly Agent[] | undefined): string | undefined {
+  const [before] = useState(() => new Set(agents?.map((a) => a.name)));
+  const me = account.email;
+  if (!me) return undefined;
+  return agents?.find((a) => !before.has(a.name) && a.profile?.type === "person" && a.profile.person?.email === me)
+    ?.name;
+}
+
+/** Whether the sign-in went through, so nobody has to go and look. */
+function SignInState({ name, connected }: { name: string; connected: string | undefined }) {
+  return (
+    <p className="mc-after flex items-center gap-2" role="status">
+      {connected ? (
+        <>
+          <CircleCheck className="size-4 shrink-0 text-success" aria-hidden />
+          <span>
+            Connected. It is <b className="font-semibold">{connected}</b> under{" "}
+            <a className="ls-link" href="#/access/agents">
+              Agents
+            </a>
+            .
+          </span>
+        </>
+      ) : (
+        <>
+          <Spinner className="shrink-0" aria-hidden /> Waiting for {name} to sign in
+        </>
+      )}
+    </p>
+  );
+}
+
+function Steps({ i, server, agents }: { i: Integration; server: Server; agents: readonly Agent[] | undefined }) {
+  const connected = useConnected(agents);
   const [first, ...more] = render(i, server);
   if (!first) return null;
   const oauth = server.transport === "http" && server.auth === "oauth";
   return (
     <div className="mc-steps">
       <StepList>
+        {i.kind === "framework" && (
+          <StepListItem title="Create the agent">
+            <p>
+              Under{" "}
+              <a className="ls-link" href="#/access/agents">
+                Agents
+              </a>
+              , choose New agent. It shows two settings to copy, <code>LOCKSMITH_AGENT_ID</code> and{" "}
+              <code>LOCKSMITH_ENROLLMENT_SECRET</code>: put them where the code runs, from your secret store.
+            </p>
+          </StepListItem>
+        )}
         <StepListItem title={`Add Locksmith to ${i.name}`}>
           <Way r={first} client={i.id} />
           {first.note && <p className="mc-after">{first.note}</p>}
@@ -122,20 +170,13 @@ function Steps({ i, server }: { i: Integration; server: Server }) {
               {i.name} opens Locksmith in your browser. After you allow it, it becomes an agent of this workspace and
               can use only the secrets you can, without ever seeing their values.
             </p>
+            {agents && <SignInState name={i.name} connected={connected} />}
           </StepListItem>
-        ) : (
-          <StepListItem title="Give it the agent's ID and access key">
-            <p>
-              Where the code runs, set <code>LOCKSMITH_AGENT_ID</code> to the agent's ID and{" "}
-              <code>LOCKSMITH_ENROLLMENT_SECRET</code> to its access key, from your secret store. You get both when you
-              create the agent under Agents. The code signs in with them and renews its 15-minute token by itself.
-            </p>
-          </StepListItem>
-        )}
+        ) : null}
         <StepListItem title="Try it">
           <p>
             {i.kind === "framework"
-              ? "List the tools your agent now has: you should see list_my_keys and relay_http_request."
+              ? "List the tools your agent now has: you should see list_my_keys and relay_http_request. It renews its sign-in by itself."
               : "Ask: “Which Locksmith keys can I use?” The answer lists key names, never values."}
           </p>
         </StepListItem>
@@ -202,8 +243,9 @@ export function FrameworkCode() {
   );
 }
 
-/** Every catalog client that can connect `where`, as a filterable grid of cards; a card opens its steps. */
-export function Gallery({ where, url }: { where: Where; url: string }) {
+/** Every catalog client that can connect `where`, as a filterable grid of cards; a card opens its steps. With the
+ * workspace's `agents`, the steps say when the tool has connected. */
+export function Gallery({ where, url, agents }: { where: Where; url: string; agents?: readonly Agent[] | undefined }) {
   const [kind, setKind] = useState<(typeof KINDS)[number][0]>("all");
   const [open, setOpen] = useState<string | null>(null);
   const issuer = useIssuer();
@@ -259,7 +301,7 @@ export function Gallery({ where, url }: { where: Where; url: string }) {
                 <DocsLink topic="connect" />
               </SheetHeader>
               <SheetBody>
-                <Steps i={chosen} server={serverFor(where, url, chosen.kind, issuer)} />
+                <Steps i={chosen} server={serverFor(where, url, chosen.kind, issuer)} agents={agents} />
               </SheetBody>
             </>
           )}

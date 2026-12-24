@@ -39,15 +39,18 @@ type SignIn =
 /** A template returns null when the method does not apply to this server (for example a deeplink for stdio). */
 type Template<T> = (s: Server) => T | null;
 
+/** What to do after it; a function when that depends on how the client signs in. */
+type Note = string | Template<string>;
+
 export type Method =
   /** A listing in the client's own marketplace or directory: one click to install. */
-  | { kind: "marketplace"; label: string; href: Template<string>; note?: string }
-  /** A link that opens the client with the server filled in. */
-  | { kind: "deeplink"; label: string; href: Template<string>; note?: string }
+  | { kind: "marketplace"; label: string; href: Template<string>; note?: Note }
+  /** A link that opens the client, or its settings page on the web, with the server filled in. */
+  | { kind: "deeplink"; label: string; href: Template<string>; note?: Note }
   /** Steps in the client's settings screen. */
-  | { kind: "steps"; label: string; steps: Template<string[]>; note?: string }
+  | { kind: "steps"; label: string; steps: Template<string[]>; note?: Note }
   /** A shell command. */
-  | { kind: "cli"; label: string; command: Template<string>; note?: string }
+  | { kind: "cli"; label: string; command: Template<string>; note?: Note }
   /** A config file: the renderer serializes `value` as `format`. */
   | {
       kind: "config";
@@ -55,10 +58,10 @@ export type Method =
       file: string;
       format: "json" | "toml";
       value: Template<Record<string, unknown>>;
-      note?: string;
+      note?: Note;
     }
   /** Code for an agent framework. String values go through `lit` so they are quoted correctly. */
-  | { kind: "code"; label: string; language: "typescript" | "python"; code: Template<string>; note?: string };
+  | { kind: "code"; label: string; language: "typescript" | "python"; code: Template<string>; note?: Note };
 
 export interface Integration {
   /** Lower-case, unique; also the file name under `catalog/`. */

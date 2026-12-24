@@ -117,6 +117,36 @@ describe("deeplinks", () => {
   });
 });
 
+describe("signing in through the browser", () => {
+  const first = (id: string, s: Server) =>
+    render(
+      INTEGRATIONS.find((i) => i.id === id)!,
+      s,
+    )[0]!;
+
+  it("Claude Code is added for every project and signs in from the same paste", () => {
+    const r = first("claude-code", SERVERS.oauth!);
+    expect(r.text).toBe(`claude mcp add --transport http --scope user locksmith ${URL_}\nclaude mcp login locksmith`);
+  });
+
+  it("Codex signs in while it is added, so it is not asked to sign in twice", () => {
+    expect(first("codex", SERVERS.oauth!).text).toBe(`codex mcp add locksmith --url ${URL_}`);
+  });
+
+  it("Gemini CLI's sign-in names the server as it was added", () => {
+    const s = { ...SERVERS.oauth!, name: "locksmith-gateway" } as Server;
+    expect(first("gemini-cli", s).note).toContain("/mcp auth locksmith-gateway");
+    expect(first("gemini-cli", SERVERS.token!).note).toBeUndefined();
+  });
+
+  it("the Claude app opens with the address filled in", () => {
+    const u = new URL(first("claude-app", SERVERS.oauth!).href!);
+    expect(u.origin).toBe("https://claude.ai");
+    expect(u.searchParams.get("modal")).toBe("add-custom-connector");
+    expect(u.searchParams.get("connectorUrl")).toBe(URL_);
+  });
+});
+
 describe("Claude plugin", () => {
   const claudeCode = INTEGRATIONS.find((i) => i.id === "claude-code")!;
   it("is offered only where the deployment publishes one, so nobody is asked for an address", () => {

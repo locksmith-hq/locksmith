@@ -1,4 +1,4 @@
-import { entry, sh } from "../helpers";
+import { entry, oauth, sh } from "../helpers";
 import type { Integration } from "../types";
 
 export const codex: Integration = {
@@ -15,8 +15,10 @@ export const codex: Integration = {
           ? `codex mcp add ${sh(s.name)} -- ${[s.command, ...s.args].map(sh).join(" ")}`
           : s.auth === "token"
             ? `codex mcp add ${sh(s.name)} --url ${sh(s.url)} --bearer-token-env-var ${s.tokenEnv}`
-            : `codex mcp add ${sh(s.name)} --url ${sh(s.url)}\ncodex mcp login ${sh(s.name)}`,
-      note: "The same server works in the Codex CLI and the Codex IDE extension.",
+            : // It sees that the server has a sign-in and opens the browser by itself.
+              `codex mcp add ${sh(s.name)} --url ${sh(s.url)}`,
+      note: (s) =>
+        `${oauth(s) ? "Your browser opens to sign in. " : ""}The same server works in the Codex CLI and the Codex IDE extension.`,
     },
     {
       kind: "config",
@@ -33,6 +35,7 @@ export const codex: Integration = {
                 : { url: s.url },
         },
       }),
+      note: (s) => (oauth(s) ? `Then run codex mcp login ${sh(s.name)} to sign in.` : null),
     },
   ],
 };

@@ -4899,6 +4899,12 @@ export function Agents({ db }: { db: Db }) {
   // The agent whose side panel is open.
   const chosen = db.agents.find((x) => x.name === open);
   const a = chosen;
+  // A user's own tool connects by signing in; New agent is for code that runs without a user.
+  const connectTool = (
+    <Button asChild variant="outline">
+      <a href="#/mcp">Connect an AI tool</a>
+    </Button>
+  );
   return (
     <section>
       {/* With no agent the empty state carries the one next step, and there is nothing to filter. */}
@@ -4931,11 +4937,16 @@ export function Agents({ db }: { db: Db }) {
           )
         }
       >
-        {db.agents.length && enrolls ? (
-          <Button type="button" onClick={() => setAdding(true)} disabled={adding}>
-            <Icon name="plus" />
-            New agent
-          </Button>
+        {db.agents.length ? (
+          <>
+            {connectTool}
+            {enrolls && (
+              <Button type="button" onClick={() => setAdding(true)} disabled={adding}>
+                <Icon name="plus" />
+                New agent
+              </Button>
+            )}
+          </>
         ) : null}
       </Head>
       {/* A form in steps, so it opens in a centred modal rather than pushing the list down. */}
@@ -4963,17 +4974,20 @@ export function Agents({ db }: { db: Db }) {
           <EmptyState
             title="No agents yet"
             action={
-              enrolls && (
-                <Button type="button" onClick={() => setAdding(true)}>
-                  <Icon name="plus" />
-                  New agent
-                </Button>
-              )
+              <>
+                {connectTool}
+                {enrolls && (
+                  <Button type="button" onClick={() => setAdding(true)}>
+                    <Icon name="plus" />
+                    New agent
+                  </Button>
+                )}
+              </>
             }
           >
             {enrolls
-              ? "A user's coding tool shows up here when it connects. For a service, create an agent and enroll it."
-              : "Your coding tool shows up here when it connects. For a service, ask an owner or admin to create an agent."}
+              ? "Connect the AI tool you work in, or create an agent for code that runs without a user."
+              : "Connect the AI tool you work in. For code that runs without a user, ask an owner or admin to create an agent."}
           </EmptyState>
         )
       ) : shown.length === 0 ? (

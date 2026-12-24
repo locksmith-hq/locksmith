@@ -280,15 +280,47 @@ impl GatewayMcp {
             .cloned()
             .ok_or_else(|| McpError::invalid_request("unauthenticated", None))
     }
+
+    /// [`Self::agent`], recorded as an MCP client when this request names its client itself: from MCP 2026-07-28 a
+    /// client sends no `initialize`, and without its row the console could neither show nor revoke it.
+    async fn caller(
+        context: &RequestContext<RoleServer>,
+        clients: &dyn AgentClients,
+    ) -> Result<AgentIdentity, McpError> {
+        let agent = Self::agent(context)?;
+        if let Some(info) = context.meta.client_info() {
+            let client = client_info(
+                &info,
+                &context.client_capabilities().unwrap_or_default(),
+                context.protocol_version().as_ref(),
+                context,
+            );
+            registered(clients.note_client(agent.agent_id, &client).await)?;
+        }
+        Ok(agent)
+    }
 }
 
-/// What the client said about itself on `initialize`, and who sent it ([`crate::client_meta`]),
+/// An agent whose client row is there and not revoked. A revoked agent never gets here (the middleware refused it with
+/// `401`); a row that cannot be recorded would make a later revoke impossible, so the agent is not served.
+fn registered(recorded: Result<bool, crate::mcp_clients::ClientsError>) -> Result<(), McpError> {
+    match recorded {
+        Ok(false) => Ok(()),
+        Ok(true) | Err(_) => Err(McpError::internal_error(
+            "the client could not be registered",
+            None,
+        )),
+    }
+}
+
+/// What the client said about itself, on `initialize` or on this request, and who sent it ([`crate::client_meta`]),
 /// for the agent's profile. Every text is capped here and cleaned again by the control plane.
 fn client_info(
-    request: &InitializeRequestParams,
+    info: &rmcp::model::Implementation,
+    declared: &rmcp::model::ClientCapabilities,
+    version: Option<&rmcp::model::ProtocolVersion>,
     context: &RequestContext<RoleServer>,
 ) -> McpClientInfo {
-    let info = &request.client_info;
     let caller = context
         .extensions
         .get::<axum::http::request::Parts>()
@@ -296,7 +328,7 @@ fn client_info(
         .cloned()
         .unwrap_or_default();
     // Capability names only (never their settings), then the declared extensions' ids.
-    let mut capabilities: Vec<String> = match serde_json::to_value(&request.capabilities) {
+    let mut capabilities: Vec<String> = match serde_json::to_value(declared) {
         Ok(serde_json::Value::Object(m)) => m
             .keys()
             .filter(|k| k.as_str() != "extensions")
@@ -304,7 +336,7 @@ fn client_info(
             .collect(),
         _ => Vec::new(),
     };
-    if let Some(ext) = &request.capabilities.extensions {
+    if let Some(ext) = &declared.extensions {
         capabilities.extend(ext.keys().cloned());
     }
     capabilities.truncate(16);
@@ -313,7 +345,7 @@ fn client_info(
         title: info.title.as_deref().and_then(|t| capped(t, 200)),
         version: capped(&info.version, 64),
         website: info.website_url.as_deref().and_then(|w| capped(w, 512)),
-        protocol_version: capped(&request.protocol_version.to_string(), 32),
+        protocol_version: version.and_then(|v| capped(&v.to_string(), 32)),
         capabilities: capabilities.iter().filter_map(|c| capped(c, 64)).collect(),
         user_agent: caller.user_agent,
         ip: caller.ip.map(|ip| ip.to_string()),
@@ -390,19 +422,14 @@ impl ServerHandler for GatewayMcp {
         context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, McpError> {
         let agent = Self::agent(&context)?;
-        // Record the agent as an MCP client so the console can list and revoke it. A revoked
-        // agent never gets here (the middleware refused it with 401); a row that cannot be
-        // recorded would make a later revoke impossible, so the session is not opened.
-        let client = client_info(&request, &context);
-        match self.clients.record_client(agent.agent_id, &client).await {
-            Ok(false) => {}
-            Ok(true) | Err(_) => {
-                return Err(McpError::internal_error(
-                    "the client could not be registered",
-                    None,
-                ));
-            }
-        }
+        // Record the agent as an MCP client so the console can list and revoke it.
+        let client = client_info(
+            &request.client_info,
+            &request.capabilities,
+            Some(&request.protocol_version),
+            &context,
+        );
+        registered(self.clients.record_client(agent.agent_id, &client).await)?;
         context.peer.set_peer_info(request.clone());
         self.negotiate_initialize(&request)
     }
@@ -412,7 +439,7 @@ impl ServerHandler for GatewayMcp {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        Self::agent(&context)?;
+        Self::caller(&context, &*self.clients).await?;
         // An unreadable switch lists nothing: never fall back to the defaults.
         let settings = self
             .settings
@@ -436,7 +463,7 @@ impl ServerHandler for GatewayMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let agent = Self::agent(&context)?;
+        let agent = Self::caller(&context, &*self.clients).await?;
         // Only a registry name is ever recorded, never client-supplied text.
         let tool = self.registry.tool_name(&request.name).unwrap_or("unknown");
         if let Some(block) = blocked(&context) {

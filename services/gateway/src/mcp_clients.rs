@@ -1,7 +1,9 @@
 //! The agent-layer MCP clients and their revocation (m1-remote-mcp task 4.2).
 //!
 //! An agent token has no OAuth client id, so on the agent layer a client is the agent itself:
-//! the gateway records it in the control plane's `mcp_clients` table on `initialize`
+//! the gateway records it in the control plane's `mcp_clients` table on `initialize`, and on the
+//! requests of a client that sends none (MCP 2026-07-28 names the client in each request's
+//! `_meta` instead), at most once in [`NOTE_EVERY`] unless it says something new
 //! (`POST /internal/v1/mcp/agent-clients`, `client_id` = `principal` = the agent id) so the
 //! console can list and revoke it. A revoked agent is refused on every `/mcp` request, tool calls
 //! and a fresh `initialize` alike, by the check in [`crate::mcp_endpoint`].
@@ -15,8 +17,9 @@
 //! Nothing here carries a token: ids, what the client said about itself on `initialize`
 //! (`clientInfo`, protocol version, capability names) and the caller's address and `User-Agent`.
 
-use std::collections::HashSet;
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -27,6 +30,10 @@ use crate::ttl::TtlCell;
 const MAX_RESPONSE: usize = 256 * 1024;
 const REVOKED_PATH: &str = "internal/v1/mcp/revoked-agent-clients";
 const CLIENTS_PATH: &str = "internal/v1/mcp/agent-clients";
+/// How often a client that names itself on every request is recorded again, which keeps its last-seen time.
+const NOTE_EVERY: Duration = Duration::from_secs(300);
+/// Agents remembered as recorded. Over it, the old ones are forgotten and recorded again when they call.
+const MAX_NOTED: usize = 10_000;
 
 /// The control plane could not be read or written, or refused. Carries no response text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,9 +57,19 @@ pub trait AgentClients: Send + Sync {
     ) -> BoxFuture<'a, Result<bool, ClientsError>> {
         self.record(agent, &client.name)
     }
+
+    /// [`Self::record_client`] for a client that names itself on every request: a registry may answer from what it
+    /// recorded a moment ago.
+    fn note_client<'a>(
+        &'a self,
+        agent: Uuid,
+        client: &'a McpClientInfo,
+    ) -> BoxFuture<'a, Result<bool, ClientsError>> {
+        self.record_client(agent, client)
+    }
 }
 
-/// What an MCP client said about itself on `initialize`, and the request's caller.
+/// What an MCP client said about itself, on `initialize` or in a request's `_meta`, and the request's caller.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct McpClientInfo {
     /// `clientInfo.name`, at most 200 characters.
@@ -169,10 +186,12 @@ impl AgentClients for ControlPlane {
 }
 
 /// An [`AgentClients`] that serves one read of the revoked set for at most the TTL. Errors are
-/// never cached. `record` always goes to the source.
+/// never cached. `record` always goes to the source; `note_client` when it is due.
 pub struct ClientsCache {
     source: std::sync::Arc<dyn AgentClients>,
     cell: TtlCell<HashSet<Uuid>>,
+    /// What each agent's client last said, and when that was recorded.
+    noted: Mutex<HashMap<Uuid, (McpClientInfo, Instant)>>,
 }
 
 impl ClientsCache {
@@ -180,7 +199,24 @@ impl ClientsCache {
         Self {
             source,
             cell: TtlCell::new(ttl),
+            noted: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Whether `agent`'s client was recorded as it is now, less than [`NOTE_EVERY`] ago.
+    fn noted(&self, agent: Uuid, client: &McpClientInfo) -> bool {
+        self.noted
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&agent)
+            .is_some_and(|(said, at)| {
+                // Not the address: a client behind several exits would be recorded on every call.
+                let same = McpClientInfo {
+                    ip: said.ip.clone(),
+                    ..client.clone()
+                } == *said;
+                same && at.elapsed() < NOTE_EVERY
+            })
     }
 
     async fn read(&self) -> Result<HashSet<Uuid>, ClientsError> {
@@ -203,6 +239,30 @@ impl AgentClients for ClientsCache {
         client: &'a McpClientInfo,
     ) -> BoxFuture<'a, Result<bool, ClientsError>> {
         self.source.record_client(agent, client)
+    }
+
+    fn note_client<'a>(
+        &'a self,
+        agent: Uuid,
+        client: &'a McpClientInfo,
+    ) -> BoxFuture<'a, Result<bool, ClientsError>> {
+        Box::pin(async move {
+            // A revoke is not missed: every request checks the revoked set first.
+            if self.noted(agent, client) {
+                return Ok(false);
+            }
+            let revoked = self.source.record_client(agent, client).await?;
+            if !revoked {
+                let mut noted = self.noted.lock().unwrap_or_else(|e| e.into_inner());
+                if noted.len() >= MAX_NOTED {
+                    noted.retain(|_, (_, at)| at.elapsed() < NOTE_EVERY);
+                }
+                if noted.len() < MAX_NOTED {
+                    noted.insert(agent, (client.clone(), Instant::now()));
+                }
+            }
+            Ok(revoked)
+        })
     }
 }
 
@@ -260,6 +320,55 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(80)).await;
         cache.revoked().await.unwrap();
         assert_eq!(src.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_client_is_noted_once_until_it_says_something_new_and_a_failure_is_not_remembered() {
+        #[derive(Default)]
+        struct Flaky(AtomicUsize);
+        impl AgentClients for Flaky {
+            fn revoked(&self) -> BoxFuture<'_, Result<HashSet<Uuid>, ClientsError>> {
+                Box::pin(async { Ok(HashSet::new()) })
+            }
+            fn record(&self, _a: Uuid, _n: &str) -> BoxFuture<'_, Result<bool, ClientsError>> {
+                let first = self.0.fetch_add(1, Ordering::SeqCst) == 0;
+                Box::pin(async move { if first { Err(ClientsError) } else { Ok(false) } })
+            }
+        }
+        let src = Arc::new(Flaky::default());
+        let cache = ClientsCache::new(src.clone(), Duration::ZERO);
+        let says = |version: &str, ip: &str| McpClientInfo {
+            name: "mastra".into(),
+            version: Some(version.into()),
+            ip: Some(ip.into()),
+            ..McpClientInfo::default()
+        };
+        let calls = || src.0.load(Ordering::SeqCst);
+        assert!(
+            cache
+                .note_client(A, &says("1", "203.0.113.1"))
+                .await
+                .is_err()
+        );
+        cache
+            .note_client(A, &says("1", "203.0.113.1"))
+            .await
+            .unwrap();
+        assert_eq!(calls(), 2);
+        cache
+            .note_client(A, &says("1", "203.0.113.2"))
+            .await
+            .unwrap();
+        assert_eq!(calls(), 2, "another address is not news");
+        cache
+            .note_client(A, &says("2", "203.0.113.2"))
+            .await
+            .unwrap();
+        cache
+            .note_client(Uuid::from_u128(2), &says("2", "203.0.113.2"))
+            .await
+            .unwrap();
+        assert_eq!(calls(), 4);
     }
 
     #[tokio::test]

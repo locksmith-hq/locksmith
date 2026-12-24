@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-use super::mcp::{INITIALIZE, call_tool, rpc, session, structured};
+use super::mcp::{INITIALIZE, call_tool, modern, rpc, session, structured};
 use super::*;
 use crate::decrypt::BoxFuture;
 use crate::mcp_clients::{AgentClients, ClientsCache, ClientsError};
@@ -110,6 +110,32 @@ async fn mcp_initialize_records_the_agent_as_a_client_and_a_revoked_one_is_refus
     assert_eq!(h.kms_calls().await, 0);
 }
 
+/// From MCP 2026-07-28 a client sends no `initialize`: it is recorded from what each request says, once, so the console
+/// shows it and its revoke works.
+#[tokio::test]
+async fn mcp_a_client_that_never_initializes_is_recorded_and_can_be_revoked() {
+    let reg = Arc::new(Registry::default());
+    let h = with(&reg).await;
+    let (status, msg) = modern(&h, "mastra", "tools/list", json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(msg["result"]["tools"].is_array(), "{msg}");
+    let call = json!({"name": "list_my_keys", "arguments": {}});
+    let (_, msg) = modern(&h, "mastra", "tools/call", call.clone()).await;
+    assert!(structured(&msg)["items"].is_array(), "{msg}");
+    assert_eq!(reg.recorded(), vec![(AGENT, "mastra".to_owned())]);
+    // Another client with the same agent's token is news.
+    modern(&h, "openai-agents", "tools/list", json!({})).await;
+    assert_eq!(reg.recorded().len(), 2);
+
+    reg.revoke(AGENT);
+    for (method, params) in [("tools/list", json!({})), ("tools/call", call)] {
+        let (status, _) = modern(&h, "mastra", method, params).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method}");
+    }
+    assert_eq!(reg.recorded().len(), 2);
+    assert_eq!(h.kms_calls().await, 0);
+}
+
 #[tokio::test]
 async fn mcp_revoking_another_agent_changes_nothing_for_this_one() {
     // The revoke is per agent: an unrelated agent id in the set changes nothing for this one.
@@ -154,6 +180,8 @@ async fn mcp_an_agent_that_cannot_be_recorded_gets_no_session() {
     assert!(msg["error"].is_object(), "{msg}");
     assert!(msg["result"].is_null());
     let _ = sid;
+    let (_, msg) = modern(&h, "mastra", "tools/list", json!({})).await;
+    assert!(msg["error"].is_object(), "{msg}");
 }
 
 fn credential(msg: &Value) -> String {

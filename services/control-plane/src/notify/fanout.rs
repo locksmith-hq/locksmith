@@ -153,7 +153,9 @@ async fn process_org(
             continue;
         }
         // A call held for a person's yes is told once, as the approval that asks for it.
-        if kind == Kind::RelayDenied && is_told_as_approval(&mut *c, org_id, ev).await? {
+        if matches!(kind, Kind::RelayDenied | Kind::GitDenied)
+            && is_told_as_approval(&mut *c, org_id, ev).await?
+        {
             continue;
         }
         // Kinds about one request or one agent reach only the people it concerns; a rule naming
@@ -254,7 +256,7 @@ async fn process_org(
     })
 }
 
-/// Whether a refused relay call waited for a person's approval that was open at that moment: `agent.approval_requested`
+/// Whether a refused call or push waited for a person's approval that was open at that moment: `agent.approval_requested`
 /// tells it to whoever decides. A call refused because nobody could be asked has no approval, so it is still told here.
 async fn is_told_as_approval(
     c: &mut PgConnection,

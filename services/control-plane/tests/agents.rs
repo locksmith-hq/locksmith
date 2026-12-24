@@ -881,7 +881,7 @@ async fn limits_on_an_agent_and_a_grant_reach_the_gateway() {
     );
 
     // Taking the agent's limits off leaves the grant's.
-    let r = put(agent_uri, json!({ "limits": null })).await;
+    let r = put(agent_uri.clone(), json!({ "limits": null })).await;
     assert!(r.body["limits"].is_null(), "{}", r.raw);
     let lookup = internal(
         &f.app,
@@ -892,7 +892,31 @@ async fn limits_on_an_agent_and_a_grant_reach_the_gateway() {
     .await;
     assert_eq!(lookup.body["items"][0]["limits"], json!([approve_refunds]));
     assert!(relay_use(f.a.secret).await.unwrap().limited);
+    // What opened is in the ledger, kind by kind; version 1 rules refuse all four.
+    let opens = json!({"v": 2, "rules": [], "git": "approve_push", "databases": "allow", "cloud": "approve",
+                       "mcp": "rules"});
+    let r = put(agent_uri, json!({ "limits": opens })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     let mut c = f.pg.admin().await;
+    let said: Vec<Option<String>> = sql::query_scalar(
+        "SELECT concat_ws(' ', attrs #>> '{limit_git,code}', attrs #>> '{limit_databases,code}', \
+           attrs #>> '{limit_cloud,code}', attrs #>> '{limit_mcp,code}', attrs #>> '{reason,code}') \
+         FROM audit_events WHERE org_id = $1 AND kind IN ('agent.limited', 'grant.limited') ORDER BY seq",
+    )
+    .bind(f.a.org)
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    let said: Vec<&str> = said.iter().map(|s| s.as_deref().unwrap_or("")).collect();
+    assert_eq!(
+        said,
+        [
+            "deny deny deny deny",
+            "deny deny deny deny",
+            "cleared",
+            "approve_push allow approve rules"
+        ]
+    );
     let kinds: Vec<String> = sql::query_scalar(
         "SELECT kind FROM audit_events WHERE org_id = $1 AND kind IN ('agent.limited', 'grant.limited') ORDER BY seq",
     )
@@ -901,7 +925,15 @@ async fn limits_on_an_agent_and_a_grant_reach_the_gateway() {
     .await
     .unwrap();
     c.close().await.unwrap();
-    assert_eq!(kinds, ["agent.limited", "grant.limited", "agent.limited"]);
+    assert_eq!(
+        kinds,
+        [
+            "agent.limited",
+            "grant.limited",
+            "agent.limited",
+            "agent.limited"
+        ]
+    );
 }
 
 /// Agent data model v2, slice V6: a relay call a limits rule holds opens an approval (once, however often the agent

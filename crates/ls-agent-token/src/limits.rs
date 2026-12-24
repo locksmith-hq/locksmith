@@ -11,12 +11,16 @@
 //! Patterns are a closed set, so a rule never runs arbitrary matching: a method is one of the HTTP methods; a host is
 //! a name (`api.stripe.com`) or a wildcard for its subdomains (`*.stripe.com`); a path starts with `/` and may end in
 //! `*` to match anything after it. A rule with no methods, hosts or paths matches every call on that count.
+//!
+//! The rules speak of HTTP calls. Git, databases, cloud credentials and MCP servers have no method and path to match,
+//! so a version 2 document answers for each of them on its own (roadmap docs/design/agent-approvals-part-2.md, A3).
+//! A version 1 document does not name them: with any rule set, it refuses them all.
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-/// The only document version.
-pub const VERSION: u8 = 1;
+/// The newest document version; version 1 is still read.
+pub const VERSION: u8 = 2;
 /// Most rules in one document.
 pub const MAX_RULES: usize = 32;
 /// Most patterns of one kind in one rule.
@@ -88,15 +92,53 @@ pub struct Rule {
     pub rate: Option<Rate>,
 }
 
+/// What an agent may do over Git. Ordered from the loosest to the strictest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
+#[schema(as = LimitGit)]
+#[serde(rename_all = "snake_case")]
+pub enum GitAccess {
+    Allow,
+    /// A person approves a push that removes a branch or tag, or that may drop commits from one.
+    ApproveDelete,
+    /// A person approves every push. Cloning and fetching are allowed.
+    ApprovePush,
+    /// No Git at all, cloning and fetching included.
+    Deny,
+}
+
+/// Whether an agent may use MCP servers. Ordered from the loosest to the strictest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
+#[schema(as = LimitMcp)]
+#[serde(rename_all = "snake_case")]
+pub enum McpAccess {
+    /// What the server's own access rules say.
+    Rules,
+    Deny,
+}
+
 /// A limits document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[schema(as = AgentLimits)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
-    /// Always 1.
+    /// 2, or 1 for a document of rules alone (no other version is taken): with any rule set, version 1 refuses Git,
+    /// databases, cloud credentials and MCP servers.
     pub v: u8,
     #[schema(max_items = 32)]
     pub rules: Vec<Rule>,
+    /// Git over HTTPS. Version 2 only, and required there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<GitAccess>,
+    /// Connections to databases: `approve` asks a person before the agent connects. Version 2 only, and required there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub databases: Option<Effect>,
+    /// Short-lived cloud credentials: `approve` asks a person before they are issued. Version 2 only, and required
+    /// there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<Effect>,
+    /// MCP servers that use one of the agent's keys. Version 2 only, and required there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<McpAccess>,
 }
 
 /// A call as the gateway sees it.
@@ -127,8 +169,21 @@ pub enum Decision {
 impl Limits {
     /// Why the document is not acceptable, in a sentence that names no value.
     pub fn validate(&self) -> Result<(), String> {
-        if self.v != VERSION {
-            return Err("`v` must be 1".into());
+        let kinds = [
+            self.git.is_some(),
+            self.databases.is_some(),
+            self.cloud.is_some(),
+            self.mcp.is_some(),
+        ];
+        match self.v {
+            1 if kinds.contains(&true) => {
+                return Err("`git`, `databases`, `cloud` and `mcp` need `v` 2".into());
+            }
+            2 if kinds.contains(&false) => {
+                return Err("with `v` 2, set `git`, `databases`, `cloud` and `mcp`".into());
+            }
+            1 | 2 => {}
+            _ => return Err("`v` must be 1 or 2".into()),
         }
         if self.rules.len() > MAX_RULES {
             return Err(format!("at most {MAX_RULES} rules"));
@@ -170,6 +225,52 @@ impl Limits {
             }
         }
         Ok(())
+    }
+
+    /// The document limits nothing.
+    pub fn is_open(&self) -> bool {
+        self.rules.is_empty()
+            && self.git() == GitAccess::Allow
+            && self.databases() == Effect::Allow
+            && self.cloud() == Effect::Allow
+            && self.mcp() == McpAccess::Rules
+    }
+
+    /// Some of what the agent does waits for a person.
+    pub fn asks(&self) -> bool {
+        self.rules.iter().any(|r| r.effect == Effect::Approve)
+            || matches!(
+                self.git(),
+                GitAccess::ApproveDelete | GitAccess::ApprovePush
+            )
+            || self.databases() == Effect::Approve
+            || self.cloud() == Effect::Approve
+    }
+
+    /// What a document says of a kind of access: a version 1 document that has rules refuses it, and so does one that
+    /// should name it and doesn't.
+    fn kind<T>(&self, said: Option<T>, open: T, refused: T) -> T {
+        match said {
+            Some(t) if self.v >= 2 => t,
+            None if self.v == 1 && self.rules.is_empty() => open,
+            _ => refused,
+        }
+    }
+
+    pub fn git(&self) -> GitAccess {
+        self.kind(self.git, GitAccess::Allow, GitAccess::Deny)
+    }
+
+    pub fn databases(&self) -> Effect {
+        self.kind(self.databases, Effect::Allow, Effect::Deny)
+    }
+
+    pub fn cloud(&self) -> Effect {
+        self.kind(self.cloud, Effect::Allow, Effect::Deny)
+    }
+
+    pub fn mcp(&self) -> McpAccess {
+        self.kind(self.mcp, McpAccess::Rules, McpAccess::Deny)
     }
 
     /// The first matching rule's decision; no match denies once there is any rule.
@@ -402,11 +503,7 @@ mod tests {
             Decision::Deny { rule: None }
         );
         assert_eq!(
-            Limits {
-                v: 1,
-                rules: vec![]
-            }
-            .decide(call("DELETE", "h", "/")),
+            doc(serde_json::json!({"v": 1, "rules": []})).decide(call("DELETE", "h", "/")),
             Decision::Allow {
                 rule: 0,
                 rate: None
@@ -543,5 +640,60 @@ mod tests {
                 )]
             }
         );
+    }
+
+    /// A document as it was sent, checked or not.
+    fn limits(json: serde_json::Value) -> Limits {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn version_2_answers_for_each_kind_of_access() {
+        let v2 = |git: &str, databases: &str, cloud: &str, mcp: &str| {
+            doc(
+                serde_json::json!({"v": 2, "rules": [], "git": git, "databases": databases, "cloud": cloud, "mcp": mcp}),
+            )
+        };
+        let open = v2("allow", "allow", "allow", "rules");
+        assert_eq!(open.validate(), Ok(()));
+        assert!(open.is_open() && !open.asks());
+        let some = v2("approve_delete", "approve", "deny", "deny");
+        assert!(!some.is_open() && some.asks());
+        assert_eq!(some.git(), GitAccess::ApproveDelete);
+        assert_eq!(some.databases(), Effect::Approve);
+        assert_eq!(some.cloud(), Effect::Deny);
+        assert_eq!(some.mcp(), McpAccess::Deny);
+        for one in [
+            v2("approve_push", "allow", "allow", "rules"),
+            v2("allow", "allow", "approve", "rules"),
+        ] {
+            assert!(one.asks());
+        }
+        assert!(!v2("deny", "deny", "deny", "deny").asks());
+        // Kinds left out, or set in version 1, are a mistake, and never open anything.
+        let short = limits(serde_json::json!({"v": 2, "rules": [], "git": "allow"}));
+        assert!(short.validate().is_err());
+        assert_eq!(short.databases(), Effect::Deny);
+        let old = limits(serde_json::json!({"v": 1, "rules": [], "git": "allow"}));
+        assert!(old.validate().is_err());
+        assert_eq!(old.git(), GitAccess::Deny);
+        assert!(
+            limits(serde_json::json!({"v": 3, "rules": []}))
+                .validate()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn version_1_with_rules_refuses_every_other_kind() {
+        let none = limits(serde_json::json!({"v": 1, "rules": []}));
+        assert!(none.validate().is_ok() && none.is_open());
+        let some = limits(serde_json::json!({"v": 1, "rules": [{"effect": "allow"}]}));
+        assert!(!some.is_open() && !some.asks());
+        assert_eq!(some.git(), GitAccess::Deny);
+        assert_eq!(some.databases(), Effect::Deny);
+        assert_eq!(some.cloud(), Effect::Deny);
+        assert_eq!(some.mcp(), McpAccess::Deny);
+        assert!(limits(serde_json::json!({"v": 1, "rules": [{"effect": "approve"}]})).asks());
     }
 }

@@ -47,3 +47,50 @@ never leaves the gateway.
 
 Credentials from the gateway need a grant that allows delegation and a binding that allows issuing them. The
 credentials are visible to the process that receives them for their lifetime, so keep it short.
+
+## Limit what an agent can do
+
+Open the agent in the console, choose **Limit what this agent can do**, and pick what it can do without asking:
+
+| Choice | What goes through | What waits for approval |
+|---|---|---|
+| Everything | Everything its access reaches | Nothing |
+| Read only, ask before changes | `GET`, `HEAD` and `OPTIONS` calls, `git clone` and `git fetch` | Other calls, every push, databases and cloud credentials |
+| Ask before deletes | Other calls and pushes | `DELETE` calls, pushes that delete or force, databases and cloud credentials |
+| Ask every time | `git clone` and `git fetch` | Every call, every push, databases and cloud credentials |
+| Custom rules | What your rules allow | What your rules ask for |
+
+The choices go by HTTP method. Some services change things on `GET`, and many read with `POST`, so use custom rules for
+those.
+
+None of these choices holds a call to an MCP server's tool: each server's own access rules decide that. To keep an agent
+off MCP servers, use custom rules and refuse them.
+
+Custom rules match [HTTP calls](./http-relay.md#ask-before-a-call) by method, host and path. Access that is not an HTTP
+call has a choice for each kind:
+
+| Access | Choices |
+|---|---|
+| Git | Allow, ask before deletes and force pushes, ask before every push, or deny (cloning included) |
+| Databases | Allow, ask before it connects, or deny |
+| Cloud credentials | Allow, ask before they are issued, or deny |
+| MCP servers | Follow each server's access rules, or deny |
+
+Limits apply to what goes through the gateway. Limits saved with rules before these choices existed refuse all four
+until you save them again.
+
+What the agent asks for waits in the console under **Approvals**, and the agent's command fails with a line that says
+so. Once someone approves it, run the same command again.
+
+| Held | What the approver sees | How long an approval lasts |
+|---|---|---|
+| A push | Each branch and tag it creates, updates or deletes, and whether it may drop commits | Once, within an hour, for exactly those commits |
+| A database connection | The database, its host and the user the agent connects as | From 15 minutes to 24 hours. Open connections end with it |
+| Cloud credentials | The role, what the credentials allow and how long they last | Once, or from 15 minutes to 24 hours. In production, once only |
+
+The gateway reads a push to see whether it only adds commits. When the push doesn't prove that, for example because the
+commits are already on the server, it counts as a force push. A push the gateway can't read is refused, and so is a
+signed push (`git push --signed`).
+
+Approving a delete, a force push or cloud credentials in a production environment asks you for a fresh two-factor
+authentication (2FA) code if you have 2FA turned on.

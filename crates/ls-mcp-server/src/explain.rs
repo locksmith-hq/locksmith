@@ -53,6 +53,11 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Tell the human that it waits for approval in the Locksmith console, with the link if there is one. If the refusal has an approval_id, check_approval says when they decided; if it has a reason and a detail instead, follow those: approval_denied and approval_unavailable are final. Once a person approves the call, send exactly the same call again. Do not change it or look for a workaround.",
     ),
     (
+        "push_unreadable",
+        "This agent's pushes need a person's approval, and what this push changes could not be read, so it was not sent.",
+        "Push again without signing the push (git push --no-signed). Do not look for a workaround.",
+    ),
+    (
         "limit_denied",
         "The limits set for this agent do not allow that method, host or path.",
         "Do not retry; ask the human to change the agent's limits if the call is needed.",

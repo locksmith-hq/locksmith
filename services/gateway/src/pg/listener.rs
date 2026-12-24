@@ -48,13 +48,16 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::upstream::CancelMap;
 use super::{FORWARDED_PARAMETERS, PgSession, PgUpstream};
+use ls_agent_token::limits::Effect;
+
+use crate::approvals::{HeldAction, Refused, Status};
 use crate::audit::{AuditError, CloseReason, EventKind, Outcome, RelayEvent, SessionClose};
 use crate::auth::AgentIdentity;
 use crate::config::PgBinding;
 use crate::credential::{self, Credential, CredentialError, CredentialRequest};
 use crate::decrypt::DecryptError;
 use crate::egress::{self, EgressError};
-use crate::grants::{allows_unlimited_relay, key_names};
+use crate::grants::{database_access, key_names};
 use crate::org_app::OrgApp;
 use crate::relay::Relay;
 use crate::tenants::{NoApp, Tenants};
@@ -152,7 +155,7 @@ pub fn tls_acceptor(cert_pem: &[u8], key_pem: &[u8]) -> Result<TlsAcceptor, TlsS
 }
 
 /// Why a connection ended before the upstream. `slug` is what logs and spans see.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Refusal {
     /// The peer went away or sent bytes that are not a packet; closed without an answer.
     Io,
@@ -162,6 +165,8 @@ enum Refusal {
         message: &'static str,
         slug: &'static str,
     },
+    /// Held by the agent's limits: answered with where a person decides it.
+    Held(Refused),
 }
 
 impl Refusal {
@@ -173,10 +178,11 @@ impl Refusal {
         }
     }
 
-    fn slug(self) -> &'static str {
+    fn slug(&self) -> &'static str {
         match self {
             Self::Io => "io",
             Self::Answer { slug, .. } => slug,
+            Self::Held(refused) => refused.slug,
         }
     }
 }
@@ -396,6 +402,7 @@ impl PgListener {
         );
         let (host, port) = (session.binding.host.clone(), session.binding.port);
         let (expires_at, stats) = (session.expires_at, session.stats.clone());
+        let approval = session.approval_id.clone();
         let event = |kind, attempt_id| RelayEvent {
             kind,
             agent_id,
@@ -412,7 +419,9 @@ impl PgListener {
             refused_by: None,
             approval_id: None,
         };
-        let opened_id = match relay.audit().append(event(EventKind::DbOpened, None)).await {
+        let mut opened = event(EventKind::DbOpened, None);
+        opened.approval_id = approval.clone();
+        let opened_id = match relay.audit().append(opened).await {
             Ok(id) => id,
             Err(e) => {
                 // Fail closed: the ledger could not record the session, so it does not start.
@@ -429,7 +438,7 @@ impl PgListener {
         let started = tokio::time::Instant::now();
         let reason = tokio::select! {
             () = self.upstream.serve(session, client) => stats.own_reason(),
-            r = self.watch(relay, agent, secret_id, expires_at) => r,
+            r = self.watch(relay, agent, secret_id, approval.as_deref(), expires_at) => r,
         };
         let closed = SessionClose {
             reason,
@@ -466,6 +475,7 @@ impl PgListener {
         relay: &Relay,
         agent: AgentIdentity,
         secret_id: Uuid,
+        approval: Option<&str>,
         expires_at: i64,
     ) -> CloseReason {
         let agent_id = agent.agent_id;
@@ -491,9 +501,18 @@ impl PgListener {
                 .await
             {
                 Ok(g) => {
-                    failures = 0;
-                    if !allows_unlimited_relay(&g, secret_id, now) {
-                        return CloseReason::Revoked;
+                    let stands = match database_access(&g, secret_id, now) {
+                        Some(Effect::Allow) => Some(true),
+                        Some(Effect::Approve) => approved(relay, agent_id, approval).await,
+                        Some(Effect::Deny) | None => Some(false),
+                    };
+                    match stands {
+                        Some(true) => failures = 0,
+                        Some(false) => return CloseReason::Revoked,
+                        None => failures += 1,
+                    }
+                    if failures >= 3 {
+                        return CloseReason::Error;
                     }
                 }
                 Err(e) => {
@@ -606,7 +625,50 @@ impl PgListener {
     }
 }
 
-/// Binding → relay grant → address guard → decrypt (design decision 4).
+/// Whether the approval a session stands on still does; `None` when that can't be read. A session opened before the
+/// limits held databases has none, and ends.
+async fn approved(relay: &Relay, agent_id: Uuid, approval: Option<&str>) -> Option<bool> {
+    let Some(id) = approval else {
+        return Some(false);
+    };
+    let status = relay.approvals()?.status(agent_id, id).await?;
+    Some(status == Status::Approved)
+}
+
+/// What a connection held for a person's approval is asked with. A client opens connections as it needs them, so the
+/// approval is for the database and its user, and lasts.
+fn held_connection(agent: &AgentIdentity, binding: &PgBinding) -> HeldAction {
+    let port = binding.port.to_string();
+    let parts = [&binding.host, &port, &binding.database, &binding.user];
+    let sha256 = crate::approvals::digest(
+        b"locksmith.database.v1",
+        parts.map(|p: &String| p.as_bytes()),
+    );
+    let mut action = serde_json::json!({
+        "kind": "database",
+        "database": crate::approvals::shown_name(&binding.database),
+    });
+    if !binding.user.is_empty() {
+        action["role"] = crate::approvals::shown_name(&binding.user).into();
+    }
+    HeldAction {
+        agent_id: agent.agent_id,
+        token_jti: agent.jti,
+        secret_id: binding.secret_id,
+        rule_sha256: crate::approvals::limit_sha256("databases", Effect::Approve),
+        payload_sha256: sha256.clone(),
+        target_sha256: Some(sha256),
+        preview: serde_json::json!({
+            "method": "CONNECT",
+            "host": binding.host,
+            "path": format!("/{}", crate::approvals::shown_name(&binding.database)),
+            "action": action,
+        }),
+    }
+}
+
+/// Binding → relay grant and limits → address guard → a person's approval, when the limits ask → decrypt (design
+/// decision 4).
 async fn check(
     relay: &Relay,
     agent: AgentIdentity,
@@ -629,10 +691,13 @@ async fn check(
         }
     };
     let now = time::OffsetDateTime::now_utc();
-    if !allows_unlimited_relay(&grants, binding.secret_id, now) {
-        deny(relay, agent, binding, Outcome::NoGrant).await;
-        return Err(NOT_PERMITTED);
-    }
+    let access = match database_access(&grants, binding.secret_id, now) {
+        Some(a) if a != Effect::Deny => a,
+        _ => {
+            deny(relay, agent, binding, Outcome::NoGrant).await;
+            return Err(NOT_PERMITTED);
+        }
+    };
     drop(grants);
     let addrs = match egress::check_host(
         &binding.host,
@@ -661,6 +726,20 @@ async fn check(
             return Err(UNREACHABLE);
         }
     };
+    let mut approval_id = None;
+    if access == Effect::Approve {
+        match crate::approvals::ask(relay, held_connection(&agent, binding)).await {
+            Ok((id, mut pass)) => {
+                // It lasts, so there is no one-time pass to give back.
+                pass.used();
+                approval_id = id;
+            }
+            Err(refused) => {
+                deny(relay, agent, binding, Outcome::Denied).await;
+                return Err(Refusal::Held(refused));
+            }
+        }
+    }
     let request = CredentialRequest {
         agent,
         binding,
@@ -697,6 +776,7 @@ async fn check(
         user,
         password,
         expires_at: expires_at.map_or(token_exp, |end| end.min(token_exp)),
+        approval_id,
         hold,
         stats: Arc::default(),
     })
@@ -859,18 +939,22 @@ async fn write_message<S: AsyncWrite + Unpin, M: Message>(
     Ok(())
 }
 
-/// Answer a refusal with a fixed `FATAL` error (or nothing for I/O) and close.
+/// Answer a refusal with a `FATAL` error (or nothing for I/O) and close.
 async fn refuse<S: AsyncWrite + Unpin>(s: &mut S, r: Refusal) {
     tracing::info!(
         reason = r.slug(),
         "pg: connection closed before the upstream"
     );
-    if let Refusal::Answer { code, message, .. } = r {
-        let err = ErrorResponse::from(ErrorInfo::new(
-            "FATAL".to_owned(),
-            code.to_owned(),
-            message.to_owned(),
-        ));
+    let answer = match r {
+        Refusal::Io => None,
+        Refusal::Answer { code, message, .. } => Some((code, message.to_owned())),
+        Refusal::Held(refused) => Some((
+            sqlstate::INVALID_AUTHORIZATION,
+            refused.line("This connection", "Once approved, connect again."),
+        )),
+    };
+    if let Some((code, message)) = answer {
+        let err = ErrorResponse::from(ErrorInfo::new("FATAL".to_owned(), code.to_owned(), message));
         let _ = write_message(s, &err).await;
         let _ = s.flush().await;
     }

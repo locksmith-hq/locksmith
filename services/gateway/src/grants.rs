@@ -22,6 +22,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ls_agent_token::limits::{Effect, GitAccess, Limits, McpAccess};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tracing::Instrument;
@@ -310,9 +311,7 @@ pub fn limit_refusal(
     (!counter.take_all(&rates, secs)).then_some(LimitRefusal::RateLimited)
 }
 
-/// Whether the agent's relay grant for `secret_id` carries any limits (its own or its agent's). Only `/v1/relay`
-/// reads a call's method, host and path, so every other way of using a key (MCP upstreams, the Postgres and git
-/// relays, AWS delegation) refuses a key whose grant has limits, rather than letting it through unchecked.
+/// Whether the agent's grant for `secret_id` carries rules on its HTTP calls (its own or its agent's).
 pub fn limited(grants: &[Grant], secret_id: Uuid, mode: &str, now: OffsetDateTime) -> bool {
     grants.iter().any(|g| {
         g.secret_id == secret_id
@@ -322,9 +321,69 @@ pub fn limited(grants: &[Grant], secret_id: Uuid, mode: &str, now: OffsetDateTim
     })
 }
 
-/// [`allows_relay`] for the ways of using a key that don't check limits: a limited grant doesn't count.
-pub fn allows_unlimited_relay(grants: &[Grant], secret_id: Uuid, now: OffsetDateTime) -> bool {
-    allows_relay(grants, secret_id, now) && !limited(grants, secret_id, MODE_RELAY, now)
+/// The strictest thing the limits on the agent's grants for `secret_id` (each grant's own and the agent's) say of a
+/// kind of access; `open` when none limits it, and nothing without an unexpired grant.
+fn strictest<T: Ord + Copy>(
+    grants: &[Grant],
+    secret_id: Uuid,
+    mode: &str,
+    now: OffsetDateTime,
+    open: T,
+    says: impl Fn(&ls_agent_token::limits::Limits) -> T,
+) -> Option<T> {
+    grants
+        .iter()
+        .filter(|g| g.secret_id == secret_id && g.mode == mode && g.active_at(now))
+        .map(|g| g.limits.iter().map(&says).max().unwrap_or(open))
+        .max()
+}
+
+/// What the agent may do over Git with `secret_id`; nothing without a grant.
+pub fn git_access(grants: &[Grant], secret_id: Uuid, now: OffsetDateTime) -> Option<GitAccess> {
+    strictest(
+        grants,
+        secret_id,
+        MODE_RELAY,
+        now,
+        GitAccess::Allow,
+        Limits::git,
+    )
+}
+
+/// Whether the agent may connect to a database with `secret_id`; nothing without a grant.
+pub fn database_access(grants: &[Grant], secret_id: Uuid, now: OffsetDateTime) -> Option<Effect> {
+    strictest(
+        grants,
+        secret_id,
+        MODE_RELAY,
+        now,
+        Effect::Allow,
+        Limits::databases,
+    )
+}
+
+/// Whether the agent may get cloud credentials from `secret_id`; nothing without a delegate grant.
+pub fn cloud_access(grants: &[Grant], secret_id: Uuid, now: OffsetDateTime) -> Option<Effect> {
+    strictest(
+        grants,
+        secret_id,
+        MODE_DELEGATE,
+        now,
+        Effect::Allow,
+        Limits::cloud,
+    )
+}
+
+/// Whether the agent may use an MCP server that takes `secret_id`; the server's own rules decide the rest.
+pub fn allows_mcp(grants: &[Grant], secret_id: Uuid, now: OffsetDateTime) -> bool {
+    strictest(
+        grants,
+        secret_id,
+        MODE_RELAY,
+        now,
+        McpAccess::Rules,
+        Limits::mcp,
+    ) == Some(McpAccess::Rules)
 }
 
 /// Whether `grants` hold an unexpired relay grant for `secret_id` at `now`.
@@ -1055,9 +1114,10 @@ mod tests {
     }
 
     #[test]
-    fn a_limited_grant_is_no_grant_where_limits_cant_be_read() {
+    fn limits_answer_for_each_kind_of_access_and_the_strictest_holds() {
         let secret = Uuid::now_v7();
         let now = OffsetDateTime::now_utc();
+        let relay = |docs| vec![limited_grant(secret, docs, 1)];
         let none = vec![grant(secret, MODE_RELAY, None)];
         let empty = vec![limited_grant(
             secret,
@@ -1069,10 +1129,45 @@ mod tests {
             serde_json::json!([{"v": 1, "rules": [{"effect": "allow"}]}]),
             1,
         )];
-        assert!(allows_unlimited_relay(&none, secret, now));
-        assert!(allows_unlimited_relay(&empty, secret, now));
+        for open in [&none, &empty] {
+            assert_eq!(git_access(open, secret, now), Some(GitAccess::Allow));
+            assert_eq!(database_access(open, secret, now), Some(Effect::Allow));
+            assert!(allows_mcp(open, secret, now));
+        }
+        // Rules alone speak of HTTP calls: every other way of using the key is refused.
         assert!(allows_relay(&some, secret, now));
-        assert!(!allows_unlimited_relay(&some, secret, now));
+        assert_eq!(git_access(&some, secret, now), Some(GitAccess::Deny));
+        assert_eq!(database_access(&some, secret, now), Some(Effect::Deny));
+        assert!(!allows_mcp(&some, secret, now));
+
+        let v2 = |git: &str, databases: &str, mcp: &str| {
+            serde_json::json!({"v": 2, "rules": [{"effect": "deny"}], "git": git,
+                "databases": databases, "cloud": "approve", "mcp": mcp})
+        };
+        let agent = v2("approve_delete", "allow", "rules");
+        let one = relay(serde_json::json!([agent.clone()]));
+        assert_eq!(
+            git_access(&one, secret, now),
+            Some(GitAccess::ApproveDelete)
+        );
+        assert_eq!(database_access(&one, secret, now), Some(Effect::Allow));
+        assert!(allows_mcp(&one, secret, now));
+        let both = relay(serde_json::json!([
+            agent,
+            v2("approve_push", "approve", "deny")
+        ]));
+        assert_eq!(git_access(&both, secret, now), Some(GitAccess::ApprovePush));
+        assert_eq!(database_access(&both, secret, now), Some(Effect::Approve));
+        assert!(!allows_mcp(&both, secret, now));
+
+        // Cloud credentials are of a grant to delegate, and no grant is no access.
+        assert_eq!(cloud_access(&both, secret, now), None);
+        assert_eq!(git_access(&both, Uuid::now_v7(), now), None);
+        let mut delegate = both;
+        delegate[0].mode = MODE_DELEGATE.into();
+        assert_eq!(cloud_access(&delegate, secret, now), Some(Effect::Approve));
+        delegate[0].expires_at = Some(now - time::Duration::seconds(1));
+        assert_eq!(cloud_access(&delegate, secret, now), None);
     }
 
     #[test]

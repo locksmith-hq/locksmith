@@ -62,7 +62,8 @@ pub struct Reached {
 pub struct RelayUse {
     /// When its longest-running grant ends; `None`: it has no end.
     pub expires_at: Option<OffsetDateTime>,
-    /// The grant or the agent has rules on its calls. A way of using a secret that cannot check them must refuse.
+    /// The limits on the grant or the agent refuse it databases (a version 1 document with any rule does): no database
+    /// credential may be made for it. Where they ask a person first, the gateway asked before it came here.
     pub limited: bool,
 }
 
@@ -85,8 +86,8 @@ pub async fn relay_use(
     if held.is_empty() {
         return Ok(None);
     }
-    let agent_limited: Option<bool> = sql::query_scalar(concat!(
-        "SELECT coalesce(jsonb_array_length(a.limits -> 'rules') > 0, false) FROM agents a \
+    let agent = sql::query(concat!(
+        "SELECT a.limits::text AS limits FROM agents a \
          WHERE a.id = $1 AND NOT coalesce(",
         agent_refused!(),
         ", false)"
@@ -94,9 +95,12 @@ pub async fn relay_use(
     .bind(agent_id)
     .fetch_optional(c)
     .await?;
-    let Some(agent_limited) = agent_limited else {
+    let Some(agent) = agent else {
         return Ok(None);
     };
+    let refused =
+        |l: &ls_agent_token::limits::Limits| l.databases() == ls_agent_token::limits::Effect::Deny;
+    let agent_limited = limits_from_row(&agent)?.is_some_and(|l| refused(&l));
     Ok(Some(RelayUse {
         // `None` (no end) outlasts every date.
         expires_at: held
@@ -107,7 +111,7 @@ pub async fn relay_use(
         limited: agent_limited
             || held
                 .iter()
-                .any(|g| g.limits.iter().any(|(_, l)| !l.rules.is_empty())),
+                .any(|g| g.limits.iter().any(|(_, l)| refused(l))),
     }))
 }
 
@@ -247,10 +251,13 @@ pub async fn reached_among(
             .or_default()
             .push((grant_id, limits));
     }
-    for g in out.iter_mut().filter(|g| g.mode == GrantMode::Relay) {
+    for g in &mut out {
         let own = g.grant_id;
+        let relay = g.mode == GrantMode::Relay;
         let more = scope_limits.get(&g.secret_id).into_iter().flatten();
-        g.limits.extend(more.filter(|(on, _)| *on != own).cloned());
+        // Cloud credentials are a grant of their own; only a version 2 document speaks of them.
+        let applies = more.filter(|(on, limits)| *on != own && (relay || limits.v >= 2));
+        g.limits.extend(applies.cloned());
     }
     if let Some((reach, follows)) =
         policy::person_reach_among(c, source, org_id, agent_id, among).await?

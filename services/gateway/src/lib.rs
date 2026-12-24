@@ -27,6 +27,7 @@ pub mod egress;
 pub mod gcp_key;
 pub mod gcp_trust;
 pub mod git;
+mod git_push;
 pub mod github_app;
 pub mod github_app_setup;
 pub mod grants;

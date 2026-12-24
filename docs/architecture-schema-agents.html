@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Agents: grants, sessions, profile and budget all hang off one agent row</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. A grant ties one agent to one secret with a mode and an expiry; a scope grant (0055) ties it to every secret of one environment, or of a whole project, secrets added later included. <code>agent_grants.ends_with_giver</code> (0159, not drawn) marks a grant whose giver could use the secret only through a grant of their own: it works while theirs does.</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. A grant ties one agent to one secret with a mode and an expiry; a scope grant (0055) ties it to every secret of one environment, or of a whole project, secrets added later included. <code>agent_grants.ends_with_giver</code> (0160, not drawn) marks a grant whose giver could use the secret only through a grant of their own: it works while theirs does.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>
@@ -392,7 +392,7 @@
         <text x="348" y="696" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → secrets</text>
         <text x="52" y="720" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">expires_at</text>
         <text x="348" y="720" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
-        <text x="52" y="744" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 21 more (payload_sha256, target_sha256, request_body, pass_until, spent_at, …)</text>
+        <text x="52" y="744" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 22 more (kind, payload_sha256, target_sha256, request_body, pass_until, spent_at, …)</text>
       </svg>
     </div>
   </div>

@@ -298,7 +298,7 @@ impl Relay {
     }
 
     /// The console page where a person decides `approval_id`, when the console's address is known.
-    fn approval_link(&self, approval_id: &str) -> Option<String> {
+    pub(crate) fn approval_link(&self, approval_id: &str) -> Option<String> {
         self.console
             .as_ref()?
             .console_link(&format!("access/approvals/{approval_id}"))
@@ -504,6 +504,22 @@ pub(crate) fn error_slug_only(
     error_with(status, slug, None, None, request_id)
 }
 
+/// The answer to something held for a person's approval, or refused by one.
+#[track_caller]
+pub(crate) fn error_held(refused: &crate::approvals::Refused, request_id: &str) -> Response {
+    error_body(
+        refused.status(),
+        ErrorBody {
+            error: refused.slug,
+            reason: None,
+            approval_id: refused.approval_id.clone(),
+            approval_url: refused.approval_url.clone(),
+            message: ls_mcp_server::explain::sentence(refused.slug),
+            request_id: request_id.to_owned(),
+        },
+    )
+}
+
 #[track_caller]
 fn error_with(
     status: StatusCode,
@@ -512,18 +528,23 @@ fn error_with(
     sentence: Option<String>,
     request_id: &str,
 ) -> Response {
-    let mut r = (
+    error_body(
         status,
-        Json(ErrorBody {
+        ErrorBody {
             error: slug,
             reason,
             approval_id: None,
             approval_url: None,
             message: sentence,
             request_id: request_id.to_owned(),
-        }),
+        },
     )
-        .into_response();
+}
+
+#[track_caller]
+fn error_body(status: StatusCode, body: ErrorBody) -> Response {
+    let (slug, reason, request_id) = (body.error, body.reason, body.request_id.clone());
+    let mut r = (status, Json(body)).into_response();
     // Why, for the request's closing log line.
     ls_service::telemetry::Refusal {
         error_type: slug,
@@ -531,7 +552,7 @@ fn error_with(
         at: Some(std::panic::Location::caller()),
     }
     .note(&mut r);
-    if let Ok(v) = HeaderValue::from_str(request_id) {
+    if let Ok(v) = HeaderValue::from_str(&request_id) {
         r.headers_mut().insert("x-request-id", v);
     }
     r

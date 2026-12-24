@@ -1023,6 +1023,25 @@ async fn the_gateway_gets_each_tools_decision_and_the_check_agrees() {
         .await;
     r.expect(StatusCode::UNAUTHORIZED);
 
+    // Limits that deny the agent MCP servers close one its rules open; rules on HTTP calls alone (version 1) do too.
+    let v2 = |rules: Value, mcp: &str| json!({ "v": 2, "rules": rules, "git": "allow", "databases": "allow", "cloud": "allow", "mcp": mcp });
+    for (limits, reachable) in [
+        (v2(json!([]), "deny"), false),
+        (json!({ "v": 1, "rules": [{ "effect": "allow" }] }), false),
+        (v2(json!([{ "effect": "deny" }]), "rules"), true),
+        (Value::Null, true),
+    ] {
+        as_in(&w, "olga", x.id)
+            .put(
+                &format!("/v1/agents/{service}/limits"),
+                json!({ "limits": limits }),
+            )
+            .await
+            .expect(StatusCode::OK);
+        let limited = decisions(&w, x.id, server, service, tools.clone()).await;
+        assert_eq!(limited["reachable"], reachable, "{limits}");
+    }
+
     // A server that is off: no agent reaches it.
     as_in(&w, "olga", x.id)
         .patch(&format!("{SERVERS}/{server}"), json!({ "enabled": false }))

@@ -26,10 +26,11 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::app::{self, AppState};
+use crate::approvals::Held;
+use crate::approvals::testkit::{APPROVAL, StubApprovals, limits};
 use crate::audit::MemoryAudit;
 use crate::auth::testkit::StubJwks;
 use crate::auth::{AgentAuth, JwksSettings};
-use crate::aws_policy::AwsGrantScope;
 use crate::config::Bindings;
 use crate::decrypt::testkit::{FakeKms, FakeMaterial, seal};
 use crate::decrypt::{CacheSettings, Decryptor, DekCache};
@@ -104,6 +105,7 @@ struct Harness {
     token: String,
     audit: Arc<MemoryAudit>,
     material: Arc<FakeMaterial>,
+    approvals: Arc<StubApprovals>,
 }
 
 impl Harness {
@@ -150,6 +152,7 @@ impl Harness {
         let stub = Arc::new(StubGrants::default());
         stub.set(AGENT, grants);
         let audit = Arc::new(audit);
+        let approvals = Arc::new(StubApprovals::default());
         let relay = Relay::new(
             auth,
             stub,
@@ -169,6 +172,8 @@ impl Harness {
                 ..RelayOptions::default()
             },
         )
+        .with_approvals(approvals.clone())
+        .with_console_links(crate::approvals::testkit::console())
         .with_aws(AwsOptions { sts_endpoint: sts });
         let app =
             app::build(AppState::new(Arc::new(ReadyFlag::new(true))).with_relay(Arc::new(relay)));
@@ -177,6 +182,7 @@ impl Harness {
             token,
             audit,
             material,
+            approvals,
         }
     }
 
@@ -354,6 +360,105 @@ async fn aws_relay_only_grant_is_403() {
     assert_eq!(sts_calls(&sts).await, 0, "no STS call");
     let kinds: Vec<_> = h.audit.aws_events().iter().map(|e| e.kind).collect();
     assert_eq!(kinds, vec![AwsEventKind::Denied(Outcome::NoGrant); 2]);
+}
+
+#[tokio::test]
+async fn aws_credentials_wait_for_a_person_when_the_limits_say_so() {
+    let sts = mock_sts(sts_ok(MOCK_SECRET)).await;
+    let limited = |cloud: &str, sts: &str| {
+        let mut g = grant(VEND, "delegate", Some(s3_scope()));
+        g.limits = vec![limits("allow", "allow", cloud)];
+        Harness::start(
+            vec![binding(VEND, "r", true)],
+            vec![g],
+            Some(format!("{sts}/")),
+            MemoryAudit::default(),
+        )
+    };
+    let h = limited("deny", &sts.uri());
+    let (status, body) = h.post(json!({})).await;
+    assert_eq!(
+        (status, slug(&body).as_str()),
+        (StatusCode::FORBIDDEN, "limit_denied")
+    );
+    assert!(h.approvals.previews().is_empty());
+
+    let h = limited("approve", &sts.uri());
+    for (held, want) in [
+        (
+            Some(Held::Waiting(Some(APPROVAL.into()))),
+            "approval_required",
+        ),
+        (Some(Held::Denied(None)), "approval_denied"),
+        (Some(Held::Busy), "approvals_busy"),
+        (None, "approval_unavailable"),
+    ] {
+        *h.approvals.answer.lock().unwrap() = held;
+        let (_, body) = h.post(json!({})).await;
+        assert_eq!(slug(&body), want);
+        assert_eq!(
+            body.contains(&format!(
+                "https://console.test/#/access/approvals/{APPROVAL}"
+            )),
+            want == "approval_required",
+            "{body}"
+        );
+    }
+    assert_eq!(h.fetches(), 0, "no decrypt before a person said yes");
+    assert_eq!(sts_calls(&sts).await, 0);
+
+    h.approvals.answers(Held::Pass);
+    let (status, _) = h.post(json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let last = h.audit.aws_events().pop().unwrap();
+    assert_eq!(last.kind, AwsEventKind::Issued);
+    assert_eq!(last.approval_id.as_deref(), Some(APPROVAL));
+    assert!(h.approvals.released.lock().unwrap().is_empty());
+    let b = binding(VEND, "r", true);
+    let action = &h.approvals.previews()[0]["action"];
+    assert_eq!(action["role"], b.role_arn.as_str());
+    assert_eq!(action["duration_secs"], 900);
+    assert_eq!(action["allows"][0], s3_scope().actions[0].as_str());
+    // A longer life is another thing to approve.
+    h.post(json!({"duration_secs": 1800})).await;
+    {
+        let asked = h.approvals.asked.lock().unwrap();
+        assert_eq!(asked[0].payload_sha256, asked[1].payload_sha256);
+        assert_ne!(
+            asked[0].payload_sha256,
+            asked.last().unwrap().payload_sha256
+        );
+    }
+
+    // AWS issued nothing: the approval can be used again.
+    let down = mock_sts(ResponseTemplate::new(500)).await;
+    let h = limited("approve", &down.uri());
+    h.approvals.answers(Held::Pass);
+    let (status, _) = h.post(json!({})).await;
+    assert!(status.is_server_error());
+    tokio::task::yield_now().await;
+    assert_eq!(*h.approvals.released.lock().unwrap(), [APPROVAL]);
+}
+
+#[test]
+fn a_long_list_of_what_credentials_may_do_says_how_much_is_left_out() {
+    let many: Vec<String> = (0..30).map(|i| format!("s3:Get{i}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let agent = AgentIdentity {
+        agent_id: AGENT,
+        org_id: ORG,
+        jti: None,
+    };
+    let held = held_credentials(
+        &agent,
+        &binding(VEND, "r", true),
+        &scope(&many, &["arn:aws:s3:::b"]),
+        "{}",
+        900,
+    );
+    let allows = held.preview["action"]["allows"].as_array().unwrap();
+    assert_eq!(allows.len(), 20);
+    assert_eq!(allows[19], "and 12 more");
 }
 
 #[tokio::test]

@@ -794,8 +794,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         159,
+        "limits_beyond_http",
+        include_str!("../migrations/0159_limits_beyond_http.sql"),
+    ),
+    (
+        160,
         "grant_ends_with_giver",
-        include_str!("../migrations/0159_grant_ends_with_giver.sql"),
+        include_str!("../migrations/0160_grant_ends_with_giver.sql"),
     ),
 ];
 

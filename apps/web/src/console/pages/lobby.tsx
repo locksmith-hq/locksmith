@@ -51,7 +51,8 @@ const attentionOf = (ss: Secret[]) =>
   ss.flatMap((s) => {
     const out: { id: string; kind: Kind; s: Secret }[] = [];
     const add = (kind: Kind) => out.push({ id: `${s.id}-${kind}`, kind, s });
-    if (NOW - s.updated >= 90 * DAY) add("stale");
+    // A cloud role has no value to renew.
+    if (!s.cloudRole && NOW - s.updated >= 90 * DAY) add("stale");
     if (s.grants.some((g) => g.expires === null)) add("noexpiry");
     // A secret made this month is new, not unused.
     if (s.lastUsed === null && NOW - s.updated >= 30 * DAY) add("unused");
@@ -89,7 +90,7 @@ function Overview({ say }: PageProps) {
   const [all, setAll] = useState(false);
   const open = attentionOf(counted(secs));
   const shown = all ? open : open.slice(0, FIRST);
-  const ages = ageRows(counted(secs));
+  const ages = ageRows(counted(secs).filter((s) => !s.cloudRole));
   const grants = projects.map((p) => {
     const gs = counted(secs)
       .filter((s) => s.project === p.id)

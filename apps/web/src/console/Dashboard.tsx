@@ -71,11 +71,13 @@ export function dashboardOf({ sessions, secrets: all, agents, members, paused, e
       .map((k) => ({ name: k, count: keys.filter((x) => x === k).length }))
       .sort((a, b) => b.count - a.count);
   const age = (s: Secret) => (now - s.updated) / DAY;
+  // A cloud role has no value to grow old.
+  const valued = secrets.filter((s) => !s.cloudRole);
   const ages = [
-    { name: "< 7 days", count: secrets.filter((s) => age(s) < 7).length },
-    { name: "7–30 days", count: secrets.filter((s) => age(s) >= 7 && age(s) < 30).length },
-    { name: "30–90 days", count: secrets.filter((s) => age(s) >= 30 && age(s) < 90).length },
-    { name: "90+ days", count: secrets.filter((s) => age(s) >= 90).length },
+    { name: "< 7 days", count: valued.filter((s) => age(s) < 7).length },
+    { name: "7–30 days", count: valued.filter((s) => age(s) >= 7 && age(s) < 30).length },
+    { name: "30–90 days", count: valued.filter((s) => age(s) >= 30 && age(s) < 90).length },
+    { name: "90+ days", count: valued.filter((s) => age(s) >= 90).length },
   ];
   const expiringSoon = grants.filter((g) => g.expires !== null && g.expires > now && g.expires - now < DAY).length;
   const blocked = agents.filter((a) => blockOf(a)).length;
@@ -131,7 +133,7 @@ export function dashboardOf({ sessions, secrets: all, agents, members, paused, e
     // A chart with nothing to draw is left out until there is. A lone owner is not a breakdown of roles.
     charts: {
       sessions: perDaySeen || heat.some((r) => r.hours.some((n) => n > 0)),
-      ages: secrets.length > 0,
+      ages: valued.length > 0,
       roles: members.length > 1,
       projects: secrets.length > 0,
       agents: grants.length > 0,

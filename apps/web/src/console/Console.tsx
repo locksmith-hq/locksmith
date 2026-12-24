@@ -3937,7 +3937,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
           new Map(
             db.secrets
               .filter((s) => s.project === id && s.env === env)
-              .map((s) => [s.name, { id: s.id, version: s.version }]),
+              .map((s) => [s.name, { id: s.id, version: s.version, cloudRole: s.cloudRole }]),
           )
         }
         onImported={(done) =>

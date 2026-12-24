@@ -35,7 +35,7 @@ export interface ImportSecretsProps {
   project: string;
   env: string;
   /** The environment's secrets now, by name. */
-  existing: ReadonlyMap<string, { id: string; version: number }>;
+  existing: ReadonlyMap<string, { id: string; version: number; cloudRole?: boolean }>;
   onImported: (done: Imported[]) => void;
 }
 
@@ -43,6 +43,7 @@ const LABEL: Record<string, string> = {
   new: "New",
   replace: "New version",
   exists: "Already exists",
+  role: "AWS role, has no value",
   empty: "No value",
   duplicate: "Repeated below",
 };
@@ -101,7 +102,12 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
     );
   };
 
-  const outcome = (r: Row) => (r.status === "exists" ? (replace ? "replace" : "exists") : r.status);
+  const outcome = (r: Row) => {
+    if (r.status !== "exists") return r.status;
+    // It takes no value, so there is nothing to replace.
+    if (existing.get(r.name)?.cloudRole) return "role";
+    return replace ? "replace" : "exists";
+  };
   const todo = (rows ?? []).filter((r) => outcome(r) === "new" || outcome(r) === "replace");
 
   const run = async () => {
@@ -157,7 +163,7 @@ export function ImportSecrets({ open, onClose, project, env, existing, onImporte
     a[o] = (a[o] ?? 0) + 1;
     return a;
   }, {});
-  const skipped = (counts.exists ?? 0) + (counts.empty ?? 0) + (counts.duplicate ?? 0);
+  const skipped = (counts.exists ?? 0) + (counts.role ?? 0) + (counts.empty ?? 0) + (counts.duplicate ?? 0);
 
   if (!open) return null;
   return (

@@ -294,19 +294,33 @@ pub async fn logout_all(
         .map_err(down)?
         .ok_or_else(ApiError::unauthenticated)?;
     let sign_in = Tokens::decode(session.payload.expose()).and_then(|t| t.sign_in);
-    sessions.sign_out(&id).await.map_err(down)?;
-    let mut ended = sessions
-        .store()
-        .end_all(session.user_id)
-        .await
-        .map_err(down)?;
+    // This browser's own session ends last: when anything before it fails, the user can ask again.
+    let mut ended = 0;
     // The store files sessions by how the user signed in: end those of their other ways in too. A session older than
     // the list of devices names no user, and ends its own way's only.
     if let Some(sign_in) = sign_in {
         for owner in super::devices::sign_out_everywhere(&state, sign_in).await? {
-            ended += sessions.store().end_all(owner).await.map_err(down)?;
+            if owner != session.user_id {
+                ended += sessions.store().end_all(owner).await.map_err(down)?;
+            }
         }
     }
+    let own = sessions.store().handle(&id);
+    let listed = sessions
+        .store()
+        .list(session.user_id, OffsetDateTime::now_utc())
+        .await
+        .map_err(down)?;
+    for other in listed.iter().filter(|l| l.handle != own) {
+        sessions
+            .store()
+            .end_listed(session.user_id, &other.handle)
+            .await
+            .map_err(down)?;
+        ended += 1;
+    }
+    sessions.sign_out(&id).await.map_err(down)?;
+    ended += 1;
     tracing::info!(ended, "console sessions ended everywhere");
     Ok(signed_out())
 }

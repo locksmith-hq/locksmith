@@ -279,6 +279,7 @@ pub async fn remove(
             "This is the device you are using. Sign out from the account menu instead.",
         ));
     }
+    let live_on_it = !on_it.is_empty();
     state
         .db()
         .with_account(user_id, move |c| {
@@ -291,7 +292,8 @@ pub async fn remove(
                 .bind(device)
                 .fetch_one(&mut *c)
                 .await?;
-                if !known {
+                // A session made while its device was being forgotten can still be ended.
+                if !known && !live_on_it {
                     return Err(ApiError::not_found());
                 }
                 devices::revoke(c, user_id, Some(device), Some(own.bytes())).await?;

@@ -1143,6 +1143,53 @@ async fn an_outage_while_signing_a_device_out_leaves_it_on_the_list() {
     assert!(!phone.is_in(&s).await);
 }
 
+#[tokio::test]
+async fn signing_out_everywhere_can_be_asked_again_after_an_outage() {
+    let store = Arc::new(Flaky::default());
+    let s = setup_on(store.clone(), |s| s).await;
+    let (mac, phone) = two_devices(&s).await;
+    let mut tablet = Browser::new(MAC, "kc-tablet");
+    let github = json!({ "email": "alice@acme.test", "identity_provider": "github" });
+    tablet.open(&s, "alice-gh", github).await;
+    store.down.store(true, Ordering::Relaxed);
+    mac.call(&s, Method::POST, "/v1/auth/logout-all")
+        .await
+        .expect(StatusCode::SERVICE_UNAVAILABLE);
+    assert!(mac.is_in(&s).await, "still in, to ask again");
+    store.down.store(false, Ordering::Relaxed);
+    mac.call(&s, Method::POST, "/v1/auth/logout-all")
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    for browser in [&mac, &phone, &tablet] {
+        assert!(!browser.is_in(&s).await);
+    }
+}
+
+#[tokio::test]
+async fn a_forgotten_device_that_is_still_signed_in_can_be_signed_out() {
+    let s = setup().await;
+    let (mac, phone) = two_devices(&s).await;
+    let id = mac.devices(&s).await[1]["id"].as_str().unwrap().to_owned();
+    let uri = format!("/v1/me/devices/{id}");
+    // Its session was made while another request was forgetting the device.
+    s.world
+        .exec(
+            "UPDATE user_devices SET forgotten_at = now() WHERE ua_mobile OR user_agent LIKE '%iPhone%'",
+            &[],
+        )
+        .await;
+    let list = mac.devices(&s).await;
+    assert_eq!((list.len(), &list[1]["signed_in"]), (2, &json!(true)));
+    mac.call(&s, Method::DELETE, &uri)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert!(!phone.is_in(&s).await);
+    assert_eq!(mac.devices(&s).await.len(), 1);
+    mac.call(&s, Method::DELETE, &uri)
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}
+
 /// The in-memory store, which can stop ending sessions.
 #[derive(Default)]
 struct Flaky {
@@ -1189,6 +1236,9 @@ impl SessionStore for Flaky {
         self.inner.end_listed(user, handle).await
     }
     async fn end_all(&self, user: uuid::Uuid) -> Kept<usize> {
+        if self.down.load(Ordering::Relaxed) {
+            return Err(Unavailable);
+        }
         self.inner.end_all(user).await
     }
     async fn put_sign_in(&self, state: &str, p: &[u8], now: Time) -> Kept<bool> {

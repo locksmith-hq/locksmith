@@ -7,7 +7,7 @@ import { Workspace } from "./workspace";
 /**
  * Fills `owner`'s workspace and returns the ids by the name the API gives them in a path or body, for `contract.ts`.
  * `mcpUrl` is an MCP server the API can reach (the fake one of `mocks.ts`).
- * Every name it makes contains `mark`, so an answer that shows one to someone else is easy to find.
+ * Every name it makes contains `mark` (with underscores in a secret's), but the agent's: find that one by its id.
  */
 export async function furnish(
   owner: Person,
@@ -38,8 +38,12 @@ export async function furnish(
   const make = async (name: string, path: string, body: unknown, id = (b: { id: string }) => b.id) => {
     const r = await owner.call("POST", path, body);
     const text = await r.text();
-    if (r.ok()) ids[name] = id(JSON.parse(text) as { id: string });
-    else missing.push(`${name}: ${r.status()} ${text.slice(0, 200)}`);
+    const made = r.ok() ? id(JSON.parse(text) as { id: string }) : undefined;
+    if (made) ids[name] = made;
+    else
+      missing.push(
+        `${name}: ${r.status()} ${r.ok() ? `no id among ${Object.keys(JSON.parse(text) as object).join(", ")}` : text.slice(0, 200)}`,
+      );
   };
   const tier = { read: "allow", write: "hide", destructive: "hide" };
   const { project_id, environment_id } = ids;
@@ -71,7 +75,12 @@ export async function furnish(
     agent_id: agent.id,
     conditions: [{ claim: "repository", pattern: `acme/${mark}` }],
   });
-  await make("invite_id", "/v1/orgs/current/invites", { email: `${mark}@locksmith.test`, role: "member" });
+  await make(
+    "invite_id",
+    "/v1/orgs/current/invites",
+    { email: `${mark}@locksmith.test`, role: "member" },
+    (b) => (b as unknown as { invite: { id: string } }).invite.id,
+  );
   await make("access_id", `/v1/projects/${project_id}/production-access`, { user_id: owner.id, reason: mark });
   await make("connection_id", "/v1/connections", {
     name: `connection-${mark}`,

@@ -19,8 +19,15 @@ const DEV_ONLY = new Set(TARGET.name === "cloud" ? ["create_org"] : []);
 /** Looks at the invite's own token before the caller's. */
 const OWN_TOKEN = new Set(["accept_invite"]);
 const swept = all.filter((o) => !SKIP.has(o.id));
-/** Routes about a workspace's own things: an id in the path, other than the caller's own user. */
-const aboutARow = (o: Operation) => o.params.length > 0 && !o.path.startsWith("/v1/me/");
+/** The ids of the furnished workspace, without the words `ids` also holds (a version, a tool's name). */
+const rows = () => Object.values(ids).filter((id) => id.length > 13);
+/** Routes about a workspace's own things: an id in the path, or one of its ids in the query or body. */
+const aboutARow = (o: Operation, sent: string) =>
+  !o.path.startsWith("/v1/me/") && (o.params.length > 0 || rows().some((id) => sent.includes(id)));
+/** What an answer shows of the workspace: a name with the mark, however it is spelled, or an id the caller didn't send. */
+const shows = (answer: string, sent: string) =>
+  answer.toLowerCase().replaceAll("_", "-").includes(mark) ||
+  rows().some((id) => answer.includes(id) && !sent.includes(id));
 
 /** A list with nothing in it: what some lists of a project answer for one the caller has never heard of. */
 const empty = (body: string) => /^\{[^}]*"items":\[\]/.test(body);
@@ -82,9 +89,11 @@ test("someone of another workspace reaches nothing of this one", { tag: "@new-us
       const r = await outsider.send(org, o.method, path, body);
       const text = await r.text();
       const line = `${org === team.org ? "in it" : "from their own"}: ${o.method} ${o.path}: ${await outcome(r)}`;
-      if (text.toLowerCase().includes(mark)) reached.push(`shows a name: ${line}`);
-      else if (r.ok() && aboutARow(o) && !empty(text)) reached.push(line);
-      else if (aboutARow(o) && ![401, 403, 404].includes(r.status())) unproven.push(line);
+      const sent = `${decodeURIComponent(path)} ${JSON.stringify(body ?? "")}`;
+      if (shows(text, sent)) reached.push(`shows something of it: ${line}`);
+      else if (r.status() >= 500) reached.push(`fails: ${line}`);
+      else if (r.ok() && aboutARow(o, sent) && !empty(text)) reached.push(line);
+      else if (aboutARow(o, sent) && ![401, 403, 404].includes(r.status())) unproven.push(line);
     }
   for (const u of unproven) console.log(`refused for its shape, not its caller: ${u}`);
   await outsider.dispose();

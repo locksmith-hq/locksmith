@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The presets of the run-e2e skill on an install other than the local cloud stack. Sourced by scripts/e2e-dev.sh for
-# `--on onprem|dev`, which sets `root`, `logs`, `mode` and `playwright`. Only the product review runs there (its checks
-# take what differs from tests/playwright/stacks/target.ts); the suites need the local stack.
+# `--on onprem|dev`, which sets `root`, `logs`, `mode` and `playwright`. The product review runs there (its checks
+# take what differs from tests/playwright/stacks/target.ts), and `--full` on `onprem` adds the access check of every API
+# route; the other suites need the local stack.
 #   onprem  the self-hosted bundle as a customer runs it (infra/docker/compose.yaml), from this checkout's images or a
 #           release's (E2E_ONPREM_VERSION=0.1.1). --up starts it, --down throws it away with its data.
 #   dev     the deployed dev environment, a cloud install. Nothing is started. It needs E2E_DEV_URL, E2E_DEV_GATEWAY_URL,
@@ -13,9 +14,11 @@
 export E2E_REVIEW=1 E2E_SUMMARY=1
 # The suites `--quick` names (five words, first) do not run here: it builds every saved setup instead. The other presets
 # name the review themselves. What the caller added is passed on as it is.
+projects=(--project=review)
 case "${1:-}" in
   --project=web) shift 5; set -- -g "saved setup" "$@" ;;
   --project=review) shift ;;
+  *) if [ "$E2E_ON" = onprem ]; then projects+=(--project=api); fi ;;
 esac
 args=("$@")
 run() {
@@ -25,7 +28,7 @@ run() {
     E2E_MOCK_BIND="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
     export E2E_MOCK_BIND
   fi
-  playwright --project=review ${args[@]+"${args[@]}"}
+  playwright "${projects[@]}" ${args[@]+"${args[@]}"}
 }
 
 if [ "$E2E_ON" = dev ]; then

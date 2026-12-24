@@ -829,9 +829,6 @@ export const remote = {
   deleteMcpRule(serverId: string, ruleId: string) {
     return api!.deleteMcpRule(serverId, ruleId);
   },
-  checkMcpAccess(serverId: string, agentId: string) {
-    return api!.checkMcpAccess(serverId, agentId);
-  },
   previewMcpAccess(serverId: string, body: McpAccessPreviewRequest) {
     return api!.previewMcpAccess(serverId, body);
   },

@@ -286,8 +286,8 @@ export function ProjectMcp({ project }: PageProps) {
           <h2 className="mb-2 text-[15px] font-semibold">Rules for {name}</h2>
           {rules.length === 0 ? (
             <p className="text-muted-foreground small">
-              No rule names {name}. Add one on a server's Access rules tab; it can go no further than the server lets
-              projects go.
+              No rule names {name}. Add one on a server's Access tab; it can go no further than the server lets projects
+              go.
             </p>
           ) : (
             <RuleList rules={rules} servers={map.servers} label={`Rules for ${name}`} />

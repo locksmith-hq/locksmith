@@ -268,15 +268,9 @@ servers, their status and their tools, but only the rules that cover them: rules
 agents, for them, their groups, their projects and the agents they connected. They don't see which secret a server
 uses or its header.
 
-## Check access
-
-The **Check access** tab shows, for one agent, what it gets on each known tool and which rule decided it, or that no
-rule covers the tool. Use it after you change a rule. Owners and admins can check any agent; anyone else can check
-their own agents and the agents of their projects.
-
 ## See access across servers
 
-A server's pages answer who may use that one server. These answer the questions that span every server, with the
+A server's **Access** tab says who may use that one server. These answer the questions that span every server, with the
 same rules and the same evaluator the gateway uses:
 
 | Where | What it shows | Who sees it |

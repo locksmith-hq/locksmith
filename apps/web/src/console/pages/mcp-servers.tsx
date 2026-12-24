@@ -105,7 +105,6 @@ import {
   previewSummary,
   problemOf,
   REVIEWED_RISKS,
-  reasonLabel,
   serverIssues,
   STATUS_LABEL,
   hintsAbove,
@@ -114,7 +113,6 @@ import {
   ruleLabel,
   ruleProblems,
   rulesBySubject,
-  sampleCheck,
   samplePreview,
   sameDefaults,
   sampleState,
@@ -246,7 +244,6 @@ type Api = Pick<
   | "listMcpRules"
   | "createMcpRule"
   | "deleteMcpRule"
-  | "checkMcpAccess"
   | "previewMcpAccess"
   | "getAgentMcpAccess"
   | "getMcpAccessMap"
@@ -401,12 +398,6 @@ const sampleApi: Api = {
   deleteMcpRule: async (id, ruleId) => {
     const rows = sampleRows();
     rows.rules[id] = (rows.rules[id] ?? []).filter((r) => r.id !== ruleId);
-  },
-  checkMcpAccess: async (id, agent) => {
-    const rows = sampleRows();
-    const s = rows.servers.find((x) => x.id === id);
-    if (!s) return notFound();
-    return sampleCheck(s, rows.tools[id] ?? [], rows.rules[id] ?? [], agent);
   },
   previewMcpAccess: async (id, body) => {
     const rows = sampleRows();
@@ -1276,8 +1267,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
                       name={s.display_name}
                       actions={[
                         { label: "Tools", run: () => (location.hash = `${BASE}/${s.id}/tools`) },
-                        { label: "Access rules", run: () => (location.hash = `${BASE}/${s.id}/rules`) },
-                        { label: "Check access", run: () => (location.hash = `${BASE}/${s.id}/check`) },
+                        { label: "Access", run: () => (location.hash = `${BASE}/${s.id}/rules`) },
                         ...(admin
                           ? [{ label: "Settings", run: () => (location.hash = `${BASE}/${s.id}/settings`) }]
                           : []),
@@ -1301,8 +1291,7 @@ const TABS = [
   ["tools", "Tools"],
   ["skills", "Skills"],
   ["accounts", "Accounts"],
-  ["rules", "Access rules"],
-  ["check", "Check access"],
+  ["rules", "Access"],
   ["settings", "Settings"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -2152,7 +2141,7 @@ function RulesTab({
   const sorted = rulesBySubject(rules).flatMap((g) => g.rules);
   return (
     <>
-      <Head title="Access rules" />
+      <Head title="Access" />
       <Card className="mb-8 overflow-hidden pb-0">
         <CardHeader>
           <CardTitle>Default access</CardTitle>
@@ -2280,122 +2269,6 @@ function RulesTab({
             </TableBody>
           </Table>
         </div>
-      )}
-    </>
-  );
-}
-
-function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
-  const [agent, setAgent] = useState(agents[0]?.name ?? "");
-  const [result, setResult] = useState<McpAccessCheck | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState("");
-  // A read with nothing to confirm: the answer comes as soon as an agent is picked, the first one on arrival.
-  useEffect(() => {
-    if (!agent) return;
-    let on = true;
-    setBusy(true);
-    setFailed("");
-    call((r) => r.checkMcpAccess(server.id, subjectId("agent", agent))).then(
-      (c) => {
-        if (!on) return;
-        setBusy(false);
-        setResult(c);
-      },
-      (e: Error & { status?: number }) => {
-        if (!on) return;
-        setBusy(false);
-        setResult(null);
-        setFailed(
-          e.status === 404
-            ? "You can check your own agents and the agents of your projects. Ask an owner or admin to check this one."
-            : e.message,
-        );
-      },
-    );
-    return () => {
-      on = false;
-    };
-  }, [server.id, agent, rules]);
-  const decidedBy = ({ rule_id, reason, held_for_change }: McpAccessCheck["tools"][number]) => {
-    if (held_for_change) return "It changed since its review.";
-    const r = rule_id ? rules.find((x) => x.id === rule_id) : undefined;
-    if (r) return `${ruleLabel(r)}, for ${subjectInText(r, subjectName)}`;
-    return reasonLabel(reason) || "—";
-  };
-  return (
-    <>
-      <Head title="Check access" />
-      {agents.length === 0 ? (
-        <Empty icon="s_claude">No agents yet. Connect one under Agents first.</Empty>
-      ) : (
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <label htmlFor="check-agent" className="text-[13px] text-muted-foreground">
-            What does
-          </label>
-          <Dropdown
-            id="check-agent"
-            className="w-60"
-            value={agent}
-            onChange={(v) => {
-              setAgent(v);
-              setResult(null);
-            }}
-          >
-            {agents.map((a) => (
-              <Option key={a.name} value={a.name}>
-                {a.name}
-              </Option>
-            ))}
-          </Dropdown>
-          <span className="text-[13px] text-muted-foreground">get on {server.display_name}?</span>
-          {busy && <Spinner />}
-        </div>
-      )}
-      <Problem message={failed} />
-      {result && (
-        <>
-          <Alert className="mb-4" variant={result.reachable ? "default" : "destructive"}>
-            <AlertDescription>
-              {result.reachable
-                ? `${agent} sees ${server.display_name} and ${plural(
-                    result.tools.filter((t) => t.decision !== "hide").length,
-                    "tool",
-                  )}.`
-                : `${agent} does not see ${server.display_name} at all.`}
-            </AlertDescription>
-          </Alert>
-          {result.tools.length > 0 && (
-            <div className="table-wrap">
-              <Table aria-label={`What ${agent} gets`}>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Tool</TableHead>
-                    <TableHead>Decision</TableHead>
-                    <TableHead>Why</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {result.tools.map((t) => (
-                    <TableRow key={t.name}>
-                      <TableCell className="mono">{t.name}</TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            t.decision === "hide" ? "outline" : t.decision === "approve" ? "secondary" : "default"
-                          }
-                        >
-                          {decisionLabel(t.decision)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="small text-muted-foreground">{decidedBy(t)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </>
       )}
     </>
   );
@@ -2777,7 +2650,6 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
             onChange={(my_sign_in) => setServer({ ...server, my_sign_in })}
           />
         )}
-        {at === "check" && <CheckTab server={server} rules={rules} />}
         {at === "settings" && (
           <SettingsTab
             server={server}
@@ -2820,7 +2692,9 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
 /** Page: the list, or one server's tab (`sub` is `<id>/<tab>`). */
 export function McpServers({ sub, say }: PageProps) {
   const [id, tab] = (sub ?? "").split("/");
-  if (id) return <ServerPage key={id} id={decodeURIComponent(id)} tab={(tab ?? "tools") as Tab} say={say} />;
+  // "check" was a tab of its own: an old link to it opens Access.
+  const at = tab === "check" ? "rules" : (tab ?? "tools");
+  if (id) return <ServerPage key={id} id={decodeURIComponent(id)} tab={at as Tab} say={say} />;
   return <ServerList say={say} />;
 }
 

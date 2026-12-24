@@ -220,19 +220,6 @@ const fake = {
     truncated: false,
     unchanged_by: [],
   })),
-  checkMcpAccess: vi.fn(async () => ({
-    reachable: true,
-    tools: [
-      { name: "get_issue", decision: "allow" as const, rule_id: "r1", reason: null, held_for_change: false },
-      {
-        name: "merge_pull_request",
-        decision: "hide" as const,
-        rule_id: null,
-        reason: "no_rule",
-        held_for_change: false,
-      },
-    ],
-  })),
 };
 
 vi.mock("../live", () => ({
@@ -475,22 +462,11 @@ test("a group subject shows the Team plan notice instead of the rest of the form
   expect(within(form).getByRole("button", { name: "Add exception" })).toBeDisabled();
 });
 
-test("check access shows each tool's decision and the rule that decided", async () => {
+test("access is one tab, and an old link to the check opens it", async () => {
   render(<McpServers sub="s1/check" say={vi.fn()} />);
-  // The first agent is checked on arrival, with no button to press.
-  const table = await screen.findByRole("table", { name: /What .* gets/ });
-  expect(fake.checkMcpAccess).toHaveBeenCalledWith("s1", expect.stringMatching(/^id-/));
-  const rows = within(table).getAllByRole("row").slice(1);
-  expect(within(rows[0]!).getByText("Allowed")).toBeTruthy();
-  expect(within(rows[0]!).getByText(/Allow: queries only, for every agent/)).toBeTruthy();
-  expect(within(rows[1]!).getByText("Hidden")).toBeTruthy();
-  expect(within(rows[1]!).getByText("No exception covers it, and the default hides it.")).toBeTruthy();
-});
-
-test("checking an agent the caller may not see says who can check it", async () => {
-  fake.checkMcpAccess.mockRejectedValueOnce(Object.assign(new Error("Not found."), { status: 404 }));
-  render(<McpServers sub="s1/check" say={vi.fn()} />);
-  expect(await screen.findByText(/You can check your own agents and the agents of your projects/)).toBeTruthy();
+  expect(await screen.findByRole("table", { name: "Exceptions" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: /^Access/ })).toHaveAttribute("aria-current", "page");
+  expect(screen.queryByRole("link", { name: "Check access" })).toBeNull();
 });
 
 test("a refused read shows the API's message", async () => {

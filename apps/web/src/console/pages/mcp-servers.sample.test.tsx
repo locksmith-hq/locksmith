@@ -58,8 +58,7 @@ test("the list is searched by name and each row leads to its tabs", async () => 
   expect(screen.queryByRole("link", { name: /Team notes/ })).toBeNull();
   for (const [action, tab] of [
     ["Tools", "tools"],
-    ["Access rules", "rules"],
-    ["Check access", "check"],
+    ["Access", "rules"],
     ["Settings", "settings"],
   ] as const) {
     await user.click(screen.getByRole("button", { name: /GitHub/ }));
@@ -78,7 +77,7 @@ test("reviewing a tool sets its kind and takes it off what waits for a review", 
   expect(screen.getByRole("combobox", { name: "Operation of run_workflow" })).toHaveTextContent("Not set");
 });
 
-test("an exception for one agent on named tools is added, decides for that agent, and is deleted", async () => {
+test("an exception for one agent on named tools is added and deleted", async () => {
   open(`${GITHUB}/rules`);
   await user.click(await screen.findByRole("button", { name: /Add an exception/ }));
   const form = await screen.findByRole("form", { name: "Add an exception" });
@@ -98,18 +97,6 @@ test("an exception for one agent on named tools is added, decides for that agent
       .find((r) => r.textContent!.includes("Not this laptop"));
   expect(row()).toBeDefined();
 
-  open(`${GITHUB}/check`);
-  await screen.findByText("What does");
-  await user.click(document.querySelector("#check-agent")!);
-  await user.click(await screen.findByRole("option", { name: "claude-laptop" }));
-  const checked = await screen.findByRole("table", { name: /What .* gets/ });
-  const issue = within(checked)
-    .getAllByRole("row")
-    .find((r) => r.textContent!.includes("get_issue"))!;
-  expect(issue).toHaveTextContent(/Hidden|Denied/);
-
-  open(`${GITHUB}/rules`);
-  await screen.findByText(/Not this laptop/);
   await user.click(within(row()!).getByRole("button"));
   await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
   await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));

@@ -388,15 +388,6 @@ export function toolsInReviewOrder(tools: readonly McpServerTool[]): McpServerTo
   return [...tools].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
-/** Why a tool is hidden, in words. */
-export function reasonLabel(reason: string | null): string {
-  if (reason === "server_off") return "The server is turned off.";
-  if (reason === "default") return "The server's default access.";
-  if (reason === "no_rule") return "No exception covers it, and the default hides it.";
-  if (reason === "denied") return "A deny rule hides it.";
-  return reason ?? "";
-}
-
 export const decisionLabel = (d: McpAccessCheck["tools"][number]["decision"]) =>
   d === "allow" ? "Allowed" : d === "approve" ? "Held" : "Hidden";
 
@@ -1291,8 +1282,8 @@ function covers(r: McpRule, t: McpServerTool): boolean {
 /**
  * The sample console's check for an agent: rules for that agent and every rule that names no one apply, so the page
  * can show how a check reads. Every sample agent is a person's agent. The control plane answers the real one, with
- * people, groups and projects too. Sample data only: connected, the pages ask `GET /v1/mcp-servers/{id}/check` and the
- * access endpoints, and never call this; it is not a copy of the server's decision to keep in step, only enough to make
+ * people, groups and projects too. Sample data only: connected, the pages ask the access
+ * endpoints and never call this; it is not a copy of the server's decision to keep in step, only enough to make
  * the sample read right.
  */
 export function sampleCheck(

@@ -79,6 +79,12 @@ fn scope(actions: &[&str], resources: &[&str]) -> AwsGrantScope {
     }
 }
 
+fn aws_cloud() -> Cloud {
+    Cloud::Aws {
+        region: REGION.to_owned(),
+    }
+}
+
 fn s3_scope() -> AwsGrantScope {
     scope(&["s3:GetObject"], &["arn:aws:s3:::ls-bucket/*"])
 }
@@ -407,11 +413,15 @@ async fn aws_binding_without_vend_is_403() {
     );
     assert_eq!(h.fetches(), 0, "no decrypt");
     assert_eq!(sts_calls(&sts).await, 0, "no STS call");
-    let ev = h.audit.aws_events();
+    let ev = h.audit.cloud_events();
     assert_eq!(ev.len(), 1);
     assert_eq!(
-        (ev[0].kind, ev[0].secret_id, ev[0].region.as_str()),
-        (AwsEventKind::Denied(Outcome::Denied), NO_VEND, REGION)
+        (ev[0].kind, ev[0].secret_id, ev[0].cloud.clone()),
+        (
+            CloudEventKind::Denied(Outcome::Denied),
+            NO_VEND,
+            aws_cloud()
+        )
     );
 }
 
@@ -434,8 +444,8 @@ async fn aws_relay_only_grant_is_403() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(h.fetches(), 0, "no decrypt");
     assert_eq!(sts_calls(&sts).await, 0, "no STS call");
-    let kinds: Vec<_> = h.audit.aws_events().iter().map(|e| e.kind).collect();
-    assert_eq!(kinds, vec![AwsEventKind::Denied(Outcome::NoGrant); 2]);
+    let kinds: Vec<_> = h.audit.cloud_events().iter().map(|e| e.kind).collect();
+    assert_eq!(kinds, vec![CloudEventKind::Denied(Outcome::NoGrant); 2]);
 }
 
 #[tokio::test]
@@ -486,8 +496,8 @@ async fn aws_credentials_wait_for_a_person_when_the_limits_say_so() {
     h.approvals.answers(Held::Pass);
     let (status, _) = h.post(json!({})).await;
     assert_eq!(status, StatusCode::OK);
-    let last = h.audit.aws_events().pop().unwrap();
-    assert_eq!(last.kind, AwsEventKind::Issued);
+    let last = h.audit.cloud_events().pop().unwrap();
+    assert_eq!(last.kind, CloudEventKind::Issued);
     assert_eq!(last.approval_id.as_deref(), Some(APPROVAL));
     assert!(h.approvals.released.lock().unwrap().is_empty());
     let b = binding(VEND, "r", true);
@@ -558,9 +568,9 @@ async fn aws_empty_or_broad_grant_is_403() {
             (StatusCode::FORBIDDEN, want)
         );
         assert_eq!(h.fetches(), 0, "no decrypt");
-        let ev = h.audit.aws_events();
+        let ev = h.audit.cloud_events();
         assert_eq!(ev.len(), 1);
-        assert_eq!(ev[0].kind, AwsEventKind::Denied(Outcome::Denied));
+        assert_eq!(ev[0].kind, CloudEventKind::Denied(Outcome::Denied));
     }
     assert_eq!(sts_calls(&sts).await, 0, "no STS call");
 }
@@ -604,11 +614,11 @@ async fn aws_duration_floor_is_400_and_cap_is_clamped() {
         form.get("RoleSessionName").map(String::as_str),
         Some(format!("locksmith-{}", AGENT.simple()).as_str())
     );
-    let ev = h.audit.aws_events();
+    let ev = h.audit.cloud_events();
     assert_eq!(ev.len(), 1);
     assert_eq!(
         (ev[0].kind, ev[0].duration_secs),
-        (AwsEventKind::Issued, Some(1800))
+        (CloudEventKind::Issued, Some(1800))
     );
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["Version"], 1);
@@ -637,9 +647,9 @@ async fn aws_refusing_the_stored_key_is_a_fixed_slug() {
     );
     assert!(!body.contains("AccessDenied") && !body.contains("authorized"));
     assert_no_base(&body);
-    let ev = h.audit.aws_events();
+    let ev = h.audit.cloud_events();
     assert_eq!(ev.len(), 1);
-    assert_eq!(ev[0].kind, AwsEventKind::Denied(Outcome::UpstreamError));
+    assert_eq!(ev[0].kind, CloudEventKind::Denied(Outcome::UpstreamError));
     assert_no_base(&format!("{ev:?}"));
 
     // Unreachable STS: its own fixed slug.
@@ -672,8 +682,8 @@ async fn aws_response_carrying_the_base_credential_is_withheld() {
     );
     assert_no_base(&body);
     assert_eq!(
-        h.audit.aws_events()[0].kind,
-        AwsEventKind::Denied(Outcome::RedactionFailed)
+        h.audit.cloud_events()[0].kind,
+        CloudEventKind::Denied(Outcome::RedactionFailed)
     );
 }
 
@@ -889,16 +899,16 @@ async fn aws_floci_issues_scoped_credentials() {
         )
     );
 
-    let ev = h.audit.aws_events();
+    let ev = h.audit.cloud_events();
     assert_eq!(ev.len(), 1);
     assert_eq!(
         (
             ev[0].kind,
             ev[0].secret_id,
-            ev[0].region.as_str(),
+            ev[0].cloud.clone(),
             ev[0].duration_secs
         ),
-        (AwsEventKind::Issued, VEND, REGION, Some(1200))
+        (CloudEventKind::Issued, VEND, aws_cloud(), Some(1200))
     );
     assert_eq!(h.fetches(), 1, "one decrypt");
 }
@@ -972,7 +982,7 @@ async fn a_cloud_role_is_assumed_with_the_gateways_identity_and_no_stored_key() 
         format!("locksmith-{}", AGENT.simple())
     );
     assert!(asked[0]["Policy"].contains("s3:GetObject"));
-    assert_eq!(h.audit.aws_events().len(), 1);
+    assert_eq!(h.audit.cloud_events().len(), 1);
 }
 
 #[tokio::test]

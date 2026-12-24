@@ -346,7 +346,12 @@ function Summary({ f, secret, nameOf }: { f: Fields; secret: string; nameOf: (id
   } else if (f.kind === "gcp") {
     const as = f.account.trim();
     lines.push(`The gateway signs in to Google Cloud${as ? ` as ${as}` : ""} with its own identity. No key is stored.`);
-    lines.push("It adds a token to each call to a Google API. No Google credential reaches the agent.");
+    lines.push("It adds a token to each call to a Google API.");
+    lines.push(
+      f.vend
+        ? "Agents with a grant that allows delegation can also get a token that expires within the hour. It can do everything the service account can, and limits by method, host or path do not apply to it."
+        : "No Google credential reaches the agent.",
+    );
   } else {
     const role = `${f.roleArn.trim() || "the role"} in ${f.region || "the region"}`;
     lines.push(
@@ -734,12 +739,14 @@ function BindingPanel({
                     </ToggleGroup>
                   </Field>
                 )}
-                {f.kind === "aws" && (
+                {(f.kind === "aws" || f.kind === "gcp") && (
                   <Field orientation="horizontal">
                     <FieldContent>
                       <FieldLabel htmlFor="binding-vend">Hand credentials to the agent</FieldLabel>
                       <FieldDescription>
-                        Off: the gateway signs each call. On: the agent gets credentials that expire within the hour.
+                        {f.kind === "aws"
+                          ? "Off: the gateway signs each call. On: the agent gets credentials that expire within the hour."
+                          : "Off: the gateway signs in each call. On: the agent can also get a token that expires within the hour."}
                       </FieldDescription>
                     </FieldContent>
                     <Switch

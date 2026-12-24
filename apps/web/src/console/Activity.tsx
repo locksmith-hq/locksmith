@@ -33,6 +33,8 @@ const KIND_LABEL: Record<string, string> = {
   "git.denied": "Git access refused",
   "aws.credentials.issued": "AWS credentials issued",
   "aws.credentials.denied": "AWS credentials refused",
+  "gcp.credentials.issued": "Google Cloud credentials issued",
+  "gcp.credentials.denied": "Google Cloud credentials refused",
   "db.session.opened": "Database session opened",
   "db.session.closed": "Database session closed",
   "db.session.denied": "Database session refused",

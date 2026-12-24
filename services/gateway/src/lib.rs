@@ -26,6 +26,7 @@ pub mod decrypt;
 pub mod delivery;
 pub mod egress;
 pub mod gcp_calls;
+pub mod gcp_credentials;
 pub mod gcp_key;
 pub mod gcp_trust;
 pub mod git;

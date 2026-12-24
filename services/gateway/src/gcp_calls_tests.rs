@@ -6,6 +6,7 @@ fn binding() -> GcpBinding {
         provider: "projects/123/locations/global/workloadIdentityPools/agents/providers/locksmith"
             .into(),
         service_account: Some("reports@acme-prod.iam.gserviceaccount.com".into()),
+        vend: false,
         workspace: "org_1".into(),
         subject: "sec_1".into(),
     }
@@ -56,6 +57,7 @@ fn a_binding_names_one_provider_and_a_service_account() {
         ("org_1", "", "gcp_binding.subject"),
     ] {
         let b = GcpBinding {
+            vend: false,
             workspace: workspace.into(),
             subject: subject.into(),
             ..binding()

@@ -274,6 +274,11 @@ test("a Google binding is read back as it was saved, and belongs to its project"
   expect(specOf({ ...f, account: " " })).toEqual({ secret_id: S, provider: spec.provider });
   expect(problem({ ...f, cloudRole: false })).toMatch(/needs a cloud role/);
   expect(problem({ ...f, account: "me@example.com" })).toMatch(/service account's email/);
+  // Handing out a token is kept, and needs an account to be a token of.
+  const out = { ...b, spec: { ...spec, vend: true } };
+  expect(specOf(fieldsOf(out))).toEqual(out.spec);
+  expect(signInOf(out)).toBe("reports@acme.iam.gserviceaccount.com, tokens handed to the agent");
+  expect(problem({ ...fieldsOf(out), account: "" })).toMatch(/name one/);
   expect(domainOf(b)).toEqual({ key: "gcp:123", label: "Google Cloud project 123" });
   expect(targetOf(b)).toBe(spec.provider);
   expect(hostOf(b)).toBeNull();

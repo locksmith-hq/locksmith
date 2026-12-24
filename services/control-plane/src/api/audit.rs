@@ -868,6 +868,7 @@ mod tests {
             ("kms.key_created", "secrets"),
             ("relay.attempt", "gateway"),
             ("aws.credentials.issued", "gateway"),
+            ("gcp.credentials.issued", "gateway"),
             ("binding.pinned", "gateway"),
             ("grant.created", "gateway"),
             ("agents.paused", "gateway"),

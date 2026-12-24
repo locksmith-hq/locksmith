@@ -23,6 +23,7 @@ mod doctor_mcp;
 mod doctor_t8;
 mod doctor_workload;
 mod dotenv;
+mod gcp_cmd;
 mod git_cmd;
 mod hook_cmd;
 mod http_cmd;
@@ -147,6 +148,11 @@ enum Cmd {
     Aws {
         #[command(subcommand)]
         cmd: aws_cmd::AwsCmd,
+    },
+    /// Short-lived Google Cloud credentials for a command, from the gateway.
+    Gcp {
+        #[command(subcommand)]
+        cmd: gcp_cmd::GcpCmd,
     },
     /// Run the GitHub CLI with a token injected (contained: visible to `gh` only, output redacted).
     Gh(git_cmd::GhArgs),
@@ -320,6 +326,7 @@ fn run(cli: Cli) -> Result<ExitCode, Fail> {
         Some(Cmd::Git { cmd }) => git_cmd::run(cli.json, cmd),
         Some(Cmd::Gh(a)) => git_cmd::gh(a),
         Some(Cmd::Aws { cmd }) => aws_cmd::run(&ro, cmd),
+        Some(Cmd::Gcp { cmd }) => gcp_cmd::run(cmd),
         Some(Cmd::Db { cmd }) => db_cmd::run(cli.json, cmd),
         Some(Cmd::Token { cmd }) => http_cmd::token(cli.json, cmd),
         Some(Cmd::Http { cmd }) => http_cmd::http(&ro, cmd),

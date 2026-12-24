@@ -72,6 +72,7 @@ Neither prints a secret, a key's name, a header, a body or an address.
 | `smith gh -- <args>` | Run the GitHub CLI with a token only it sees; output is redacted. |
 | `smith db connect <name>` | A password-less local database endpoint, or a database behind the gateway with `--gateway`. |
 | `smith aws creds / setup / credential-process / teardown` | Short-lived AWS credentials, and a keyless AWS CLI profile. |
+| `smith gcp run -- <cmd>` | Runs a command with a short-lived Google Cloud token from the gateway. |
 
 ## Gateway
 

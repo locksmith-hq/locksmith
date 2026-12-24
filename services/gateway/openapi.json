@@ -170,6 +170,58 @@
         ],
         "type": "object"
       },
+      "GcpCredentials": {
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires_in": {
+            "description": "Seconds until expires_at",
+            "type": "integer"
+          },
+          "service_account": {
+            "description": "The service account the token acts as",
+            "type": "string"
+          },
+          "token_type": {
+            "const": "Bearer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "expires_at",
+          "service_account"
+        ],
+        "type": "object"
+      },
+      "GcpCredentialsRequest": {
+        "properties": {
+          "duration_secs": {
+            "description": "Requested lifetime; default 900, at most 3600, clamped to the grant",
+            "minimum": 900,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "secret_id": {
+            "description": "The binding's cloud role; needed when the agent can use more than one",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Grant": {
         "properties": {
           "allowed_origin": {
@@ -606,6 +658,57 @@
           }
         ],
         "summary": "Short-lived AWS credentials from STS for a bound role, in the AWS CLI credential_process format",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/v1/gcp/credentials": {
+      "post": {
+        "operationId": "create_gcp_credentials",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GcpCredentialsRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GcpCredentials"
+                }
+              }
+            },
+            "description": "The token (sensitive: short-lived, keep it in memory)"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "502": {
+            "$ref": "#/components/responses/Upstream"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "agent_token": []
+          }
+        ],
+        "summary": "A short-lived Google Cloud access token of a bound service account",
         "tags": [
           "agent"
         ]

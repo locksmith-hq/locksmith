@@ -411,6 +411,17 @@ fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
             " (the grant's rules do not allow this method or path; an owner or admin can change them on \
              the Grants page)"
         }
+        403 if error_slug(body) == "vend_disabled" => {
+            " (this key's binding does not hand credentials to agents; an owner or admin can turn that on \
+             on the Bindings page, or send the call with `smith relay`)"
+        }
+        403 if error_slug(body) == "grant_not_enforceable" => {
+            " (the access given is narrower than these credentials can be held to; send the call with \
+             `smith relay`, or ask an owner or admin for full access)"
+        }
+        400 if error_slug(body) == "binding_ambiguous" => {
+            " (this agent can use more than one: name one with --secret-id; `smith grants` lists them)"
+        }
         429 if error_slug(body) == "approvals_busy" => {
             " (too many calls already wait for an approval; try again once some are answered)"
         }
@@ -831,6 +842,64 @@ pub fn aws_credentials(st: &State, duration_secs: Option<u32>) -> Result<Zeroizi
     .map_err(|_| fail(DENIED))
 }
 
+/// A Google Cloud access token the gateway handed out. No `Debug`: it holds the token.
+pub struct GoogleToken {
+    /// Letters, digits and `-._~+/=` only.
+    pub access_token: Zeroizing<String>,
+    /// When it ends (Unix seconds, by this machine's clock).
+    pub expires_at: u64,
+    /// The service account it acts as.
+    pub service_account: String,
+}
+
+/// `POST /v1/gcp/credentials`: a short-lived access token of a bound service account. `secret_id` is the cloud role's
+/// internal id, needed when the agent can use more than one. A refusal says what to do next, as
+/// for a relayed call, and nothing else the server sent gets out.
+pub fn gcp_credentials(
+    st: &State,
+    secret_id: Option<&str>,
+    duration_secs: Option<u32>,
+) -> Result<GoogleToken> {
+    const UNUSABLE: &str = "the gateway's answer holds no usable Google Cloud credentials; run `smith doctor` to check";
+    let asked = now_unix();
+    let resp = send(
+        "gcp_credentials",
+        client()?
+            .post(format!("{}/v1/gcp/credentials", st.gateway_url))
+            .bearer_auth(st.token.expose_secret())
+            .header("content-type", "application/json")
+            .body(json!({ "secret_id": secret_id, "duration_secs": duration_secs }).to_string()),
+    )?;
+    let status = resp.status();
+    let raw = read_body(resp)?;
+    if !status.is_success() {
+        return Err(http_fail(status, &raw, "Google Cloud credentials"));
+    }
+
+    #[derive(Deserialize)]
+    struct In {
+        access_token: String,
+        expires_in: u64,
+        service_account: String,
+    }
+    let doc: In = serde_json::from_slice(&raw).map_err(|_| fail(UNUSABLE))?;
+    let access_token = Zeroizing::new(doc.access_token);
+    // Both go into a file and into HTTP answers, so nothing that would need escaping there.
+    let plain = |s: &str, also: &[u8]| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || also.contains(&b))
+    };
+    if !plain(&access_token, b"-._~+/=") || !plain(&doc.service_account, b"-.@") {
+        return Err(fail(UNUSABLE));
+    }
+    Ok(GoogleToken {
+        access_token,
+        expires_at: asked.saturating_add(doc.expires_in.min(3600)),
+        service_account: doc.service_account,
+    })
+}
+
 /// A secret's public id: `sec_` and 1 to 32 ASCII letters and digits.
 pub fn public_secret_id(s: &str) -> bool {
     s.strip_prefix("sec_").is_some_and(|rest| {
@@ -1159,6 +1228,44 @@ mod tests {
         ] {
             let s = Server::json(vec![(status, json!({"error": slug, "detail": "CANARY"}))]);
             let m = message(relay(&s.agent(), relay_of(None)));
+            assert!(m.contains(says) && m.contains(slug), "{slug}: {m}");
+            assert!(!m.contains("CANARY"), "{m}");
+        }
+    }
+
+    #[test]
+    fn google_credentials_come_out_whole_or_with_what_to_do_next() {
+        let answer = |token: &str, account: &str| json!({ "access_token": token, "expires_in": 900, "service_account": account });
+        let s = Server::json(vec![(
+            200,
+            answer("ya29.a-b_c", "a@b.iam.gserviceaccount.com"),
+        )]);
+        let t = gcp_credentials(&s.agent(), Some("id"), Some(900)).unwrap();
+        assert_eq!(t.access_token.as_str(), "ya29.a-b_c");
+        assert!((895..=900).contains(&(t.expires_at - now_unix())));
+
+        // Nothing that would break out of a file, a header or a JSON string.
+        for bad in [
+            answer("ya29\"", "a@b.example"),
+            answer("ya29\nx", "a@b.example"),
+            answer("", "a@b.example"),
+            answer("ya29", "a@b\r\nX: y"),
+            json!({ "error": "CANARY" }),
+        ] {
+            let s = Server::json(vec![(200, bad)]);
+            let m = message(gcp_credentials(&s.agent(), None, None));
+            assert!(m.contains("smith doctor") && !m.contains("CANARY"), "{m}");
+        }
+
+        for (status, slug, says) in [
+            (403, "approval_required", "once it is approved"),
+            (403, "vend_disabled", "Bindings page"),
+            (403, "grant_not_enforceable", "smith relay"),
+            (400, "binding_ambiguous", "--secret-id"),
+            (403, "no_grant", "smith grants"),
+        ] {
+            let s = Server::json(vec![(status, json!({"error": slug, "detail": "CANARY"}))]);
+            let m = message(gcp_credentials(&s.agent(), None, None));
             assert!(m.contains(says) && m.contains(slug), "{slug}: {m}");
             assert!(!m.contains("CANARY"), "{m}");
         }

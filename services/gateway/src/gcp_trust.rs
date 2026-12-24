@@ -108,6 +108,7 @@ pub(crate) async fn impersonate(
     google: &GoogleEndpoints,
     token: &str,
     email: &str,
+    lifetime_secs: i64,
 ) -> Result<Zeroizing<String>, &'static str> {
     let url = format!(
         "{}/v1/projects/-/serviceAccounts/{email}:generateAccessToken",
@@ -116,7 +117,7 @@ pub(crate) async fn impersonate(
     let resp = http
         .post(url)
         .header(reqwest::header::AUTHORIZATION, bearer(token)?)
-        .json(&json!({"scope": [SCOPE], "lifetime": format!("{LIFETIME_SECS}s")}))
+        .json(&json!({"scope": [SCOPE], "lifetime": format!("{lifetime_secs}s")}))
         .send()
         .await
         .map_err(|_| "transient")?;
@@ -212,7 +213,7 @@ async fn from_aws(
         .rsplit_once("/serviceAccounts/")
         .and_then(|(_, e)| e.strip_suffix(":generateAccessToken"))
         .ok_or("not_configured")?;
-    impersonate(http, &trust.google, &federated, email).await
+    impersonate(http, &trust.google, &federated, email, LIFETIME_SECS).await
 }
 
 /// The metadata server's token of the machine this gateway runs on, and how long it still lasts.
@@ -295,7 +296,7 @@ pub async fn sign_in(
         return Err("invalid");
     }
     let own = own_token(http, trust, now).await?;
-    let token = match impersonate(http, &trust.google, &own, email).await {
+    let token = match impersonate(http, &trust.google, &own, email, LIFETIME_SECS).await {
         Ok(t) => t,
         Err(e) => {
             if e == "not_configured" {

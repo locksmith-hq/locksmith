@@ -8193,7 +8193,7 @@ export interface components {
             agent_id: string;
             /**
              * @description The approval that let it through (`apv_...`; for `relay.attempt`, `relay.outcome`, `git.push`,
-             *     `db.session.opened` and `aws.credentials.issued`): the event then
+             *     `db.session.opened`, `aws.credentials.issued` and `gcp.credentials.issued`): the event then
              *     names it (`request_id`) and who gave it (`approved_by`).
              */
             approval_id?: string | null;
@@ -8226,7 +8226,7 @@ export interface components {
             duration_ms?: number | null;
             /**
              * Format: int32
-             * @description Lifetime of the vended credentials (`aws.credentials.*` only; required for `issued`).
+             * @description Lifetime of the credentials (`aws.credentials.*` and `gcp.credentials.*` only; required for `issued`).
              */
             duration_secs?: number | null;
             /**
@@ -9422,7 +9422,7 @@ export interface components {
          * @description The kind of a relay event.
          * @enum {string}
          */
-        RelayEventKind: "relay.attempt" | "relay.outcome" | "relay.denied" | "git.fetch" | "git.push" | "git.denied" | "aws.credentials.issued" | "aws.credentials.denied" | "db.session.denied" | "db.session.opened" | "db.session.closed" | "credential.issued";
+        RelayEventKind: "relay.attempt" | "relay.outcome" | "relay.denied" | "git.fetch" | "git.push" | "git.denied" | "aws.credentials.issued" | "aws.credentials.denied" | "gcp.credentials.issued" | "gcp.credentials.denied" | "db.session.denied" | "db.session.opened" | "db.session.closed" | "credential.issued";
         /**
          * @description The upstream request method.
          * @enum {string}

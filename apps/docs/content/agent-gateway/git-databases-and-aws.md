@@ -114,6 +114,36 @@ provider. Do it again when you change the key.
 - A token is used for up to an hour. After you remove trust in Google Cloud, it can work until then; removing the binding
   or the agent's access in Locksmith stops calls sooner.
 
+### Tools that need the credentials themselves
+
+Terraform, `gcloud` and Google's client libraries sign in on their own, so their calls cannot go through the gateway.
+Run them with a short-lived access token instead:
+
+```sh
+smith gcp run -- terraform plan
+```
+
+The tool finds the token by itself: the command answers it as Google's metadata server does, on an address that only
+this command and what it starts can use. `gcloud` gets a private file, which is removed when the command ends. No key
+exists.
+
+1. In the binding, enter a service account and turn on **Hand credentials to the agent**.
+2. Give the agent a grant that allows delegation. The console gives access through the gateway only, so do this with the
+   [HTTP API](../reference/http-api.md): `POST /v1/agents/{agent_id}/grants` with
+
+   ```json
+   { "secret_id": "...", "mode": "delegate", "scope": { "actions": ["*"], "resources": ["*"] } }
+   ```
+
+   Google cannot narrow a token, so a grant that names less than everything is refused. `max_duration_secs` in the
+   scope sets the longest a token can last.
+
+- The token can do everything the service account can. Give the account only the roles the agent needs.
+- The command and the agent that runs it can read the token. It ends after 15 minutes, or up to an hour with
+  `--duration-secs`, and is renewed while the command runs. It works until it ends, even after you remove the access.
+- With more than one cloud role, name one: `--secret-id GCP_REPORTS`.
+- `smith gcp run` works on macOS and Linux.
+
 ## Limit what an agent can do
 
 Open the agent in the console, choose **Limit what this agent can do**, and pick what it can do without asking:

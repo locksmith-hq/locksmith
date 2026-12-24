@@ -447,6 +447,16 @@ fn granted_key(grants: &serde_json::Value, wanted: &str) -> Result<(String, Opti
     }
 }
 
+/// The internal id of the key `wanted` names among those the agent may be handed credentials of.
+pub fn delegated_key(st: &State, wanted: &str) -> Result<String, Fail> {
+    let mut grants = ls_connector::grants(st)?;
+    if let Some(rows) = grants["grants"].as_array_mut() {
+        // A key can also be granted for calls through the gateway, in a row of its own.
+        rows.retain(|g| g["mode"] == "delegate");
+    }
+    granted_key(&grants, wanted).map(|(id, _)| id)
+}
+
 pub fn relay(json: bool, a: RelayArgs) -> Result<ExitCode, Fail> {
     let st = State::load_fresh()?;
     let wanted = a.secret_id.trim();

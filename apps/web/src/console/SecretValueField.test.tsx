@@ -30,7 +30,7 @@ test("a value the gateway could not relay says so before it is saved", () => {
   const { rerender } = render(<SecretValueField />);
   const typed = () => fireEvent.input(screen.getByLabelText("Value"), { target: { value: "1234567" } });
   typed();
-  expect(screen.getByText(/agents cannot use it through the gateway/)).toBeTruthy();
+  expect(screen.getByText(/agents cannot use it through Locksmith/)).toBeTruthy();
   fireEvent.input(screen.getByLabelText("Value"), { target: { value: "12345678" } });
   expect(screen.queryByText(/agents cannot use it/)).toBeNull();
   // A value shared with a person never goes through the gateway.

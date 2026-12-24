@@ -4,8 +4,8 @@ export const ADMIN_PAUSE = "admin.agents";
 /** What an admin hold can stop, as the console offers it (the core checks these three). */
 export const STOPS = [
   { id: "changes", label: "Changes", about: "Every change in the workspace. Reading, export and unlock keep working." },
-  { id: "agents", label: "Agents", about: "Every agent is refused, the gateway and the agent MCP endpoint included." },
-  { id: "relay", label: "Relayed requests", about: "The gateway relays nothing. Everything else keeps working." },
+  { id: "agents", label: "Agents", about: "Every call an agent makes is refused." },
+  { id: "relay", label: "Relayed requests", about: "Locksmith relays nothing. Everything else keeps working." },
 ] as const;
 
 /** Whether owners and admins place and lift this hold from the console: only `admin.*` keys are theirs. */

@@ -111,7 +111,7 @@ test("an exception for one agent on named tools is added, decides for that agent
   await user.click(within(row()!).getByRole("button"));
   await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
   await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
-  await waitFor(() => expect(say).toHaveBeenCalledWith("Exception deleted. The gateway applies it within seconds."));
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Exception deleted. Locksmith applies it within seconds."));
   await waitFor(() => expect(row()).toBeUndefined());
 });
 

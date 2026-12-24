@@ -425,6 +425,7 @@ pub(crate) mod tests {
                 None,
             )
             .unwrap(),
+            mcp_apps: Default::default(),
             control_plane,
             jwks,
             unwrapper: Arc::new(transit),

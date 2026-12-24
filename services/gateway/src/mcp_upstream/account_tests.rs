@@ -263,6 +263,7 @@ fn accounts_app(
         kms,
         decryptor,
         http,
+        Default::default(),
     )));
     crate::app::build(
         AppState::new(Arc::new(ReadyFlag::new(true)))

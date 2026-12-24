@@ -25,13 +25,13 @@ const KINDS: [kind: BindingKind, label: string, about: string][] = [
   ["http", "HTTP API", "Calls to one https origin get the secret in a header."],
   ["git", "Git", "Clone, fetch or push to repositories on one host."],
   ["aws", "AWS role", "Short-lived AWS credentials from assuming one role."],
-  ["gcp", "Google Cloud", "Google Cloud calls the gateway signs in, with no stored key."],
-  ["mcp", "MCP server", "An upstream MCP server agents reach through the gateway."],
+  ["gcp", "Google Cloud", "Google Cloud calls Locksmith signs in, with no stored key."],
+  ["mcp", "MCP server", "An upstream MCP server agents reach through Locksmith."],
 ];
 export const kindLabel = (k: BindingKind) => KINDS.find(([x]) => x === k)?.[1] ?? k;
 
 /**
- * How the gateway signs in. `bearer`, `header` and `custom` fill in one header from a template (spec `header` and
+ * Sign-in method. `bearer`, `header` and `custom` fill in one header from a template (spec `header` and
  * `template`); `basic`, `query` and `oauth` are the SB-1/SB-5 auth types (spec `auth`), which combine the key with a
  * username or client id kept as a typed value or as another secret, exactly as people saved them. MCP upstreams take
  * the header types only.
@@ -302,7 +302,7 @@ export type FieldName =
 /** Every problem a person can fix before saving, by field. The API checks everything again. */
 export function problems(f: Fields): Partial<Record<FieldName, string>> {
   const p: Partial<Record<FieldName, string>> = {};
-  if (!f.secretId) p.secret = "Pick the secret the gateway uses.";
+  if (!f.secretId) p.secret = "Pick the secret Locksmith uses.";
   if (f.kind === "http" || f.kind === "mcp") {
     const u = f.kind === "http" ? f.origin : f.url;
     let url: URL | null = null;
@@ -311,7 +311,7 @@ export function problems(f: Fields): Partial<Record<FieldName, string>> {
     } catch {
       p.origin = f.kind === "http" ? "A full https address, like https://api.example.com." : "A full https address.";
     }
-    if (url && url.protocol !== "https:") p.origin = "The gateway only sends a secret over https.";
+    if (url && url.protocol !== "https:") p.origin = "Locksmith only sends a secret over https.";
     else if (url && f.kind === "http" && url.pathname !== "/")
       p.origin = "Just the host, with no path: https://host or https://host:port.";
     if (f.kind === "mcp" && !HEADER_AUTH.includes(f.auth))
@@ -534,8 +534,8 @@ export function usageOf(b: Binding): string {
     return services.includes("push") ? "Clone, fetch and push" : "Clone and fetch";
   }
   if (b.kind === "gcp")
-    return `${str(s["service_account"]) || "The cloud role itself"}, ${s["vend"] === true ? "tokens handed to the agent" : "calls signed in by the gateway"}`;
-  return `${str(s["region"])}${s["vend"] === true ? ", credentials handed to the agent" : ", calls signed by the gateway"}`;
+    return `${str(s["service_account"]) || "The cloud role itself"}, ${s["vend"] === true ? "tokens handed to the agent" : "calls signed in by Locksmith"}`;
+  return `${str(s["region"])}${s["vend"] === true ? ", credentials handed to the agent" : ", calls signed by Locksmith"}`;
 }
 
 /**

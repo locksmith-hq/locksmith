@@ -25,9 +25,9 @@
 //! same way and has it take the old one's place (`PUT /internal/v1/connections/{id}/oauth-credential`). A run that
 //! finds the lease held waits for the other run's token set.
 //!
-//! Signing in to an MCP server (provider `mcp`) takes the same steps, with two differences: there is no app to set
-//! up, because the gateway finds the server's authorization server and registers Locksmith there on the way out
-//! ([`crate::mcp_oauth`]), and the token set belongs to one user's account, sealed to the workspace's key.
+//! Signing in to an MCP server (provider `mcp`) takes the same steps, with two differences: the gateway finds the
+//! server's authorization server and registers Locksmith there on the way out ([`crate::mcp_oauth`]), so only a vendor
+//! that takes no registration needs an app ([`crate::mcp_apps`]), and the token set belongs to one user's account, sealed to the workspace's key.
 //!
 //! Every failure is a short code; nothing here logs or returns a token, a code, a state or a verifier.
 
@@ -57,6 +57,7 @@ use zeroize::Zeroizing;
 
 use crate::decrypt::{CacheSettings, ControlPlane, Decryptor, DekCache, Unwrapper};
 use crate::github_app::{self, GithubApp};
+use crate::mcp_apps::McpApps;
 use crate::mcp_oauth;
 use crate::reseal::ResealStore;
 use crate::sync_run::ManifestLookup;
@@ -90,6 +91,8 @@ pub struct Apps {
     /// Set at start from the environment or the app file, or later by the manifest flow
     /// ([`crate::github_app_setup`]).
     github: std::sync::RwLock<Option<Arc<GithubApp>>>,
+    /// The apps users sign in to MCP servers with.
+    pub mcp: Arc<McpApps>,
 }
 
 /// `LOCKSMITH_OAUTH_GITLAB` for `gitlab`.
@@ -136,6 +139,7 @@ impl Apps {
         Ok(Self {
             apps,
             github: std::sync::RwLock::new(github),
+            mcp: Arc::new(McpApps::from_lookup(&get)?),
         })
     }
 
@@ -184,7 +188,7 @@ impl Apps {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.apps.is_empty() && self.github().is_none()
+        self.apps.is_empty() && self.github().is_none() && self.mcp.is_empty()
     }
 }
 
@@ -566,6 +570,9 @@ struct NewClient<'a> {
     secret: Option<SealedSet>,
     #[serde(skip_serializing_if = "Option::is_none")]
     secret_expires_at: Option<i64>,
+    /// Where the user chooses what the app may reach.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    install_url: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     scope: Option<&'a str>,
     resource: &'a str,
@@ -588,6 +595,8 @@ async fn start_mcp(
     // A client registered for another address of this gateway would be refused.
     if let Some(client) = &mcp.client
         && (client.manual || client.redirect_uri == redirect)
+        // The install's app may have been replaced since.
+        && (!client.install_app || state.apps.mcp.secret(client).is_some())
     {
         return mcp_oauth::authorize_url(client, flow_state, &flow.code_challenge, &redirect)
             .ok_or("store");
@@ -597,13 +606,20 @@ async fn start_mcp(
         local: state.local_test_provider,
     };
     let found = reach.discover(&mcp.url).await?;
+    let mut install_url = None;
     let got = match &mcp.manual_client_id {
         Some(id) => mcp_oauth::manual(&found, id.clone(), mcp.manual_client_confidential),
-        None => {
-            reach
-                .register(&found, &redirect, &at(public, mcp_oauth::CLIENT_PATH))
-                .await?
-        }
+        None => match state.apps.mcp.registered(&mcp.url, &found) {
+            Some((app, url)) => {
+                install_url = url;
+                app
+            }
+            None => {
+                reach
+                    .register(&found, &redirect, &at(public, mcp_oauth::CLIENT_PATH))
+                    .await?
+            }
+        },
     };
     let secret = match &got.secret {
         Some(s) => {
@@ -621,6 +637,7 @@ async fn start_mcp(
         token_auth: got.token_auth,
         secret,
         secret_expires_at: got.secret_expires_at,
+        install_url,
         scope: found.scope.as_deref(),
         resource: &found.resource,
         iss_required: found.iss_required,
@@ -644,6 +661,7 @@ async fn start_mcp(
         iss_required: found.iss_required,
         redirect_uri: redirect.clone(),
         manual: got.source == mcp_oauth::Source::Manual,
+        install_app: got.source == mcp_oauth::Source::InstallApp,
     };
     mcp_oauth::authorize_url(&client, flow_state, &flow.code_challenge, &redirect).ok_or("store")
 }
@@ -765,7 +783,7 @@ async fn exchange(
                 state.unwrapper.clone(),
                 Arc::new(DekCache::new(CacheSettings::default())),
             );
-            secret = client_secret(&decryptor, client).await?;
+            secret = client_secret(&decryptor, &state.apps.mcp, client).await?;
             Vendor::Mcp {
                 client,
                 secret: secret.as_ref(),
@@ -789,8 +807,16 @@ async fn exchange(
 /// The secret of Locksmith's client at an MCP server's authorization server, when it has one.
 pub(crate) async fn client_secret(
     decryptor: &Decryptor,
+    apps: &McpApps,
     client: &mcp_oauth::Client,
 ) -> Result<Option<SecretString>, &'static str> {
+    if client.install_app {
+        // Gone or replaced: a sign-in made with it can end only in a new one.
+        return apps
+            .secret(client)
+            .map(|s| Some(s.clone()))
+            .ok_or("client_refused");
+    }
     let Some(id) = client.secret_credential_id else {
         return Ok(None);
     };
@@ -830,7 +856,14 @@ impl Vendor<'_> {
                 token_request(http, &ep.token_url, Some(app), &form, keep_refresh).await
             }
             Self::Mcp { client, secret } => {
-                let basic = mcp_oauth::client_auth(client, *secret, &mut form)?;
+                let basic = mcp_oauth::client_auth(client, *secret, &mut form).map_err(|e| {
+                    // The install's app is gone or was replaced: only a new sign-in helps.
+                    if client.install_app {
+                        "client_refused"
+                    } else {
+                        e
+                    }
+                })?;
                 ask_token(
                     http,
                     &client.token_endpoint,
@@ -999,6 +1032,26 @@ pub(crate) async fn token_request(
         .map_err(|e| if e == "client_refused" { "auth" } else { e })
 }
 
+/// GitHub answers `200` to a request it refuses, with an `error` of its own.
+fn refused_with_200(raw: &[u8]) -> &'static str {
+    #[derive(Deserialize)]
+    struct Refusal {
+        error: String,
+    }
+    match serde_json::from_slice::<Refusal>(raw) {
+        Ok(r) if r.error == "incorrect_client_credentials" => "client_refused",
+        Ok(r)
+            if matches!(
+                r.error.as_str(),
+                "bad_verification_code" | "bad_refresh_token"
+            ) =>
+        {
+            "auth"
+        }
+        _ => "invalid",
+    }
+}
+
 /// [`token_request`], telling a refused client (`client_refused`) from a refused code or refresh token.
 async fn ask_token(
     http: &reqwest::Client,
@@ -1052,7 +1105,7 @@ async fn ask_token(
         429 => return Err("rate_limited"),
         _ => return Err("transient"),
     }
-    let w: TokenWire = serde_json::from_slice(&raw).map_err(|_| "invalid")?;
+    let w: TokenWire = serde_json::from_slice(&raw).map_err(|_| refused_with_200(&raw))?;
     if w.access_token.is_empty() {
         return Err("invalid");
     }

@@ -72,7 +72,7 @@ async fn available(state: &AppState) -> Result<Vec<String>, ApiError> {
         tracing::warn!(reason = e.reason(), "gateway OAuth apps unavailable");
         ApiError::new(
             Kind::Unavailable,
-            "the gateway did not say which sign-ins it offers",
+            "Locksmith did not say which sign-ins it offers",
         )
     })?;
     Ok(providers.into_iter().filter(|p| offers_oauth(p)).collect())
@@ -313,6 +313,10 @@ pub struct OAuthFlow {
     /// Once done, for a sign-in to a saved MCP server (provider `mcp`): the caller's account there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<Uuid>,
+    /// Once done, for an MCP server signed in to with Locksmith's own app: where the caller chooses what the app may
+    /// reach, such as a GitHub App's repositories.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_url: Option<String>,
 }
 
 #[utoipa::path(
@@ -341,6 +345,8 @@ pub async fn get_flow(
             Box::pin(async move {
                 let row = sql::query(
                     "SELECT project_id, provider, status, reason, credential_id, mcp_account_id, \
+                         (SELECT o.install_url FROM mcp_oauth_clients o WHERE o.id = mcp_oauth_client_id) \
+                             AS install_url, \
                          created_at < now() - make_interval(secs => $3) AS past \
                      FROM integration_oauth_flows WHERE id = $1 AND created_by IS NOT DISTINCT FROM $2",
                 )
@@ -370,6 +376,10 @@ pub async fn get_flow(
                     reason,
                     account_id: (status == "done")
                         .then(|| row.try_get::<Option<Uuid>, _>("mcp_account_id"))
+                        .transpose()?
+                        .flatten(),
+                    install_url: (status == "done")
+                        .then(|| row.try_get::<Option<String>, _>("install_url"))
                         .transpose()?
                         .flatten(),
                     credential_ref: (status == "done" && !mcp)

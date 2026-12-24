@@ -6559,6 +6559,13 @@
           "id": {
             "type": "string"
           },
+          "install_url": {
+            "description": "Where the caller chooses what Locksmith's app may reach there, such as a GitHub App's repositories.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "is_default": {
             "description": "The account the caller's agents use when none is picked for them.",
             "type": "boolean"
@@ -6907,7 +6914,8 @@
         "enum": [
           "registered",
           "metadata_document",
-          "manual"
+          "manual",
+          "install_app"
         ],
         "type": "string"
       },
@@ -7155,6 +7163,10 @@
           "client_id": {
             "type": "string"
           },
+          "install_app": {
+            "description": "The install's own app at the vendor: the gateway has its secret.",
+            "type": "boolean"
+          },
           "iss_required": {
             "type": "boolean"
           },
@@ -7203,7 +7215,8 @@
           "resource",
           "iss_required",
           "redirect_uri",
-          "manual"
+          "manual",
+          "install_app"
         ],
         "type": "object"
       },
@@ -9461,6 +9474,14 @@
             "maxLength": 2048,
             "type": "string"
           },
+          "install_url": {
+            "description": "For the install's own app: where its users choose what it may reach.",
+            "maxLength": 2048,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "iss_required": {
             "type": "boolean"
           },
@@ -10565,6 +10586,13 @@
           },
           "id": {
             "type": "string"
+          },
+          "install_url": {
+            "description": "Once done, for an MCP server signed in to with Locksmith's own app: where the caller chooses what the app may\nreach, such as a GitHub App's repositories.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "provider": {
             "type": "string"

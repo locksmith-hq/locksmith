@@ -597,7 +597,7 @@ pub async fn approve(
                     ),
                     ResealError::Setup | ResealError::Unavailable => ApiError::new(
                         Problem::Unavailable,
-                        "The gateway could not restore this version. The change still waits; try again.",
+                        "Locksmith could not restore this version. The change still waits; try again.",
                     ),
                 });
             }

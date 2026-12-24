@@ -1014,17 +1014,17 @@ fn check_refused(provider: &str, reason: &str) -> String {
         "rate_limited" => format!("{provider} is limiting requests: try again in a minute"),
         "transient" => format!("{provider} did not answer in time: try again"),
         "egress_denied" => {
-            "that address is private or internal, and this gateway may not reach it".to_owned()
+            "that address is private or internal, and Locksmith may not reach it".to_owned()
         }
         "decrypt" => {
-            "the gateway could not open the sign-in secret: check that it has a value".to_owned()
+            "Locksmith could not open the sign-in secret: check that it has a value".to_owned()
         }
         "expired" => "the check took too long to start: try again".to_owned(),
         "unsupported" => format!("{provider} connections cannot be checked by this gateway yet"),
         "not_configured" => format!(
             "this gateway is not set up for this sign-in to {provider}: an administrator gives it the app or cloud identity it signs in with"
         ),
-        _ => format!("the gateway could not sign in to {provider}"),
+        _ => format!("Locksmith could not sign in to {provider}"),
     }
 }
 
@@ -1187,7 +1187,7 @@ async fn verify(
                 "gateway_unavailable".to_owned(),
                 Err(ApiError::new(
                     Kind::Unavailable,
-                    "the gateway did not answer, so the connection could not be checked: try again",
+                    "Locksmith did not answer, so the connection could not be checked: try again",
                 )),
             )
         }

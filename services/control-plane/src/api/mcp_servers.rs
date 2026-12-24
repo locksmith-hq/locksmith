@@ -1042,7 +1042,7 @@ pub async fn create(
         tracing::warn!(check_id = %check_id, reason = e.reason(), "mcp server check failed");
         ApiError::new(
             Kind::Unavailable,
-            "the gateway did not answer, so the server could not be checked: try again",
+            "Locksmith did not answer, so the server could not be checked: try again",
         )
     });
     let tools = match outcome {
@@ -1185,7 +1185,7 @@ pub(crate) async fn note_check(
 pub(crate) fn check_failed(reason: &str) -> &'static str {
     match reason {
         "upstream_unreachable" => {
-            "the gateway could not reach the server at that address: check the URL"
+            "Locksmith could not reach the server at that address: check the URL"
         }
         "upstream_timeout" => "the server took too long to answer: try again",
         "upstream_unavailable" => {
@@ -1201,19 +1201,17 @@ pub(crate) fn check_failed(reason: &str) -> &'static str {
         }
         "sign_in_needed" => "your sign-in to the server ended or was refused: sign in again",
         "sign_in_unavailable" => {
-            "the gateway could not use your sign-in to the server this time: try again"
+            "Locksmith could not use your sign-in to the server this time: try again"
         }
-        "denied_address" => {
-            "that address is private or internal, and this gateway may not reach it"
-        }
+        "denied_address" => "that address is private or internal, and Locksmith may not reach it",
         "secret_too_short" => {
-            "the credential's secret is too short: the gateway uses values of at least 8 characters"
+            "the credential's secret is too short: Locksmith uses values of at least 8 characters"
         }
         "secret_unavailable" | "secret_unusable" => {
-            "the gateway could not use the credential's secret: check its value"
+            "Locksmith could not use the credential's secret: check its value"
         }
-        "spec" => "that URL or credential cannot be used by the gateway",
-        _ => "the gateway could not connect to the server",
+        "spec" => "that URL or credential cannot be used by Locksmith",
+        _ => "Locksmith could not connect to the server",
     }
 }
 
@@ -1395,7 +1393,7 @@ async fn check_once(
                 .await?;
                 return Err(ApiError::new(
                     Kind::Unavailable,
-                    "the gateway did not answer, so the server could not be checked: try again",
+                    "Locksmith did not answer, so the server could not be checked: try again",
                 ));
             }
         },
@@ -1784,7 +1782,7 @@ async fn check_patch(
             note_check(state, &org, check_id, secret_id, "gateway_unavailable").await?;
             Err(ApiError::new(
                 Kind::Unavailable,
-                "the gateway did not answer, so the server could not be checked: try again",
+                "Locksmith did not answer, so the server could not be checked: try again",
             ))
         }
     }

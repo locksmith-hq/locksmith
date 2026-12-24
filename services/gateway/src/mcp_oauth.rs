@@ -6,7 +6,8 @@
 //! 2. The metadata names the server's authorization server, whose own metadata (RFC 8414, or OpenID Connect
 //!    discovery) names its endpoints. A server with no resource metadata is its own authorization server.
 //! 3. Locksmith registers there by itself (RFC 7591), or shows the client metadata document this gateway serves at
-//!    [`CLIENT_PATH`]. A server that takes neither needs a client an admin registered by hand (`needs_client`).
+//!    [`CLIENT_PATH`]. A server that takes neither needs the install's own app at the vendor ([`crate::mcp_apps`])
+//!    or a client an admin registered by hand (`needs_client`).
 //!
 //! What a server says is never trusted further than this: every address is `https` and public (the HTTP client checks
 //! each address it connects to; an IP address in a URL is checked here), no redirect is followed, answers are small,
@@ -82,6 +83,9 @@ pub struct Client {
     pub redirect_uri: String,
     #[serde(default)]
     pub manual: bool,
+    /// The install's own app: its secret is this gateway's setting.
+    #[serde(default)]
+    pub install_app: bool,
 }
 
 /// How the gateway got a client.
@@ -91,6 +95,8 @@ pub enum Source {
     Registered,
     MetadataDocument,
     Manual,
+    /// The install's own app at the vendor ([`crate::mcp_apps`]).
+    InstallApp,
 }
 
 /// A client id to sign users in with. No `Debug`: it may hold the client's secret.
@@ -441,6 +447,8 @@ impl Reach<'_> {
 pub fn manual(found: &Found, client_id: String, has_secret: bool) -> Registered {
     let token_auth = match (has_secret, found.token_auths.as_slice()) {
         (false, _) => TokenAuth::None,
+        // A vendor whose metadata does not say how, though its docs do.
+        (true, _) if let Some(auth) = crate::mcp_apps::token_auth(&found.issuer) => auth,
         (true, auths) if auths.contains(&TokenAuth::Post) && !auths.contains(&TokenAuth::Basic) => {
             TokenAuth::Post
         }

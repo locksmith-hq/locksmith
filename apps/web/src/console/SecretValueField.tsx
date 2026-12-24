@@ -126,7 +126,7 @@ export function SecretValueField({
           {relayed && note.short ? (
             <span className="text-(--warning-text)">
               Shorter than {MIN_RELAY_BYTES} characters: it can be saved and synced, but agents cannot use it through
-              the gateway.
+              Locksmith.
             </span>
           ) : note.lines > 1 ? (
             `${plural(note.lines, "line")}, saved with its line breaks. ${help}`

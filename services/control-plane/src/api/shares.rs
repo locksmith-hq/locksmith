@@ -579,7 +579,7 @@ pub async fn create(
                 .await?;
             return Err(ApiError::new(
                 Kind::Unavailable,
-                "The gateway could not prepare this link. Nothing was shared; try again.",
+                "Locksmith could not prepare this link. Nothing was shared; try again.",
             ));
         }
     };

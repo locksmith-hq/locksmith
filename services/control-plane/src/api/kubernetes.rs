@@ -524,7 +524,7 @@ pub async fn pull(
     }
     Err(ApiError::new(
         Kind::Unavailable,
-        "The gateway could not prepare this cluster's secrets. Try again.",
+        "Locksmith could not prepare this cluster's secrets. Try again.",
     ))
 }
 

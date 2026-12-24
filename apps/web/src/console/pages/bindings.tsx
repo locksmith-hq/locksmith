@@ -324,12 +324,12 @@ function Summary({ f, secret, nameOf }: { f: Fields; secret: string; nameOf: (id
         : `Agents with a grant on ${secret} can call ${o}.`,
     );
     if (f.auth === "oauth")
-      lines.push(`The gateway gets a token from ${tokenHost} and reuses it until it is about to expire.`);
-    lines.push("The gateway adds the key and checks replies for it. Agents never see it.");
+      lines.push(`Locksmith gets a token from ${tokenHost} and reuses it until it is about to expire.`);
+    lines.push("Locksmith adds the key and checks replies for it. Agents never see it.");
     lines.push("Calls with this key to any other address are refused.");
   } else if (f.kind === "mcp") {
     request = `POST ${f.url || "https://…"}\n${f.header || "Header"}: ${shown}`;
-    lines.push(`Agents reach this server through the gateway at /mcp/upstream/${f.name || "<name>"}.`);
+    lines.push(`Agents reach this server through Locksmith at /mcp/upstream/${f.name || "<name>"}.`);
     lines.push(
       {
         hide: "Tools without a rule stay hidden until you allow them.",
@@ -341,11 +341,11 @@ function Summary({ f, secret, nameOf }: { f: Fields; secret: string; nameOf: (id
   } else if (f.kind === "git") {
     const where = `${f.host || "host"}/${f.repoPrefix.replace(/^\/+|\/+$/g, "") || "owner"}`;
     lines.push(`Agents can clone and fetch ${where}${f.push ? ", and push to it" : ""}.`);
-    lines.push(`The gateway sends ${secret} as the password over https. The agent never sees it.`);
+    lines.push(`Locksmith sends ${secret} as the password over https. The agent never sees it.`);
     if (!f.push) lines.push("Pushing is refused.");
   } else if (f.kind === "gcp") {
     const as = f.account.trim();
-    lines.push(`The gateway signs in to Google Cloud${as ? ` as ${as}` : ""} with its own identity. No key is stored.`);
+    lines.push(`Locksmith signs in to Google Cloud${as ? ` as ${as}` : ""} with its own identity. No key is stored.`);
     lines.push("It adds a token to each call to a Google API.");
     lines.push(
       f.vend
@@ -356,13 +356,13 @@ function Summary({ f, secret, nameOf }: { f: Fields; secret: string; nameOf: (id
     const role = `${f.roleArn.trim() || "the role"} in ${f.region || "the region"}`;
     lines.push(
       f.cloudRole
-        ? `The gateway assumes ${role} with its own identity. No access key is stored.`
-        : `The gateway uses ${secret} to assume ${role}.`,
+        ? `Locksmith assumes ${role} with its own identity. No access key is stored.`
+        : `Locksmith uses ${secret} to assume ${role}.`,
     );
     lines.push(
       f.vend
-        ? "Agents get credentials that expire within the hour. The long-lived keys never leave the gateway."
-        : "The gateway signs each AWS call for the agent. No AWS credential reaches the agent.",
+        ? "Agents get credentials that expire within the hour. The long-lived keys never leave Locksmith."
+        : "Locksmith signs each AWS call for the agent. No AWS credential reaches the agent.",
     );
   }
   return (
@@ -498,7 +498,7 @@ function BindingPanel({
           <>
             <ModalTitle>{title}</ModalTitle>
             <ModalDescription>
-              Tell the gateway where a secret may go and how to sign in with it. Agents never see the value.
+              Tell Locksmith where a secret may go and how to sign in with it. Agents never see the value.
             </ModalDescription>
           </>
         }
@@ -745,8 +745,8 @@ function BindingPanel({
                       <FieldLabel htmlFor="binding-vend">Hand credentials to the agent</FieldLabel>
                       <FieldDescription>
                         {f.kind === "aws"
-                          ? "Off: the gateway signs each call. On: the agent gets credentials that expire within the hour."
-                          : "Off: the gateway signs in each call. On: the agent can also get a token that expires within the hour."}
+                          ? "Off: Locksmith signs each call. On: the agent gets credentials that expire within the hour."
+                          : "Off: Locksmith signs in each call. On: the agent can also get a token that expires within the hour."}
                       </FieldDescription>
                     </FieldContent>
                     <Switch
@@ -832,7 +832,7 @@ function BindingPanel({
                           error={err("username")}
                           hint={
                             f.userFrom === "split"
-                              ? `${secret?.name ?? "The key"} holds user:password; the gateway splits it at the first colon.`
+                              ? `${secret?.name ?? "The key"} holds user:password; Locksmith splits it at the first colon.`
                               : f.userFrom === "secret"
                                 ? "Agents need a grant on this secret too."
                                 : "Not a secret: shown here and in the binding."
@@ -861,7 +861,7 @@ function BindingPanel({
                               placeholder="https://auth.example.com/oauth/token"
                               value={f.tokenUrl}
                               error={err("tokenUrl")}
-                              hint={"Where the gateway gets the token."}
+                              hint={"Where Locksmith gets the token."}
                               onChange={(tokenUrl) => set({ tokenUrl })}
                             />
                             <TextField
@@ -1147,7 +1147,7 @@ function Bindings({ say }: PageProps) {
           : { id: `local-${Date.now()}`, kind: f.kind, name: f.name, spec, source: "manual" };
         setList((l) => [...l, b]);
         back(key ?? domainOf(b).key);
-        say(`The gateway can now send ${secretName(spec["secret_id"])} to ${domainOf(b).label}`);
+        say(`Locksmith can now send ${secretName(spec["secret_id"])} to ${domainOf(b).label}`);
       },
       warn,
     );
@@ -1233,7 +1233,7 @@ function Bindings({ say }: PageProps) {
         title={`Remove ${removing ? secretName(removing.spec["secret_id"]) : "this secret"}?`}
         confirmLabel="Remove"
       >
-        The gateway stops sending it to {removing ? domainOf(removing).label : "this domain"} within 10 seconds. The
+        Locksmith stops sending it to {removing ? domainOf(removing).label : "this domain"} within 10 seconds. The
         domain's other secrets stay.
       </ConfirmDialog>
       {open?.panel === "new" && (

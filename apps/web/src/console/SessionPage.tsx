@@ -170,8 +170,8 @@ function Actions({ id, load }: { id: string; load: LoadActions }) {
           </EmptyState>
         ) : (
           <EmptyState kind="first-use" size="compact" title="No actions recorded for this session">
-            Calls are listed here from the moment the gateway names the session on each one. Older calls are in
-            Activity, under the agent.
+            Calls are listed here from the moment Locksmith names the session on each one. Older calls are in Activity,
+            under the agent.
           </EmptyState>
         )
       ) : (

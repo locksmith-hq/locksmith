@@ -91,6 +91,12 @@ async fn mount_seal_key(server: &MockServer, sealed: &testkit::Sealed) {
 }
 
 fn broker(server: &MockServer, dek: [u8; 32], public: Option<&str>) -> Router {
+    broker_with(server, dek, public, McpApps::default())
+}
+
+fn broker_with(server: &MockServer, dek: [u8; 32], public: Option<&str>, mcp: McpApps) -> Router {
+    let mut apps = Apps::default().with("demo", "client-1", "test-only-client-secret");
+    apps.mcp = Arc::new(mcp);
     let provider = server.uri();
     router(BrokerState {
         control_plane: cp(server),
@@ -98,7 +104,7 @@ fn broker(server: &MockServer, dek: [u8; 32], public: Option<&str>) -> Router {
             dek: Some(dek),
             calls: Default::default(),
         }),
-        apps: Arc::new(Apps::default().with("demo", "client-1", "test-only-client-secret")),
+        apps: Arc::new(apps),
         public_url: public.map(|p| Url::parse(p).unwrap()),
         console_url: Some(Url::parse("https://console.example/app").unwrap()),
         fixed_org: None,
@@ -1203,9 +1209,19 @@ fn mcp_client(server: &MockServer) -> serde_json::Value {
 
 /// [`mcp_world`] whose flow already has a client there.
 async fn mcp_world_with_client() -> (MockServer, testkit::Sealed) {
+    mcp_world_with(serde_json::json!({})).await
+}
+
+/// ...with these fields of it changed.
+async fn mcp_world_with(fields: serde_json::Value) -> (MockServer, testkit::Sealed) {
     let (server, sealed) = mcp_world(serde_json::Value::Null).await;
+    let mut client = mcp_client(&server);
+    client
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
     let mcp = serde_json::json!({
-        "url": format!("{}/mcp", server.uri()), "client": mcp_client(&server),
+        "url": format!("{}/mcp", server.uri()), "client": client,
         "manual_client_id": null, "manual_client_confidential": false,
     });
     for (to, extra) in [
@@ -1332,6 +1348,79 @@ async fn the_next_sign_in_uses_the_client_it_has() {
     let to = go(&app).await;
     assert!(to.query().unwrap().contains("client_id=c-1"));
     assert!(puts(&server).await.is_empty());
+}
+
+/// The install's own app at the fake vendor.
+fn own_app(server: &MockServer) -> McpApps {
+    let app = App {
+        client_id: "own-1".to_owned(),
+        client_secret: SecretString::from("canary-own-secret"),
+    };
+    McpApps::default().with(&server.uri(), &server.uri(), app)
+}
+
+#[tokio::test]
+async fn a_vendor_that_registers_nobody_is_signed_in_to_with_the_installs_app() {
+    // Nothing kept yet, or a client of an app the install has since replaced.
+    for (server, sealed) in [
+        mcp_world(serde_json::Value::Null).await,
+        mcp_world_with(serde_json::json!({ "install_app": true, "client_id": "own-0" })).await,
+    ] {
+        mount_metadata(&server, false).await;
+        let gw = Some("https://gw.example");
+        let app = broker_with(&server, sealed.dek, gw, own_app(&server));
+        let to = go(&app).await;
+        assert_eq!(to.path(), "/authorize");
+        assert!(to.query().unwrap().contains("client_id=own-1"));
+        let puts = puts(&server).await;
+        assert_eq!(puts.len(), 1);
+        assert_eq!(puts[0].1["source"], "install_app");
+        assert_eq!(puts[0].1["token_auth"], "post");
+        assert_eq!(puts[0].1.get("secret"), None);
+        let install = format!("{}/install", server.uri());
+        assert_eq!(puts[0].1["install_url"], install);
+    }
+}
+
+#[tokio::test]
+async fn the_installs_app_finishes_a_sign_in_with_the_gateways_secret() {
+    let kept = serde_json::json!({
+        "install_app": true, "client_id": "own-1", "token_auth": "post", "iss_required": false,
+    });
+    for (answer, reason) in [
+        (serde_json::json!({ "access_token": "canary-access" }), None),
+        // GitHub says no with a `200`.
+        (
+            serde_json::json!({ "error": "bad_verification_code" }),
+            Some("exchange"),
+        ),
+        (
+            serde_json::json!({ "error": "incorrect_client_credentials" }),
+            Some("client_refused"),
+        ),
+    ] {
+        let (server, sealed) = mcp_world_with(kept.clone()).await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .and(body_string_contains("client_id=own-1"))
+            .and(body_string_contains("client_secret=canary-own-secret"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let gw = Some("https://gw.example");
+        let back = format!("{CALLBACK_PATH}?state={}&code=c", state_of(ORG));
+        let app = broker_with(&server, sealed.dek, gw, own_app(&server));
+        send(&app, &back).await;
+        let ended = puts(&server).await.remove(0).1;
+        assert_eq!(ended["reason"].as_str(), reason);
+        assert_eq!(ended["token_set"].is_object(), reason.is_none());
+
+        // The install has no such app any more: the next sign-in finds another client.
+        let app = broker(&server, sealed.dek, gw);
+        send(&app, &back).await;
+        assert_eq!(puts(&server).await[1].1["reason"], "client_refused");
+    }
 }
 
 #[tokio::test]

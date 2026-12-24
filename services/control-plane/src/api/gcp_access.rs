@@ -133,10 +133,10 @@ fn refused(reason: &str) -> &'static str {
             "this gateway is older than the API and cannot test Google Cloud access: update it"
         }
         "account" => {
-            "Google Cloud let the gateway in, but not as the service account: give the subject that this cloud role shows in the project's Secrets the Workload Identity User role on it, and turn on the IAM Service Account Credentials API. A change made a moment ago can take a few minutes to work"
+            "Google Cloud let Locksmith in, but not as the service account: give the subject that this cloud role shows in the project's Secrets the Workload Identity User role on it, and turn on the IAM Service Account Credentials API. A change made a moment ago can take a few minutes to work"
         }
         _ => {
-            "Google Cloud refused the gateway: check the provider's name, that it trusts the issuer this cloud role shows in the project's Secrets, and that it maps google.subject to assertion.sub. A provider made a moment ago can take a few minutes to work"
+            "Google Cloud refused Locksmith: check the provider's name, that it trusts the issuer this cloud role shows in the project's Secrets, and that it maps google.subject to assertion.sub. A provider made a moment ago can take a few minutes to work"
         }
     }
 }

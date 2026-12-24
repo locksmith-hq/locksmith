@@ -94,7 +94,7 @@ export const useNotices = createStore<Notice[]>([
     "info",
     "Agent Gateway",
     "A request from codex-billing to pastebin.example was blocked",
-    "The secret has no binding for that host, so the gateway did not send it. No secret left the gateway.",
+    "The secret has no binding for that host, so Locksmith did not send it. No secret left Locksmith.",
     "#/access/activity/blocked",
   ),
   n(
@@ -358,7 +358,7 @@ export interface Tool {
 const CRED_ABOUT =
   "Creates a dynamic secret that lives minutes and is scoped to one job, and gives it to the agent. The only tool that puts a credential in the agent's hands.";
 const CRED_RISK =
-  "This puts a real, working credential into the agent's context. Anything that can read the agent's conversation can read it. It expires within 10 minutes and works for one job only, but until then it can be used outside Locksmith's gateway and its recording.";
+  "This puts a real, working credential into the agent's context. Anything that can read the agent's conversation can read it. It expires within 10 minutes and works for one job only, but until then it can be used outside Locksmith and its recording.";
 const t = (layer: Layer, name: string, about: string, kind: Kind, on = true, risk?: string): Tool => ({
   id: `${layer}.${name}`,
   layer,
@@ -407,7 +407,7 @@ export const useTools = createStore<Tool[]>([
   t(
     "agent",
     "call_api",
-    "Call an API through the gateway with a named key. The agent gets the response, never the key.",
+    "Call an API through Locksmith with a named key. The agent gets the response, never the key.",
     "act",
   ),
   t("agent", "run_git", "Run a git command through a relay that holds the credential.", "act"),
@@ -520,7 +520,7 @@ export const useAnnouncements = createStore<Announcement[]>([
     id: "an2",
     at: NOW - 2 * DAY,
     title: "Planned maintenance on Sunday",
-    body: "The console will be read-only for about 10 minutes from 06:00 UTC.\n\nAgents keep working through the gateway, and unlock and export stay available.",
+    body: "The console will be read-only for about 10 minutes from 06:00 UTC.\n\nAgents keep working through Locksmith, and unlock and export stay available.",
   },
   {
     id: "an3",

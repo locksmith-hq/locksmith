@@ -3,12 +3,16 @@
 
 mod common;
 
+use std::sync::{Arc, Mutex};
+
 use axum::http::StatusCode;
 use common::people::World;
 use ls_control_plane::api::aws_role::AwsTrustSetup;
 use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::sql;
+use ls_control_plane::integration_check::{CheckError, CheckFuture, IntegrationCheck, Outcome};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 const PRINCIPAL: &str = "arn:aws:iam::111122223333:role/locksmith-gateway";
 
@@ -217,4 +221,127 @@ async fn a_cloud_role_has_no_value_and_its_own_external_id() {
     let left = left["aws_binding"].as_array().unwrap();
     assert_eq!(left.len(), 1, "{left:?}");
     assert_eq!(left[0]["secret_id"], key.as_str());
+}
+
+/// Answers a test of a role with `next`, once, and as passed after it.
+#[derive(Default)]
+struct FakeGateway {
+    asked: Mutex<Vec<Uuid>>,
+    next: Mutex<Option<Result<Outcome, CheckError>>>,
+}
+
+impl IntegrationCheck for FakeGateway {
+    fn run(&self, _: Uuid, check_id: Uuid) -> CheckFuture<'_> {
+        self.asked.lock().unwrap().push(check_id);
+        let next = self.next.lock().unwrap().take();
+        Box::pin(async move { next.unwrap_or(Ok(Outcome::Passed)) })
+    }
+}
+
+/// The gateway is told what to try by the API, the external id included, and the caller learns the account it reached
+/// or what to look at.
+#[tokio::test]
+async fn a_cloud_role_is_tested_before_it_is_used() {
+    let gateway = Arc::new(FakeGateway::default());
+    let checker = gateway.clone();
+    let w = World::start_with(|s| {
+        s.with_service_token(ServiceToken::new(TOKEN.into()))
+            .with_integration_check(checker)
+    })
+    .await;
+    let created = w
+        .anonymous()
+        .post("/v1/orgs", json!({ "name": "role-test" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let org = w.internal_id(created.body["id"].as_str().unwrap()).await;
+    let (place, key) = {
+        let mut m = w.pg.make(org).await;
+        let at = m.place("p", "e").await;
+        (at, m.secret(at.env, "key").await)
+    };
+    let me = || w.anonymous().dev(org);
+    let secrets = format!(
+        "/v1/projects/{}/environments/{}/secrets",
+        place.project, place.env
+    );
+    let role = me()
+        .post(
+            &secrets,
+            json!({ "name": "AWS_DEPLOY", "cloud_role": true }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    let id = role["id"].as_str().unwrap().to_owned();
+    let external = w.public_id("secrets", w.internal_id(&id).await).await;
+    let test = format!("{secrets}/{id}/aws-role/test");
+    let good =
+        json!({ "role_arn": "arn:aws:iam::123456789012:role/deploy", "region": "eu-west-1" });
+
+    // Nothing is tried for a bad address, an external id of the caller's own, or a secret with a value.
+    for bad in [
+        json!({ "role_arn": "arn:aws:iam::123456789012:user/deploy", "region": "eu-west-1" }),
+        json!({ "role_arn": "arn:aws-gov:iam::123456789012:role/deploy", "region": "eu-west-1" }),
+        json!({ "role_arn": good["role_arn"], "region": "evil.example/" }),
+        json!({ "role_arn": good["role_arn"], "region": "eu-west-1", "external_id": "sec_other" }),
+    ] {
+        me().post(&test, bad).await.expect(StatusCode::BAD_REQUEST);
+    }
+    me().post(&format!("{secrets}/{key}/aws-role/test"), good.clone())
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    assert!(gateway.asked.lock().unwrap().is_empty());
+
+    let r = me().post(&test, good.clone()).await.expect(StatusCode::OK);
+    assert_eq!(r.body, json!({ "account_id": "123456789012" }));
+
+    // What the gateway reads: a check waiting for its answer is served, with the cloud role's own id.
+    let check = gateway.asked.lock().unwrap()[0];
+    let mut admin = w.pg.admin().await;
+    sql::query("UPDATE integration_checks SET outcome = NULL WHERE id = $1")
+        .bind(check)
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    let served = w
+        .anonymous()
+        .header("authorization", &format!("Bearer {TOKEN}"))
+        .header(common::people::ORG, &org.to_string())
+        .get(&format!("/internal/v1/integration-checks/{check}"))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(served["provider"], ls_providers::AGENT_AWS_ROLE);
+    assert_eq!(
+        served["config"],
+        json!({ "role_arn": good["role_arn"], "region": "eu-west-1", "external_id": external })
+    );
+
+    for (answer, status, says) in [
+        (
+            Ok(Outcome::Failed("auth".into())),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "shows in the project's Secrets",
+        ),
+        (
+            Ok(Outcome::Failed("transient".into())),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "check the region",
+        ),
+        (
+            Ok(Outcome::Failed("unsupported".into())),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "update it",
+        ),
+        (
+            Err(CheckError::Unavailable),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "did not answer",
+        ),
+    ] {
+        *gateway.next.lock().unwrap() = Some(answer);
+        let r = me().post(&test, good.clone()).await.expect(status);
+        assert!(r.body.to_string().contains(says), "{}", r.body);
+    }
 }

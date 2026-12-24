@@ -173,6 +173,12 @@ const CASES: Record<string, Case[]> = {
       undefined,
       { external_id: "se_1" },
     ],
+    [
+      (c) => c.testSecretAwsRole("prj_1", "env_1", "se_1", { role_arn: "arn", region: "eu-west-1" }),
+      "POST /v1/projects/prj_1/environments/env_1/secrets/se_1/aws-role/test",
+      { role_arn: "arn", region: "eu-west-1" },
+      { account_id: "123456789012" },
+    ],
     [(c) => c.getGcpServiceAccount(), "GET /v1/integrations/gcp-service-account", undefined, { email: "e" }],
     [(c) => c.getGithubApp(), "GET /v1/integrations/github-app", undefined, { state: "none" }],
     [

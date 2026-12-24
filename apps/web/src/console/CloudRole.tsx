@@ -107,6 +107,46 @@ export function AddCloudRole({
   );
 }
 
+/** Signs in to the role once, before the binding is saved. Give it a `key` of the role, so an answer never outlives it. */
+export function TestCloudRole({
+  s,
+  roleArn,
+  region,
+  ready,
+}: {
+  s: { project: string; env: string; id: string };
+  roleArn: string;
+  region: string;
+  ready: boolean;
+}) {
+  const [testing, setTesting] = useState(false);
+  const [account, setAccount] = useState<string>();
+  const [error, setError] = useState<string>();
+  const test = () => {
+    setTesting(true);
+    setAccount(undefined);
+    setError(undefined);
+    send((r) => r.testAwsRole(s.project, s.env, s.id, roleArn, region))
+      .then(
+        // Sample data has no gateway: the account is the role's own.
+        (id) => setAccount(id ?? roleArn.split(":")[4]),
+        (e: Error) => setError(e.message),
+      )
+      .finally(() => setTesting(false));
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Button type="button" size="sm" variant="outline" disabled={!ready || testing} onClick={test}>
+        {testing && <Spinner />}
+        {testing ? "Testing…" : "Test role"}
+      </Button>
+      <p role="status" className={error ? "m-0 text-[13px] text-destructive" : "m-0 text-[13px] text-muted-foreground"}>
+        {error ?? (account ? `The gateway signed in to AWS account ${account}.` : "")}
+      </p>
+    </div>
+  );
+}
+
 /** A cloud role's row, opened: what the role in AWS must trust, and where to say which role it is. */
 export function CloudRoleSetup({ s }: { s: Secret }) {
   const [setup, setSetup] = useState<AwsRoleSetup | null>(isLive() ? null : SAMPLE);

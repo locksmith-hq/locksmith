@@ -134,7 +134,14 @@ test("an AWS role signs in to AWS only, and the gateway needs no key for it", as
   await user.click(within(form).getByRole("button", { name: "Next" }));
   expect(within(form).queryByRole("radio", { name: /^Git/ })).toBeNull();
   expect(form.textContent).toContain("The secret is an AWS role, so it signs in to AWS.");
-  await replace(user, within(form).getByLabelText(/Role/), "arn:aws:iam::123456789012:role/agents");
+  const test = within(form).getByRole("button", { name: "Test role" });
+  expect(test).toHaveProperty("disabled", true);
+  await replace(user, within(form).getByLabelText(/^Role ARN/), "arn:aws:iam::123456789012:role/agents");
+  await user.click(within(form).getByRole("button", { name: "Test role" }));
+  await waitFor(() => expect(within(form).getByRole("status").textContent).toContain("AWS account 123456789012"));
+  // An answer is about one role: another ARN clears it.
+  await user.type(within(form).getByLabelText(/^Role ARN/), "2");
+  expect(within(form).getByRole("status").textContent).toBe("");
   await toEnd(user, form);
   expect(form.textContent).toContain("with its own identity. No access key is stored.");
   await user.click(within(form).getByRole("button", { name: "Add binding" }));

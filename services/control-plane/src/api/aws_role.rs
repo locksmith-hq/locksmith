@@ -8,19 +8,26 @@
 //!
 //! `GET .../secrets/{secret_id}/aws-role`: the same for a cloud role, whose credentials agents get. Its external id is
 //! the cloud role's own public id, so two projects of a workspace cannot use each other's roles.
+//!
+//! `POST .../secrets/{secret_id}/aws-role/test`: the gateway assumes the role once, the way an agent's call would, so a
+//! wrong trust policy shows before the binding is saved. It is a check like a connection's (`integration_checks`): the
+//! gateway reads back what to try, with the external id written here, and its session may do nothing.
 
 use axum::Json;
 use axum::extract::State;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::extract::ApiPath;
-use super::responses::ReadErrors;
+use super::extract::{ApiJson, ApiPath};
+use super::responses::{ReadErrors, WriteErrors};
 use crate::app::AppState;
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql;
-use crate::problem::ApiError;
+use crate::gateway_binding_spec as spec;
+use crate::integration_check::Outcome;
+use crate::problem::{ApiError, Kind};
 
 /// The CloudFormation template a customer deploys (the same file the install publishes at its template URL).
 pub const TEMPLATE: &str = include_str!("aws-role-template.yaml");
@@ -145,17 +152,7 @@ pub async fn secret_aws_role(
     if !secret.cloud_role {
         return Err(ApiError::not_found());
     }
-    let external_id: String = state
-        .db()
-        .with_org(org, move |c| {
-            Box::pin(async move {
-                sql::query_scalar("SELECT public_id FROM secrets WHERE id = $1")
-                    .bind(secret.id)
-                    .fetch_one(&mut *c)
-                    .await
-            })
-        })
-        .await?;
+    let external_id = external_id(&state, org, secret.id).await?;
     let principal = state.aws_trust().principal.clone();
     Ok(Json(AwsRoleSetup {
         available: principal.is_some(),
@@ -164,6 +161,154 @@ pub async fn secret_aws_role(
         template: AGENT_TEMPLATE.to_owned(),
         template_url: None,
     }))
+}
+
+/// What a cloud role's AWS role must require: the cloud role's own public id.
+async fn external_id(state: &AppState, org: OrgBinding, secret: Uuid) -> Result<String, ApiError> {
+    Ok(state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                sql::query_scalar("SELECT public_id FROM secrets WHERE id = $1")
+                    .bind(secret)
+                    .fetch_one(&mut *c)
+                    .await
+            })
+        })
+        .await?)
+}
+
+/// The role to try.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AwsRoleTest {
+    /// `arn:aws:iam::<account>:role/<name>`.
+    pub role_arn: String,
+    pub region: String,
+}
+
+/// The gateway assumed the role.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AwsRoleTested {
+    /// The AWS account it reached.
+    pub account_id: String,
+}
+
+/// What a person reads when the role could not be assumed: what to look at, never AWS's own text.
+fn refused(reason: &str) -> &'static str {
+    match reason {
+        "auth" => {
+            "AWS refused the role: check its ARN, and that it trusts the principal and requires the external ID that this cloud role shows in the project's Secrets. A role made a moment ago can take a minute to work"
+        }
+        "invalid" => {
+            "this role is in the gateway's own AWS account: use a role in the account agents work in"
+        }
+        "transient" => "AWS did not answer: check the region, then try again",
+        "expired" => "the test took too long to start: try again",
+        "not_configured" => {
+            "this gateway has no AWS identity to sign in with: an administrator gives it one"
+        }
+        "unsupported" => "this gateway is older than the API and cannot test a role: update it",
+        _ => "the gateway could not assume the role",
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/aws-role/test",
+    operation_id = "test_secret_aws_role",
+    tag = "secrets",
+    summary = "Test the AWS role behind a cloud role: the gateway assumes it once and saves nothing",
+    params(("project_id" = Uuid, Path, description = "Project id"), ("environment_id" = Uuid, Path, description = "Environment id"), ("secret_id" = Uuid, Path, description = "Secret id")),
+    request_body = AwsRoleTest,
+    responses(
+        (status = 200, description = "The gateway assumed the role", body = AwsRoleTested),
+        WriteErrors,
+        (status = 422, description = "The role could not be assumed; the message says what to check", body = crate::problem::Problem, content_type = "application/problem+json"),
+        (status = 503, description = "No gateway answered", body = crate::problem::Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn test_secret_aws_role(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(at): ApiPath<(Uuid, Uuid, Uuid)>,
+    ApiJson(input): ApiJson<AwsRoleTest>,
+) -> Result<Json<AwsRoleTested>, ApiError> {
+    // Those who may bind the cloud role to an AWS role.
+    org.require(Permission::BindingsManage)?;
+    let Json(secret) = super::secrets::get_one(State(state.clone()), org, ApiPath(at)).await?;
+    if !secret.cloud_role {
+        return Err(ApiError::not_found());
+    }
+    // Also the partitions the gateway knows, so one it does not is not taken for another refusal.
+    if !spec::role_arn(&input.role_arn) || !valid_principal(&input.role_arn) {
+        return Err(ApiError::validation("`role_arn` must be an IAM role ARN"));
+    }
+    if !spec::region(&input.region) {
+        return Err(ApiError::validation("`region` must be an AWS region"));
+    }
+    let unanswered = |message| ApiError::new(Kind::Unavailable, message);
+    let checker = state.integration_check().cloned().ok_or_else(|| {
+        unanswered("testing a role needs the gateway, and none is set up (LOCKSMITH_GATEWAY_URL)")
+    })?;
+    let account_id = input.role_arn.split(':').nth(4).unwrap_or("").to_owned();
+    let config = serde_json::json!({
+        "role_arn": input.role_arn,
+        "region": input.region,
+        "external_id": external_id(&state, org, secret.id).await?,
+    })
+    .to_string();
+    let (org_id, project, by) = (org.org_id, at.0, org.user);
+    let check_id: Uuid = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                sql::query_scalar(
+                    "INSERT INTO integration_checks (org_id, project_id, provider, auth_method, config, created_by) \
+                     VALUES ($1, $2, $3, 'role', $4::jsonb, $5) RETURNING id",
+                )
+                .bind(org_id)
+                .bind(project)
+                .bind(ls_providers::AGENT_AWS_ROLE)
+                .bind(config)
+                .bind(by)
+                .fetch_one(&mut *c)
+                .await
+            })
+        })
+        .await?;
+    let (outcome, result) = match checker.run(org_id, check_id).await {
+        Ok(Outcome::Passed | Outcome::Listed(_)) => {
+            ("ok".to_owned(), Ok(Json(AwsRoleTested { account_id })))
+        }
+        Ok(Outcome::Failed(reason)) => {
+            let message = refused(&reason);
+            (reason, Err(ApiError::unprocessable(message)))
+        }
+        Err(e) => {
+            tracing::warn!(error.type = e.reason(), "cloud role not tested");
+            (
+                "gateway_unavailable".to_owned(),
+                Err(unanswered(
+                    "the gateway did not answer, so the role could not be tested: try again",
+                )),
+            )
+        }
+    };
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                sql::query("UPDATE integration_checks SET outcome = $2 WHERE id = $1")
+                    .bind(check_id)
+                    .bind(outcome)
+                    .execute(&mut *c)
+                    .await
+            })
+        })
+        .await?;
+    result
 }
 
 #[cfg(test)]

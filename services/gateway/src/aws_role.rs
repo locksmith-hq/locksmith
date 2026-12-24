@@ -24,9 +24,14 @@ use zeroize::Zeroizing;
 /// The ECS container credentials host (`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` is a path on it).
 const ECS_HOST: &str = "http://169.254.170.2";
 /// The shortest session STS gives: a run takes under a minute.
-const SESSION_SECS: u32 = 900;
+pub const SESSION_SECS: u32 = 900;
 /// The session name the customer sees in CloudTrail.
 pub const SESSION_NAME: &str = "locksmith-sync";
+/// The session name of a test of a cloud role, before anything uses it.
+pub const TEST_SESSION_NAME: &str = "locksmith-test";
+/// The session policy of a test: it proves the sign-in, and its credentials can do nothing.
+pub const DENY_ALL: &str =
+    r#"{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Action":"*","Resource":"*"}]}"#;
 
 /// How the gateway assumes a customer's role.
 #[derive(Clone)]

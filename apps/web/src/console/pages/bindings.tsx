@@ -39,6 +39,7 @@ import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
 import { providerIcon } from "@locksmith/integrations";
 import { useEffect, useState } from "react";
 import { Dropdown, Option } from "../../Dropdown";
+import { TestCloudRole } from "../CloudRole";
 import { FormSteps } from "../FormSteps";
 import { Modal, ModalDescription, ModalTitle } from "../Modal";
 import { learnNew, send, write } from "../live";
@@ -638,6 +639,15 @@ function BindingPanel({
                       onChange={(region) => set({ region })}
                     />
                   </div>
+                )}
+                {f.kind === "aws" && f.cloudRole && secret && (
+                  <TestCloudRole
+                    key={`${secret.id} ${f.roleArn} ${f.region}`}
+                    s={secret}
+                    roleArn={f.roleArn.trim()}
+                    region={f.region.trim()}
+                    ready={!errs.role && !errs.region}
+                  />
                 )}
 
                 {f.kind === "mcp" && (

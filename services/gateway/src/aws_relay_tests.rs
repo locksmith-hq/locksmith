@@ -282,6 +282,71 @@ async fn a_role_that_does_not_trust_the_gateway_says_what_to_check() {
     assert!(aws.received_requests().await.unwrap().is_empty());
 }
 
+/// Like S3's `SignatureDoesNotMatch`: the answer repeats the `authorization` header and the signature alone.
+struct RepeatsTheSignature;
+
+impl wiremock::Respond for RepeatsTheSignature {
+    fn respond(&self, r: &wiremock::Request) -> ResponseTemplate {
+        let sent = r.headers["authorization"].to_str().unwrap();
+        let alone = sent.rsplit_once('=').unwrap().1;
+        ResponseTemplate::new(403).set_body_string(format!(
+            "<Header>{sent}</Header><SignatureProvided>{alone}</SignatureProvided>end"
+        ))
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_repeats_the_signature_comes_back_without_it() {
+    let sts = role_sts("111122223333", sts_ok(MOCK_SECRET)).await;
+    let aws = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(RepeatsTheSignature)
+        .mount(&aws)
+        .await;
+    let h = relayed(
+        &sts,
+        &aws,
+        role_binding("agents"),
+        grant(VEND, "relay", None),
+    );
+    let (status, answer) = relay(&h, json!({"method": "POST", "url": TABLE})).await;
+    assert_eq!((status, &answer["status"]), (StatusCode::OK, &json!(403)));
+    let (sent, auth) = &signed(&aws).await[0];
+    let text = answer.to_string();
+    assert!(text.contains("end"), "{text}");
+    assert!(!text.contains(&auth.signature) && !text.contains("SignedHeaders"));
+    assert!(!text.contains(sent.headers["authorization"].to_str().unwrap()));
+}
+
+#[tokio::test]
+async fn a_stored_key_aws_refuses_is_a_refusal_and_any_other_answer_a_failure() {
+    let code = |status: u16, code: &str| {
+        ResponseTemplate::new(status).set_body_string(format!(
+            "<ErrorResponse><Error><Code>{code}</Code><Message>request failed</Message></Error></ErrorResponse>"
+        ))
+    };
+    for (reply, slug) in [
+        (code(403, "InvalidClientTokenId"), "aws_key_refused"),
+        (code(403, "AccessDenied"), "aws_key_refused"),
+        (code(400, "PackedPolicyTooLarge"), "sts_error"),
+    ] {
+        let sts = mock_sts(reply).await;
+        let aws = service("never").await;
+        let h = relayed(
+            &sts,
+            &aws,
+            binding(VEND, "r", true),
+            grant(VEND, "relay", None),
+        );
+        let (status, answer) = relay(&h, json!({"method": "POST", "url": TABLE})).await;
+        assert_eq!(
+            (status, &answer["error"]),
+            (StatusCode::BAD_GATEWAY, &json!(slug))
+        );
+        assert!(aws.received_requests().await.unwrap().is_empty());
+    }
+}
+
 #[test]
 fn a_us_government_role_signs_only_for_its_own_partition() {
     let role = |partition: &str| AwsBinding {

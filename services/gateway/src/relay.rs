@@ -664,7 +664,11 @@ impl Failure {
         self.outcome.is_denial()
             || matches!(
                 self.slug,
-                "secret_too_short" | "secret_unusable" | "not_found" | "role_refused"
+                "secret_too_short"
+                    | "secret_unusable"
+                    | "not_found"
+                    | "role_refused"
+                    | "aws_key_refused"
             )
     }
 
@@ -1668,6 +1672,14 @@ fn aws_credential(
         secrets.push(Secret::new(REDACTION_LABEL, token.as_bytes()));
     }
     let inject = crate::aws_calls::sign(creds, scope, &req.method, url, &req.headers, &req.body);
+    // The signature too, alone and in its header: S3 repeats it in the answer to a call it refuses.
+    if let Some((_, signed)) = inject.iter().find(|(n, _)| n == "authorization") {
+        let signed = signed.as_bytes();
+        secrets.push(Secret::new(REDACTION_LABEL, signed));
+        if let Some(at) = signed.iter().rposition(|b| *b == b'=') {
+            secrets.push(Secret::new(REDACTION_LABEL, &signed[at + 1..]));
+        }
+    }
     Ok(Credential {
         inject,
         url: url.clone(),

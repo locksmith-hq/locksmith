@@ -73,9 +73,14 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Try again in a moment; if it keeps failing, tell the human.",
     ),
     (
-        "sts_error",
+        "aws_key_refused",
         "AWS refused to start a session with the stored key and its role.",
         "Tell the human to check the AWS key and the role in the binding.",
+    ),
+    (
+        "sts_error",
+        "AWS did not start a session, and its answer was not a plain refusal.",
+        "Try once more; if it keeps failing, tell the human to check the role and the external ID in the binding.",
     ),
     (
         "limit_denied",
@@ -364,6 +369,7 @@ mod tests {
             "role_refused",
             "aws_identity_missing",
             "sts_unreachable",
+            "aws_key_refused",
             "sts_error",
         ] {
             assert_eq!(lookup(code).rule, Some(code), "{code}");

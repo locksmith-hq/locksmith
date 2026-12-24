@@ -58,7 +58,8 @@ smith relay --secret-id AWS_DEPLOY https://my-bucket.s3.eu-west-1.amazonaws.com/
 - The gateway takes the service and region from the address, which must be an AWS service in the role's partition. API
   Gateway, load balancer and EC2 addresses are refused.
 - CloudTrail shows each agent as its own session, `locksmith-` and the agent's ID.
-- The agent can do what the role allows, except make AWS credentials. Use the role's own policies to narrow it.
+- The agent can do what the role allows. Calls known to answer AWS credentials are denied, but AWS adds new ones, so use
+  the role's own policies to narrow it.
 - Limits go by method, host and path. Many AWS services take every call as a `POST`, so **Read only** asks before those
   reads too. An agent with limits can't name an AWS action in a `GET` call.
 - A call can send 1 MiB and get back 10 MiB. For more, or for the AWS CLI and Terraform, hand out credentials instead.

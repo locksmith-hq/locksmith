@@ -115,6 +115,12 @@ const STS_UNREACHABLE: Failure = failure(
     StatusCode::BAD_GATEWAY,
     "sts_unreachable",
 );
+/// AWS refused the stored key, or its use of the role: the workspace's to fix.
+const KEY_REFUSED: Failure = failure(
+    Outcome::UpstreamError,
+    StatusCode::BAD_GATEWAY,
+    "aws_key_refused",
+);
 /// AWS refused the gateway's identity: the role does not trust it with this cloud role's id, or is not there.
 const ROLE_REFUSED: Failure = failure(
     Outcome::UpstreamError,
@@ -216,7 +222,10 @@ fn issue(call: StsCall) -> Result<Session, Failure> {
     // The error text carries AWS's code and message, which may echo request details: it is
     // classified and dropped, never logged or returned.
     .map_err(|e| {
-        if e.contains("request failed") {
+        // Read from its start: AWS's message can repeat any text.
+        if e.starts_with("AssumeRole failed: HTTP 403 ") {
+            KEY_REFUSED
+        } else if e.starts_with("AssumeRole: request failed") {
             STS_UNREACHABLE
         } else {
             STS_ERROR

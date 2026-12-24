@@ -599,7 +599,7 @@ async fn aws_duration_floor_is_400_and_cap_is_clamped() {
 }
 
 #[tokio::test]
-async fn aws_sts_error_is_a_fixed_slug() {
+async fn aws_refusing_the_stored_key_is_a_fixed_slug() {
     // STS answers with an error that echoes request details and the base key id.
     let reply = ResponseTemplate::new(403).set_body_string(format!(
         "<ErrorResponse><Error><Code>AccessDenied</Code><Message>User {BASE_KEY_ID} \
@@ -615,7 +615,7 @@ async fn aws_sts_error_is_a_fixed_slug() {
     let (status, body) = h.post(json!({})).await;
     assert_eq!(
         (status, slug(&body).as_str()),
-        (StatusCode::BAD_GATEWAY, "sts_error")
+        (StatusCode::BAD_GATEWAY, "aws_key_refused")
     );
     assert!(!body.contains("AccessDenied") && !body.contains("authorized"));
     assert_no_base(&body);

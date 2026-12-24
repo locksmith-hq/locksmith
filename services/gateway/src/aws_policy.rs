@@ -28,17 +28,45 @@ const CREDENTIAL_MINTING: &[&str] = &[
     "sts:GetSessionToken",
 ];
 
-/// Actions that make a long-lived credential of a user, which the answer to a signed call would hand to the agent.
-const KEY_MINTING: &[&str] = &[
+/// More actions whose answer is an AWS credential, which a signed call would hand to the agent. From the API operations
+/// in AWS's service authorization reference (2026-12): a new one is not here until someone adds it, so the role's own
+/// policy stays what limits an agent. Left out: `lakeformation:GetDataAccess` and `sts:GetServiceBearerToken`, which
+/// answer nothing themselves and which queries and package downloads need.
+const CREDENTIAL_ANSWERS: &[&str] = &[
+    "sts:GetDelegatedAccessToken",
+    "sts:GetScopedCredentials",
+    "sts:GetWebIdentityToken",
     "iam:CreateAccessKey",
     "iam:CreateServiceSpecificCredential",
     "iam:ResetServiceSpecificCredential",
+    "signin:CreateOAuth2Token",
+    "cloudwatch:GetSpaceCredentials*",
+    "codepipeline:Get*JobDetails",
+    "codepipeline:PollFor*Jobs",
+    "cognito-identity:GetCredentialsForIdentity",
+    "cognito-identity:GetOpenIdToken*",
+    "datazone:Get*Credentials",
+    "deadline:Assume*",
+    "eks-auth:AssumeRoleForPodIdentity",
+    "elasticmapreduce:GetClusterSessionCredentials",
+    "emr-containers:GetManagedEndpointSessionCredentials",
+    "finspace-api:GetProgrammaticAccessCredentials",
+    "gamelift:RequestUploadCredentials",
+    "glue:GlueNotebookRefreshCredentials",
+    "iq-permission:AssumePermissionRole",
+    "lakeformation:GetTemporary*",
+    "lightsail:CreateBucketAccessKey",
+    "lightsail:GetBucketAccessKeys",
+    "s3:GetDataAccess",
+    "s3express:CreateSession",
+    "ssm:GetAccessToken",
+    "ssm:RequestManagedInstanceRoleToken",
 ];
 
-/// The session policy of calls the gateway signs for an agent: all the role allows, except making AWS credentials, so
-/// none reaches the agent in an answer.
+/// The session policy of calls the gateway signs for an agent: all the role allows, except the actions known to answer
+/// an AWS credential.
 pub fn relayed_session_policy() -> String {
-    let deny: Vec<&str> = [CREDENTIAL_MINTING, KEY_MINTING].concat();
+    let deny: Vec<&str> = [CREDENTIAL_MINTING, CREDENTIAL_ANSWERS].concat();
     json!({
         "Version": "2012-10-17",
         "Statement": [
@@ -294,6 +322,58 @@ max_duration_secs = 1800
             actions: actions.iter().map(|s| (*s).to_owned()).collect(),
             resources: resources.iter().map(|s| (*s).to_owned()).collect(),
             max_duration_secs: None,
+        }
+    }
+
+    #[test]
+    fn a_signed_calls_session_denies_what_answers_a_credential() {
+        let text = relayed_session_policy();
+        assert!(
+            text.len() <= MAX_POLICY_CHARS,
+            "STS takes no longer policy: {}",
+            text.len()
+        );
+        let policy: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(policy["Statement"][1]["Effect"], "Deny");
+        let denied: Vec<&str> = policy["Statement"][1]["Action"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap())
+            .collect();
+        let denies = |action: &str| {
+            denied.iter().any(|d| match d.split_once('*') {
+                Some((start, end)) => action.starts_with(start) && action.ends_with(end),
+                None => *d == action,
+            })
+        };
+        for action in [
+            "sts:AssumeRole",
+            "sts:GetSessionToken",
+            "iam:CreateAccessKey",
+            "lakeformation:GetTemporaryGlueTableCredentials",
+            "lakeformation:GetTemporaryGluePartitionCredentials",
+            "gamelift:RequestUploadCredentials",
+            "s3:GetDataAccess",
+            "s3express:CreateSession",
+            "datazone:GetEnvironmentCredentials",
+            "datazone:GetDomainExecutionRoleCredentials",
+            "codepipeline:PollForJobs",
+            "codepipeline:GetThirdPartyJobDetails",
+            "deadline:AssumeQueueRoleForUser",
+        ] {
+            assert!(denies(action), "{action}");
+        }
+        // What ordinary work needs, close to a denied name.
+        for action in [
+            "lakeformation:GetDataAccess",
+            "sts:GetServiceBearerToken",
+            "sts:GetCallerIdentity",
+            "s3:GetObject",
+            "codepipeline:StartPipelineExecution",
+            "deadline:GetJob",
+        ] {
+            assert!(!denies(action), "{action}");
         }
     }
 

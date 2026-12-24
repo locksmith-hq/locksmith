@@ -53,7 +53,8 @@ pub struct Reached {
     pub scope: Option<GrantScope>,
     pub expires_at: Option<OffsetDateTime>,
     /// The limits a call through it must pass, each with the grant it is on: the grant's own (agent data model v2,
-    /// V5), then those of [`admin_scope_limits`]. None for a key computed from its user's access.
+    /// V5), then those of [`admin_scope_limits`], then those of the secret's environment with the environment's id in
+    /// place of a grant's.
     pub limits: Vec<(Uuid, ls_agent_token::limits::Limits)>,
 }
 
@@ -159,6 +160,41 @@ async fn admin_scope_limits(
             .bind(ids),
     };
     let rows = query.fetch_all(c).await?;
+    let mut out = Vec::new();
+    for r in &rows {
+        if let Some(limits) = limits_from_row(r)? {
+            out.push((r.try_get("id")?, r.try_get("secret_id")?, limits));
+        }
+    }
+    Ok(out)
+}
+
+/// SQL that is true when the limits of the environment `e` hold for the agent `a`.
+macro_rules! environment_limit_applies {
+    () => {
+        "(e.agent_limits IS NOT NULL AND (e.agent_limits_identities OR a.owner_user_id IS NOT NULL))"
+    };
+}
+pub(super) use environment_limit_applies;
+
+/// What the environments of `secrets` let this agent do without asking: the environment, a secret in it, and the
+/// limits.
+async fn environment_limits(
+    c: &mut PgConnection,
+    agent_id: Uuid,
+    secrets: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid, ls_agent_token::limits::Limits)>, ApiError> {
+    let rows = sql::query(concat!(
+        "SELECT e.id, s.id AS secret_id, e.agent_limits::text AS limits FROM secrets s \
+         JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+         JOIN agents a ON a.org_id = s.org_id AND a.id = $1 \
+         WHERE s.id = ANY($2) AND ",
+        environment_limit_applies!()
+    ))
+    .bind(agent_id)
+    .bind(secrets)
+    .fetch_all(c)
+    .await?;
     let mut out = Vec::new();
     for r in &rows {
         if let Some(limits) = limits_from_row(r)? {
@@ -292,6 +328,12 @@ pub async fn reached_among(
                         limits: Vec::new(),
                     }),
             );
+        }
+    }
+    let secrets: Vec<Uuid> = out.iter().map(|g| g.secret_id).collect();
+    for (environment_id, secret_id, limits) in environment_limits(c, agent_id, &secrets).await? {
+        for g in out.iter_mut().filter(|g| g.secret_id == secret_id) {
+            g.limits.push((environment_id, limits.clone()));
         }
     }
     out.sort_by_key(|g| (g.grant_id, g.secret_id));

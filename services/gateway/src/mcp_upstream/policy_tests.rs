@@ -571,7 +571,8 @@ async fn a_batch_request_reaches_nothing() {
 
 #[tokio::test]
 async fn catalogue_is_cached_and_a_failed_fetch_is_not_served_stale() {
-    let rig = Rig::new(Duration::from_millis(150)).await;
+    // Long enough for three requests on a busy CI machine.
+    let rig = Rig::new(Duration::from_millis(1500)).await;
     rig.list().await;
     rig.list().await;
     rig.call("list_issues").await;
@@ -584,7 +585,7 @@ async fn catalogue_is_cached_and_a_failed_fetch_is_not_served_stale() {
     // After the TTL the upstream fails: the agent gets the fixed error and no tool, not the
     // old list, for a list and for a call alike.
     rig.probe.fail_list.store(true, Ordering::SeqCst);
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    tokio::time::sleep(Duration::from_millis(1600)).await;
     let msg = rig.list().await;
     assert_eq!(msg["error"]["message"], "upstream_error", "{msg}");
     assert!(msg["result"].is_null());

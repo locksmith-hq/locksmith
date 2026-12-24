@@ -883,3 +883,257 @@ async fn limits_of_version_2_name_every_kind() {
     assert_eq!(limits[0]["git"], "approve_push", "{}", r.body);
     assert_eq!(limits[1]["databases"], "approve", "{}", r.body);
 }
+
+/// The path of the environment of the workspace's first key.
+async fn environment_of(w: &World, secret: Uuid) -> String {
+    let mut c = w.pg.admin().await;
+    let (project, environment): (Uuid, Uuid) =
+        sql::query_as("SELECT project_id, environment_id FROM secrets WHERE id = $1")
+            .bind(secret)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    format!("/v1/projects/{project}/environments/{environment}")
+}
+
+fn environment_limits(rules: Value, agent_identities: bool) -> Value {
+    json!({ "agent_limits": {
+        "limits": { "v": 2, "rules": rules, "git": "allow", "databases": "allow", "cloud": "allow", "mcp": "rules" },
+        "agent_identities": agent_identities,
+    } })
+}
+
+/// The ids and limits the gateway holds `agent` to for `secret`.
+async fn held_to(w: &World, org: Uuid, agent: Uuid, secret: Uuid) -> Vec<Value> {
+    let r = gateway(w, org)
+        .get(&format!("/internal/v1/agents/{agent}/grants"))
+        .await
+        .expect(StatusCode::OK);
+    let items = r.body["items"].as_array().unwrap();
+    let key = items
+        .iter()
+        .find(|i| i["secret_id"] == json!(secret))
+        .unwrap();
+    key["limit_grants"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn limits_of_an_environment_hold_for_every_agent_in_it() {
+    let (w, x, bot, _) = start().await;
+    let key = x.secrets[0];
+    let path = environment_of(&w, key).await;
+    let carol: Uuid = sql::query_scalar("SELECT owner_user_id FROM agents WHERE id = $1")
+        .bind(bot)
+        .fetch_one(&mut w.pg.admin().await)
+        .await
+        .unwrap();
+    sql::query(
+        "INSERT INTO project_members (org_id, project_id, user_id, role) \
+         SELECT org_id, project_id, $2, 'developer' FROM secrets WHERE id = $1",
+    )
+    .bind(key)
+    .bind(carol)
+    .execute(&mut w.pg.admin().await)
+    .await
+    .unwrap();
+    let environment = json!(path.rsplit('/').next().unwrap());
+    let ask = json!([{ "effect": "approve" }]);
+    // Before it, carol lets her own agent through for a day.
+    let own = format!("/v1/agents/{bot}/limits");
+    put(&w, "carol", x.id, &own, asks()).await;
+    let (_, held) = hold(&w, x.id, bot, key, '1').await;
+    let day = json!({ "scope": "rule", "hours": 24 });
+    let ok = approves(&w, "carol", x.id, &held, day.clone()).await;
+    assert_eq!(ok, StatusCode::OK);
+    assert_eq!(hold(&w, x.id, bot, key, '2').await.0, "pass");
+    assert_eq!(held_to(&w, x.id, bot, key).await.len(), 0);
+
+    // Only whoever manages the project sets it.
+    as_in(&w, "carol", x.id)
+        .patch(&path, environment_limits(ask.clone(), false))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let set = as_in(&w, "adam", x.id)
+        .patch(&path, environment_limits(ask.clone(), false))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(set.body["agent_limits"]["limits"]["rules"], ask);
+    assert_eq!(set.body["agent_limits"]["agent_identities"], false);
+    let said: Option<String> = sql::query_scalar(
+        "SELECT concat_ws(' ', attrs #>> '{change,code}', attrs #>> '{limit_git,code}', attrs #>> '{limit_mcp,code}') \
+         FROM audit_events WHERE org_id = $1 AND kind = 'environment.changed' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(x.id)
+    .fetch_one(&mut w.pg.admin().await)
+    .await
+    .unwrap();
+    assert_eq!(said.as_deref(), Some("agent_limits allow rules"));
+
+    // Her approval is over, her agent is held to it, and she can't approve past it or take it off.
+    assert_eq!(
+        held_to(&w, x.id, bot, key).await,
+        std::slice::from_ref(&environment)
+    );
+    let (outcome, held) = hold(&w, x.id, bot, key, '2').await;
+    assert_eq!(outcome, "waiting");
+    let r = approves(&w, "carol", x.id, &held, day).await;
+    assert_eq!(r, StatusCode::FORBIDDEN);
+    let ok = approves(&w, "adam", x.id, &held, json!({})).await;
+    assert_eq!(ok, StatusCode::OK);
+
+    // An agent made later is held to it too; an agent identity only once the setting says so.
+    let later = agent(&w, x.id, "later", Some(carol)).await;
+    let identity = agent(&w, x.id, "identity", None).await;
+    for a in [later, identity] {
+        as_in(&w, "olga", x.id)
+            .post(
+                &format!("/v1/agents/{a}/grants"),
+                json!({ "secret_id": key, "mode": "relay" }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+    }
+    assert_eq!(
+        held_to(&w, x.id, later, key).await,
+        std::slice::from_ref(&environment)
+    );
+    assert_eq!(held_to(&w, x.id, identity, key).await.len(), 0);
+    as_in(&w, "adam", x.id)
+        .patch(&path, environment_limits(ask, true))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(held_to(&w, x.id, identity, key).await, [environment]);
+
+    // Taken off, it holds nobody; a change to something else leaves it as it was.
+    as_in(&w, "adam", x.id)
+        .patch(&path, json!({ "description": "Payments" }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(held_to(&w, x.id, later, key).await.len(), 1);
+    as_in(&w, "adam", x.id)
+        .patch(
+            &path,
+            json!({ "agent_limits": { "limits": null, "agent_identities": true } }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(held_to(&w, x.id, later, key).await.len(), 0);
+}
+
+/// The gateway checks the limits of every key a binding combines, and the agent may name any of them.
+#[tokio::test]
+async fn naming_the_other_key_of_a_binding_does_not_get_past_its_limits() {
+    for on_a_grant in [false, true] {
+        let (w, x, bot, _) = start().await;
+        let username = x.secrets[0];
+        let password = {
+            let mut m = w.pg.make(x.id).await;
+            let env = m.place("live", "production").await.env;
+            m.secret(env, "password").await
+        };
+        as_in(&w, "olga", x.id)
+            .post(
+                "/v1/gateway-bindings",
+                json!({ "kind": "http", "name": "basic", "spec": {
+                    "secret_id": password, "origin": "https://api.stripe.com", "auth": "basic",
+                    "username": { "secret_id": username },
+                } }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+        let grant = as_in(&w, "olga", x.id)
+            .post(
+                &format!("/v1/agents/{bot}/grants"),
+                json!({ "secret_id": password, "mode": "relay" }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+        put(
+            &w,
+            "carol",
+            x.id,
+            &format!("/v1/agents/{bot}/limits"),
+            asks(),
+        )
+        .await;
+        let (_, held) = hold(&w, x.id, bot, username, '1').await;
+        let day = json!({ "scope": "rule", "hours": 24 });
+        let ok = approves(&w, "carol", x.id, &held, day.clone()).await;
+        assert_eq!(ok, StatusCode::OK);
+        assert_eq!(hold(&w, x.id, bot, username, '2').await.0, "pass");
+
+        if on_a_grant {
+            let id = grant.body["id"].as_str().unwrap();
+            let path = format!("/v1/agents/{bot}/grants/{id}/limits");
+            put(&w, "adam", x.id, &path, asks()).await;
+        } else {
+            as_in(&w, "adam", x.id)
+                .patch(
+                    &environment_of(&w, password).await,
+                    environment_limits(json!([{ "effect": "approve" }]), false),
+                )
+                .await
+                .expect(StatusCode::OK);
+        }
+        let (outcome, held) = hold(&w, x.id, bot, username, '3').await;
+        assert_eq!(outcome, "waiting", "on a grant: {on_a_grant}");
+        let r = approves(&w, "carol", x.id, &held, day).await;
+        assert_eq!(r, StatusCode::FORBIDDEN, "on a grant: {on_a_grant}");
+        let ok = approves(&w, "adam", x.id, &held, json!({})).await;
+        assert_eq!(ok, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn limits_of_an_environment_name_every_kind_of_access() {
+    let (w, x, _, _) = start().await;
+    let path = environment_of(&w, x.secrets[0]).await;
+    for limits in [
+        json!({ "v": 1, "rules": [] }),
+        json!({ "v": 2, "rules": [] }),
+    ] {
+        as_in(&w, "adam", x.id)
+            .patch(
+                &path,
+                json!({ "agent_limits": { "limits": limits, "agent_identities": true } }),
+            )
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+    }
+    // Left out is not taken off.
+    let r = as_in(&w, "adam", x.id)
+        .patch(
+            &path,
+            json!({ "agent_limits": { "agent_identities": true } }),
+        )
+        .await;
+    assert!(r.status.is_client_error(), "{}", r.body);
+}
+
+#[tokio::test]
+async fn a_new_projects_production_asks_before_changes_for_users_agents() {
+    let w = world().await;
+    let x = workspace(&w, "fresh").await;
+    let p = as_in(&w, "olga", x.id)
+        .post("/v1/projects", json!({ "name": "shop" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let envs = as_in(&w, "olga", x.id)
+        .get(&format!(
+            "/v1/projects/{}/environments",
+            p.body["id"].as_str().unwrap()
+        ))
+        .await
+        .expect(StatusCode::OK);
+    let envs = envs.body["items"].as_array().unwrap();
+    assert!(envs.iter().any(|e| e["production"] == true));
+    for e in envs {
+        let limits = &e["agent_limits"];
+        if e["production"] == true {
+            assert_eq!(limits["limits"]["git"], "approve_push");
+            assert_eq!(limits["agent_identities"], false);
+        } else {
+            assert_eq!(*limits, json!({ "limits": null, "agent_identities": true }));
+        }
+    }
+}

@@ -247,6 +247,7 @@ pub struct ActiveGrant {
     pub agent_docs: usize,
     /// The grant each of the other `limits` is on, in the same order. An owner's or admin's limits on a whole
     /// environment or project also hold for a key in it that the agent has a grant of its own on.
+    /// Limits of the key's environment have the environment's id here.
     pub limit_grants: Vec<Uuid>,
 }
 

@@ -73,18 +73,16 @@ export function accessOf(limits: Limits | null | undefined): Access {
 /** A choice that fits most agents, saved as ordinary limits. */
 export type Preset = "everything" | "read_only" | "deletes" | "every_time";
 export const PRESETS: Record<Preset, { name: string; about: string; rules: LimitRule[]; access: Access }> = {
-  everything: { name: "Everything", about: "It asks for nothing.", rules: [], access: OPEN },
+  everything: { name: "Everything", about: "Nothing waits for approval.", rules: [], access: OPEN },
   read_only: {
     name: "Read only, ask before changes",
-    about:
-      "GET, HEAD and OPTIONS calls, git clone and git fetch go through. Other calls, pushes, databases and cloud credentials wait for approval.",
+    about: "Only GET, HEAD and OPTIONS calls, git clone and git fetch go through.",
     rules: [{ effect: "allow", methods: ["GET", "HEAD", "OPTIONS"] }, { effect: "approve" }],
     access: { git: "approve_push", databases: "approve", cloud: "approve", mcp: "rules" },
   },
   deletes: {
     name: "Ask before deletes",
-    about:
-      "DELETE calls, pushes that delete or force, databases and cloud credentials wait for approval. Other calls and pushes go through.",
+    about: "DELETE calls, deleting or forced pushes, databases and cloud credentials wait.",
     rules: [{ effect: "approve", methods: ["DELETE"] }, { effect: "allow" }],
     access: { git: "approve_delete", databases: "approve", cloud: "approve", mcp: "rules" },
   },
@@ -107,6 +105,12 @@ export function presetOf(limits: Limits | null | undefined): Preset | "custom" {
     KINDS.every((kind) => access[kind] === PRESETS[p].access[kind]) &&
     rules.join() === PRESETS[p].rules.map(sameRule).join();
   return PRESET_KEYS.find(is) ?? "custom";
+}
+
+/** The name of the choice that limits are. */
+export function choiceName(limits: Limits | null | undefined): string {
+  const preset = presetOf(limits);
+  return preset === "custom" ? "Custom rules" : PRESETS[preset].name;
 }
 
 /** A rule as text that is the same for two rules that match the same calls. */
@@ -231,7 +235,14 @@ export function AgentLimits({
         </ul>
       )}
       {open && (
-        <LimitsModal agent={agent} logo={logo} limits={limits ?? null} onSave={onSave} onClose={() => setOpen(false)} />
+        <LimitsModal
+          title={`Limit what ${agent} can do`}
+          about="These apply on top of the agent's access, and the stricter of the two wins."
+          logo={logo}
+          limits={limits ?? null}
+          onSave={onSave}
+          onClose={() => setOpen(false)}
+        />
       )}
     </section>
   );
@@ -266,16 +277,23 @@ function AccessChoice<K extends keyof Access>({
   );
 }
 
-function LimitsModal({
-  agent,
+/** The form that sets limits, of an agent or of an environment. */
+export function LimitsModal({
+  title,
+  about,
   logo,
   limits,
+  more,
   onSave,
   onClose,
 }: {
-  agent: string;
-  logo: ReactNode;
+  title: string;
+  /** What the limits apply on top of. */
+  about: string;
+  logo?: ReactNode;
   limits: Limits | null;
+  /** One more step, there once something is limited. */
+  more?: FormStep;
   onSave: (limits: Limits | null) => Promise<void>;
   onClose: () => void;
 }) {
@@ -318,11 +336,11 @@ function LimitsModal({
       body: (
         <>
           <FieldSet>
-            <FieldLegend variant="label">What it can do without asking</FieldLegend>
+            <FieldLegend variant="label">What goes through without asking</FieldLegend>
             <RadioGroup
               value={choice}
               onValueChange={(v) => choose(v as Preset | "custom")}
-              aria-label="What it can do without asking"
+              aria-label="What goes through without asking"
             >
               {[
                 ...PRESET_KEYS.map((p) => [p, PRESETS[p].name, PRESETS[p].about] as const),
@@ -481,6 +499,7 @@ function LimitsModal({
           },
         ]
       : []),
+    ...(more && choice !== "everything" ? [more] : []),
   ];
   return (
     <Modal wide onClose={onClose}>
@@ -490,11 +509,8 @@ function LimitsModal({
         iconTone="plain"
         header={
           <>
-            <ModalTitle>Limit what {agent} can do</ModalTitle>
-            <ModalDescription>
-              These apply on top of the agent's access, and the stricter of the two wins. The gateway applies a change
-              within 10 seconds.
-            </ModalDescription>
+            <ModalTitle>{title}</ModalTitle>
+            <ModalDescription>{about} The gateway applies a change within 10 seconds.</ModalDescription>
           </>
         }
         steps={steps}

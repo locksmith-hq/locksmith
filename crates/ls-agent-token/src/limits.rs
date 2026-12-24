@@ -227,6 +227,29 @@ impl Limits {
         Ok(())
     }
 
+    /// "Read only, ask before changes": what the console's choice of that name saves (`PRESETS` in
+    /// `apps/web/src/console/AgentLimits.tsx`).
+    pub fn ask_before_changes() -> Self {
+        let rule = |methods: &[&str], effect| Rule {
+            methods: methods.iter().map(|m| (*m).to_owned()).collect(),
+            hosts: Vec::new(),
+            paths: Vec::new(),
+            effect,
+            rate: None,
+        };
+        Self {
+            v: VERSION,
+            rules: vec![
+                rule(&["GET", "HEAD", "OPTIONS"], Effect::Allow),
+                rule(&[], Effect::Approve),
+            ],
+            git: Some(GitAccess::ApprovePush),
+            databases: Some(Effect::Approve),
+            cloud: Some(Effect::Approve),
+            mcp: Some(McpAccess::Rules),
+        }
+    }
+
     /// The document limits nothing.
     pub fn is_open(&self) -> bool {
         self.rules.is_empty()
@@ -681,6 +704,23 @@ mod tests {
             limits(serde_json::json!({"v": 3, "rules": []}))
                 .validate()
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn asking_before_changes_is_what_the_console_saves() {
+        let l = Limits::ask_before_changes();
+        assert_eq!(l.validate(), Ok(()));
+        assert_eq!(
+            serde_json::to_value(&l).unwrap(),
+            serde_json::json!({
+                "v": 2,
+                "rules": [
+                    {"effect": "allow", "methods": ["GET", "HEAD", "OPTIONS"]},
+                    {"effect": "approve"}
+                ],
+                "git": "approve_push", "databases": "approve", "cloud": "approve", "mcp": "rules"
+            })
         );
     }
 

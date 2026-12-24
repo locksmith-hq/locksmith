@@ -373,6 +373,7 @@ function EnvironmentPage({
           const defaults = nextDefaults(env, next);
           for (const p of u.projects) {
             p.envs = p.envs.map((e) => (e === env ? name : e));
+            seed.moveLimits(p, env, name);
             // Only a changed mark is written, so a project keeps its own mark otherwise.
             const mark = next.production !== production ? next.production : p.prod.includes(env);
             const rest = p.prod.filter((e) => e !== env);
@@ -403,6 +404,7 @@ function EnvironmentPage({
       () => {
         for (const p of u.projects) {
           p.envs = p.envs.filter((e) => e !== env);
+          seed.moveLimits(p, env);
           p.prod = p.prod.filter((e) => e !== env);
         }
         seed.defaults.envs = seed.defaults.envs.filter((e) => e.name !== env);

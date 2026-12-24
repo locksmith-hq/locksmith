@@ -279,6 +279,26 @@ pub fn environment_approvers_set(
     )
 }
 
+/// `environment.changed`: what agents may do without asking with its secrets was set or taken off, and what it says now.
+pub fn environment_agent_limits_set(
+    actor: Actor,
+    org_id: Uuid,
+    project_id: Uuid,
+    environment_id: Uuid,
+    limits: Option<&Limits>,
+) -> Event {
+    let attrs = Attrs::new()
+        .id(attr::PROJECT_ID, project_id)
+        .id(attr::ENVIRONMENT_ID, environment_id)
+        .code(attr::CHANGE, Code::new("agent_limits"));
+    admin(
+        kind::ENVIRONMENT_CHANGED,
+        actor,
+        Target::Org(org_id),
+        limits_attrs(attrs, limits),
+    )
+}
+
 /// `secret.change_requested`: a change to a secret waits for another user (`change`: `value`, `restore`, `rename` or
 /// `delete`). Never a name or anything of the value.
 pub fn secret_change_requested(

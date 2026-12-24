@@ -14,6 +14,8 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::agent_approvals;
+use super::agents::{limits_from_row, limits_json};
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{DeleteErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{
@@ -30,7 +32,21 @@ use crate::policy;
 use crate::problem::{ApiError, Kind};
 use crate::project_access::{Access, ProjectRole};
 use crate::secret_changes;
+use ls_agent_token::limits::Limits;
 use ls_audit::kind;
+
+/// What agents may do without asking with an environment's secrets.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentAgentLimits {
+    /// A version 2 document, checked beside the limits on the agent and its grants: the strictest wins. `null`: none.
+    /// Never left out, so that a change to the other field can't take them off unseen.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(value_type = Option<Limits>, required = true)]
+    pub limits: Option<Limits>,
+    /// They hold for agent identities too, not only for users' agents.
+    pub agent_identities: bool,
+}
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Environment {
@@ -45,6 +61,7 @@ pub struct Environment {
     pub restricted: bool,
     /// Changes to its secrets wait for approval.
     pub require_approval: bool,
+    pub agent_limits: EnvironmentAgentLimits,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
@@ -73,6 +90,9 @@ pub struct EnvironmentPatch {
     /// `false` stops asking for approval of changes to its secrets (workspace owners and admins). Asking for it is not
     /// part of this build: `true` is refused unless it is on already.
     pub require_approval: Option<bool>,
+    /// What agents may do without asking, now and those connected later. In a production environment only whoever
+    /// manages production sets it. A user can approve past it for their own agent only as an owner or admin.
+    pub agent_limits: Option<EnvironmentAgentLimits>,
 }
 
 impl EnvironmentPatch {
@@ -81,6 +101,7 @@ impl EnvironmentPatch {
             && self.description.is_none()
             && self.production.is_none()
             && self.require_approval.is_none()
+            && self.agent_limits.is_none()
         {
             return Err(ApiError::validation(
                 "provide `name` and/or `description` to change",
@@ -91,6 +112,11 @@ impl EnvironmentPatch {
         }
         if let Some(d) = &self.description {
             validate_description(d)?;
+        }
+        if let Some(l) = self.agent_limits.as_ref().and_then(|a| a.limits.as_ref())
+            && l.v < 2
+        {
+            return Err(ApiError::validation("`agent_limits.limits.v` must be 2"));
         }
         Ok(())
     }
@@ -105,6 +131,10 @@ fn from_row(r: &sql::PgRow) -> sql::Result<Environment> {
         production: r.try_get("production")?,
         restricted: r.try_get("restricted")?,
         require_approval: r.try_get("require_approval")?,
+        agent_limits: EnvironmentAgentLimits {
+            limits: limits_from_row(r)?,
+            agent_identities: r.try_get("agent_limits_identities")?,
+        },
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
     })
@@ -146,7 +176,7 @@ pub async fn create(
                 plans::room(c, org.org_id, Counted::EnvironmentsIn(project_id)).await?;
                 let row = sql::query(concat!(
                     "INSERT INTO environments (org_id, project_id, name, description, production) \
-                     VALUES ($1, $2, $3, $4, $5) RETURNING project_id, production, restricted, require_approval, ",
+                     VALUES ($1, $2, $3, $4, $5) RETURNING project_id, production, restricted, require_approval, agent_limits::text AS limits, agent_limits_identities, ",
                     common_cols!()
                 ))
                 .bind(org.org_id)
@@ -207,7 +237,7 @@ pub async fn get_one(
                     return Err(ApiError::not_found());
                 }
                 let row = sql::query(concat!(
-                    "SELECT project_id, production, restricted, require_approval, ",
+                    "SELECT project_id, production, restricted, require_approval, agent_limits::text AS limits, agent_limits_identities, ",
                     common_cols!(),
                     " FROM environments WHERE id = $1 AND project_id = $2"
                 ))
@@ -258,7 +288,7 @@ pub async fn list(
                 )
                 .await?;
                 let rows = sql::query(concat!(
-                    "SELECT project_id, production, restricted, require_approval, ",
+                    "SELECT project_id, production, restricted, require_approval, agent_limits::text AS limits, agent_limits_identities, ",
                     common_cols!(),
                     " FROM environments WHERE project_id = $1 AND ($2::uuid IS NULL OR id > $2) \
                      AND ($4::uuid[] IS NULL OR id = ANY($4)) ORDER BY id LIMIT $3"
@@ -302,7 +332,7 @@ pub async fn list_all(
             Box::pin(async move {
                 let may = access.reach(c).await?.readable();
                 let rows = sql::query(concat!(
-                    "SELECT project_id, production, restricted, require_approval, ",
+                    "SELECT project_id, production, restricted, require_approval, agent_limits::text AS limits, agent_limits_identities, ",
                     common_cols!(),
                     " FROM environments WHERE ($1::uuid IS NULL OR id > $1) \
                      AND ($3 OR project_id = ANY($4) OR id = ANY($5)) ORDER BY id LIMIT $2"
@@ -340,6 +370,9 @@ pub async fn patch(
     ApiJson(input): ApiJson<EnvironmentPatch>,
 ) -> Result<Json<Environment>, ApiError> {
     input.validate()?;
+    let sets_limits = input.agent_limits.is_some();
+    let limits = limits_json(input.agent_limits.as_ref().and_then(|a| a.limits.as_ref()))?;
+    let identities = input.agent_limits.map(|a| a.agent_identities);
     let access = state.access(org);
     let source = state.project_access();
     let row = state
@@ -359,10 +392,14 @@ pub async fn patch(
                 let approval: bool = before.try_get("require_approval")?;
                 let before: bool = before.try_get("production")?;
                 validate_rename(&old, input.name.as_deref(), validate_slug_name)?;
+                let only_limits = sets_limits
+                    && input.name.is_none()
+                    && input.description.is_none()
+                    && input.production.is_none();
                 let tag = input.production.filter(|p| *p != before);
-                // The tag, and a production environment's name (which agents, `smith` and deployments use), need the
-                // right to manage production.
-                if tag.is_some() || (before && input.name.is_some()) {
+                // The tag, and a production environment's name (which agents, `smith` and deployments use) and agent
+                // limits, need the right to manage production.
+                if tag.is_some() || (before && (input.name.is_some() || sets_limits)) {
                     manages_production(&access, c, project_id).await?;
                 }
                 match input.require_approval {
@@ -380,7 +417,9 @@ pub async fn patch(
                 let row = sql::query(concat!(
                     "UPDATE environments SET name = COALESCE($3, name), \
                      description = COALESCE($4, description), production = COALESCE($5, production), \
-                     updated_at = now() WHERE id = $1 AND project_id = $2 RETURNING project_id, production, restricted, require_approval, ",
+                     agent_limits = CASE WHEN $6 THEN $7::text::jsonb ELSE agent_limits END, \
+                     agent_limits_identities = COALESCE($8, agent_limits_identities), \
+                     updated_at = now() WHERE id = $1 AND project_id = $2 RETURNING project_id, production, restricted, require_approval, agent_limits::text AS limits, agent_limits_identities, ",
                     common_cols!()
                 ))
                 .bind(environment_id)
@@ -388,6 +427,9 @@ pub async fn patch(
                 .bind(input.name)
                 .bind(input.description)
                 .bind(input.production)
+                .bind(sets_limits)
+                .bind(limits)
+                .bind(identities)
                 .fetch_optional(&mut *c)
                 .await?;
                 let env = one(row, from_row)?;
@@ -409,6 +451,22 @@ pub async fn patch(
                         Some(environment_id),
                     )
                     .await?;
+                }
+                if sets_limits {
+                    if env.agent_limits.limits.is_some() {
+                        agent_approvals::end_environment_passes(c, environment_id).await?;
+                    }
+                    let event = audit::environment_agent_limits_set(
+                        org.actor(),
+                        org.org_id,
+                        project_id,
+                        environment_id,
+                        env.agent_limits.limits.as_ref(),
+                    );
+                    audit::append(c, org.org_id, &event).await?;
+                    if only_limits {
+                        return Ok(env);
+                    }
                 }
                 let event = audit::environment_event(
                     kind::ENVIRONMENT_CHANGED,

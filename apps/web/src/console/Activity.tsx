@@ -190,6 +190,7 @@ const KIND_LABEL: Record<string, string> = {
   "environment.approval_on": "Approval for secret changes turned on",
   "environment.approval_off": "Approval for secret changes turned off",
   "environment.approvers_set": "Approvers chosen",
+  "environment.agent_limits_set": "Agent limits of an environment changed",
   "environment.deleted": "Environment removed",
   "binding.created": "Binding added",
   "binding.updated": "Binding changed",

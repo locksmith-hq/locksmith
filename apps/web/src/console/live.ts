@@ -293,6 +293,7 @@ export function labelOf(e: { kind: string; attrs?: unknown }): string {
   if (e.kind !== "environment.changed") return e.kind;
   const attrs = e.attrs as Record<string, { code?: unknown } | undefined> | null;
   if (attrs?.change?.code === "approvers") return "environment.approvers_set";
+  if (attrs?.change?.code === "agent_limits") return "environment.agent_limits_set";
   const approval = attrs?.require_approval?.code;
   if (approval) return approval === "on" ? "environment.approval_on" : "environment.approval_off";
   const tag = attrs?.production?.code;
@@ -643,12 +644,12 @@ export async function openSharedLink(
 /** The changes the console can make through the API, by the names the pages use. */
 export const remote = {
   /** The API gives a new project a copy of the workspace's default environments; learn their ids. */
-  async createProject(name: string, description = ""): Promise<seed.DefaultEnv[]> {
+  async createProject(name: string, description = "") {
     const pid = (await api!.createProject(description ? { name, description } : { name })).id;
     ids.project.set(name, pid);
     const envs = await api!.listEnvironments(pid);
     for (const e of envs) ids.env.set(`${name}/${e.name}`, e.id);
-    return envs.map((e) => ({ name: e.name, production: e.production }));
+    return envs.map(toEnv);
   },
   async createEnv(project: string, env: string) {
     ids.env.set(`${project}/${env}`, (await api!.createEnvironment(id("project", project), { name: env })).id);
@@ -656,6 +657,13 @@ export const remote = {
   /** Tags an environment production, or takes the tag off. */
   async setProduction(project: string, env: string, production: boolean) {
     await api!.updateEnvironment(id("project", project), id("env", `${project}/${env}`), { production });
+  },
+  /** Sets what agents may do without asking with an environment's secrets; `null` limits takes them off. */
+  async setEnvironmentLimits(project: string, env: string, limits: Limits | null, agentIdentities: boolean) {
+    const now = await api!.updateEnvironment(id("project", project), id("env", `${project}/${env}`), {
+      agent_limits: { limits, agent_identities: agentIdentities },
+    });
+    return toEnv(now).limits;
   },
   /** The workspace's list for new projects (owners and admins). Existing projects keep their environments. */
   async setDefaultEnvs(envs: seed.DefaultEnv[]) {
@@ -2019,15 +2027,20 @@ const toSecret = (
   })),
 });
 
+const toEnv = (e: ApiOf<"listEnvironments">[number]) => ({
+  name: e.name,
+  production: e.production,
+  limits: e.agent_limits?.limits
+    ? { limits: e.agent_limits.limits, agentIdentities: e.agent_limits.agent_identities }
+    : undefined,
+});
+
 /** A project as the pages read it, with its environments. */
 const toProject = (p: ApiOf<"listProjects">[number], envs: ApiOf<"listEnvironments">) =>
-  Object.assign(
-    seed.newProject(
-      p.name,
-      envs.map((e) => ({ name: e.name, production: e.production })),
-    ),
-    { description: p.description, avatar: p.avatar ?? undefined },
-  );
+  Object.assign(seed.newProject(p.name, envs.map(toEnv)), {
+    description: p.description,
+    avatar: p.avatar ?? undefined,
+  });
 
 /** Learns a grant's id and kind, so the pages can change it. */
 function learnGrant(g: ApiOf<"listGrants">[number], agent: string | undefined) {

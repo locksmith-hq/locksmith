@@ -4686,6 +4686,7 @@ export interface components {
             /**
              * @description The grant each of the other `limits` is on, in the same order. An owner's or admin's limits on a whole
              *     environment or project also hold for a key in it that the agent has a grant of its own on.
+             *     Limits of the key's environment have the environment's id here.
              */
             limit_grants: string[];
             /**
@@ -5893,6 +5894,7 @@ export interface components {
             usage: components["schemas"]["Usage"];
         };
         Environment: {
+            agent_limits: components["schemas"]["EnvironmentAgentLimits"];
             /** Format: date-time */
             created_at: string;
             description: string;
@@ -5911,8 +5913,15 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description What agents may do without asking with an environment's secrets. */
+        EnvironmentAgentLimits: {
+            /** @description They hold for agent identities too, not only for users' agents. */
+            agent_identities: boolean;
+            limits: components["schemas"]["AgentLimits"] | null;
+        };
         /** @description `PATCH` body of an environment: name, description and the production tag. */
         EnvironmentPatch: {
+            agent_limits?: components["schemas"]["EnvironmentAgentLimits"] | null;
             description?: string | null;
             name?: string | null;
             production?: boolean | null;
@@ -8593,6 +8602,7 @@ export interface components {
         /** @description One page of a list. `next` is absent on the last page. */
         Paged_Environment: {
             items: {
+                agent_limits: components["schemas"]["EnvironmentAgentLimits"];
                 /** Format: date-time */
                 created_at: string;
                 description: string;

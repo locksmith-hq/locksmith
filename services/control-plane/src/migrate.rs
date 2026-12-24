@@ -797,6 +797,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "limits_beyond_http",
         include_str!("../migrations/0159_limits_beyond_http.sql"),
     ),
+    (
+        160,
+        "environment_agent_limits",
+        include_str!("../migrations/0160_environment_agent_limits.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

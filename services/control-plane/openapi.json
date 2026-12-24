@@ -420,7 +420,7 @@
             "type": "string"
           },
           "limit_grants": {
-            "description": "The grant each of the other `limits` is on, in the same order. An owner's or admin's limits on a whole\nenvironment or project also hold for a key in it that the agent has a grant of its own on.",
+            "description": "The grant each of the other `limits` is on, in the same order. An owner's or admin's limits on a whole\nenvironment or project also hold for a key in it that the agent has a grant of its own on.\nLimits of the key's environment have the environment's id here.",
             "items": {
               "format": "uuid",
               "type": "string"
@@ -3748,6 +3748,9 @@
       },
       "Environment": {
         "properties": {
+          "agent_limits": {
+            "$ref": "#/components/schemas/EnvironmentAgentLimits"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -3789,8 +3792,35 @@
           "production",
           "restricted",
           "require_approval",
+          "agent_limits",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "EnvironmentAgentLimits": {
+        "additionalProperties": false,
+        "description": "What agents may do without asking with an environment's secrets.",
+        "properties": {
+          "agent_identities": {
+            "description": "They hold for agent identities too, not only for users' agents.",
+            "type": "boolean"
+          },
+          "limits": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentLimits",
+                "description": "A version 2 document, checked beside the limits on the agent and its grants: the strictest wins. `null`: none.\nNever left out, so that a change to the other field can't take them off unseen."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "limits",
+          "agent_identities"
         ],
         "type": "object"
       },
@@ -3798,6 +3828,17 @@
         "additionalProperties": false,
         "description": "`PATCH` body of an environment: name, description and the production tag.",
         "properties": {
+          "agent_limits": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EnvironmentAgentLimits",
+                "description": "What agents may do without asking, now and those connected later. In a production environment only whoever\nmanages production sets it. A user can approve past it for their own agent only as an owner or admin."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "type": [
               "string",
@@ -11186,6 +11227,9 @@
           "items": {
             "items": {
               "properties": {
+                "agent_limits": {
+                  "$ref": "#/components/schemas/EnvironmentAgentLimits"
+                },
                 "created_at": {
                   "format": "date-time",
                   "type": "string"
@@ -11227,6 +11271,7 @@
                 "production",
                 "restricted",
                 "require_approval",
+                "agent_limits",
                 "created_at",
                 "updated_at"
               ],

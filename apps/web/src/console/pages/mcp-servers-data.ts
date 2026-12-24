@@ -1092,6 +1092,7 @@ export function sampleState(secretId: string | null = null): SampleState {
     checked_at: T0,
     check_problem: null,
     disconnected_at: null,
+    last_used_at: "2026-12-10T12:00:00Z",
     credential_hidden: false,
     my_sign_in: null,
     user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
@@ -1111,6 +1112,7 @@ export function sampleState(secretId: string | null = null): SampleState {
     header: null,
     template: null,
     my_sign_in: "connected",
+    last_used_at: null,
   };
   return {
     servers: [github, notion],

@@ -12,6 +12,7 @@ use ls_control_plane::db::PoolSettings;
 use ls_control_plane::db::sql;
 use ls_control_plane::mcp_recheck::Recheck;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 fn checked_events(ledger: &[(String, String, Option<String>, String)]) -> usize {
     ledger
@@ -284,4 +285,70 @@ async fn the_daily_job_comes_back_for_a_server_turned_on_and_waits_out_a_hold() 
     assert_eq!(check.ran.lock().unwrap().len(), before);
     let hours = due().await.expect("tried again later");
     assert!((0.9..=1.1).contains(&hours), "{hours}");
+}
+
+/// `last_used_at` is when an agent last used the server through the gateway: a call about to be sent or a skill served,
+/// never a refusal, an outcome or another server's call.
+#[tokio::test]
+async fn a_server_says_when_an_agent_last_used_it() {
+    let check = Arc::new(FakeCheck::default());
+    let w = world_checked(check.clone()).await;
+    let x = workspace(&w, "last-used").await;
+    let [s1, s2, _] = x.secrets;
+    check.lists(&["get_issue"]);
+    let linear = connect(&w, x.id, custom("linear", s1)).await;
+    let docs = connect(&w, x.id, custom("docs", s2)).await;
+    let bot = agent(&w, x.id, "bot", None).await;
+    let w = &w;
+    let last_used = |server: Uuid| async move {
+        as_in(w, "olga", x.id)
+            .get(&format!("{SERVERS}/{server}"))
+            .await
+            .expect(StatusCode::OK)
+            .body["last_used_at"]
+            .clone()
+    };
+    let record = |upstream: &'static str, mut event: Value| async move {
+        event["agent_id"] = json!(bot);
+        event["upstream"] = json!(upstream);
+        gateway(w, x.id)
+            .post("/internal/v1/mcp/upstream-calls", event)
+            .await
+            .expect(StatusCode::CREATED)
+            .body["id"]
+            .clone()
+    };
+
+    // Connecting and checking a server is not a use, and neither is a refused call.
+    record(
+        "linear",
+        json!({ "phase": "call", "tool": "get_issue", "decision": "deny", "outcome": "denied", "reason": "deny" }),
+    )
+    .await;
+    assert_eq!(last_used(linear).await, Value::Null);
+
+    // A call about to be sent is, for its own server only.
+    let pending =
+        json!({ "phase": "call", "tool": "get_issue", "decision": "allow", "outcome": "pending" });
+    let attempt = record("linear", pending.clone()).await;
+    let first = last_used(linear).await;
+    assert_ne!(first, Value::Null);
+    assert_eq!(last_used(docs).await, Value::Null);
+
+    // The outcome and another call within the minute write nothing more.
+    record(
+        "linear",
+        json!({ "phase": "outcome", "tool": "get_issue", "decision": "allow", "outcome": "ok", "attempt_id": attempt }),
+    )
+    .await;
+    record("linear", pending).await;
+    assert_eq!(last_used(linear).await, first);
+
+    // Loading a skill is a use too.
+    record(
+        "docs",
+        json!({ "phase": "skill_load", "tool": "skill.review", "decision": "allow", "outcome": "ok" }),
+    )
+    .await;
+    assert_ne!(last_used(docs).await, Value::Null);
 }

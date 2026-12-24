@@ -7648,6 +7648,14 @@
           "id": {
             "type": "string"
           },
+          "last_used_at": {
+            "description": "When an agent last called one of its tools or loaded one of its skills through the gateway, to the minute;\n`null` until the first use. Refused calls, tool lists and checks do not count.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "my_sign_in": {
             "oneOf": [
               {
@@ -7736,6 +7744,7 @@
           "checked_at",
           "check_problem",
           "disconnected_at",
+          "last_used_at",
           "credential_hidden",
           "my_sign_in",
           "user_input",

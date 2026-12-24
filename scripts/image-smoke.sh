@@ -33,11 +33,12 @@ docker network create "$NET" >/dev/null
 docker run -d --name "$PG" --network "$NET" \
   -e POSTGRES_USER=locksmith -e POSTGRES_PASSWORD="$PG_PASSWORD" -e POSTGRES_DB=locksmith \
   postgres:18.7 >/dev/null
+# Over TCP: while it sets up its data folder, the image runs a first server on the socket only, then restarts it.
 for _ in $(seq 1 60); do
-  docker exec "$PG" pg_isready -U locksmith -d locksmith >/dev/null 2>&1 && break
+  docker exec "$PG" pg_isready -h 127.0.0.1 -U locksmith -d locksmith >/dev/null 2>&1 && break
   sleep 1
 done
-docker exec "$PG" pg_isready -U locksmith -d locksmith >/dev/null || fail "postgres did not start"
+docker exec "$PG" pg_isready -h 127.0.0.1 -U locksmith -d locksmith >/dev/null || fail "postgres did not start"
 # Valkey owns the network the server joins (as in the bundle), so the ports are published here.
 docker run -d --name "$VK" --network "$NET" -p 127.0.0.1::8080 -p 127.0.0.1::8081 \
   "$(sed -n 's/^ *image: \(valkey\/valkey:.*\)$/\1/p' "$(dirname "$0")/../infra/docker/compose.yaml")" \

@@ -7,10 +7,12 @@ import {
   formFromCatalog,
   formFromServer,
   formProblems,
+  hintsAbove,
   isSkill,
   localDay,
   newRuleBody,
   newServerBody,
+  operationOf,
   ruleLabel,
   ruleProblems,
   rulesBySubject,
@@ -59,7 +61,7 @@ test("rules group by subject, most specific first, deny first within a subject",
 
 test("a rule reads in plain words", () => {
   expect(ruleLabel(rule({ effect: "approve" }))).toBe("Needs approval: all tools");
-  expect(toolsLabel(rule({ tools: "risk", risk_max: "write" }))).toBe("Queries and changes");
+  expect(toolsLabel(rule({ tools: "risk", risk_max: "write" }))).toBe("Queries and mutations");
   expect(toolsLabel(rule({ tools: "named", tool_names: ["a", "b", "c", "d"] }))).toBe("a, b and 2 more");
   expect(subjectLabel(rule({ subject_kind: "agent", subject_id: "id1" }), (_, id) => `name-${id}`)).toBe(
     "Agent name-id1",
@@ -167,6 +169,36 @@ test("links need hosts, and the hosts go as typed, cleaned", () => {
   expect(serverPatch(s, { ...f, forms: false })).toEqual({
     user_input: { forms: false, links: false, link_domains: [], dynamic_skills: false },
   });
+});
+
+test("a tool's operation is its review's, else what the server's hints point to", () => {
+  const op = (
+    read_only_hint: boolean | null,
+    destructive_hint: boolean | null,
+    risk: McpServerTool["risk"] = "unreviewed",
+  ) => operationOf({ risk, read_only_hint, destructive_hint });
+  expect(op(true, null)).toBe("read");
+  expect(op(true, false)).toBe("read");
+  // MCP takes a tool that is not read-only as possibly destructive unless told otherwise, so nothing is suggested.
+  expect(op(false, null)).toBeNull();
+  expect(op(false, false)).toBe("write");
+  expect(op(null, true)).toBe("destructive");
+  // A server that says both is taken at its more dangerous word, and one that says nothing gets no guess.
+  expect(op(true, true)).toBe("destructive");
+  expect(op(null, null)).toBeNull();
+  // A review wins over any hint.
+  expect(op(true, null, "write")).toBe("write");
+});
+
+test("hints that are more dangerous than the review stand out, others do not", () => {
+  const above = (risk: McpServerTool["risk"], read_only_hint: boolean | null, destructive_hint: boolean | null) =>
+    hintsAbove({ risk, read_only_hint, destructive_hint });
+  expect(above("read", null, true)).toBe("destructive");
+  expect(above("read", false, false)).toBe("write");
+  expect(above("destructive", null, true)).toBeNull();
+  expect(above("write", true, null)).toBeNull();
+  expect(above("read", null, null)).toBeNull();
+  expect(above("unreviewed", null, true)).toBeNull();
 });
 
 test("slugs are lower case and unique", () => {

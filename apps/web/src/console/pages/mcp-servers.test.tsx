@@ -284,7 +284,7 @@ test("a member sees the servers but no way to connect or switch them", async () 
   expect(screen.getByRole("switch", { name: "GitHub on" })).toBeDisabled();
 });
 
-test("the tools tab puts changed tools first, shows the old text next to the new and hints as hints", async () => {
+test("the tools tab puts changed tools first, shows the old text next to the new and one operation", async () => {
   render(<McpServers sub="s1/tools" say={vi.fn()} />);
   const table = await screen.findByRole("table");
   await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(4));
@@ -300,11 +300,18 @@ test("the tools tab puts changed tools first, shows the old text next to the new
   expect(rows[0]!.getAttribute("data-unreviewed")).toBe("true");
   expect(within(rows[1]!).getByText("run_workflow")).toBeTruthy();
   expect(within(rows[1]!).queryByText("Changed, calls held")).toBeNull();
-  expect(within(rows[2]!).getByText("Says it only reads")).toBeTruthy();
+  expect(
+    within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent),
+  ).toEqual(["Tool", "Operation", "Reviewed"]);
+  expect(within(rows[2]!).getByRole("combobox", { name: "Operation of get_issue" })).toHaveTextContent("Query");
+  // No hint and no review: no guess, and nothing to confirm.
+  expect(within(rows[1]!).getByRole("combobox", { name: "Operation of run_workflow" })).toHaveTextContent("Not set");
+  expect(within(rows[1]!).queryByRole("button", { name: /^Confirm/ })).toBeNull();
   // A held changed tool and a tool nobody reviewed get notices of their own: a rule reaches only the second.
   expect(screen.getByText(/1 tool changed its description since its review, so its calls are held/)).toBeTruthy();
   expect(screen.getByText(/1 tool not reviewed yet\. Until then only a rule that names it/)).toBeTruthy();
-  expect(screen.getByRole("combobox", { name: "Risk of get_issue" })).toBeTruthy();
 });
 
 test("a server's skills have a tab of their own, by their own name, and stay out of the tools", async () => {
@@ -324,7 +331,7 @@ test("a server's skills have a tab of their own, by their own name, and stay out
   expect(within(row).getByText("How to triage an issue.")).toBeTruthy();
   expect(screen.queryByText("get_issue")).toBeNull();
   expect(screen.getByText(/1 skill not reviewed yet/)).toBeTruthy();
-  expect(screen.getByRole("combobox", { name: "Risk of triage" })).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Operation of triage" })).toHaveTextContent("Query");
   const tabs = screen.getByRole("navigation", { name: "GitHub" });
   expect(
     within(tabs)
@@ -343,11 +350,34 @@ test("an old description the console never recorded reads as not recorded, not a
   expect(within(row).getByText("Opens an issue.")).toBeTruthy();
 });
 
-test("a member sees each tool's risk but cannot change it, and has no Settings tab", async () => {
+test("an operation taken from the server's hints waits for a review, and one click confirms it", async () => {
+  fake.listMcpServerTools.mockResolvedValueOnce([tool("list_repos", "unreviewed", { read_only_hint: true })]);
+  render(<McpServers sub="s1/tools" say={vi.fn()} />);
+  expect(await screen.findByRole("combobox", { name: "Operation of list_repos" })).toHaveTextContent("Query");
+  expect(screen.getByText("Not reviewed")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm list_repos as Query" }));
+  await waitFor(() => expect(fake.reviewMcpTool).toHaveBeenCalledWith("s1", "list_repos", "read"));
+  await waitFor(() => expect(screen.queryByText("Not reviewed")).toBeNull());
+});
+
+test("a reviewed query whose server now says it deletes shows a warning and keeps its review", async () => {
+  fake.listMcpServerTools.mockResolvedValueOnce([
+    tool("get_issue", "read", { read_only_hint: true }),
+    tool("sync_repo", "read", { destructive_hint: true }),
+  ]);
+  render(<McpServers sub="s1/tools" say={vi.fn()} />);
+  const row = (await screen.findByText("sync_repo")).closest("tr")!;
+  expect(within(row).getByRole("combobox")).toHaveTextContent("Query");
+  expect(within(row).getByText("Server says Delete")).toBeTruthy();
+  expect(screen.getAllByText(/^Server says/)).toHaveLength(1);
+});
+
+test("a member sees each tool's operation but cannot change it, and has no Settings tab", async () => {
   members[0]!.role = "Member";
   render(<McpServers sub="s1/tools" say={vi.fn()} />);
   expect(await screen.findByText("merge_pull_request")).toBeTruthy();
-  expect(screen.queryByRole("combobox", { name: /Risk of/ })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: /Operation of/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Confirm/ })).toBeNull();
   const tabs = screen.getByRole("navigation", { name: "GitHub" });
   expect(within(tabs).getByRole("link", { name: /Tools/ }).getAttribute("aria-current")).toBe("page");
   expect(within(tabs).queryByRole("link", { name: "Settings" })).toBeNull();

@@ -13,5 +13,4 @@ Write a manifest from the provider's own public API documentation. Every manifes
 
 A provider whose API a manifest cannot describe (GitHub takes a value only sealed to the target's public key) sets
 `adapter = "native"` and has its code in `src/<id>.rs`, built by `ls_providers::build`. Its manifest keeps the
-identity, sign-in, scope and naming, and says in `[native]` which scope fields its check uses once a sync names them and
-which have a picker. It runs the same conformance suite against its own fake.
+identity, sign-in, scope and naming, and says in `[native]` which scope fields have a picker. It runs the same conformance suite against its own fake.

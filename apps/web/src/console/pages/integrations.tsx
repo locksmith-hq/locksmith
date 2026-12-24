@@ -1,7 +1,7 @@
 // Integrations (its own sidebar item, under Notifications) on a real workspace: its connections to other systems in one
-// list. One that an owner or admin makes belongs to the workspace: it needs no project, serves every project, those made
-// later included, and is shared, checked and removed here. One that a project's admin makes belongs to that project and
-// links to its Integrations tab. Projects the viewer does not manage are left out: the API refuses their connections. A
+// list. One added here is global, by an owner or admin: it names no project, serves every project, those made later
+// included, and is shared, checked and removed here. A project's own connection is added on that project's Integrations
+// tab, and its row links there. Projects the viewer does not manage are left out: the API refuses their connections. A
 // connection shared with other projects is listed once, and Share sets the list. Each row shows whether its sign-in
 // last worked, with Check now.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
@@ -89,8 +89,8 @@ export function LiveIntegrations() {
   const [refused, setRefused] = useState(false);
   const [failed, setFailed] = useState("");
   const [adding, setAdding] = useState(false);
-  // The connection a sync is being added to, and the sync's project; `fresh` right after connecting, in the same flow.
-  const [syncTo, setSyncTo] = useState<{ row: Row; project: string; fresh: boolean }>();
+  // The connection a sync is being added to, and the sync's project.
+  const [syncTo, setSyncTo] = useState<{ row: Row; project: string }>();
   const [sharing, setSharing] = useState<Row>();
   const [removing, setRemoving] = useState<Row>();
   const admin = workspaceAdmin();
@@ -139,17 +139,15 @@ export function LiveIntegrations() {
   const providerName = (id: string) => providers.find((x) => x.id === id)?.name ?? id;
   /** The projects the viewer manages whose syncs may use `c`. */
   const usableIn = (c: Row) => managed.filter((p) => c.all_projects || p === c.project || c.sharedNames.includes(p));
-  const addSync = (row: Row, fresh: boolean, from?: string) => {
-    const project = from ?? usableIn(row)[0];
-    if (project) setSyncTo({ row, project, fresh });
-    // No project yet: the connection stands on its own, ready for the first one.
-    else toast(`Connected ${row.name}. Every project you create can sync to it.`);
+  const addSync = (row: Row) => {
+    const project = usableIn(row)[0];
+    if (project) setSyncTo({ row, project });
   };
 
   return (
     <section>
       <Head title="Integrations">
-        {(admin || managed.length > 0) && (
+        {admin && (
           <Button type="button" onClick={() => setAdding(true)}>
             <Icon name="plus" />
             Add connection
@@ -159,16 +157,13 @@ export function LiveIntegrations() {
       {adding && (
         <AddConnection
           providers={providers}
-          projects={managed}
-          workspace={admin}
           onClose={() => setAdding(false)}
-          onConnect={async ({ project, body }) => {
-            const c = await send((r) => r.createConnection(project, body));
-            if (c) {
-              const row = withNames(c, project ?? undefined);
-              setRows((rs) => [...rs, row].sort(byPlace));
-              addSync(row, true, project ?? undefined);
-            }
+          onConnect={async ({ body }) => {
+            const c = await send((r) => r.createConnection(null, body));
+            if (!c) return;
+            setRows((rs) => [...rs, withNames(c)].sort(byPlace));
+            // A sync is a project's: it is added from the connection's row, or on the project's Integrations tab.
+            toast(`Connected ${c.name}. Every project can sync to it.`);
           }}
         />
       )}
@@ -180,7 +175,6 @@ export function LiveIntegrations() {
           connections={[syncTo.row]}
           providers={providers}
           connectionId={syncTo.row.id}
-          fresh={syncTo.fresh}
           onClose={() => setSyncTo(undefined)}
           onMade={(y) => {
             setRows((rs) => rs.map((c) => (c.id === y.connection_id ? { ...c, syncs: c.syncs + 1 } : c)));
@@ -247,7 +241,10 @@ export function LiveIntegrations() {
         </EmptyState>
       ) : loaded && rows.length === 0 ? (
         <Empty icon="relay">
-          <b>No connections yet.</b> Add one to sync secrets to the services that run your code.
+          <b>No connections yet.</b>{" "}
+          {admin
+            ? "Add one to sync secrets to the services that run your code."
+            : "Add one to a project on its Integrations tab."}
         </Empty>
       ) : (
         <Table aria-label="Connections">
@@ -329,7 +326,7 @@ export function LiveIntegrations() {
                           size="sm"
                           type="button"
                           aria-label={`Add a sync to ${c.name}`}
-                          onClick={() => addSync(c, false)}
+                          onClick={() => addSync(c)}
                         >
                           Add sync
                         </Button>

@@ -127,15 +127,18 @@ impl ProjectAccessSource for RowAccess {
                     projects: BTreeMap::new(),
                 });
             }
-            let rows: Vec<Uuid> = sql::query_scalar(
-                "SELECT project_id FROM project_members WHERE user_id = $1 AND role = 'admin'",
-            )
-            .bind(caller.user)
-            .fetch_all(c)
-            .await?;
+            let rows: Vec<(Uuid, String)> =
+                sql::query_as("SELECT project_id, role FROM project_members WHERE user_id = $1")
+                    .bind(caller.user)
+                    .fetch_all(c)
+                    .await?;
+            let role = |r: &str| match r {
+                "admin" => ProjectRole::Admin,
+                _ => ProjectRole::Developer,
+            };
             Ok(ProjectScope {
                 everywhere: None,
-                projects: rows.into_iter().map(|p| (p, ProjectRole::Admin)).collect(),
+                projects: rows.into_iter().map(|(p, r)| (p, role(&r))).collect(),
             })
         })
     }
@@ -343,7 +346,7 @@ async fn the_provider_list_has_the_built_in_providers() {
     assert_eq!(render["auth"][0]["method"], "api-key");
     assert_eq!(render["auth"][0]["fields"][0]["sealed"], true);
     assert_eq!(render["scope"][0]["name"], "service_id");
-    // GitHub runs on a native adapter: available, checked on its target, with repository and environment pickers.
+    // GitHub runs on a native adapter: available, checked on its sign-in alone, with a repository picker.
     let github = items
         .as_array()
         .unwrap()
@@ -351,10 +354,6 @@ async fn the_provider_list_has_the_built_in_providers() {
         .find(|p| p["id"] == "github")
         .expect("github is listed");
     assert_eq!(github["available"], true);
-    assert_eq!(
-        github["check_scope"],
-        json!(["environment", "owner", "repository"])
-    );
     assert_eq!(github["options"], json!(["repository"]));
 }
 
@@ -1302,30 +1301,9 @@ async fn a_picker_lists_a_targets_choices_through_the_saved_connection() {
 }
 
 #[tokio::test]
-async fn a_provider_that_checks_on_a_target_needs_it_at_connect() {
+async fn a_sign_in_made_for_one_target_is_checked_from_its_first_sync_on() {
     let s = setup("int-verify-target").await;
-    let providers =
-        s.w.anonymous()
-            .dev(s.org)
-            .get("/v1/integrations/providers")
-            .await
-            .expect(StatusCode::OK)
-            .body;
-    let find = |id: &str| {
-        providers["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["id"] == id)
-            .cloned()
-            .unwrap()
-    };
-    assert_eq!(
-        find("bitbucket")["check_scope"],
-        json!(["repo_slug", "workspace"])
-    );
-    assert_eq!(find("render")["check_scope"], json!([]));
-    let mut bb = json!({
+    let bb = json!({
         "project_id": s.project,
         "name": "Web repository",
         "provider": "bitbucket",
@@ -1360,20 +1338,35 @@ async fn a_provider_that_checks_on_a_target_needs_it_at_connect() {
         s.checks.asked.lock().unwrap().is_empty(),
         "no check without its target"
     );
-    // Half a target is a mistake, not a connection without one.
-    bb["name"] = json!("Web repository, tried");
-    bb["check_scope"] = json!({ "workspace": "acme" });
+    // Connecting names no target at all.
+    let mut named = bb.clone();
+    named["check_scope"] = json!({ "workspace": "acme", "repo_slug": "web" });
     s.w.anonymous()
         .dev(s.org)
-        .post("/v1/connections", bb.clone())
+        .post("/v1/connections", named)
         .await
         .expect(StatusCode::BAD_REQUEST);
-    bb["check_scope"] = json!({ "workspace": "acme", "repo_slug": "web" });
+    // Its first sync does, and from then on the sign-in is checked there.
     s.w.anonymous()
         .dev(s.org)
-        .post("/v1/connections", bb)
+        .post(
+            "/v1/syncs",
+            json!({
+                "project_id": s.project,
+                "environment_id": s.env,
+                "connection_id": made["id"],
+                "name": "Web repository",
+                "scope": { "workspace": "acme", "repo_slug": "web" },
+                "options": { "prefix": "", "deletion": "keep" },
+            }),
+        )
         .await
         .expect(StatusCode::CREATED);
+    s.w.anonymous()
+        .dev(s.org)
+        .post(&format!("{one}/check"), json!({}))
+        .await
+        .expect(StatusCode::OK);
     let mut c = s.w.pg.admin().await;
     let scope: String =
         sql::query_scalar("SELECT scope::text FROM integration_checks WHERE org_id = $1")
@@ -1503,19 +1496,7 @@ fn blob(alg: u8, key: Uuid, len: usize) -> String {
 async fn a_token_typed_in_is_sealed_for_the_project_and_only_the_gateway_opens_it() {
     let s = setup("int-typed-token").await;
     let mut c = s.w.pg.admin().await;
-    // The environment's X-Wing seal key, as the core would have made it.
-    let key: Uuid = sql::query_scalar(
-        "INSERT INTO environment_seal_keys (org_id, project_id, environment_id, public_key, \
-             wrapped_private_key, wrap_key_id, signature, signing_key_id) \
-         VALUES ($1, $2, $3, decode(repeat('01', 1216), 'hex'), decode(repeat('02', 120), 'hex'), \
-             'gateway:v1', decode(repeat('03', 3373), 'hex'), 'core:v1') RETURNING id",
-    )
-    .bind(s.org)
-    .bind(s.project)
-    .bind(s.env)
-    .fetch_one(&mut c)
-    .await
-    .unwrap();
+    let key = seal_key(&s, &mut c).await;
     let token = Uuid::from_u128(0x0198_c0de_7777_7000_8000_0000_0000_0001);
     let token_ref = ls_control_plane::public_id::to_ref(token);
     let sealed = |credential_ref: &str, key: Uuid| {
@@ -1526,10 +1507,7 @@ async fn a_token_typed_in_is_sealed_for_the_project_and_only_the_gateway_opens_i
             "wrapped_dek": blob(4, key, 1188),
         })
     };
-    let path = format!(
-        "/v1/projects/{}/environments/{}/integration-credentials",
-        s.project, s.env
-    );
+    let path = format!("/v1/projects/{}/integration-credentials", s.project);
     let me = || s.w.anonymous().dev(s.org);
     // Sealed to another key, not sealed at all, or under a secret's id: refused, and nothing is kept.
     me().post(&path, sealed(&token_ref, Uuid::from_u128(5)))
@@ -1612,7 +1590,7 @@ async fn a_token_typed_in_is_sealed_for_the_project_and_only_the_gateway_opens_i
         .body;
     assert_eq!(spec["credentials"][0]["secret_id"], token.to_string());
     assert_eq!(spec["credentials"][0]["version"], 1);
-    // And opens it as it opens a secret's version: the sealed blobs and the environment's wrapped seal key.
+    // And opens it as it opens a secret's version: the sealed blobs and the workspace's wrapped seal key.
     let m = as_gateway(s.org)
         .get(&format!("/internal/v1/secrets/{token}/versions/1/material"))
         .await
@@ -1620,7 +1598,7 @@ async fn a_token_typed_in_is_sealed_for_the_project_and_only_the_gateway_opens_i
         .body;
     assert_eq!(m["key_id"], format!("seal:{key}"));
     assert_eq!(m["wrapped_dek"], blob(4, key, 1188));
-    assert_eq!(m["seal_key"]["environment_id"], s.env.to_string());
+    assert_eq!(m["seal_key"]["environment_id"], s.org.to_string());
     for (org, version) in [(s.org, 2), (s.other, 1)] {
         as_gateway(org)
             .get(&format!(
@@ -1645,14 +1623,122 @@ async fn a_token_typed_in_is_sealed_for_the_project_and_only_the_gateway_opens_i
         .await
         .expect(StatusCode::NOT_FOUND);
 
-    // The environment holds the only key that opens the token: it is not deleted while a connection names one.
-    let env_path = format!("/v1/projects/{}/environments/{}", s.project, s.env);
-    // (The environment's secrets would hold it too.)
+    // No environment holds on to it: the one there was goes, and the connection still signs in.
     sql::query("DELETE FROM secrets WHERE environment_id = $1")
         .bind(s.env)
         .execute(&mut c)
         .await
         .unwrap();
+    me().delete(&format!(
+        "/v1/projects/{}/environments/{}",
+        s.project, s.env
+    ))
+    .await
+    .expect(StatusCode::NO_CONTENT);
+    as_gateway(s.org)
+        .get(&format!("/internal/v1/secrets/{token}/versions/1/material"))
+        .await
+        .expect(StatusCode::OK);
+}
+
+/// A project's manager, who is no workspace admin, connects a system for that project: they read the key its sign-in
+/// is sealed to and store it, and nobody else of the workspace does.
+#[tokio::test]
+async fn a_project_manager_seals_a_sign_in_for_their_project_only() {
+    let s = setup_with("int-project-seal", true).await;
+    let mut c = s.w.pg.admin().await;
+    let key = seal_key(&s, &mut c).await;
+    for (who, role) in [
+        ("hana", Some("admin")),
+        ("dan", Some("developer")),
+        ("mia", None),
+    ] {
+        let person = s.w.person(who).await;
+        s.w.plant(s.org, person.id, "member").await;
+        if let Some(role) = role {
+            sql::query("INSERT INTO project_members (org_id, project_id, user_id, role) VALUES ($1, $2, $3, $4)")
+                .bind(s.org)
+                .bind(s.project)
+                .bind(person.id)
+                .bind(role)
+                .execute(&mut c)
+                .await
+                .unwrap();
+        }
+    }
+    let path = format!("/v1/projects/{}/integration-seal-key", s.project);
+    let as_ = |who: &'static str| s.w.as_(who).org(s.org);
+    let got = as_("hana").get(&path).await.expect(StatusCode::OK).body;
+    assert_eq!(got["key_ref"], ls_control_plane::public_id::to_ref(key));
+    assert_eq!(got["environment_ref"], got["org_ref"]);
+    as_("dan").get(&path).await.expect(StatusCode::FORBIDDEN);
+    as_("mia").get(&path).await.expect(StatusCode::NOT_FOUND);
+    // The workspace's own page stays with owners and admins.
+    as_("hana")
+        .get("/v1/integrations/seal-key")
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let flows = format!("/v1/projects/{}/oauth-flows", s.project);
+    let flow = json!({ "provider": "gitlab" });
+    as_("dan")
+        .post(&flows, flow.clone())
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    as_("hana")
+        .post(&flows, flow)
+        .await
+        .expect(StatusCode::CREATED);
+}
+
+/// A sign-in saved before migration 0168 is sealed to an environment's key. It works until it is replaced, and the
+/// environment is not deleted from under it.
+#[tokio::test]
+async fn a_sign_in_sealed_to_an_environments_key_before_still_opens_until_it_is_replaced() {
+    let s = setup("int-old-seal").await;
+    let mut c = s.w.pg.admin().await;
+    let old_key = environment_seal_key(&s, &mut c).await;
+    let key = seal_key(&s, &mut c).await;
+    let me = || s.w.anonymous().dev(s.org);
+    let old = Uuid::from_u128(0x0198_c0de_7777_7000_8000_0000_0000_0011);
+    let new = Uuid::from_u128(0x0198_c0de_7777_7000_8000_0000_0000_0012);
+    sql::query(
+        "INSERT INTO integration_credentials (id, org_id, project_id, environment_id, ciphertext, wrapped_dek, key_id) \
+         VALUES ($1, $2, $3, $4, decode(repeat('0a', 72), 'hex'), decode(repeat('0b', 1188), 'hex'), $5)",
+    )
+    .bind(old)
+    .bind(s.org)
+    .bind(s.project)
+    .bind(s.env)
+    .bind(format!("seal:{old_key}"))
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let with = |id: Uuid| json!({ "api_key": { "credential_ref": ls_control_plane::public_id::to_ref(id) } });
+    let made = me()
+        .post(
+            "/v1/connections",
+            json!({ "project_id": s.project, "name": "Render", "provider": "render",
+                    "auth_method": "api-key", "credentials": with(old) }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    let m =
+        s.w.anonymous()
+            .header("authorization", &format!("Bearer {TOKEN}"))
+            .header("x-locksmith-org", &s.org.to_string())
+            .get(&format!("/internal/v1/secrets/{old}/versions/1/material"))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    assert_eq!(m["seal_key"]["environment_id"], s.env.to_string());
+
+    sql::query("DELETE FROM secrets WHERE environment_id = $1")
+        .bind(s.env)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let env_path = format!("/v1/projects/{}/environments/{}", s.project, s.env);
     let refused = me()
         .delete(&env_path)
         .await
@@ -1662,24 +1748,27 @@ async fn a_token_typed_in_is_sealed_for_the_project_and_only_the_gateway_opens_i
         refused["detail"]
             .as_str()
             .unwrap()
-            .contains("connection's token"),
+            .contains("sign in to it again"),
         "{refused}"
     );
-    let conn_id = s.w.internal_id(made["id"].as_str().unwrap()).await;
-    me().delete(&format!("/v1/connections/{conn_id}"))
-        .await
-        .expect(StatusCode::NO_CONTENT);
-    // With no connection naming them, the tokens go with the environment (kept in `deleted_rows`).
-    me().delete(&env_path).await.expect(StatusCode::NO_CONTENT);
-    assert_eq!(s.w.count("integration_credentials", s.org, "true").await, 0);
-    let kept: i64 = sql::query_scalar(
-        "SELECT count(*) FROM deleted_rows WHERE org_id = $1 AND table_name = 'integration_credentials'",
+    me().post(
+        &format!("/v1/projects/{}/integration-credentials", s.project),
+        json!({
+            "credential_ref": ls_control_plane::public_id::to_ref(new),
+            "key_ref": ls_control_plane::public_id::to_ref(key),
+            "ciphertext": blob(1, Uuid::from_u128(0xd0d0), 72),
+            "wrapped_dek": blob(4, key, 1188),
+        }),
     )
-    .bind(s.org)
-    .fetch_one(&mut c)
     .await
-    .unwrap();
-    assert_eq!(kept, 2);
+    .expect(StatusCode::CREATED);
+    me().patch(
+        &format!("/v1/connections/{}", made["id"].as_str().unwrap()),
+        json!({ "credentials": with(new) }),
+    )
+    .await
+    .expect(StatusCode::OK);
+    me().delete(&env_path).await.expect(StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]
@@ -2117,11 +2206,26 @@ async fn a_connection_for_the_whole_workspace_serves_every_project_and_only_admi
     admin_of("hana", s.project).await;
     let as_ = |who: &'static str| s.w.as_(who).org(s.org);
 
-    // An admin's new connection is for every project, with no list to keep.
+    // One added for a project is that project's only, an admin's too, unless they ask for every project.
+    let mut wide = connection(&s);
+    let own =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/connections", wide.clone())
+            .await
+            .expect(StatusCode::CREATED)
+            .body;
+    assert_eq!(own["all_projects"], json!(false));
+    s.w.anonymous()
+        .dev(s.org)
+        .delete(&format!("/v1/connections/{}", own["id"].as_str().unwrap()))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    wide["all_projects"] = json!(true);
     let body =
         s.w.anonymous()
             .dev(s.org)
-            .post("/v1/connections", connection(&s))
+            .post("/v1/connections", wide)
             .await
             .expect(StatusCode::CREATED)
             .body;
@@ -2258,8 +2362,22 @@ async fn a_connection_for_the_whole_workspace_serves_every_project_and_only_admi
     assert_eq!(changed, 1);
 }
 
-/// The X-Wing seal key of `env`, as the core would have made it.
+/// The workspace's own X-Wing seal key, as the core would have made it.
 async fn seal_key(s: &Setup, c: &mut PgConnection) -> Uuid {
+    sql::query_scalar(
+        "INSERT INTO environment_seal_keys (org_id, public_key, wrapped_private_key, wrap_key_id, signature, \
+             signing_key_id) \
+         VALUES ($1, decode(repeat('01', 1216), 'hex'), decode(repeat('02', 120), 'hex'), 'gateway:v1', \
+             decode(repeat('03', 3373), 'hex'), 'core:v1') RETURNING id",
+    )
+    .bind(s.org)
+    .fetch_one(c)
+    .await
+    .unwrap()
+}
+
+/// The X-Wing seal key of the setup's environment.
+async fn environment_seal_key(s: &Setup, c: &mut PgConnection) -> Uuid {
     sql::query_scalar(
         "INSERT INTO environment_seal_keys (org_id, project_id, environment_id, public_key, \
              wrapped_private_key, wrap_key_id, signature, signing_key_id) \
@@ -2319,12 +2437,7 @@ async fn an_oauth_sign_in_keeps_a_sealed_token_set_that_only_an_oauth_connection
         .body;
     assert_eq!(apps, json!({ "providers": ["github", "gitlab"] }));
     let flows = format!("/v1/projects/{}/oauth-flows", s.project);
-    let start = |provider: &str| {
-        me().post(
-            &flows,
-            json!({ "provider": provider, "environment_id": s.env }),
-        )
-    };
+    let start = |provider: &str| me().post(&flows, json!({ "provider": provider }));
     start("render").await.expect(StatusCode::BAD_REQUEST);
     start("bitbucket").await.expect(StatusCode::CONFLICT);
     let started = start("gitlab").await.expect(StatusCode::CREATED).body;
@@ -2399,7 +2512,7 @@ async fn an_oauth_sign_in_keeps_a_sealed_token_set_that_only_an_oauth_connection
         .await
         .expect(StatusCode::OK)
         .body;
-    assert_eq!(ex["environment_id"], s.env.to_string());
+    assert_eq!(ex["environment_id"], s.org.to_string());
     let verifier = ex["code_verifier"].as_str().unwrap();
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(sha2::Sha256::digest(verifier.as_bytes()));
@@ -2519,7 +2632,7 @@ async fn an_oauth_sign_in_keeps_a_sealed_token_set_that_only_an_oauth_connection
     let granted = lease(&credential_ref).await.expect(StatusCode::OK).body;
     assert_eq!(
         granted,
-        json!({ "status": "granted", "environment_id": s.env })
+        json!({ "status": "granted", "environment_id": s.org })
     );
     assert_eq!(
         lease(&credential_ref).await.expect(StatusCode::OK).body,
@@ -2626,7 +2739,7 @@ async fn a_github_app_install_is_used_only_by_a_github_app_connection_to_github_
     let started = me()
         .post(
             &format!("/v1/projects/{}/oauth-flows", s.project),
-            json!({ "provider": "github", "environment_id": s.env }),
+            json!({ "provider": "github" }),
         )
         .await
         .expect(StatusCode::CREATED)
@@ -2878,18 +2991,7 @@ async fn the_gateway_stores_imported_values_only_while_an_import_runs_and_all_or
     let conn = make_connection(&s).await;
     let sync = make_sync(&s, conn).await;
     let mut c = s.w.pg.admin().await;
-    let key: Uuid = sql::query_scalar(
-        "INSERT INTO environment_seal_keys (org_id, project_id, environment_id, public_key, \
-             wrapped_private_key, wrap_key_id, signature, signing_key_id) \
-         VALUES ($1, $2, $3, decode(repeat('01', 1216), 'hex'), decode(repeat('02', 120), 'hex'), \
-             'gateway:v1', decode(repeat('03', 3373), 'hex'), 'core:v1') RETURNING id",
-    )
-    .bind(s.org)
-    .bind(s.project)
-    .bind(s.env)
-    .fetch_one(&mut c)
-    .await
-    .unwrap();
+    let key = environment_seal_key(&s, &mut c).await;
     let uri = format!("/internal/v1/syncs/{sync}/imported");
     let value = |name: &str, secret: Uuid, version: u32, key: Uuid| {
         json!({
@@ -3326,17 +3428,8 @@ async fn a_connection_needs_no_project_and_only_owners_and_admins_manage_it() {
 async fn an_oauth_sign_in_for_the_workspace_is_sealed_to_its_own_key() {
     let s = setup("int-oauth-workspace").await;
     let mut c = s.w.pg.admin().await;
-    let of_env = seal_key(&s, &mut c).await;
-    let key: Uuid = sql::query_scalar(
-        "INSERT INTO environment_seal_keys (org_id, public_key, wrapped_private_key, wrap_key_id, signature, \
-             signing_key_id) \
-         VALUES ($1, decode(repeat('01', 1216), 'hex'), decode(repeat('02', 120), 'hex'), 'gateway:v1', \
-             decode(repeat('03', 3373), 'hex'), 'core:v1') RETURNING id",
-    )
-    .bind(s.org)
-    .fetch_one(&mut c)
-    .await
-    .unwrap();
+    let of_env = environment_seal_key(&s, &mut c).await;
+    let key = seal_key(&s, &mut c).await;
     let me = || s.w.anonymous().dev(s.org);
     let gateway = || {
         s.w.anonymous()

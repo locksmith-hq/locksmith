@@ -63,7 +63,7 @@ export function TokenField({ f, project, error }: { f: AuthField; project: strin
 
 /**
  * A connection's OAuth sign-in: a button that opens the provider's sign-in in a popup through the gateway. The gateway
- * swaps the code for a token set and seals it to the project's key (the workspace's, with no project); this dialog only learns the ref that names it, and
+ * swaps the code for a token set and seals it to the workspace's key; this dialog only learns the ref that names it, and
  * sends that with the connection. The popup's last page tells this window it is done; the API says how it went.
  */
 export function OAuthSignIn({
@@ -115,7 +115,7 @@ export function OAuthSignIn({
           ? oauthProblem(state)
           : install
             ? `Opens ${name} in a new window to install the app on an organization or account. Each sync uses a short-lived token for that installation only.`
-            : `Opens ${name} in a new window. The token is encrypted for this ${project === null ? "workspace" : "project"}; Locksmith's API cannot read it.`}
+            : `Opens ${name} in a new window. The token is encrypted for this workspace; Locksmith's API cannot read it.`}
       </FieldDescription>
     </Field>
   );

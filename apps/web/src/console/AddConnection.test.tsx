@@ -70,9 +70,7 @@ beforeEach(() => {
 });
 
 const open = (onConnect = vi.fn(async () => {})) =>
-  render(
-    <AddConnection providers={sampleProviders} projects={["acme-api"]} onClose={() => {}} onConnect={onConnect} />,
-  );
+  render(<AddConnection providers={sampleProviders} project="acme-api" onClose={() => {}} onConnect={onConnect} />);
 
 /** Goes from the form's first step, the connection's details, to its sign-in. */
 const next = () => fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -124,34 +122,31 @@ it("opens a dialog with the company's own fields", () => {
   expect(screen.getByRole("button", { name: "Connect" })).toBeTruthy();
 });
 
-it("asks a project's admin which project it is for, and connects the whole workspace for an owner or admin", async () => {
-  open();
-  fireEvent.click(system(/Vercel/));
-  expect(screen.getByRole("combobox", { name: "Project" })).toBeTruthy();
-  expect(screen.getByText(/Only this project can use it/)).toBeTruthy();
-  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Vercel for acme-api");
-  cleanup();
+it.each([
+  {
+    page: "the global page",
+    project: undefined,
+    says: "Every project in this workspace can use it, including new ones.",
+    name: "Bitbucket",
+  },
+  {
+    page: "a project's page",
+    project: "acme-api",
+    says: "Only acme-api can use it, in any of its environments.",
+    name: "Bitbucket for acme-api",
+  },
+])("never asks for a project: on $page the page says whose the connection is", async ({ project, says, name }) => {
   const onConnect = vi.fn(async () => {});
-  render(
-    <AddConnection
-      providers={sampleProviders}
-      projects={["acme-api", "billing"]}
-      workspace
-      onClose={() => {}}
-      onConnect={onConnect}
-    />,
-  );
+  render(<AddConnection providers={sampleProviders} project={project} onClose={() => {}} onConnect={onConnect} />);
   fireEvent.click(system(/Bitbucket/));
-  typeToken(/token/i);
   expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
-  expect(screen.getByText("Every project in this workspace can use it, including new ones.")).toBeTruthy();
-  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Bitbucket");
+  expect(screen.getByText(says)).toBeTruthy();
+  typeToken(/token/i);
   fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
-  // It belongs to the workspace, not to one of its projects, and so does its token.
-  const [draft] = onConnect.mock.calls[0] as unknown as [{ project: string | null }];
-  expect(draft.project).toBeNull();
-  expect(sealed.every((s) => s.startsWith("null:"))).toBe(true);
+  expect(onConnect.mock.calls[0]).toMatchObject([{ project: project ?? null, body: { name } }]);
+  // Its token is kept where the connection is.
+  expect(sealed).toEqual([`${project ?? null}:token`]);
 });
 
 it("says a planned system is not available yet", () => {
@@ -166,7 +161,7 @@ it.each(sampleProviders.map((p) => [p.id, p] as const))(
   "never asks where a sync writes when connecting %s",
   async (_, provider) => {
     const onConnect = vi.fn(async () => {});
-    render(<AddConnection providers={[provider]} projects={[]} workspace onClose={() => {}} onConnect={onConnect} />);
+    render(<AddConnection providers={[provider]} onClose={() => {}} onConnect={onConnect} />);
     fireEvent.click(document.querySelector("section li button")!);
     const form = screen.getByRole("form", { name: /^Connect / });
     for (const f of provider.scope) expect(form.querySelector(`[name$=".${f.name}"]`)).toBeNull();
@@ -177,9 +172,7 @@ it.each(sampleProviders.map((p) => [p.id, p] as const))(
 it("connects GitHub on one page: a name and a sign-in", async () => {
   oauth.apps = [];
   const onConnect = vi.fn(async () => {});
-  render(
-    <AddConnection providers={sampleProviders} projects={[]} workspace onClose={() => {}} onConnect={onConnect} />,
-  );
+  render(<AddConnection providers={sampleProviders} onClose={() => {}} onConnect={onConnect} />);
   fireEvent.click(system(/GitHub/));
   expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
   typeToken(/access token/i);
@@ -234,7 +227,6 @@ it("keeps a setting with a usual value under Advanced settings, and opens it whe
   expect(onConnect).not.toHaveBeenCalled();
   fireEvent.change(url, { target: { value: "https://git.acme.com/api/v3" } });
   fireEvent.click(advanced);
-  next();
   typeToken(/access token/i);
   fireEvent.submit(form);
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
@@ -269,7 +261,6 @@ const startSignIn = async (popup: Popup, onConnect = vi.fn(async () => {})) => {
   vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
   open(onConnect);
   fireEvent.click(system(/GitLab/));
-  next();
   fireEvent.click(await screen.findByRole("button", { name: "Sign in with GitLab" }));
   await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
   return onConnect;
@@ -281,7 +272,6 @@ it("signs in with OAuth in a popup and sends only the sealed sign-in's ref", asy
   vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
   open(onConnect);
   fireEvent.click(system(/GitLab/));
-  next();
   // Without a sign-in yet, Connect asks for one.
   fireEvent.submit(await screen.findByRole("form", { name: /Connect GitLab/ }));
   expect(await screen.findByText("Sign in with GitLab first.")).toBeTruthy();
@@ -349,7 +339,6 @@ it("keeps the sign-in method the user picked when the OAuth apps answer late", a
   oauth.appsGate = new Promise((r) => (answer = r));
   open();
   fireEvent.click(system(/GitLab/));
-  next();
   expect(await screen.findByLabelText(/Project or personal access token/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText(/Project or personal access token/), { target: { value: "typed" } });
   answer();
@@ -361,7 +350,6 @@ it("keeps the sign-in method the user picked when the OAuth apps answer late", a
 it("offers a token instead of OAuth", async () => {
   open();
   fireEvent.click(system(/GitLab/));
-  next();
   fireEvent.click(await screen.findByRole("button", { name: "Use a token instead" }));
   expect(screen.getByLabelText(/Project or personal access token/)).toBeTruthy();
 });
@@ -371,7 +359,7 @@ it("connects Azure Key Vault with a Microsoft sign-in, or with an app registrati
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/Azure Key Vault/));
-  next();
+  expect(screen.getByLabelText("Name")).toBeTruthy();
   expect(await screen.findByRole("button", { name: "Sign in with Microsoft" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Use an app registration instead" }));
   fireEvent.change(screen.getByLabelText(/tenant/), { target: { value: "tenant-1" } });
@@ -400,7 +388,6 @@ it("connects GitHub by installing the GitHub App and sends only the installation
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/GitHub/));
-  next();
   fireEvent.click(await screen.findByRole("button", { name: "Install the GitHub App" }));
   await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
   expect(oauth.started).toEqual(["acme-api:github"]);
@@ -464,7 +451,7 @@ it("connects Google Cloud without a key: shows the account's name and whom it tr
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/Google Cloud Secret Manager/));
-  next();
+  expect(screen.getByLabelText("Name")).toBeTruthy();
   expect(await screen.findByLabelText("Service account ID")).toHaveProperty("value", "locksmith-1a2b3c4d5e");
   const trust = screen.getByTestId("gcp-service-account-trust").textContent!;
   expect(trust).toContain("gcloud iam service-accounts create locksmith-1a2b3c4d5e");
@@ -501,23 +488,4 @@ it("offers only the access key when the gateway has no AWS identity", async () =
 it("a company without a mark shows its own initials in a window's header", () => {
   const { container } = render(companyIcon("aws-secrets-manager"));
   expect(container.textContent).toBe("AS");
-});
-
-it("takes back the name's message when another project fills the name in again", () => {
-  render(
-    <AddConnection
-      providers={sampleProviders}
-      projects={["acme-api", "billing"]}
-      onClose={() => {}}
-      onConnect={vi.fn(async () => {})}
-    />,
-  );
-  fireEvent.click(system(/Vercel/));
-  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "" } });
-  fireEvent.submit(screen.getByRole("form", { name: /Connect Vercel/ }));
-  expect(screen.getByText("Name is required.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("combobox", { name: "Project" }));
-  fireEvent.click(screen.getByRole("option", { name: "billing" }));
-  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Vercel for billing");
-  expect(screen.queryByText("Name is required.")).toBeNull();
 });

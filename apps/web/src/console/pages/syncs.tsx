@@ -884,9 +884,7 @@ export function LiveSyncs({ project, say }: PageProps) {
       {sheet === "connect" && (
         <AddConnection
           providers={providers}
-          projects={[p]}
           project={p}
-          workspace={workspaceAdmin()}
           onClose={() => setSheet((s) => (s === "connect" ? null : s))}
           onConnect={async ({ project: home, body }) => {
             const c = await send((r) => r.createConnection(home, body));

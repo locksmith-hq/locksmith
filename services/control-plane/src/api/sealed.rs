@@ -230,8 +230,8 @@ pub(super) async fn provision(
     })
 }
 
-/// Made on first use, like an environment's. What is sealed to it has no project: the sign-ins of the workspace's own
-/// connections.
+/// Made on first use, like an environment's. The sign-ins of connections are sealed to it: a connection is global or a
+/// project's, never an environment's.
 #[utoipa::path(
     get,
     path = "/v1/integrations/seal-key",
@@ -250,6 +250,42 @@ pub async fn workspace_key(
     org: OrgBinding,
 ) -> Result<Json<SealKey>, ApiError> {
     org.require(Permission::ConnectionsManage)?;
+    Ok(Json(workspace_seal_key(&state, org).await?))
+}
+
+/// The same key, for those who may connect a system for one project but not for the workspace.
+#[utoipa::path(
+    get,
+    path = "/v1/projects/{project_id}/integration-seal-key",
+    operation_id = "get_project_integration_seal_key",
+    tag = "integrations",
+    summary = "The workspace's seal key, for the sign-in of a project's connection (those who manage the project)",
+    params(("project_id" = Uuid, Path, description = "Project id")),
+    responses(
+        (status = 200, description = "`environment_id` is the workspace's id: seal with it as the environment", body = SealKey),
+        ReadErrors,
+        (status = 503, description = "The key service is unavailable", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn project_integration_key(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(project_id): ApiPath<Uuid>,
+) -> Result<Json<SealKey>, ApiError> {
+    let access = state.access(org);
+    state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(
+                async move { super::integrations::require_manager(c, &access, project_id).await },
+            )
+        })
+        .await?;
+    Ok(Json(workspace_seal_key(&state, org).await?))
+}
+
+async fn workspace_seal_key(state: &AppState, org: OrgBinding) -> Result<SealKey, ApiError> {
     let org_id = org.org_id;
     let existing = state
         .db()
@@ -257,11 +293,11 @@ pub async fn workspace_key(
             Box::pin(async move { active(c, org_id).await })
         })
         .await?;
-    let trusted = trusted_signers(&state);
+    let trusted = trusted_signers(state);
     if let Some(key) = existing.and_then(|a| a.current(trusted.as_deref())) {
-        return Ok(Json(key));
+        return Ok(key);
     }
-    let made = provision(&state, org_id, org_id).await?;
+    let made = provision(state, org_id, org_id).await?;
     let key = state
         .db()
         .with_org(org, move |c| {
@@ -274,7 +310,7 @@ pub async fn workspace_key(
             })
         })
         .await?;
-    Ok(Json(key))
+    Ok(key)
 }
 
 /// Made by the core on first use, and again when the active key is an X25519 key made before

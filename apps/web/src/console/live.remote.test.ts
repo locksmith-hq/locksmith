@@ -73,8 +73,14 @@ beforeAll(async () => {
       environment_ref: "o",
       environment_id: "org-env",
     },
+    "GET /v1/projects/prj_1/integration-seal-key": {
+      key_ref: "key-org",
+      org_ref: "o",
+      environment_ref: "o",
+      environment_id: "org-env",
+    },
     "POST /v1/integrations/credentials": { credential_ref: "cred-org" },
-    "POST /v1/projects/prj_1/environments/env_dev/integration-credentials": { credential_ref: "cred-1" },
+    "POST /v1/projects/prj_1/integration-credentials": { credential_ref: "cred-1" },
     "PUT /v1/connections/con_1/projects": { id: "con_1" },
     "POST /v1/connections": { id: "con_2" },
     "GET /v1/orgs/current/members/usr_bo": {
@@ -275,9 +281,9 @@ test("a share link holds its key after the #, and the API never gets it", async 
   expect(api.asked.at(-1)!.query.get("project_id")).toBe("prj_1");
 });
 
-test("a connection's token is sealed to an environment that is not production, or to the workspace's own key", async () => {
+test("a connection's token is sealed to the workspace's own key, never to an environment's", async () => {
   expect(await remote.sealConnectionToken("shop", "canary-token")).toBe("cred-1");
-  expect(last()[1]).toMatchObject({ credential_ref: "bind-1", ciphertext: "sealed-to:env_dev" });
+  expect(last()[1]).toMatchObject({ credential_ref: "bind-1", key_ref: "key-org", ciphertext: "sealed-to:org-env" });
   expect(await remote.sealConnectionToken(null, "canary-token")).toBe("cred-org");
   expect(last()[1]).toMatchObject({ key_ref: "key-org" });
   expect(JSON.stringify(api.asked.map((a) => a.body))).not.toContain("canary-token");

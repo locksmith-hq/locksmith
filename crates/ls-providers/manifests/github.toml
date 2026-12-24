@@ -46,8 +46,6 @@ fields = [
 ]
 
 [native]
-# Once a sync names a target, the check reads that target's public key.
-check_scope = ["owner", "repository", "environment"]
 # No picker for the environment: a picker runs before the repository it belongs to is known.
 options = ["repository"]
 

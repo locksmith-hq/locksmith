@@ -4003,23 +4003,6 @@ export interface paths {
         patch: operations["update_environment"];
         trace?: never;
     };
-    "/v1/projects/{project_id}/environments/{environment_id}/integration-credentials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Store a connection's token, sealed in the browser (those who manage the project) */
-        post: operations["create_integration_credential"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/projects/{project_id}/environments/{environment_id}/restricted": {
         parameters: {
             query?: never;
@@ -4245,6 +4228,40 @@ export interface paths {
          * @description The older version's value becomes a new version on top; no version is changed or removed. The gateway re-seals the value, so the server never sees it. `409` when `version` is already the newest one.
          */
         post: operations["restore_secret_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/integration-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store the token of a project's connection, sealed in the browser to the workspace's seal key (those who manage the project) */
+        post: operations["create_integration_credential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/integration-seal-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's seal key, for the sign-in of a project's connection (those who manage the project) */
+        get: operations["get_project_integration_seal_key"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5807,13 +5824,6 @@ export interface components {
         };
         /** @description Only the fields given change; `config` and `credentials` are replaced as a whole. */
         ConnectionUpdate: {
-            /**
-             * @description As for a new connection. Without it, a provider that checks on a target is checked on the scope of the
-             *     connection's oldest sync.
-             */
-            check_scope?: {
-                [key: string]: string;
-            } | null;
             config?: {
                 [key: string]: string;
             } | null;
@@ -6050,7 +6060,7 @@ export interface components {
             code_verifier: string;
             /**
              * Format: uuid
-             * @description The environment the token set is sealed for; the org's id for the workspace's own key.
+             * @description What the token set is sealed for: the org's id, which names the workspace's own seal key.
              */
             environment_id: string;
             /** Format: uuid */
@@ -7931,19 +7941,12 @@ export interface components {
         };
         NewConnection: {
             /**
-             * @description Whether every project of the workspace may use it. Without it: yes when a workspace owner or admin connects,
-             *     otherwise only `project_id`. Only owners and admins may set it.
+             * @description Whether every project of the workspace may use it, in any environment. Without it: yes for a connection with no
+             *     project, otherwise only `project_id`. Only owners and admins may set it.
              */
             all_projects?: boolean | null;
             /** @description One of the provider's sign-in methods. */
             auth_method: string;
-            /**
-             * @description Not needed: a connection is a sign-in, and each sync names its own target. Given, the sign-in is also tried on
-             *     this target (the scope fields named by the provider's `check_scope`). Never stored.
-             */
-            check_scope?: {
-                [key: string]: string;
-            };
             config?: {
                 [key: string]: string;
             };
@@ -8021,9 +8024,9 @@ export interface components {
             overwrite?: boolean;
         };
         /**
-         * @description A token typed in the connect dialog, sealed in the browser to the seal key of an environment of the project
-         *     (`GET .../seal-key`), as a secret's first version is: the A0-7 payload under a fresh data key, and that key
-         *     sealed with HPKE (X-Wing). The seal binds `credential_ref` as the secret and version 1. This API never sees the
+         * @description A token typed in the connect dialog, sealed in the browser to the workspace's own seal key
+         *     (`GET /v1/projects/{project_id}/integration-seal-key`, or `GET /v1/integrations/seal-key` for owners and admins),
+         *     as a secret's first version is: the A0-7 payload under a fresh data key, and that key sealed with HPKE (X-Wing). The seal binds `credential_ref` as the secret and version 1. This API never sees the
          *     token.
          */
         NewIntegrationCredential: {
@@ -8231,8 +8234,6 @@ export interface components {
             email: components["schemas"]["NewEmailChannel"];
         };
         NewOAuthFlow: {
-            /** @description The environment of the project whose seal key the token set is sealed to. */
-            environment_id: string;
             /** @description A provider with an OAuth sign-in (`GET /v1/integrations/oauth-apps`). */
             provider: string;
         };
@@ -8478,10 +8479,6 @@ export interface components {
              */
             issuer_kind: string;
             name: string;
-        };
-        NewWorkspaceOAuthFlow: {
-            /** @description A provider with an OAuth sign-in (`GET /v1/integrations/oauth-apps`). */
-            provider: string;
         };
         /** @description One item of the caller's inbox. */
         Notification: {
@@ -9363,8 +9360,6 @@ export interface components {
             capabilities: components["schemas"]["ProviderCapabilities"];
             /** @description `cloud`, `ci`, `hosting`, `vault`, `database`, `platform` or `other`. */
             category: string;
-            /** @description The scope fields the connection check uses once a sync names them. A new connection needs none of them. */
-            check_scope: string[];
             /** @description Settings of a connection that are not secret (an instance URL, a region). */
             config: components["schemas"]["ProviderField"][];
             docs?: string | null;
@@ -9468,8 +9463,8 @@ export interface components {
             release?: boolean;
         };
         /**
-         * @description Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to
-         *     `environment_id`), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:
+         * @description Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to the key of
+         *     `environment_id`, the org's id: the workspace's own key), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:
          *     sign in with `credential_ref`). `released` answers a `release`.
          */
         RefreshLease: {
@@ -18465,7 +18460,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewWorkspaceOAuthFlow"];
+                "application/json": components["schemas"]["NewOAuthFlow"];
             };
         };
         responses: {
@@ -29532,89 +29527,6 @@ export interface operations {
             };
         };
     };
-    create_integration_credential: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project id */
-                project_id: string;
-                /** @description The environment whose seal key sealed it */
-                environment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewIntegrationCredential"];
-            };
-        };
-        responses: {
-            /** @description Stored; the ref only */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IntegrationCredential"];
-                };
-            };
-            /** @description Invalid request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Missing or invalid org binding */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Email verification required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A workspace hold stops this change; the detail says why */
-            423: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Service unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     set_environment_restricted: {
         parameters: {
             query?: never;
@@ -31055,6 +30967,146 @@ export interface operations {
                 };
             };
             /** @description Service or key service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_integration_credential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewIntegrationCredential"];
+            };
+        };
+        responses: {
+            /** @description Stored; the ref only */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationCredential"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_project_integration_seal_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description `environment_id` is the workspace's id: seal with it as the environment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SealKey"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key service is unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

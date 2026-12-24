@@ -53,10 +53,6 @@ fields = [
   { name = "path", label = "Path", example = "/acme/production", pattern = "/[A-Za-z0-9_./-]*", help = "Locksmith reads and writes only the parameters directly under it, as SecureString." },
 ]
 
-[native]
-# The check lists one parameter under the path.
-check_scope = ["path"]
-
 [limits]
 # Parameter Store allows about 3 writes a second by default.
 rps = 3

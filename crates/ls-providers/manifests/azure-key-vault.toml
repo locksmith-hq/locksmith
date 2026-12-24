@@ -47,9 +47,6 @@ fields = [
   { name = "vault", label = "Vault name", example = "acme-production", pattern = "[A-Za-z][A-Za-z0-9-]{1,22}[A-Za-z0-9]", help = "The first part of the vault's address: acme-production for acme-production.vault.azure.net." },
 ]
 
-[native]
-check_scope = ["vault"]
-
 [limits]
 # Key Vault allows 4,000 secret operations in 10 seconds per vault; syncs stay well under it.
 rps = 10

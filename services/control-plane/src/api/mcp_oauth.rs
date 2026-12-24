@@ -1426,7 +1426,7 @@ pub async fn store_client(
                         "registered",
                         match input.secret {
                             Some(t) => Some(
-                                store_token_set(c, org_id, None, None, PROVIDER, created_by, t)
+                                store_token_set(c, org_id, None, PROVIDER, created_by, t)
                                     .await?,
                             ),
                             None => None,
@@ -1758,8 +1758,7 @@ pub async fn store_refreshed(
                     ));
                 }
                 let new =
-                    store_token_set(c, org_id, None, None, PROVIDER, Some(user), input.token_set)
-                        .await?;
+                    store_token_set(c, org_id, None, PROVIDER, Some(user), input.token_set).await?;
                 // The trigger of migration 0157 deletes the token set it replaces.
                 sql::query(
                     "UPDATE mcp_server_accounts SET credential_id = $2, status = 'connected', \

@@ -139,6 +139,12 @@ const CASES: Record<string, Case[]> = {
     [(c) => c.listWorkspaceConnections(), "GET /v1/connections", undefined, listed, items],
     [(c) => c.getWorkspaceSealKey(), "GET /v1/integrations/seal-key", undefined, { key: "k" }],
     [
+      (c) => c.getProjectIntegrationSealKey("prj_1"),
+      "GET /v1/projects/prj_1/integration-seal-key",
+      undefined,
+      { key: "k" },
+    ],
+    [
       (c) => c.createWorkspaceIntegrationCredential({ sealed: "s" } as never),
       "POST /v1/integrations/credentials",
       { sealed: "s" },
@@ -146,8 +152,8 @@ const CASES: Record<string, Case[]> = {
       "ref_1",
     ],
     [
-      (c) => c.createIntegrationCredential("prj_1", "env_1", { sealed: "s" } as never),
-      "POST /v1/projects/prj_1/environments/env_1/integration-credentials",
+      (c) => c.createIntegrationCredential("prj_1", { sealed: "s" } as never),
+      "POST /v1/projects/prj_1/integration-credentials",
       { sealed: "s" },
       { credential_ref: "ref_2" },
       "ref_2",
@@ -159,9 +165,9 @@ const CASES: Record<string, Case[]> = {
       { id: "flw_1" },
     ],
     [
-      (c) => c.startOAuthFlow("prj_1", "vercel", "env_1"),
+      (c) => c.startOAuthFlow("prj_1", "vercel"),
       "POST /v1/projects/prj_1/oauth-flows",
-      { provider: "vercel", environment_id: "env_1" },
+      { provider: "vercel" },
       { id: "flw_1" },
     ],
     [(c) => c.getOAuthFlow("flw_1"), "GET /v1/integrations/oauth-flows/flw_1", undefined, { state: "done" }],

@@ -266,6 +266,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "get_mcp_access_map",
             "get_oauth_flow",
             "get_project",
+            "get_project_integration_seal_key",
             "get_project_roles",
             "get_seal_key",
             "get_secret",

@@ -3265,19 +3265,6 @@
         "additionalProperties": false,
         "description": "Only the fields given change; `config` and `credentials` are replaced as a whole.",
         "properties": {
-          "check_scope": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "As for a new connection. Without it, a provider that checks on a target is checked on the scope of the\nconnection's oldest sync.",
-            "propertyNames": {
-              "type": "string"
-            },
-            "type": [
-              "object",
-              "null"
-            ]
-          },
           "config": {
             "additionalProperties": {
               "type": "string"
@@ -3971,7 +3958,7 @@
             "type": "string"
           },
           "environment_id": {
-            "description": "The environment the token set is sealed for; the org's id for the workspace's own key.",
+            "description": "What the token set is sealed for: the org's id, which names the workspace's own seal key.",
             "format": "uuid",
             "type": "string"
           },
@@ -9152,7 +9139,7 @@
         "additionalProperties": false,
         "properties": {
           "all_projects": {
-            "description": "Whether every project of the workspace may use it. Without it: yes when a workspace owner or admin connects,\notherwise only `project_id`. Only owners and admins may set it.",
+            "description": "Whether every project of the workspace may use it, in any environment. Without it: yes for a connection with no\nproject, otherwise only `project_id`. Only owners and admins may set it.",
             "type": [
               "boolean",
               "null"
@@ -9161,16 +9148,6 @@
           "auth_method": {
             "description": "One of the provider's sign-in methods.",
             "type": "string"
-          },
-          "check_scope": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Not needed: a connection is a sign-in, and each sync names its own target. Given, the sign-in is also tried on\nthis target (the scope fields named by the provider's `check_scope`). Never stored.",
-            "propertyNames": {
-              "type": "string"
-            },
-            "type": "object"
           },
           "config": {
             "additionalProperties": {
@@ -9392,7 +9369,7 @@
       },
       "NewIntegrationCredential": {
         "additionalProperties": false,
-        "description": "A token typed in the connect dialog, sealed in the browser to the seal key of an environment of the project\n(`GET .../seal-key`), as a secret's first version is: the A0-7 payload under a fresh data key, and that key\nsealed with HPKE (X-Wing). The seal binds `credential_ref` as the secret and version 1. This API never sees the\ntoken.",
+        "description": "A token typed in the connect dialog, sealed in the browser to the workspace's own seal key\n(`GET /v1/projects/{project_id}/integration-seal-key`, or `GET /v1/integrations/seal-key` for owners and admins),\nas a secret's first version is: the A0-7 payload under a fresh data key, and that key sealed with HPKE (X-Wing). The seal binds `credential_ref` as the secret and version 1. This API never sees the\ntoken.",
         "properties": {
           "ciphertext": {
             "description": "A0-7 `secret-payload` blob, base64.",
@@ -10014,18 +9991,13 @@
       "NewOAuthFlow": {
         "additionalProperties": false,
         "properties": {
-          "environment_id": {
-            "description": "The environment of the project whose seal key the token set is sealed to.",
-            "type": "string"
-          },
           "provider": {
             "description": "A provider with an OAuth sign-in (`GET /v1/integrations/oauth-apps`).",
             "type": "string"
           }
         },
         "required": [
-          "provider",
-          "environment_id"
+          "provider"
         ],
         "type": "object"
       },
@@ -10580,19 +10552,6 @@
         "required": [
           "name",
           "issuer_kind"
-        ],
-        "type": "object"
-      },
-      "NewWorkspaceOAuthFlow": {
-        "additionalProperties": false,
-        "properties": {
-          "provider": {
-            "description": "A provider with an OAuth sign-in (`GET /v1/integrations/oauth-apps`).",
-            "type": "string"
-          }
-        },
-        "required": [
-          "provider"
         ],
         "type": "object"
       },
@@ -13220,13 +13179,6 @@
             "description": "`cloud`, `ci`, `hosting`, `vault`, `database`, `platform` or `other`.",
             "type": "string"
           },
-          "check_scope": {
-            "description": "The scope fields the connection check uses once a sync names them. A new connection needs none of them.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
           "config": {
             "description": "Settings of a connection that are not secret (an instance URL, a region).",
             "items": {
@@ -13270,7 +13222,6 @@
           "auth",
           "config",
           "scope",
-          "check_scope",
           "options",
           "available"
         ],
@@ -13541,7 +13492,7 @@
         "type": "object"
       },
       "RefreshLease": {
-        "description": "Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to\n`environment_id`), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:\nsign in with `credential_ref`). `released` answers a `release`.",
+        "description": "Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to the key of\n`environment_id`, the org's id: the workspace's own key), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:\nsign in with `credential_ref`). `released` answers a `release`.",
         "properties": {
           "credential_ref": {
             "type": [
@@ -26679,7 +26630,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewWorkspaceOAuthFlow"
+                "$ref": "#/components/schemas/NewOAuthFlow"
               }
             }
           },
@@ -40971,125 +40922,6 @@
         ]
       }
     },
-    "/v1/projects/{project_id}/environments/{environment_id}/integration-credentials": {
-      "post": {
-        "operationId": "create_integration_credential",
-        "parameters": [
-          {
-            "description": "Project id",
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The environment whose seal key sealed it",
-            "in": "path",
-            "name": "environment_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewIntegrationCredential"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/IntegrationCredential"
-                }
-              }
-            },
-            "description": "Stored; the ref only"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Invalid request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Missing or invalid org binding"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Email verification required"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "423": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "A workspace hold stops this change; the detail says why"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Service unavailable"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "dev_org": []
-          }
-        ],
-        "summary": "Store a connection's token, sealed in the browser (those who manage the project)",
-        "tags": [
-          "integrations"
-        ]
-      }
-    },
     "/v1/projects/{project_id}/environments/{environment_id}/restricted": {
       "put": {
         "operationId": "set_environment_restricted",
@@ -43227,6 +43059,196 @@
         "summary": "Bring back an older version's value as the newest version (the value is never returned)",
         "tags": [
           "secrets"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/integration-credentials": {
+      "post": {
+        "operationId": "create_integration_credential",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewIntegrationCredential"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationCredential"
+                }
+              }
+            },
+            "description": "Stored; the ref only"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Store the token of a project's connection, sealed in the browser to the workspace's seal key (those who manage the project)",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/integration-seal-key": {
+      "get": {
+        "operationId": "get_project_integration_seal_key",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SealKey"
+                }
+              }
+            },
+            "description": "`environment_id` is the workspace's id: seal with it as the environment"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The key service is unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "The workspace's seal key, for the sign-in of a project's connection (those who manage the project)",
+        "tags": [
+          "integrations"
         ]
       }
     },

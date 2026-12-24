@@ -3,6 +3,7 @@ import { Field, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import type { ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { AddConnection } from "../../../../apps/web/src/console/AddConnection";
 import { AwsRoleTrust } from "../../../../apps/web/src/console/AwsRoleTrust";
 import { FormSteps } from "../../../../apps/web/src/console/FormSteps";
 import { GcpServiceAccountTrust } from "../../../../apps/web/src/console/GcpServiceAccountTrust";
@@ -44,6 +45,18 @@ export function addSync(provider: string) {
   );
 }
 
+/** Adding `provider` from a project's page: for that project only. */
+export function connectInProject(provider: string) {
+  draw(
+    <AddConnection
+      providers={sampleProviders.filter((p) => p.id === provider)}
+      project="acme-api"
+      onClose={nothing}
+      onConnect={async () => {}}
+    />,
+  );
+}
+
 /** The sign-in step of a connection that trusts this install's own cloud identity (AddConnection.tsx). */
 export function cloudSignIn(cloud: "aws" | "gcp") {
   const field = (label: string) => (
@@ -60,12 +73,20 @@ export function cloudSignIn(cloud: "aws" | "gcp") {
         submit="Connect"
         onSubmit={nothing}
         steps={[
-          { name: "Details", body: field("Name") },
+          // AWS also asks for a region; for Google Cloud the name is all, so it is on the sign-in step.
+          ...(cloud === "aws" ? [{ name: "Details", body: field("Name") }] : []),
           {
             name: "Sign-in",
             body: (
               <>
-                {field("Sign in with")}
+                {cloud === "gcp" ? (
+                  <div className="grid items-start gap-5 sm:grid-cols-2">
+                    {field("Name")}
+                    {field("Sign in with")}
+                  </div>
+                ) : (
+                  field("Sign in with")
+                )}
                 {cloud === "aws" ? (
                   <AwsRoleTrust
                     id="aws"

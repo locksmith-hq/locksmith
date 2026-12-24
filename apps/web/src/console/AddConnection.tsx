@@ -39,7 +39,7 @@ const brokered = (method: string) => BROKERED.has(method);
 /** Sign-ins offered only when the install is set up for them, and then preferred: no token is kept. */
 const keyless = (method: string) => brokered(method) || method === "aws-role" || method === "gcp-impersonation";
 
-/** What the dialog sends: the project the connection belongs to (null: the workspace) and the API's body for it. */
+/** What the dialog sends: the project the connection is for (null: global, every project) and the API's body for it. */
 export type ConnectionDraft = {
   project: string | null;
   body: Omit<NewConnection, "project_id">;
@@ -92,19 +92,13 @@ type Entry = ReturnType<typeof entriesOf>[number];
 
 export function AddConnection({
   providers,
-  projects,
   project,
-  workspace = false,
   onClose,
   onConnect,
 }: {
   providers: IntegrationProvider[];
-  /** The projects whose connections the viewer manages. */
-  projects: string[];
-  /** The project to preselect, when the page is scoped to one. */
+  /** The project whose page this is: the connection is that project's. Without one it is global. */
   project?: string;
-  /** The viewer is a workspace owner or admin: the connection belongs to the workspace, with no project at all. */
-  workspace?: boolean;
   onClose: () => void;
   /** Makes the connection; rejects with a message to show in the dialog. */
   onConnect: (draft: ConnectionDraft) => Promise<void>;
@@ -220,9 +214,7 @@ export function AddConnection({
       {picked && (
         <ConnectDialog
           entry={picked}
-          projects={projects}
           project={project}
-          workspace={workspace}
           onBack={() => setPicked(null)}
           onConnect={async (d) => {
             await onConnect(d);
@@ -316,23 +308,18 @@ const valuesOf = (form: FormData, fields: ProviderField[], prefix: string) =>
 /** The dialog for one company: its mark and name, and the fields its manifest asks for. */
 function ConnectDialog({
   entry,
-  projects,
-  project: start,
-  workspace,
+  project,
   onBack,
   onConnect,
 }: {
   entry: Entry;
-  projects: string[];
   project?: string;
-  workspace: boolean;
   onBack: () => void;
   onConnect: (d: ConnectionDraft) => Promise<void>;
 }) {
   const p = entry.provider;
-  const [project, setProject] = useState(start && projects.includes(start) ? start : (projects[0] ?? ""));
-  // Where the connection belongs: the workspace, or the project picked.
-  const home = workspace ? null : project;
+  // A connection is global or one project's, never an environment's; the page it is added from says which.
+  const home = project ?? null;
   // OAuth sign-ins offered here: only when the install has an OAuth app for the provider (set up on its gateway).
   const [oauthApp, setOAuthApp] = useState(false);
   const offersOAuth = !!p?.auth.some((a) => brokered(a.method));
@@ -456,35 +443,16 @@ function ConnectDialog({
   // A sign-in that trusts this install's own cloud identity: its instructions come first, then what they made.
   const trusts = auth?.method === "aws-role" || auth?.method === "gcp-impersonation";
   // Counted over every sign-in the provider has, so picking another never moves a step already filled in.
-  const detailCount = (workspace ? 1 : 2) + basic.length + (more.length ? 1 : 0);
+  const detailCount = 1 + basic.length + (more.length ? 1 : 0);
   const signInCount = ((p?.auth.length ?? 0) > 1 ? 1 : 0) + Math.max(0, ...(p?.auth.map((a) => a.fields.length) ?? []));
   // A provider that can trust it keeps its steps even before the gateway says so: the form must not change shape then.
   const short = !offersRole && !offersImpersonation && detailCount + signInCount <= 4;
+  // A name alone is no step of its own: it goes above the sign-in.
+  const nameOnly = detailCount === 1;
   const title = <ModalTitle>Connect {entry.name}</ModalTitle>;
-  // The project comes before the sign-in: a token is encrypted for the project that keeps it.
   // Where a sync writes (a repository, a vault) is never asked here: a connection is only a sign-in.
   const details = p && (
     <>
-      {!workspace && (
-        <Field>
-          <FieldLabel required>Project</FieldLabel>
-          <Dropdown
-            aria-required
-            value={project}
-            onChange={(x) => {
-              setProject(x);
-              // The name starts again from the new project's default.
-              setProblems(({ name: _, ...rest }) => rest);
-            }}
-            aria-label="Project"
-          >
-            {projects.map((x) => (
-              <Option key={x}>{x}</Option>
-            ))}
-          </Dropdown>
-          <FieldDescription>Only this project can use it until an admin shares it.</FieldDescription>
-        </Field>
-      )}
       <Field data-invalid={problems.name ? true : undefined}>
         <FieldLabel required htmlFor={`${id}-name`}>
           Name
@@ -494,8 +462,7 @@ function ConnectDialog({
           name="name"
           required
           maxLength={100}
-          defaultValue={workspace ? entry.name : `${entry.name} for ${project}`}
-          key={project}
+          defaultValue={home === null ? entry.name : `${entry.name} for ${home}`}
           autoComplete="off"
           aria-invalid={problems.name ? true : undefined}
           aria-describedby={problems.name ? `${id}-name-note` : undefined}
@@ -552,20 +519,20 @@ function ConnectDialog({
         <PlainField key={`${method}.${f.name}`} f={f} prefix="auth" id={id} error={problems[`auth.${f.name}`]} />
       ),
     );
+  const picker = methods.length > 1 && (
+    <Field>
+      <FieldLabel>Sign in with</FieldLabel>
+      <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
+        {methods.map((a) => (
+          <Option key={a.method} value={a.method}>
+            {a.label ?? a.method}
+          </Option>
+        ))}
+      </Dropdown>
+    </Field>
+  );
   const signIn = p && auth && (
     <>
-      {methods.length > 1 && (
-        <Field>
-          <FieldLabel>Sign in with</FieldLabel>
-          <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
-            {methods.map((a) => (
-              <Option key={a.method} value={a.method}>
-                {a.label ?? a.method}
-              </Option>
-            ))}
-          </Dropdown>
-        </Field>
-      )}
       {auth.method === "aws-role" && awsRole && <AwsRoleTrust setup={awsRole} provider={p.id} id={id} />}
       {auth.method === "gcp-impersonation" && gcpAccount && <GcpServiceAccountTrust setup={gcpAccount} id={id} />}
       {!trusts && credentials}
@@ -587,9 +554,9 @@ function ConnectDialog({
             <>
               {title}
               <ModalDescription>
-                {workspace
+                {home === null
                   ? "Every project in this workspace can use it, including new ones."
-                  : "Locksmith checks the sign-in before it saves the connection."}
+                  : `Only ${home} can use it, in any of its environments.`}
               </ModalDescription>
               <DocsLink topic="integrations" />
             </>
@@ -597,7 +564,6 @@ function ConnectDialog({
           submit="Connect"
           busy={busy}
           busyLabel="Checking…"
-          disabled={!workspace && !project}
           error={error}
           cancel="Back"
           onSubmit={submit}
@@ -617,30 +583,50 @@ function ConnectDialog({
                       <>
                         {details}
                         {settings}
+                        {picker}
                         {signIn}
                       </>
                     ),
                   },
                 ]
               : [
-                  ...(detailCount > 4
-                    ? [
-                        { name: "Details", check, body: details },
-                        { name: "Settings", check, body: settings },
-                      ]
-                    : [
-                        {
-                          name: "Details",
-                          check,
-                          body: (
-                            <>
-                              {details}
-                              {settings}
-                            </>
-                          ),
-                        },
-                      ]),
-                  { name: "Sign-in", check, body: signIn },
+                  ...(nameOnly
+                    ? []
+                    : detailCount > 4
+                      ? [
+                          { name: "Details", check, body: details },
+                          { name: "Settings", check, body: settings },
+                        ]
+                      : [
+                          {
+                            name: "Details",
+                            check,
+                            body: (
+                              <>
+                                {details}
+                                {settings}
+                              </>
+                            ),
+                          },
+                        ]),
+                  {
+                    name: "Sign-in",
+                    check,
+                    body: (
+                      <>
+                        {nameOnly ? (
+                          // Side by side: the steps to trust an install's own identity need the height.
+                          <div className={picker ? "grid items-start gap-5 sm:grid-cols-2" : "grid gap-5"}>
+                            {details}
+                            {picker}
+                          </div>
+                        ) : (
+                          picker
+                        )}
+                        {signIn}
+                      </>
+                    ),
+                  },
                   ...(trusts
                     ? [{ name: auth.method === "aws-role" ? "Role" : "Service account", check, body: credentials }]
                     : []),

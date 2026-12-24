@@ -216,3 +216,19 @@ test("a user no rule covers is told to ask an admin and offered no sign-in", asy
   expect(screen.queryByRole("button", { name: "Add account" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Sign in again" })).toBeNull();
 });
+
+test("the list says when agents last used a server, and asks for a sign-in only where one is missing", async () => {
+  fake.listMcpServers.mockImplementation(async () => [db.server]);
+  db.server = { ...notion, my_sign_in: "connected", last_used_at: null };
+  const { unmount } = render(<McpServers say={say} />);
+  const table = await screen.findByRole("table");
+  expect(within(table).getByRole("columnheader", { name: "Last used" })).toBeTruthy();
+  expect(within(table).getByText("never")).toBeTruthy();
+  expect(within(table).queryByRole("link", { name: /Sign in/ })).toBeNull();
+  unmount();
+  db.server = { ...notion, my_sign_in: "needs_sign_in", last_used_at: "2026-12-10T12:00:00Z" };
+  render(<McpServers say={say} />);
+  const link = await screen.findByRole("link", { name: "Sign in again" });
+  expect(link.getAttribute("href")).toContain(`${notion.id}/accounts`);
+  expect(screen.queryByText("never")).toBeNull();
+});

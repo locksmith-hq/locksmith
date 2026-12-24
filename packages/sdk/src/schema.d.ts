@@ -7389,6 +7389,12 @@ export interface components {
              */
             icon: string | null;
             id: string;
+            /**
+             * Format: date-time
+             * @description When an agent last called one of its tools or loaded one of its skills through the gateway, to the minute;
+             *     `null` until the first use. Refused calls, tool lists and checks do not count.
+             */
+            last_used_at: string | null;
             my_sign_in: components["schemas"]["McpMySignIn"] | null;
             project_grant_max: components["schemas"]["GrantMax"];
             /** @description Moved from an old binding: an agent also needs a relay grant on the secret. */

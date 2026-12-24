@@ -922,6 +922,25 @@ async fn mark_used(c: &mut sql::PgConnection, secret_id: Uuid) -> sql::Result<()
     Ok(())
 }
 
+/// Set the MCP server's `last_used_at` (migration 0165), at most once a minute and never waiting, as [`mark_used`].
+async fn mark_mcp_server_used(
+    c: &mut sql::PgConnection,
+    org_id: Uuid,
+    slug: &str,
+) -> sql::Result<()> {
+    sql::query(
+        "UPDATE mcp_servers SET last_used_at = now() WHERE id = (\
+           SELECT id FROM mcp_servers WHERE org_id = $1 AND slug = $2 \
+           AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute') \
+           FOR UPDATE SKIP LOCKED)",
+    )
+    .bind(org_id)
+    .bind(slug)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
 impl NewRelayEvent {
     /// The session the event belongs to: the secret's, or the agent MCP endpoint's for a
     /// credential issued by an MCP tool.
@@ -1874,6 +1893,19 @@ fn valid_upstream_name(name: &str) -> bool {
 }
 
 impl NewMcpUpstreamCall {
+    /// An agent used the server: a call is about to be sent, or a skill was served. Refusals and outcomes are not a
+    /// new use.
+    fn uses_server(&self) -> bool {
+        matches!(
+            (self.phase, self.outcome),
+            (McpUpstreamPhase::Call, McpUpstreamOutcome::Pending)
+                | (
+                    McpUpstreamPhase::SkillLoad | McpUpstreamPhase::SkillFileRead,
+                    McpUpstreamOutcome::Ok
+                )
+        )
+    }
+
     /// The ledger event and, for an outcome, the attempt it is idempotent on; or a `400` when the
     /// fields do not fit together. The only caller text that reaches the event is `upstream`
     /// (pattern-checked) and `tool` (tool-name rule).
@@ -2058,6 +2090,7 @@ pub async fn append_mcp_upstream_call(
     let withheld = (input.phase == McpUpstreamPhase::SkillFileRead
         && input.reason == Some(McpUpstreamReason::SkillContainsSecret))
     .then(|| input.upstream.clone());
+    let used = input.uses_server().then(|| input.upstream.clone());
     let (mut event, attempt_id) = input.into_event(org_id)?;
     let appended = state
         .db()
@@ -2073,6 +2106,9 @@ pub async fn append_mcp_upstream_call(
                 )
                 .await?;
                 // Before the first append: the server's row is always locked before the org's audit head.
+                if let Some(slug) = used {
+                    mark_mcp_server_used(c, org_id, &slug).await?;
+                }
                 let alert = match withheld {
                     Some(slug) => crate::audit::claim_skill_alert(c, org_id, &slug).await?,
                     None => None,

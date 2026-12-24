@@ -822,6 +822,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "authenticator_owners",
         include_str!("../migrations/0164_authenticator_owners.sql"),
     ),
+    (
+        165,
+        "mcp_server_last_used",
+        include_str!("../migrations/0165_mcp_server_last_used.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

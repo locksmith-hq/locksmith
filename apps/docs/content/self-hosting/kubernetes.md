@@ -24,8 +24,13 @@ helm install locksmith oci://ghcr.io/locksmith-hq/charts/locksmith --version 0.1
 Helm then prints the next steps: wait for the pods, take the one-time setup link from the server's logs, and open the
 console. Without an Ingress the defaults suit `kubectl port-forward`.
 
-Keep the database password: an upgrade needs the same one. To keep it out of your shell history, put it in a Secret
-and pass `--set postgresql.auth.existingSecret=<name>` instead.
+Keep the database password: an upgrade needs the same one. Read it back from the cluster with:
+
+```sh
+kubectl get secret locksmith-db --namespace locksmith -o jsonpath='{.data.password}' | base64 -d
+```
+
+To keep it out of your shell history, put it in a Secret and pass `--set postgresql.auth.existingSecret=<name>` instead.
 
 ## Configure
 
@@ -60,6 +65,20 @@ helm upgrade locksmith oci://ghcr.io/locksmith-hq/charts/locksmith --version <ne
 
 The server migrates the database when the new pod starts. As with compose, never go back to an older release on an
 upgraded database: restore your backup instead.
+
+### Change a password
+
+`helm upgrade` replaces the server and sign-in when a Secret they read has a new value: the database password, or the
+ones named in `smtp`, `otlp` and `extraEnv`. After you change a Secret you made yourself, run `helm upgrade` again with
+the same values, or the pods keep the old value.
+
+The database keeps the password it was installed with, so change it there first. For the bundled Postgres:
+
+```sh
+kubectl exec -it locksmith-postgres-0 --namespace locksmith -- psql -U locksmith -c '\password'
+```
+
+Then run `helm upgrade` with the new password.
 
 ## Check the chart
 

@@ -15,9 +15,9 @@ spec:
     metadata:
       labels:
         {{- include "locksmith.selectorLabels" (dict "ctx" . "component" "keycloak") | nindent 8 }}
-      {{- with .Values.podAnnotations }}
+      {{- with include "locksmith.podAnnotations" (dict "ctx" . "env" .Values.keycloak.extraEnv) }}
       annotations:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
     spec:
       {{- with .Values.imagePullSecrets }}

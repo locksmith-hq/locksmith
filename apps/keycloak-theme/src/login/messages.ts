@@ -23,7 +23,7 @@ const PLAIN: [RegExp, (m: RegExpMatchArray) => string][] = [
 // (infra/docker/keycloak-start.sh, keep_first_sign_in_flow) and words it as "Authenticate to link your account with
 // <provider>".
 const LINK =
-  "You already have a Locksmith account with this email. Enter its password once to use single sign-on from now on.";
+  "You already have a Locksmith account with this email. Enter its password once to use single sign-on from now on. No password yet, or your company changed its identity provider? Choose Forgot your password, or ask an owner or admin for a password reset link.";
 
 /** `text` in plain words when it is one of Keycloak's password refusals or its link prompt; otherwise `text` as it is. */
 export function plainMessage(text: string): string;

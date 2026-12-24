@@ -143,3 +143,14 @@ test("a server that has no stream after all leaves the page to its timers", asyn
   await after(60_000);
   expect(s.open).toHaveBeenCalledTimes(1);
 });
+
+test("a stream refused because the sign-in ended has the console look at the user's own access once", async () => {
+  const s = server(401);
+  const read = vi.fn();
+  const stop = onLive("access", read);
+  startLive(s.open);
+  await after(6_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(liveOffered()).toBe(false);
+  stop();
+});

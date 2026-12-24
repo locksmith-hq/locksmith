@@ -25,34 +25,6 @@
 # listed per route: smith-enc-FORM.out (smith relay) and mcp-enc-FORM.view (the decoded MCP tool
 # result); forms that survive JSON escaping also hit the raw JSON-RPC replies, mcp-enc.out.
 
-# HTML entities
-[[residual]]
-case = "G4"
-encoding = "html-entity/utf8"
-label = "containment"
-reason = "Decision 4 leaves HTML numeric entities to containment: matching every transform an upstream can apply has no end and grows false positives; the binding limits the key to the bound upstream the owner trusts."
-artifacts = [
-  "smith-enc-html-dec.out",
-  "smith-enc-html-hex.out",
-  "mcp-enc-html-dec.view",
-  "mcp-enc-html-hex.view",
-  "mcp-enc.out",
-]
-
-# HTML entities
-[[residual]]
-case = "G4"
-encoding = "html-entity/b64url-offset0"
-label = "containment"
-reason = "Decision 4 leaves HTML numeric entities to containment: matching every transform an upstream can apply has no end and grows false positives; the binding limits the key to the bound upstream the owner trusts."
-artifacts = [
-  "smith-enc-html-dec.out",
-  "smith-enc-html-hex.out",
-  "mcp-enc-html-dec.view",
-  "mcp-enc-html-hex.view",
-  "mcp-enc.out",
-]
-
 # quoted-printable
 [[residual]]
 case = "G4"

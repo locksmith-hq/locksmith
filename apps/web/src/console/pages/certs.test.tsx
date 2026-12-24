@@ -2,12 +2,16 @@
 // certificate" says why it is off.
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { setPermissions } from "../permissions";
 import { usePki } from "./certs-data";
 import { pages } from "./certs";
 
 const Overview = pages["certs/overview"]!;
 const sample = usePki.get();
-afterEach(() => usePki.set(sample));
+afterEach(() => {
+  usePki.set(sample);
+  setPermissions(null);
+});
 
 const pagerText = () => within(screen.getByRole("navigation", { name: /^Pages of/ })).getByRole("status").textContent;
 
@@ -72,4 +76,23 @@ test("the certificate list pages like the other product lists", () => {
   expect(pagerText()).toBe(`1 to 10 of ${sample.certificates.length} certificates`);
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   expect(pagerText()).toBe(`11 to 20 of ${sample.certificates.length} certificates`);
+});
+
+test("a user who may not manage certificates sees them without what changes them", () => {
+  const own = /^(Issue certificate|New authority|New intermediate|Turn off|Revoke.*)$/;
+  const buttons = () => {
+    const found = Object.keys(pages).flatMap((key) =>
+      [undefined, sample.authorities[0]!.id, sample.certificates[0]!.id].flatMap((sub) => {
+        const Page = pages[key]!;
+        const shown = render(<Page {...(sub ? { sub } : {})} say={vi.fn()} />);
+        const names = screen.queryAllByRole("button", { name: own }).map((b) => b.textContent);
+        shown.unmount();
+        return names;
+      }),
+    );
+    return [...new Set(found)];
+  };
+  expect(buttons().length).toBeGreaterThan(2);
+  setPermissions(["certificates.view"]);
+  expect(buttons()).toEqual([]);
 });

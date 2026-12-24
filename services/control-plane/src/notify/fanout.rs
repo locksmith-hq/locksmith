@@ -512,6 +512,9 @@ const REQUEST_DECISIONS: &[&str] = &["approved", "denied", "withdrawn", "expired
 /// What may happen to a member's custom role; anything else is dropped.
 const ROLE_CHANGES: &[&str] = &["given", "changed", "removed"];
 
+/// The workspace roles a notice may name.
+const WORKSPACE_ROLES: &[&str] = &["owner", "admin", "member"];
+
 /// The detections a paid build may name in `security.alert`; any other `rule` is dropped.
 const ALERT_RULES: &[&str] = &["denied_burst", "permission_refusals", "sign_in_failures"];
 
@@ -612,7 +615,24 @@ async fn payload(
         Some((kind, id)) => self::actor(&mut *c, org_id, &kind, id).await?,
         None => None,
     };
-    let object_name = if matches!(kind, Kind::SignInPassGiven | Kind::MemberCustomRoleChanged) {
+    let object_name = if kind == Kind::ProductionAccessGiven {
+        // The user by email, or the group by name.
+        let attrs: &str = ev.try_get("attrs")?;
+        match (id_attr(attrs, "member_id"), id_attr(attrs, "group_id")) {
+            (Some(member), _) => member_email(&mut *c, member).await?,
+            (None, Some(group)) => {
+                sql::query_scalar("SELECT name FROM groups WHERE org_id = $1 AND id = $2")
+                    .bind(org_id)
+                    .bind(group)
+                    .fetch_optional(&mut *c)
+                    .await?
+            }
+            (None, None) => None,
+        }
+    } else if matches!(
+        kind,
+        Kind::SignInPassGiven | Kind::MemberCustomRoleChanged | Kind::MemberRoleChanged
+    ) {
         match id_attr(ev.try_get("attrs")?, "member_id") {
             Some(member) => member_email(&mut *c, member).await?,
             None => None,
@@ -837,6 +857,10 @@ async fn payload(
         let change = code_attr(ev.try_get("attrs")?, "change")
             .filter(|c| ROLE_CHANGES.contains(&c.as_str()));
         (None, None, change)
+    } else if kind == Kind::MemberRoleChanged {
+        let role = text_attr(ev.try_get("attrs")?, "role")
+            .filter(|r| WORKSPACE_ROLES.contains(&r.as_str()));
+        (None, None, role)
     } else if kind == Kind::SyncFailing {
         // Why, as a code the words switch on.
         (None, None, code_attr(ev.try_get("attrs")?, "reason"))

@@ -249,10 +249,13 @@ impl Relay {
     }
 
     /// Whether short-lived credentials of `agent_id` must be refused: its MCP access is revoked,
-    /// or the registry cannot be read. Drops the agent's credentials when it is revoked.
-    async fn short_lived_agent_revoked(&self, agent_id: Uuid) -> bool {
+    /// Drops the agent's credentials when it is. An error when the registry cannot be read: also refused.
+    async fn short_lived_agent_revoked(
+        &self,
+        agent_id: Uuid,
+    ) -> Result<bool, crate::auth::AuthError> {
         let Some(clients) = &self.revoked_agents else {
-            return false;
+            return Ok(false);
         };
         match clients.revoked().await {
             Ok(set) if set.contains(&agent_id) => {
@@ -265,12 +268,12 @@ impl Relay {
                         tracing::warn!(agent_id = %agent_id, error.type = ?e, "revoked MCP agent: short-lived credentials not dropped")
                     }
                 }
-                true
+                Ok(true)
             }
-            Ok(_) => false,
+            Ok(_) => Ok(false),
             Err(_) => {
                 tracing::warn!("revoked MCP agents unreadable; short-lived credential refused");
-                true
+                Err(crate::auth::AuthError::AccessUnavailable)
             }
         }
     }
@@ -448,7 +451,8 @@ struct ErrorBody {
 
 /// The answer to a refused agent token. A paused org is a `403 agents_paused` and a blocked agent
 /// a `403 agent_blocked` (`403 member_removed` when its person left the workspace), so the agent (and `smith doctor`) can say why every call fails until an
-/// admin resumes or unblocks it, without signing in again; every other
+/// admin resumes or unblocks it, without signing in again. When the pause and revoke state could not be read the
+/// token may be fine, so the answer is a `503 unavailable` to retry, never one that sends the agent to sign in. Every other
 /// refusal, a revoked session included, is the usual `401 unauthenticated` with no reason.
 pub(crate) fn auth_refused(e: crate::auth::AuthError, request_id: &str) -> Response {
     match e {
@@ -460,8 +464,23 @@ pub(crate) fn auth_refused(e: crate::auth::AuthError, request_id: &str) -> Respo
             error(StatusCode::FORBIDDEN, "member_removed", request_id)
         }
         crate::auth::AuthError::Held => error(StatusCode::FORBIDDEN, "workspace_held", request_id),
+        crate::auth::AuthError::AccessUnavailable => try_later(request_id),
         _ => error(StatusCode::UNAUTHORIZED, "unauthenticated", request_id),
     }
+}
+
+/// Seconds an agent waits before it calls again when the gateway could not read whether it may.
+const RETRY_AFTER_SECS: u16 = 5;
+
+/// `503 unavailable` with `Retry-After`: nothing is wrong with the token, and nothing was sent.
+#[track_caller]
+pub(crate) fn try_later(request_id: &str) -> Response {
+    let mut r = error(StatusCode::SERVICE_UNAVAILABLE, "unavailable", request_id);
+    r.headers_mut().insert(
+        axum::http::header::RETRY_AFTER,
+        HeaderValue::from(RETRY_AFTER_SECS),
+    );
+    r
 }
 
 #[track_caller]
@@ -548,7 +567,8 @@ fn parse(body: &[u8], max_body: usize) -> Result<Parsed, &'static str> {
     }
     let method =
         reqwest::Method::from_bytes(req.method.as_bytes()).map_err(|_| "invalid_method")?;
-    if method == reqwest::Method::CONNECT {
+    // TRACE answers with the request it got, the key included.
+    if matches!(method, reqwest::Method::CONNECT | reqwest::Method::TRACE) {
         return Err("invalid_method");
     }
     let mut url = Url::parse(&req.url).map_err(|_| "invalid_url")?;
@@ -644,6 +664,15 @@ impl Failure {
             )
         }
     }
+}
+
+/// The words for an answer over the size the gateway reads.
+fn too_large(limit: usize) -> String {
+    format!(
+        "The upstream response is larger than the {} MB this gateway passes on, so it was withheld. Ask the service \
+         for less at a time, such as one page or a byte range.",
+        limit.div_ceil(1024 * 1024)
+    )
 }
 
 /// The words of a refusal of a host the key is not bound to, saying how to bind it.
@@ -779,14 +808,18 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
             }
         };
         return match scope.filter(|s| s.org_id == relay.bindings.org_id) {
-            Some(s) if relay.short_lived_agent_revoked(s.agent_id).await => {
-                tracing::info!(
-                    reason = "short_lived_agent_revoked",
-                    "relay credential refused"
-                );
-                error(StatusCode::UNAUTHORIZED, "unauthenticated", &request_id)
-            }
             Some(s) => {
+                match relay.short_lived_agent_revoked(s.agent_id).await {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        tracing::info!(
+                            reason = "short_lived_agent_revoked",
+                            "relay credential refused"
+                        );
+                        return error(StatusCode::UNAUTHORIZED, "unauthenticated", &request_id);
+                    }
+                    Err(e) => return auth_refused(e, &request_id),
+                }
                 // A short-lived credential has no token id: only a pause stops it (T8).
                 if let Err(e) = relay.auth.check_request(s.agent_id, None).await {
                     tracing::info!(reason = e.as_str(), "relay credential refused");
@@ -836,7 +869,8 @@ pub(crate) async fn handle_as(
 
 /// A request without `version` relays the secret's newest one, read from the agent's own grant
 /// (the cached set first, then fresh, so a version saved since is found). A secret the agent
-/// holds no grant for is left as it is and refused by the relay's own check.
+/// holds no grant for gets version 1, so that the relay's own grant check refuses it as `no_grant`: "a version is
+/// missing" would have the agent fix and resend a request it may not make.
 async fn with_newest_version(
     relay: &Relay,
     agent: &crate::auth::AgentIdentity,
@@ -858,20 +892,19 @@ async fn with_newest_version(
         return body;
     };
     let key = || key_names([id]);
-    let newest = |grants: Vec<crate::grants::Grant>| grants.first().and_then(|g| g.current_version);
+    let newest = |grants: &[crate::grants::Grant]| grants.first().and_then(|g| g.current_version);
     let mut v = relay
         .grants
         .grants_on(agent.agent_id, key())
         .await
         .ok()
-        .and_then(newest);
+        .and_then(|g| newest(&g));
     if v.is_none() {
-        v = relay
-            .grants
-            .grants_on_uncached(agent.agent_id, key())
-            .await
-            .ok()
-            .and_then(newest);
+        v = match relay.grants.grants_on_uncached(agent.agent_id, key()).await {
+            Ok(g) if !g.is_empty() => newest(&g),
+            // No grant, or none that could be read: the relay's own check says which.
+            Ok(_) | Err(_) => Some(1),
+        };
     }
     let Some(v) = v else { return body };
     args.insert("version".to_owned(), serde_json::json!(v));
@@ -1432,8 +1465,9 @@ async fn run(
     loop {
         match resp.chunk().await {
             Ok(Some(chunk)) => {
-                if raw.len() + chunk.len() > relay.options.max_response_body {
-                    return Err(Failure::redaction(status));
+                let limit = relay.options.max_response_body;
+                if raw.len() + chunk.len() > limit {
+                    return Err(Failure::redaction(status).with_message(too_large(limit)));
                 }
                 raw.extend_from_slice(&chunk);
             }
@@ -2924,7 +2958,8 @@ mod tests {
     }
 
     /// T8: a paused org is the one refusal that names its reason (`403 agents_paused`, for
-    /// `smith doctor`); a revoked session and every other token failure stay a bare `401`.
+    /// `smith doctor`); a revoked session and every other token failure stay a bare `401`. State that could not be
+    /// read says nothing about the token: `503`, to retry.
     #[tokio::test]
     async fn paused_is_named_and_other_refusals_are_not() {
         use crate::auth::AuthError;
@@ -2939,11 +2974,12 @@ mod tests {
         let (status, text) = body(auth_refused(AuthError::Held, "r")).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(text.contains("\"workspace_held\""));
-        for e in [
-            AuthError::Revoked,
-            AuthError::AccessUnavailable,
-            AuthError::Expired,
-        ] {
+        let r = auth_refused(AuthError::AccessUnavailable, "r");
+        assert_eq!(r.headers()["retry-after"], "5");
+        let (status, text) = body(r).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(text.contains("\"unavailable\""), "{text}");
+        for e in [AuthError::Revoked, AuthError::Expired] {
             let (status, text) = body(auth_refused(e, "r")).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED);
             assert!(text.contains("\"unauthenticated\""), "{text}");

@@ -35,6 +35,9 @@ in the audit log.
 A workspace owner can turn the policy off; then everyone who can use a project's secrets can also use and change its
 production secrets.
 
+Every owner hears of it in their inbox and by email when a user or a group gets production access, and when a user's
+workspace role changes. No notification rule turns that off.
+
 ## Restricted secrets and environments
 
 Workspace owners and admins and the project's admins can **restrict** a secret, or every secret of an environment.
@@ -47,3 +50,17 @@ in the audit log.
 A user's role in the project decides what they can do: **viewer** sees names and history but never values,
 **developer** adds and changes secrets, **admin** also manages the project, its environments and who has access. Workspace owners and admins can manage every
 project. Access to single secrets or whole environments can also be given to users, groups and agents.
+
+### Passing access on
+
+Someone who can use a secret only because it was given to them, with or without an end date, can give it to an agent
+of the workspace. That agent keeps it for as long as they do: when their own access ends, the agent's stops working
+too. Access that a user gives from their role in the project belongs to the workspace and stays when they leave.
+
+## Delete a project or an environment
+
+Workspace owners and admins delete an environment from **Environments**, and a project from its **Settings** tab. Its
+secrets go with it, with every access to them, and agents are refused at once.
+
+A project that has an encryption key can't be deleted yet: delete its keys first and wait until their waiting period
+ends, so nothing encrypted with them is lost by accident.

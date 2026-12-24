@@ -368,9 +368,11 @@ impl Session {
         Some(names)
     }
 
+    /// The code of a refusal; the message goes on with its detail.
     fn error(&self, id: &str) -> String {
         self.reply(id)["error"]["message"]
             .as_str()
+            .and_then(|text| text.split(':').next())
             .unwrap_or("")
             .to_owned()
     }

@@ -307,11 +307,11 @@ async fn agent_uses_an_upstream_mcp_server_without_holding_its_key() {
         reply(&replies, "allow")["result"].is_object(),
         "the allowed call did not return a result"
     );
-    assert_eq!(
-        reply(&replies, "hold")["error"]["message"],
-        "approval_required"
-    );
-    assert_eq!(reply(&replies, "deny")["error"]["message"], "tool_denied");
+    for (id, code) in [("hold", "approval_required: "), ("deny", "tool_denied: ")] {
+        let answer = reply(&replies, id);
+        let text = answer["error"]["message"].as_str().unwrap_or_default();
+        assert!(text.starts_with(code), "{text}");
+    }
     assert_eq!(reply(&replies, "hide")["error"]["message"], "unknown_tool");
 
     // The upstream got the key and the allowed call only.

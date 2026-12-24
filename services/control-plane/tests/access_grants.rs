@@ -72,6 +72,10 @@ impl ProjectAccessSource for RowAccess {
             })
         })
     }
+
+    fn applies_invite_access(&self) -> bool {
+        true
+    }
 }
 
 fn configure(s: AppState) -> AppState {
@@ -578,6 +582,19 @@ async fn a_member_outside_the_project_sees_and_uses_only_what_was_given() {
             .await
             .expect(StatusCode::OK);
     assert_eq!(item_ids(&envs.body), [t.dev_env]);
+    // The members list names it for whoever may view members, and says nothing to bob.
+    let listed = |who: &'static str| {
+        let (w, org, bob_p) = (&t.w, t.org, &t.bob_p);
+        async move {
+            let r = w.as_(who).org(org).get("/v1/orgs/current/members").await;
+            let r = r.expect(StatusCode::OK);
+            let items = r.body["items"].as_array().unwrap();
+            let bob = items.iter().find(|m| m["user_id"] == *bob_p).unwrap();
+            bob.get("project_names").cloned()
+        }
+    };
+    assert_eq!(listed("olga").await, Some(json!(["payments"])));
+    assert_eq!(listed("bob").await, None);
     let names = t.names("bob", t.dev_env).await.expect(StatusCode::OK);
     assert_eq!(item_ids(&names.body), [t.api_key]);
     t.w.as_("bob")
@@ -1112,4 +1129,112 @@ impl Team {
         }
         (envs.len(), secrets.len(), grants.len())
     }
+}
+
+/// What a user passes on to an agent identity from a grant of their own ends with that grant; what someone gives by
+/// their role stays.
+#[tokio::test]
+async fn what_was_passed_on_ends_with_the_access_it_came_from() {
+    let t = Team::new(true).await;
+    let ci = t.agent_identity("ci").await;
+    let (project, env) = (t.project, t.dev_env);
+    let to_bob = |target: Value| {
+        let mut body = json!({ "user_id": t.bob_p, "project_id": project, "environment_id": env });
+        body.as_object_mut()
+            .unwrap()
+            .extend(target.as_object().unwrap().clone());
+        body
+    };
+    let key = |secret: Uuid| json!({ "agents": [ci], "targets": [{ "project_id": project, "environment_id": env, "secret_id": secret }] });
+    let whole =
+        json!({ "agents": [ci], "targets": [{ "project_id": project, "environment_id": env }] });
+    let (w, org) = (&t.w, t.org);
+    let withdraw = |grant: Uuid| {
+        let path = format!("/v1/access-grants/{grant}");
+        async move {
+            w.as_("olga")
+                .org(org)
+                .delete(&path)
+                .await
+                .expect(StatusCode::NO_CONTENT);
+        }
+    };
+
+    // One key: it ends when bob's grant is withdrawn, leaves the lists, and works again when bob gets it back.
+    let given = t
+        .give("olga", to_bob(json!({ "secret_id": t.api_key })))
+        .await;
+    let given = id(&given.expect(StatusCode::CREATED).body);
+    t.give_many("bob", key(t.api_key))
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(t.gateway_sees(ci).await, [t.api_key]);
+    withdraw(given).await;
+    assert!(t.gateway_sees(ci).await.is_empty());
+    assert!(t.grants(ci).await.is_empty());
+    let given = t
+        .give("olga", to_bob(json!({ "secret_id": t.api_key })))
+        .await;
+    let given = id(&given.expect(StatusCode::CREATED).body);
+    assert_eq!(t.gateway_sees(ci).await, [t.api_key]);
+
+    // An owner gives the same key: it no longer depends on bob.
+    t.give_many("olga", key(t.api_key))
+        .await
+        .expect(StatusCode::CREATED);
+    withdraw(given).await;
+    assert_eq!(t.gateway_sees(ci).await, [t.api_key]);
+
+    // A whole environment, for a while: it ends at that moment, and what the agent has of its own stays.
+    let given = t.give("olga", to_bob(json!({}))).await;
+    let given = id(&given.expect(StatusCode::CREATED).body);
+    t.give_many("bob", whole).await.expect(StatusCode::CREATED);
+    assert_eq!(t.gateway_sees(ci).await, sorted(vec![t.api_key, t.db_url]));
+    let mut c = t.w.pg.admin().await;
+    sql::query("UPDATE access_grants SET expires_at = now() - interval '1 second' WHERE id = $1")
+        .bind(given)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(t.gateway_sees(ci).await, [t.api_key]);
+    assert!(
+        t.items("olga", "/v1/agent-scope-grants").await.is_empty(),
+        "a grant that ended with its giver is not listed"
+    );
+
+    // One that ended does not stand in the way of giving the key again on the agent's own page.
+    let given = t
+        .give("olga", to_bob(json!({ "secret_id": t.db_url })))
+        .await;
+    let given = id(&given.expect(StatusCode::CREATED).body);
+    let own = format!("/v1/agents/{ci}/grants");
+    let body = json!({ "secret_id": t.db_url, "mode": "relay" });
+    let bob = t.w.as_("bob").org(t.org).post(&own, body.clone()).await;
+    bob.expect(StatusCode::CREATED);
+    withdraw(given).await;
+    assert_eq!(t.gateway_sees(ci).await, [t.api_key]);
+    let olga = t.w.as_("olga").org(t.org).post(&own, body).await;
+    olga.expect(StatusCode::CREATED);
+    assert_eq!(t.gateway_sees(ci).await, sorted(vec![t.api_key, t.db_url]));
+
+    // By role: bob joins the project as a developer, gives a key and leaves the workspace. The agent keeps it.
+    let later = id(&t
+        .secret("olga", env, "LATER")
+        .await
+        .expect(StatusCode::CREATED)
+        .body);
+    t.project_role(t.bob, "developer").await;
+    t.give_many("bob", key(later))
+        .await
+        .expect(StatusCode::CREATED);
+    let leave = format!("/v1/orgs/current/members/{}", t.bob_p);
+    t.w.as_("olga")
+        .org(t.org)
+        .delete(&leave)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(
+        t.gateway_sees(ci).await,
+        sorted(vec![t.api_key, t.db_url, later])
+    );
 }

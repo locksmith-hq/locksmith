@@ -565,6 +565,131 @@ pub async fn narrow_to_own_grants(
     Ok(true)
 }
 
+/// What someone gives an agent.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Given {
+    /// One key, by its id.
+    Key(Uuid),
+    /// A whole environment (or the whole project), by the project's id.
+    Environment(Uuid),
+}
+
+/// Whether `caller` may use the target only through a grant given to them, not by their role on its project: what
+/// they give an agent identity then ends with their own access (`agent_grants.ends_with_giver`, migration 0159).
+pub(crate) async fn rests_on_a_grant(
+    c: &mut PgConnection,
+    caller: &Caller,
+    reach: &Reach,
+    given: Given,
+) -> Result<bool, ApiError> {
+    let by_role = Reach {
+        scope: reach.scope.clone(),
+        grants: Vec::new(),
+    };
+    match given {
+        Given::Key(id) => match key_facts(c, id).await? {
+            Some(f) => Ok(!may_use(c, caller, &by_role, &f, &mut BTreeMap::new()).await?),
+            None => Ok(false),
+        },
+        Given::Environment(project_id) => Ok(!reads_by_role(&by_role, project_id)),
+    }
+}
+
+/// [`secret_facts`] of a key named by its id alone.
+async fn key_facts(c: &mut PgConnection, secret_id: Uuid) -> Result<Option<SecretFacts>, ApiError> {
+    let at: Option<(Uuid, Uuid)> =
+        sql::query_as("SELECT project_id, environment_id FROM secrets WHERE id = $1")
+            .bind(secret_id)
+            .fetch_optional(&mut *c)
+            .await?;
+    match at {
+        Some((project_id, environment_id)) => {
+            secret_facts(c, project_id, environment_id, secret_id).await
+        }
+        None => Ok(None),
+    }
+}
+
+fn reads_by_role(reach: &Reach, project_id: Uuid) -> bool {
+    reach
+        .scope
+        .role_on(project_id)
+        .is_some_and(|r| r >= ProjectRole::Developer)
+}
+
+/// The grants of agent identities that do not work now because their giver lost the access they gave on: rows with
+/// `ends_with_giver` whose giver may no longer use the key (or environment), or has left. `agent`: one agent's only.
+pub(crate) async fn ended_with_giver(
+    c: &mut PgConnection,
+    source: &Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    agent: Option<Uuid>,
+) -> Result<Vec<Uuid>, ApiError> {
+    type Row = (Uuid, Option<Uuid>, Uuid, Option<Uuid>, Option<Uuid>);
+    let rows: Vec<Row> = sql::query_as(
+        "SELECT g.id, g.created_by, g.project_id, g.environment_id, g.secret_id FROM agent_grants g \
+         JOIN agents a ON a.org_id = g.org_id AND a.id = g.agent_id \
+         WHERE g.ends_with_giver AND a.owner_user_id IS NULL AND ($1::uuid IS NULL OR g.agent_id = $1)",
+    )
+    .bind(agent)
+    .fetch_all(&mut *c)
+    .await?;
+    let mut givers: BTreeMap<Uuid, Option<(Caller, Reach)>> = BTreeMap::new();
+    let mut ended = Vec::new();
+    for (id, giver, project_id, environment_id, secret_id) in rows {
+        let Some(giver) = giver else {
+            ended.push(id);
+            continue;
+        };
+        if let std::collections::btree_map::Entry::Vacant(e) = givers.entry(giver) {
+            e.insert(match person_caller(c, org_id, giver).await? {
+                Some(caller) => {
+                    let reach = Access::for_caller(source.clone(), caller).reach(c).await?;
+                    Some((caller, reach))
+                }
+                None => None,
+            });
+        }
+        let holds = match &givers[&giver] {
+            None => false,
+            Some((caller, reach)) => match (secret_id, environment_id) {
+                (Some(s), _) => match key_facts(c, s).await? {
+                    Some(f) => may_use(c, caller, reach, &f, &mut BTreeMap::new()).await?,
+                    None => false,
+                },
+                (None, Some(env)) => {
+                    reads_by_role(reach, project_id)
+                        || reach.granted_environment(project_id, env).is_some()
+                }
+                (None, None) => reads_by_role(reach, project_id),
+            },
+        };
+        if !holds {
+            ended.push(id);
+        }
+    }
+    Ok(ended)
+}
+
+/// Take away for good what [`ended_with_giver`] names for one agent, before it is given access again: a grant that no
+/// longer works must not stand in the way of one that does. Each is a ledger event by the `policy` service.
+pub(crate) async fn revoke_ended_with_giver(
+    c: &mut PgConnection,
+    source: &Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    agent_id: Uuid,
+) -> Result<(), ApiError> {
+    for grant_id in ended_with_giver(c, source, org_id, Some(agent_id)).await? {
+        sql::query("DELETE FROM agent_grants WHERE id = $1")
+            .bind(grant_id)
+            .execute(&mut *c)
+            .await?;
+        let event = audit::grant_revoked(POLICY_ACTOR, grant_id, agent_id);
+        audit::append(c, org_id, &event).await?;
+    }
+    Ok(())
+}
+
 /// Revoke the agent grants into production that their giver could not give now (security review 2026-12-11, M1).
 /// Someone who does not manage a project may give an agent identity keys, or a whole environment, that are not in
 /// production; once the environment is tagged production, or `protect_production` is switched on, those grants would

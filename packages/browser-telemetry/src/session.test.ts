@@ -18,6 +18,14 @@ describe("sessionId", () => {
     expect(sessionId(memoryStorage())).not.toBe(first);
   });
 
+  it("makes an id on a plain http address, where the browser has no randomUUID", () => {
+    vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
+      throw new TypeError("crypto.randomUUID is not a function");
+    });
+    expect(sessionId(memoryStorage())).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    vi.restoreAllMocks();
+  });
+
   it("replaces a stored value that is not a UUID, and works without storage", () => {
     const s = memoryStorage();
     s.setItem("ls.session_id", "Bearer something");

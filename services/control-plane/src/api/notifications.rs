@@ -423,7 +423,7 @@ pub async fn set_rules(
     if body.rules.iter().any(|r| r.kind.always_told()) {
         return Err(ApiError::new(
             Problem::Unprocessable,
-            "owners are always told of changes to custom roles",
+            "owners are always told of changes to roles and production access",
         ));
     }
     let (org_id, actor) = (org.org_id, org.actor());

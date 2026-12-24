@@ -402,13 +402,13 @@ async fn a_connection_names_a_secret_of_the_project_and_never_takes_a_pasted_val
         .await
         .expect(StatusCode::BAD_REQUEST);
 
-    // Another org sees nothing of it.
+    // Another org sees neither it nor the project.
     let theirs =
         s.w.anonymous()
             .dev(s.other)
             .get(&format!("/v1/projects/{}/connections", s.project))
             .await;
-    assert_eq!(theirs.expect(StatusCode::OK).body["items"], json!([]));
+    theirs.expect(StatusCode::NOT_FOUND);
     s.w.anonymous()
         .dev(s.other)
         .delete(&format!("/v1/connections/{conn}"))

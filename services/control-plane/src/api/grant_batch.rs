@@ -248,7 +248,7 @@ pub(crate) async fn check_give_scope(
     operation_id = "give_grants",
     tag = "grants",
     summary = "Give users and agents keys, whole environments or whole projects, in one call",
-    description = "Each user and agent gets each target. A whole environment or project includes secrets added later (for a project, environments too). All or nothing: if one grant is refused, nothing is given. Each grant is its own ledger event. An agent that already holds relay use of a key is left as it is (`unchanged`); a user's grant or an agent's environment or project grant given again is replaced.",
+    description = "Each user and agent gets each target. A whole environment or project includes secrets added later (for a project, environments too). All or nothing: if one grant is refused, nothing is given. Each grant is its own ledger event. An agent that already holds relay use of a key is left as it is (`unchanged`); a user's grant or an agent's environment or project grant given again is replaced. What the caller may use only because it was given to them, they give an agent identity for as long as they have it: the grant stops working when their own access ends.",
     request_body = NewGrants,
     responses(
         (status = 201, description = "Given", body = GivenGrants, headers(("Location" = String, description = "The Grants list"))),
@@ -282,6 +282,7 @@ pub async fn give(
         .filter(|t| seen.insert((t.project_id, t.environment_id, t.secret_id)))
         .collect();
     let access = state.access(org);
+    let source = state.project_access();
     let given = state
         .db()
         .with_org(org, move |c| {
@@ -358,6 +359,17 @@ pub async fn give(
                             }
                         }
                     }
+                    // The targets the giver has only because they were given them.
+                    let mut passed_on = BTreeSet::new();
+                    for t in &targets {
+                        let given = t.secret_id.map_or(
+                            policy::Given::Environment(t.project_id),
+                            policy::Given::Key,
+                        );
+                        if policy::rests_on_a_grant(c, &caller, &reach, given).await? {
+                            passed_on.insert((t.project_id, t.environment_id, t.secret_id));
+                        }
+                    }
                     for a in &agent_ids {
                         let people = agent_rights::agent_people(c, *a)
                             .await?
@@ -369,9 +381,15 @@ pub async fn give(
                                  environment or project instead",
                             ));
                         }
+                        let identity = org.user.is_some() && people.person.is_none();
+                        if identity {
+                            policy::revoke_ended_with_giver(c, &source, org.org_id, *a).await?;
+                        }
                         let default_expiry = input.expires_at.is_none()
                             && agents::agent_identity_expiry_applies(c, *a).await?;
                         for t in &targets {
+                            let ends_with_giver = identity && passed_on
+                                .contains(&(t.project_id, t.environment_id, t.secret_id));
                             match t.secret_id {
                                 Some(s) => match give_agent_key(
                                     c,
@@ -381,6 +399,7 @@ pub async fn give(
                                     input.expires_at,
                                     default_expiry,
                                     policy::manages_production(&caller, &reach.scope, t.project_id),
+                                    ends_with_giver,
                                 )
                                 .await?
                                 {
@@ -398,6 +417,7 @@ pub async fn give(
                                         input.expires_at,
                                         default_expiry,
                                         &input.reason,
+                                        ends_with_giver,
                                     )
                                     .await?;
                                     out.scope_grants.push(g);
@@ -429,12 +449,13 @@ async fn give_agent_key(
     expires_at: Option<OffsetDateTime>,
     default_expiry: bool,
     giver_manages: bool,
+    ends_with_giver: bool,
 ) -> Result<Option<AgentGrant>, ApiError> {
     let row = sql::query(concat!(
         "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, \
-           expires_at, created_by) \
+           expires_at, created_by, ends_with_giver) \
          SELECT $1, $2, k.project_id, k.environment_id, k.id, 'relay', \
-           COALESCE($4, CASE WHEN $5 THEN now() + $6::interval END), $7 FROM secrets k WHERE k.id = $3 \
+           COALESCE($4, CASE WHEN $5 THEN now() + $6::interval END), $7, $8 FROM secrets k WHERE k.id = $3 \
          ON CONFLICT ON CONSTRAINT agent_grants_target_key DO NOTHING RETURNING *) \
          SELECT ",
         agents::grant_cols!(),
@@ -447,21 +468,24 @@ async fn give_agent_key(
     .bind(default_expiry)
     .bind(policy::SERVICE_GRANT_LIFETIME)
     .bind(org.user)
+    .bind(ends_with_giver)
     .fetch_optional(&mut *c)
     .await?;
     let Some(row) = row else {
         // Already held. A manager giving it again takes it over, so a later production tag does not end a grant
-        // a manager gave (`policy::revoke_unmanaged_production_grants`).
-        if giver_manages && org.user.is_some() {
+        // a manager gave (`policy::revoke_unmanaged_production_grants`). So does anyone who gives it by their role
+        // when it would have ended with the access of whoever gave it before.
+        if org.user.is_some() && !ends_with_giver {
             sql::query(
-                "UPDATE agent_grants SET created_by = $4 \
+                "UPDATE agent_grants SET created_by = $4, ends_with_giver = false \
                  WHERE org_id = $1 AND agent_id = $2 AND secret_id = $3 AND mode = 'relay' \
-                 AND created_by IS DISTINCT FROM $4",
+                 AND (ends_with_giver OR ($5 AND created_by IS DISTINCT FROM $4))",
             )
             .bind(org.org_id)
             .bind(agent_id)
             .bind(secret_id)
             .bind(org.user)
+            .bind(giver_manages)
             .execute(&mut *c)
             .await?;
         }
@@ -491,16 +515,18 @@ async fn give_agent_scope(
     expires_at: Option<OffsetDateTime>,
     default_expiry: bool,
     reason: &str,
+    ends_with_giver: bool,
 ) -> Result<AgentScopeGrant, ApiError> {
     let row = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
         "INSERT INTO agent_grants (public_id, org_id, agent_id, project_id, environment_id, mode, \
-           includes_restricted, expires_at, reason, created_by) \
+           includes_restricted, expires_at, reason, created_by, ends_with_giver) \
          VALUES (new_public_id('sgr'), $1, $2, $3, $4, 'relay', $5, \
-           COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9, $10) \
+           COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9, $10, $11) \
          ON CONFLICT ON CONSTRAINT agent_grants_target_key \
          DO UPDATE SET includes_restricted = EXCLUDED.includes_restricted, \
            expires_at = EXCLUDED.expires_at, reason = EXCLUDED.reason, \
-           created_by = EXCLUDED.created_by, created_at = now() \
+           created_by = EXCLUDED.created_by, created_at = now(), \
+           ends_with_giver = EXCLUDED.ends_with_giver \
          RETURNING {SCOPE_COLS}"
     )))
     .bind(org.org_id)
@@ -513,6 +539,7 @@ async fn give_agent_scope(
     .bind(policy::SERVICE_GRANT_LIFETIME)
     .bind(reason)
     .bind(org.user)
+    .bind(ends_with_giver)
     .fetch_one(&mut *c)
     .await?;
     let g = scope_from_row(&row)?;
@@ -548,6 +575,7 @@ pub async fn list_scopes(
     ApiQuery(filter): ApiQuery<ScopeGrantFilter>,
 ) -> Result<Json<AgentScopeGrantList>, ApiError> {
     let access = state.access(org);
+    let source = state.project_access();
     let items = state
         .db()
         .with_org(org, move |c| {
@@ -555,13 +583,15 @@ pub async fn list_scopes(
                 let visible =
                     agent_rights::visible_projects(c, &org, &access, Permission::AgentsView)
                         .await?;
+                let ended = policy::ended_with_giver(c, &source, org.org_id, filter.agent_id).await?;
                 let rows = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
                     "SELECT {SCOPE_COLS} FROM agent_grants \
-                     WHERE secret_id IS NULL AND ($1::uuid IS NULL OR agent_id = $1) \
+                     WHERE secret_id IS NULL AND id <> ALL($3) AND ($1::uuid IS NULL OR agent_id = $1) \
                      AND ($2::uuid[] IS NULL OR project_id = ANY($2)) ORDER BY id"
                 )))
                 .bind(filter.agent_id)
                 .bind(visible)
+                .bind(ended)
                 .fetch_all(c)
                 .await?;
                 rows.iter()

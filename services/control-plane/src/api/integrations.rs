@@ -385,6 +385,7 @@ pub(super) async fn require_manager(
     access: &Access,
     project_id: Uuid,
 ) -> Result<(), ApiError> {
+    super::project_exists(c, project_id).await?;
     policy::require_project_manager(c, access, project_id, |_| {
         ApiError::new(
             Kind::PolicyDenied,

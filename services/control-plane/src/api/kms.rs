@@ -39,7 +39,7 @@ use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{
     CreateErrors, InternalReadErrors, InternalWriteErrors, ListErrors, ReadErrors, WriteErrors,
 };
-use super::{created, utc};
+use super::{created, project_exists, utc};
 use crate::app::AppState;
 use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::authz::Permission;
@@ -346,11 +346,13 @@ fn b64(field: &str, s: &str) -> Result<Vec<u8>, ApiError> {
 }
 
 /// Viewers of the project see its keys.
+/// Also `404` for a project that is not in the workspace: an owner's role covers every project without naming one.
 async fn require_viewer(
     c: &mut PgConnection,
     access: &Access,
     project_id: Uuid,
 ) -> Result<(), ApiError> {
+    project_exists(c, project_id).await?;
     access.require(c, project_id, ProjectRole::Viewer).await?;
     Ok(())
 }
@@ -361,6 +363,7 @@ async fn require_manager(
     access: &Access,
     project_id: Uuid,
 ) -> Result<(), ApiError> {
+    project_exists(c, project_id).await?;
     policy::require_project_manager(c, access, project_id, |scope| {
         policy::not_a_project_manager(scope, project_id, "manage this project's keys")
     })

@@ -123,6 +123,84 @@ fn json_u(v: &[u8], upper: bool) -> Vec<u8> {
         .collect()
 }
 
+/// `text` with each character that `table` names replaced.
+fn escape(text: &str, table: &[(char, &str)]) -> Vec<u8> {
+    let mut out = String::with_capacity(text.len() * 2);
+    for c in text.chars() {
+        match table.iter().find(|(from, _)| *from == c) {
+            Some((_, to)) => out.push_str(to),
+            None => out.push(c),
+        }
+    }
+    out.into_bytes()
+}
+
+/// The value as HTML and XML writers escape it. They agree on `&` and `<` and differ on the rest, so each spelling
+/// in use is a form: a page that shows the value back would else pass it on.
+fn html_forms(text: &str) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for gt in ["&gt;", ">"] {
+        for quot in ["&quot;", "&#34;", "&#x22;", "\""] {
+            for apos in ["&#39;", "&#x27;", "&#039;", "&apos;", "'"] {
+                let mut table = vec![
+                    ('&', "&amp;"),
+                    ('<', "&lt;"),
+                    ('>', gt),
+                    ('"', quot),
+                    ('\'', apos),
+                ];
+                out.push(escape(text, &table));
+                // Some also escape what can end an attribute or start a tag, or a plus sign.
+                table.extend([('/', "&#x2F;"), ('`', "&#x60;"), ('=', "&#x3D;")]);
+                out.push(escape(text, &table));
+                table.truncate(5);
+                for plus in ["&#43;", "&#x2B;"] {
+                    table.push(('+', plus));
+                    out.push(escape(text, &table));
+                    table.pop();
+                }
+            }
+        }
+    }
+    // Every character as a number.
+    let numbered = |f: fn(u32) -> String| {
+        text.chars()
+            .flat_map(|c| f(u32::from(c)).into_bytes())
+            .collect::<Vec<u8>>()
+    };
+    out.push(numbered(|c| format!("&#{c};")));
+    out.push(numbered(|c| format!("&#x{c:x};")));
+    out.push(numbered(|c| format!("&#x{c:X};")));
+    out
+}
+
+/// The inside of a JSON string from writers that make it safe inside HTML: they write some characters as `\\uXXXX`
+/// and leave the others.
+fn json_html_forms(json: &str) -> Vec<Vec<u8>> {
+    const BASIC: &[char] = &['&', '<', '>'];
+    const QUOTES: &[char] = &['&', '<', '>', '\''];
+    const WIDE: &[char] = &['&', '<', '>', '\'', '+', '`'];
+    let mut out = Vec::new();
+    for set in [BASIC, QUOTES, WIDE] {
+        for upper in [false, true] {
+            let mut form = String::with_capacity(json.len() * 2);
+            for c in json.chars() {
+                match (set.contains(&c), upper) {
+                    (true, true) => form.push_str(&format!("\\u{:04X}", u32::from(c))),
+                    (true, false) => form.push_str(&format!("\\u{:04x}", u32::from(c))),
+                    (false, _) => form.push(c),
+                }
+            }
+            // The widest writers spell a quote as a number too.
+            if set.len() == WIDE.len() {
+                out.push(form.replace("\\\"", "\\u0022").into_bytes());
+            }
+            out.push(form.into_bytes());
+        }
+    }
+    out
+}
+
 /// Every encoded form of one secret value (design D1).
 fn forms(s: &Secret) -> Vec<Vec<u8>> {
     let v: &[u8] = &s.value;
@@ -155,7 +233,9 @@ fn forms(s: &Secret) -> Vec<Vec<u8>> {
                     .into_bytes(),
             );
         }
+        out.extend(json_html_forms(&json[1..json.len() - 1]));
         out.push(inner);
+        out.extend(html_forms(text));
     }
     if let Some(user) = &s.basic_auth_user {
         let mut cred = Zeroizing::new(format!("{user}:").into_bytes());
@@ -469,6 +549,34 @@ mod tests {
             data.extend_from_slice(b"\"");
             split_check(&data);
         }
+    }
+
+    /// A page or an XML answer that shows the value back escapes it, each writer in its own way.
+    #[test]
+    fn html_and_html_safe_json_forms() {
+        let r = Redactor::new(&[Secret::new("K", br#"p&ss<w>o"r'd+/=x"#)]);
+        for shown in [
+            r#"p&amp;ss&lt;w&gt;o&quot;r&#39;d+/=x"#,
+            r#"p&amp;ss&lt;w&gt;o&#34;r&#39;d+/=x"#,
+            r#"p&amp;ss&lt;w&gt;o"r'd+/=x"#,
+            r#"p&amp;ss&lt;w>o"r'd+/=x"#,
+            r#"p&amp;ss&lt;w&gt;o&quot;r&#x27;d+/=x"#,
+            r#"p&amp;ss&lt;w&gt;o&quot;r&#039;d+/=x"#,
+            r#"p&amp;ss&lt;w&gt;o&quot;r&apos;d+/=x"#,
+            r#"p&amp;ss&lt;w&gt;o&#34;r&#39;d&#43;/=x"#,
+            r#"p&amp;ss&lt;w&gt;o&quot;r&#x27;d&#x2B;/=x"#,
+            r#"p&amp;ss&lt;w&gt;o&quot;r&#39;d+&#x2F;&#x3D;x"#,
+            r#"p\u0026ss\u003cw\u003eo\"r'd+/=x"#,
+            r#"p\u0026ss\u003Cw\u003Eo\"r\u0027d+/=x"#,
+            r#"p\u0026ss\u003Cw\u003Eo\u0022r\u0027d\u002B/=x"#,
+        ] {
+            let page = format!("<b>{shown}</b>");
+            let out = String::from_utf8(r.redact_all(page.as_bytes())).unwrap();
+            assert_eq!(out, "<b>[REDACTED:K]</b>", "{shown}");
+        }
+        let numbered: String =
+            r#"p&ss<w>o"r'd+/=x"#.chars().map(|c| format!("&#{};", u32::from(c))).collect();
+        assert_eq!(r.redact_all(numbered.as_bytes()), b"[REDACTED:K]");
     }
 
     #[test]

@@ -316,25 +316,35 @@ async fn reaches(
         .is_ok_and(|d| d.reachable)
 }
 
+/// A refused call. The message is the code and then its `detail`: many clients show the agent the message alone, and
+/// a bare code does not say who decides or what to do next.
+fn refusal(code: &'static str, data: serde_json::Value) -> McpError {
+    let message = match data["detail"].as_str() {
+        Some(detail) => format!("{code}: {detail}"),
+        None => code.to_owned(),
+    };
+    McpError::invalid_request(message, Some(data))
+}
+
 /// A `hold` (`approve`) call: a final deny. The code stays `approval_required`; `data` says the
 /// call was refused, not queued, because no approver is available to this gateway.
 fn approval_unavailable() -> McpError {
-    McpError::invalid_request(
+    refusal(
         "approval_required",
-        Some(serde_json::json!({
+        serde_json::json!({
             "denied": true,
             "reason": "approval_unavailable",
             "detail": "This tool call needs an approval and no approver is available, so it was denied.",
-        })),
+        }),
     )
 }
 
 /// A held call that waits for a person: refused now (an MCP client would give up long before a person answers), with
 /// what to tell the person and the request to point them to.
 fn approval_pending(request: Option<String>) -> McpError {
-    McpError::invalid_request(
+    refusal(
         "approval_required",
-        Some(serde_json::json!({
+        serde_json::json!({
             "denied": true,
             "reason": "approval_pending",
             "detail": match &request {
@@ -348,46 +358,46 @@ fn approval_pending(request: Option<String>) -> McpError {
                     .to_owned(),
             },
             "request_id": request,
-        })),
+        }),
     )
 }
 
 /// A held call a person denied a short while ago.
 fn approval_denied(request: Option<String>) -> McpError {
-    McpError::invalid_request(
+    refusal(
         "approval_required",
-        Some(serde_json::json!({
+        serde_json::json!({
             "denied": true,
             "reason": "approval_denied",
             "detail": "A person denied this call, so it was not run. Do not try it again unless they ask you to; \
                        the request says why if they left a note.",
             "request_id": request,
-        })),
+        }),
     )
 }
 
 /// A held call nobody can approve for this agent, or one more than it may have waiting.
 fn approval_refused(detail: &'static str) -> McpError {
-    McpError::invalid_request(
+    refusal(
         "approval_required",
-        Some(serde_json::json!({
+        serde_json::json!({
             "denied": true,
             "reason": "approval_unavailable",
             "detail": detail,
-        })),
+        }),
     )
 }
 
 /// A `deny` call, with words the agent can pass on.
 fn tool_denied() -> McpError {
-    McpError::invalid_request(
+    refusal(
         "tool_denied",
-        Some(serde_json::json!({
+        serde_json::json!({
             "denied": true,
             "reason": "denied",
             "detail": "A Locksmith access rule denies this tool to this agent, so the call was not run. An owner, \
                        an admin or the server's stewards can change it in Smith MCP > Access rules.",
-        })),
+        }),
     )
 }
 

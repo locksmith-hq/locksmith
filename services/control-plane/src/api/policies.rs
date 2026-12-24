@@ -229,6 +229,7 @@ pub async fn list_access(
             Box::pin(async move {
                 let scope = access.scope(c).await?;
                 scope.require(project_id, ProjectRole::Viewer)?;
+                super::project_exists(c, project_id).await?;
                 let can_manage = policy::manages_production(&access.caller(), &scope, project_id);
                 let rows = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
                     "SELECT {ACCESS_COLS} FROM production_access WHERE project_id = $1 ORDER BY created_at"

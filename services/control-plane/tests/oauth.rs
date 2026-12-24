@@ -619,6 +619,10 @@ async fn only_what_the_person_may_use_is_granted_developer_or_admin_never_viewer
     assert_eq!(narrow.body["granted"], 1);
     assert_eq!(narrow.body["agent"]["name"], "Claude Code 2");
     assert_eq!(granted(&w, narrow.agent).await, [o.a_dev]);
+    // The console and the API show public ids, so those are taken too.
+    let public = w.public_id("secrets", o.a_dev).await;
+    let named = authorize(&w, o.id, &client_id, json!({ "secret_ids": [public] })).await;
+    assert_eq!(granted(&w, named.agent).await, [o.a_dev]);
     let (_, challenge) = pkce();
     let outside = json!({
         "client_id": client_id,
@@ -628,13 +632,13 @@ async fn only_what_the_person_may_use_is_granted_developer_or_admin_never_viewer
     });
     let r = w.anonymous().dev(o.id).post(AUTHORIZE, outside).await;
     r.expect(StatusCode::NOT_FOUND);
-    assert_eq!(w.count("agents", o.id, "true").await, 2);
+    assert_eq!(w.count("agents", o.id, "true").await, 3);
 
     // A viewer everywhere gets an agent with nothing granted.
     *reach.projects.lock().unwrap() = Some(vec![(o.a, ProjectRole::Viewer)]);
     let none = authorize(&w, o.id, &client_id, json!({})).await;
     assert_eq!(none.body["granted"], 0);
-    assert_eq!(none.body["agent"]["name"], "Claude Code 3");
+    assert_eq!(none.body["agent"]["name"], "Claude Code 4");
 }
 
 /// The sign-in lasts the workspace's sign-in length, counted from the moment the agent signs in; after that the

@@ -490,6 +490,12 @@ async fn catalogue_lists_everything_but_hide_and_invalid_names() {
     assert!(rig.probe.calls().is_empty());
 }
 
+/// The code a refusal's message starts with; its detail follows.
+fn code(msg: &serde_json::Value) -> &str {
+    let text = msg["error"]["message"].as_str().unwrap_or_default();
+    text.split(':').next().unwrap_or_default()
+}
+
 #[tokio::test]
 async fn call_decisions_allow_deny_hold_and_hide() {
     let rig = Rig::new(MAX_CACHE_TTL).await;
@@ -499,9 +505,9 @@ async fn call_decisions_allow_deny_hold_and_hide() {
     assert_eq!(rig.probe.calls(), ["list_issues"]);
 
     let msg = rig.call("delete_repository").await;
-    assert_eq!(msg["error"]["message"], "tool_denied", "{msg}");
+    assert_eq!(code(&msg), "tool_denied", "{msg}");
     let msg = rig.call("create_issue").await;
-    assert_eq!(msg["error"]["message"], "approval_required", "{msg}");
+    assert_eq!(code(&msg), "approval_required", "{msg}");
     // A final deny, not a call waiting on an approver.
     assert_eq!(msg["error"]["data"]["denied"], true, "{msg}");
     assert_eq!(

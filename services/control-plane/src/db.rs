@@ -330,6 +330,22 @@ impl Database {
             .await
     }
 
+    /// A transaction on a connection that answers. Right after Postgres restarts the pool still holds connections it
+    /// closed: `BEGIN` fails on each of those, before anything of the request ran, so another one is taken.
+    async fn begin(
+        &self,
+    ) -> sql::Result<sqlx_core::transaction::Transaction<'static, sql::Postgres>> {
+        let tries = self.pool.size().saturating_add(1);
+        let mut last = self.pool.begin().await;
+        for _ in 1..tries {
+            match &last {
+                Err(e) if crate::problem::unreachable(e) => last = self.pool.begin().await,
+                _ => break,
+            }
+        }
+        last
+    }
+
     async fn run_now<T, E, F>(
         &self,
         scope: Option<Scope>,
@@ -341,7 +357,7 @@ impl Database {
         E: From<sql::Error>,
         F: for<'c> FnOnce(&'c mut PgConnection) -> TxFuture<'c, T, E>,
     {
-        let mut tx = self.pool.begin().await.inspect_err(|_| mark_error())?;
+        let mut tx = self.begin().await.inspect_err(|_| mark_error())?;
         if let Some(scope) = scope {
             // One round trip (migration 0144) for: is this person still a member (when the scope names one), bind the
             // org, is it deleted. A deleted organization is kept, with its data, until the retention purge, but

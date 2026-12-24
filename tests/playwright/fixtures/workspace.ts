@@ -49,12 +49,9 @@ export class Workspace {
 
   /** An environment of a workspace, by its project's name and its own; makes what is not there yet. */
   static async ensure(api: Caller, org: string, project: string, environment: string): Promise<Workspace> {
-    const p =
-      (await named(api, "/v1/projects", org, project)) ?? (await created(api, "/v1/projects", org, { name: project }));
+    const p = await namedOrMade(api, "/v1/projects", org, project);
     const environments = `/v1/projects/${p.id}/environments`;
-    const e =
-      (await named(api, environments, org, environment)) ??
-      (await created(api, environments, org, { name: environment }));
+    const e = await namedOrMade(api, environments, org, environment);
     return new Workspace(api, org, `${environments}/${e.id}/secrets`);
   }
 
@@ -155,6 +152,19 @@ export class Workspace {
 /** Whom an agent token is for: the agent's internal id. */
 export const subject = (token: string) =>
   (JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()) as { sub: string }).sub;
+
+/** What has this name, made when it is not there. Two workers may ask at once: the one that comes second gets the first's. */
+async function namedOrMade(api: Caller, path: string, org: string, name: string) {
+  const there = await named(api, path, org, name);
+  if (there) return there;
+  try {
+    return await created(api, path, org, { name });
+  } catch (e) {
+    const now = await named(api, path, org, name);
+    if (now) return now;
+    throw e;
+  }
+}
 
 async function created(api: Caller, path: string, org: string | undefined, data: unknown) {
   const r = await api.send(org, "POST", path, data);

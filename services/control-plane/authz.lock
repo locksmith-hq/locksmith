@@ -38,7 +38,7 @@ holds.manage (Reserved)
 members.view (Grantable)
   route list_invite_candidates
   route list_invites
-  check api/members.rs 3
+  check api/members.rs 4
 
 members.invite (Grantable)
   includes members.view

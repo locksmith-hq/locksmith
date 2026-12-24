@@ -240,3 +240,31 @@ async function bootUntil(hash: string, ready: () => Promise<unknown>, more?: Rec
   await ready();
   return userEvent.setup({ pointerEventsCheck: 0 });
 }
+
+test("on a plain http address the console says to use https and asks the API nothing", async () => {
+  const api = fakeApi();
+  vi.stubGlobal("isSecureContext", false);
+  await boot("#/home");
+  expect(await screen.findByText("Open Locksmith over https")).toBeInTheDocument();
+  expect(api.asked).toEqual([]);
+});
+
+test("a console that is open says so when the user's access changed, and keeps what they are writing", async () => {
+  let permissions = ["projects.all", "members.view"];
+  fakeApi({ "GET /v1/orgs/current/permissions": () => ({ permissions }) });
+  await boot("#/home");
+  await consoleOpen();
+  // An open field has the cursor, so nothing reloads under them.
+  const field = document.body.appendChild(document.createElement("input"));
+  field.focus();
+  permissions = ["members.view"];
+  await vi.waitFor(
+    () => {
+      window.dispatchEvent(new Event("focus"));
+      expect(screen.getByText("Your access in this workspace changed")).toBeInTheDocument();
+    },
+    { timeout: 12_000, interval: 1_000 },
+  );
+  expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+  expect(field).toBeInTheDocument();
+});

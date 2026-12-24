@@ -5172,6 +5172,8 @@
           "role.changed",
           "role.deleted",
           "member.custom_role_changed",
+          "member.role_changed",
+          "production_access.given",
           "notification.test"
         ],
         "type": "string"
@@ -8043,6 +8045,16 @@
               "$ref": "#/components/schemas/MemberGroup"
             },
             "type": "array"
+          },
+          "project_names": {
+            "description": "The projects they can open by a project role, a group or a grant, by name. Only in the list, for a caller who may\nview members, and only where members open the projects they were added to; owners and admins open every project.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "role": {
             "$ref": "#/components/schemas/OrgRole"
@@ -11194,6 +11206,16 @@
                     "$ref": "#/components/schemas/MemberGroup"
                   },
                   "type": "array"
+                },
+                "project_names": {
+                  "description": "The projects they can open by a project role, a group or a grant, by name. Only in the list, for a caller who may\nview members, and only where members open the projects they were added to; owners and admins open every project.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
                 },
                 "role": {
                   "$ref": "#/components/schemas/OrgRole"
@@ -25326,7 +25348,7 @@
     },
     "/v1/grants": {
       "post": {
-        "description": "Each user and agent gets each target. A whole environment or project includes secrets added later (for a project, environments too). All or nothing: if one grant is refused, nothing is given. Each grant is its own ledger event. An agent that already holds relay use of a key is left as it is (`unchanged`); a user's grant or an agent's environment or project grant given again is replaced.",
+        "description": "Each user and agent gets each target. A whole environment or project includes secrets added later (for a project, environments too). All or nothing: if one grant is refused, nothing is given. Each grant is its own ledger event. An agent that already holds relay use of a key is left as it is (`unchanged`); a user's grant or an agent's environment or project grant given again is replaced. What the caller may use only because it was given to them, they give an agent identity for as long as they have it: the grant stops working when their own access ends.",
         "operationId": "give_grants",
         "requestBody": {
           "content": {
@@ -39215,6 +39237,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "`true` deletes the secrets in it too, with their versions and every access to them. Without it, one that still\nholds a secret is a `409` and nothing changes.",
+            "in": "query",
+            "name": "delete_secrets",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -39958,6 +39989,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "`true` deletes the secrets in it too, with their versions and every access to them. Without it, one that still\nholds a secret is a `409` and nothing changes.",
+            "in": "query",
+            "name": "delete_secrets",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

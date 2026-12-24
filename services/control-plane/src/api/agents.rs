@@ -760,6 +760,7 @@ pub async fn create_grant(
         }
     };
     let access = state.access(org);
+    let source = state.project_access();
     let grant = state
         .db()
         .with_org(org, move |c| {
@@ -772,13 +773,23 @@ pub async fn create_grant(
                 agent_rights::may_grant_to(&org, &people)?;
                 let reach = access.reach(c).await?;
                 check_give_secret(c, &reach, &access.caller(), input.secret_id).await?;
+                policy::revoke_ended_with_giver(c, &source, org.org_id, agent_id).await?;
+                let ends_with_giver = org.user.is_some()
+                    && people.person.is_none()
+                    && policy::rests_on_a_grant(
+                        c,
+                        &access.caller(),
+                        &reach,
+                        policy::Given::Key(input.secret_id),
+                    )
+                    .await?;
                 let default_expiry =
                     input.expires_at.is_none() && agent_identity_expiry_applies(c, agent_id).await?;
                 let row = sql::query(concat!(
                     "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, \
-                       scope, expires_at, created_by) \
+                       scope, expires_at, created_by, ends_with_giver) \
                      SELECT $1, $2, k.project_id, k.environment_id, k.id, $4, $5::text::jsonb, \
-                       COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9 FROM secrets k WHERE k.id = $3 \
+                       COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9, $10 FROM secrets k WHERE k.id = $3 \
                      RETURNING *) \
                      SELECT ",
                     grant_cols!(),
@@ -793,6 +804,7 @@ pub async fn create_grant(
                 .bind(default_expiry)
                 .bind(policy::SERVICE_GRANT_LIFETIME)
                 .bind(org.user)
+                .bind(ends_with_giver)
                 .fetch_one(&mut *c)
                 .await
                 .map_err(grant_conflict)?;
@@ -908,15 +920,17 @@ async fn grants_of(
     visible: Option<&[Uuid]>,
     agent_id: Uuid,
 ) -> Result<Vec<AgentGrant>, ApiError> {
+    let ended = policy::ended_with_giver(c, &source, org_id, Some(agent_id)).await?;
     let rows = sql::query(concat!(
         "SELECT ",
         grant_cols!(),
         " FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
-         WHERE g.agent_id = $1 AND g.secret_id IS NOT NULL \
+         WHERE g.agent_id = $1 AND g.id <> ALL($3) AND g.secret_id IS NOT NULL \
          AND ($2::uuid[] IS NULL OR s.project_id = ANY($2)) ORDER BY g.id"
     ))
     .bind(agent_id)
     .bind(visible)
+    .bind(ended)
     .fetch_all(&mut *c)
     .await?;
     let mut grants = all(&rows, grant_from_row)?;

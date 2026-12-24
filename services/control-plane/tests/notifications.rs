@@ -1125,6 +1125,73 @@ async fn every_owner_hears_of_a_custom_role_change_and_no_rule_turns_it_off() {
     }
 }
 
+/// Who runs the workspace and who reaches production: as a custom role, every owner hears of it.
+#[tokio::test]
+async fn every_owner_hears_of_a_new_admin_and_of_production_access() {
+    let Setup { w, bob, .. } = setup().await;
+    let carol = w.person("carol").await;
+    let dave = w.person("dave").await;
+    w.plant(bob.org, carol.id, "admin").await;
+    w.plant(bob.org, dave.id, "member").await;
+    let project = w.pg.make(bob.org).await.project("shop").await;
+    w.exec(
+        "INSERT INTO groups (org_id, id, name) VALUES ($1, $2, 'Platform')",
+        &[bob.org, project],
+    )
+    .await;
+
+    for role in ["admin", "owner", "member", "emperor"] {
+        let role = Text::parse(role).unwrap();
+        ledger(
+            &w,
+            bob.org,
+            audit::member_role_changed(carol.id, bob.org, dave.id, role),
+        )
+        .await;
+    }
+    for (user, group) in [(Some(dave.id), None), (None, Some(project)), (None, None)] {
+        let actor = Actor::User(carol.id);
+        ledger(
+            &w,
+            bob.org,
+            audit::production_access_given(actor, bob.org, project, user, group, None),
+        )
+        .await;
+    }
+
+    let page = w.as_("bob").get("/v1/notifications").await;
+    let page = page.expect(StatusCode::OK).body;
+    let titles: Vec<&str> = items(&page)
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles.len(), 7, "{titles:?}");
+    for end in [
+        " is now an admin",
+        " is now an owner",
+        " is now a member",
+        " has another role",
+    ] {
+        assert!(titles.iter().any(|t| t.ends_with(end)), "{end}: {titles:?}");
+    }
+    assert!(
+        titles.contains(&"Platform got production access"),
+        "{titles:?}"
+    );
+    assert!(
+        titles.contains(&"Someone got production access"),
+        "{titles:?}"
+    );
+    assert!(!page.to_string().contains("emperor"));
+    for other in ["carol", "dave"] {
+        let page = w.as_(other).org(bob.org).get("/v1/notifications").await;
+        assert!(
+            items(&page.expect(StatusCode::OK).body).is_empty(),
+            "{other}"
+        );
+    }
+}
+
 /// A build whose process sleeps between requests has a queue call this for the workspace that changed.
 #[tokio::test]
 async fn a_queued_job_notifies_one_org_and_says_when_a_failed_email_is_due_again() {

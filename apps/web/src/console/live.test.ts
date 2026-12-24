@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
 import type { Client } from "@locksmith/control-plane-client";
 import * as seed from "./data";
+import { opensByGrantOnly } from "./permissions";
 import {
   aboutOf,
   auditIds,
@@ -1016,6 +1017,9 @@ test("a member opens the projects their project roles give them, with that role"
   const team = { id: "o2", name: "Team", role: "member" };
   await load(whole(api), "current", { name: "Bob", email: "bob@real.example" }, { orgs: [team], chosen: team });
   expect(seed.projectMembers).toEqual({ billing: { "bob@real.example": "Viewer" } });
+  // A role opens the whole project; without one, single secrets of it do not, so its keys are not asked for.
+  expect(opensByGrantOnly("billing")).toBe(false);
+  expect(opensByGrantOnly("shop")).toBe(true);
 });
 
 test("what a connected app makes shows without a reload, and nothing is listed when nothing is new", async () => {

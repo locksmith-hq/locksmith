@@ -342,7 +342,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,\n`auth.email_code.failed`, `auth.email_code.switched`, `auth.authenticator.added`,\n`auth.authenticator.removed`, `auth.authenticator.passed`, `auth.authenticator.failed`, `auth.recovery_code.used`,\n`auth.identity_linked` or `auth.verify_failed`.",
+            "description": "Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,\n`auth.email_code.failed`, `auth.email_code.switched`, `auth.authenticator.added`,\n`auth.authenticator.removed`, `auth.authenticator.passed`, `auth.authenticator.failed`, `auth.recovery_code.used`,\n`auth.device.added`, `auth.device.signed_out`, `auth.identity_linked` or `auth.verify_failed`.",
             "type": "string"
           },
           "outcome": {
@@ -3574,6 +3574,87 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Device": {
+        "description": "A browser the user signed in from.",
+        "properties": {
+          "browser": {
+            "description": "Name of the browser, such as `Chrome`. Absent when it is not known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current": {
+            "description": "This request came from it.",
+            "type": "boolean"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "Public id of the device.",
+            "type": "string"
+          },
+          "ip": {
+            "description": "The address it was last seen at.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`computer`, `phone`, `tablet` or `unknown`. More may be added: show one you do not know as `unknown`.",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "location": {
+            "description": "Roughly where that address is, where this Locksmith can tell.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "os": {
+            "description": "Name of the operating system, such as `macOS`. Absent when it is not known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signed_in": {
+            "description": "It has a live session now.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "current",
+          "signed_in",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "type": "object"
+      },
+      "DeviceList": {
+        "properties": {
+          "items": {
+            "description": "The device in use, then the other signed-in ones, then the rest; the last seen first in each.",
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
         "type": "object"
       },
       "DiagnosticLog": {
@@ -24335,7 +24416,7 @@
         ],
         "responses": {
           "302": {
-            "description": "Signed in: to the return path, with the session cookie set. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"
+            "description": "Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"
           },
           "404": {
             "description": "Cookie sign-in is not configured"
@@ -24400,6 +24481,15 @@
             "description": "The console's appearance for the issuer's page (`light`, `dark`, `system`).",
             "in": "query",
             "name": "ls_theme",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`tablet` when the browser is on one and does not say so itself (an iPad presents itself as a Mac). For the\nuser's list of devices.",
+            "in": "query",
+            "name": "device",
             "required": false,
             "schema": {
               "type": "string"
@@ -33218,6 +33308,264 @@
           }
         ],
         "summary": "Set the signed-in user's picture",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/devices": {
+      "get": {
+        "description": "The browsers the signed-in user opened the console with: those signed in now, and those seen in the last 90 days. Only the user sees them. `404` when this Locksmith does not sign the console in with cookies.",
+        "operationId": "list_my_devices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the devices you signed in from",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/devices/sign-out-others": {
+      "post": {
+        "description": "Every console session of yours but this one ends at once, whichever way you signed in. The devices stay on the list, and each must enter the password to sign in again. Needs a code entered in the last 10 minutes (`403` step-up-required). `503` when the sessions could not be ended; ask again.",
+        "operationId": "sign_out_my_other_devices",
+        "responses": {
+          "204": {
+            "description": "Signed out"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Sign out all your other devices",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/devices/{device_id}": {
+      "delete": {
+        "description": "Its sessions end at once and it leaves the list; if it signs in again it must enter the password, counts as new, and you are emailed. Needs a code entered in the last 10 minutes (`403` step-up-required). `400` for the device you are using: sign out there instead. `503` when the sessions could not be ended; ask again.",
+        "operationId": "delete_my_device",
+        "parameters": [
+          {
+            "description": "Public id of the device",
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Signed out and forgotten"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Sign out one of your devices",
         "tags": [
           "me"
         ]

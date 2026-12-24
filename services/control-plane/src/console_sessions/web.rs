@@ -87,6 +87,36 @@ pub(crate) struct Tokens {
     /// When the access token expires (unix seconds).
     #[serde(rename = "e")]
     expires: i64,
+    /// The recorded sign-in this session came from ([`crate::devices`]). None on a session older than the list of
+    /// devices, or one that went on to a setup or invite link before its user existed.
+    #[serde(rename = "s", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sign_in: Option<SignInRef>,
+}
+
+/// Which sign-in of which user a session belongs to: rows of `users` and `user_sign_ins`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SignInRef {
+    #[serde(rename = "u")]
+    pub(crate) user_id: uuid::Uuid,
+    #[serde(rename = "i")]
+    pub(crate) id: uuid::Uuid,
+}
+
+/// What a request with a live session goes on with.
+pub(crate) struct Access {
+    pub(crate) token: Zeroizing<String>,
+    /// Set when this request refreshed the token: the moment to note that the device was seen.
+    refreshed: Option<SignInRef>,
+}
+
+/// A sign-in the issuer sent back.
+pub(crate) struct Finished {
+    pub(crate) tokens: Tokens,
+    pub(crate) return_to: String,
+    /// The console said the browser is on a tablet ([`LoginHints::device`]).
+    pub(crate) tablet: bool,
+    /// The issuer was told to ask for the password again.
+    pub(crate) asked_again: bool,
 }
 
 impl Drop for Tokens {
@@ -103,7 +133,7 @@ impl Tokens {
         Zeroizing::new(serde_json::to_vec(self).unwrap_or_default())
     }
 
-    fn decode(bytes: &[u8]) -> Option<Self> {
+    pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
         serde_json::from_slice(bytes).ok()
     }
 }
@@ -137,6 +167,10 @@ struct Pending {
     /// SHA-256 of the sign-in cookie the starting browser got (hex).
     #[serde(rename = "b")]
     browser: String,
+    #[serde(rename = "t", default)]
+    tablet: bool,
+    #[serde(rename = "p", default)]
+    asked_again: bool,
 }
 
 impl Drop for Pending {
@@ -161,6 +195,9 @@ pub struct LoginHints {
     pub prompt: Option<String>,
     /// The console's appearance for the issuer's page (`light`, `dark`, `system`).
     pub ls_theme: Option<String>,
+    /// `tablet` when the browser is on one and does not say so itself (an iPad presents itself as a Mac). For the
+    /// user's list of devices.
+    pub device: Option<String>,
 }
 
 impl ConsoleSessions {
@@ -191,6 +228,9 @@ impl ConsoleSessions {
     /// Starts a sign-in: keeps its state and PKCE verifier, and returns the issuer's URL to send
     /// the browser to and the sign-in cookie to give it ([`SIGN_IN_COOKIE`]).
     pub async fn begin(&self, hints: &LoginHints) -> Result<(String, Zeroizing<String>), ApiError> {
+        if hints.device.as_deref().is_some_and(|d| d != "tablet") {
+            return Err(ApiError::validation("device is not valid"));
+        }
         let return_to = match hints.return_to.as_deref() {
             None | Some("") => "/".to_owned(),
             Some(p) => safe_return_to(p)
@@ -203,6 +243,8 @@ impl ConsoleSessions {
             verifier: random_token().ok_or_else(unavailable)?,
             return_to,
             browser: digest_hex(&browser),
+            tablet: hints.device.is_some(),
+            asked_again: hints.prompt.as_deref() == Some("login"),
         };
         let challenge = {
             use base64::Engine as _;
@@ -260,14 +302,13 @@ impl ConsoleSessions {
     }
 
     /// Finishes a sign-in: the state must be one this API issued and not yet used, and `browser`
-    /// the sign-in cookie of the browser that started it. Returns the issuer's tokens and where
-    /// the console goes next.
+    /// the sign-in cookie of the browser that started it.
     pub(crate) async fn finish(
         &self,
         state: &str,
         code: &str,
         browser: Option<&str>,
-    ) -> Result<(Tokens, String), ApiError> {
+    ) -> Result<Finished, ApiError> {
         let now = OffsetDateTime::now_utc();
         let pending = self
             .store
@@ -299,7 +340,12 @@ impl ConsoleSessions {
                 IssuerError::Refused => ApiError::unauthenticated(),
                 IssuerError::Unavailable => unavailable(),
             })?;
-        Ok((tokens, pending.return_to.clone()))
+        Ok(Finished {
+            tokens,
+            return_to: pending.return_to.clone(),
+            tablet: pending.tablet,
+            asked_again: pending.asked_again,
+        })
     }
 
     /// A new session for `user_id` holding `tokens`.
@@ -320,7 +366,11 @@ impl ConsoleSessions {
         &self,
         id: &SessionId,
         now: OffsetDateTime,
-    ) -> Result<Option<Zeroizing<String>>, Unavailable> {
+    ) -> Result<Option<Access>, Unavailable> {
+        let kept = |t: &Tokens| Access {
+            token: Zeroizing::new(t.access.clone()),
+            refreshed: None,
+        };
         let Some(session) = self.store.touch(id, now).await? else {
             return Ok(None);
         };
@@ -330,10 +380,10 @@ impl ConsoleSessions {
         let fresh_until = OffsetDateTime::from_unix_timestamp(tokens.expires)
             .unwrap_or(OffsetDateTime::UNIX_EPOCH);
         if fresh_until - now > REFRESH_BEFORE {
-            return Ok(Some(Zeroizing::new(tokens.access.clone())));
+            return Ok(Some(kept(&tokens)));
         }
         let Some(refresh) = tokens.refresh.as_deref() else {
-            return Ok((fresh_until > now).then(|| Zeroizing::new(tokens.access.clone())));
+            return Ok((fresh_until > now).then(|| kept(&tokens)));
         };
         match self
             .token_request(&[("grant_type", "refresh_token"), ("refresh_token", refresh)])
@@ -344,39 +394,65 @@ impl ConsoleSessions {
                 if new.refresh.is_none() {
                     new.refresh = tokens.refresh.clone();
                 }
+                new.sign_in = tokens.sign_in;
                 if self.store.update(id, &session, &new.encode(), now).await? {
-                    return Ok(Some(Zeroizing::new(new.access.clone())));
+                    return Ok(Some(Access {
+                        refreshed: new.sign_in,
+                        ..kept(&new)
+                    }));
                 }
                 // Another request refreshed it first: use what it stored.
                 let Some(winner) = self.store.touch(id, now).await? else {
                     return Ok(None);
                 };
-                Ok(Tokens::decode(winner.payload.expose())
-                    .map(|t| Zeroizing::new(t.access.clone())))
+                Ok(Tokens::decode(winner.payload.expose()).map(|t| kept(&t)))
             }
             // Refused while the current token still works: most likely another request just
             // used the same refresh token (an issuer that rotates them). Serve the current token;
             // a refresh token that really ended shows once the access token expires.
-            Err(IssuerError::Refused) if fresh_until > now => {
-                Ok(Some(Zeroizing::new(tokens.access.clone())))
-            }
+            Err(IssuerError::Refused) if fresh_until > now => Ok(Some(kept(&tokens))),
             Err(IssuerError::Refused) => {
                 // Refreshed by another request meanwhile: use its token.
                 if let Some(now_stored) = self.store.touch(id, now).await?
                     && now_stored.payload.expose() != session.payload.expose()
                 {
-                    return Ok(Tokens::decode(now_stored.payload.expose())
-                        .map(|t| Zeroizing::new(t.access.clone())));
+                    return Ok(Tokens::decode(now_stored.payload.expose()).map(|t| kept(&t)));
                 }
                 self.store.end(id).await?;
                 Ok(None)
             }
             // The issuer is down: the current token serves while it lasts.
-            Err(IssuerError::Unavailable) if fresh_until > now => {
-                Ok(Some(Zeroizing::new(tokens.access.clone())))
-            }
+            Err(IssuerError::Unavailable) if fresh_until > now => Ok(Some(kept(&tokens))),
             Err(IssuerError::Unavailable) => Err(Unavailable),
         }
+    }
+
+    /// The session's recorded sign-in. The outer `None`: the session is over.
+    pub(crate) async fn sign_in_of(
+        &self,
+        id: &SessionId,
+    ) -> Result<Option<Option<SignInRef>>, Unavailable> {
+        let session = self.store.touch(id, OffsetDateTime::now_utc()).await?;
+        Ok(session
+            .and_then(|s| Tokens::decode(s.payload.expose()))
+            .map(|t| t.sign_in))
+    }
+
+    /// Notes which recorded sign-in a session without one came from. `false` when the session changed meanwhile.
+    pub(crate) async fn name_sign_in(
+        &self,
+        id: &SessionId,
+        sign_in: SignInRef,
+    ) -> Result<bool, Unavailable> {
+        let now = OffsetDateTime::now_utc();
+        let Some(session) = self.store.touch(id, now).await? else {
+            return Ok(false);
+        };
+        let Some(mut tokens) = Tokens::decode(session.payload.expose()) else {
+            return Ok(false);
+        };
+        tokens.sign_in = Some(sign_in);
+        self.store.update(id, &session, &tokens.encode(), now).await
     }
 
     /// Ends the session and revokes its refresh token at the issuer (best effort).
@@ -422,6 +498,7 @@ impl ConsoleSessions {
             access: answer.access_token.clone(),
             refresh: answer.refresh_token.clone(),
             expires: OffsetDateTime::now_utc().unix_timestamp() + life,
+            sign_in: None,
         })
     }
 
@@ -461,7 +538,7 @@ fn unavailable() -> ApiError {
 }
 
 /// 32 random bytes, base64url.
-fn random_token() -> Option<String> {
+pub(crate) fn random_token() -> Option<String> {
     use base64::Engine as _;
     let random = ls_crypto::SecretKey32::random().ok()?;
     Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random.expose()))
@@ -610,14 +687,29 @@ pub async fn attach(State(state): State<AppState>, mut req: Request, next: Next)
         return signed_out();
     };
     let now = OffsetDateTime::now_utc();
-    let token = match sessions.access_token(&id, now).await {
-        Ok(Some(t)) => t,
+    let access = match sessions.access_token(&id, now).await {
+        Ok(Some(a)) => a,
         Ok(None) => return signed_out(),
         // Fail closed, but not as "signed out": the store or the issuer cannot vouch for the
         // session now, and the console retries instead of starting a new sign-in.
         Err(Unavailable) => return unavailable().into_response(),
     };
-    let Ok(value) = HeaderValue::from_str(&format!("Bearer {}", token.as_str())) else {
+    if let Some(sign_in) = access.refreshed {
+        let caller = crate::caller::Caller::of_request(&state, &req);
+        match crate::devices::seen(state.db(), sign_in, &caller).await {
+            Ok(true) => {}
+            // Signed out from another device while this session was being made: it ends here.
+            Ok(false) => {
+                return match sessions.store.end(&id).await {
+                    Ok(()) => signed_out(),
+                    Err(Unavailable) => unavailable().into_response(),
+                };
+            }
+            // The database layer logged why. The session itself is fine: the next refresh tries again.
+            Err(_) => {}
+        }
+    }
+    let Ok(value) = HeaderValue::from_str(&format!("Bearer {}", access.token.as_str())) else {
         return signed_out();
     };
     req.headers_mut().insert(header::AUTHORIZATION, value);

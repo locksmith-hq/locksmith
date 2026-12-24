@@ -511,6 +511,8 @@ export function createCookieAuth(cfg: CookieAuthConfig): AuthService {
   const go = (hints: Record<string, string | undefined>) => {
     const q = new URLSearchParams({ return_to: here() });
     for (const [k, v] of Object.entries(hints)) if (v) q.set(k, v);
+    // An iPad presents itself as a Mac, but no Mac has a touch screen: say so, for the user's list of devices.
+    if (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) q.set("device", "tablet");
     // The Locksmith Keycloak theme reads `ls_theme`; Cognito gets nothing it doesn't know.
     if (!host) q.set("ls_theme", localStorage.getItem(APPEARANCE_STORAGE_KEY) ?? "system");
     store(sessionStorage, SIGNING_IN_KEY, "1");

@@ -100,6 +100,25 @@ test("Cognito: identity_provider, no theme, and no sign-up (its /signup page is 
   expect(q.has("resource")).toBe(false);
 });
 
+test("an iPad, which presents itself as a Mac, says it is a tablet; a real Mac says nothing", async () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+  const touch = (points: number) =>
+    Object.defineProperty(navigator, "maxTouchPoints", { value: points, configurable: true });
+  try {
+    for (const [points, device] of [
+      [5, "tablet"],
+      [0, null],
+    ] as const) {
+      touch(points);
+      await mk().signIn("email");
+      expect(new URL(nav.at(-1)!, "http://localhost").searchParams.get("device")).toBe(device);
+    }
+  } finally {
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(navigator, "maxTouchPoints");
+  }
+});
+
 test("Keycloak sign-up asks the issuer for its registration page", async () => {
   await mk().signUp!("new@example.com");
   const q = new URL(nav[0]!, "http://x").searchParams;

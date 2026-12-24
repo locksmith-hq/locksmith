@@ -128,6 +128,15 @@ impl Caller {
         self
     }
 
+    /// The sender of a request a middleware holds.
+    pub fn of_request(state: &AppState, req: &axum::extract::Request) -> Self {
+        Self::of(
+            peer(req.extensions()),
+            req.headers(),
+            state.client_ip_header(),
+        )
+    }
+
     pub fn of(peer: Option<IpAddr>, headers: &HeaderMap, trusted: Option<&HeaderName>) -> Self {
         Self {
             ip: resolve(peer, headers, trusted).map(|a| a.to_string()),

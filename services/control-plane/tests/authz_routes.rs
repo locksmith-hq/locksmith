@@ -206,12 +206,21 @@ fn the_lock_file_lists_what_each_permission_opens() {
     );
 }
 
-/// Fields that name an address or a device but are not about a user or an agent.
-const NOT_PERSONAL: &[(&str, &str, &str)] = &[(
-    "CertificateNames",
-    "ip",
-    "the addresses a certificate is for",
-)];
+/// Fields that name an address or a device but take no permission to see, and why: they are not about a user or an
+/// agent, or the only one who can read them is the user they are about.
+const NOT_PERSONAL: &[(&str, &str, &str)] = &[
+    (
+        "CertificateNames",
+        "ip",
+        "the addresses a certificate is for",
+    ),
+    ("Device", "ip", "a user's own devices, read by that user"),
+    (
+        "Device",
+        "location",
+        "a user's own devices, read by that user",
+    ),
+];
 
 /// An answer that gains an address or a User-Agent says who may see it, in [`FIELDS`]. The tests of each route check
 /// that the handler leaves the fields out.

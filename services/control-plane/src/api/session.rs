@@ -8,7 +8,7 @@
 //! valid until it expires. The event holds the user id and the issuer host only, never a token.
 
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use tracing::Instrument;
 
 use super::account_append;
@@ -16,6 +16,7 @@ use super::responses::ReadErrors;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::HumanSession;
+use crate::caller::Caller;
 use crate::problem::ApiError;
 
 /// `POST /v1/auth/sign-in`: record `auth.sign_in` for the caller.
@@ -30,6 +31,8 @@ use crate::problem::ApiError;
 )]
 pub async fn sign_in(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    caller: Caller,
     session: Result<HumanSession, ApiError>,
 ) -> Result<StatusCode, ApiError> {
     // auth.sign_in (ls-flows): verifying the person (taken here as a result, so an issuer that
@@ -39,6 +42,7 @@ pub async fn sign_in(
         let session = session?;
         let event = audit::auth_sign_in(session.user_id, &session.issuer);
         account_append(&state, session.user_id, event).await?;
+        super::devices::admitted(&state, &session, &headers, &caller).await?;
         Ok(StatusCode::NO_CONTENT)
     }
     .instrument(flow.span().clone())

@@ -79,6 +79,15 @@ pub struct Session {
     stamp: Vec<u8>,
 }
 
+/// A live session as [`SessionStore::list`] finds it, without the cookie that opens it.
+pub struct Live {
+    /// Names the session to [`SessionStore::end_listed`]. It cannot be turned into the cookie.
+    pub handle: String,
+    pub payload: ls_crypto::SecretBytes,
+    /// When it was last used; `None` when only its absolute end tells how long it has left.
+    pub last_used: Option<OffsetDateTime>,
+}
+
 /// Where console sessions and sign-ins in progress are kept. Every method fails closed: when the
 /// store cannot answer, [`Unavailable`], and the caller refuses the request.
 #[async_trait::async_trait]
@@ -122,6 +131,15 @@ pub trait SessionStore: Send + Sync {
     /// Ends one session (sign out).
     async fn end(&self, id: &SessionId) -> Result<(), Unavailable>;
 
+    /// The live sessions of `user_id`. Reading one is not a use: its idle time goes on.
+    async fn list(&self, user_id: Uuid, now: OffsetDateTime) -> Result<Vec<Live>, Unavailable>;
+
+    /// How [`SessionStore::list`] names the session `id`.
+    fn handle(&self, id: &SessionId) -> String;
+
+    /// Ends a session of `user_id` that [`SessionStore::list`] found. Nothing happens when it is over, or not theirs.
+    async fn end_listed(&self, user_id: Uuid, handle: &str) -> Result<(), Unavailable>;
+
     /// Ends every session of `user_id` (sign out everywhere); returns how many were live.
     async fn end_all(&self, user_id: Uuid) -> Result<usize, Unavailable>;
 
@@ -147,6 +165,18 @@ pub trait SessionStore: Send + Sync {
 fn ttl(now: OffsetDateTime, ends_at: OffsetDateTime) -> Duration {
     let left = (ends_at - now).max(time::Duration::ZERO);
     IDLE.min(left.try_into().unwrap_or(Duration::ZERO))
+}
+
+/// When a session with `left` before it goes idle was last used: [`IDLE`] before that. `None` when its absolute end cut
+/// the time short, so `left` says nothing about its last use.
+fn last_used(
+    now: OffsetDateTime,
+    left: Duration,
+    ends_at: OffsetDateTime,
+) -> Option<OffsetDateTime> {
+    let idle_at = now + left;
+    // A store counts in milliseconds and its clock may differ a little: within a second is the end itself.
+    (ends_at - idle_at > time::Duration::seconds(1)).then(|| (idle_at - IDLE).min(now))
 }
 
 #[cfg(test)]

@@ -9,7 +9,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{ABSOLUTE, OAUTH_TTL, Session, SessionId, SessionStore, Unavailable, ttl};
+use super::{
+    ABSOLUTE, Live, OAUTH_TTL, Session, SessionId, SessionStore, Unavailable, last_used, ttl,
+};
 
 fn digest(id: &str) -> [u8; 32] {
     Sha256::digest(id.as_bytes()).into()
@@ -162,6 +164,35 @@ impl SessionStore for MemorySessions {
 
     async fn end(&self, id: &SessionId) -> Result<(), Unavailable> {
         self.state().sessions.remove(&digest(id.cookie_value()));
+        Ok(())
+    }
+
+    async fn list(&self, user_id: Uuid, now: OffsetDateTime) -> Result<Vec<Live>, Unavailable> {
+        Ok(self
+            .state()
+            .sessions
+            .iter()
+            .filter(|(_, e)| e.user_id == user_id && e.idle_until > now)
+            .map(|(key, e)| Live {
+                handle: hex::encode(key),
+                payload: ls_crypto::SecretBytes::new(e.payload.to_vec()),
+                last_used: last_used(
+                    now,
+                    (e.idle_until - now).try_into().unwrap_or_default(),
+                    e.ends_at,
+                ),
+            })
+            .collect())
+    }
+
+    fn handle(&self, id: &SessionId) -> String {
+        hex::encode(digest(id.cookie_value()))
+    }
+
+    async fn end_listed(&self, user_id: Uuid, handle: &str) -> Result<(), Unavailable> {
+        self.state()
+            .sessions
+            .retain(|key, e| e.user_id != user_id || hex::encode(key) != handle);
         Ok(())
     }
 

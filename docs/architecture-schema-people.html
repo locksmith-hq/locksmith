@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>People: a user joins an org through a membership</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. <code>users</code> is the exception: a person exists once, across orgs, and their own rows live in their account (0122); <code>last_org_id</code> is the workspace they last opened. Its profile columns are left out of the diagram: the name and picture a person chose (0049), and <code>time_zone</code> (0076), the browser's zone the console saves so emails show times in it, and <code>terms_version</code> with <code>terms_accepted_at</code> (0101), the terms of service a user accepted and when, on an install that has terms. <code>email_key</code> (0154) is <code>email</code> in lower case, generated from it: a first sign-in finds the user to link to by its index. <code>email_codes</code> and <code>proven_sign_ins</code> (0060) hold the second sign-in step by email: a code as an Argon2id hash, and the sign-ins that entered one; both belong to the user's account (0122), not to a workspace. <code>authenticators</code> (0143) hold a user's authenticator app, used instead of the email: its secret encrypted under a key only the API's configuration holds, the recovery codes as SHA-256, and one live row per user. <code>sign_in_passes</code> (0061) belong to a team workspace: an owner or admin let a member in without a code for 24 hours. <code>password_resets</code> (0063) hold one-time password reset links on a self-hosted install, as a SHA-256 of the token. <code>setup_progress</code> (0085) keeps each user's Locksmith Setup panel per workspace and track: open, folded or off, the chapter shown, steps already celebrated and tours finished. <code>user_identities</code> (0098) are the ways a person signs in: one row per issuer and subject, the user's first one included (also kept on <code>users</code>), and a new one with the same verified email is added to the existing user. <code>member_roles</code> (0139) is the one more role a member may hold until <code>ends_at</code>: it only adds permissions, a promotion to admin or owner deletes it, and what a role holds is answered by the installed role source, so it gives nothing in the open build. A workspace's sign-in rules are columns of <code>orgs</code>.</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. <code>users</code> is the exception: a person exists once, across orgs, and their own rows live in their account (0122); <code>last_org_id</code> is the workspace they last opened. Its profile columns are left out of the diagram: the name and picture a person chose (0049), and <code>time_zone</code> (0076), the browser's zone the console saves so emails show times in it, and <code>terms_version</code> with <code>terms_accepted_at</code> (0101), the terms of service a user accepted and when, on an install that has terms. <code>email_key</code> (0154) is <code>email</code> in lower case, generated from it: a first sign-in finds the user to link to by its index. <code>email_codes</code> and <code>proven_sign_ins</code> (0060) hold the second sign-in step by email: a code as an Argon2id hash, and the sign-ins that entered one; both belong to the user's account (0122), not to a workspace. <code>authenticators</code> (0143) hold a user's authenticator app, used instead of the email: its secret encrypted under a key only the API's configuration holds, the recovery codes as SHA-256, and one live row per user. <code>sign_in_passes</code> (0061) belong to a team workspace: an owner or admin let a member in without a code for 24 hours. <code>password_resets</code> (0063) hold one-time password reset links on a self-hosted install, as a SHA-256 of the token. <code>setup_progress</code> (0085) keeps each user's Locksmith Setup panel per workspace and track: open, folded or off, the chapter shown, steps already celebrated and tours finished. <code>user_identities</code> (0098) are the ways a person signs in: one row per issuer and subject, the user's first one included (also kept on <code>users</code>), and a new one with the same verified email is added to the existing user. <code>member_roles</code> (0139) is the one more role a member may hold until <code>ends_at</code>: it only adds permissions, a promotion to admin or owner deletes it, and what a role holds is answered by the installed role source, so it gives nothing in the open build. A workspace's sign-in rules are columns of <code>orgs</code>. <code>user_devices</code> and <code>user_sign_ins</code> (0170) remember the browsers a user signed in to the console from, in the user's own account; what is signed in now is only in the session store.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>
@@ -106,7 +106,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 1280" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-people-title architecture-schema-people-desc">
         <title id="architecture-schema-people-title">Locksmith schema: people</title>
-        <desc id="architecture-schema-people-desc">Database schema diagram of users, memberships, invites, email_codes, proven_sign_ins, sign_in_passes, password_resets, setup_progress, user_identities, account_events, account_heads, member_roles and authenticators with column types, constraints and foreign keys: memberships, invites, email_codes, proven_sign_ins, sign_in_passes, password_resets, user_identities, account_events, account_heads and authenticators reference users; account_events is each user's own tamper-evident account log; member_roles references memberships.</desc>
+        <desc id="architecture-schema-people-desc">Database schema diagram of users, memberships, invites, email_codes, proven_sign_ins, sign_in_passes, password_resets, setup_progress, user_identities, account_events, account_heads, member_roles, authenticators, user_devices and user_sign_ins with column types, constraints and foreign keys: memberships, invites, email_codes, proven_sign_ins, sign_in_passes, password_resets, user_identities, account_events, account_heads, authenticators, user_devices and user_sign_ins reference users; user_sign_ins references user_devices; account_events is each user's own tamper-evident account log; member_roles references memberships.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -598,6 +598,78 @@
         <text x="52" y="1136" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">removed_at</text>
         <text x="348" y="1136" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
         <text x="52" y="1160" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 4 more columns</text>
+        <!-- Table: public.user_devices -->
+        <rect x="480" y="972" width="320" height="196" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="480" y="972" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="480" y="992" width="320" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="480" y1="1000" x2="800" y2="1000" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="492" y="990" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.user_devices</text>
+        <rect x="748" y="980" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="768" y="989" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="480" y="1000" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="492" y="1016" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">id</text>
+        <rect x="628" y="1005" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="1014" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="788" y="1016" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid</text>
+        <text x="492" y="1040" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">user_id</text>
+        <rect x="628" y="1029" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="1038" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="652" y="1029" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="662" y="1038" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="788" y="1040" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → users</text>
+        <rect x="480" y="1048" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="492" y="1064" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">token_hash</text>
+        <rect x="628" y="1053" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="1062" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="788" y="1064" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">bytea</text>
+        <text x="492" y="1088" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">user_agent</text>
+        <text x="788" y="1088" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <rect x="480" y="1096" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="492" y="1112" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">last_seen_at</text>
+        <rect x="628" y="1101" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="638" y="1110" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="788" y="1112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
+        <text x="492" y="1136" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">forgotten_at</text>
+        <text x="788" y="1136" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
+        <text x="492" y="1160" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ 8 more columns</text>
+        <!-- Table: public.user_sign_ins -->
+        <rect x="880" y="972" width="320" height="196" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="880" y="972" width="320" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="880" y="992" width="320" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="880" y1="1000" x2="1200" y2="1000" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="892" y="990" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.user_sign_ins</text>
+        <rect x="1148" y="980" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="1168" y="989" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="880" y="1000" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="892" y="1016" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">id</text>
+        <rect x="1028" y="1005" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="1014" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="1188" y="1016" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid</text>
+        <text x="892" y="1040" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">user_id</text>
+        <rect x="1028" y="1029" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="1038" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="1052" y="1029" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1062" y="1038" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1188" y="1040" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → users</text>
+        <rect x="880" y="1048" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="892" y="1064" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">device_id</text>
+        <rect x="1028" y="1053" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="1062" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FK</text>
+        <rect x="1052" y="1053" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1062" y="1062" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1188" y="1064" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">uuid → user_devices</text>
+        <text x="892" y="1088" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">sign_in</text>
+        <rect x="1028" y="1077" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="1086" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1188" y="1088" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">bytea</text>
+        <rect x="880" y="1096" width="320" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="892" y="1112" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">signed_in_at</text>
+        <rect x="1028" y="1101" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1038" y="1110" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1188" y="1112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
+        <text x="892" y="1136" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">revoked_at</text>
+        <text x="1188" y="1136" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">timestamptz</text>
+        <line x1="880" y1="1060" x2="804" y2="1060" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
         <line x1="40" y1="1208" x2="1240" y2="1208" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
         <text x="40" y="1228" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
         <rect x="40" y="1248" width="20" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>

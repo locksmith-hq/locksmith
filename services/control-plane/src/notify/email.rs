@@ -277,7 +277,7 @@ pub struct Rendered {
 
 /// A console address for a payload's route, or `None` when the deployment did not say where its
 /// console is.
-fn console_link(console_url: Option<&str>, route: &str) -> Option<String> {
+pub(crate) fn console_link(console_url: Option<&str>, route: &str) -> Option<String> {
     let base = console_url?.trim_end_matches('/');
     let slash = if route.starts_with('/') { "" } else { "/" };
     Some(format!("{base}/#{slash}{route}"))
@@ -285,7 +285,7 @@ fn console_link(console_url: Option<&str>, route: &str) -> Option<String> {
 
 /// A time as an email shows it: in the reader's saved time zone (`Thu, 03 Dec 2026 12:00:00 IST`)
 /// when they have one Locksmith knows, else `Thu, 03 Dec 2026 10:00:00 GMT`.
-fn when(occurred_at: &str, time_zone: Option<&str>) -> String {
+pub(crate) fn when(occurred_at: &str, time_zone: Option<&str>) -> String {
     let Ok(at) = OffsetDateTime::parse(occurred_at, &Rfc3339) else {
         return occurred_at.to_owned();
     };

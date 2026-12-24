@@ -31,7 +31,9 @@ use sha2::Sha256;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{ABSOLUTE, OAUTH_TTL, Session, SessionId, SessionStore, Unavailable, ttl};
+use super::{
+    ABSOLUTE, Live, OAUTH_TTL, Session, SessionId, SessionStore, Unavailable, last_used, ttl,
+};
 
 /// Shortest key accepted for the store's key.
 const MIN_KEY_BYTES: usize = 32;
@@ -58,6 +60,7 @@ pub struct RedisSessions {
     seal_key: SecretKey32,
     user_add: Script,
     touch: Script,
+    peek: Script,
     update: Script,
     retire: Script,
     end: Script,
@@ -99,6 +102,7 @@ impl RedisSessions {
             seal_key: ls_crypto::kdf::hkdf(&key, "locksmith.console-sessions.seal.v1"),
             user_add: Script::new(USER_ADD_LUA),
             touch: Script::new(TOUCH_LUA),
+            peek: Script::new(PEEK_LUA),
             update: Script::new(UPDATE_LUA),
             retire: Script::new(RETIRE_LUA),
             end: Script::new(END_LUA),
@@ -594,6 +598,14 @@ redis.call('PEXPIRE', KEYS[1], ttl)
 return v
 ";
 
+/// KEYS: the session, its revocation mark. Returns {value, TTL (ms)} without starting the idle time again, or false.
+const PEEK_LUA: &str = r"
+if redis.call('EXISTS', KEYS[2]) == 1 then return false end
+local v = redis.call('GET', KEYS[1])
+if not v then return false end
+return {v, redis.call('PTTL', KEYS[1])}
+";
+
 /// KEYS: the session, its revocation mark. ARGV: the value read, the new value, TTL (ms).
 /// Returns 1 replaced, 0 the session changed or ended.
 const UPDATE_LUA: &str = r"
@@ -736,6 +748,79 @@ impl SessionStore for RedisSessions {
             })
             .await?;
         Ok(())
+    }
+
+    async fn list(&self, user_id: Uuid, now: OffsetDateTime) -> Result<Vec<Live>, Unavailable> {
+        let user_key = self.user_key(user_id);
+        let found: Vec<(String, Vec<u8>, i64)> = self
+            .store
+            .run(|mut c| {
+                let user_key = user_key.clone();
+                async move {
+                    // Each session is its own slot. A member with no session (idle too long, or being made right now)
+                    // stays in the set: taking it out could hide a session about to be stored.
+                    let members: Vec<String> = redis::cmd("SMEMBERS")
+                        .arg(&user_key)
+                        .query_async(&mut c)
+                        .await?;
+                    let mut found = Vec::new();
+                    for m in members {
+                        let mut inv = self.peek.prepare_invoke();
+                        inv.key(self.session_key(&m)).key(self.revoked_key(&m));
+                        let got: Option<(Vec<u8>, i64)> = inv.invoke_async(&mut c).await?;
+                        if let Some((value, left)) = got {
+                            found.push((m, value, left));
+                        }
+                    }
+                    Ok(found)
+                }
+            })
+            .await?;
+        Ok(found
+            .into_iter()
+            .filter_map(|(member, value, left)| {
+                let s = self.open_session(&self.session_key(&member), value)?;
+                let left = std::time::Duration::from_millis(u64::try_from(left).ok()?);
+                (s.user_id == user_id && s.ends_at > now).then(|| Live {
+                    last_used: last_used(now, left, s.ends_at),
+                    payload: s.payload,
+                    handle: member,
+                })
+            })
+            .collect())
+    }
+
+    fn handle(&self, id: &SessionId) -> String {
+        self.session_member(id)
+    }
+
+    async fn end_listed(&self, user_id: Uuid, handle: &str) -> Result<(), Unavailable> {
+        let user_key = self.user_key(user_id);
+        let (key, revoked) = (self.session_key(handle), self.revoked_key(handle));
+        self.store
+            .run(|mut c| {
+                let mut inv = self.end_marked.prepare_invoke();
+                inv.key(&key).key(&revoked).arg(millis_of(ABSOLUTE));
+                let user_key = user_key.clone();
+                async move {
+                    let theirs: bool = redis::cmd("SISMEMBER")
+                        .arg(&user_key)
+                        .arg(handle)
+                        .query_async(&mut c)
+                        .await?;
+                    if !theirs {
+                        return Ok(());
+                    }
+                    inv.invoke_async::<i64>(&mut c).await?;
+                    redis::cmd("SREM")
+                        .arg(&user_key)
+                        .arg(handle)
+                        .query_async::<i64>(&mut c)
+                        .await?;
+                    Ok(())
+                }
+            })
+            .await
     }
 
     async fn end_all(&self, user_id: Uuid) -> Result<usize, Unavailable> {

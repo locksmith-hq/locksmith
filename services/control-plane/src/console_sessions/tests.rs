@@ -70,6 +70,25 @@ async fn contract(s: &dyn SessionStore) {
     let a = s.create(U, b"a", t).await.unwrap();
     let b = s.create(U, b"b", t).await.unwrap();
     let other = s.create(V, b"v", t).await.unwrap();
+
+    // The list has the user's own live sessions, what each keeps and when it was used, and reading it is not a use.
+    let listed = s.list(U, t + Duration::hours(1)).await.unwrap();
+    let mut kept: Vec<_> = listed.iter().map(|l| l.payload.expose().to_vec()).collect();
+    kept.sort();
+    assert_eq!(kept, [b"a", b"b"]);
+    let of_a = listed.iter().find(|l| l.handle == s.handle(&a)).unwrap();
+    assert_eq!(of_a.payload.expose(), b"a");
+    assert!(!of_a.handle.contains(a.cookie_value()));
+    // Ending one by its handle ends that one only, and only for its own user.
+    s.end_listed(V, &s.handle(&a)).await.unwrap();
+    assert!(s.touch(&a, t).await.unwrap().is_some(), "not V's to end");
+    let gone = s.create(U, b"c", t).await.unwrap();
+    s.end_listed(U, &s.handle(&gone)).await.unwrap();
+    s.end_listed(U, &s.handle(&gone)).await.unwrap();
+    assert!(s.touch(&gone, t).await.unwrap().is_none());
+    assert_eq!(s.list(U, t).await.unwrap().len(), 2);
+    assert_eq!(s.list(Uuid::from_u128(9), t).await.unwrap().len(), 0);
+
     assert_eq!(s.end_all(U).await.unwrap(), 2);
     assert!(s.touch(&a, t).await.unwrap().is_none());
     assert!(s.touch(&b, t).await.unwrap().is_none());
@@ -95,6 +114,25 @@ async fn contract(s: &dyn SessionStore) {
 #[tokio::test]
 async fn memory_keeps_the_contract() {
     contract(&MemorySessions::default()).await;
+}
+
+#[tokio::test]
+async fn the_list_says_when_a_session_was_last_used() {
+    let s = MemorySessions::default();
+    let t = now();
+    let id = s.create(U, b"x", t).await.unwrap();
+    let used = t + Duration::hours(3);
+    s.touch(&id, used).await.unwrap().unwrap();
+    let l = s.list(U, used + Duration::hours(2)).await.unwrap();
+    assert_eq!(l[0].last_used, Some(used));
+    // Over once idle too long, though nothing has removed it yet.
+    let l = s.list(U, used + Duration::hours(12)).await.unwrap();
+    assert!(l.is_empty());
+    // In its last hours the absolute end, not the last use, sets the time left.
+    assert_eq!(
+        last_used(t, StdDuration::from_secs(60), t + Duration::seconds(60)),
+        None
+    );
 }
 
 #[tokio::test]

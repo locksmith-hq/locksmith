@@ -152,6 +152,7 @@ const GATEWAY_CODES: &[&str] = &[
     "credential.",
     "git.",
     "aws.",
+    "gcp.",
     "db.",
     "lease.",
     "mcp.",

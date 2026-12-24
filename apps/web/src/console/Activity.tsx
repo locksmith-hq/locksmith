@@ -258,7 +258,7 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
   ["Secret changes", ["secret.*", "dynamic_secret.*", "rotation.*"], "secrets"],
   ["Access to secrets", ["access_grant.*", "restriction.*"], "secrets"],
   ["Share links", ["share.*"], "secrets"],
-  ["Secret use (gateway)", ["relay.*", "credential.*", "git.*", "aws.*", "db.*", "lease.*"], "gateway"],
+  ["Secret use (gateway)", ["relay.*", "credential.*", "git.*", "aws.*", "gcp.*", "db.*", "lease.*"], "gateway"],
   ["MCP servers and tool calls", ["mcp.*"], "gateway"],
   ["Grants", ["grant.*"], "gateway"],
   ["Agents", ["agent.*", "agents.*", "member.agents_blocked", "member.agents_unblocked"], "gateway"],

@@ -1038,13 +1038,14 @@ async fn ask_token(
             struct Refusal {
                 error: String,
             }
-            return Err(match serde_json::from_slice::<Refusal>(&raw) {
-                Ok(r) if r.error == "invalid_client" || r.error == "unauthorized_client" => {
-                    "client_refused"
-                }
-                // Google answers `403` for an identity its provider's condition rejects; without an OAuth error it can
-                // come from something in between.
-                Err(_) if code == 403 => "transient",
+            let error =
+                serde_json::from_slice::<Refusal>(&raw).map_or_else(|_| String::new(), |r| r.error);
+            return Err(match error.as_str() {
+                "invalid_client" | "unauthorized_client" => "client_refused",
+                "invalid_grant" | "access_denied" => "auth",
+                // A `403` that names no OAuth refusal can come from a proxy or firewall in between, and pass: ending a
+                // sign-in over it would make its user sign in again.
+                _ if code == 403 => "transient",
                 _ => "auth",
             });
         }

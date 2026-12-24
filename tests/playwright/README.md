@@ -26,6 +26,7 @@ tests/playwright/
     gateways.ts          gateways a test starts, configured as the hosted shared gateway
     agent-client.ts      an agent: the official MCP SDK client on /mcp, and the relay
     mocks.ts             faked outside services (an HTTPS echo upstream), run in the test worker
+    clouds.ts            AWS and Google Cloud at their real names, faked: they check each signature and identity token
     valkey.ts            reads the stack's Valkey (the gateways' shared store)
     selfhost.ts          the self-hosted bundle: sign-up and sign-in, projects, secrets, invites
   ui/                    what a user sees, one folder per platform

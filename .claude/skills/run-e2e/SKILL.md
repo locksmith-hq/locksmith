@@ -51,6 +51,8 @@ The same presets, saved setups and `--explore` code run on three installs. Put `
 - Neither serves the hub MCP (`hub` is undefined): make projects with `await ensure("project", "environment")`. On `dev`
   the gateway can't reach this machine, so `upstream` is only an address that answers 200, `mcpUpstream` is not there,
   and what arrived can't be checked.
+- On Kubernetes: `scripts/e2e-kube.sh --up` installs the Helm chart in a one-node cluster at the addresses of `onprem`;
+  every `--on onprem` preset then runs on it. The same script runs `kubectl` and `helm` there, and `--down`.
 - When both kinds matter, run the preset on `cloud` and on `onprem`, and report only where they differ.
 
 ## Steps

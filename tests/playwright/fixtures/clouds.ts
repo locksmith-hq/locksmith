@@ -121,14 +121,37 @@ function signed(req: IncomingMessage, body: Buffer, secret: string) {
   return names.includes("host") && mac(key, text).toString("hex") === part("Signature");
 }
 
-export async function startClouds(env: Record<string, string> = {}): Promise<Clouds> {
-  const tls = certificates();
-  // SIOCSIFADDR on an alias of the loopback, since not every sandbox has `ip`. Setting it again changes nothing.
-  const alias =
-    "import fcntl,socket,struct,sys; fcntl.ioctl(socket.socket(), 0x8916, struct.pack('16sH2s4s8s', b'lo:9', 2, b'', socket.inet_aton(sys.argv[1]), b''))";
-  execFileSync("python3", ["-c", alias, AT]);
+/** Gives the loopback the address the names point to, or takes it away. Not every sandbox has `ip`, so with ioctl. */
+function address(on: boolean) {
+  const call = on
+    ? "0x8916, struct.pack('16sH2s4s8s', b'lo:9', 2, b'', socket.inet_aton(sys.argv[1]), b'')" // SIOCSIFADDR
+    : "0x8914, struct.pack('16sh22x', b'lo:9', 0)"; // SIOCSIFFLAGS: an alias that goes down is gone
+  execFileSync("python3", ["-c", `import fcntl,socket,struct,sys; fcntl.ioctl(socket.socket(), ${call})`, AT]);
+}
+
+/** Points the names at this machine. */
+function takeNames() {
+  address(true);
   const missing = HOSTS.filter((h) => !readFileSync("/etc/hosts", "utf8").includes(`${AT} ${h}\n`));
   if (missing.length) appendFileSync("/etc/hosts", missing.map((h) => `${AT} ${h}\n`).join(""));
+}
+
+/** Gives the names back, so that nothing else on this machine meets the fakes. */
+function releaseNames() {
+  const hosts = readFileSync("/etc/hosts", "utf8");
+  // Written in place: in a container the file is a mount, which can't be replaced.
+  writeFileSync(
+    "/etc/hosts",
+    hosts
+      .split("\n")
+      .filter((l) => !l.startsWith(`${AT} `))
+      .join("\n"),
+  );
+  address(false);
+}
+
+export async function startClouds(env: Record<string, string> = {}): Promise<Clouds> {
+  const tls = certificates();
   const own = { id: "AKIDGATEWAYE2E", secret: randomBytes(20).toString("hex") };
   const keys = new Map([[own.id, { secret: own.secret, token: "", principal: "gateway" }]]);
   const tokens = new Map<string, string>();
@@ -272,18 +295,33 @@ export async function startClouds(env: Record<string, string> = {}): Promise<Clo
       res.writeHead(status, { "content-type": out.startsWith("<") ? "text/xml" : "application/json" }).end(out);
     });
   });
-  await new Promise<void>((ok, no) => server.once("error", no).listen(443, AT, ok));
-  gateway = await startGateway({
-    storeKey: newStoreKey(),
-    env: {
-      SSL_CERT_FILE: tls.bundle,
-      LOCKSMITH_GATEWAY_PUBLIC_URL: PUBLIC,
-      LOCKSMITH_GATEWAY_ISSUER_KEY: issuerKey(),
-      AWS_ACCESS_KEY_ID: own.id,
-      AWS_SECRET_ACCESS_KEY: own.secret,
-      ...env,
-    },
-  });
+  const stop = async () => {
+    try {
+      await gateway?.stop();
+    } finally {
+      releaseNames();
+      server.closeAllConnections();
+      await new Promise((ok) => server.close(ok));
+    }
+  };
+  try {
+    takeNames();
+    await new Promise<void>((ok, no) => server.once("error", no).listen(443, AT, ok));
+    gateway = await startGateway({
+      storeKey: newStoreKey(),
+      env: {
+        SSL_CERT_FILE: tls.bundle,
+        LOCKSMITH_GATEWAY_PUBLIC_URL: PUBLIC,
+        LOCKSMITH_GATEWAY_ISSUER_KEY: issuerKey(),
+        AWS_ACCESS_KEY_ID: own.id,
+        AWS_SECRET_ACCESS_KEY: own.secret,
+        ...env,
+      },
+    });
+  } catch (e) {
+    await stop();
+    throw e;
+  }
   return {
     ...c,
     gateway,
@@ -291,20 +329,7 @@ export async function startClouds(env: Record<string, string> = {}): Promise<Clo
       [...tokens.keys(), ...[...keys.values()].flatMap((k) => [k.secret, k.token].filter(Boolean))].some((s) =>
         text.includes(s),
       ),
-    close: async () => {
-      await gateway?.stop();
-      const hosts = readFileSync("/etc/hosts", "utf8");
-      // Written in place: in a container the file is a mount, which can't be replaced.
-      writeFileSync(
-        "/etc/hosts",
-        hosts
-          .split("\n")
-          .filter((l) => !l.startsWith(`${AT} `))
-          .join("\n"),
-      );
-      server.closeAllConnections();
-      await new Promise((ok) => server.close(ok));
-    },
+    close: stop,
   };
 }
 

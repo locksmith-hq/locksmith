@@ -51,8 +51,16 @@ case "${1:---up}" in
 esac
 
 if docker inspect "$node" >/dev/null 2>&1; then
-  echo "e2e-kube: up already; start over with --down" >&2
-  exit 0
+  if [ -s "$marker/setup-link" ] && curl -sf -m 5 -o /dev/null http://localhost:8080/readyz; then
+    echo "e2e-kube: up already; start over with --down" >&2
+    exit 0
+  fi
+  echo "e2e-kube: a cluster is there but does not work; remove it with scripts/e2e-kube.sh --down, then --up" >&2
+  exit 1
+fi
+if [ -f "$marker/compose.yaml" ]; then
+  echo "e2e-kube: the self-hosted bundle is up on these ports; remove it and its data with scripts/e2e-dev.sh --on onprem --down" >&2
+  exit 1
 fi
 # Builds the two images from this checkout when their inputs changed, and shows the ports are free.
 bash scripts/e2e-dev.sh --on onprem --up

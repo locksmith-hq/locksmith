@@ -235,14 +235,13 @@ test("an agent is handed a Google token only when the binding and its grant both
   expect(clouds.leaked(body.access_token!)).toBe(true); // the account's token, as asked
 
   const part = await workspace.agent();
-  if ((await delegate(part, secret.id, ["storage.objects.get"])).ok()) {
-    await expect.poll(async () => (await ask(part)).body.error, { timeout: 25_000 }).toBe("grant_not_enforceable");
-  }
+  expect((await delegate(part, secret.id, ["storage.objects.get"])).status()).toBe(201);
+  await expect.poll(async () => (await ask(part)).body.error, { timeout: 25_000 }).toBe("grant_not_enforceable");
   const closed = await role(workspace, "gcp", { service_account: account });
   const hopeful = await workspace.agent();
-  await delegate(hopeful, closed.secret.id);
-  await settled(closed.send, { url: BUCKETS });
-  expect((await ask(hopeful)).status, "a binding that hands nothing out").toBe(403);
+  expect((await delegate(hopeful, closed.secret.id)).status()).toBe(201);
+  // Not `no_grant`: the grant has arrived, and the binding refuses.
+  await expect.poll(async () => (await ask(hopeful)).body.error, { timeout: 25_000 }).toBe("vend_disabled");
 
   const { id } = (await given.json()) as { id: string };
   expect((await workspace.call("DELETE", `/v1/agents/${holds.id}/grants/${id}`)).ok()).toBe(true);

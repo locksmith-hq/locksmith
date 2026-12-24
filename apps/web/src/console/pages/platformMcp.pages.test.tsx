@@ -95,7 +95,7 @@ const steps = async (name: RegExp) => {
   return screen.findByRole("dialog");
 };
 
-test("connecting to the gateway: a coding tool signs in as its user, agent code brings the agent's token", async () => {
+test("connecting to the gateway: a coding tool signs in as its user, agent code signs in as its agent", async () => {
   render(<Gallery where="cloud" url="https://gateway.example/mcp" />);
   const cursor = await steps(/^Cursor/);
   expect(cursor).toHaveTextContent("Sign in and choose Allow");
@@ -105,8 +105,10 @@ test("connecting to the gateway: a coding tool signs in as its user, agent code 
   expect(screen.queryByRole("button", { name: /^Cursor/ })).toBeNull();
   await user.click(screen.getAllByRole("listitem")[0]!.querySelector("button")!);
   const code = await screen.findByRole("dialog");
-  expect(code).toHaveTextContent("Give it the agent's token");
-  expect(code).toHaveTextContent("LOCKSMITH_MCP_TOKEN");
+  expect(code).toHaveTextContent("Give it the agent's ID and access key");
+  expect(code).toHaveTextContent("LOCKSMITH_AGENT_ID");
+  expect(code).toHaveTextContent("LOCKSMITH_ENROLLMENT_SECRET");
+  expect(code).toHaveTextContent("/v1/oauth");
   expect(code).toHaveTextContent("https://gateway.example/mcp");
 });
 

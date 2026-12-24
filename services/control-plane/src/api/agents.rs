@@ -1469,12 +1469,14 @@ pub(super) enum Outcome {
     Expired,
     /// The caller's address is outside the credential's IP allow-list (`agent_credentials.allowed_cidrs`).
     AddressNotAllowed,
+    /// The secret is right, but not for the OAuth client that presented it.
+    WrongClient,
     Database(Kind),
     Internal,
 }
 
 impl Outcome {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Outcome::NoSigningKey => "no_signing_key",
             Outcome::Malformed => "malformed",
@@ -1485,6 +1487,7 @@ impl Outcome {
             Outcome::SignInEnded => "sign_in_ended",
             Outcome::Expired => "agent_expired",
             Outcome::AddressNotAllowed => "address_not_allowed",
+            Outcome::WrongClient => "wrong_client",
             Outcome::Database(_) => "database_error",
             Outcome::Internal => "internal_error",
         }
@@ -1502,6 +1505,7 @@ impl Outcome {
                 | Outcome::SignInEnded
                 | Outcome::Expired
                 | Outcome::AddressNotAllowed
+                | Outcome::WrongClient
         )
     }
 
@@ -1516,7 +1520,8 @@ impl Outcome {
             | Outcome::PersonLeft
             | Outcome::SignInEnded
             | Outcome::Expired
-            | Outcome::AddressNotAllowed => ApiError::unauthenticated(),
+            | Outcome::AddressNotAllowed
+            | Outcome::WrongClient => ApiError::unauthenticated(),
             Outcome::Held => held_error(),
             Outcome::Database(kind) => ApiError::bare(kind),
             Outcome::Internal => ApiError::bare(Kind::Internal),
@@ -1531,7 +1536,7 @@ async fn mint(
     input: AgentTokenRequest,
     ip: Option<String>,
 ) -> Result<MintedToken, Outcome> {
-    mint_for(state, input.enrollment_secret, ip).await
+    mint_for(state, input.enrollment_secret, None, ip).await
 }
 
 /// `423 workspace-held` for a token refused because a workspace hold stops agents.
@@ -1542,13 +1547,17 @@ pub(super) fn held_error() -> ApiError {
     )
 }
 
-/// [`mint`] for an enrollment secret presented any other way (the OAuth refresh grant).
+/// [`mint`] for an enrollment secret presented any other way (the OAuth refresh and client credentials grants).
+///
+/// `client` is the OAuth client the secret came with: it must be the public id of the secret's own agent, and the
+/// secret one an owner made for it, not the refresh token of a user's sign-in.
 ///
 /// `ip` is the caller's address as [`crate::caller::Caller`] resolves it, checked against the credential's IP
 /// allow-list when it has one (no address: refused).
 pub(super) async fn mint_for(
     state: &AppState,
     secret: crate::enrollment::EnrollmentInput,
+    client: Option<String>,
     ip: Option<String>,
 ) -> Result<MintedToken, Outcome> {
     let signer = state.agent_signer().ok_or(Outcome::NoSigningKey)?;
@@ -1561,7 +1570,7 @@ pub(super) async fn mint_for(
 
     // The agent's live enrollment secret or sign-in (agent data model v2, `agent_credentials`).
     // Ended: past its end, or an MCP client's sign-in idle past the workspace's limit (`orgs.agent_idle_days`).
-    let row: Option<(String, bool, bool, Uuid, bool)> = state
+    let row: Option<(String, bool, bool, Uuid, bool, bool)> = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
@@ -1573,23 +1582,28 @@ pub(super) async fn mint_for(
                                  < now() - make_interval(days => o.agent_idle_days)), \
                        coalesce(a.expires_at <= now(), false), cr.id, \
                        coalesce(cardinality(cr.allowed_cidrs), 0) = 0 \
-                         OR coalesce($2::text::inet <<= ANY (cr.allowed_cidrs), false) \
+                         OR coalesce($2::text::inet <<= ANY (cr.allowed_cidrs), false), \
+                       $3::text IS NULL OR (a.public_id = $3 AND cr.kind = 'secret') \
                      FROM agent_credentials cr JOIN agents a ON a.id = cr.agent_id JOIN orgs o ON o.id = cr.org_id \
                      WHERE cr.agent_id = $1 AND cr.kind IN ('secret', 'oauth') AND cr.revoked_at IS NULL",
                 )
                 .bind(agent_id)
                 .bind(ip)
+                .bind(client)
                 .fetch_optional(c)
                 .await
             })
         })
         .await
         .map_err(|e| Outcome::Database(ApiError::from(e).kind))?;
-    let ended = row.as_ref().is_some_and(|(_, ended, _, _, _)| *ended);
-    let expired = row.as_ref().is_some_and(|(_, _, expired, _, _)| *expired);
-    let address_ok = row.as_ref().is_none_or(|(_, _, _, _, ok)| *ok);
-    let credential = row.as_ref().map(|(_, _, _, id, _)| *id);
-    let hash = row.map(|(hash, _, _, _, _)| hash);
+    let ended = row.as_ref().is_some_and(|(_, ended, _, _, _, _)| *ended);
+    let expired = row
+        .as_ref()
+        .is_some_and(|(_, _, expired, _, _, _)| *expired);
+    let address_ok = row.as_ref().is_none_or(|(_, _, _, _, ok, _)| *ok);
+    let client_ok = row.as_ref().is_none_or(|(_, _, _, _, _, ok)| *ok);
+    let credential = row.as_ref().map(|(_, _, _, id, _, _)| *id);
+    let hash = row.map(|(hash, _, _, _, _, _)| hash);
     let found = hash.is_some();
     let verified = tokio::task::spawn_blocking(move || match hash {
         Some(phc) => presented.verify(&phc),
@@ -1600,6 +1614,9 @@ pub(super) async fn mint_for(
     })
     .await
     .map_err(|_| Outcome::Internal)?;
+    if verified && !client_ok {
+        return Err(Outcome::WrongClient);
+    }
     if verified && expired {
         // Checked only once the secret is proven, like the sign-in length below.
         return Err(Outcome::Expired);

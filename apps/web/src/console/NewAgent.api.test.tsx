@@ -27,7 +27,7 @@ beforeEach(() => {
   refuseGrants = false;
 });
 
-const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const click = (name: string | RegExp, role = "button") => fireEvent.click(screen.getByRole(role, { name }));
 
 /** Fills the details, gives the first whole project until removed, ends the agent in 30 days. */
 async function makeOne() {
@@ -64,6 +64,10 @@ test("the agent goes with its end and IP allow-list, and its grant ends with it"
   expect(kind).toBe("giveMany");
   expect(given.expires).toBe(ends);
   expect(given.agents).toEqual(["nightly"]);
+  expect(screen.getByRole("group", { name: "Settings for nightly" }).textContent).toContain(
+    "LOCKSMITH_ENROLLMENT_SECRET=lse_real_key",
+  );
+  click("With the smith CLI", "radio");
   expect((screen.getByLabelText("Access key for nightly") as HTMLInputElement).value).toBe("lse_real_key");
 });
 
@@ -72,5 +76,9 @@ test("an agent whose access is refused still shows its key, with the reason", as
   await makeOne();
   expect(screen.getByText("The agent was made without its access")).toBeTruthy();
   expect(screen.getByText(/Only a project manager can give a whole project\./)).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Settings for nightly" }).textContent).toContain(
+    "LOCKSMITH_ENROLLMENT_SECRET=lse_real_key",
+  );
+  click("With the smith CLI", "radio");
   expect((screen.getByLabelText("Access key for nightly") as HTMLInputElement).value).toBe("lse_real_key");
 });

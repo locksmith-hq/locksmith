@@ -58,7 +58,8 @@ function ConnectGallery({ layer }: { layer: Layer }) {
 }
 const SIGNIN: Record<Layer, string> = {
   hub: "A user signs in with their Locksmith account in the browser the first time; the assistant then acts with that user's permissions and nothing more.",
-  agent: "Each agent signs in with the token it was given when it was enrolled. The token names the agent, not a user.",
+  agent:
+    "Each agent signs in with its ID and access key, or through its user's browser, and gets a 15-minute token that names the agent.",
   local:
     "There is no network sign-in. The command is started on the developer's own machine and talks to the desktop app, which that user has already unlocked.",
 };

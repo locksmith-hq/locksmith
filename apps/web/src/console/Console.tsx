@@ -95,6 +95,7 @@ import { Pill } from "@locksmith-hq/ui/pill";
 import * as seed from "./data";
 import { signOut } from "./auth";
 import {
+  agentIdOf,
   failure,
   isLive,
   learnNew,
@@ -5025,6 +5026,13 @@ export function Agents({ db }: { db: Db }) {
                   ) : null;
                 })()}
                 <dl className={`${FACTS} p-4`}>
+                  {/* What its code signs in with, beside its access key. A user's agent signs in from its client. */}
+                  {!isUserAgent(a) && agentIdOf(a.name) && (
+                    <>
+                      <dt>Agent ID</dt>
+                      <dd className="mono">{agentIdOf(a.name)}</dd>
+                    </>
+                  )}
                   {a.profile ? (
                     <AgentProfileFacts p={a.profile} part="about" />
                   ) : (

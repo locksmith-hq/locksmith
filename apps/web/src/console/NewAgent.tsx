@@ -21,8 +21,9 @@ import { SMITH_RELEASES, agentAddresses, agentLoginCommand } from "./agentLogin"
 import { agentScopeGrants, projects, type Agent, type Secret } from "./data";
 import { LASTS, LASTS_AGENT, Picked, TargetRow, describe, everyWord, targetFrom, type Target } from "./Grants";
 import { DAY, NOW } from "./kit";
-import { send } from "./live";
+import { agentIdOf, send } from "./live";
 import { FormSteps } from "./FormSteps";
+import { FrameworkCode } from "./pages/mcpConnect";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 
 export interface NewAgentDb {
@@ -107,11 +108,66 @@ function endOf(pick: number, date: string): number | null {
 const longDate = (secs: number) =>
   new Date(secs * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
-/** The access key and the command that uses it, shown once after the agent is made or its key is reset. */
+/** How the agent will run, which decides what it needs. */
+const RUNS = [
+  ["code", "In my own code"],
+  ["smith", "With the smith CLI"],
+] as const;
+
+/**
+ * What connects the agent, shown once after it is made or its key is reset: for code, the two settings to paste into
+ * its secret store or `.env` and the lines for its framework; for the CLI, the command and the access key it asks for.
+ */
 export function AgentKey({ name, secret }: { name: string; secret: string | null }) {
-  const command = agentLoginCommand(agentAddresses());
+  const [runs, setRuns] = useState<(typeof RUNS)[number][0]>("code");
+  const key = secret ?? "lse_sample_not_a_real_secret";
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        value={runs}
+        onValueChange={(v) => v && setRuns(v as typeof runs)}
+        aria-label="How the agent runs"
+      >
+        {RUNS.map(([k, label]) => (
+          <ToggleGroupItem key={k} value={k}>
+            {label}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      {runs === "code" ? <InCode name={name} secret={key} /> : <WithSmith name={name} secret={key} real={!!secret} />}
+    </div>
+  );
+}
+
+function InCode({ name, secret }: { name: string; secret: string }) {
+  const settings = `LOCKSMITH_AGENT_ID=${agentIdOf(name) ?? "agt_SampleOnly0000"}\nLOCKSMITH_ENROLLMENT_SECRET=${secret}`;
+  return (
+    <>
+      <p className="m-0">
+        Put these two settings where the code runs, from your secret store. The second is the agent's access key: it is
+        shown once and cannot be retrieved again.
+      </p>
+      {/* Blocked in Session Replay: the agent's access key. */}
+      <div data-sentry-block role="group" aria-label={`Settings for ${name}`}>
+        <CodeBlock size="sm">
+          <CodeBlockContent>{settings}</CodeBlockContent>
+          <CodeBlockActions>
+            <CodeBlockCopyButton value={settings} />
+          </CodeBlockActions>
+        </CodeBlock>
+      </div>
+      <FrameworkCode />
+    </>
+  );
+}
+
+function WithSmith({ name, secret, real }: { name: string; secret: string; real: boolean }) {
+  const command = agentLoginCommand(agentAddresses());
+  return (
+    <>
       <p className="m-0">
         Run this on the agent's machine and paste the access key when smith asks for it. The key is shown once and
         cannot be retrieved again. In CI, put it in <code>LOCKSMITH_ENROLLMENT_SECRET</code> from your secret store
@@ -132,17 +188,12 @@ export function AgentKey({ name, secret }: { name: string; secret: string | null
       </CodeBlock>
       {/* Blocked in Session Replay: the agent's access key. */}
       <InputGroup data-sentry-block>
-        <InputGroupInput
-          readOnly
-          aria-label={`Access key for ${name}`}
-          className="font-mono text-xs"
-          value={secret ?? "lse_sample_not_a_real_secret"}
-        />
+        <InputGroupInput readOnly aria-label={`Access key for ${name}`} className="font-mono text-xs" value={secret} />
         <InputGroupAddon align="inline-end">
-          <CopyButton value={secret ?? ""} label="access key" disabled={!secret} />
+          <CopyButton value={real ? secret : ""} label="access key" disabled={!real} />
         </InputGroupAddon>
       </InputGroup>
-    </div>
+    </>
   );
 }
 

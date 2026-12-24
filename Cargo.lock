@@ -3767,6 +3767,7 @@ name = "ls-service"
 version = "0.1.1"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "governor",
  "ls-redact",
  "opentelemetry",
@@ -3774,6 +3775,7 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "rustls",
+ "secrecy",
  "serde",
  "serde_json",
  "time",
@@ -3783,7 +3785,9 @@ dependencies = [
  "tracing-log",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

@@ -46,6 +46,8 @@ test("projects, access and sign-in can be skipped, and the review says so", asyn
   expect(screen.getByText("Any address")).toBeTruthy();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create agent" })));
   expect(screen.getByRole("heading", { name: "Connect ci" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Settings for ci" }).textContent).toContain("LOCKSMITH_AGENT_ID=agt_");
+  fireEvent.click(screen.getByRole("radio", { name: "With the smith CLI" }));
   expect(screen.getByLabelText("Access key for ci")).toBeTruthy();
   expect(db.setAgents).toHaveBeenCalled();
   // Shown once, so only its own button closes it.

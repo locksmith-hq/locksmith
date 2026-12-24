@@ -10546,7 +10546,7 @@
             "type": "array"
           },
           "grant_types_supported": {
-            "description": "`authorization_code`, `refresh_token`, and the JWT bearer grant when workload\nauthorization grants are accepted.",
+            "description": "`authorization_code`, `refresh_token`, `client_credentials`, and the JWT bearer grant when workload\nauthorization grants are accepted.",
             "items": {
               "type": "string"
             },
@@ -10595,6 +10595,7 @@
             "type": "string"
           },
           "token_endpoint_auth_methods_supported": {
+            "description": "`none` for a client that signs a user in; the other two for `client_credentials`.",
             "items": {
               "type": "string"
             },
@@ -10632,8 +10633,11 @@
             "type": "integer"
           },
           "refresh_token": {
-            "description": "The agent's enrollment secret: mints new access tokens until the agent is deleted.",
-            "type": "string"
+            "description": "The agent's enrollment secret: mints new access tokens until the agent is deleted. Absent with\n`client_credentials`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "token_type": {
             "type": "string"
@@ -10642,8 +10646,7 @@
         "required": [
           "access_token",
           "token_type",
-          "expires_in",
-          "refresh_token"
+          "expires_in"
         ],
         "type": "object"
       },
@@ -10658,6 +10661,14 @@
             ]
           },
           "client_id": {
+            "description": "With `client_credentials`: the agent's id (`agt_...`), here or in HTTP Basic.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_secret": {
+            "description": "With `client_credentials`: the agent's enrollment secret, here or in HTTP Basic.",
             "type": [
               "string",
               "null"
@@ -10676,7 +10687,7 @@
             ]
           },
           "grant_type": {
-            "description": "`authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:jwt-bearer`\n(a workload authorization grant).",
+            "description": "`authorization_code`, `refresh_token`, `client_credentials` or `urn:ietf:params:oauth:grant-type:jwt-bearer`\n(a workload authorization grant).",
             "type": "string"
           },
           "redirect_uri": {
@@ -34886,7 +34897,7 @@
     },
     "/v1/oauth/token": {
       "post": {
-        "description": "A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered with `access_token`, `token_type`, `expires_in` and no refresh token.",
+        "description": "Client credentials (`grant_type=client_credentials`) are an agent's id and its enrollment secret, in HTTP Basic or in the body: for an agent that runs without a user, through any standard OAuth client. A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered the same way: `access_token`, `token_type`, `expires_in` and no refresh token.",
         "operationId": "create_oauth_token",
         "requestBody": {
           "content": {
@@ -34927,6 +34938,16 @@
             },
             "description": "Refused"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthErrorBody"
+                }
+              }
+            },
+            "description": "The client credentials are not valid (`invalid_client`)"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -34948,7 +34969,7 @@
             "description": "Service unavailable"
           }
         },
-        "summary": "Exchange a code, a refresh token or a workload authorization grant for an agent token",
+        "summary": "Exchange a code, a refresh token, client credentials or a workload authorization grant for an agent token",
         "tags": [
           "oauth"
         ]

@@ -7,8 +7,10 @@ import { ICONS, INTEGRATIONS, render, type Server } from "./index";
 
 const URL_ = "https://gateway.example.test/mcp";
 const ENV = "LOCKSMITH_MCP_TOKEN";
+const ISSUER = "https://gateway.example.test/v1/oauth";
 const SERVERS: Record<string, Server> = {
-  oauth: { transport: "http", name: "locksmith", url: URL_, auth: "oauth", tokenEnv: ENV },
+  agent: { transport: "http", name: "locksmith", url: URL_, auth: "agent", issuer: ISSUER },
+  oauth: { transport: "http", name: "locksmith", url: URL_, auth: "oauth" },
   token: { transport: "http", name: "locksmith", url: URL_, auth: "token", tokenEnv: ENV },
   stdio: { transport: "stdio", name: "locksmith", command: "smith", args: ["mcp"] },
 };
@@ -38,7 +40,12 @@ describe("catalog", () => {
       it("connects in at least one way, and IDEs and apps sign in through the browser", () => {
         const any = Object.values(SERVERS).some((s) => render(i, s).length > 0);
         expect(any).toBe(true);
-        if (i.kind !== "framework") expect(render(i, SERVERS.oauth!).length).toBeGreaterThan(0);
+        if (i.kind === "framework") expect(render(i, SERVERS.agent!).length).toBeGreaterThan(0);
+        else {
+          expect(render(i, SERVERS.oauth!).length).toBeGreaterThan(0);
+          // A tool with a user in front of it never signs in as an agent of its own.
+          expect(render(i, SERVERS.agent!)).toEqual([]);
+        }
         expect(i.docs).toMatch(/^https:\/\//);
         // Every entry has a logo; a one-colour logo must take the text colour so it shows in both themes.
         const icon = ICONS[i.id];
@@ -54,6 +61,13 @@ describe("catalog", () => {
             const all = `${r.text ?? ""}${r.href ?? ""}`;
             // A browser sign-in never asks for a token; a token is only ever named by its variable.
             if (shape === "oauth") expect(all).not.toMatch(/Bearer|LOCKSMITH_MCP_TOKEN|locksmith-token/);
+            // Agent code signs in with its id and enrollment secret, sent only to the issuer, and never a fixed token.
+            if (shape === "agent" && i.kind === "framework") {
+              expect(all).toContain("LOCKSMITH_AGENT_ID");
+              expect(all).toContain("LOCKSMITH_ENROLLMENT_SECRET");
+              expect(all).toContain(ISSUER);
+              expect(all).not.toMatch(/Bearer|LOCKSMITH_MCP_TOKEN/);
+            }
             if (shape === "token" && r.kind !== "steps" && r.kind !== "deeplink")
               expect(all).toMatch(/LOCKSMITH_MCP_TOKEN|input:locksmith-token/);
             if (server.transport === "http" && r.kind !== "cli" && r.kind !== "deeplink")
@@ -83,7 +97,7 @@ describe("catalog", () => {
 describe("deeplinks", () => {
   it("Cursor's carries the same server its config file does", () => {
     const cursor = INTEGRATIONS.find((i) => i.id === "cursor")!;
-    for (const s of Object.values(SERVERS)) {
+    for (const s of [SERVERS.oauth!, SERVERS.token!, SERVERS.stdio!]) {
       const [link, file] = render(cursor, s);
       const config = new URL(link!.href!).searchParams.get("config")!;
       const fromLink = JSON.parse(Buffer.from(config, "base64").toString("utf8"));

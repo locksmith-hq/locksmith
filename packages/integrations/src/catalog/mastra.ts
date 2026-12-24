@@ -1,5 +1,5 @@
-import { token } from "../helpers";
-import { bearerFromEnv, lit } from "../render";
+import { agent } from "../helpers";
+import { AGENT_ID_ENV, AGENT_SECRET_ENV, lit } from "../render";
 import type { Integration } from "../types";
 
 export const mastra: Integration = {
@@ -13,17 +13,20 @@ export const mastra: Integration = {
       label: "MCPClient",
       language: "typescript",
       code: (s) => {
-        const t = token(s);
+        const t = agent(s);
         return t
-          ? `import { MCPClient } from "@mastra/mcp";
+          ? `// npm install @mastra/mcp @modelcontextprotocol/client
+import { MCPClient } from "@mastra/mcp";
+import { ClientCredentialsProvider } from "@modelcontextprotocol/client";
+
+const authProvider = new ClientCredentialsProvider({
+  clientId: process.env.${AGENT_ID_ENV}!,
+  clientSecret: process.env.${AGENT_SECRET_ENV}!,
+  expectedIssuer: ${lit(t.issuer)},
+});
 
 const mcp = new MCPClient({
-  servers: {
-    ${t.name}: {
-      url: new URL(${lit(t.url)}),
-      requestInit: { headers: { Authorization: ${bearerFromEnv.typescript(t.tokenEnv)} } },
-    },
-  },
+  servers: { ${lit(t.name)}: { url: new URL(${lit(t.url)}), authProvider } },
 });
 
 // new Agent({ ..., tools: await mcp.listTools() })`

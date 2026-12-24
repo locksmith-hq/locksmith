@@ -242,7 +242,7 @@ async fn access_is_tested_before_it_is_used() {
     );
 
     for (reason, says) in [
-        ("auth", "issuer shown"),
+        ("auth", "issuer this cloud role shows"),
         ("account", "Workload Identity User"),
         ("not_configured", "LOCKSMITH_GATEWAY_ISSUER_KEY"),
         ("unsupported", "update it"),

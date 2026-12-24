@@ -124,7 +124,7 @@ pub struct GcpAccessTested {
 /// What a person reads when the sign-in failed: what to look at, never Google's own text.
 fn refused(reason: &str) -> &'static str {
     match reason {
-        "transient" | "rate_limited" => "Google Cloud did not answer in time: try again",
+        "transient" | "rate_limited" => "Google Cloud did not answer: try again",
         "expired" => "the test took too long to start: try again",
         "not_configured" => {
             "this gateway signs no identity tokens: an administrator gives it an issuer key (LOCKSMITH_GATEWAY_ISSUER_KEY)"
@@ -133,10 +133,10 @@ fn refused(reason: &str) -> &'static str {
             "this gateway is older than the API and cannot test Google Cloud access: update it"
         }
         "account" => {
-            "Google Cloud let the gateway in, but not as the service account: give the subject shown the Workload Identity User role on it, and turn on the IAM Service Account Credentials API. A change made a moment ago can take a few minutes to work"
+            "Google Cloud let the gateway in, but not as the service account: give the subject that this cloud role shows in the project's Secrets the Workload Identity User role on it, and turn on the IAM Service Account Credentials API. A change made a moment ago can take a few minutes to work"
         }
         _ => {
-            "Google Cloud refused the gateway: check the provider's name, that it trusts the issuer shown and that it maps google.subject to assertion.sub. A provider made a moment ago can take a few minutes to work"
+            "Google Cloud refused the gateway: check the provider's name, that it trusts the issuer this cloud role shows in the project's Secrets, and that it maps google.subject to assertion.sub. A provider made a moment ago can take a few minutes to work"
         }
     }
 }

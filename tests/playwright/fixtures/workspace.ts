@@ -79,6 +79,17 @@ export class Workspace {
     return { id: s.id, name };
   }
 
+  /** Deletes the secret of that name, with its binding and grants, when there is one: what a run that died left. */
+  async remove(name: string): Promise<void> {
+    const s = await named(this.api, this.secretsPath, this.org, name);
+    if (s) expect((await this.call("DELETE", `${this.secretsPath}/${s.id}`)).status(), `delete ${name}`).toBe(204);
+  }
+
+  /** A cloud role: a secret with no value, for a binding of kind `aws` or `gcp`. */
+  async cloudRole(name: string): Promise<Secret> {
+    return { id: (await created(this.api, this.secretsPath, this.org, { name, cloud_role: true })).id, name };
+  }
+
   /** A relay binding: the gateway sends the secret to `origin` in `header` (default `X-E2E: <secret>`). */
   async httpBinding(secret: Secret, origin: string, header = "X-E2E") {
     return created(this.api, "/v1/gateway-bindings", this.org, {

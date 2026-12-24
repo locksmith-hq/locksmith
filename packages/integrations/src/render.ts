@@ -9,7 +9,8 @@ export const AGENT_ID_ENV = "LOCKSMITH_AGENT_ID";
 export const AGENT_SECRET_ENV = "LOCKSMITH_ENROLLMENT_SECRET";
 
 function one(m: Method, s: Server): Rendered | null {
-  const base = { kind: m.kind, label: m.label, ...(m.note ? { note: m.note } : {}) };
+  const note = typeof m.note === "function" ? m.note(s) : m.note;
+  const base = { kind: m.kind, label: m.label, ...(note ? { note } : {}) };
   switch (m.kind) {
     case "marketplace":
     case "deeplink": {

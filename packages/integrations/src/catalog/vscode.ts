@@ -35,7 +35,10 @@ export const vscode: Integration = {
           : {}),
         servers: { [s.name]: server(s) },
       }),
-      note: "VS Code asks for the token once and keeps it in its secret storage.",
+      note: (s) =>
+        s.transport === "http" && s.auth === "token"
+          ? "VS Code asks for the token once and keeps it in its secret storage."
+          : null,
     },
   ],
 };

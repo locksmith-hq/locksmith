@@ -48,13 +48,18 @@ const NOT_SET: Record<"hub" | "agent", string> = {
 /** The gallery of tools for a layer, or a note on what to set when the install has no address for it yet. */
 function ConnectGallery({ layer }: { layer: Layer }) {
   const url = address(layer);
+  const agents = useContext(AgentControl)?.list;
   if (url === undefined && layer !== "local")
     return (
       <Alert>
         <AlertDescription>{NOT_SET[layer]}</AlertDescription>
       </Alert>
     );
-  return <Gallery where={layer === "agent" ? "cloud" : layer} url={url ?? "smith mcp"} />;
+  return layer === "agent" ? (
+    <Gallery where="cloud" url={url ?? ""} agents={agents} />
+  ) : (
+    <Gallery where={layer} url={url ?? "smith mcp"} />
+  );
 }
 const SIGNIN: Record<Layer, string> = {
   hub: "A user signs in with their Locksmith account in the browser the first time; the assistant then acts with that user's permissions and nothing more.",
@@ -138,7 +143,7 @@ function Overview() {
       <Head title="Connect AI tools" />
       <Tabs at="" />
 
-      {address("agent") !== undefined && <ConnectGallery layer="agent" />}
+      <ConnectGallery layer="agent" />
 
       <OverviewCharts tools={tools} clients={clients} />
 

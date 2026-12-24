@@ -1351,6 +1351,28 @@ pub fn auth_authenticator(kind: Code, user: Uuid) -> Event {
     }
 }
 
+/// `auth.device.added`: a first sign-in from a browser. Never what the browser is, or where.
+pub fn auth_device_added(user: Uuid) -> Event {
+    Event {
+        kind: kind::AUTH_DEVICE_ADDED,
+        actor: Actor::User(user),
+        target: None,
+        outcome: outcome::OK,
+        attrs: Attrs::new(),
+    }
+}
+
+/// `auth.device.signed_out`: the user ended `sessions` console sessions on other devices.
+pub fn auth_device_signed_out(user: Uuid, sessions: usize) -> Event {
+    Event {
+        kind: kind::AUTH_DEVICE_SIGNED_OUT,
+        actor: Actor::User(user),
+        target: None,
+        outcome: outcome::OK,
+        attrs: Attrs::new().int(attr::COUNT, i64::try_from(sessions).unwrap_or(i64::MAX)),
+    }
+}
+
 /// `auth.sign_in_pass.given`: an owner or admin let `member` into the org without a code for 24 hours.
 pub fn sign_in_pass_given(user: Uuid, org_id: Uuid, member: Uuid) -> Event {
     let attrs = Attrs::new().id(attr::MEMBER_ID, member);

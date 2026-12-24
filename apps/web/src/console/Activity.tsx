@@ -95,6 +95,8 @@ const KIND_LABEL: Record<string, string> = {
   "auth.authenticator.removed": "Authenticator app removed",
   "auth.authenticator.passed": "Authenticator app code entered",
   "auth.authenticator.failed": "Authenticator app locked after wrong codes",
+  "auth.device.added": "New device signed in",
+  "auth.device.signed_out": "Other devices signed out",
   "auth.recovery_code.used": "Recovery code used",
   "auth.sign_in_pass.given": "Sign-in pass given",
   "auth.password_reset.link_made": "Password reset link made",

@@ -27,6 +27,8 @@ const LABEL: Record<string, string> = {
   "auth.authenticator.removed": "Authenticator app removed",
   "auth.authenticator.passed": "Authenticator app code entered",
   "auth.authenticator.failed": "Authenticator app locked after wrong codes",
+  "auth.device.added": "New device signed in",
+  "auth.device.signed_out": "Other devices signed out",
   "auth.recovery_code.used": "Recovery code used",
   // Written by the paid build's security watch when codes are guessed again and again; the user is emailed.
   "security.alert": "Repeated wrong codes",
@@ -36,7 +38,7 @@ const warns = (e: AccountEventView) => e.outcome !== "ok" || e.kind === "securit
 /** The filter's choices: which kinds each one keeps. */
 const FILTERS: Record<string, { label: string; keep: (kind: string, outcome: string) => boolean }> = {
   all: { label: "All events", keep: () => true },
-  sessions: { label: "Sign-ins and sign-outs", keep: (k) => k === "auth.sign_in" || k === "auth.sign_out" },
+  sessions: { label: "Sign-ins and sign-outs", keep: (k) => /^auth\.(sign_in|sign_out|device\..*)$/.test(k) },
   twofa: {
     label: "Two-factor authentication",
     keep: (k) => /^auth\.(email_code|authenticator|recovery_code)\./.test(k),

@@ -201,6 +201,7 @@ import { type Agent, type Secret, type Session } from "./data";
 
 // Pages and dialogs whose code loads when they first show (./lazy.tsx). What the shell itself draws stays above.
 const AccountActivity = whenShown(() => import("./AccountActivity").then((m) => m.AccountActivity));
+const Devices = whenShown(() => import("./Devices").then((m) => m.Devices));
 const ImportSecrets = whenShown(() => import("./ImportSecrets").then((m) => m.ImportSecrets), null);
 const AddConnection = whenShown(() => import("./AddConnection").then((m) => m.AddConnection), null);
 const InviteUsers = whenShown(() => import("./InviteUsers").then((m) => m.InviteUsers), null);
@@ -624,6 +625,7 @@ function Account({
           />
         </div>
       </Card>
+      <Devices say={say} />
       <AccountActivity />
       <EmailCodeDialog
         api={signInCodes()}

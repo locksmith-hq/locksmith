@@ -847,6 +847,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "drop_connection_sign_in_environments",
         include_str!("../migrations/0169_drop_connection_sign_in_environments.sql"),
     ),
+    (
+        170,
+        "user_devices",
+        include_str!("../migrations/0170_user_devices.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

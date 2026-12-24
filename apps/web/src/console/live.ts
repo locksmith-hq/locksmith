@@ -1987,6 +1987,24 @@ export async function accountEvents(
   return { items: page.items, next: page.next ?? null };
 }
 
+/** A browser the user signed in to the console from (`GET /v1/me/devices`), as the API names it. */
+export interface DeviceView {
+  id: string;
+  /** `computer`, `phone`, `tablet`, `unknown`, or a kind a newer API adds. */
+  kind: string;
+  browser?: string;
+  os?: string;
+  current: boolean;
+  signed_in: boolean;
+  first_seen_at: string;
+  last_seen_at: string;
+  ip?: string;
+  location?: string;
+}
+export const myDevices = async () => (await api!.send<{ items: DeviceView[] }>("GET", "/v1/me/devices")).items;
+export const signOutDevice = (id: string) => api!.send<unknown>("DELETE", `/v1/me/devices/${encodeURIComponent(id)}`);
+export const signOutOtherDevices = () => api!.send<unknown>("POST", "/v1/me/devices/sign-out-others", {});
+
 /** Agents' calls that wait, or waited, for a person's yes, newest first; none on sample data. */
 export const agentApprovals = async (state?: AgentApproval["state"]): Promise<AgentApproval[]> =>
   api ? api.listAgentApprovals(state ? { state } : {}) : [];

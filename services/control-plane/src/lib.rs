@@ -19,6 +19,7 @@ pub mod console_sessions;
 pub mod db;
 pub mod db_roles;
 pub mod delivery;
+pub mod devices;
 pub mod enrollment;
 mod flows;
 pub mod gateway_binding_spec;

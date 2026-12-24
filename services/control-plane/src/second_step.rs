@@ -78,6 +78,11 @@ impl SignInKey {
         &self.hash
     }
 
+    /// The issuer told this sign-in apart from the user's others. When it did not, the key is the same for all of them.
+    pub(crate) fn is_marked(&self) -> bool {
+        self.marked
+    }
+
     pub(crate) fn proven_life(&self) -> Duration {
         if self.marked {
             PROVEN_LIFE

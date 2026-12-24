@@ -2898,6 +2898,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the devices you signed in from
+         * @description The browsers the signed-in user opened the console with: those signed in now, and those seen in the last 90 days. Only the user sees them. `404` when this Locksmith does not sign the console in with cookies.
+         */
+        get: operations["list_my_devices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/devices/sign-out-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign out all your other devices
+         * @description Every console session of yours but this one ends at once, whichever way you signed in. The devices stay on the list, and each must enter the password to sign in again. Needs a code entered in the last 10 minutes (`403` step-up-required). `503` when the sessions could not be ended; ask again.
+         */
+        post: operations["sign_out_my_other_devices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/devices/{device_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Sign out one of your devices
+         * @description Its sessions end at once and it leaves the list; if it signs in again it must enter the password, counts as new, and you are emailed. Needs a code entered in the last 10 minutes (`403` step-up-required). `400` for the device you are using: sign out there instead. `503` when the sessions could not be ended; ask again.
+         */
+        delete: operations["delete_my_device"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/setup": {
         parameters: {
             query?: never;
@@ -4729,7 +4789,7 @@ export interface components {
              * @description Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,
              *     `auth.email_code.failed`, `auth.email_code.switched`, `auth.authenticator.added`,
              *     `auth.authenticator.removed`, `auth.authenticator.passed`, `auth.authenticator.failed`, `auth.recovery_code.used`,
-             *     `auth.identity_linked` or `auth.verify_failed`.
+             *     `auth.device.added`, `auth.device.signed_out`, `auth.identity_linked` or `auth.verify_failed`.
              */
             kind: string;
             /** @description `ok`, or `denied` for a refused sign-in or a code that stopped working. */
@@ -5915,6 +5975,33 @@ export interface components {
         /** @description A person's no. */
         DenyInput: {
             note?: string | null;
+        };
+        /** @description A browser the user signed in from. */
+        Device: {
+            /** @description Name of the browser, such as `Chrome`. Absent when it is not known. */
+            browser?: string | null;
+            /** @description This request came from it. */
+            current: boolean;
+            /** Format: date-time */
+            first_seen_at: string;
+            /** @description Public id of the device. */
+            id: string;
+            /** @description The address it was last seen at. */
+            ip?: string | null;
+            /** @description `computer`, `phone`, `tablet` or `unknown`. More may be added: show one you do not know as `unknown`. */
+            kind: string;
+            /** Format: date-time */
+            last_seen_at: string;
+            /** @description Roughly where that address is, where this Locksmith can tell. */
+            location?: string | null;
+            /** @description Name of the operating system, such as `macOS`. Absent when it is not known. */
+            os?: string | null;
+            /** @description It has a live session now. */
+            signed_in: boolean;
+        };
+        DeviceList: {
+            /** @description The device in use, then the other signed-in ones, then the rest; the last seen first in each. */
+            items: components["schemas"]["Device"][];
         };
         /** @description One log event, redacted, with OpenTelemetry's field names. */
         DiagnosticLog: {
@@ -16600,7 +16687,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Signed in: to the return path, with the session cookie set. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store) */
+            /** @description Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store) */
             302: {
                 headers: {
                     [name: string]: unknown;
@@ -16631,6 +16718,11 @@ export interface operations {
                 prompt?: string;
                 /** @description The console's appearance for the issuer's page (`light`, `dark`, `system`). */
                 ls_theme?: string;
+                /**
+                 * @description `tablet` when the browser is on one and does not say so itself (an iPad presents itself as a Mac). For the
+                 *     user's list of devices.
+                 */
+                device?: string;
             };
             header?: never;
             path?: never;
@@ -23466,6 +23558,227 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Me"];
                 };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_my_devices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceList"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sign_out_my_other_devices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_my_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Public id of the device */
+                device_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out and forgotten */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {

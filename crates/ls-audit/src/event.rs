@@ -144,6 +144,10 @@ pub mod kind {
     pub const AUTH_AUTHENTICATOR_FAILED: Code = Code::new("auth.authenticator.failed");
     /// The user signed in with a recovery code, which no longer works.
     pub const AUTH_RECOVERY_CODE_USED: Code = Code::new("auth.recovery_code.used");
+    /// The user signed in to the console from a browser that was not on their list of devices.
+    pub const AUTH_DEVICE_ADDED: Code = Code::new("auth.device.added");
+    /// The user signed out another device of theirs, or all the others (`count`: the sessions this ended).
+    pub const AUTH_DEVICE_SIGNED_OUT: Code = Code::new("auth.device.signed_out");
     /// An owner or admin let a member sign in without a code for 24 hours (`member_id`), for a
     /// member who cannot reach their email.
     pub const AUTH_SIGN_IN_PASS_GIVEN: Code = Code::new("auth.sign_in_pass.given");
@@ -574,6 +578,8 @@ pub mod kind {
         AUTH_AUTHENTICATOR_PASSED,
         AUTH_AUTHENTICATOR_FAILED,
         AUTH_RECOVERY_CODE_USED,
+        AUTH_DEVICE_ADDED,
+        AUTH_DEVICE_SIGNED_OUT,
         AUTH_SIGN_IN_PASS_GIVEN,
         AUTH_PASSWORD_RESET_LINK_MADE,
         AUTH_PASSWORD_RESET_EMAILED,

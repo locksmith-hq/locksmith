@@ -196,6 +196,8 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::AUTH_AUTHENTICATOR_PASSED,
             k::AUTH_AUTHENTICATOR_FAILED,
             k::AUTH_RECOVERY_CODE_USED,
+            k::AUTH_DEVICE_ADDED,
+            k::AUTH_DEVICE_SIGNED_OUT,
             k::AUTH_SIGN_IN_PASS_GIVEN,
             k::AUTH_PASSWORD_RESET_LINK_MADE,
             k::AUTH_PASSWORD_RESET_EMAILED,

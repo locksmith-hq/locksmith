@@ -24,6 +24,7 @@ pub mod aws_role;
 mod bindings;
 mod console_auth;
 pub(crate) mod default_environments;
+mod devices;
 pub mod diagnostics;
 mod entitlements;
 pub(crate) mod environments;
@@ -311,6 +312,9 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(session::sign_out))
         .routes(routes!(me::get, me::patch))
         .routes(routes!(account_log::list))
+        .routes(routes!(devices::list))
+        .routes(routes!(devices::remove))
+        .routes(routes!(devices::sign_out_others))
         .routes(routes!(me_setup::get, me_setup::patch))
         .routes(routes!(me::set_avatar, me::delete_avatar))
         .routes(routes!(me::set_default_workspace))

@@ -18,12 +18,15 @@ use tracing::Instrument;
 
 use super::agents::no_store;
 use crate::app::AppState;
+use crate::caller::Caller;
 use crate::console_sessions::Unavailable;
 use crate::console_sessions::web::{
-    ConsoleSessions, LoginHints, SIGN_IN_COOKIE, clear_cookie, clear_sign_in_cookie, cookie_named,
-    session_id, set_cookie, set_sign_in_cookie,
+    ConsoleSessions, Finished, LoginHints, SIGN_IN_COOKIE, Tokens, clear_cookie,
+    clear_sign_in_cookie, cookie_named, session_id, set_cookie, set_sign_in_cookie,
 };
+use crate::devices::{self, Facts, Recorded};
 use crate::problem::ApiError;
+use crate::second_step::SignInKey;
 
 fn sessions(state: &AppState) -> Result<&ConsoleSessions, ApiError> {
     state.console_sessions().ok_or_else(ApiError::not_found)
@@ -81,13 +84,14 @@ pub struct Callback {
     summary = "Finish a cookie sign-in",
     params(Callback),
     responses(
-        (status = 302, description = "Signed in: to the return path, with the session cookie set. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"),
+        (status = 302, description = "Signed in: to the return path, with the session cookie set. Signed out from another device since: back to the issuer, to enter the password. Not signed in: to the console's start page with `sign_in=not-invited`, `email-unverified` or `failed` (expired, used, started in another browser, or refused or failed at the issuer or the store)"),
         (status = 404, description = "Cookie sign-in is not configured"),
     ),
 )]
 pub async fn callback(
     State(state): State<AppState>,
     headers: HeaderMap,
+    caller: Caller,
     Query(q): Query<Callback>,
 ) -> Result<Response, ApiError> {
     let sessions = sessions(&state)?;
@@ -106,15 +110,62 @@ pub async fn callback(
             ));
         };
         let browser = cookie_named(&headers, SIGN_IN_COOKIE);
-        let (tokens, return_to) = sessions.finish(st, code, browser).await?;
+        let Finished {
+            mut tokens,
+            return_to,
+            tablet,
+            asked_again,
+        } = sessions.finish(st, code, browser).await?;
         let bearer = zeroize::Zeroizing::new(format!("Bearer {}", tokens.access));
         let identity = crate::auth::human_identity(&state, bearer.as_bytes()).await?;
         // Signs the person in as any bearer request would (a first sign-in creates the user). A setup
         // or invite link admits the person itself once the console uses it, as it does for a bearer
         // token: so on the way back to one, a person the install does not admit yet still gets a
         // session, which every other route refuses until the link has let them in.
+        let device = devices::Token::of(&headers)?;
+        let facts = Facts::of(&headers, &caller, tablet);
+        let mut new_device = None;
         match crate::sign_in_policy::resolve(&state, &identity, state.admission()).await {
-            Ok(user) => tracing::info!(user_id = %user.user_id, "console session started"),
+            Ok(user) => {
+                let recorded = devices::record(
+                    state.db(),
+                    user.user_id,
+                    SignInKey::of(&identity),
+                    identity.auth_time,
+                    &device,
+                    facts.clone(),
+                    &caller,
+                )
+                .await?;
+                match recorded {
+                    Recorded::Refused if asked_again => {
+                        return Err(ApiError::validation(
+                            "This device was signed out. Sign in again with your password.",
+                        ));
+                    }
+                    // The issuer let the browser in with a session of its own that the user has since signed out from
+                    // another device: have it ask for the password.
+                    Recorded::Refused => {
+                        let (url, browser) = sessions
+                            .begin(&LoginHints {
+                                return_to: Some(return_to),
+                                prompt: Some("login".to_owned()),
+                                device: tablet.then(|| "tablet".to_owned()),
+                                ..LoginHints::default()
+                            })
+                            .await?;
+                        tracing::info!(user_id = %user.user_id, "signed-out device sent back to the issuer");
+                        let mut r = redirect(&url);
+                        r.headers_mut()
+                            .append(header::SET_COOKIE, set_sign_in_cookie(&browser));
+                        return Ok(r);
+                    }
+                    Recorded::New { first: false, .. } => new_device = Some(user.user_id),
+                    Recorded::New { .. } | Recorded::Known(_) => {}
+                }
+                tokens.sign_in = recorded.sign_in();
+                tracing::info!(user_id = %user.user_id, "console session started");
+            }
             Err(e) if admission_link(&return_to) && waits_for_the_link(&e) => {
                 tracing::info!("console session started for a setup or invite link")
             }
@@ -127,6 +178,12 @@ pub async fn callback(
         r.headers_mut().append(header::SET_COOKIE, set_cookie(&id));
         r.headers_mut()
             .append(header::SET_COOKIE, clear_sign_in_cookie());
+        if let Some(cookie) = device.set_cookie() {
+            r.headers_mut().append(header::SET_COOKIE, cookie);
+        }
+        if let (Some(user_id), Some(to)) = (new_device, identity.email.as_deref()) {
+            devices::tell(&state, user_id, to, &facts, &caller).await;
+        }
         Ok(r)
     }
     .instrument(flow.span().clone())
@@ -170,7 +227,7 @@ fn admission_link(return_to: &str) -> bool {
 
 /// Whose sessions these are, for "sign out everywhere": the issuer's identity, which exists before
 /// a user row does (a person on their way to a setup or invite link has none yet).
-fn session_owner(issuer: &str, subject: &str) -> uuid::Uuid {
+pub(super) fn session_owner(issuer: &str, subject: &str) -> uuid::Uuid {
     const NAMESPACE: uuid::Uuid = uuid::uuid!("6f1c8b0e-4a59-4d3e-9a57-2f0c1e7b5d21");
     let mut name = Vec::with_capacity(issuer.len() + subject.len() + 16);
     for part in [issuer, subject] {
@@ -236,12 +293,34 @@ pub async fn logout_all(
         .await
         .map_err(down)?
         .ok_or_else(ApiError::unauthenticated)?;
-    sessions.sign_out(&id).await.map_err(down)?;
-    let ended = sessions
+    let sign_in = Tokens::decode(session.payload.expose()).and_then(|t| t.sign_in);
+    // This browser's own session ends last: when anything before it fails, the user can ask again.
+    let mut ended = 0;
+    // The store files sessions by how the user signed in: end those of their other ways in too. A session older than
+    // the list of devices names no user, and ends its own way's only.
+    if let Some(sign_in) = sign_in {
+        for owner in super::devices::sign_out_everywhere(&state, sign_in).await? {
+            if owner != session.user_id {
+                ended += sessions.store().end_all(owner).await.map_err(down)?;
+            }
+        }
+    }
+    let own = sessions.store().handle(&id);
+    let listed = sessions
         .store()
-        .end_all(session.user_id)
+        .list(session.user_id, OffsetDateTime::now_utc())
         .await
         .map_err(down)?;
+    for other in listed.iter().filter(|l| l.handle != own) {
+        sessions
+            .store()
+            .end_listed(session.user_id, &other.handle)
+            .await
+            .map_err(down)?;
+        ended += 1;
+    }
+    sessions.sign_out(&id).await.map_err(down)?;
+    ended += 1;
     tracing::info!(ended, "console sessions ended everywhere");
     Ok(signed_out())
 }

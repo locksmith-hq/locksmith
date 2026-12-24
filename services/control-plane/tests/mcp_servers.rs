@@ -1053,8 +1053,7 @@ async fn the_gateway_gets_each_tools_decision_and_the_check_agrees() {
 }
 
 #[tokio::test]
-async fn a_tool_whose_description_changes_goes_back_to_unreviewed_and_a_risk_rule_stops_covering_it()
- {
+async fn a_tool_whose_description_changes_keeps_its_review_and_waits_under_a_risk_rule() {
     let w = world().await;
     let x = workspace(&w, "drift").await;
     let service = agent(&w, x.id, "ci", None).await;
@@ -1074,15 +1073,15 @@ async fn a_tool_whose_description_changes_goes_back_to_unreviewed_and_a_risk_rul
     assert_eq!(reviewed["reachable"], true);
 
     let changed = decisions(&w, x.id, server, service, json!([seen("t1", 'b')])).await;
-    assert_eq!(by_tool(&changed)["t1"], hidden("no_rule"));
+    assert_eq!(by_tool(&changed)["t1"], d("approve"));
     let tools = as_in(&w, "olga", x.id)
         .get(&format!("{SERVERS}/{server}/tools"))
         .await
         .expect(StatusCode::OK)
         .body;
     let t1 = &tools["items"][0];
-    assert_eq!(t1["risk"], "unreviewed");
-    assert_eq!(t1["reviewed_at"], Value::Null);
+    assert_eq!(t1["risk"], "read");
+    assert_ne!(t1["reviewed_at"], Value::Null);
     assert_ne!(t1["changed_at"], Value::Null);
     // A review above the rule's risk still does not cover it.
     review(&w, x.id, server, "t1", "write").await;
@@ -1635,10 +1634,10 @@ async fn a_project_admins_rule_follows_the_servers_ceiling_and_the_tools_review_
     assert_eq!(by_tool(&rereviewed)["delete_repo"], hidden("no_rule"));
     assert_eq!(by_tool(&rereviewed)["list_repos"], d("allow"));
 
-    // `list_repos` changes upstream and drops to unreviewed: not covered either.
+    // `list_repos` changes upstream: carol's rule still covers it, and its calls wait for a review.
     let drift = json!([seen("delete_repo", 'a'), seen("list_repos", 'b')]);
     let drifted = decisions(&w, x.id, server, carols, drift.clone()).await;
-    assert_eq!(by_tool(&drifted)["list_repos"], hidden("no_rule"));
+    assert_eq!(by_tool(&drifted)["list_repos"], d("approve"));
     review(&w, x.id, server, "list_repos", "read").await;
     assert_eq!(
         by_tool(&decisions(&w, x.id, server, carols, drift.clone()).await)["list_repos"],

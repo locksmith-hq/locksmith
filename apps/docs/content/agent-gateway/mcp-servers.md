@@ -17,8 +17,8 @@ productivity, AI and automation), with a search box.
 
 - **From the directory.** Pick a server to see what it does, who publishes it, how the gateway signs in to it and
   its links, then choose **Connect**. Its address is filled in, and a server that offers [OAuth](#sign-in-with-oauth)
-  starts on it. Choose **A secret in a header** for one key everyone shares, or **No sign-in** where the server
-  works without one, such as Context7 or Hugging Face. You can switch later on its Settings tab.
+  starts on it. Choose **Header** for one key everyone shares: name the header, its value and the secret that fills
+  it. Where the server works without a key, such as Context7 or Hugging Face, tick **Connect without an auth header**. You can switch later on its Settings tab.
 - **From the MCP Registry.** After the curated list come the remote servers of the official MCP Registry, a page at a
   time: choose **Show more**, or search all of them by name (at least 3 characters). Locksmith reads the registry through the gateway, or
   from the API when there is none, and sends it only the words you search for. If the registry can't be reached, the
@@ -132,10 +132,30 @@ things) or **Delete** (deletes things, or can't be undone). It starts from the h
 tools, or as **Not set** when they don't settle it. The hints are only the server's word, so click **Confirm**, or
 pick another operation, to review the tool.
 
-When a server changes a tool's description, the tool goes back to unreviewed, so a tool that changed what it does
-doesn't run unseen under a rule you wrote for what it did before. A rule by kind stops covering it. A rule that allows
-it by name, or allows all tools, now needs approval for it. Once someone reviews the tool again, those rules work as
-before. A deny still hides it.
+## When a tool changes
+
+A server can change a tool after you reviewed it. The gateway notices three kinds of change each time an agent lists
+the server's tools:
+
+| Change | What counts |
+|---|---|
+| Description | The text agents read about the tool is different |
+| Breaking schema change | A parameter was removed, became required, or takes another type or fewer values. A new parameter that need not be sent doesn't count, and neither does a parameter's reworded description |
+| Server hints | A read-only or destructive hint was changed, added or removed |
+
+By default each of them holds agents' calls to that tool until someone reviews it again: a call the rules allow needs
+approval instead, on plans with approvals, and on other plans the tool is hidden. The tool keeps its operation, so the
+**Tools** tab shows what it was, what the server changed, and a **Confirm** button. A tool the rules hide stays hidden.
+
+Owners and admins choose this on the server's **Controls** tab, under **When a tool changes**. For each kind of change,
+pick **Hold calls** or **Keep running**. To treat some agents differently, add a change exception for one agent, one
+user's agents, a group's agents (Team plan), a project's agents, all users' agents or all agent identities. The most
+specific exception decides for an agent, in the same order as access rules. When two at one level disagree, the calls
+are held.
+
+- A held change also holds the agents of owners and admins. They can review the tool, which ends the hold.
+- An approval given before the change doesn't cover calls after it.
+- A changed skill always waits for a review, whatever these settings say.
 
 ## Write access rules
 
@@ -161,10 +181,11 @@ For one agent and one tool:
    project, then agents people connected or agent identities, then every agent.
 5. Within that level, a rule that names the tool beats a rule by kind, which beats an all-tools rule. With the same
    kind of rule, needs approval beats allow.
+6. An allowed tool that [changed since its review](#when-a-tool-changes) needs approval, unless the server's settings
+   keep it running.
 
 A rule by kind never covers an unreviewed tool: "Queries only" means reviewed queries. A rule a project's admin wrote
-stays within the server's project ceiling as it is now. If a tool is re-reviewed above the ceiling, changes and goes
-back to unreviewed, or an admin lowers the ceiling, the rule stops covering that tool. Its denies always hold. For an agent a person
+stays within the server's project ceiling as it is now. If a tool is re-reviewed above the ceiling, or an admin lowers the ceiling, the rule stops covering that tool. Its denies always hold. For an agent a person
 connected, a rule on the agent itself can only narrow what its person gets, never widen it.
 
 ## Approve held calls
@@ -188,8 +209,8 @@ a request for its person:
 The agent's person is told the answer. The agent tries the call again, and the gateway lets it through when it was
 approved. An agent can have at most 20 requests open at once.
 
-Owners' and admins' own agents are never held: they could change the rule themselves, so a call that needs approval
-runs for them. An agent identity has no person to ask for it, so its held call is refused.
+A rule never holds owners' and admins' own agents: they could change the rule themselves, so a call that needs approval
+runs for them. A tool that [changed since its review](#when-a-tool-changes) does hold them. An agent identity has no person to ask for it, so its held call is refused.
 
 When the agent's client can open links (MCP 2026-07-28 or later), the held call shows its user a link to the request
 instead, once. Coming back while the request still waits gets the plain answer above.
@@ -219,8 +240,8 @@ Smith MCP passes them on, checked:
 
 - Each skill is decided by the server's access rules like a tool: a rule names it as `skill.<name>`. A skill is read
   only, so a rule allows or hides it; it is never held for approval. The server's **Skills** tab lists them, and you
-  review each one there as you would a tool. A new version of a skill goes back to **Unreviewed** and is hidden until
-  it is reviewed again.
+  review each one there as you would a tool. A new version of a skill keeps its operation, but is hidden
+  until it is reviewed again.
 - An agent reads only the files an allowed skill lists, inside that skill's own folder. Each file must be the size and digest the list says, or it is
   refused. A file that holds the server's stored credential is withheld whole. Skills are never edited.
 - At most 100 skills per server, 512 files per skill, 512 KB per file and 16 MB per skill. Skills whose files change without digests
@@ -247,15 +268,9 @@ servers, their status and their tools, but only the rules that cover them: rules
 agents, for them, their groups, their projects and the agents they connected. They don't see which secret a server
 uses or its header.
 
-## Check access
-
-The **Check access** tab shows, for one agent, what it gets on each known tool and which rule decided it, or that no
-rule covers the tool. Use it after you change a rule. Owners and admins can check any agent; anyone else can check
-their own agents and the agents of their projects.
-
 ## See access across servers
 
-A server's pages answer who may use that one server. These answer the questions that span every server, with the
+A server's **Access** tab says who may use that one server. These answer the questions that span every server, with the
 same rules and the same evaluator the gateway uses:
 
 | Where | What it shows | Who sees it |

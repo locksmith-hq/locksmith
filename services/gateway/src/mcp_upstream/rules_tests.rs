@@ -128,6 +128,7 @@ async fn sends_the_agent_and_digests_and_maps_each_decision() {
             description: Some("Reads a document.".to_owned()),
             read_only_hint: Some(true),
             destructive_hint: Some(false),
+            input_schema: Some(json!({"type": "object"})),
         },
         entry("write"),
         entry("drop"),
@@ -161,6 +162,7 @@ async fn sends_the_agent_and_digests_and_maps_each_decision() {
             "description": "Reads a document.",
             "read_only_hint": true,
             "destructive_hint": false,
+            "input_schema": {"type": "object"},
         })
     );
     assert_eq!(
@@ -358,6 +360,39 @@ async fn a_large_catalogue_is_asked_in_parts_of_at_most_500() {
         .map(|b| b["tools"].as_array().unwrap().len())
         .collect();
     assert_eq!(sizes, [500, 500, 1]);
+}
+
+/// The control plane refuses a body over 100 KB, so tools with long schemas are asked about in more requests.
+#[tokio::test]
+async fn long_schemas_are_asked_in_parts_the_control_plane_reads() {
+    let cp = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(decisions_path()))
+        .respond_with(move |req: &wiremock::Request| {
+            assert!(req.body.len() < 100 * 1024);
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            let tools = body["tools"].as_array().unwrap().iter();
+            let tools: Vec<Value> = tools
+                .map(|t| json!({"name": t["name"], "decision": "allow"}))
+                .collect();
+            answer(true, Value::Array(tools))
+        })
+        .mount(&cp)
+        .await;
+    let policy = policy_for(&cp, &[server("docs")]);
+    let catalogue: Vec<CatalogueEntry> = (0..20)
+        .map(|i| CatalogueEntry {
+            input_schema: Some(json!({"enum": ["x".repeat(15_000)]})),
+            ..entry(&format!("t{i}"))
+        })
+        .collect();
+    let d = policy
+        .decide_detailed(&query("docs", catalogue))
+        .await
+        .unwrap();
+    assert_eq!(d.tools.len(), 20);
+    assert!(d.tools.values().all(|v| v.decision == ToolDecision::Allow));
+    assert_eq!(asked(&cp).await, 5);
 }
 
 #[tokio::test]

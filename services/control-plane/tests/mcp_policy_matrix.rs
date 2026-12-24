@@ -966,12 +966,11 @@ async fn each_agent_gets_exactly_its_answer_and_one_change_moves_exactly_what_it
         );
     }
 
-    // 3. list_issues changes its description: unreviewed again, so no risk rule covers it, for anyone. ana's own
-    //    approve cannot give it back. Everyone still reaches the server.
+    // 3. list_issues changes its description: the same rules cover it, and its calls wait until it is reviewed again.
     hashes.insert("list_issues", 'f');
-    for wants in [&mut ana_wants, &mut ben_wants, &mut ci_wants] {
-        wants.insert("list_issues".into(), hide("no_rule"));
-    }
+    ana_wants.insert("list_issues".into(), approve(read_for_all));
+    ben_wants.insert("list_issues".into(), approve(read_for_all));
+    ci_wants.insert("list_issues".into(), approve(data_writes));
     for (agent, want) in all_reach(&ana_wants, &ben_wants, &ci_wants) {
         assert_eq!(
             ask(agent, &hashes).await,

@@ -78,6 +78,7 @@ test("home warns owners and admins about each server that needs a fix", async ()
       secret_id: null,
       credential_hidden: false,
       user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
+      when_tool_changes: { description: "hold", schema: "hold", hints: "hold", exceptions: [] },
       check_problem: null,
     },
     { id: "s3", display_name: "Docs", status: "paused", enabled: false, auth: "none", secret_id: null },

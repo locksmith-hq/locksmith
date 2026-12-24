@@ -56,7 +56,7 @@ pub fn entry_name(skill: &Skill) -> String {
 }
 
 /// A skill's version: the SHA-256 of its frontmatter and file list as sent. A new version is a changed entry, so a
-/// reviewed skill goes back to unreviewed, as a tool whose description changed.
+/// reviewed skill is hidden until someone reviews it again.
 pub fn version(skill: &Skill) -> String {
     let body =
         serde_json::json!({ "frontmatter": skill.frontmatter, "resources": skill.resources });
@@ -145,6 +145,7 @@ pub fn entries(skills: &[Skill]) -> Vec<CatalogueEntry> {
             .filter(|d: &String| !d.trim().is_empty()),
             read_only_hint: Some(true),
             destructive_hint: Some(false),
+            input_schema: None,
         })
         .collect()
 }

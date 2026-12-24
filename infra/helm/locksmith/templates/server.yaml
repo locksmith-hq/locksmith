@@ -23,9 +23,9 @@ spec:
     metadata:
       labels:
         {{- include "locksmith.selectorLabels" (dict "ctx" . "component" "server") | nindent 8 }}
-      {{- with .Values.podAnnotations }}
+      {{- with include "locksmith.podAnnotations" (dict "ctx" . "server" true "env" (concat (.Values.api.extraEnv | default list) (.Values.gateway.extraEnv | default list))) }}
       annotations:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
     spec:
       {{- with .Values.imagePullSecrets }}

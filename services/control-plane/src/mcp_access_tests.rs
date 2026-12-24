@@ -586,3 +586,136 @@ fn open_defaults_make_the_server_reachable() {
     ));
     assert!(!reachable_with(&u, false, &open_reads(), &[], now()));
 }
+
+fn stored(name: &str, changes: Changes) -> StoredTool {
+    StoredTool {
+        name: name.to_owned(),
+        risk: Risk::Read,
+        changes,
+    }
+}
+
+const SCHEMA: Changes = Changes {
+    description: false,
+    schema: true,
+    hints: false,
+};
+
+fn actions(all: OnChange) -> ChangeActions {
+    ChangeActions {
+        description: all,
+        schema: all,
+        hints: all,
+    }
+}
+
+#[test]
+fn every_kind_of_change_holds_everyone_until_an_admin_says_otherwise() {
+    let policy = ChangePolicy::default();
+    assert!(!policy.holds(&user_agent(), Changes::default()));
+    for i in 0..3 {
+        let changes = Changes {
+            description: i == 0,
+            schema: i == 1,
+            hints: i == 2,
+        };
+        assert!(policy.holds(&user_agent(), changes));
+        assert!(policy.holds(&agent_identity(), changes));
+        // Letting one kind run leaves the others held.
+        let everyone = ChangeActions {
+            schema: OnChange::Run,
+            ..Default::default()
+        };
+        let schema_runs = ChangePolicy {
+            everyone,
+            exceptions: Vec::new(),
+        };
+        assert_eq!(schema_runs.holds(&user_agent(), changes), i != 1);
+    }
+    assert_eq!(OnChange::parse("run"), Some(OnChange::Run));
+    assert_eq!(OnChange::parse("allow"), None);
+}
+
+#[test]
+fn the_most_specific_exception_decides_and_at_one_level_a_hold_wins() {
+    let (group, project) = (id(901), id(902));
+    let mut caller = user_agent();
+    caller.groups.insert(group);
+    caller.projects.insert(project);
+    let holds = |exceptions: &[(Subject, OnChange)]| {
+        ChangePolicy {
+            everyone: actions(OnChange::Hold),
+            exceptions: exceptions.iter().map(|(s, a)| (*s, actions(*a))).collect(),
+        }
+        .holds(&caller, SCHEMA)
+    };
+    use OnChange::{Hold, Run};
+    assert!(!holds(&[(Subject::UserAgents, Run)]));
+    assert!(holds(&[(Subject::AgentIdentities, Run)]), "not this caller");
+    assert!(holds(&[
+        (Subject::UserAgents, Run),
+        (Subject::Group(group), Hold)
+    ]));
+    assert!(holds(&[
+        (Subject::Group(group), Run),
+        (Subject::Project(project), Hold)
+    ]));
+    assert!(!holds(&[
+        (Subject::Group(group), Hold),
+        (Subject::User(id(PERSON)), Run)
+    ]));
+    assert!(holds(&[
+        (Subject::User(id(PERSON)), Run),
+        (Subject::Agent(caller.agent), Hold)
+    ]));
+}
+
+#[test]
+fn a_held_change_waits_for_an_owners_agent_and_hides_without_approvals() {
+    let rules = [rule(1, Subject::Everyone, Tools::All, Effect::Allow)];
+    let ask = [rule(2, Subject::Everyone, Tools::All, Effect::Approve)];
+    let mut owner = user_agent();
+    owner.manager = true;
+    let verdict = |rules: &[Rule], changes: &ChangePolicy, approvals: bool, tool: &StoredTool| {
+        ServerAccess {
+            enabled: true,
+            defaults: &Defaults::default(),
+            rules,
+            changes,
+            approvals,
+        }
+        .verdict(&owner, tool, now())
+    };
+    let hold = ChangePolicy::default();
+    let run = ChangePolicy {
+        everyone: actions(OnChange::Run),
+        exceptions: Vec::new(),
+    };
+    let changed = stored("send", SCHEMA);
+    let same = stored("send", Changes::default());
+    let said = |v: Verdict| (v.decision.as_str(), v.held_for_change);
+    assert_eq!(
+        said(verdict(&rules, &hold, true, &changed)),
+        ("approve", true)
+    );
+    assert_eq!(
+        said(verdict(&rules, &hold, false, &changed)),
+        ("hide", true)
+    );
+    assert_eq!(
+        said(verdict(&rules, &run, true, &changed)),
+        ("allow", false)
+    );
+    assert_eq!(said(verdict(&rules, &hold, true, &same)), ("allow", false));
+    // An owner's agent skips an ordinary approval, not one a change asks for.
+    assert_eq!(said(verdict(&ask, &hold, true, &same)), ("allow", false));
+    assert_eq!(
+        said(verdict(&ask, &hold, true, &changed)),
+        ("approve", true)
+    );
+    // What the rules hide is not held: nothing to wait for.
+    assert_eq!(said(verdict(&[], &hold, true, &changed)), ("hide", false));
+    // A skill is hidden, whatever the settings say.
+    let skill = stored("skill.report", SCHEMA);
+    assert_eq!(said(verdict(&rules, &run, true, &skill)), ("hide", true));
+}

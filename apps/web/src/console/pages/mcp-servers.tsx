@@ -61,7 +61,6 @@ import {
   ago,
   members,
   plural,
-  projects,
   secrets,
   warn,
   type PageProps,
@@ -80,6 +79,7 @@ import {
   GRANT_MAX,
   GRANT_MAX_ABOUT,
   HIDE_ALL,
+  HOLD_ALL,
   PLAN_FEATURE,
   KIND_CHOICES,
   OPERATIONS,
@@ -105,7 +105,6 @@ import {
   previewSummary,
   problemOf,
   REVIEWED_RISKS,
-  reasonLabel,
   serverIssues,
   STATUS_LABEL,
   hintsAbove,
@@ -114,7 +113,6 @@ import {
   ruleLabel,
   ruleProblems,
   rulesBySubject,
-  sampleCheck,
   samplePreview,
   sameDefaults,
   sampleState,
@@ -131,6 +129,10 @@ import {
   toolsInReviewOrder,
   toolsToReview,
   changedSinceReview,
+  changesSinceReview,
+  hintsText,
+  holdsChanges,
+  lastChange,
   disconnectedSince,
   toolsLabel,
   type Effect,
@@ -146,6 +148,7 @@ import { AccountsTab, sampleAccounts } from "./McpAccounts";
 import { McpSignIn } from "./McpSignIn";
 import { SecretPicker } from "./secret-picker";
 import { ServerLogo } from "./mcp-logo";
+import { SubjectDropdown, ToolChangesCard } from "./McpToolChanges";
 import { McpDirectory } from "./mcp-directory";
 
 const BASE = "#/access/mcp-servers";
@@ -241,7 +244,6 @@ type Api = Pick<
   | "listMcpRules"
   | "createMcpRule"
   | "deleteMcpRule"
-  | "checkMcpAccess"
   | "previewMcpAccess"
   | "getAgentMcpAccess"
   | "getMcpAccessMap"
@@ -289,6 +291,7 @@ const sampleApi: Api = {
       credential_hidden: false,
       my_sign_in: body.credential.auth === "oauth" ? "connected" : null,
       user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
+      when_tool_changes: HOLD_ALL,
       created_by: viewer()?.email ?? null,
       created_at: now(),
       updated_at: now(),
@@ -316,6 +319,14 @@ const sampleApi: Api = {
       ...(p.project_grant_max != null ? { project_grant_max: p.project_grant_max } : {}),
       ...(p.default_access != null ? { default_access: p.default_access } : {}),
       ...(p.user_input != null ? { user_input: p.user_input } : {}),
+      ...(p.when_tool_changes != null
+        ? {
+            when_tool_changes: {
+              ...p.when_tool_changes,
+              exceptions: p.when_tool_changes.exceptions.map((e) => ({ ...e, subject_id: e.subject_id ?? null })),
+            },
+          }
+        : {}),
       ...(c
         ? {
             auth: c.auth,
@@ -371,7 +382,7 @@ const sampleApi: Api = {
   reviewMcpTool: async (id, name, risk) => {
     const t = sampleRows().tools[id]?.find((x) => x.name === name);
     if (!t) return Promise.reject(new Error("No such tool."));
-    Object.assign(t, { risk, reviewed_by: viewer()?.email ?? null, reviewed_at: now(), changed_at: null });
+    Object.assign(t, { risk, reviewed_by: viewer()?.email ?? null, reviewed_at: now() });
     return { ...t };
   },
   listMcpRules: async (id) => [...(sampleRows().rules[id] ?? [])],
@@ -387,12 +398,6 @@ const sampleApi: Api = {
   deleteMcpRule: async (id, ruleId) => {
     const rows = sampleRows();
     rows.rules[id] = (rows.rules[id] ?? []).filter((r) => r.id !== ruleId);
-  },
-  checkMcpAccess: async (id, agent) => {
-    const rows = sampleRows();
-    const s = rows.servers.find((x) => x.id === id);
-    if (!s) return notFound();
-    return sampleCheck(s, rows.tools[id] ?? [], rows.rules[id] ?? [], agent);
   },
   previewMcpAccess: async (id, body) => {
     const rows = sampleRows();
@@ -565,14 +570,9 @@ function TextField({
 }
 
 const ALL_CHOICES: readonly SignInChoice[] = ["oauth", "secret_header", "none"];
-const SIGN_IN_LABEL: Record<SignInChoice, string> = {
-  oauth: "OAuth",
-  secret_header: "A secret in a header",
-  none: "No sign-in",
-};
 
-/** Sign-in method: each user's own account (OAuth), one secret in a header, or nothing. A catalog server
- * offers only the ways it has. */
+/** Sign-in method: each user's own account (OAuth), or a header with one secret for everyone. Under Header a
+ * checkbox leaves the header out. A catalog server offers only the ways it has. */
 function CredentialFields({
   f,
   set,
@@ -592,23 +592,21 @@ function CredentialFields({
 }) {
   const chosen = secrets.find((s) => s.id === f.secretId);
   const url = f.url.trim();
+  const takesHeader = choices.includes("secret_header");
   return (
     <FieldSet>
       <FieldLegend>Sign-in method</FieldLegend>
-      {choices.length > 1 && (
+      {choices.includes("oauth") && choices.length > 1 && (
         <ToggleGroup
           type="single"
           variant="outline"
           size="sm"
-          value={f.auth}
-          onValueChange={(v) => v && set({ auth: v as ServerForm["auth"] })}
+          value={f.auth === "oauth" ? "oauth" : "header"}
+          onValueChange={(v) => v && set({ auth: v === "oauth" ? "oauth" : takesHeader ? "secret_header" : "none" })}
           aria-label="Sign-in"
         >
-          {choices.map((c) => (
-            <ToggleGroupItem key={c} value={c}>
-              {SIGN_IN_LABEL[c]}
-            </ToggleGroupItem>
-          ))}
+          <ToggleGroupItem value="oauth">OAuth</ToggleGroupItem>
+          <ToggleGroupItem value="header">Header</ToggleGroupItem>
         </ToggleGroup>
       )}
       {f.auth === "oauth" ? (
@@ -631,51 +629,66 @@ function CredentialFields({
           />
           {errs.signIn && <FieldError>{errs.signIn}</FieldError>}
         </Field>
-      ) : f.auth === "secret_header" ? (
+      ) : (
         <>
-          <Field data-invalid={!!errs.secret || undefined}>
-            <FieldLabel required id="mcp-secret">
-              Secret
-            </FieldLabel>
-            <SecretPicker
-              chosen={chosen}
-              offered={offered}
-              onPick={(s) => set({ secretId: s.id, secretVersion: null })}
-              onClear={() => set({ secretId: "", secretVersion: null })}
-            />
-            {errs.secret ? (
-              <FieldError>{errs.secret}</FieldError>
-            ) : (
-              <FieldDescription>
-                {hint ? `${hint}. ` : ""}Agents never see it. A secret used by a binding or another server is not
-                listed.
-              </FieldDescription>
-            )}
-          </Field>
-          {chosen && (
-            <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
-              <TextField
-                id="mcp-header"
-                required
-                label="Header"
-                value={f.header}
-                error={errs.header}
-                onChange={(header) => set({ header })}
+          {takesHeader && choices.includes("none") && (
+            <Field orientation="horizontal">
+              <Checkbox
+                id="mcp-no-header"
+                checked={f.auth === "none"}
+                onCheckedChange={(on) => set({ auth: on === true ? "none" : "secret_header" })}
               />
-              <TextField
-                id="mcp-template"
-                required
-                label="Value"
-                value={f.template}
-                error={errs.template}
-                hint="{secret} is where the key goes."
-                onChange={(template) => set({ template })}
-              />
-            </div>
+              <FieldLabel htmlFor="mcp-no-header" className="font-normal">
+                Connect without an auth header
+              </FieldLabel>
+            </Field>
+          )}
+          {f.auth === "none" ? (
+            <FieldDescription>No credential is sent to the server.</FieldDescription>
+          ) : (
+            <>
+              <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
+                <TextField
+                  id="mcp-header"
+                  required
+                  label="Header"
+                  value={f.header}
+                  error={errs.header}
+                  onChange={(header) => set({ header })}
+                />
+                <TextField
+                  id="mcp-template"
+                  required
+                  label="Value"
+                  value={f.template}
+                  error={errs.template}
+                  hint="{secret} becomes the value of the secret below."
+                  onChange={(template) => set({ template })}
+                />
+              </div>
+              <Field data-invalid={!!errs.secret || undefined}>
+                <FieldLabel required id="mcp-secret">
+                  Secret
+                </FieldLabel>
+                <SecretPicker
+                  short
+                  chosen={chosen}
+                  offered={offered}
+                  onPick={(s) => set({ secretId: s.id, secretVersion: null })}
+                  onClear={() => set({ secretId: "", secretVersion: null })}
+                />
+                {errs.secret ? (
+                  <FieldError>{errs.secret}</FieldError>
+                ) : (
+                  <FieldDescription>
+                    {hint ? `${hint}. ` : ""}Agents never see it. A secret used by a binding or another server is not
+                    listed.
+                  </FieldDescription>
+                )}
+              </Field>
+            </>
           )}
         </>
-      ) : (
-        <FieldDescription>No credential is sent to the server.</FieldDescription>
       )}
     </FieldSet>
   );
@@ -1262,10 +1275,12 @@ function ServerList({ say }: { say: (note: string) => void }) {
                       name={s.display_name}
                       actions={[
                         { label: "Tools", run: () => (location.hash = `${BASE}/${s.id}/tools`) },
-                        { label: "Access rules", run: () => (location.hash = `${BASE}/${s.id}/rules`) },
-                        { label: "Check access", run: () => (location.hash = `${BASE}/${s.id}/check`) },
+                        { label: "Access", run: () => (location.hash = `${BASE}/${s.id}/rules`) },
                         ...(admin
-                          ? [{ label: "Settings", run: () => (location.hash = `${BASE}/${s.id}/settings`) }]
+                          ? [
+                              { label: "Controls", run: () => (location.hash = `${BASE}/${s.id}/controls`) },
+                              { label: "Settings", run: () => (location.hash = `${BASE}/${s.id}/settings`) },
+                            ]
                           : []),
                       ]}
                     />
@@ -1287,8 +1302,8 @@ const TABS = [
   ["tools", "Tools"],
   ["skills", "Skills"],
   ["accounts", "Accounts"],
-  ["rules", "Access rules"],
-  ["check", "Check access"],
+  ["rules", "Access"],
+  ["controls", "Controls"],
   ["settings", "Settings"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -1300,7 +1315,8 @@ const KINDS = {
     column: "Tool",
     one: "tool",
     empty: "No tools seen yet. They appear the first time an agent lists this server's tools through Locksmith.",
-    changed: "Changed, calls held",
+    held: "Changed, calls held",
+    running: "Changed, calls running",
   },
   skill: {
     title: "Skills",
@@ -1308,7 +1324,8 @@ const KINDS = {
     one: "skill",
     empty:
       "No skills seen yet. They appear the first time an agent lists this server's skills through Locksmith. A skill is instructions and files an agent reads, so a rule allows or hides it by the name skill.<name>.",
-    changed: "New version, hidden",
+    held: "New version, hidden",
+    running: "New version, hidden",
   },
 } as const;
 
@@ -1327,7 +1344,7 @@ function ToolsTab({
 }) {
   const admin = setsRules();
   const words = KINDS[kind];
-  const notices = kind === "skill" ? skillNotices(tools, admin) : toolNotices(tools, admin);
+  const notices = kind === "skill" ? skillNotices(tools, admin) : toolNotices(tools, admin, server.when_tool_changes);
   const review = (t: McpServerTool, risk: McpToolRisk) =>
     call((r) => r.reviewMcpTool(server.id, t.name, risk)).then(
       (next) => {
@@ -1385,22 +1402,19 @@ function ToolsTab({
                         <span className="mono strong">{skillName(t)}</span>
                         {t.title && <span className="text-xs text-muted-foreground">{t.title}</span>}
                         {/* The server's own words about the tool: shown as plain text, never as markup. */}
-                        {changedSinceReview(t) ? (
-                          <>
-                            <span>
-                              <Pill tone="warning" title={`Changed ${ago(secs(t.changed_at!))}`}>
-                                {words.changed}
-                              </Pill>
-                            </span>
-                            <DescriptionChange before={t.previous_description} now={t.description} />
-                          </>
-                        ) : (
-                          t.description && (
-                            <ClampedText className="max-w-prose text-xs text-muted-foreground">
-                              {t.description}
-                            </ClampedText>
-                          )
+                        {changedSinceReview(t) && (
+                          <span>
+                            <Pill tone="warning" title={`Changed ${ago(secs(lastChange(t)!))}`}>
+                              {holdsChanges(server.when_tool_changes, t) ? words.held : words.running}
+                            </Pill>
+                          </span>
                         )}
+                        {t.description && !changesSinceReview(t).includes("description") && (
+                          <ClampedText className="max-w-prose text-xs text-muted-foreground">
+                            {t.description}
+                          </ClampedText>
+                        )}
+                        <ToolChange tool={t} />
                       </span>
                     </TableCell>
                     <TableCell>
@@ -1442,6 +1456,16 @@ function ToolsTab({
                       ) : (
                         <span className="grid justify-items-start gap-1">
                           {t.reviewed_at ? `${personName(t.reviewed_by)}, ${ago(secs(t.reviewed_at))}` : "—"}
+                          {admin && changedSinceReview(t) && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-label={`Confirm ${skillName(t)} as ${operationLabel(t.risk)}`}
+                              onClick={() => void review(t, t.risk)}
+                            >
+                              Confirm
+                            </Button>
+                          )}
                           {above && (
                             <Pill
                               tone="warning"
@@ -1464,26 +1488,52 @@ function ToolsTab({
   );
 }
 
-/** A changed tool's old description next to its new one, so a review sees what changed. Plain text only. */
-function DescriptionChange({ before, now }: { before: string | null; now: string | null }) {
-  // An unknown old text (recorded before the console kept it) is not an empty one.
-  const line = (label: string, text: string | null, none: string) => (
+/** What the server changed on a tool since its review, old next to new. The server's words, so plain text only. */
+function ToolChange({ tool: t }: { tool: McpServerTool }) {
+  const changes = changesSinceReview(t);
+  if (changes.length === 0) return null;
+  const line = (label: string, text: ReactNode) => (
     <span className="grid gap-0.5">
       <span className="text-xs font-medium text-muted-foreground">{label}</span>
-      {text == null ? (
-        <span className="text-xs text-muted-foreground">{none}</span>
-      ) : (
-        <ClampedText className="max-w-prose text-xs">{text}</ClampedText>
-      )}
+      {text}
     </span>
   );
+  const quiet = (text: string) => <span className="text-xs text-muted-foreground">{text}</span>;
+  const words = (text: string | null, none: string) =>
+    text == null ? quiet(none) : <ClampedText className="max-w-prose text-xs">{text}</ClampedText>;
   return (
     <span
       className="mt-1 grid max-w-prose gap-2 rounded-md border border-border bg-background p-2"
-      data-slot="description-change"
+      data-slot="tool-change"
     >
-      {line("Before", before, "Not recorded")}
-      {line("Now", now, "No description")}
+      {changes.includes("description") && (
+        <>
+          {/* An unknown old text (recorded before the console kept it) is not an empty one. */}
+          {line("Description before", words(t.previous_description, "Not recorded"))}
+          {line("Description now", words(t.description, "No description"))}
+        </>
+      )}
+      {changes.includes("schema") &&
+        line(
+          "Schema",
+          t.schema_changes.length === 0 ? (
+            quiet("Changed in a way that may refuse calls")
+          ) : (
+            <ul className="m-0 grid list-none gap-0.5 p-0">
+              {t.schema_changes.map((c) => (
+                <li key={c} className="mono text-xs [overflow-wrap:anywhere]">
+                  {c}
+                </li>
+              ))}
+            </ul>
+          ),
+        )}
+      {changes.includes("hints") && (
+        <>
+          {line("Hints before", words(hintsText(t.previous_read_only_hint, t.previous_destructive_hint), ""))}
+          {line("Hints now", words(hintsText(t.read_only_hint, t.destructive_hint), ""))}
+        </>
+      )}
     </span>
   );
 }
@@ -1586,49 +1636,8 @@ function RuleModal({
           </Option>
         ))}
       </Dropdown>
-      {f.subjectKind === "agent" && (
-        <Dropdown
-          aria-label="Agent"
-          placeholder="Pick an agent"
-          value={f.subjectId}
-          onChange={(subjectId) => set({ subjectId })}
-        >
-          {agents.map((a) => (
-            <Option key={a.name} value={a.name}>
-              {a.name}
-            </Option>
-          ))}
-        </Dropdown>
-      )}
-      {f.subjectKind === "user" && (
-        <Dropdown
-          aria-label="User"
-          placeholder="Pick a user"
-          value={f.subjectId}
-          onChange={(subjectId) => set({ subjectId })}
-        >
-          {members
-            .filter((m) => m.email)
-            .map((m) => (
-              <Option key={m.email} value={m.email}>
-                {m.name} ({m.email})
-              </Option>
-            ))}
-        </Dropdown>
-      )}
-      {f.subjectKind === "project" && (
-        <Dropdown
-          aria-label="Project"
-          placeholder="Pick a project"
-          value={f.subjectId}
-          onChange={(subjectId) => set({ subjectId })}
-        >
-          {projects.map((p) => (
-            <Option key={p.id} value={p.id}>
-              {p.id}
-            </Option>
-          ))}
-        </Dropdown>
+      {f.subjectKind !== "group" && (
+        <SubjectDropdown kind={f.subjectKind} value={f.subjectId} onChange={(subjectId) => set({ subjectId })} />
       )}
       {f.subjectKind === "group" && !groupBlocked && !groupForm && (
         <Input
@@ -2144,7 +2153,7 @@ function RulesTab({
   const sorted = rulesBySubject(rules).flatMap((g) => g.rules);
   return (
     <>
-      <Head title="Access rules" />
+      <Head title="Access" />
       <Card className="mb-8 overflow-hidden pb-0">
         <CardHeader>
           <CardTitle>Default access</CardTitle>
@@ -2277,122 +2286,8 @@ function RulesTab({
   );
 }
 
-function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
-  const [agent, setAgent] = useState(agents[0]?.name ?? "");
-  const [result, setResult] = useState<McpAccessCheck | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState("");
-  // A read with nothing to confirm: the answer comes as soon as an agent is picked, the first one on arrival.
-  useEffect(() => {
-    if (!agent) return;
-    let on = true;
-    setBusy(true);
-    setFailed("");
-    call((r) => r.checkMcpAccess(server.id, subjectId("agent", agent))).then(
-      (c) => {
-        if (!on) return;
-        setBusy(false);
-        setResult(c);
-      },
-      (e: Error & { status?: number }) => {
-        if (!on) return;
-        setBusy(false);
-        setResult(null);
-        setFailed(
-          e.status === 404
-            ? "You can check your own agents and the agents of your projects. Ask an owner or admin to check this one."
-            : e.message,
-        );
-      },
-    );
-    return () => {
-      on = false;
-    };
-  }, [server.id, agent, rules]);
-  const decidedBy = (ruleId: string | null, reason: string | null) => {
-    const r = ruleId ? rules.find((x) => x.id === ruleId) : undefined;
-    if (r) return `${ruleLabel(r)}, for ${subjectInText(r, subjectName)}`;
-    return reasonLabel(reason) || "—";
-  };
-  return (
-    <>
-      <Head title="Check access" />
-      {agents.length === 0 ? (
-        <Empty icon="s_claude">No agents yet. Connect one under Agents first.</Empty>
-      ) : (
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <label htmlFor="check-agent" className="text-[13px] text-muted-foreground">
-            What does
-          </label>
-          <Dropdown
-            id="check-agent"
-            className="w-60"
-            value={agent}
-            onChange={(v) => {
-              setAgent(v);
-              setResult(null);
-            }}
-          >
-            {agents.map((a) => (
-              <Option key={a.name} value={a.name}>
-                {a.name}
-              </Option>
-            ))}
-          </Dropdown>
-          <span className="text-[13px] text-muted-foreground">get on {server.display_name}?</span>
-          {busy && <Spinner />}
-        </div>
-      )}
-      <Problem message={failed} />
-      {result && (
-        <>
-          <Alert className="mb-4" variant={result.reachable ? "default" : "destructive"}>
-            <AlertDescription>
-              {result.reachable
-                ? `${agent} sees ${server.display_name} and ${plural(
-                    result.tools.filter((t) => t.decision !== "hide").length,
-                    "tool",
-                  )}.`
-                : `${agent} does not see ${server.display_name} at all.`}
-            </AlertDescription>
-          </Alert>
-          {result.tools.length > 0 && (
-            <div className="table-wrap">
-              <Table aria-label={`What ${agent} gets`}>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Tool</TableHead>
-                    <TableHead>Decision</TableHead>
-                    <TableHead>Why</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {result.tools.map((t) => (
-                    <TableRow key={t.name}>
-                      <TableCell className="mono">{t.name}</TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            t.decision === "hide" ? "outline" : t.decision === "approve" ? "secondary" : "default"
-                          }
-                        >
-                          {decisionLabel(t.decision)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="small text-muted-foreground">{decidedBy(t.rule_id, t.reason)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </>
-      )}
-    </>
-  );
-}
-
-function SettingsTab({
+/** The logo, name, address and sign-in, in one card. */
+function ServerDetails({
   server,
   setServer,
   say,
@@ -2405,10 +2300,7 @@ function SettingsTab({
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
-  const [deleting, setDeleting] = useState(false);
   const [servers, setServers] = useState<McpServer[]>([server]);
-  // Who runs the server day to day: a page that only a build with it has (see ../paid.ts).
-  const Steward = paid.pages["mcp/server-steward"];
   useEffect(() => {
     call((r) => r.listMcpServers()).then(setServers, () => undefined);
   }, []);
@@ -2447,14 +2339,6 @@ function SettingsTab({
       },
     );
   };
-  const toggle = (enabled: boolean) =>
-    call((r) => r.updateMcpServer(server.id, { enabled })).then(
-      (next) => {
-        setServer(next);
-        say(enabled ? `${next.display_name} is on` : `${next.display_name} is off: agents lose its tools at once`);
-      },
-      (err: Error) => warn(err.message),
-    );
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoFailed, setLogoFailed] = useState("");
   const putLogo = (icon: string | null) => {
@@ -2472,6 +2356,118 @@ function SettingsTab({
       },
     );
   };
+  return (
+    <Card variant="panel" className="mb-6 max-w-2xl p-6">
+      <form className="grid gap-6" onSubmit={save} aria-label="Server settings" noValidate>
+        {server.catalog_key ? (
+          <Field>
+            <FieldLabel>Logo</FieldLabel>
+            <div className="flex items-center gap-3">
+              <ServerLogo catalogKey={server.catalog_key} name={server.display_name} size={40} />
+              <FieldDescription>{server.display_name}'s own logo, set by the catalog.</FieldDescription>
+            </div>
+          </Field>
+        ) : (
+          <Field>
+            <FieldLabel>Logo</FieldLabel>
+            <AvatarUpload
+              name={server.display_name}
+              src={server.icon}
+              shape="square"
+              hint="Shown beside the server's name. PNG, JPEG or WebP; saved as soon as you pick it."
+              busy={logoBusy}
+              error={logoFailed || undefined}
+              onChange={putLogo}
+              onRemove={() => putLogo(null)}
+            />
+          </Field>
+        )}
+        <TextField
+          id="mcp-name"
+          required
+          label="Name"
+          mono={false}
+          value={f.displayName}
+          error={errs.displayName}
+          onChange={(displayName) => set({ displayName })}
+        />
+        {server.catalog_key ? (
+          <Field>
+            <FieldLabel>Address</FieldLabel>
+            <p className="mono text-sm">{server.url}</p>
+            <FieldDescription>Set by the catalog. Agents reach it at /mcp/upstream/{server.slug}.</FieldDescription>
+          </Field>
+        ) : (
+          <TextField
+            id="mcp-url"
+            required
+            label="Address"
+            value={f.url}
+            error={errs.url}
+            hint={`Agents reach it at /mcp/upstream/${server.slug}.`}
+            onChange={(url) => set({ url })}
+          />
+        )}
+        <CredentialFields
+          f={f}
+          set={set}
+          errs={errs}
+          secrets={all}
+          offered={current && !offered.includes(current) ? [current, ...offered] : offered}
+          choices={server.catalog_key ? (entry ? signInChoices(entry) : [server.auth]) : ALL_CHOICES}
+          hint={entry?.credential_hint}
+        />
+        {f.auth === "secret_header" && (
+          <FieldDescription className="-mt-4">
+            {f.secretVersion
+              ? `Always uses version ${f.secretVersion} of the secret.`
+              : "Always uses the newest version of the secret."}
+          </FieldDescription>
+        )}
+        <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
+        <UserInputFields f={f} set={set} error={errs.linkHosts} />
+        {failed && (
+          <Alert variant="destructive">
+            <AlertDescription>{failed}</AlertDescription>
+          </Alert>
+        )}
+        {/* Undo, then Save at the right end: the same order as every form's footer. */}
+        <div className="-mx-6 -mb-6 flex justify-end gap-2 border-t border-border px-6 py-4">
+          <Button type="button" variant="outline" disabled={!changed} onClick={() => setF(formFromServer(server))}>
+            Undo
+          </Button>
+          <Button type="submit" disabled={busy || !changed}>
+            Save changes
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+/** Everything on the Settings tab: what the server is comes first, then what can be done with it. */
+function SettingsTab({
+  server,
+  setServer,
+  say,
+  test,
+}: {
+  server: McpServer;
+  setServer: (s: McpServer) => void;
+  say: (note: string) => void;
+  test: ReactNode;
+}) {
+  const [deleting, setDeleting] = useState(false);
+  // Who runs the server day to day: a page that only a build with it has (see ../paid.ts).
+  const Steward = paid.pages["mcp/server-steward"];
+  const toggle = (enabled: boolean) =>
+    call((r) => r.updateMcpServer(server.id, { enabled })).then(
+      (next) => {
+        setServer(next);
+        say(enabled ? `${next.display_name} is on` : `${next.display_name} is off: agents lose its tools at once`);
+      },
+      (err: Error) => warn(err.message),
+    );
   const remove = () =>
     call((r) => r.deleteMcpServer(server.id)).then(
       () => {
@@ -2487,6 +2483,8 @@ function SettingsTab({
   return (
     <>
       <Head title="Settings" />
+      <ServerDetails key={server.updated_at} server={server} setServer={setServer} say={say} />
+      {test}
       <Item variant="outline" className="mb-6 max-w-2xl">
         <ItemContent>
           <ItemTitle>Turned {server.enabled ? "on" : "off"}</ItemTitle>
@@ -2498,92 +2496,6 @@ function SettingsTab({
           <Switch label="Server on" checked={server.enabled} onChange={(on) => void toggle(on)} />
         </ItemActions>
       </Item>
-      {/* The form in one card, the same surface as the switch above it, so no field floats on the page. */}
-      <Card variant="panel" className="max-w-2xl p-6">
-        <form className="grid gap-6" onSubmit={save} aria-label="Server settings" noValidate>
-          {server.catalog_key ? (
-            <Field>
-              <FieldLabel>Logo</FieldLabel>
-              <div className="flex items-center gap-3">
-                <ServerLogo catalogKey={server.catalog_key} name={server.display_name} size={40} />
-                <FieldDescription>{server.display_name}'s own logo, set by the catalog.</FieldDescription>
-              </div>
-            </Field>
-          ) : (
-            <Field>
-              <FieldLabel>Logo</FieldLabel>
-              <AvatarUpload
-                name={server.display_name}
-                src={server.icon}
-                shape="square"
-                hint="Shown beside the server's name. PNG, JPEG or WebP; saved as soon as you pick it."
-                busy={logoBusy}
-                error={logoFailed || undefined}
-                onChange={putLogo}
-                onRemove={() => putLogo(null)}
-              />
-            </Field>
-          )}
-          <TextField
-            id="mcp-name"
-            required
-            label="Name"
-            mono={false}
-            value={f.displayName}
-            error={errs.displayName}
-            onChange={(displayName) => set({ displayName })}
-          />
-          {server.catalog_key ? (
-            <Field>
-              <FieldLabel>Address</FieldLabel>
-              <p className="mono text-sm">{server.url}</p>
-              <FieldDescription>Set by the catalog. Agents reach it at /mcp/upstream/{server.slug}.</FieldDescription>
-            </Field>
-          ) : (
-            <TextField
-              id="mcp-url"
-              required
-              label="Address"
-              value={f.url}
-              error={errs.url}
-              hint={`Agents reach it at /mcp/upstream/${server.slug}.`}
-              onChange={(url) => set({ url })}
-            />
-          )}
-          <CredentialFields
-            f={f}
-            set={set}
-            errs={errs}
-            secrets={all}
-            offered={current && !offered.includes(current) ? [current, ...offered] : offered}
-            choices={server.catalog_key ? (entry ? signInChoices(entry) : [server.auth]) : ALL_CHOICES}
-            hint={entry?.credential_hint}
-          />
-          {f.auth === "secret_header" && (
-            <FieldDescription className="-mt-4">
-              {f.secretVersion
-                ? `Always uses version ${f.secretVersion} of the secret.`
-                : "Always uses the newest version of the secret."}
-            </FieldDescription>
-          )}
-          <GrantMaxField value={f.grantMax} onChange={(grantMax) => set({ grantMax })} />
-          <UserInputFields f={f} set={set} error={errs.linkHosts} />
-          {failed && (
-            <Alert variant="destructive">
-              <AlertDescription>{failed}</AlertDescription>
-            </Alert>
-          )}
-          {/* Undo, then Save at the right end: the same order as every form's footer. */}
-          <div className="-mx-6 -mb-6 flex justify-end gap-2 border-t border-border px-6 py-4">
-            <Button type="button" variant="outline" disabled={!changed} onClick={() => setF(formFromServer(server))}>
-              Undo
-            </Button>
-            <Button type="submit" disabled={busy || !changed}>
-              Save changes
-            </Button>
-          </div>
-        </form>
-      </Card>
       {Steward && <Steward serverId={server.id} />}
       <Card variant="panel" className="mt-6 max-w-2xl items-start gap-3 p-6" role="region" aria-labelledby="mcp-delete">
         <div className="min-w-0">
@@ -2627,13 +2539,15 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
     call((r) => r.listMcpRules(id)).then(setRules, (e: Error) => setPart(e.message));
   }, [id]);
   useEffect(load, [load]);
-  const tabs = TABS.filter(([k]) => (k === "settings" ? admin : k === "accounts" ? server?.auth === "oauth" : true));
+  const tabs = TABS.filter(([k]) =>
+    k === "settings" || k === "controls" ? admin : k === "accounts" ? server?.auth === "oauth" : true,
+  );
   const at: Tab = tabs.some(([k]) => k === tab) ? tab : "tools";
   // One list from the API: a server's skills are the entries named `skill.<name>`.
   const plainTools = tools.filter((t) => !isSkill(t));
   const skills = tools.filter(isSkill);
   const unreviewed = (k: "tools" | "skills") =>
-    (k === "tools" ? plainTools : skills).filter((t) => t.risk === "unreviewed").length;
+    (k === "tools" ? plainTools : skills).filter((t) => t.risk === "unreviewed" || changedSinceReview(t)).length;
   const [checking, setChecking] = useState(false);
   const checkNow = () => {
     if (!server) return;
@@ -2743,35 +2657,54 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
             onChange={(my_sign_in) => setServer({ ...server, my_sign_in })}
           />
         )}
-        {at === "check" && <CheckTab server={server} rules={rules} />}
+        {at === "controls" && (
+          <>
+            <Head title="Controls" />
+            <ToolChangesCard
+              server={server}
+              subjectId={subjectId}
+              subjectName={subjectName}
+              say={say}
+              save={(when_tool_changes) =>
+                call((r) => r.updateMcpServer(server.id, { when_tool_changes })).then(setServer)
+              }
+            />
+          </>
+        )}
         {at === "settings" && (
-          <ConnectionTest
-            className="mb-4"
-            target={server.display_name}
-            steps={[
-              {
-                name: "Address and sign-in",
-                run: async () => {
-                  const s = await call((r) => r.checkMcpServerConnection(server.id));
-                  setServer(s);
-                  // A paused server is checked too, and stays "paused" whatever the answer: its problem says if it failed.
-                  if (s.check_problem || !["active", "paused"].includes(s.status))
-                    throw new Error(s.check_problem ?? STATUS[s.status][0]);
-                  return "answered";
-                },
-              },
-              {
-                name: "Tools",
-                run: async () => {
-                  const listed = await call((r) => r.listMcpServerTools(server.id));
-                  setTools(listed);
-                  return `${listed.length} listed`;
-                },
-              },
-            ]}
+          <SettingsTab
+            server={server}
+            setServer={setServer}
+            say={say}
+            test={
+              <ConnectionTest
+                className="mb-6"
+                target={server.display_name}
+                steps={[
+                  {
+                    name: "Address and sign-in",
+                    run: async () => {
+                      const s = await call((r) => r.checkMcpServerConnection(server.id));
+                      setServer(s);
+                      // A paused server is checked too, and stays "paused" whatever the answer: its problem says if it failed.
+                      if (s.check_problem || !["active", "paused"].includes(s.status))
+                        throw new Error(s.check_problem ?? STATUS[s.status][0]);
+                      return "answered";
+                    },
+                  },
+                  {
+                    name: "Tools",
+                    run: async () => {
+                      const listed = await call((r) => r.listMcpServerTools(server.id));
+                      setTools(listed);
+                      return `${listed.length} listed`;
+                    },
+                  },
+                ]}
+              />
+            }
           />
         )}
-        {at === "settings" && <SettingsTab key={server.updated_at} server={server} setServer={setServer} say={say} />}
       </UnderTabs.Provider>
     </section>
   );
@@ -2780,7 +2713,9 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
 /** Page: the list, or one server's tab (`sub` is `<id>/<tab>`). */
 export function McpServers({ sub, say }: PageProps) {
   const [id, tab] = (sub ?? "").split("/");
-  if (id) return <ServerPage key={id} id={decodeURIComponent(id)} tab={(tab ?? "tools") as Tab} say={say} />;
+  // "check" was a tab of its own: an old link to it opens Access.
+  const at = tab === "check" ? "rules" : (tab ?? "tools");
+  if (id) return <ServerPage key={id} id={decodeURIComponent(id)} tab={at as Tab} say={say} />;
   return <ServerList say={say} />;
 }
 

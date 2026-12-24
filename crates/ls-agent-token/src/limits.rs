@@ -302,20 +302,49 @@ impl Limits {
     /// writing the same route another way: unreserved `%XX` escapes are decoded, repeated `/` collapse, a
     /// trailing `/` is dropped and letters compare without case. A path that can't be put in that form safely
     /// (an encoded `/` or `\`, a `.` or `..` segment, a broken escape) is denied whatever the rules say.
-    pub fn decide(&self, call: Call<'_>) -> Decision {
+    ///
+    /// Some servers drop `;x=1` from a path segment before they route, others keep it. The gateway can't know which one
+    /// it calls, so such a path is decided both ways and has to pass both.
+    ///
+    /// The answers are one per reading; [`decide_all`] applies them all, the rates of both included.
+    fn decisions(&self, call: Call<'_>) -> Vec<Decision> {
         if self.rules.is_empty() {
-            return Decision::Allow {
+            return vec![Decision::Allow {
                 rule: 0,
                 rate: None,
-            };
+            }];
         }
         let Some(path) = canonical_path(call.path) else {
-            return Decision::Deny { rule: None };
+            return vec![Decision::Deny { rule: None }];
         };
-        let call = Call {
-            path: &path,
-            ..call
+        let mut out = vec![self.first_match(call, &path)];
+        match without_parameters(&path) {
+            Parameters::None => {}
+            Parameters::Unsafe => out = vec![Decision::Deny { rule: None }],
+            Parameters::Dropped(plain) => {
+                let dropped = self.first_match(call, &plain);
+                // The same rule twice is one rule: its rate counts the call once.
+                if dropped != out[0] {
+                    out.push(dropped);
+                }
+            }
+        }
+        out
+    }
+
+    /// The strictest of [`Self::decisions`].
+    #[cfg(test)]
+    fn decide(&self, call: Call<'_>) -> Decision {
+        let rank = |d: &Decision| match d {
+            Decision::Deny { .. } => 0,
+            Decision::Approve { .. } => 1,
+            Decision::Allow { .. } => 2,
         };
+        self.decisions(call).into_iter().min_by_key(rank).unwrap()
+    }
+
+    fn first_match(&self, call: Call<'_>, path: &str) -> Decision {
+        let call = Call { path, ..call };
         for (i, r) in self.rules.iter().enumerate() {
             if r.matches(call) {
                 return match r.effect {
@@ -451,12 +480,43 @@ fn canonical_path(raw: &str) -> Option<String> {
     Some(out)
 }
 
+/// A canonical path as a server that drops path parameters (`;x=1`, RFC 3986 section 3.3) reads it.
+enum Parameters {
+    /// It has none.
+    None,
+    Dropped(String),
+    /// Without them it has a `.` or `..` segment (`/a/..;/b`).
+    Unsafe,
+}
+
+fn without_parameters(path: &str) -> Parameters {
+    if !path.contains(';') && !path.contains("%3B") {
+        return Parameters::None;
+    }
+    let plain: Vec<&str> = path
+        .split('/')
+        .map(|seg| {
+            let end = seg.find(';').into_iter().chain(seg.find("%3B")).min();
+            &seg[..end.unwrap_or(seg.len())]
+        })
+        .collect();
+    // Written again as a request would be: an emptied segment collapses and dots are refused.
+    match canonical_path(&plain.join("/")) {
+        Some(p) => Parameters::Dropped(p),
+        None => Parameters::Unsafe,
+    }
+}
+
 /// The decision of several documents that all apply (an agent's and its grant's): the strictest wins (deny, then
 /// approve, then allow). Allowed: every allowing rule's rate, with the document's index, for the caller to count.
 pub fn decide_all<'a>(docs: impl IntoIterator<Item = &'a Limits>, call: Call<'_>) -> Combined {
     let mut out = Combined::Allow { rates: Vec::new() };
-    for (d, doc) in docs.into_iter().enumerate() {
-        match (doc.decide(call), &mut out) {
+    let decisions = docs
+        .into_iter()
+        .enumerate()
+        .flat_map(|(d, doc)| doc.decisions(call).into_iter().map(move |x| (d, x)));
+    for (d, decision) in decisions {
+        match (decision, &mut out) {
             (Decision::Deny { .. }, _) => return Combined::Deny,
             (Decision::Approve { rule }, Combined::Allow { .. }) => {
                 out = Combined::Approve { doc: d, rule }
@@ -494,6 +554,94 @@ mod tests {
 
     fn call<'a>(method: &'a str, host: &'a str, path: &'a str) -> Call<'a> {
         Call { method, host, path }
+    }
+
+    #[test]
+    fn a_path_parameter_never_passes_a_deny_or_an_approval() {
+        let l = doc(serde_json::json!({"v": 1, "rules": [
+            {"paths": ["/admin/*"], "effect": "deny"},
+            {"paths": ["/v1/refunds"], "effect": "approve"},
+            {"effect": "allow"},
+        ]}));
+        for path in [
+            "/admin;x=1/x",
+            "/admin;/x",
+            "/;a/admin/x",
+            "/admin%3Bx=1/x",
+            "/admin%3bx/x",
+            "/Admin;x/x;y",
+            "/admin;x",
+        ] {
+            assert_eq!(
+                l.decide(call("GET", "h.example.com", path)),
+                Decision::Deny { rule: Some(0) },
+                "{path}"
+            );
+        }
+        for path in ["/v1/x/..;/refunds", "/v1/.;a/x", "/v1/..%3B/admin/x"] {
+            assert_eq!(
+                l.decide(call("GET", "h.example.com", path)),
+                Decision::Deny { rule: None },
+                "{path}"
+            );
+        }
+        assert_eq!(
+            l.decide(call("POST", "h.example.com", "/v1/refunds;a=b")),
+            Decision::Approve { rule: 1 }
+        );
+        // An ordinary use of them still goes through, and one after `?` is no path parameter.
+        for path in ["/v1/maps;zoom=3/tiles", "/v1/charges?next=/admin;x/x"] {
+            assert_eq!(
+                l.decide(call("GET", "h.example.com", path)),
+                Decision::Allow {
+                    rule: 2,
+                    rate: None
+                },
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_parameter_never_passes_a_rate() {
+        let rate = |max, per| Rate { max, per };
+        let l = doc(serde_json::json!({"v": 1, "rules": [
+            {"paths": ["/v1/charges"], "effect": "allow", "rate": {"max": 1, "per": "hour"}},
+            {"paths": ["/v1/*"], "effect": "allow", "rate": {"max": 9, "per": "minute"}},
+            {"effect": "allow"},
+        ]}));
+        let rates = |path| match decide_all([&l], call("POST", "h.example.com", path)) {
+            Combined::Allow { rates } => rates,
+            other => panic!("{path}: {other:?}"),
+        };
+        let (charges, v1) = ((0, 0, rate(1, Per::Hour)), (0, 1, rate(9, Per::Minute)));
+        assert_eq!(rates("/v1/charges"), [charges]);
+        // The rates of both readings count, and one that both share counts the call once.
+        assert_eq!(rates("/v1/charges;x=1"), [v1, charges]);
+        assert_eq!(rates("/v1/other;x=1"), [v1]);
+        // Also when the path as it is written has none.
+        assert_eq!(rates("/v1;x=1/charges"), [charges]);
+        assert_eq!(rates("/v2;x=1"), []);
+    }
+
+    #[test]
+    fn a_path_parameter_widens_no_allow_rule() {
+        let l = doc(serde_json::json!({"v": 1, "rules": [
+            {"paths": ["/v1/status"], "effect": "allow"},
+        ]}));
+        assert_eq!(
+            l.decide(call("GET", "h.example.com", "/v1/status;admin")),
+            Decision::Deny { rule: None }
+        );
+        // A rule may name one itself.
+        let named = doc(serde_json::json!({"v": 1, "rules": [
+            {"paths": ["/v1/a;b"], "effect": "deny"},
+            {"effect": "allow"},
+        ]}));
+        assert_eq!(
+            named.decide(call("GET", "h.example.com", "/v1/a;b")),
+            Decision::Deny { rule: Some(0) }
+        );
     }
 
     #[test]

@@ -43,9 +43,9 @@ const access: AgentMcpAccess = {
       server: servers[0]!,
       reachable: true,
       tools: [
-        { name: "get_issue", decision: "allow", rule_id: "r1", reason: null },
-        { name: "merge_pull_request", decision: "approve", rule_id: "r1", reason: null },
-        { name: "delete_repository", decision: "hide", rule_id: null, reason: "denied" },
+        { name: "get_issue", decision: "allow", rule_id: "r1", reason: null, held_for_change: false },
+        { name: "merge_pull_request", decision: "approve", rule_id: "r1", reason: null, held_for_change: false },
+        { name: "delete_repository", decision: "hide", rule_id: null, reason: "denied", held_for_change: false },
       ],
     },
     { server: servers[1]!, reachable: false, tools: [] },

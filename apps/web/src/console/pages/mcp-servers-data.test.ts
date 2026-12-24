@@ -2,7 +2,13 @@ import type { McpRule, McpServer, McpServerTool } from "@locksmith/control-plane
 import { expect, test } from "vitest";
 import {
   blankRule,
+  HOLD_ALL,
   changedSinceReview,
+  changesSinceReview,
+  hintsText,
+  holdsChanges,
+  policyWith,
+  policyWithout,
   endOfLocalDay,
   formFromCatalog,
   formFromServer,
@@ -221,10 +227,29 @@ test("tools needing review come first, changed ones before new ones", () => {
 
 test("a tool is held only while its change is newer than its review", () => {
   const changed = "2026-12-09T00:00:00Z";
-  expect(changedSinceReview({ changed_at: null, reviewed_at: null })).toBe(false);
-  expect(changedSinceReview({ changed_at: changed, reviewed_at: null })).toBe(true);
-  expect(changedSinceReview({ changed_at: changed, reviewed_at: "2026-12-08T00:00:00Z" })).toBe(true);
-  expect(changedSinceReview({ changed_at: changed, reviewed_at: "2026-12-10T00:00:00Z" })).toBe(false);
+  const none = { changed_at: null, schema_changed_at: null, hints_changed_at: null };
+  expect(changedSinceReview({ ...none, reviewed_at: null })).toBe(false);
+  expect(changedSinceReview({ ...none, changed_at: changed, reviewed_at: null })).toBe(true);
+  expect(changedSinceReview({ ...none, changed_at: changed, reviewed_at: "2026-12-08T00:00:00Z" })).toBe(true);
+  expect(changedSinceReview({ ...none, changed_at: changed, reviewed_at: "2026-12-10T00:00:00Z" })).toBe(false);
+  // Each kind of change counts alone, and only what a server's settings hold holds the calls.
+  const t = { ...none, schema_changed_at: changed, hints_changed_at: changed, reviewed_at: "2026-12-08T00:00:00Z" };
+  expect(changesSinceReview(t)).toEqual(["schema", "hints"]);
+  expect(holdsChanges({ description: "hold", schema: "run", hints: "run" }, t)).toBe(false);
+  expect(holdsChanges({ description: "run", schema: "run", hints: "hold" }, t)).toBe(true);
+});
+
+test("hints read as what the server says, or that it says nothing", () => {
+  expect(hintsText(null, null)).toBe("No hints");
+  expect(hintsText(true, null)).toBe("Read-only");
+  expect(hintsText(false, true)).toBe("Not read-only, destructive");
+});
+
+test("a server has one change exception per subject", () => {
+  const e = { subject_kind: "agent", subject_id: "bot", description: "run", schema: "run", hints: "run" } as const;
+  const one = policyWith(policyWith(HOLD_ALL, e), { ...e, hints: "hold" });
+  expect(one.exceptions).toEqual([{ ...e, hints: "hold" }]);
+  expect(policyWithout(one, e).exceptions).toEqual([]);
 });
 
 test("the tools notices tell a held changed tool apart from one nobody reviewed", () => {
@@ -232,10 +257,13 @@ test("the tools notices tell a held changed tool apart from one nobody reviewed"
     ({ name: "x", risk, changed_at, reviewed_at: null }) as McpServerTool;
   expect(toolNotices([t("read")], true)).toEqual([]);
   const [held, fresh] = toolNotices([t("unreviewed", "2026-12-09T00:00:00Z"), t("unreviewed"), t("unreviewed")], true);
-  expect(held).toMatch(
-    /^1 tool changed its description since its review, so its calls are held and not run until you review it again/,
-  );
+  expect(held).toMatch(/^1 tool changed since its review, so its calls are held until you review it again\.$/);
   expect(fresh).toMatch(/^2 tools not reviewed yet\. Until then only a rule that names them, or covers all tools/);
+  // A server that keeps running such calls says so.
+  const run = { ...HOLD_ALL, description: "run" as const };
+  expect(toolNotices([t("read", "2026-12-09T00:00:00Z")], true, run)).toEqual([
+    "1 tool changed since its review. Its calls keep running, as this server's settings say.",
+  ]);
   // A member is told who releases it.
   expect(toolNotices([t("unreviewed", "2026-12-09T00:00:00Z")], false)[0]).toMatch(
     /until an owner or admin reviews it again/,
@@ -250,6 +278,13 @@ test("in the sample check a changed tool that a rule allows is held", () => {
   const by = Object.fromEntries(sampleCheck(server, tools, [all], "bot").tools.map((x) => [x.name, x.decision]));
   expect(by["merge_pull_request"]).toBe("approve");
   expect(by["run_workflow"]).toBe("allow");
+  // An exception keeps one agent's calls running.
+  const e = { subject_kind: "agent", subject_id: "bot", description: "run", schema: "run", hints: "run" } as const;
+  const kept = { ...server, when_tool_changes: { ...HOLD_ALL, exceptions: [e] } };
+  const merge = (agent: string) =>
+    sampleCheck(kept, tools, [all], agent).tools.find((x) => x.name === "merge_pull_request");
+  expect(merge("bot")).toMatchObject({ decision: "allow", held_for_change: false });
+  expect(merge("other")).toMatchObject({ decision: "approve", held_for_change: true });
 });
 
 test("the sample check: a guardrail wins, the defaults cover what no exception does, an agent's own rule beats everyone's", () => {

@@ -834,8 +834,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         167,
+        "mcp_tool_changes",
+        include_str!("../migrations/0167_mcp_tool_changes.sql"),
+    ),
+    (
+        168,
         "connection_sign_ins_without_environment",
-        include_str!("../migrations/0167_connection_sign_ins_without_environment.sql"),
+        include_str!("../migrations/0168_connection_sign_ins_without_environment.sql"),
     ),
 ];
 

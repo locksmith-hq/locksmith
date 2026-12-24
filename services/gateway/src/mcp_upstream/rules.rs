@@ -4,7 +4,8 @@
 //! [`RulesToolPolicy`] asks the control plane, once per catalogue, what the agent gets
 //! (`POST /internal/v1/gateway/mcp-servers/{server_id}/decisions`, the service token and the org
 //! header, the client of the first-use pin): the agent and, for each tool, its name, title, the
-//! SHA-256 of its description, the description itself (capped, for an admin's review) and the upstream's hints. The answer maps `allow`
+//! SHA-256 of its description, the description itself (capped, for an admin's review), the upstream's hints
+//! and its input schema without the texts. The answer maps `allow`
 //! to [`ToolDecision::Allow`], `approve` to [`ToolDecision::Hold`] and `hide` to
 //! [`ToolDecision::Hide`]; an unreachable server hides everything.
 //!
@@ -40,6 +41,9 @@ pub const CACHE_TTL: Duration = Duration::from_secs(10);
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// Most tools in one request (the control plane's limit); a larger catalogue is asked in parts.
 pub const MAX_TOOLS_PER_REQUEST: usize = 500;
+/// Largest list of tools in one request, in bytes: the control plane reads bodies of up to 100 KB, and one tool is at
+/// most about 26 KB (a schema, a description and a title).
+const MAX_REQUEST_BYTES: usize = 72 * 1024;
 /// Largest answer read.
 const MAX_RESPONSE: usize = 512 * 1024;
 /// A failing server's calls are reported at most this often: the first failure at once, then what was counted since,
@@ -125,6 +129,8 @@ struct SeenTool<'a> {
     description: Option<&'a str>,
     read_only_hint: Option<bool>,
     destructive_hint: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_schema: Option<&'a serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -444,6 +450,7 @@ impl RulesToolPolicy {
                 description: t.description.as_deref(),
                 read_only_hint: t.read_only_hint,
                 destructive_hint: t.destructive_hint,
+                input_schema: t.input_schema.as_ref(),
             })
             .collect();
         let digest: [u8; 32] =
@@ -460,9 +467,21 @@ impl RulesToolPolicy {
         let mut reachable = true;
         let mut answered: HashMap<String, Verdict> = HashMap::new();
         let mut parts: Vec<Vec<SeenTool<'_>>> = Vec::new();
-        let mut rest = seen.into_iter().peekable();
-        while rest.peek().is_some() {
-            parts.push(rest.by_ref().take(MAX_TOOLS_PER_REQUEST).collect());
+        let mut bytes = 0;
+        for tool in seen {
+            let size = serde_json::to_vec(&tool).map_err(|_| unavailable())?.len() + 1;
+            match parts.last_mut() {
+                Some(part)
+                    if part.len() < MAX_TOOLS_PER_REQUEST && bytes + size <= MAX_REQUEST_BYTES =>
+                {
+                    bytes += size;
+                    part.push(tool);
+                }
+                _ => {
+                    bytes = size;
+                    parts.push(vec![tool]);
+                }
+            }
         }
         if parts.is_empty() {
             // An empty catalogue asks only whether the agent reaches the server.

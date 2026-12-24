@@ -54,6 +54,9 @@ pub struct CatalogueEntry {
     pub description: Option<String>,
     pub read_only_hint: Option<bool>,
     pub destructive_hint: Option<bool>,
+    /// The tool's input schema without its texts, or its digest when too large: what tells a remote evaluator that a
+    /// change can refuse old calls. `None` for what has no schema.
+    pub input_schema: Option<serde_json::Value>,
 }
 
 /// A batched question: who is calling which upstream, and what the whole catalogue holds.

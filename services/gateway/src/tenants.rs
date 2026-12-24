@@ -309,7 +309,14 @@ impl Tenants {
                     }
                 }
             }
-            Some(token) => self.verifier.verify(&token).await.ok().map(|id| id.org_id),
+            Some(token) => match self.verifier.verify(&token).await {
+                Ok(id) => Some(id.org_id),
+                // Which org it is can't be told yet, so no app may call the token bad.
+                Err(AuthError::AccessUnavailable) => {
+                    return crate::relay::try_later(&Uuid::new_v4().to_string());
+                }
+                Err(_) => None,
+            },
             None => None,
         };
         let app = match org {
@@ -630,6 +637,47 @@ pub(crate) mod tests {
             get(&t, "/.well-known/oauth-protected-resource/v1/relay", None).await,
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[tokio::test]
+    async fn no_agent_is_sent_to_sign_in_before_the_keys_were_read() {
+        let cp = MockServer::start().await;
+        let s = signer();
+        let jwks = Arc::new(StubJwks::default());
+        let verifier = Arc::new(AgentAuth::any_org(jwks.clone(), Default::default()));
+        let shared = shared(&cp.uri(), jwks.clone());
+        let t = Tenants::new(
+            shared,
+            verifier,
+            Arc::new(
+                ControlPlane::new(
+                    cp.uri().parse().unwrap(),
+                    Uuid::nil(),
+                    "t".repeat(32).into(),
+                )
+                .unwrap(),
+            ),
+            TenantSettings::default(),
+        )
+        .await;
+        let a = token(&s, ORG_A, AGENT_A);
+        for path in ["/v1/grants", "/mcp", "/git/github.com/acme/app/info/refs"] {
+            let r = t
+                .route(
+                    HttpRequest::get(path)
+                        .header(header::AUTHORIZATION, format!("Bearer {a}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await;
+            assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}");
+            assert!(r.headers().contains_key(header::RETRY_AFTER), "{path}");
+        }
+        assert!(matches!(
+            t.app_for_agent(&a).await,
+            Err(NoApp::Token(AuthError::AccessUnavailable))
+        ));
+        assert_eq!(get(&t, "/v1/grants", None).await, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

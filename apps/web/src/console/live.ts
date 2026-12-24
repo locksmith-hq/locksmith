@@ -361,6 +361,9 @@ export const apiIdOf = (kind: "agent" | "member" | "project" | "group", key: str
 export const apiNameOf = (kind: "agent" | "member" | "project" | "group", value: string): string | undefined =>
   [...ids[kind]].find(([, v]) => v === value)?.[0];
 
+/** The names of the groups the console knows: those its members are in. */
+export const groupNames = (): string[] => [...ids.group.keys()].sort((a, b) => a.localeCompare(b));
+
 /** A user's public id (`usr_...`) by their email, when the console knows them as a member. */
 export const userIdOf = (email: string): string | undefined => ids.member.get(email);
 /** The email of the member with public id `userId`, when the console knows them. */
@@ -814,9 +817,6 @@ export const remote = {
   },
   deleteMcpRule(serverId: string, ruleId: string) {
     return api!.deleteMcpRule(serverId, ruleId);
-  },
-  checkMcpAccess(serverId: string, agentId: string) {
-    return api!.checkMcpAccess(serverId, agentId);
   },
   previewMcpAccess(serverId: string, body: McpAccessPreviewRequest) {
     return api!.previewMcpAccess(serverId, body);
@@ -2305,8 +2305,25 @@ export async function load(
   own?: { orgs: OrgChoice[]; chosen: OrgChoice },
 ): Promise<void> {
   const api = client;
-  const [org, projects, agents, audit, tools, clients, members, workloads, defaultEnvs, sessions, paused, icon, reach] =
-    await Promise.all([
+  // Not needed to open the console: an API that lacks it, or cannot answer, gives `otherwise`, and the page opens.
+  const extra = <T, F>(from: () => Promise<T>, otherwise: F): Promise<T | F> =>
+    Promise.resolve()
+      .then(from)
+      .catch(() => otherwise);
+  // What the viewer may do here. An API that cannot answer leaves it to their built-in role.
+  const role = own?.chosen.role ?? "owner";
+  const mayDo = extra(() => api.myPermissions(), null).then((p) => p && new Set(p.permissions));
+  // Everything is asked for together and none waits for another; the client sends only a few at once. The one that
+  // waits is the invites, for the viewer's permissions.
+  const [
+    [org, projects, agents, audit, tools, clients, members, workloads, defaultEnvs, sessions, paused, icon, reach],
+    // One list each for the whole workspace, never a read per project, agent or environment.
+    [allEnvs, grants, allSecrets],
+    [permissions, allInvites, me],
+    [profiles, gatewayBindings, plan, flags, policyList, setup, notices, announcements, hubConnections],
+    [accessGrants, scopeGrants, rules, holds, shares],
+  ] = await Promise.all([
+    Promise.all([
       api.getOrg(orgId),
       api.listProjects(),
       api.listAgents(),
@@ -2320,64 +2337,55 @@ export async function load(
       api.getAgentPause(),
       api.getOrgIcon(),
       api.projectRoles(),
-    ]);
-  // Agent profiles are not needed to open the console: an API without them shows agents without the details.
-  const profiles = await Promise.resolve()
-    .then(() => api.listAgentProfiles())
-    .catch(() => ({ items: [], network: false }));
+    ]),
+    Promise.all([api.listAllEnvironments(), api.listAllGrants(), api.listAllSecrets()]),
+    Promise.all([
+      mayDo,
+      // Invites need a signed-in owner or admin: the API refuses the list to a member, and with the dev org header.
+      // Asking anyway would stop a member's console from opening at all.
+      mayDo.then((may) =>
+        viewer && (may?.has("members.view") ?? (role === "owner" || role === "admin")) ? api.listInvites() : [],
+      ),
+      // The viewer's own profile: how they signed in, and the name and picture they chose. An API without it shows the
+      // token's name, and no provider.
+      viewer ? extra(() => api.getMe(), null) : null,
+    ]),
+    Promise.all([
+      // Without them agents show without the details.
+      extra(() => api.listAgentProfiles(), { items: [], network: false }),
+      extra(() => api.listGatewayBindings(), []),
+      // Without the plan: Free with no limits, and the API still enforces whatever the plan says.
+      extra(() => api.entitlements(), null),
+      // Without the release toggles: every flag on its code default.
+      extra(() => api.flags(), null),
+      // Without the policies: the defaults, which the API enforces.
+      extra(() => api.listPolicies(), null),
+      // Without the setup progress: this browser's copy.
+      extra(() => api.send<SetupProgress>("GET", "/v1/me/setup"), null),
+      // Without the inbox: an empty bell, and the next poll tries again.
+      extra(() => api.listNotifications(), null),
+      extra(() => api.listAnnouncements(), null),
+      // Apps authorized on the hub MCP (Authorize page).
+      extra(() => api.listHubConnections(), []),
+    ]),
+    Promise.all([
+      extra(() => api.listAccessGrants(), []),
+      extra(() => api.listAgentScopeGrants(), []),
+      extra(() => api.send<SignInRulesView>("GET", "/v1/orgs/current/sign-in-rules"), null),
+      // Without the holds (an older API): no hold notice.
+      extra(() => api.listHolds(), []),
+      extra(() => api.listShares(), []),
+    ]),
+  ]);
   const profileOf = new Map(profiles.items.map((p) => [p.agent_id, p]));
-  // Gateway bindings (GW-1) are not needed to open the console either: an API without them shows none.
-  const gatewayBindings = await Promise.resolve()
-    .then(() => api.listGatewayBindings())
-    .catch(() => []);
-  // The plan is not needed to open the console either: an API that cannot answer leaves it on Free with no limits,
-  // and the API still enforces whatever the plan says.
-  setLivePlan(
-    await Promise.resolve()
-      .then(() => api.entitlements())
-      .catch(() => null),
-  );
-  // Release toggles are not needed either: an API that cannot answer leaves every flag on its code default.
-  setLiveFlags(
-    await Promise.resolve()
-      .then(() => api.flags())
-      .catch(() => null),
-  );
-  // Policies are not needed to open the console either: an API without them shows the defaults, which it enforces.
-  const policyList = await Promise.resolve()
-    .then(() => api.listPolicies())
-    .catch(() => null);
+  setLivePlan(plan);
+  setLiveFlags(flags);
   if (policyList)
     seed.policies.items = policyList.map((p) => ({
       policy: p.policy,
       enabled: p.enabled,
     }));
-  // Setup progress is not needed either: a failed read leaves the panel on this browser's copy.
-  connectSetup(
-    (patch) => api.send("PATCH", "/v1/me/setup", patch),
-    org.id,
-    await Promise.resolve()
-      .then(() => api.send<SetupProgress>("GET", "/v1/me/setup"))
-      .catch(() => null),
-  );
-  // The inbox is not needed to open the console: a failed read shows an empty bell, and the next poll tries again.
-  const notices = await Promise.resolve()
-    .then(() => api.listNotifications())
-    .catch(() => null);
-  // Announcements are not needed either: a failed read shows an empty megaphone.
-  const announcements = await Promise.resolve()
-    .then(() => api.listAnnouncements())
-    .catch(() => null);
-  // Apps authorized on the hub MCP (Authorize page): not needed to open the console, so an API without them shows none.
-  const hubConnections = await Promise.resolve()
-    .then(() => api.listHubConnections())
-    .catch(() => []);
-  // One list each for the whole workspace, never a read per project, agent or environment.
-  const [allEnvs, grants, allSecrets] = await Promise.all([
-    api.listAllEnvironments(),
-    api.listAllGrants(),
-    api.listAllSecrets(),
-  ]);
+  connectSetup((patch) => api.send("PATCH", "/v1/me/setup", patch), org.id, setup);
   const envsOf = groupBy(allEnvs, (e) => e.project_id);
   const secretsOf = groupBy(allSecrets, (s) => s.environment_id);
   const envs = projects.map((p) => envsOf.get(p.id) ?? []);
@@ -2432,42 +2440,16 @@ export async function load(
   // The viewer first: the console reads the first member as "me". The API names nobody, so a member is shown
   // by email, and the viewer by the name in their token. With the dev org header nobody is the viewer.
   const mine = (m: { email?: string | null }) => Boolean(viewer?.email) && m.email === viewer?.email;
-  // Invites need a signed-in owner or admin: the API refuses the list to a member, and with the dev org header.
-  // Asking anyway would stop a member's console from opening at all.
   const now = Date.now();
-  // What the viewer may do here. An API that cannot answer leaves it to their built-in role.
-  const role = own?.chosen.role ?? "owner";
-  const permissions = await Promise.resolve()
-    .then(() => api.myPermissions())
-    .then((p) => new Set(p.permissions))
-    .catch(() => null);
   setPermissions(permissions);
   ownAccess = permissions && accessLine(permissions, reach, projects);
-  const invites =
-    viewer && (permissions?.has("members.view") ?? (role === "owner" || role === "admin"))
-      ? (await api.listInvites()).filter((i) => !i.accepted_at && !i.revoked_at && Date.parse(i.expires_at) > now)
-      : [];
+  const invites = allInvites.filter((i) => !i.accepted_at && !i.revoked_at && Date.parse(i.expires_at) > now);
   for (const m of members) {
     if (m.email) ids.member.set(m.email, m.user_id);
     for (const g of m.groups ?? []) ids.group.set(g.name, g.id);
   }
-  // Grants to people are not needed to open the console either (and need the members' emails): an API without them shows none.
-  put(
-    seed.personGrants,
-    (
-      await Promise.resolve()
-        .then(() => api.listAccessGrants())
-        .catch(() => [])
-    ).map(toPersonGrant),
-  );
-  put(
-    seed.agentScopeGrants,
-    (
-      await Promise.resolve()
-        .then(() => api.listAgentScopeGrants())
-        .catch(() => [])
-    ).map(toAgentScope),
-  );
+  put(seed.personGrants, accessGrants.map(toPersonGrant));
+  put(seed.agentScopeGrants, scopeGrants.map(toAgentScope));
   for (const i of invites) ids.invite.set(i.email, i.id);
   const pending = invites.map((i) => ({
     name: i.email.split("@")[0]!,
@@ -2476,13 +2458,6 @@ export async function load(
     team: "",
     invited: true,
   }));
-  // The viewer's own profile: how they signed in, and the name and picture they chose. An API without it shows the
-  // token's name, and no provider.
-  const me = viewer
-    ? await Promise.resolve()
-        .then(() => api.getMe())
-        .catch(() => null)
-    : null;
   seed.account.login = me?.login ?? { kind: "", name: "" };
   seed.account.issuer = me?.issuer;
   seed.account.signInMethods = me?.sign_in_methods ?? [];
@@ -2506,9 +2481,6 @@ export async function load(
   // Who the viewer is, for every page that asks "is this me?" (see `viewer` in ./data.ts).
   seed.account.userId = me?.user_id ?? undefined;
   seed.account.email = me?.email ?? viewer?.email ?? undefined;
-  const rules = await Promise.resolve()
-    .then(() => api.send<SignInRulesView>("GET", "/v1/orgs/current/sign-in-rules"))
-    .catch(() => null);
   if (rules)
     Object.assign(seed.signInRules, {
       allow_password: rules.allow_password,
@@ -2551,17 +2523,8 @@ export async function load(
   // After the secrets: a session names the secret it uses.
   put(seed.sessions, sessions.map(toSession));
   seed.agentPause.on = paused;
-  // An API older than workspace holds answers none: the console then shows no hold notice.
-  seed.holds.items = await Promise.resolve()
-    .then(() => api.listHolds())
-    .catch(() => []);
-  put(
-    seed.shares,
-    await Promise.resolve()
-      .then(() => api.listShares())
-      .then((l) => l.map(toShare))
-      .catch(() => []),
-  );
+  seed.holds.items = holds;
+  put(seed.shares, shares.map(toShare));
   put(seed.connections, []);
   put(seed.groups, []);
   for (const k of Object.keys(seed.projectMembers)) delete seed.projectMembers[k];

@@ -19,11 +19,12 @@
 //!    rules: changing a default never changes what an exception decides, only the tools and agents no exception
 //!    covers.
 //!
-//! A risk rule never covers a tool nobody reviewed. A tool whose description changed since anyone reviewed it is
-//! `approve` at best: an `allow` (a rule's or a default's) on it waits for a person until someone reviews it again,
-//! so access given for what the tool did before never lets it run unseen. A rule a project admin wrote is held to
-//! the server's current project ceiling every time it is read, so re-reviewing a tool upward, a tool that changed or
-//! a lowered ceiling takes back what the rule gave. On a user agent, a rule on the agent itself can only make the
+//! A risk rule never covers a tool nobody reviewed. A tool that changed since anyone reviewed it (its description, a
+//! schema that can refuse old calls, the server's hints) is `approve` at best for the callers the server's
+//! [`ChangePolicy`] holds, which is everyone until an admin says otherwise: an `allow` (a rule's or a default's) on it
+//! waits for a person until someone reviews it again, so access given for what the tool did before never lets it run
+//! unseen. A rule a project admin wrote is held to the server's current project ceiling every time it is read, so
+//! re-reviewing a tool upward or a lowered ceiling takes back what the rule gave. On a user agent, a rule on the agent itself can only make the
 //! answer stricter than what its person would get: it narrows, never widens.
 
 use std::collections::BTreeSet;
@@ -221,8 +222,176 @@ pub struct Caller {
 pub struct Tool {
     pub name: String,
     pub risk: Risk,
-    /// Its description changed since anyone last reviewed it.
+    /// It changed since anyone last reviewed it, in a way this server holds this caller's calls for
+    /// ([`ChangePolicy::holds`]).
     pub changed: bool,
+}
+
+/// What changed on a tool since anyone last reviewed it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub description: bool,
+    /// Its input schema, in a way that can refuse a call that worked.
+    pub schema: bool,
+    /// The server's own hints (read-only, destructive): changed, added or taken away.
+    pub hints: bool,
+}
+
+/// What a change does to an agent's calls until someone reviews the tool again.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = McpOnChange)]
+pub enum OnChange {
+    /// Calls the rules allow wait for a person; without per-call approvals the tool is hidden.
+    #[default]
+    Hold,
+    /// The rules decide as if nothing changed.
+    Run,
+}
+
+impl OnChange {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "hold" => Self::Hold,
+            "run" => Self::Run,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Hold => "hold",
+            Self::Run => "run",
+        }
+    }
+}
+
+/// An [`OnChange`] for each kind of change. The default holds for all three (owner, 2026-12-24).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChangeActions {
+    pub description: OnChange,
+    pub schema: OnChange,
+    pub hints: OnChange,
+}
+
+impl ChangeActions {
+    fn holds(self, changes: Changes) -> bool {
+        (changes.description && self.description == OnChange::Hold)
+            || (changes.schema && self.schema == OnChange::Hold)
+            || (changes.hints && self.hints == OnChange::Hold)
+    }
+}
+
+/// What a server does when a tool changes: for everyone, and for the subjects that differ.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChangePolicy {
+    pub everyone: ChangeActions,
+    pub exceptions: Vec<(Subject, ChangeActions)>,
+}
+
+impl ChangePolicy {
+    /// Whether `changes` hold this caller's calls: the most specific exception for the caller decides, and at one
+    /// level (two groups, a group and a project) a hold wins.
+    pub fn holds(&self, caller: &Caller, changes: Changes) -> bool {
+        if changes == Changes::default() {
+            return false;
+        }
+        let mine = || self.exceptions.iter().filter(|(s, _)| s.matches(caller));
+        match mine().map(|(s, _)| s.level()).min() {
+            None => self.everyone.holds(changes),
+            Some(level) => mine().any(|(s, a)| s.level() == level && a.holds(changes)),
+        }
+    }
+}
+
+/// How a skill's entry among the tools begins. A skill is text an agent follows, so a changed one always waits for a
+/// review, whatever the server's settings say.
+pub const SKILL_PREFIX: &str = "skill.";
+
+/// A tool as it is stored, before a caller's change settings are applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredTool {
+    pub name: String,
+    pub risk: Risk,
+    pub changes: Changes,
+}
+
+/// Everything about one server that decides an agent's calls.
+#[derive(Debug, Clone, Copy)]
+pub struct ServerAccess<'a> {
+    pub enabled: bool,
+    pub defaults: &'a Defaults,
+    pub rules: &'a [Rule],
+    pub changes: &'a ChangePolicy,
+    /// The plan approves calls one by one.
+    pub approvals: bool,
+}
+
+/// The answer an agent gets on one tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Verdict {
+    pub decision: Decision,
+    /// The tool changed since its review, and the server's settings hold this caller for it.
+    pub changed: bool,
+    /// The tool changed, and that is why this is not what the rules alone give.
+    pub held_for_change: bool,
+}
+
+impl ServerAccess<'_> {
+    /// The final answer for `caller` on `tool`: the rules, the change settings, the plan and the owner's own agents.
+    pub fn verdict(&self, caller: &Caller, tool: &StoredTool, now: OffsetDateTime) -> Verdict {
+        let decide = |changed: bool| {
+            let tool = Tool {
+                name: tool.name.clone(),
+                risk: tool.risk,
+                changed,
+            };
+            let d = decide_with(caller, self.enabled, self.defaults, self.rules, &tool, now);
+            if changed {
+                // A change is new to an owner too: their own agent waits like everyone's until someone looks.
+                without_approvals(d, self.approvals)
+            } else {
+                for_caller(d, caller, self.approvals)
+            }
+        };
+        let skill = tool.name.starts_with(SKILL_PREFIX);
+        let held = if skill {
+            tool.changes != Changes::default()
+        } else {
+            self.changes.holds(caller, tool.changes)
+        };
+        let plain = decide(false);
+        if !held {
+            return Verdict {
+                decision: plain,
+                changed: false,
+                held_for_change: false,
+            };
+        }
+        let mut decision = decide(true);
+        if let (true, Decision::Approve { rule }) = (skill, decision) {
+            // A skill is read, never called: there is no call to hold, so it is hidden.
+            decision = Decision::Hide {
+                reason: HideReason::Denied,
+                rule,
+            };
+        }
+        Verdict {
+            decision,
+            changed: true,
+            held_for_change: decision.as_str() != plain.as_str(),
+        }
+    }
 }
 
 /// What a server's default gives a tool no exception covers.
@@ -445,7 +614,7 @@ fn from_default(d: TierDefaults, tool: &Tool) -> Decision {
 
 /// The decision without per-call approvals. Approving a call is an Enterprise feature
 /// (`Feature::McpApprovals`); a build or plan without it has nobody to ask, so a tool that would wait
-/// for a person (an `approve` rule, or an `allow` on a tool whose description changed) is hidden
+/// for a person (an `approve` rule, or an `allow` on a tool held because it changed) is hidden
 /// instead, by the same rule: never let it run unseen.
 pub fn without_approvals(d: Decision, approvals: bool) -> Decision {
     match d {

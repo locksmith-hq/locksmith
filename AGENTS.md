@@ -71,7 +71,7 @@ This repository is the free product, and it must build and run with nothing else
 - Never block unlock, export or reads because of licensing, billing or update failures. A workspace hold (`services/control-plane/src/holds.rs`) may stop changes, agents and the gateway relay, never unlock, export or reading.
 - A check in the API names a permission from `services/control-plane/src/authz.rs` (`org.require(Permission::...)`), never a role. A new route is listed in `src/authz/routes.rs` with what it asks for, or the API refuses it for everyone. `authz.lock` lists what each permission opens; a change there is the owner's to review.
 - Use Rust for anything that touches plaintext secrets, keys or proxies.
-- Any test that needs an AWS API (STS, S3, DynamoDB, SQS, Cognito, KMS...) runs against Floci (https://github.com/floci-io/floci, `floci` in compose, `localhost:4566`), never real AWS, moto or LocalStack.
+- Any test that needs an AWS API (STS, S3, DynamoDB, SQS, Cognito, KMS...) runs against Floci (https://github.com/floci-io/floci, `floci` in compose, `localhost:4566`), never real AWS, moto or LocalStack. One exception: the cloud role tests (`tests/playwright/fixtures/clouds.ts`) stand in for AWS and Google themselves, because the gateway signs calls only to the real host names over TLS and the test checks those signatures.
 
 ## Logs, traces and alerts
 - Load the `writing-logs` skill (`.claude/skills/writing-logs`) before adding or changing a `tracing` call, span or error handling that logs. `just log-check` (in `just quick` and CI) refuses a field that would print `[REDACTED]`, a Debug of a request, body or config, and an id under an old dotted name.

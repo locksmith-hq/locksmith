@@ -109,8 +109,7 @@ pub struct ProviderInfo {
     pub config: Vec<ProviderField>,
     /// What a sync picks on the provider's side (a repository, an app, a path).
     pub scope: Vec<ProviderField>,
-    /// The scope fields the connection check needs (a repository-scoped token is checked on its repository): a new
-    /// connection gives them in `check_scope`. Empty when the sign-in is checked alone.
+    /// The scope fields the connection check uses once a sync names them. A new connection needs none of them.
     pub check_scope: Vec<String>,
     /// The scope fields with a picker: `GET /v1/connections/{id}/options/{field}` lists their choices.
     pub options: Vec<String>,
@@ -719,8 +718,8 @@ pub struct NewConnection {
     pub config: BTreeMap<String, String>,
     #[serde(default)]
     pub credentials: BTreeMap<String, CredentialRef>,
-    /// Where the check signs in when the provider checks on a target (a repository-scoped token): the first sync's
-    /// scope fields named by the provider's `check_scope`. Ignored by providers that check the sign-in alone.
+    /// Not needed: a connection is a sign-in, and each sync names its own target. Given, the sign-in is also tried on
+    /// this target (the scope fields named by the provider's `check_scope`). Never stored.
     #[serde(default)]
     pub check_scope: BTreeMap<String, String>,
     /// Whether every project of the workspace may use it. Without it: yes when a workspace owner or admin connects,
@@ -966,14 +965,21 @@ fn decides_targets(org: OrgBinding) -> bool {
 /// How long the gateway may take to read a check after it was written.
 const CHECK_WINDOW_SECS: f64 = 60.0;
 
-/// The target a check signs in on: the scope fields the provider's check names, from `given`. Empty when the provider
-/// checks the sign-in alone.
+/// The target a check signs in on: the scope fields the provider's check names, from `given`. Empty when `given` names
+/// none of them: a connection belongs to no target, so its sign-in is checked alone.
 fn check_target(
     m: &Manifest,
     given: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, ApiError> {
     let mut out = BTreeMap::new();
-    for name in m.check_scope_fields() {
+    let fields = m.check_scope_fields();
+    if fields
+        .iter()
+        .all(|n| given.get(n).is_none_or(|v| v.trim().is_empty()))
+    {
+        return Ok(out);
+    }
+    for name in fields {
         let f = m
             .scope
             .fields
@@ -999,6 +1005,13 @@ fn check_target(
         out.insert(name, v);
     }
     Ok(out)
+}
+
+/// Whether the gateway can try the sign-in now. It cannot for a provider whose check has to name a target
+/// ([`Manifest::check_needs_target`]) before a sync gives one: that connection is saved `unchecked`, and its first
+/// sync says whether the sign-in works.
+fn can_check(m: &Manifest, target: &BTreeMap<String, String>) -> bool {
+    !target.is_empty() || !m.check_needs_target()
 }
 
 /// What a person reads when the gateway could not sign in: the provider's name and what to look at, never the
@@ -1332,25 +1345,28 @@ pub async fn create_connection(
         Some(wanted) => wanted,
         None => org.has(Permission::ConnectionsManage),
     };
-    // Connect means verified (CV-1): the gateway signs in with it before anything is saved.
-    verify(
-        &state,
-        org,
-        &m,
-        Draft {
-            project_id: input.project_id,
-            connection_id: None,
-            provider: input.provider.clone(),
-            auth_method: input.auth_method.clone(),
-            config: config.clone(),
-            credentials: creds.clone(),
-            scope: target,
-            options_field: None,
-            target_by_admin: decides_targets(org),
-            health: false,
-        },
-    )
-    .await?;
+    // Connect means verified (CV-1): the gateway signs in with it before anything is saved, wherever it can.
+    let checked = can_check(&m, &target);
+    if checked {
+        verify(
+            &state,
+            org,
+            &m,
+            Draft {
+                project_id: input.project_id,
+                connection_id: None,
+                provider: input.provider.clone(),
+                auth_method: input.auth_method.clone(),
+                config: config.clone(),
+                credentials: creds.clone(),
+                scope: target,
+                options_field: None,
+                target_by_admin: decides_targets(org),
+                health: false,
+            },
+        )
+        .await?;
+    }
     let binder = org;
     let org_id = org.org_id;
     let actor = org.actor();
@@ -1378,7 +1394,9 @@ pub async fn create_connection(
                     "INSERT INTO integration_connections \
                          (org_id, project_id, name, provider, auth_method, config, credentials, created_by, \
                           target_by_admin, all_projects, checked_at, status, status_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, now(), 'ok', now()) RETURNING id",
+                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, \
+                         CASE WHEN $11 THEN now() END, CASE WHEN $11 THEN 'ok' ELSE 'unchecked' END, \
+                         CASE WHEN $11 THEN now() END) RETURNING id",
                 )
                 .bind(org_id)
                 .bind(input.project_id)
@@ -1390,6 +1408,7 @@ pub async fn create_connection(
                 .bind(me)
                 .bind(decides_targets(binder))
                 .bind(all_projects)
+                .bind(checked)
                 .fetch_one(&mut *c)
                 .await?;
                 follow_instance(c, binder, &m, &config, &creds).await?;
@@ -1600,8 +1619,9 @@ pub async fn update_connection(
     let binder = org;
     // A change of settings or sign-in is checked first (CV-1): the gateway signs in with the new ones before they are
     // saved. A rename alone needs no check.
-    let checked = input.config.is_some() || input.credentials.is_some();
-    if checked {
+    let changed = input.config.is_some() || input.credentials.is_some();
+    let mut checked = false;
+    if changed {
         let access = state.access(org);
         let (config, credentials, given) = (
             input.config.clone(),
@@ -1667,7 +1687,10 @@ pub async fn update_connection(
                 })
             })
             .await?;
-        verify(&state, org, &m, draft).await?;
+        checked = can_check(&m, &draft.scope);
+        if checked {
+            verify(&state, org, &m, draft).await?;
+        }
     }
     let access = state.access(org);
     let conn = state
@@ -1705,10 +1728,10 @@ pub async fn update_connection(
                 sql::query(
                     "UPDATE integration_connections SET name = $2, config = $3::jsonb, credentials = $4::jsonb, \
                          target_by_admin = CASE WHEN $5::boolean IS NULL THEN target_by_admin ELSE $5 END, \
-                         checked_at = CASE WHEN $6 THEN now() ELSE checked_at END, \
-                         status = CASE WHEN $6 THEN 'ok' ELSE status END, \
-                         status_reason = CASE WHEN $6 THEN NULL ELSE status_reason END, \
-                         status_at = CASE WHEN $6 THEN now() ELSE status_at END, updated_at = now() \
+                         checked_at = CASE WHEN $6 THEN now() WHEN $7 THEN NULL ELSE checked_at END, \
+                         status = CASE WHEN $6 THEN 'ok' WHEN $7 THEN 'unchecked' ELSE status END, \
+                         status_reason = CASE WHEN $7 THEN NULL ELSE status_reason END, \
+                         status_at = CASE WHEN $6 THEN now() WHEN $7 THEN NULL ELSE status_at END, updated_at = now() \
                      WHERE id = $1",
                 )
                 .bind(connection_id)
@@ -1718,6 +1741,8 @@ pub async fn update_connection(
                 // A change of settings (where the connection points) takes the role of whoever made it.
                 .bind(input.config.as_ref().map(|_| decides_targets(binder)))
                 .bind(checked)
+                // New settings or sign-in that could not be tried: what was known of the old ones no longer holds.
+                .bind(changed)
                 .execute(&mut *c)
                 .await?;
                 follow_instance(c, binder, &m, &config, &creds).await?;
@@ -1801,12 +1826,13 @@ pub async fn check_connection(
                 .await?
                 .map(|t| from_json(Some(t)))
                 .unwrap_or_default();
-                let scope = check_target(&m, &used).map_err(|_| {
-                    ApiError::unprocessable(format!(
+                let scope = check_target(&m, &used)?;
+                if !can_check(&m, &scope) {
+                    return Err(ApiError::unprocessable(format!(
                         "{} checks the sign-in on what a sync writes to: add a sync first",
                         m.name
-                    ))
-                })?;
+                    )));
+                }
                 Ok::<_, ApiError>((
                     m,
                     Draft {

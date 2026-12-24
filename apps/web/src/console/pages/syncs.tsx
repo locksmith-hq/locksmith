@@ -200,9 +200,15 @@ function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionI
   if (listed && !typed && choices && choices.length > 0)
     return (
       <Field>
-        <FieldLabel required>{f.label}</FieldLabel>
+        <FieldLabel required={f.required}>{f.label}</FieldLabel>
         {/* Nothing is chosen for the person: secrets go only where they pick. */}
-        <Dropdown name={name} placeholder={`Choose a ${f.label.toLowerCase()}`} required aria-label={f.label}>
+        <Dropdown
+          name={name}
+          placeholder={`Choose a ${f.label.toLowerCase()}`}
+          required={f.required}
+          aria-label={f.label}
+        >
+          {!f.required && <Option value={NONE}>None</Option>}
           {choices.map((c) => (
             <Option key={c.id} value={c.id}>
               {c.name === c.id ? c.name : `${c.name} (${c.id})`}
@@ -210,7 +216,7 @@ function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionI
           ))}
         </Dropdown>
         <FieldDescription>
-          Not listed?{" "}
+          {f.help && `${f.help} `}Not listed?{" "}
           <Button type="button" variant="link" className="h-auto p-0" onClick={() => setTyped(true)}>
             Type the id
           </Button>
@@ -227,12 +233,16 @@ function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionI
   );
 }
 
+/** What a picker that may stay empty sends for "None": no id starts with a space, and a choice cannot be empty. */
+const NONE = " none";
+
 /** The plain values a form gave for `fields` under `prefix`. Empty ones are left out. */
 const valuesOf = (form: FormData, fields: ProviderField[], prefix: string) =>
   Object.fromEntries(
     fields
-      .map((f) => [f.name, String(form.get(`${prefix}.${f.name}`) ?? "").trim()] as const)
-      .filter(([, v]) => v !== ""),
+      .map((f) => [f.name, String(form.get(`${prefix}.${f.name}`) ?? "")] as const)
+      .filter(([, v]) => v !== NONE && v.trim() !== "")
+      .map(([name, v]) => [name, v.trim()]),
   );
 
 /** Import: copy the keys the sync's place holds into its environment, sealed by the gateway. */
@@ -345,6 +355,7 @@ export function SyncModal({
   onMade: (y: LiveSync) => void;
 }) {
   const envs = envsOf(project);
+  const asksProject = !!onProject && projects.length > 1;
   const [connId, setConnId] = useState(connectionId ?? connections[0]?.id ?? "");
   const conn = connections.find((c) => c.id === connId);
   const provider = providers.find((p) => p.id === conn?.provider);
@@ -392,7 +403,9 @@ export function SyncModal({
             <ModalTitle>{fresh && conn ? `Sync to ${conn.name}` : "Add a sync"}</ModalTitle>
             <ModalDescription>
               {fresh
-                ? "Connected and checked. Now choose what to copy there."
+                ? conn?.status === "ok"
+                  ? "Connected and checked. Now choose what to copy there."
+                  : "Connected. The first sync checks the sign-in. Now choose what to copy there."
                 : "Copy one environment to a place in a connected system."}
             </ModalDescription>
             <DocsLink topic="integrations" />
@@ -406,27 +419,30 @@ export function SyncModal({
         onSubmit={submit}
         steps={[
           {
-            name: "Secrets",
+            name: "Details",
             body: (
               <>
-                {onProject && projects.length > 1 && (
+                {/* Side by side when both are asked, so the step fits. */}
+                <div className={asksProject ? "grid gap-5 sm:grid-cols-2" : "contents"}>
+                  {asksProject && (
+                    <Field>
+                      <FieldLabel required>Project</FieldLabel>
+                      <Dropdown aria-required value={project} onChange={onProject} aria-label="Project">
+                        {projects.map((x) => (
+                          <Option key={x}>{x}</Option>
+                        ))}
+                      </Dropdown>
+                    </Field>
+                  )}
                   <Field>
-                    <FieldLabel required>Project</FieldLabel>
-                    <Dropdown aria-required value={project} onChange={onProject} aria-label="Project">
-                      {projects.map((x) => (
-                        <Option key={x}>{x}</Option>
+                    <FieldLabel required>Environment</FieldLabel>
+                    <Dropdown aria-required key={project} name="env" aria-label="Environment">
+                      {envs.map((e) => (
+                        <Option key={e}>{e}</Option>
                       ))}
                     </Dropdown>
                   </Field>
-                )}
-                <Field>
-                  <FieldLabel required>Environment</FieldLabel>
-                  <Dropdown aria-required key={project} name="env" aria-label="Environment">
-                    {envs.map((e) => (
-                      <Option key={e}>{e}</Option>
-                    ))}
-                  </Dropdown>
-                </Field>
+                </div>
                 <Field>
                   <FieldLabel htmlFor="sync-prefix">Name prefix</FieldLabel>
                   <Input id="sync-prefix" name="prefix" maxLength={64} placeholder="APP_" autoComplete="off" />
@@ -434,13 +450,7 @@ export function SyncModal({
                     Put before every key name. <code>{"{env}"}</code> and <code>{"{project}"}</code> become the names.
                   </FieldDescription>
                 </Field>
-              </>
-            ),
-          },
-          {
-            name: "Destination",
-            body: (
-              <>
+                {/* Here for every system: the next step holds only the target it asks for. */}
                 <Field>
                   <FieldLabel required>Connection</FieldLabel>
                   <Dropdown aria-required value={connId} onChange={setConnId} aria-label="Connection">
@@ -459,6 +469,13 @@ export function SyncModal({
                     </FieldDescription>
                   )}
                 </Field>
+              </>
+            ),
+          },
+          {
+            name: "Destination",
+            body: (
+              <>
                 {provider?.scope.map((f) => (
                   <ScopeField
                     key={`${connId}.${f.name}`}

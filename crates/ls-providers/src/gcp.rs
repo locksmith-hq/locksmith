@@ -224,6 +224,10 @@ impl Provider for GcpSecretManagerProvider {
 
     /// Lists one secret: proves the token, the project and the list permission.
     async fn check(&self, scope: &Scope) -> Result<(), ProviderError> {
+        // A connection no sync uses yet names no project: that Google gave the token is the proof.
+        if field(scope, "project_id").is_none() && field(scope, "location").is_none() {
+            return Ok(());
+        }
         let mut url = self.url(scope, &[])?;
         url.query_pairs_mut().append_pair("pageSize", "1");
         self.rest.call(Method::GET, url, None).await?;

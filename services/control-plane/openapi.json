@@ -8978,7 +8978,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Where the check signs in when the provider checks on a target (a repository-scoped token): the first sync's\nscope fields named by the provider's `check_scope`. Ignored by providers that check the sign-in alone.",
+            "description": "Not needed: a connection is a sign-in, and each sync names its own target. Given, the sign-in is also tried on\nthis target (the scope fields named by the provider's `check_scope`). Never stored.",
             "propertyNames": {
               "type": "string"
             },
@@ -13033,7 +13033,7 @@
             "type": "string"
           },
           "check_scope": {
-            "description": "The scope fields the connection check needs (a repository-scoped token is checked on its repository): a new\nconnection gives them in `check_scope`. Empty when the sign-in is checked alone.",
+            "description": "The scope fields the connection check uses once a sync names them. A new connection needs none of them.",
             "items": {
               "type": "string"
             },

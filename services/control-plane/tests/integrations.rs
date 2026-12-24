@@ -261,7 +261,6 @@ async fn a_google_account_without_the_workspace_s_suffix_is_refused_by_name() {
             "credentials": { "service_account_email": {
                 "text": format!("{account}@acme-production.iam.gserviceaccount.com")
             } },
-            "check_scope": { "project_id": "acme-production" },
         })
     };
     let refused = as_org()
@@ -356,7 +355,7 @@ async fn the_provider_list_has_the_built_in_providers() {
         github["check_scope"],
         json!(["environment", "owner", "repository"])
     );
-    assert_eq!(github["options"], json!(["repository", "environment"]));
+    assert_eq!(github["options"], json!(["repository"]));
 }
 
 #[tokio::test]
@@ -1333,15 +1332,42 @@ async fn a_provider_that_checks_on_a_target_needs_it_at_connect() {
         "auth_method": "api-key",
         "credentials": { "token": { "secret_id": s.token_secret } },
     });
+    // A repository's token cannot be tried before a sync names the repository: it connects, and says so.
+    let made =
+        s.w.anonymous()
+            .dev(s.org)
+            .post("/v1/connections", bb.clone())
+            .await
+            .expect(StatusCode::CREATED)
+            .body;
+    assert_eq!(made["status"], "unchecked");
+    assert!(made["checked_at"].is_null() && made["status_at"].is_null());
+    let one = format!("/v1/connections/{}", made["id"].as_str().unwrap());
+    s.w.anonymous()
+        .dev(s.org)
+        .post(&format!("{one}/check"), json!({}))
+        .await
+        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    let changed =
+        s.w.anonymous()
+            .dev(s.org)
+            .patch(&one, json!({ "credentials": bb["credentials"] }))
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    assert_eq!(changed["status"], "unchecked");
+    assert!(
+        s.checks.asked.lock().unwrap().is_empty(),
+        "no check without its target"
+    );
+    // Half a target is a mistake, not a connection without one.
+    bb["name"] = json!("Web repository, tried");
+    bb["check_scope"] = json!({ "workspace": "acme" });
     s.w.anonymous()
         .dev(s.org)
         .post("/v1/connections", bb.clone())
         .await
         .expect(StatusCode::BAD_REQUEST);
-    assert!(
-        s.checks.asked.lock().unwrap().is_empty(),
-        "no check without its target"
-    );
     bb["check_scope"] = json!({ "workspace": "acme", "repo_slug": "web" });
     s.w.anonymous()
         .dev(s.org)
@@ -1357,6 +1383,48 @@ async fn a_provider_that_checks_on_a_target_needs_it_at_connect() {
             .unwrap();
     let scope: Value = serde_json::from_str(&scope).unwrap();
     assert_eq!(scope, json!({ "workspace": "acme", "repo_slug": "web" }));
+}
+
+/// A connection is a sign-in: GitHub, which writes to a repository, is connected and checked again without naming one.
+#[tokio::test]
+async fn a_connection_needs_no_repository_and_is_checked_without_one() {
+    let s = setup("int-no-target").await;
+    let made =
+        s.w.anonymous()
+            .dev(s.org)
+            .post(
+                "/v1/connections",
+                json!({
+                    "project_id": s.project,
+                    "name": "GitHub",
+                    "provider": "github",
+                    "auth_method": "api-key",
+                    "credentials": { "token": { "secret_id": s.token_secret } },
+                }),
+            )
+            .await
+            .expect(StatusCode::CREATED)
+            .body;
+    assert_eq!(made["status"], "ok");
+    let checked =
+        s.w.anonymous()
+            .dev(s.org)
+            .post(
+                &format!("/v1/connections/{}/check", made["id"].as_str().unwrap()),
+                json!({}),
+            )
+            .await
+            .expect(StatusCode::OK)
+            .body;
+    assert_eq!(checked["status"], "ok");
+    let mut c = s.w.pg.admin().await;
+    let scopes: Vec<String> =
+        sql::query_scalar("SELECT scope::text FROM integration_checks WHERE org_id = $1")
+            .bind(s.org)
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(scopes, ["{}", "{}"]);
 }
 
 #[tokio::test]
@@ -2602,7 +2670,6 @@ async fn a_github_app_install_is_used_only_by_a_github_app_connection_to_github_
             "auth_method": method,
             "config": config,
             "credentials": { "token": cred },
-            "check_scope": { "owner": "acme", "repository": "web" },
         })
     };
     // Never as a typed token, never from a project secret, never toward another host than GitHub's own API.
@@ -2619,15 +2686,9 @@ async fn a_github_app_install_is_used_only_by_a_github_app_connection_to_github_
             json!({ "api_url": "https://github.attacker.example/api/v3" }),
         ),
     ] {
-        let refused = me()
-            .post("/v1/connections", bad)
+        me().post("/v1/connections", bad)
             .await
-            .expect(StatusCode::BAD_REQUEST)
-            .body;
-        assert!(
-            !refused["detail"].as_str().unwrap().contains("check_scope"),
-            "{refused}"
-        );
+            .expect(StatusCode::BAD_REQUEST);
     }
     me().post("/v1/connections", conn("github-app", by_ref, json!({})))
         .await
@@ -3339,7 +3400,6 @@ async fn an_oauth_sign_in_for_the_workspace_is_sealed_to_its_own_key() {
             "provider": "gitlab",
             "auth_method": "oauth2",
             "credentials": { "token": { "credential_ref": done["credential_ref"] } },
-            "check_scope": { "project": "acme/web" },
         })
     };
     me().post("/v1/connections", conn(Some(s.project)))

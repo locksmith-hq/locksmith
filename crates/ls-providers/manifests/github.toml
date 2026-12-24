@@ -46,9 +46,10 @@ fields = [
 ]
 
 [native]
-# The check reads the target's public key, so it is made on the target.
+# Once a sync names a target, the check reads that target's public key.
 check_scope = ["owner", "repository", "environment"]
-options = ["repository", "environment"]
+# No picker for the environment: a picker runs before the repository it belongs to is known.
+options = ["repository"]
 
 [limits]
 # GitHub allows about 80 content-creating requests a minute; writes are kept a second apart.

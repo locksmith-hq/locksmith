@@ -48,6 +48,8 @@ pub struct Aws {
     pub replicated: Arc<Mutex<BTreeSet<String>>>,
     /// Operations throttled the next time they are called.
     pub throttled: Arc<Mutex<BTreeSet<String>>>,
+    /// The key's policy does not cover listing every parameter.
+    pub describe_denied: Arc<Mutex<bool>>,
     /// Operations called, in order.
     pub calls: Arc<Mutex<Vec<String>>>,
     /// The session token a request must carry and sign, when set.
@@ -237,6 +239,10 @@ impl Aws {
     fn parameter_store(&self, op: &str, b: &Value) -> ResponseTemplate {
         let mut p = self.params.lock().unwrap();
         match op {
+            "DescribeParameters" if *self.describe_denied.lock().unwrap() => {
+                error("AccessDeniedException")
+            }
+            "DescribeParameters" => ok(json!({"Parameters": []})),
             "GetParametersByPath" => {
                 let max = b.get("MaxResults").and_then(Value::as_u64).unwrap_or(10) as usize;
                 let Some(path) = text(b, "Path").filter(|p| p.starts_with('/')) else {
@@ -616,6 +622,30 @@ async fn a_wrong_secret_key_is_an_auth_error() {
         err(p.check(&sm_scope(&server, "a/")).await),
         ProviderError::Auth
     );
+}
+
+/// Before a sync names a path, a good key is told from a bad one even when its policy covers only its own paths.
+#[tokio::test]
+async fn parameter_store_checks_a_sign_in_without_a_path() {
+    let no_path = |server: &MockServer| {
+        Scope::new()
+            .config("region", REGION)
+            .config("endpoint", &server.uri())
+    };
+    for denied in [false, true] {
+        let fake = Aws::default();
+        *fake.describe_denied.lock().unwrap() = denied;
+        let server = serve(fake).await;
+        aws("aws-parameter-store", SECRET, None)
+            .check(&no_path(&server))
+            .await
+            .unwrap();
+        let wrong = aws("aws-parameter-store", "not-the-key", None);
+        assert_eq!(
+            err(wrong.check(&no_path(&server)).await),
+            ProviderError::Auth
+        );
+    }
 }
 
 #[tokio::test]

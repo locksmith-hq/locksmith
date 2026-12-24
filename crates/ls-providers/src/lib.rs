@@ -57,8 +57,8 @@ pub trait Provider: Send + Sync {
     fn manifest(&self) -> &Manifest;
 
     /// Proves the credential and settings work, with one cheap call and nothing written. `scope` carries the
-    /// connection's settings only. A provider that cannot tell answers [`ProviderError::Unsupported`], and a connection
-    /// to it is never saved (owner decision CV-1).
+    /// connection's settings, and the target of one of its syncs when it has any. A provider that cannot tell answers
+    /// [`ProviderError::Unsupported`], and a connection to it is never saved (owner decision CV-1).
     async fn check(&self, scope: &Scope) -> Result<(), ProviderError> {
         let _ = scope;
         Err(ProviderError::Unsupported)

@@ -45,7 +45,7 @@ test("an AWS role's name is skipped, also when existing secrets are replaced", a
   fireEvent.change(screen.getByLabelText("Paste"), { target: { value: "EXISTING=v4\nAWS_DEPLOY=x" } });
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
   fireEvent.click(screen.getByRole("switch"));
-  expect(screen.getByText("AWS role, has no value")).toBeTruthy();
+  expect(screen.getByText("Cloud role, has no value")).toBeTruthy();
   expect(screen.getByText("1 to import, 1 skipped.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Import 1 secret" }));
   await waitFor(() => expect(onImported).toHaveBeenCalled());

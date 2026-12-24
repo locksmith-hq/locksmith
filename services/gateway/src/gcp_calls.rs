@@ -127,16 +127,14 @@ pub(crate) fn refused(method: &Method, url: &Url, headers: &HeaderMap) -> Option
     if crate::approvals::method_override(headers).is_some() {
         return Some(Refusal::Method);
     }
-    // The API's name is one of the labels before `googleapis.com`, next to a region or `mtls`; a regional address may
-    // start with the region instead (`us-central1-sts`).
-    let serves = |name: &str| {
-        api.split('.').any(|label| {
-            label == name
-                || label
-                    .strip_suffix(name)
-                    .is_some_and(|region| region.ends_with('-'))
-        })
+    // The API's name stands beside a region, `mtls` or the name of a private endpoint: `us-central1-sts`,
+    // `sts.us-east1.rep`, `sts-office.p`. Before `storage` is a bucket's name, which says nothing.
+    let api = if api.ends_with(".storage") {
+        "storage"
+    } else {
+        api
     };
+    let serves = |name: &str| api.split(['.', '-']).any(|part| part == name);
     if CREDENTIAL_APIS.iter().any(|name| serves(name)) {
         return Some(Refusal::Credential);
     }
@@ -150,6 +148,9 @@ pub(crate) fn refused(method: &Method, url: &Url, headers: &HeaderMap) -> Option
     let makes_one = !reads
         // Keys of a service account, and tokens signed in its name.
         && ((serves("iam") && (path.contains("key") || path.contains(":sign")))
+            // The same calls, should a host that serves several APIs answer them too.
+            || (path.contains("serviceaccounts/")
+                && ["/keys", ":sign", ":generate"].iter().any(|call| path.contains(call)))
             // Keys of a storage user: the JSON API's path, and the XML API's `POST /?Action=CreateAccessKey`.
             || path.contains("hmackey")
             || (*method == Method::POST && serves("storage") && path.is_empty()));

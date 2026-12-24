@@ -79,6 +79,8 @@ fn a_token_goes_only_to_google_s_apis() {
         "https://compute.googleapis.com/compute/v1/projects/p/zones/z/instances",
         "https://europe-west1-aiplatform.googleapis.com/v1/projects/p",
         "https://my-bucket.storage.googleapis.com/report.csv",
+        "https://acme-sts.storage.googleapis.com/report.csv",
+        "https://storage-office.p.googleapis.com/storage/v1/b/x/o",
         // Words of the refused names where they mean something else.
         "https://firestore.googleapis.com/v1/projects/p/keys",
         "https://storage.googleapis.com/b/batch/keys",
@@ -120,6 +122,15 @@ fn a_call_that_answers_a_credential_is_refused() {
         (
             "POST",
             "https://sts.us-east1.rep.googleapis.com/v1/token".into(),
+        ),
+        // A private endpoint's address in the customer's own network.
+        (
+            "POST",
+            format!("https://iamcredentials-office.p.googleapis.com/v1/{account}:signBlob"),
+        ),
+        (
+            "POST",
+            format!("https://www.googleapis.com/v1/{account}:generateIdToken"),
         ),
         ("GET", "https://oauth2.googleapis.com/tokeninfo".into()),
         (

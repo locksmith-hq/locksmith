@@ -40,12 +40,15 @@ use crate::share_rewrap::ShareRewrap;
 use crate::sync_run::SyncRunner;
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// What a request gets after the longest wait for the database, so one that woke it is still answered.
+const AFTER_WAKING: Duration = Duration::from_secs(5);
 /// A person running a sync waits for the gateway, which answers within 50 s (its `RUN_LIMIT`); the control plane's
 /// own call to it gives up at 60 s ([`crate::sync_run`]).
 pub const SYNC_RUN_TIMEOUT: Duration = Duration::from_secs(70);
 
-/// How long a request may take: [`SYNC_RUN_TIMEOUT`] for `POST /v1/syncs/{id}/run`, else [`REQUEST_TIMEOUT`].
-fn request_timeout(method: &Method, path: &str) -> Duration {
+/// How long a request may take: [`SYNC_RUN_TIMEOUT`] for `POST /v1/syncs/{id}/run`, else [`REQUEST_TIMEOUT`],
+/// or longer when `db_wait`, the wait for a database that may be paused, needs it.
+fn request_timeout(method: &Method, path: &str, db_wait: Duration) -> Duration {
     let mut parts = path.trim_end_matches('/').split('/');
     let sync_run = method == Method::POST
         && matches!(
@@ -55,13 +58,17 @@ fn request_timeout(method: &Method, path: &str) -> Duration {
     if sync_run {
         SYNC_RUN_TIMEOUT
     } else {
-        REQUEST_TIMEOUT
+        REQUEST_TIMEOUT.max(db_wait + AFTER_WAKING)
     }
 }
 
 /// `408` when the handler takes longer than [`request_timeout`] allows.
-async fn timeout(req: Request, next: axum::middleware::Next) -> Response {
-    let limit = request_timeout(req.method(), req.uri().path());
+async fn timeout(
+    State(db_wait): State<Duration>,
+    req: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let limit = request_timeout(req.method(), req.uri().path(), db_wait);
     match tokio::time::timeout(limit, next.run(req)).await {
         Ok(res) => res,
         Err(_) => {
@@ -935,7 +942,10 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
                     .on_failure(()),
             )
             .layer(PropagateRequestIdLayer::new(id_header))
-            .layer(axum::middleware::from_fn(timeout))
+            .layer(axum::middleware::from_fn_with_state(
+                edge.db().wait(),
+                timeout,
+            ))
             .layer(axum::middleware::from_fn_with_state(
                 edge.clone(),
                 crate::http_guard::guard,
@@ -1077,20 +1087,26 @@ mod loopback_tests {
 #[cfg(test)]
 mod timeout_tests {
     use super::*;
+    use crate::db::PoolSettings;
 
     #[test]
     fn only_running_a_sync_waits_longer() {
+        let usual = PoolSettings::default().acquire_timeout;
+        let limit = |method: Method, path: &str| request_timeout(&method, path, usual);
         let id = "/v1/syncs/0190a0b0-0000-7000-8000-000000000000/run";
-        assert_eq!(request_timeout(&Method::POST, id), SYNC_RUN_TIMEOUT);
-        assert_eq!(request_timeout(&Method::GET, id), REQUEST_TIMEOUT);
-        assert_eq!(
-            request_timeout(&Method::POST, "/v1/syncs/x/run/more"),
-            REQUEST_TIMEOUT
-        );
-        assert_eq!(
-            request_timeout(&Method::POST, "/v1/syncs//run"),
-            REQUEST_TIMEOUT
-        );
-        assert_eq!(request_timeout(&Method::POST, "/v1/syncs"), REQUEST_TIMEOUT);
+        assert_eq!(limit(Method::POST, id), SYNC_RUN_TIMEOUT);
+        assert_eq!(limit(Method::GET, id), REQUEST_TIMEOUT);
+        assert_eq!(limit(Method::POST, "/v1/syncs/x/run/more"), REQUEST_TIMEOUT);
+        assert_eq!(limit(Method::POST, "/v1/syncs//run"), REQUEST_TIMEOUT);
+        assert_eq!(limit(Method::POST, "/v1/syncs"), REQUEST_TIMEOUT);
+    }
+
+    #[test]
+    fn a_request_outlasts_the_wait_for_a_paused_database() {
+        let wait = PoolSettings::on_demand().acquire_timeout;
+        let limit = request_timeout(&Method::GET, "/v1/projects", wait);
+        assert!(limit > wait);
+        // The gateway waits 50 s for this API and a CDN in front of it 60 s.
+        assert!(limit < Duration::from_secs(50));
     }
 }

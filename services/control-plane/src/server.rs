@@ -158,7 +158,12 @@ where
     // /readyz stays 503 until then and whenever Postgres stops answering.
     // With LOCKSMITH_MIGRATE_ON_START=0 nothing here migrates or takes the migration lock: the
     // deployment ran `locksmith-migrate` before starting this version.
-    let mut database = Database::connect_lazy(app_options, PoolSettings::default());
+    let pool = if config.db_on_demand {
+        PoolSettings::on_demand()
+    } else {
+        PoolSettings::default()
+    };
+    let mut database = Database::connect_lazy(app_options, pool);
     let Ok(mut embedded) = embed().await else {
         return ExitCode::FAILURE;
     };

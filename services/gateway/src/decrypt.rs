@@ -121,13 +121,20 @@ pub const SIGNED_TOKEN_HEADER: &str = "x-locksmith-authorization";
 /// Names the address of the caller a control-plane call is made for (unsigned, like the token header).
 pub const CLIENT_IP_HEADER: &str = "x-locksmith-client-ip";
 
+/// How long one call to the API may take.
+const API_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The same for an API that sleeps when idle: its database may need 40 s to wake
+/// (`ls_control_plane::db::PoolSettings::on_demand`), and the API answers after that.
+const WAKING_API_TIMEOUT: Duration = Duration::from_secs(50);
+
 impl ControlPlane {
     pub fn new(
         base: Url,
         org_id: Uuid,
         token: SecretString,
     ) -> Result<Self, http_client::ClientBuildError> {
-        let client = http_client::build_for_api(Duration::from_secs(3), Duration::from_secs(10))?;
+        let client = http_client::build_for_api(Duration::from_secs(3), API_TIMEOUT)?;
         Ok(Self {
             client,
             base,
@@ -196,6 +203,16 @@ impl ControlPlane {
     pub fn with_sigv4(mut self, signer: Arc<AwsSigner>) -> Self {
         self.sigv4 = Some(signer);
         self
+    }
+
+    /// Wait for an API that sleeps when idle, so the call that wakes it is answered instead of refused.
+    pub fn waiting_for_wake(self) -> Result<Self, http_client::ClientBuildError> {
+        self.with_timeout(WAKING_API_TIMEOUT)
+    }
+
+    fn with_timeout(mut self, timeout: Duration) -> Result<Self, http_client::ClientBuildError> {
+        self.client = http_client::build_for_api(Duration::from_secs(3), timeout)?;
+        Ok(self)
     }
 
     /// A request to `path` with the service token, the org header and, for a body, the JSON
@@ -1080,6 +1097,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(status, 204);
+    }
+
+    /// The API answers only once its database is awake: a call that waits for that is answered, and the wait is longer
+    /// than the API's own.
+    #[tokio::test]
+    async fn a_call_waits_for_an_api_that_is_waking() {
+        let cp = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(204).set_delay(Duration::from_millis(700)))
+            .mount(&cp)
+            .await;
+        let ask = |c: ControlPlane| async move {
+            c.internal_post_json("/internal/v1/x", b"{}".to_vec(), 1024)
+                .await
+        };
+        let hurried = client(&cp).with_timeout(Duration::from_millis(100));
+        assert!(ask(hurried.unwrap()).await.is_err());
+        let (status, _) = ask(client(&cp).waiting_for_wake().unwrap()).await.unwrap();
+        assert_eq!(status, 204);
+        assert!(
+            WAKING_API_TIMEOUT > ls_control_plane::db::PoolSettings::on_demand().acquire_timeout
+        );
     }
 
     fn client(cp: &MockServer) -> ControlPlane {

@@ -1,5 +1,5 @@
-import { agent } from "../helpers";
-import { AGENT_ID_ENV, AGENT_SECRET_ENV, lit } from "../render";
+import { agent, pythonSignIn } from "../helpers";
+import { lit } from "../render";
 import type { Integration } from "../types";
 
 export const openaiAgents: Integration = {
@@ -21,13 +21,7 @@ from agents import Agent
 from agents.mcp import MCPServerStreamableHttp
 from mcp.client.oauth import ClientCredentialsAuth
 
-sign_in = ClientCredentialsAuth(
-    ${lit(t.url)},
-    issuer=${lit(t.issuer)},
-    client_id=os.environ["${AGENT_ID_ENV}"],
-    client_secret=os.environ["${AGENT_SECRET_ENV}"],
-    scopes=["agent"],
-)
+${pythonSignIn(t)}
 
 locksmith = MCPServerStreamableHttp(name=${lit(t.name)}, params={"url": ${lit(t.url)}, "auth": sign_in})
 

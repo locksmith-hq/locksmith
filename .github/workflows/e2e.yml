@@ -5,6 +5,8 @@ name: e2e
 # production is faked (upstream services, MCP servers, agents). One workflow, tiered by trigger:
 #   - main (after every merge), nightly, by hand: every project and every test;
 #   - a pull request with the `e2e` label: the fast tier, the console and the API (no `gateway` project, no `@slow`).
+#   - nightly and by hand, also `frameworks`: the code the console shows for each agent framework, with the newest
+#     release of each, and the official MCP conformance tests.
 # A failure on main or in the nightly opens an issue (`report`).
 # The selfhost and upgrade stacks run in the `image` workflow, with the image they test.
 on:
@@ -75,20 +77,81 @@ jobs:
             target/e2e-dev/
           retention-days: 7
 
-  # A red run on main or the nightly opens one issue (or adds to the one that is open), so it is seen the same day; the
-  # next green run closes it.
+  # In a job of its own: it installs other people's newest packages, so it can write nothing, and it fails when one of
+  # them changes, which says nothing about a merge.
+  frameworks:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Sign in to GHCR (prebuilt stack images)
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: bash scripts/apt-install.sh libssl-dev pkg-config
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The e2e job's build, read only: what this job installs must not reach another job's cache.
+          shared-key: e2e
+          save-if: false
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      # The console imports the built design system and API client.
+      - run: npx turbo run build --filter=@locksmith/web^...
+      - run: npx playwright install --with-deps chromium
+        working-directory: tests/playwright
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - run: just e2e dev --project=frameworks
+        env:
+          CI: "1"
+          E2E_FRAMEWORKS: "1"
+          E2E_IMAGE_REGISTRY: ghcr.io/${{ github.repository_owner }}/locksmith-dev
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: frameworks
+          path: |
+            tests/playwright/playwright-report/
+            tests/playwright/test-results/
+            target/e2e-dev/
+          retention-days: 7
+
+  # A red run on main or the nightly opens one issue per suite (or adds to the one that is open), so it is seen the same
+  # day; the next green run closes it.
   report:
-    needs: e2e
+    needs: [e2e, frameworks]
     if: always() && (github.event_name == 'push' || github.event_name == 'schedule')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    strategy:
+      matrix:
+        include:
+          - suite: e2e
+            title: End-to-end tests fail on main
+          - suite: frameworks
+            title: An agent framework no longer connects
     permissions:
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RESULT: ${{ needs.e2e.result }}
-      TITLE: End-to-end tests fail on main
+      RESULT: ${{ needs[matrix.suite].result }}
+      SUITE: ${{ matrix.suite }}
+      TITLE: ${{ matrix.title }}
       OWNER: tomer555
       RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -97,7 +160,7 @@ jobs:
             --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
           case "$RESULT" in
             failure)
-              body="The \`e2e\` run of ${GITHUB_SHA:0:9} failed: $RUN"
+              body="The \`$SUITE\` run of ${GITHUB_SHA:0:9} failed: $RUN"
               if [ -n "$open" ]; then
                 gh issue comment "$open" --body "$body"
               else

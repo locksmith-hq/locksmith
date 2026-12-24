@@ -20,11 +20,12 @@ faked, inside the test worker:
 | A third-party API the gateway relays to | An HTTPS echo service that records each request (`upstream`) | `fixtures/mocks.ts` |
 | A third-party MCP server a workspace connects | The MCP SDK's server with a read tool and a destructive one (`mcpUpstream`) | `fixtures/mocks.ts` |
 | An agent framework (Claude Code, an SDK app) | The official MCP SDK client on the gateway's `/mcp` (`AgentClient`) | `fixtures/agent-client.ts` |
+| An agent framework, for real | The code the console shows, with the framework's newest release (project `frameworks`, nightly) | `backend/frameworks/program.ts` |
 | The hosted shared gateway | `locksmith-gateway` in token mode on the stack's Valkey (`gateways`) | `fixtures/gateways.ts` |
 | A person creating things in the console | API calls with the dev-only org header (`workspace`) | `fixtures/workspace.ts` |
 
 Never fake a Locksmith service or its store to make a test pass, and never reach the internet: a test that needs an
-outside service gets a mock here.
+outside service gets a mock here (only `backend/frameworks` installs packages, in a nightly job of its own).
 
 **Why HTTPS mocks:** bindings take `https://` origins only, and the gateway checks certificates against the system
 trust store. `tests/playwright/stacks/mock-tls.sh` makes a local CA that may sign only `127.0.0.1`. On macOS trust it

@@ -323,9 +323,9 @@ async fn a_token_is_handed_out_as_the_service_account_and_written_down_first() {
 #[tokio::test]
 async fn a_token_lasts_fifteen_minutes_unless_asked_and_never_longer_than_the_grant() {
     let google = google(exchanged()).await;
-    let capped = Grant {
+    let capped = |secs| Grant {
         scope: Some(AwsGrantScope {
-            max_duration_secs: Some(1200),
+            max_duration_secs: Some(secs),
             ..scope(&["*"], &["*"])
         }),
         ..everything()
@@ -333,10 +333,12 @@ async fn a_token_lasts_fifteen_minutes_unless_asked_and_never_longer_than_the_gr
     for (grant, asked, secs) in [
         (everything(), json!({}), 900),
         (
-            capped,
+            capped(1200),
             json!({"secret_id": VEND, "duration_secs": 3600}),
             1200,
         ),
+        (capped(300), json!({}), 300),
+        (capped(300), json!({"duration_secs": 900}), 300),
     ] {
         let h = harness(handing_out(), grant, Some(access(&google)));
         let (status, answer) = ask(&h, asked).await;

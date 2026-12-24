@@ -1094,12 +1094,16 @@ impl NewRelayEvent {
                     "`region` is for `aws.credentials.*` only",
                 ));
             }
+            // AWS has a shortest session. A Google token lasts as little as its grant says.
+            let shortest = if self.kind.is_aws() { 900 } else { 1 };
             match self.duration_secs {
-                Some(d) if (900..=3600).contains(&d) => {
+                Some(d) if (shortest..=3600).contains(&d) => {
                     attrs = attrs.int(attr::DURATION_SECS, i64::from(d));
                 }
                 Some(_) => {
-                    return Err(ApiError::validation("`duration_secs` must be 900 to 3600"));
+                    return Err(ApiError::validation(
+                        "`duration_secs` must be 900 to 3600, or 1 to 3600 for Google Cloud",
+                    ));
                 }
                 None if matches!(
                     self.kind,

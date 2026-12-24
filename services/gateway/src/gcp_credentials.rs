@@ -62,15 +62,13 @@ fn allows_everything(scope: &AwsGrantScope) -> bool {
     all(&scope.actions) && all(&scope.resources)
 }
 
+/// The grant's cap holds also below the shortest lifetime an agent can ask for: Google, unlike AWS, has no minimum.
 fn lifetime(scope: &AwsGrantScope, requested: Option<u32>) -> u32 {
-    let cap = scope
-        .max_duration_secs
-        .unwrap_or(MAX_DURATION_SECS)
-        .min(MAX_DURATION_SECS);
+    let cap = scope.max_duration_secs.unwrap_or(MAX_DURATION_SECS);
     requested
         .unwrap_or(DEFAULT_DURATION_SECS)
         .min(cap)
-        .max(MIN_DURATION_SECS)
+        .min(MAX_DURATION_SECS)
 }
 
 /// The agent's active delegate grants on `secret_id`.

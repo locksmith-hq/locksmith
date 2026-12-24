@@ -204,7 +204,7 @@
       "GcpCredentialsRequest": {
         "properties": {
           "duration_secs": {
-            "description": "Requested lifetime; default 900, at most 3600, clamped to the grant",
+            "description": "Requested lifetime; default 900, at most 3600; a grant that allows less gets less",
             "minimum": 900,
             "type": [
               "integer",

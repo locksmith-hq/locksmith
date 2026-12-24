@@ -59,6 +59,9 @@ async fn smith(home: &Home, args: &[&str], script: &str) -> Output {
     let mut c = home.cmd(&all);
     c.env("HOME", &home.0)
         .env("GOOGLE_APPLICATION_CREDENTIALS", "/a/key.json")
+        .env("GOOGLE_CLOUD_KEYFILE_JSON", "/a/key.json")
+        .env("GCLOUD_KEYFILE_JSON", "/a/key.json")
+        .env("GOOGLE_BACKEND_CREDENTIALS", "/a/key.json")
         .env("NO_PROXY", "internal.example")
         .env_remove("CLOUDSDK_CONFIG");
     tokio::task::spawn_blocking(move || {
@@ -101,7 +104,7 @@ async fn the_command_finds_the_token_where_google_s_libraries_and_gcloud_look() 
            ask /computeMetadata/v1/universe/universe-domain
            cat "$CLOUDSDK_AUTH_ACCESS_TOKEN_FILE"; echo
            ls -l "$CLOUDSDK_AUTH_ACCESS_TOKEN_FILE" | cut -c1-10
-           echo "key=[$GOOGLE_APPLICATION_CREDENTIALS] ip=$([ "$GCE_METADATA_IP" = "$GCE_METADATA_HOST" ] && echo same) $METADATA_SERVER_DETECTION $NO_PROXY"
+           echo "key=[$(env | grep -c /a/key.json)] ip=$([ "$GCE_METADATA_IP" = "$GCE_METADATA_HOST" ] && echo same) $METADATA_SERVER_DETECTION $NO_PROXY"
            exit 7"#,
     )
     .await;
@@ -121,7 +124,7 @@ async fn the_command_finds_the_token_where_google_s_libraries_and_gcloud_look() 
             "googleapis.com",
             TOKEN,
             "-rw-------",
-            "key=[] ip=same assume-present internal.example,127.0.0.1",
+            "key=[0] ip=same assume-present internal.example,127.0.0.1",
         ]
     );
     assert!(!err(&o).contains("CANARY"));
@@ -130,7 +133,7 @@ async fn the_command_finds_the_token_where_google_s_libraries_and_gcloud_look() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_token_about_to_end_is_replaced_and_a_refusal_ends_it() {
-    let gw = gateway(token(TOKEN, 200)).await;
+    let gw = gateway(token(TOKEN, 3)).await;
     Mock::given(method("POST"))
         .and(path("/v1/gcp/credentials"))
         .respond_with(token(RENEWED, 900))
@@ -142,17 +145,19 @@ async fn a_token_about_to_end_is_replaced_and_a_refusal_ends_it() {
     let o = smith(
         &home,
         &[],
-        &format!("{ask}; {ask}; cat \"$CLOUDSDK_AUTH_ACCESS_TOKEN_FILE\""),
+        &format!("{ask}; sleep 3; {ask}; cat \"$CLOUDSDK_AUTH_ACCESS_TOKEN_FILE\""),
     )
     .await;
     let text = out(&o);
-    assert_eq!(text.matches(RENEWED).count(), 3, "{text}{}", err(&o));
-    assert!(!text.contains(TOKEN));
+    assert_eq!(text.matches(RENEWED).count(), 2, "{text}{}", err(&o));
+    assert_eq!(text.matches(TOKEN).count(), 1, "{text}");
 
     // The gateway stops handing them out: the last one is used until it ends, and then there is none.
     let gw = gateway(token(TOKEN, 2)).await;
     Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(403).set_body_string("SERVER_CANARY"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(
+            serde_json::json!({ "error": "approval_required", "message": "SERVER_CANARY" }),
+        ))
         .mount(&gw)
         .await;
     login(&home, &gw.uri());
@@ -160,7 +165,8 @@ async fn a_token_about_to_end_is_replaced_and_a_refusal_ends_it() {
     let text = out(&o);
     assert_eq!(text.matches(TOKEN).count(), 1, "{text}");
     assert!(text.trim_end().ends_with("end"));
-    assert!(err(&o).contains("gave no new"), "{}", err(&o));
+    let said = err(&o);
+    assert_eq!(said.matches("once it is approved").count(), 1, "{said}");
     assert!(!err(&o).contains("CANARY"));
 }
 

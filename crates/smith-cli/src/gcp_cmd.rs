@@ -49,9 +49,9 @@ pub struct RunArgs {
     cmd: Vec<String>,
 }
 
-/// A token is replaced when it has less than this left. Google's libraries ask again a few minutes before the end.
-const REFRESH_BEFORE_SECS: u64 = 300;
-/// After a refusal the gateway is not asked again for this long.
+/// A token is replaced when it has this left. Google's libraries ask again a few minutes before the end.
+const RENEW_BEFORE_SECS: u64 = 300;
+/// After a refusal the gateway is not asked again for this long, and longer after each further one, up to five times.
 const RETRY_AFTER_SECS: u64 = 60;
 /// Longest request line or header, and most headers, read from the command.
 const MAX_LINE: u64 = 8 * 1024;
@@ -60,9 +60,13 @@ const SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 const ROOT: &str = "/computeMetadata/v1/";
 
 /// Credentials the command would use instead of the gateway's.
-const OTHER_CREDENTIALS: [&str; 6] = [
+const OTHER_CREDENTIALS: [&str; 9] = [
     "GOOGLE_APPLICATION_CREDENTIALS",
+    // Terraform's provider reads the next three, and its `gcs` backend the fourth.
     "GOOGLE_CREDENTIALS",
+    "GOOGLE_CLOUD_KEYFILE_JSON",
+    "GCLOUD_KEYFILE_JSON",
+    "GOOGLE_BACKEND_CREDENTIALS",
     "GOOGLE_OAUTH_ACCESS_TOKEN",
     "CLOUDSDK_AUTH_ACCESS_TOKEN",
     "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
@@ -81,7 +85,8 @@ fn now() -> u64 {
 
 /// The token in use and where new ones come from.
 struct Tokens {
-    fetch: Box<dyn Fn() -> Option<GoogleToken> + Send + Sync>,
+    /// A new token, or what to tell the user.
+    fetch: Box<dyn Fn() -> Result<GoogleToken, String> + Send + Sync>,
     current: Mutex<Current>,
     /// `gcloud`'s token file.
     file: PathBuf,
@@ -89,8 +94,33 @@ struct Tokens {
 
 struct Current {
     token: GoogleToken,
-    /// The last time the gateway refused a new one.
-    refused_at: Option<u64>,
+    /// Seconds before its end at which the token is replaced.
+    renew_before: u64,
+    /// Since the last token: when the gateway gave no new one, how often in a row, and why.
+    refused: Option<(u64, u32, String)>,
+}
+
+impl Current {
+    fn new(token: GoogleToken) -> Self {
+        // A grant can allow less than the usual lifetime: such a token is used for most of it too.
+        let lifetime = token.expires_at.saturating_sub(now());
+        Self {
+            token,
+            renew_before: RENEW_BEFORE_SECS.min(lifetime / 3),
+            refused: None,
+        }
+    }
+
+    fn left(&self) -> u64 {
+        self.token.expires_at.saturating_sub(now())
+    }
+
+    fn due(&self) -> bool {
+        self.left() <= self.renew_before
+            && self.refused.as_ref().is_none_or(|(at, times, _)| {
+                now().saturating_sub(*at) >= RETRY_AFTER_SECS * u64::from((*times).min(5))
+            })
+    }
 }
 
 impl Tokens {
@@ -98,26 +128,24 @@ impl Tokens {
     /// gateway gives no other.
     fn get(&self) -> Option<(Zeroizing<String>, u64)> {
         let mut c = self.current.lock().unwrap_or_else(|e| e.into_inner());
-        let left = |t: &GoogleToken| t.expires_at.saturating_sub(now());
-        let tried = c
-            .refused_at
-            .is_some_and(|at| now().saturating_sub(at) < RETRY_AFTER_SECS);
-        if left(&c.token) < REFRESH_BEFORE_SECS && !tried {
+        if c.due() {
             match (self.fetch)() {
-                Some(token) => {
-                    c.token = token;
-                    c.refused_at = None;
+                Ok(token) => {
+                    *c = Current::new(token);
                     // A gcloud that finds the old file still works until that token ends.
                     let _ = write_token(&self.file, &c.token);
                 }
-                None => {
-                    if c.refused_at.replace(now()).is_none() {
-                        eprintln!("smith: the gateway gave no new Google Cloud credentials");
+                Err(why) => {
+                    let (times, said) =
+                        c.refused.take().map_or((0, None), |(_, n, w)| (n, Some(w)));
+                    if said.as_ref() != Some(&why) {
+                        eprintln!("smith: no new Google Cloud credentials: {why}");
                     }
+                    c.refused = Some((now(), times + 1, why));
                 }
             }
         }
-        let left = left(&c.token);
+        let left = c.left();
         (left > 0).then(|| (Zeroizing::new(c.token.access_token.to_string()), left))
     }
 }
@@ -407,13 +435,11 @@ pub fn run(c: GcpCmd) -> Result<ExitCode, Fail> {
         tokens: Tokens {
             // Read again each time: `smith login --agent` renews the agent's own token in the meantime.
             fetch: Box::new(move || {
-                let st = State::load_fresh().ok()?;
-                ls_connector::gcp_credentials(&st, secret_id.as_deref(), duration).ok()
+                let st = State::load_fresh().map_err(|e| e.message)?;
+                ls_connector::gcp_credentials(&st, secret_id.as_deref(), duration)
+                    .map_err(|e| e.message)
             }),
-            current: Mutex::new(Current {
-                token,
-                refused_at: None,
-            }),
+            current: Mutex::new(Current::new(token)),
             file: file.clone(),
         },
         child: OnceLock::new(),
@@ -447,10 +473,12 @@ pub fn run(c: GcpCmd) -> Result<ExitCode, Fail> {
                 let _ = server.child.set(id);
             }
             crate::run_cmd::forward_signals(child.id(), false, None);
-            // gcloud reads the file on its own, so it is renewed without being asked, for as long as a token lasts.
+            // gcloud reads the file on its own, so it is renewed without being asked, for as long as the command runs:
+            // after a sleep or an outage the next try can work again.
             let renewing = server.clone();
             std::thread::spawn(move || {
-                while renewing.tokens.get().is_some() {
+                loop {
+                    let _ = renewing.tokens.get();
                     std::thread::sleep(Duration::from_secs(30));
                 }
             });

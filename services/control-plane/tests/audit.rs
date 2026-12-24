@@ -213,6 +213,7 @@ async fn non_allow_listed_bodies_are_400() {
         json!({"kind": "relay.denied", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "region": "us-east-1"}),
         // Google Cloud events: a duration, and no region.
         json!({"kind": "gcp.credentials.issued", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7()}),
+        json!({"kind": "gcp.credentials.issued", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "duration_secs": 0}),
         json!({"kind": "gcp.credentials.issued", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "duration_secs": 900}),
         json!({"kind": "gcp.credentials.issued", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "region": "us-east-1", "duration_secs": 900}),
         json!({"kind": "gcp.credentials.denied", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7()}),
@@ -308,7 +309,7 @@ async fn cloud_credential_events_append_to_the_chain() {
         json!({"kind": "aws.credentials.denied", "outcome": "upstream_error", "agent_id": agent,
                "secret_id": secret, "region": "eu-west-2", "duration_secs": 1800}),
         json!({"kind": "gcp.credentials.issued", "outcome": "ok", "agent_id": agent,
-               "secret_id": secret, "duration_secs": 900}),
+               "secret_id": secret, "duration_secs": 300}),
         json!({"kind": "gcp.credentials.denied", "outcome": "no_grant", "agent_id": agent,
                "secret_id": secret}),
     ]
@@ -343,7 +344,7 @@ async fn cloud_credential_events_append_to_the_chain() {
         json!({"duration_secs": {"int": 900}, "region": {"host": "eu-west-2"}})
     );
     let google = rows[3].attrs.as_ref().unwrap().to_json();
-    assert_eq!(google, json!({"duration_secs": {"int": 900}}));
+    assert_eq!(google, json!({"duration_secs": {"int": 300}}));
     assert_eq!(
         rows[0].target.as_deref(),
         Some(format!("secret:{secret}").as_str())

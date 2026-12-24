@@ -721,16 +721,17 @@ async fn an_on_demand_probe_turns_ready_without_a_request() {
     probe.abort();
 }
 
-/// The request that wakes a paused database (one that takes the connection and answers seconds later) waits for it with
-/// the on-demand settings, and is refused with the usual ones.
+/// The request that wakes a paused database (one that takes the connection and answers seconds later) is answered with
+/// the on-demand settings, even past the usual limit of a request, and is refused with the usual ones.
 #[tokio::test]
-async fn an_on_demand_pool_waits_for_a_database_that_is_waking() {
+async fn a_request_waits_for_an_on_demand_database_that_is_waking() {
     let pg = Pg::migrated().await;
+    let org = create_org(&pg.app_db(PoolSettings::default()), "Asleep").await;
     let real = pg.app();
     let upstream = (real.get_host().to_owned(), real.get_port());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let awake_at = tokio::time::Instant::now() + Duration::from_secs(5);
+    let awake_at = tokio::time::Instant::now() + app::REQUEST_TIMEOUT + Duration::from_secs(1);
     tokio::spawn(async move {
         while let Ok((mut client, _)) = listener.accept().await {
             let upstream = upstream.clone();
@@ -744,15 +745,18 @@ async fn an_on_demand_pool_waits_for_a_database_that_is_waking() {
     let ask = |settings| {
         let db = Database::connect_lazy(pg.app().host("127.0.0.1").port(port), settings);
         async move {
-            db.without_org(|c| Box::pin(async move { sql::query("SELECT 1").execute(c).await }))
+            let app = app::build(AppState::new(true, Arc::new(DbReadiness::new()), db));
+            let asked = Request::get("/v1/projects").header("x-locksmith-dev-org", org.to_string());
+            app.oneshot(asked.body(Body::empty()).unwrap())
                 .await
-                .map(|_| ())
+                .unwrap()
+                .status()
         }
     };
     let (usual, on_demand) =
         tokio::join!(ask(PoolSettings::default()), ask(PoolSettings::on_demand()));
-    assert!(matches!(usual, Err(sql::Error::PoolTimedOut)));
-    on_demand.expect("the request waits for the database");
+    assert_eq!(usual, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(on_demand, StatusCode::OK);
 }
 
 /// Task 3.1 (design decision 6): `secret_versions` is tenant-isolated, can only name a secret

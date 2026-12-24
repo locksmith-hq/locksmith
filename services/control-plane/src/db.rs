@@ -112,6 +112,8 @@ pub struct Database {
     background: bool,
     /// The slots of [`BACKGROUND_TRANSACTIONS`], shared by every clone.
     background_slots: Arc<Semaphore>,
+    /// How long a transaction waits for a connection.
+    wait: Duration,
     /// Told what each committed transaction changed; `None` where the server offers no live updates.
     live: Option<Live>,
 }
@@ -172,6 +174,7 @@ impl Database {
             used: Arc::new(LastUse::new()),
             background: false,
             background_slots: Arc::new(Semaphore::new(BACKGROUND_TRANSACTIONS)),
+            wait: settings.acquire_timeout,
             live: None,
         }
     }
@@ -183,6 +186,11 @@ impl Database {
             background: true,
             ..self.clone()
         }
+    }
+
+    /// How long a transaction waits for a connection, so for a paused database to wake.
+    pub fn wait(&self) -> Duration {
+        self.wait
     }
 
     /// Whether request code opened a transaction in the last `window`. With an on-demand database

@@ -8432,7 +8432,7 @@ export interface components {
              */
             expires_in: number;
             /** @description The agent's enrollment secret: mints new access tokens until the agent is deleted. */
-            refresh_token?: string;
+            refresh_token: string;
             token_type: string;
         };
         /** @description The token request, sent as a form (RFC 6749) or as JSON (the gateway's proxy). */

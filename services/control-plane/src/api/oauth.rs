@@ -646,7 +646,7 @@ pub struct OAuthToken {
     pub expires_in: u64,
     /// The agent's enrollment secret: mints new access tokens until the agent is deleted.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = String)]
+    #[schema(value_type = String, required = true)]
     refresh_token: Option<RefreshToken>,
 }
 

@@ -52,7 +52,7 @@ use ls_agent_token::limits::Effect;
 
 use crate::approvals::{HeldAction, Refused, Status};
 use crate::audit::{AuditError, CloseReason, EventKind, Outcome, RelayEvent, SessionClose};
-use crate::auth::AgentIdentity;
+use crate::auth::{AgentIdentity, AuthError};
 use crate::config::PgBinding;
 use crate::credential::{self, Credential, CredentialError, CredentialRequest};
 use crate::decrypt::DecryptError;
@@ -228,6 +228,14 @@ const UNREACHABLE: Refusal = Refusal::answer(
     "upstream_unreachable",
 );
 
+/// A token that could not be checked yet is not a bad one: `psql` would drop it and ask for another.
+fn token_refused(e: AuthError) -> Refusal {
+    match e {
+        AuthError::AccessUnavailable => NOT_READY,
+        _ => BAD_TOKEN,
+    }
+}
+
 impl From<io::Error> for Refusal {
     fn from(_: io::Error) -> Self {
         Self::Io
@@ -276,7 +284,7 @@ impl PgRelays {
                 }),
                 Err(NoApp::Token(e)) => {
                     tracing::info!(reason = e.as_str(), "pg: agent token refused");
-                    Err(BAD_TOKEN)
+                    Err(token_refused(e))
                 }
                 Err(NoApp::Unavailable) => Err(NOT_READY),
             },
@@ -616,7 +624,7 @@ impl PgListener {
             Ok(a) => a,
             Err(e) => {
                 tracing::info!(reason = e.as_str(), "pg: agent token refused");
-                return Err(BAD_TOKEN);
+                return Err(token_refused(e));
             }
         };
         drop(token);

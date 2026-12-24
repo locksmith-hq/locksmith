@@ -3265,7 +3265,7 @@ export interface paths {
         put?: never;
         /**
          * Exchange a code, a refresh token, client credentials or a workload authorization grant for an agent token
-         * @description Client credentials (`grant_type=client_credentials`) are an agent's id and its enrollment secret, in HTTP Basic or in the body: for an agent that runs without a user, through any standard OAuth client. A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered the same way: `access_token`, `token_type`, `expires_in` and no refresh token.
+         * @description Client credentials (`grant_type=client_credentials`) are an agent's id and its enrollment secret, in HTTP Basic or in the body: for an agent that runs without a user, through any standard OAuth client. The answer has `access_token`, `token_type` and `expires_in`, and no refresh token: the client asks again. A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered the same way: `access_token`, `token_type`, `expires_in` and no refresh token.
          */
         post: operations["create_oauth_token"];
         delete?: never;
@@ -8431,11 +8431,8 @@ export interface components {
              * @description Seconds until the access token expires (900).
              */
             expires_in: number;
-            /**
-             * @description The agent's enrollment secret: mints new access tokens until the agent is deleted. Absent with
-             *     `client_credentials`.
-             */
-            refresh_token?: string | null;
+            /** @description The agent's enrollment secret: mints new access tokens until the agent is deleted. */
+            refresh_token?: string;
             token_type: string;
         };
         /** @description The token request, sent as a form (RFC 6749) or as JSON (the gateway's proxy). */

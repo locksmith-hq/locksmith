@@ -250,9 +250,9 @@ export const agentNames = () => [...ids.agent.keys()];
 /** Gateway bindings as the Bindings page keeps them. */
 const bindingRows = (bs: GatewayBinding[]): Binding[] =>
   bs.map((b) => ({ id: b.id, kind: b.kind, name: b.name, spec: b.spec, source: b.source }));
-/** The console's name for an agent id, or the id itself for an agent it does not know. */
 /** An agent's own id (`agt_...`), which its code signs in with; undefined on sample data. */
 export const agentIdOf = (name: string): string | undefined => ids.agent.get(name);
+/** The console's name for an agent id, or the id itself for an agent it does not know. */
 export const agentNameOf = (agentId: string) => [...ids.agent].find(([, v]) => v === agentId)?.[0] ?? agentId;
 const orgRole = (role: string) => {
   const r = role.toLowerCase();

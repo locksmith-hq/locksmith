@@ -302,6 +302,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_control_plane_hears_the_clients_address_and_not_one_it_names_itself() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/oauth/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .mount(&server)
+            .await;
+        let app = router(cp(&server).await);
+        let meta = crate::client_meta::ClientMeta {
+            ip: Some("203.0.113.9".parse().unwrap()),
+            user_agent: None,
+        };
+        let r = Request::post("/v1/oauth/token")
+            .header(crate::decrypt::CLIENT_IP_HEADER, "10.0.0.1")
+            .body(Body::from("grant_type=client_credentials"))
+            .unwrap();
+        let r = crate::client_meta::scope(meta, app.oneshot(r)).await;
+        assert_eq!(r.unwrap().status(), StatusCode::OK);
+        let sent = &server.received_requests().await.unwrap()[0];
+        let named: Vec<_> = sent
+            .headers
+            .get_all(crate::decrypt::CLIENT_IP_HEADER)
+            .iter()
+            .collect();
+        assert_eq!(named, ["203.0.113.9"]);
+    }
+
+    #[tokio::test]
     async fn an_oversized_or_malformed_registration_is_refused_here() {
         let server = MockServer::start().await;
         let app = router(cp(&server).await);

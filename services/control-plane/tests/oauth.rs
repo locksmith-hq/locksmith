@@ -11,10 +11,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::people::{Reply, World};
 use ls_control_plane::agent_token::{AgentTokenSigner, JwkSet, verify};
 use ls_control_plane::app::{AgentOAuth, AppState};
+use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::sql::{self, PgConnection};
 use ls_control_plane::project_access::{
     AccessFuture, Caller, OpenAccess, ProjectAccessSource, ProjectRole, ProjectScope,
 };
+use secrecy::SecretString;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -894,4 +896,52 @@ async fn an_agent_signs_in_with_its_id_and_enrollment_secret_until_it_is_deleted
         .expect(StatusCode::NO_CONTENT);
     let r = token(&w, &pairs).await.expect(StatusCode::UNAUTHORIZED);
     assert_eq!(r.body["error"], "invalid_client");
+}
+
+/// The gateway forwards a client's sign-in with its own service token in `Authorization`, and names the client's
+/// address, which nobody else may do.
+#[tokio::test]
+async fn a_sign_in_the_gateway_forwards_is_checked_against_the_agents_own_address() {
+    const SERVICE: &str = "0123456789abcdef0123456789abcdef";
+    let w = World::start_with(|s| {
+        configure(s).with_service_token(ServiceToken::new(SecretString::from(SERVICE)))
+    })
+    .await;
+    let o = org(&w, "machine-3").await;
+    let (office, _, secret) = enrolled(&w, o.id, "office").await;
+    let body = json!({
+        "grant_type": "client_credentials", "client_id": office, "client_secret": secret,
+    });
+    let gateway = format!("Bearer {SERVICE}");
+    let send = async |auth: &str, named: Option<&str>, own: &str| {
+        let mut call = w
+            .anonymous()
+            .header("authorization", auth)
+            .header("x-forwarded-for", own);
+        if let Some(ip) = named {
+            call = call.header("x-locksmith-client-ip", ip);
+        }
+        call.post(TOKEN, body.clone()).await.status
+    };
+    // No allow-list: the gateway's own token beside the body is not a second client credential.
+    assert_eq!(send(&gateway, None, "10.0.0.5").await, StatusCode::OK);
+
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE agent_credentials SET allowed_cidrs = '{203.0.113.0/24,10.0.0.0/8}' WHERE org_id = $1",
+    )
+    .bind(o.id)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let (inside, outside) = (Some("203.0.113.9"), Some("198.51.100.7"));
+    let refused = StatusCode::UNAUTHORIZED;
+    // The gateway's own address is in the list; the agent's is what counts.
+    assert_eq!(send(&gateway, outside, "10.0.0.5").await, refused);
+    assert_eq!(send(&gateway, None, "10.0.0.5").await, refused);
+    assert_eq!(send(&gateway, Some("nope"), "10.0.0.5").await, refused);
+    assert_eq!(send(&gateway, inside, "10.0.0.5").await, StatusCode::OK);
+    // Anyone else who names an address is not believed.
+    let stranger = "Bearer 0123456789abcdef0123456789abcdeF";
+    assert_eq!(send(stranger, inside, "198.51.100.7").await, refused);
 }

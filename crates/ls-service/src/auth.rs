@@ -54,7 +54,8 @@ pub fn basic(value: &[u8]) -> Option<(String, SecretString)> {
     let (id, secret) = std::str::from_utf8(&pair).ok()?.split_once(':')?;
     let decode = |s: &str| {
         // One nameless form value, so `+` and `%XX` are undone the way a form does it.
-        let form = Zeroizing::new(format!("={}", s.replace('&', "%26")));
+        let escaped = Zeroizing::new(s.replace('&', "%26"));
+        let form = Zeroizing::new(format!("={}", escaped.as_str()));
         url::form_urlencoded::parse(form.as_bytes())
             .next()
             .map(|(_, v)| v.into_owned())

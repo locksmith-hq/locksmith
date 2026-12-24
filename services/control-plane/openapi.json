@@ -10633,11 +10633,8 @@
             "type": "integer"
           },
           "refresh_token": {
-            "description": "The agent's enrollment secret: mints new access tokens until the agent is deleted. Absent with\n`client_credentials`.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "The agent's enrollment secret: mints new access tokens until the agent is deleted.",
+            "type": "string"
           },
           "token_type": {
             "type": "string"
@@ -34897,7 +34894,7 @@
     },
     "/v1/oauth/token": {
       "post": {
-        "description": "Client credentials (`grant_type=client_credentials`) are an agent's id and its enrollment secret, in HTTP Basic or in the body: for an agent that runs without a user, through any standard OAuth client. A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered the same way: `access_token`, `token_type`, `expires_in` and no refresh token.",
+        "description": "Client credentials (`grant_type=client_credentials`) are an agent's id and its enrollment secret, in HTTP Basic or in the body: for an agent that runs without a user, through any standard OAuth client. The answer has `access_token`, `token_type` and `expires_in`, and no refresh token: the client asks again. A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered the same way: `access_token`, `token_type`, `expires_in` and no refresh token.",
         "operationId": "create_oauth_token",
         "requestBody": {
           "content": {

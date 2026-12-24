@@ -107,7 +107,27 @@ fn location(headers: &HeaderMap) -> Option<String> {
     clean(&parts.join(", "), 128)
 }
 
+/// Where the gateway names the caller of a sign-in request it forwards. Believed only beside the gateway's service token.
+pub const FORWARDED_IP_HEADER: &str = "x-locksmith-client-ip";
+
 impl Caller {
+    /// The same caller, or the one the gateway names when it is the gateway that sends this request: its own address
+    /// says nothing about the agent. A gateway that names none leaves none, so an allow-list refuses.
+    pub fn behind_gateway(mut self, state: &AppState, headers: &HeaderMap) -> Self {
+        let from_gateway = state.service_token().is_some_and(|t| {
+            headers
+                .get(axum::http::header::AUTHORIZATION)
+                .and_then(|v| crate::auth::bearer(v.as_bytes()))
+                .is_some_and(|presented| t.matches(presented))
+        });
+        if from_gateway {
+            self.ip = header(headers, FORWARDED_IP_HEADER)
+                .and_then(|v| v.trim().parse::<IpAddr>().ok())
+                .map(|a| a.to_canonical().to_string());
+        }
+        self
+    }
+
     pub fn of(peer: Option<IpAddr>, headers: &HeaderMap, trusted: Option<&HeaderName>) -> Self {
         Self {
             ip: resolve(peer, headers, trusted).map(|a| a.to_string()),

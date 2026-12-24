@@ -644,10 +644,9 @@ pub struct OAuthToken {
     pub token_type: &'static str,
     /// Seconds until the access token expires (900).
     pub expires_in: u64,
-    /// The agent's enrollment secret: mints new access tokens until the agent is deleted. Absent with
-    /// `client_credentials`.
+    /// The agent's enrollment secret: mints new access tokens until the agent is deleted.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<String>)]
+    #[schema(value_type = String)]
     refresh_token: Option<RefreshToken>,
 }
 
@@ -867,7 +866,17 @@ async fn client_credentials(
     ip: Option<String>,
 ) -> Result<Response, ApiError> {
     let in_body = f.remove("client_secret");
-    let (client_id, secret) = match headers.get(header::AUTHORIZATION) {
+    // A header of another scheme is not the client's when the body has its secret: the gateway forwards a client with
+    // its own service token there.
+    let basic = |v: &HeaderValue| {
+        v.as_bytes()
+            .get(..6)
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"basic "))
+    };
+    let header = headers
+        .get(header::AUTHORIZATION)
+        .filter(|v| in_body.is_none() || basic(v));
+    let (client_id, secret) = match header {
         Some(_) if in_body.is_some() => {
             return Ok(oauth_error(
                 "invalid_request",
@@ -908,7 +917,7 @@ async fn client_credentials(
     operation_id = "create_oauth_token",
     tag = "oauth",
     summary = "Exchange a code, a refresh token, client credentials or a workload authorization grant for an agent token",
-    description = "Client credentials (`grant_type=client_credentials`) are an agent's id and its enrollment secret, in HTTP Basic or in the body: for an agent that runs without a user, through any standard OAuth client. A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered the same way: `access_token`, `token_type`, `expires_in` and no refresh token.",
+    description = "Client credentials (`grant_type=client_credentials`) are an agent's id and its enrollment secret, in HTTP Basic or in the body: for an agent that runs without a user, through any standard OAuth client. The answer has `access_token`, `token_type` and `expires_in`, and no refresh token: the client asks again. A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered the same way: `access_token`, `token_type`, `expires_in` and no refresh token.",
     request_body(content = OAuthTokenRequest, content_type = "application/x-www-form-urlencoded"),
     responses(
         (status = 200, description = "Tokens", body = OAuthToken,
@@ -926,6 +935,7 @@ pub async fn token(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let oauth = configured(&state)?.clone();
+    let from = from.behind_gateway(&state, &headers);
     let f = fields(&headers, &body);
     let grant = f.get("grant_type").map(|g| g.expose_secret().to_owned());
     // Codes and refresh tokens of apps authorized on the hub MCP (`lshc_`, `lshr_`) go to the hub's grant.

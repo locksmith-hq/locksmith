@@ -33,25 +33,26 @@ export const PLAN_FEATURE = "urn:locksmith:problem:plan-feature";
 export const problemOf = (e: unknown): string | undefined =>
   (e as { problem?: { type?: string } } | null)?.problem?.type;
 
-export const RISKS: { id: McpToolRisk; label: string; about: string }[] = [
-  { id: "unreviewed", label: "Not reviewed", about: "No rule that goes by risk covers it." },
-  { id: "read", label: "Query", about: "Only looks things up." },
-  { id: "write", label: "Change", about: "Creates or changes things." },
-  { id: "destructive", label: "Delete", about: "Deletes things, or can't be undone." },
+/** What a tool does: the API calls it the tool's risk. */
+export type Operation = Exclude<McpToolRisk, "unreviewed">;
+export const OPERATIONS: { id: Operation; label: string }[] = [
+  { id: "read", label: "Query" },
+  { id: "write", label: "Mutation" },
+  { id: "destructive", label: "Delete" },
 ];
-export const riskLabel = (r: McpToolRisk) => RISKS.find((x) => x.id === r)?.label ?? r;
+export const operationLabel = (o: Operation) => OPERATIONS.find((x) => x.id === o)?.label ?? o;
 
-/** The kinds a rule can cover, in plain words: MCP's own hints tell queries from changes, and a reviewer confirms. */
-export const KIND_CHOICES: { id: Exclude<McpToolRisk, "unreviewed">; label: string }[] = [
+/** The operations a rule can cover: MCP's own hints tell queries from mutations, and a reviewer confirms. */
+export const KIND_CHOICES: { id: Operation; label: string }[] = [
   { id: "read", label: "Queries only" },
-  { id: "write", label: "Queries and changes" },
+  { id: "write", label: "Queries and mutations" },
   { id: "destructive", label: "Everything, including deletes" },
 ];
 
 export const GRANT_MAX: { id: McpGrantMax; label: string }[] = [
   { id: "none", label: "Nothing" },
   { id: "read", label: "Queries only" },
-  { id: "write", label: "Queries and changes" },
+  { id: "write", label: "Queries and mutations" },
   { id: "destructive", label: "Everything, including deletes" },
 ];
 export const grantMaxLabel = (g: McpGrantMax) => GRANT_MAX.find((x) => x.id === g)?.label ?? g;
@@ -91,7 +92,7 @@ export const CALLER_KINDS: { id: CallerKind; label: string; about: string }[] = 
 ];
 export const REVIEWED_RISKS: { id: ReviewedRisk; label: string }[] = [
   { id: "read", label: "Queries" },
-  { id: "write", label: "Changes" },
+  { id: "write", label: "Mutations" },
   { id: "destructive", label: "Deletes" },
 ];
 
@@ -224,12 +225,16 @@ export function rulesBySubject(rules: readonly McpRule[]): SubjectGroup[] {
 export const expired = (r: Pick<McpRule, "expires_at">, nowMs = Date.now()) =>
   r.expires_at !== null && Date.parse(r.expires_at) <= nowMs;
 
-/** What the server says about a tool, as hints: never a review. */
-export function hintsOf(t: Pick<McpServerTool, "read_only_hint" | "destructive_hint">): string[] {
-  const out: string[] = [];
-  if (t.read_only_hint) out.push("Says it only reads");
-  if (t.destructive_hint) out.push("Says it may destroy data");
-  return out;
+/**
+ * The operation a tool shows: the one a reviewer gave it, else the one the server's own hints point to. Hints are only
+ * the server's word, so a tool that goes by them still waits for a review. `null` when nobody said.
+ */
+export function operationOf(t: Pick<McpServerTool, "risk" | "read_only_hint" | "destructive_hint">): Operation | null {
+  if (t.risk !== "unreviewed") return t.risk;
+  // The more careful reading wins when a server says both.
+  if (t.destructive_hint) return "destructive";
+  if (t.read_only_hint) return "read";
+  return t.read_only_hint === false || t.destructive_hint === false ? "write" : null;
 }
 
 /**
@@ -1116,6 +1121,7 @@ export function sampleState(secretId: string | null = null): SampleState {
           reviewed_at: null,
           description: "Merge a pull request, then delete its branch.",
           previous_description: "Merge a pull request.",
+          read_only_hint: false,
         }),
         tool("delete_repository", "destructive", { description: "Delete a repository and everything in it." }),
         tool("run_workflow", "unreviewed", {

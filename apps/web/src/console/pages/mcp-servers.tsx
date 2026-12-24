@@ -81,7 +81,8 @@ import {
   HIDE_ALL,
   PLAN_FEATURE,
   KIND_CHOICES,
-  RISKS,
+  OPERATIONS,
+  type Operation,
   SAMPLE_CATALOG,
   SAMPLE_REGISTRY,
   SUBJECTS,
@@ -97,7 +98,6 @@ import {
   formFromServer,
   formProblems,
   grantMaxLabel,
-  hintsOf,
   localDay,
   newRuleBody,
   newServerBody,
@@ -107,7 +107,8 @@ import {
   reasonLabel,
   serverIssues,
   STATUS_LABEL,
-  riskLabel,
+  operationLabel,
+  operationOf,
   ruleLabel,
   ruleProblems,
   rulesBySubject,
@@ -495,14 +496,17 @@ export function Problem({ message }: { message: string }) {
   ) : null;
 }
 
-function RiskBadge({ risk }: { risk: McpToolRisk }) {
-  return risk === "unreviewed" ? (
-    <Pill tone="warning">Not reviewed</Pill>
-  ) : (
-    <Badge variant={risk === "destructive" ? "destructive" : risk === "write" ? "secondary" : "outline"}>
-      {riskLabel(risk)}
+function OperationBadge({ operation }: { operation: Operation }) {
+  return (
+    <Badge variant={operation === "destructive" ? "destructive" : operation === "write" ? "secondary" : "outline"}>
+      {operationLabel(operation)}
     </Badge>
   );
+}
+
+/** A tool's reviewed operation, or that nobody reviewed it. */
+function RiskBadge({ risk }: { risk: McpToolRisk }) {
+  return risk === "unreviewed" ? <Pill tone="warning">Not reviewed</Pill> : <OperationBadge operation={risk} />;
 }
 
 function EffectBadge({ effect }: { effect: Effect }) {
@@ -1341,7 +1345,7 @@ function ToolsTab({
         say(
           risk === "unreviewed"
             ? `${skillName(t)} is back to not reviewed`
-            : `${skillName(t)} is now a ${riskLabel(risk).toLowerCase()} ${kind}`,
+            : `${skillName(t)} is now a ${operationLabel(risk).toLowerCase()} ${kind}`,
         );
       },
       (e: Error) => warn(e.message),
@@ -1372,73 +1376,87 @@ function ToolsTab({
             <TableHeader>
               <TableRow>
                 <TableHead>{words.column}</TableHead>
-                <TableHead>Server's hints</TableHead>
-                <TableHead>Risk</TableHead>
+                <TableHead>Operation</TableHead>
                 <TableHead>Reviewed</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {toolsInReviewOrder(tools).map((t) => (
-                <TableRow
-                  key={t.name}
-                  data-unreviewed={t.risk === "unreviewed" || undefined}
-                  className={t.risk === "unreviewed" ? "bg-muted/50" : undefined}
-                >
-                  <TableCell>
-                    <span className="grid gap-0.5">
-                      <span className="mono strong">{skillName(t)}</span>
-                      {t.title && <span className="text-xs text-muted-foreground">{t.title}</span>}
-                      {/* The server's own words about the tool: shown as plain text, never as markup. */}
-                      {changedSinceReview(t) ? (
-                        <>
-                          <span>
-                            <Pill tone="warning" title={`Changed ${ago(secs(t.changed_at!))}`}>
-                              {words.changed}
-                            </Pill>
-                          </span>
-                          <DescriptionChange before={t.previous_description} now={t.description} />
-                        </>
+              {toolsInReviewOrder(tools).map((t) => {
+                const operation = operationOf(t);
+                return (
+                  <TableRow
+                    key={t.name}
+                    data-unreviewed={t.risk === "unreviewed" || undefined}
+                    className={t.risk === "unreviewed" ? "bg-muted/50" : undefined}
+                  >
+                    <TableCell>
+                      <span className="grid gap-0.5">
+                        <span className="mono strong">{skillName(t)}</span>
+                        {t.title && <span className="text-xs text-muted-foreground">{t.title}</span>}
+                        {/* The server's own words about the tool: shown as plain text, never as markup. */}
+                        {changedSinceReview(t) ? (
+                          <>
+                            <span>
+                              <Pill tone="warning" title={`Changed ${ago(secs(t.changed_at!))}`}>
+                                {words.changed}
+                              </Pill>
+                            </span>
+                            <DescriptionChange before={t.previous_description} now={t.description} />
+                          </>
+                        ) : (
+                          t.description && (
+                            <ClampedText className="max-w-prose text-xs text-muted-foreground">
+                              {t.description}
+                            </ClampedText>
+                          )
+                        )}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      {admin ? (
+                        <Dropdown
+                          aria-label={`Operation of ${skillName(t)}`}
+                          placeholder="Not set"
+                          value={operation ?? ""}
+                          onChange={(v) => void review(t, v as McpToolRisk)}
+                        >
+                          {OPERATIONS.map((o) => (
+                            <Option key={o.id} value={o.id}>
+                              {o.label}
+                            </Option>
+                          ))}
+                          {t.risk !== "unreviewed" && <Option value="unreviewed">Clear review</Option>}
+                        </Dropdown>
+                      ) : operation ? (
+                        <OperationBadge operation={operation} />
                       ) : (
-                        t.description && (
-                          <ClampedText className="max-w-prose text-xs text-muted-foreground">
-                            {t.description}
-                          </ClampedText>
-                        )
+                        <span className="text-muted-foreground">Not set</span>
                       )}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <span className="flex flex-wrap gap-1">
-                      {hintsOf(t).map((h) => (
-                        <Badge key={h} variant="outline" className="font-normal">
-                          {h}
-                        </Badge>
-                      ))}
-                      {hintsOf(t).length === 0 && <span className="text-muted-foreground">—</span>}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    {admin ? (
-                      <Dropdown
-                        aria-label={`Risk of ${skillName(t)}`}
-                        value={t.risk}
-                        onChange={(v) => void review(t, v as McpToolRisk)}
-                      >
-                        {RISKS.map((r) => (
-                          <Option key={r.id} value={r.id}>
-                            {r.label}
-                          </Option>
-                        ))}
-                      </Dropdown>
-                    ) : (
-                      <RiskBadge risk={t.risk} />
-                    )}
-                  </TableCell>
-                  <TableCell className="small text-muted-foreground">
-                    {t.reviewed_at ? `${personName(t.reviewed_by)}, ${ago(secs(t.reviewed_at))}` : "—"}
-                  </TableCell>
-                </TableRow>
-              ))}
+                    </TableCell>
+                    <TableCell className="small text-muted-foreground">
+                      {t.risk === "unreviewed" ? (
+                        <span className="flex flex-wrap items-center gap-2">
+                          <Pill tone="warning">Not reviewed</Pill>
+                          {admin && operation && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-label={`Confirm ${skillName(t)} as ${operationLabel(operation)}`}
+                              onClick={() => void review(t, operation)}
+                            >
+                              Confirm
+                            </Button>
+                          )}
+                        </span>
+                      ) : t.reviewed_at ? (
+                        `${personName(t.reviewed_by)}, ${ago(secs(t.reviewed_at))}`
+                      ) : (
+                        "—"
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </div>

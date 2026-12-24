@@ -289,6 +289,9 @@ pub async fn prepare_with(
             }),
             ..Default::default()
         },
+        gcp: config.issuer.clone().map(|issuer| {
+            crate::gcp_calls::GcpAccess::new(issuer, oauth_http.clone(), Default::default())
+        }),
         upkeep: config.upkeep,
         // GW-2: the shared gateway pins a granted secret with no binding on its first relay.
         first_use_pins: config.bindings.is_none(),

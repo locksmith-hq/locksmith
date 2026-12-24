@@ -140,6 +140,8 @@ pub struct Relay {
     options: RelayOptions,
     git: crate::git::GitState,
     aws: crate::aws::AwsOptions,
+    /// Google Cloud access with no stored key; `None`: such a binding is refused.
+    gcp: Option<crate::gcp_calls::GcpAccess>,
     /// Short-lived credentials issued over MCP (m1-remote-mcp task 3.3).
     short_lived: crate::short_lived::ShortLivedStore,
     /// The agent-layer MCP client registry (task 4.2), read before a short-lived credential is
@@ -187,6 +189,7 @@ impl Relay {
             options,
             git: crate::git::GitState::default(),
             aws: crate::aws::AwsOptions::default(),
+            gcp: None,
             kms: None,
             approvals: None,
             console: None,
@@ -237,12 +240,17 @@ impl Relay {
             .and_then(|p| p.get(&secret_id).cloned())
     }
 
-    /// The AWS binding whose calls with `secret_id` the gateway signs; none when the secret has a relay binding.
-    fn aws_binding_for(&self, secret_id: Uuid) -> Option<&AwsBinding> {
-        match self.bindings.relay_for(secret_id) {
-            Some(_) => None,
-            None => self.bindings.aws_for_secret(secret_id),
+    /// The cloud binding whose calls with `secret_id` the gateway signs in; none when the secret has a relay binding.
+    fn cloud_binding_for(&self, secret_id: Uuid) -> Option<CloudBinding<'_>> {
+        if self.bindings.relay_for(secret_id).is_some() {
+            return None;
         }
+        let aws = self.bindings.aws_for_secret(secret_id);
+        aws.map(CloudBinding::Aws).or_else(|| {
+            self.bindings
+                .gcp_for_secret(secret_id)
+                .map(CloudBinding::Gcp)
+        })
     }
 
     /// Check short-lived credentials against the agent MCP client registry (task 4.2): a
@@ -321,6 +329,12 @@ impl Relay {
 
     pub(crate) fn kms(&self) -> Option<&Arc<dyn crate::kms::KmsSource>> {
         self.kms.as_ref()
+    }
+
+    /// Sign calls in to Google Cloud for bindings of a cloud role.
+    pub fn with_gcp(mut self, gcp: Option<crate::gcp_calls::GcpAccess>) -> Self {
+        self.gcp = gcp;
+        self
     }
 
     /// Replace the AWS route's options (D2): the STS endpoint override for tests and Floci.
@@ -669,6 +683,7 @@ impl Failure {
                     | "not_found"
                     | "role_refused"
                     | "aws_key_refused"
+                    | "gcp_refused"
             )
     }
 
@@ -922,8 +937,12 @@ async fn with_newest_version(
         .and_then(serde_json::Value::as_str)
         .and_then(|s| Uuid::parse_str(s).ok());
     // An AWS binding names the version it signs with, and a cloud role has none to name.
-    if let Some(aws) = id.and_then(|id| relay.aws_binding_for(id)) {
-        args.insert("version".to_owned(), serde_json::json!(aws.version));
+    if let Some(cloud) = id.and_then(|id| relay.cloud_binding_for(id)) {
+        let version = match cloud {
+            CloudBinding::Aws(aws) => aws.version,
+            CloudBinding::Gcp(_) => 1,
+        };
+        args.insert("version".to_owned(), serde_json::json!(version));
         let named = serde_json::to_vec(&serde_json::Value::Object(args));
         return (named.map_or(body, Bytes::from), false);
     }
@@ -980,11 +999,18 @@ async fn handle_scoped(
     let (body, unread) = with_newest_version(&relay, &agent, body).await;
     let req = match parse(&body, relay.options.max_request_body) {
         Ok(mut req) => {
-            if let Some(aws) = relay.aws_binding_for(req.secret_id) {
-                crate::aws_calls::drop_signing_headers(&mut req.headers);
-                if aws.sign_in == AwsSignIn::Role {
+            match relay.cloud_binding_for(req.secret_id) {
+                Some(CloudBinding::Aws(aws)) => {
+                    crate::aws_calls::drop_signing_headers(&mut req.headers);
+                    if aws.sign_in == AwsSignIn::Role {
+                        req.version = 0;
+                    }
+                }
+                Some(CloudBinding::Gcp(_)) => {
+                    req.headers.remove(reqwest::header::AUTHORIZATION);
                     req.version = 0;
                 }
+                None => {}
             }
             req
         }
@@ -1248,21 +1274,33 @@ async fn run(
     // 4. Binding and origin: refused before any fetch or unwrap. In the shared gateway a secret
     // with no binding of any kind gets a candidate from the request's `https` origin, pinned
     // after the attempt event (GW-2).
-    let aws = relay.aws_binding_for(req.secret_id);
+    let cloud = relay.cloud_binding_for(req.secret_id);
     let mut signed_for = None;
     let (binding, first_use) = match bound {
         Some(b) => (b, false),
-        // Calls the gateway signs: the host must be one of AWS's own service addresses.
-        None if let Some(aws) = aws => {
-            let scope = crate::aws_calls::scope(aws, &req.url)
-                .ok_or_else(|| denied().with_message(NOT_AN_AWS_ADDRESS))?;
-            signed_for = Some((aws, scope));
-            let to_aws = Binding {
+        // Calls the gateway signs in: the host must be one of the cloud's own service addresses.
+        None if let Some(cloud) = cloud => {
+            signed_for = Some(match cloud {
+                CloudBinding::Aws(aws) => {
+                    let scope = crate::aws_calls::scope(aws, &req.url)
+                        .ok_or_else(|| denied().with_message(NOT_AN_AWS_ADDRESS))?;
+                    SignedFor::Aws(aws, scope)
+                }
+                CloudBinding::Gcp(gcp) => {
+                    if let Some(why) =
+                        crate::gcp_calls::refused(&req.method, &req.url, &req.headers)
+                    {
+                        return Err(denied().with_message(gcp_refusal(why)));
+                    }
+                    SignedFor::Gcp(gcp)
+                }
+            });
+            let to_cloud = Binding {
                 secret_id: req.secret_id,
                 origin: req.url.origin().ascii_serialization(),
                 ..Binding::default()
             };
-            (to_aws, false)
+            (to_cloud, false)
         }
         None if relay.pinner.is_some() && !relay.bindings.binds(req.secret_id) => (
             crate::pin::candidate(req.secret_id, &req.url).ok_or_else(denied)?,
@@ -1322,7 +1360,7 @@ async fn run(
             ),
         );
     }
-    if signed_for.is_some()
+    if matches!(signed_for, Some(SignedFor::Aws(..)))
         && crate::aws_calls::hides_an_action(&req.method, &req.url, &req.headers, &req.body)
         && crate::grants::limited(&grants, req.secret_id, crate::grants::MODE_RELAY, now)
     {
@@ -1450,7 +1488,7 @@ async fn run(
         relay.internal_hosts()
     };
     #[cfg(test)]
-    let (binding, req) = to_test_endpoint(relay, signed_for.is_some(), binding, req);
+    let (binding, req) = to_test_endpoint(relay, signed_for.as_ref(), binding, req);
     let target = egress::check_with(&binding, &req.url, relay.resolver.as_ref(), internal)
         .await
         .map_err(|e| match e {
@@ -1500,25 +1538,29 @@ async fn run(
         pin_first_use(relay, agent_id, &binding).await?;
     }
 
-    // 7. Sign the call for AWS, or decrypt every secret the binding names.
-    let built = if let Some((aws, scope)) = &signed_for {
-        let creds = crate::aws_calls::session(relay, agent_id, aws)
-            .await
-            .map_err(|f| Failure::new(f.outcome, f.status, f.slug))?;
-        aws_credential(&creds, scope, &req, target.url())
-    } else {
-        let mut values = std::collections::HashMap::new();
-        for (id, version) in &versions {
-            let v = relay
-                .decryptor
-                .decrypt(*id, *version)
+    // 7. Sign the call in to its cloud, or decrypt every secret the binding names.
+    let built = match &signed_for {
+        Some(SignedFor::Aws(aws, scope)) => {
+            let creds = crate::aws_calls::session(relay, agent_id, aws)
                 .await
-                .map_err(decrypt_failure)?;
-            values.insert(*id, v);
+                .map_err(|f| Failure::new(f.outcome, f.status, f.slug))?;
+            aws_credential(&creds, scope, &req, target.url())
         }
-        // 8. Build the credential, then drop the values; the redactor knows every secret part and
-        // every composed form.
-        credential(relay, &binding, &versions, &values, target.url()).await
+        Some(SignedFor::Gcp(gcp)) => gcp_credential(relay, gcp, target.url()).await,
+        None => {
+            let mut values = std::collections::HashMap::new();
+            for (id, version) in &versions {
+                let v = relay
+                    .decryptor
+                    .decrypt(*id, *version)
+                    .await
+                    .map_err(decrypt_failure)?;
+                values.insert(*id, v);
+            }
+            // 8. Build the credential, then drop the values; the redactor knows every secret part and
+            // every composed form.
+            credential(relay, &binding, &versions, &values, target.url()).await
+        }
     };
     let Credential {
         inject,
@@ -1652,6 +1694,74 @@ fn decrypt_failure(e: DecryptError) -> Failure {
     }
 }
 
+/// A binding whose calls the gateway signs in to a cloud, with no credential for the agent.
+#[derive(Clone, Copy)]
+enum CloudBinding<'a> {
+    Aws(&'a AwsBinding),
+    Gcp(&'a crate::gcp_calls::GcpBinding),
+}
+
+/// The cloud a call is signed in to, once its address passed.
+enum SignedFor<'a> {
+    Aws(&'a AwsBinding, crate::aws_calls::Scope),
+    Gcp(&'a crate::gcp_calls::GcpBinding),
+}
+
+/// What an agent is told about a call that a Google Cloud role is not used for.
+fn gcp_refusal(why: crate::gcp_calls::Refusal) -> &'static str {
+    use crate::gcp_calls::Refusal;
+    match why {
+        Refusal::Address => {
+            "The gateway uses this Google Cloud role only with an https address of a Google API, such as \
+             https://storage.googleapis.com. Do not retry with another URL."
+        }
+        Refusal::Credential => {
+            "This call would answer a Google credential, and agents never get one. Send the API call you need the \
+             credential for through the gateway instead."
+        }
+        Refusal::Method => {
+            "Send the call with the method it is meant to run, not with a header that names another."
+        }
+        Refusal::Batch => {
+            "A batch call carries other calls the gateway cannot check. Send them one at a time."
+        }
+    }
+}
+
+/// The access token of a Google Cloud call and what must not come back in its answer.
+async fn gcp_credential(
+    relay: &Relay,
+    binding: &crate::gcp_calls::GcpBinding,
+    url: &Url,
+) -> Result<Credential, Failure> {
+    let failed = |outcome, slug| Failure::new(outcome, StatusCode::BAD_GATEWAY, slug);
+    let access = relay
+        .gcp
+        .as_ref()
+        .ok_or_else(|| failed(Outcome::InjectFailed, "gcp_identity_missing"))?;
+    let token = access
+        .token(relay.bindings.org_id, binding)
+        .await
+        .map_err(|reason| {
+            tracing::info!(reason, "google cloud sign-in failed");
+            match reason {
+                "transient" | "rate_limited" => {
+                    failed(Outcome::UpstreamUnreachable, "gcp_unreachable")
+                }
+                _ => failed(Outcome::UpstreamError, "gcp_refused"),
+            }
+        })?;
+    let bearer = Zeroizing::new(format!("Bearer {}", token.as_str()));
+    let mut value = HeaderValue::from_str(&bearer)
+        .map_err(|_| failed(Outcome::UpstreamError, "gcp_refused"))?;
+    value.set_sensitive(true);
+    Ok(Credential {
+        inject: vec![(reqwest::header::AUTHORIZATION, value)],
+        url: url.clone(),
+        redactor: Redactor::new(&[Secret::new(REDACTION_LABEL, token.as_bytes())]),
+    })
+}
+
 /// What an agent is told when it sends an AWS key or role somewhere else.
 const NOT_AN_AWS_ADDRESS: &str = "The gateway signs calls with this AWS key or role, and only to an https address of an \
      AWS service in the role's partition, such as https://dynamodb.us-east-1.amazonaws.com. API Gateway, load balancer \
@@ -1687,15 +1797,20 @@ fn aws_credential(
     })
 }
 
-/// Sends a signed call to the test's own server in place of the AWS address it named.
+/// Sends a signed call to the test's own server in place of the cloud address it named.
 #[cfg(test)]
 fn to_test_endpoint(
     relay: &Relay,
-    signed: bool,
+    signed: Option<&SignedFor<'_>>,
     mut binding: Binding,
     mut req: Parsed,
 ) -> (Binding, Parsed) {
-    if signed && let Some(at) = &relay.aws.service_endpoint {
+    let at = match signed {
+        Some(SignedFor::Aws(..)) => relay.aws.service_endpoint.as_ref(),
+        Some(SignedFor::Gcp(_)) => relay.gcp.as_ref().and_then(|g| g.service_endpoint.as_ref()),
+        None => None,
+    };
+    if let Some(at) = at {
         let mut at = Url::parse(at).unwrap();
         at.set_path(req.url.path());
         at.set_query(req.url.query());
@@ -2275,6 +2390,7 @@ mod tests {
                 binding(DEAD, format!("http://dead.test:{dead_port}"), true),
             ],
             aws_bindings: Vec::new(),
+            gcp_bindings: Vec::new(),
             pg: Vec::new(),
             git_bindings: Vec::new(),
             mcp_upstreams: Vec::new(),
@@ -3387,6 +3503,7 @@ mod tests {
                 org_id: ORG,
                 bindings: Vec::new(),
                 aws_bindings: Vec::new(),
+                gcp_bindings: Vec::new(),
                 pg: Vec::new(),
                 git_bindings: Vec::new(),
                 mcp_upstreams: Vec::new(),

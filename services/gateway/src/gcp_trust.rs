@@ -31,8 +31,8 @@ pub const METHOD: &str = ls_providers::gcp::IMPERSONATION;
 pub const FIELD: &str = ls_providers::gcp::ACCOUNT_FIELD;
 pub const ENV_CREDENTIALS: &str = "LOCKSMITH_GATEWAY_GCP_CREDENTIALS";
 const ENV_CREDENTIALS_FILE: &str = "GOOGLE_APPLICATION_CREDENTIALS";
-/// A run takes under a minute.
-const LIFETIME: &str = "900s";
+/// How long a service account's token lives: a run takes under a minute, and an agent's next call gets a new one.
+pub(crate) const LIFETIME_SECS: i64 = 900;
 /// How long the gateway's own token is used again, at most. One made here lasts longer than this.
 const OWN_TOKEN_FOR: Duration = Duration::from_secs(600);
 /// The metadata server hands out a token it has had for a while: this long before its end it is not used again.
@@ -103,7 +103,7 @@ struct Generated {
 
 /// A token of the service account `email`, made with `token`. `not_configured` when Google refuses `token` itself, so
 /// a bad identity of the gateway's is never blamed on the account.
-async fn impersonate(
+pub(crate) async fn impersonate(
     http: &reqwest::Client,
     google: &GoogleEndpoints,
     token: &str,
@@ -116,7 +116,7 @@ async fn impersonate(
     let resp = http
         .post(url)
         .header(reqwest::header::AUTHORIZATION, bearer(token)?)
-        .json(&json!({"scope": [SCOPE], "lifetime": LIFETIME}))
+        .json(&json!({"scope": [SCOPE], "lifetime": format!("{LIFETIME_SECS}s")}))
         .send()
         .await
         .map_err(|_| "transient")?;

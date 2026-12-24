@@ -268,6 +268,7 @@ impl Harness {
             org_id: ORG,
             bindings: Vec::new(),
             aws_bindings: Vec::new(),
+            gcp_bindings: Vec::new(),
             pg: vec![
                 pg("app", APP, "db.test", true),
                 pg("internal", INTERNAL, "internal.test", false),

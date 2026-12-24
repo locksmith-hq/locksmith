@@ -380,6 +380,7 @@ impl Rig {
             org_id: ORG,
             bindings: Vec::new(),
             aws_bindings: Vec::new(),
+            gcp_bindings: Vec::new(),
             pg: Vec::new(),
             git_bindings: Vec::new(),
             mcp_upstreams: vec![binding],

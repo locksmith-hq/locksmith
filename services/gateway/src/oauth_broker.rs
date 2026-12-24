@@ -961,6 +961,11 @@ impl TokenSet {
         self.access_token
     }
 
+    /// Unix seconds; none when the answer did not say.
+    pub(crate) fn expires_at(&self) -> Option<i64> {
+        self.expires_at
+    }
+
     fn to_bytes(&self) -> Result<SecretBytes, &'static str> {
         let mut out = Zeroizing::new(Vec::with_capacity(8192));
         serde_json::to_writer(

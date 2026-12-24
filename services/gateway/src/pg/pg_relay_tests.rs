@@ -201,6 +201,7 @@ impl Harness {
             org_id: ORG,
             bindings: Vec::new(),
             aws_bindings: Vec::new(),
+            gcp_bindings: Vec::new(),
             pg: vec![upstream],
             git_bindings: Vec::new(),
             mcp_upstreams: Vec::new(),

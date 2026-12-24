@@ -291,6 +291,19 @@ test("adding a sync to each system fits", async ({ page }) => {
   }
 });
 
+test("connecting each system from a project's page fits", async ({ page }) => {
+  await show(page, "#/integrations");
+  const { providers } = await mounted(page);
+  for (const p of providers) {
+    await page.evaluate(async ([url, id]) => (await import(url!)).connectInProject(id), [MOUNT, p.id] as const);
+    await page.getByRole("dialog").getByRole("region").getByRole("button").first().click();
+    await expect(page.getByRole("form", { name: `Connect ${p.name}` })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Project" })).toBeVisible();
+    await fits(page, `Connect ${p.name} for a project`);
+    await page.evaluate(async (url) => (await import(url)).clear(), MOUNT);
+  }
+});
+
 test("signing in to a cloud with a role fits", async ({ page }) => {
   await show(page, "#/integrations");
   for (const cloud of ["aws", "gcp"]) {

@@ -140,7 +140,7 @@ pub async fn material(
                 // RLS limits the read to the bound org; the explicit org_id is belt and braces.
                 // A sealed version's key_id is `seal:<seal key id>`; its seal key must be the secret's environment's.
                 // A connection's typed-in token (`integration_credentials`) is read the same way, as version 1 of its
-                // id, sealed to its environment's key, or to the workspace's own (bound to the org's id). An id is a secret's or a token's, never both (the token's
+                // id, with the seal key it names: the workspace's (bound to the org's id). An id is a secret's or a token's, never both (the token's
                 // store refuses a secret's id), and a secret comes first. A token is served only to a connection
                 // that names it, or to the check that runs just before one is saved: an unused one is never opened.
                 // An MCP server's sign-in (provider `mcp`) is served the same way: to an account, a client or a check.
@@ -159,7 +159,6 @@ pub async fn material(
                             COALESCE(k.environment_id, k.org_id), k.wrap_key_id, k.wrapped_private_key \
                        FROM integration_credentials t \
                        LEFT JOIN environment_seal_keys k ON k.org_id = t.org_id \
-                            AND k.environment_id IS NOT DISTINCT FROM t.environment_id \
                             AND 'seal:' || k.id::text = t.key_id \
                        WHERE t.org_id = $1 AND t.id = $2 AND $3 = 1 \
                          AND (EXISTS (SELECT 1 FROM integration_connections n \

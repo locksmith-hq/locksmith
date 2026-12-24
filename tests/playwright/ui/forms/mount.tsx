@@ -3,6 +3,7 @@ import { Field, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import type { ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { AddConnection } from "../../../../apps/web/src/console/AddConnection";
 import { AwsRoleTrust } from "../../../../apps/web/src/console/AwsRoleTrust";
 import { FormSteps } from "../../../../apps/web/src/console/FormSteps";
 import { GcpServiceAccountTrust } from "../../../../apps/web/src/console/GcpServiceAccountTrust";
@@ -40,6 +41,20 @@ export function addSync(provider: string) {
       onConnectNew={nothing}
       onClose={nothing}
       onMade={nothing}
+    />,
+  );
+}
+
+/** Adding `provider` from a project's page as an owner: for that project, or for all of them. */
+export function connectInProject(provider: string) {
+  draw(
+    <AddConnection
+      providers={sampleProviders.filter((p) => p.id === provider)}
+      projects={["acme-api"]}
+      project="acme-api"
+      workspace
+      onClose={nothing}
+      onConnect={async () => {}}
     />,
   );
 }

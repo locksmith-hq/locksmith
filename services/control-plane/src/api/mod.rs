@@ -378,6 +378,7 @@ fn router_part_4() -> OpenApiRouter<AppState> {
             integrations::create_workspace_integration_credential
         ))
         .routes(routes!(sealed::workspace_key))
+        .routes(routes!(sealed::project_integration_key))
         .routes(routes!(integration_oauth::oauth_apps))
         .routes(routes!(aws_role::aws_role))
         .routes(routes!(aws_role::secret_aws_role))

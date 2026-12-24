@@ -39,7 +39,10 @@ const brokered = (method: string) => BROKERED.has(method);
 /** Sign-ins offered only when the install is set up for them, and then preferred: no token is kept. */
 const keyless = (method: string) => brokered(method) || method === "aws-role" || method === "gcp-impersonation";
 
-/** What the dialog sends: the project the connection belongs to (null: the workspace) and the API's body for it. */
+/** The choice of a global connection among the projects; no project's name starts with a space. */
+const ALL = " all";
+
+/** What the dialog sends: the project the connection is for (null: global, every project) and the API's body for it. */
 export type ConnectionDraft = {
   project: string | null;
   body: Omit<NewConnection, "project_id">;
@@ -101,9 +104,12 @@ export function AddConnection({
   providers: IntegrationProvider[];
   /** The projects whose connections the viewer manages. */
   projects: string[];
-  /** The project to preselect, when the page is scoped to one. */
+  /** The project whose page this is, preselected: the connection is for it unless the viewer picks otherwise. */
   project?: string;
-  /** The viewer is a workspace owner or admin: the connection belongs to the workspace, with no project at all. */
+  /**
+   * The viewer is a workspace owner or admin, who makes global connections: outside a project's page always, on one
+   * when they pick all projects.
+   */
   workspace?: boolean;
   onClose: () => void;
   /** Makes the connection; rejects with a message to show in the dialog. */
@@ -331,8 +337,9 @@ function ConnectDialog({
 }) {
   const p = entry.provider;
   const [project, setProject] = useState(start && projects.includes(start) ? start : (projects[0] ?? ""));
-  // Where the connection belongs: the workspace, or the project picked.
-  const home = workspace ? null : project;
+  // A connection is global or one project's, never an environment's. The workspace's own page adds global ones only.
+  const asks = !workspace || !!start;
+  const home = !asks || project === ALL ? null : project;
   // OAuth sign-ins offered here: only when the install has an OAuth app for the provider (set up on its gateway).
   const [oauthApp, setOAuthApp] = useState(false);
   const offersOAuth = !!p?.auth.some((a) => brokered(a.method));
@@ -456,16 +463,16 @@ function ConnectDialog({
   // A sign-in that trusts this install's own cloud identity: its instructions come first, then what they made.
   const trusts = auth?.method === "aws-role" || auth?.method === "gcp-impersonation";
   // Counted over every sign-in the provider has, so picking another never moves a step already filled in.
-  const detailCount = (workspace ? 1 : 2) + basic.length + (more.length ? 1 : 0);
+  const detailCount = (asks ? 2 : 1) + basic.length + (more.length ? 1 : 0);
   const signInCount = ((p?.auth.length ?? 0) > 1 ? 1 : 0) + Math.max(0, ...(p?.auth.map((a) => a.fields.length) ?? []));
   // A provider that can trust it keeps its steps even before the gateway says so: the form must not change shape then.
   const short = !offersRole && !offersImpersonation && detailCount + signInCount <= 4;
   const title = <ModalTitle>Connect {entry.name}</ModalTitle>;
-  // The project comes before the sign-in: a token is encrypted for the project that keeps it.
+  // The project comes before the sign-in: a stored token is only for the project's connections, or for global ones.
   // Where a sync writes (a repository, a vault) is never asked here: a connection is only a sign-in.
   const details = p && (
     <>
-      {!workspace && (
+      {asks && (
         <Field>
           <FieldLabel required>Project</FieldLabel>
           <Dropdown
@@ -481,8 +488,15 @@ function ConnectDialog({
             {projects.map((x) => (
               <Option key={x}>{x}</Option>
             ))}
+            {workspace && <Option value={ALL}>All projects</Option>}
           </Dropdown>
-          <FieldDescription>Only this project can use it until an admin shares it.</FieldDescription>
+          <FieldDescription>
+            {home === null
+              ? "Every project can use it, in any environment."
+              : workspace
+                ? "Only this project can use it, in any of its environments."
+                : "Only this project can use it until an admin shares it."}
+          </FieldDescription>
         </Field>
       )}
       <Field data-invalid={problems.name ? true : undefined}>
@@ -494,7 +508,7 @@ function ConnectDialog({
           name="name"
           required
           maxLength={100}
-          defaultValue={workspace ? entry.name : `${entry.name} for ${project}`}
+          defaultValue={home === null ? entry.name : `${entry.name} for ${home}`}
           key={project}
           autoComplete="off"
           aria-invalid={problems.name ? true : undefined}
@@ -587,7 +601,7 @@ function ConnectDialog({
             <>
               {title}
               <ModalDescription>
-                {workspace
+                {!asks
                   ? "Every project in this workspace can use it, including new ones."
                   : "Locksmith checks the sign-in before it saves the connection."}
               </ModalDescription>
@@ -597,7 +611,7 @@ function ConnectDialog({
           submit="Connect"
           busy={busy}
           busyLabel="Checking…"
-          disabled={!workspace && !project}
+          disabled={asks && !project}
           error={error}
           cancel="Back"
           onSubmit={submit}

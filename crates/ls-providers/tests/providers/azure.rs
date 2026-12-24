@@ -203,7 +203,6 @@ async fn passes_conformance_and_a_deleted_secret_stays_recoverable() {
     let fake = Azure::default();
     let server = serve(fake.clone()).await;
     let p = azure(at_fake(&server), TOKEN);
-    p.check(&scope()).await.unwrap();
     conformance(&p, &scope()).await;
     assert!(
         fake.0
@@ -318,7 +317,7 @@ async fn the_token_follows_no_link_to_another_host() {
 }
 
 #[tokio::test]
-async fn a_connection_without_a_vault_yet_makes_no_call() {
+async fn checking_a_connection_calls_no_vault() {
     let server = serve(Azure::default()).await;
     let p = azure(at_fake(&server), TOKEN);
     p.check(&Scope::new()).await.unwrap();
@@ -329,7 +328,7 @@ async fn a_connection_without_a_vault_yet_makes_no_call() {
 async fn refusals_are_kinds_and_a_vault_is_only_a_vault() {
     let server = serve(Azure::default()).await;
     let p = azure(at_fake(&server), "wrong");
-    assert_eq!(p.check(&scope()).await, Err(ProviderError::Auth));
+    assert_eq!(p.list(&scope()).await.err(), Some(ProviderError::Auth));
     // The built-in manifest, whose host is made from the vault's name.
     let real = azure(registry::find("azure-key-vault").unwrap(), TOKEN);
     for vault in [
@@ -341,7 +340,7 @@ async fn refusals_are_kinds_and_a_vault_is_only_a_vault() {
         let s = Scope::new().field("vault", vault);
         assert!(
             matches!(
-                real.check(&s).await,
+                real.list(&s).await,
                 Err(ProviderError::Invalid | ProviderError::EgressDenied)
             ),
             "{vault}"

@@ -424,7 +424,7 @@ const FREE_TEXT: &[&str] = &[
 
 /// Keys whose values are another system's own: where a sync writes on the provider's side, and the provider's examples.
 /// A provider may name its things by uuid (a Netlify site), which is not a row of ours.
-const PROVIDER_TEXT: &[&str] = &["scope", "check_scope", "example"];
+const PROVIDER_TEXT: &[&str] = &["scope", "example"];
 
 /// The keys left as written in the answer to `path`: free text, a provider's own values, and the choices a provider
 /// lists for a picker (`/v1/connections/{id}/options/{field}`, whose `value` is the provider's id).

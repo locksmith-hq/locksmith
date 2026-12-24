@@ -194,9 +194,6 @@ pub enum Adapter {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Native {
-    /// The scope fields its check is made on once a sync names them. Without them it checks the sign-in alone.
-    #[serde(default)]
-    pub check_scope: Vec<String>,
     /// The scope fields it offers a picker for (as `[[ops.options]]`).
     #[serde(default)]
     pub options: Vec<String>,
@@ -277,7 +274,7 @@ pub struct WriteOp {
 
 /// A cheap call that proves a connection works before it is saved: any 2xx passes. It should use the
 /// connection's settings and sign-in only, so it can run before any sync exists. One that has to name a sync's scope
-/// leaves a new connection unchecked until its first sync ([`Manifest::check_needs_target`]).
+/// leaves a new connection unchecked until its first sync ([`Manifest::check_scope_fields`]).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckOp {
@@ -474,14 +471,14 @@ impl Manifest {
                 if self.ops.is_some() {
                     return Err(bad("a native adapter has no [ops]"));
                 }
-                for f in self.native.check_scope.iter().chain(&self.native.options) {
+                for f in &self.native.options {
                     if !names.scope.contains(f) {
                         return Err(bad(format!("native: no scope field {f}")));
                     }
                 }
             }
             Adapter::Http => {
-                if !self.native.check_scope.is_empty() || !self.native.options.is_empty() {
+                if !self.native.options.is_empty() {
                     return Err(bad("[native] is for native adapters"));
                 }
                 self.validate_ops(&names)?
@@ -657,21 +654,15 @@ impl Manifest {
 }
 
 impl Manifest {
-    /// The scope fields the connection check uses once a sync names them. Connecting never asks for them.
+    /// The scope fields the connection check has to name, taken from the connection's first sync. Connecting never asks
+    /// for them, and until a sync names them the sign-in is not checked. Empty for nearly every provider: only a
+    /// sign-in made for one target (Bitbucket's repository token) needs any.
     pub fn check_scope_fields(&self) -> BTreeSet<String> {
-        if self.adapter == Adapter::Native {
-            return self.native.check_scope.iter().cloned().collect();
-        }
         self.ops
             .as_ref()
             .and_then(|o| o.check.as_ref())
             .map(|c| scope_vars(&c.request))
             .unwrap_or_default()
-    }
-
-    /// Whether the check cannot run without a target: its one request names a sync's scope.
-    pub fn check_needs_target(&self) -> bool {
-        self.adapter == Adapter::Http && !self.check_scope_fields().is_empty()
     }
 
     /// The scope fields the console can offer a picker for.

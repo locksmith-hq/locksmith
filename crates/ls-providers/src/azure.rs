@@ -137,15 +137,8 @@ impl Provider for AzureKeyVaultProvider {
         &self.rest.manifest
     }
 
-    /// Lists one entry of the vault: proves the token, the vault's name and the list permission. Without a
-    /// vault (a connection no sync uses yet) there is nothing to call: that Microsoft gave the token is the proof.
-    async fn check(&self, scope: &Scope) -> Result<(), ProviderError> {
-        if field(scope, "vault").is_none() {
-            return Ok(());
-        }
-        let mut url = self.url(scope, &["secrets"])?;
-        url.query_pairs_mut().append_pair("maxresults", "1");
-        self.rest.call(Method::GET, url, None).await?;
+    /// That Microsoft gave the token is the proof: a connection names no vault, each sync does.
+    async fn check(&self, _: &Scope) -> Result<(), ProviderError> {
         Ok(())
     }
 

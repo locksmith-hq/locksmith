@@ -455,11 +455,6 @@ pub async fn delete(
                 refuse_with_live_keys(c, project_id).await?;
                 super::secrets::remove_all(c, &access, org, project_id, None, query.delete_secrets)
                     .await?;
-                // Connections' typed-in tokens hold on to their environments: they go first.
-                sql::query("DELETE FROM integration_credentials WHERE project_id = $1")
-                    .bind(project_id)
-                    .execute(&mut *c)
-                    .await?;
                 sql::query("DELETE FROM environments WHERE project_id = $1")
                     .bind(project_id)
                     .execute(&mut *c)

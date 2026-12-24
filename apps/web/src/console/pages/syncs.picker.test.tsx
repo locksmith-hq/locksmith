@@ -9,7 +9,6 @@ const render_ = {
   auth: [],
   config: [],
   scope: [{ name: "service_id", label: "Service ID", sealed: false, required: true, example: "srv-d0abc123xyz" }],
-  check_scope: [],
   options: ["service_id"],
   available: true,
 };

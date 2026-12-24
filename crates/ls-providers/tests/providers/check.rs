@@ -216,13 +216,12 @@ fn checks_that_need_a_target_say_which_fields() {
         let want: std::collections::BTreeSet<String> =
             c.scope.iter().map(|(k, _)| (*k).to_owned()).collect();
         assert_eq!(m.check_scope_fields(), want, "{}", c.id);
-        assert_eq!(m.check_needs_target(), !want.is_empty(), "{}", c.id);
     }
     // A repository's own token is the only sign-in that cannot be tried before a sync names its target.
     let needs: Vec<&str> = registry::BUILTIN
         .iter()
         .map(|(id, _)| *id)
-        .filter(|id| registry::find(id).unwrap().check_needs_target())
+        .filter(|id| !registry::find(id).unwrap().check_scope_fields().is_empty())
         .collect();
     assert_eq!(needs, ["bitbucket"]);
 }

@@ -742,7 +742,7 @@ impl Provider for AwsProvider {
         &self.manifest
     }
 
-    /// Lists one entry: proves the key, the region and the read permission, and writes nothing.
+    /// Lists one entry: proves the key and the region, and writes nothing.
     async fn check(&self, scope: &Scope) -> Result<(), ProviderError> {
         match self.service {
             Service::SecretsManager => {
@@ -750,33 +750,15 @@ impl Provider for AwsProvider {
                     .await
                     .map_err(|e| e.kind)?;
             }
-            // No path yet (a connection no sync uses). AWS checks who signed before what they may do, so a sign-in
-            // that is refused only this listing is a good one: its policy may cover just the paths it syncs to.
-            Service::ParameterStore if field(scope, "path").is_none() => {
+            // AWS checks who signed before what they may do, so a sign-in that is refused only this listing is a good
+            // one: its policy may cover just the paths it syncs to.
+            Service::ParameterStore => {
                 match self
                     .plain(scope, "DescribeParameters", json!({"MaxResults": 1}), false)
                     .await
                 {
                     Err(e) if e.code != "AccessDeniedException" => return Err(e.kind),
                     _ => {}
-                }
-            }
-            Service::ParameterStore => {
-                let path = Self::ssm_path(&Self::path(scope)?);
-                let body = json!({
-                    "Path": path,
-                    "Recursive": false,
-                    "WithDecryption": false,
-                    "MaxResults": 1,
-                });
-                let mut v = self
-                    .plain(scope, "GetParametersByPath", body, false)
-                    .await
-                    .map_err(|e| e.kind)?;
-                let listed = v.get("Parameters").is_some_and(Value::is_array);
-                wipe(&mut v);
-                if !listed {
-                    return Err(ProviderError::Invalid);
                 }
             }
         }

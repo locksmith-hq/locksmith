@@ -1447,7 +1447,7 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
                 "provider": "gcp-secret-manager",
                 "auth_method": "gcp-service-account-key",
                 "credentials": [{ "field": "service_account_key", "secret_id": SECRET, "version": 1 }],
-                "scope": { "project_id": "acme-production" },
+                "scope": {},
             })))
             .mount(&server)
             .await;
@@ -1463,13 +1463,6 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "access_token": "google-token", "expires_in": 3599
             })))
-            .expect(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/v1/projects/acme-production/secrets"))
-            .and(header("authorization", "Bearer google-token"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
             .expect(1)
             .mount(&server)
             .await;

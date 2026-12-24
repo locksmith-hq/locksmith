@@ -168,7 +168,7 @@ connections.manage (Reserved)
   route list_workspace_connections
   route start_workspace_oauth_flow
   check api/integration_oauth.rs 1
-  check api/integrations.rs 10
+  check api/integrations.rs 9
   check api/sealed.rs 1
 
 github_app.manage (Reserved)

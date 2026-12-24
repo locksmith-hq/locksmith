@@ -187,7 +187,6 @@ async fn passes_conformance_for_global_and_regional_secrets() {
         let fake = Gcp::default();
         let server = serve(fake.clone()).await;
         let p = gcp(at_fake(&server), TOKEN);
-        p.check(&scope).await.unwrap();
         conformance(&p, &scope).await;
         assert!(!fake.0.lock().unwrap().creates.is_empty());
     }
@@ -255,13 +254,11 @@ async fn lists_every_page_and_skips_secrets_with_no_readable_value() {
 }
 
 #[tokio::test]
-async fn a_connection_without_a_project_yet_makes_no_call() {
+async fn checking_a_connection_calls_no_project() {
     let server = serve(Gcp::default()).await;
     let p = gcp(at_fake(&server), TOKEN);
     p.check(&Scope::new()).await.unwrap();
     assert!(server.received_requests().await.unwrap().is_empty());
-    let region_only = Scope::new().field("location", "europe-west1");
-    assert_eq!(p.check(&region_only).await, Err(ProviderError::Invalid));
 }
 
 #[tokio::test]
@@ -269,17 +266,22 @@ async fn refusals_are_kinds_and_a_region_is_only_a_region() {
     let server = serve(Gcp::default()).await;
     let m = at_fake(&server);
     assert_eq!(
-        gcp(m.clone(), "wrong").check(&scope()).await,
-        Err(ProviderError::Auth)
+        gcp(m.clone(), "wrong").list(&scope()).await.err(),
+        Some(ProviderError::Auth)
+    );
+    let region_only = Scope::new().field("location", "europe-west1");
+    assert_eq!(
+        gcp(m.clone(), TOKEN).list(&region_only).await.err(),
+        Some(ProviderError::Invalid)
     );
     let other = Scope::new().field("project_id", "someone-else");
-    assert!(gcp(m, TOKEN).check(&other).await.is_err());
+    assert!(gcp(m, TOKEN).list(&other).await.is_err());
     let real = gcp(registry::find("gcp-secret-manager").unwrap(), TOKEN);
     for location in ["evil.example/", "a.evil.example#", "a@b", "x/../y"] {
         let s = scope().field("location", location);
         assert_eq!(
-            real.check(&s).await,
-            Err(ProviderError::Invalid),
+            real.list(&s).await.err(),
+            Some(ProviderError::Invalid),
             "{location}"
         );
     }

@@ -154,6 +154,39 @@ it("asks a project's admin which project it is for, and connects the whole works
   expect(sealed.every((s) => s.startsWith("null:"))).toBe(true);
 });
 
+it("adds a system for the project whose page it is, or for all projects when an owner or admin picks that", async () => {
+  const onConnect = vi.fn(async () => {});
+  const add = () => {
+    render(
+      <AddConnection
+        providers={sampleProviders}
+        projects={["acme-api"]}
+        project="acme-api"
+        workspace
+        onClose={() => {}}
+        onConnect={onConnect}
+      />,
+    );
+    fireEvent.click(system(/Bitbucket/));
+  };
+  const connect = async (times: number) => {
+    typeToken(/token/i);
+    fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
+    await waitFor(() => expect(onConnect).toHaveBeenCalledTimes(times));
+    return (onConnect.mock.calls.at(-1) as unknown as [{ project: string | null; body: { name: string } }])[0];
+  };
+  add();
+  expect(screen.getByText("Only this project can use it, in any of its environments.")).toBeTruthy();
+  expect(await connect(1)).toMatchObject({ project: "acme-api", body: { name: "Bitbucket for acme-api" } });
+  cleanup();
+  add();
+  fireEvent.click(screen.getByRole("combobox", { name: "Project" }));
+  fireEvent.click(screen.getByRole("option", { name: "All projects" }));
+  expect(screen.getByText("Every project can use it, in any environment.")).toBeTruthy();
+  expect(await connect(2)).toMatchObject({ project: null, body: { name: "Bitbucket" } });
+  expect(sealed).toEqual(["acme-api:token", "null:token"]);
+});
+
 it("says a planned system is not available yet", () => {
   open();
   showComing();

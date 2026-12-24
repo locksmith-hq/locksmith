@@ -111,15 +111,6 @@ pub async fn oauth_apps(
 pub struct NewOAuthFlow {
     /// A provider with an OAuth sign-in (`GET /v1/integrations/oauth-apps`).
     pub provider: String,
-    /// The environment of the project whose seal key the token set is sealed to.
-    pub environment_id: Uuid,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct NewWorkspaceOAuthFlow {
-    /// A provider with an OAuth sign-in (`GET /v1/integrations/oauth-apps`).
-    pub provider: String,
 }
 
 /// A sign-in started: open `start_url` in a popup, then read the flow until it is done.
@@ -180,13 +171,7 @@ pub async fn start_flow(
     ApiPath(project_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<NewOAuthFlow>,
 ) -> Result<Response, ApiError> {
-    begin(
-        state,
-        org,
-        Some((project_id, input.environment_id)),
-        input.provider,
-    )
-    .await
+    begin(state, org, Some(project_id), input.provider).await
 }
 
 #[utoipa::path(
@@ -195,7 +180,7 @@ pub async fn start_flow(
     operation_id = "start_workspace_oauth_flow",
     tag = "integrations",
     summary = "Start signing in to another system with OAuth for a connection with no project (owners and admins)",
-    request_body = NewWorkspaceOAuthFlow,
+    request_body = NewOAuthFlow,
     responses(
         (status = 201, description = "Started: open `start_url`", body = OAuthFlowStarted),
         CreateErrors,
@@ -206,17 +191,17 @@ pub async fn start_flow(
 pub async fn start_workspace_flow(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiJson(input): ApiJson<NewWorkspaceOAuthFlow>,
+    ApiJson(input): ApiJson<NewOAuthFlow>,
 ) -> Result<Response, ApiError> {
     org.require(Permission::ConnectionsManage)?;
     begin(state, org, None, input.provider).await
 }
 
-/// Starts a sign-in to `provider` whose token set is sealed for `home`, a project's environment, or for the workspace.
+/// Starts a sign-in to `provider` for a connection of `project_id` or, with none, a global one.
 async fn begin(
     state: AppState,
     org: OrgBinding,
-    home: Option<(Uuid, Uuid)>,
+    project_id: Option<Uuid>,
     provider: String,
 ) -> Result<Response, ApiError> {
     manifest(&provider)?;
@@ -247,27 +232,15 @@ async fn begin(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let (project_id, environment_id) = home.unzip();
                 require_home_manager(c, &access, org, project_id).await?;
-                if let Some((project_id, environment_id)) = home {
-                    super::exists_or_404(
-                        c,
-                        sql::query_scalar("SELECT 1 FROM environments WHERE id = $1 AND project_id = $2")
-                            .bind(environment_id)
-                            .bind(project_id),
-                    )
-                    .await?;
-                }
                 let row = sql::query(
                     "INSERT INTO integration_oauth_flows \
-                         (org_id, project_id, environment_id, provider, state_hash, code_verifier, created_by, \
-                          binding_hash) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $9) \
-                     RETURNING id, created_at + make_interval(secs => $8) AS expires_at",
+                         (org_id, project_id, provider, state_hash, code_verifier, created_by, binding_hash) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $8) \
+                     RETURNING id, created_at + make_interval(secs => $7) AS expires_at",
                 )
                 .bind(org_id)
                 .bind(project_id)
-                .bind(environment_id)
                 .bind(&provider_id)
                 .bind(hash)
                 .bind(verifier)
@@ -281,7 +254,7 @@ async fn begin(
         })
         .await?;
     tracing::info!(
-        project_id = home.map(|(p, _)| tracing::field::display(p)),
+        project_id = project_id.map(tracing::field::display),
         provider = %provider,
         "oauth sign-in started"
     );
@@ -494,7 +467,7 @@ pub async fn internal_start(
 pub struct FlowExchange {
     pub flow_id: Uuid,
     pub provider: String,
-    /// The environment the token set is sealed for; the org's id for the workspace's own key.
+    /// What the token set is sealed for: the org's id, which names the workspace's own seal key.
     pub environment_id: Uuid,
     /// PKCE verifier (RFC 7636), for the token request only.
     pub code_verifier: String,
@@ -532,7 +505,7 @@ pub async fn internal_exchange(
                     "UPDATE integration_oauth_flows SET status = 'exchanging' \
                      WHERE state_hash = $1 AND status = 'started' \
                        AND created_at > now() - make_interval(secs => $2) \
-                     RETURNING id, provider, COALESCE(environment_id, org_id) AS environment_id, code_verifier",
+                     RETURNING id, provider, org_id, code_verifier",
                 )
                 .bind(hash)
                 .bind(FLOW_WINDOW_SECS)
@@ -544,7 +517,7 @@ pub async fn internal_exchange(
                     flow_id,
                     mcp: mcp_oauth::flow_view(c, flow_id).await?,
                     provider: row.try_get("provider")?,
-                    environment_id: row.try_get("environment_id")?,
+                    environment_id: row.try_get("org_id")?,
                     code_verifier: row.try_get("code_verifier")?,
                 })
             })
@@ -580,12 +553,11 @@ pub struct FlowResult {
 }
 
 /// Stores a sealed token set as `integration_credentials` row of `project_id`, for `provider`, after checking it is
-/// sealed to the environment's active key and the id is fresh. With neither, it is the workspace's, sealed to its key.
+/// sealed to the workspace's active key and the id is fresh. With no project, it is a global connection's.
 pub(super) async fn store_token_set(
     c: &mut PgConnection,
     org_id: Uuid,
     project_id: Option<Uuid>,
-    environment_id: Option<Uuid>,
     provider: &str,
     created_by: Option<Uuid>,
     t: SealedTokenSet,
@@ -600,11 +572,11 @@ pub(super) async fn store_token_set(
     if t.credential_id.is_nil() {
         return Err(ApiError::validation("`credential_id` is not a fresh id"));
     }
-    let active = super::reseal::active_xwing(c, environment_id.unwrap_or(org_id))
+    let active = super::reseal::active_xwing(c, org_id)
         .await?
         .map(|k| k.key_id);
     if active != Some(sealed.key_id) {
-        return Err(ApiError::conflict("the environment's seal key changed"));
+        return Err(ApiError::conflict("the workspace's seal key changed"));
     }
     let taken: bool = sql::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM secrets WHERE id = $1) \
@@ -618,13 +590,12 @@ pub(super) async fn store_token_set(
     }
     sql::query(
         "INSERT INTO integration_credentials \
-             (id, org_id, project_id, environment_id, ciphertext, wrapped_dek, key_id, created_by, provider) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+             (id, org_id, project_id, ciphertext, wrapped_dek, key_id, created_by, provider) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(t.credential_id)
     .bind(org_id)
     .bind(project_id)
-    .bind(environment_id)
     .bind(sealed.ciphertext)
     .bind(sealed.wrapped_dek)
     .bind(format!("seal:{}", sealed.key_id))
@@ -674,7 +645,7 @@ pub async fn internal_finish(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT project_id, environment_id, provider, created_by FROM integration_oauth_flows \
+                    "SELECT project_id, provider, created_by FROM integration_oauth_flows \
                      WHERE id = $1 AND (status = 'exchanging' OR ($3 AND status = 'started' AND provider = $4)) \
                        AND created_at > now() - make_interval(secs => $2) FOR UPDATE",
                 )
@@ -693,7 +664,6 @@ pub async fn internal_finish(
                             c,
                             org_id,
                             row.try_get("project_id")?,
-                            row.try_get("environment_id")?,
                             &row.try_get::<String, _>("provider")?,
                             row.try_get("created_by")?,
                             t,
@@ -743,8 +713,8 @@ pub struct RefreshAsk {
     pub release: bool,
 }
 
-/// Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to
-/// `environment_id`), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:
+/// Whether the run may refresh: `granted` (it holds the lease for 30 seconds; seal the new token set to the key of
+/// `environment_id`, the org's id: the workspace's own key), `busy` (another run is refreshing: ask again shortly), or `replaced` (another run refreshed:
 /// sign in with `credential_ref`). `released` answers a `release`.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct RefreshLease {
@@ -800,9 +770,10 @@ pub async fn refresh_lease(
     ApiPath(connection_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<RefreshAsk>,
 ) -> Result<Json<RefreshLease>, ApiError> {
+    let org_id = org.org_id;
     let lease = state
         .db()
-        .with_org(org.org_id, move |c| {
+        .with_org(org_id, move |c| {
             Box::pin(async move {
                 lock_connection(c, connection_id).await?;
                 let creds = oauth_sign_in(c, connection_id).await?;
@@ -828,14 +799,15 @@ pub async fn refresh_lease(
                 }
                 let old = credential_id(&input.credential_ref)
                     .ok_or_else(|| ApiError::validation("`credential_ref` is not a ref"))?;
-                let environment_id: Uuid = sql::query_scalar(
-                    "SELECT COALESCE(environment_id, org_id) FROM integration_credentials \
-                     WHERE id = $1 AND provider IS NOT NULL",
+                let known: bool = sql::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM integration_credentials WHERE id = $1 AND provider IS NOT NULL)",
                 )
                 .bind(old)
-                .fetch_optional(&mut *c)
-                .await?
-                .ok_or_else(ApiError::not_found)?;
+                .fetch_one(&mut *c)
+                .await?;
+                if !known {
+                    return Err(ApiError::not_found());
+                }
                 let granted = sql::query(
                     "UPDATE integration_connections \
                      SET refresh_lease_until = now() + make_interval(secs => $2) \
@@ -850,7 +822,7 @@ pub async fn refresh_lease(
                 Ok(RefreshLease {
                     status: if granted { "granted" } else { "busy" }.into(),
                     credential_ref: None,
-                    environment_id: granted.then_some(environment_id),
+                    environment_id: granted.then_some(org_id),
                 })
             })
         })
@@ -903,7 +875,7 @@ pub async fn store_refreshed(
                     return Err(ApiError::conflict("the connection signs in with another token set now"));
                 }
                 let row = sql::query(
-                    "SELECT project_id, environment_id, provider, created_by FROM integration_credentials \
+                    "SELECT project_id, provider, created_by FROM integration_credentials \
                      WHERE id = $1 AND provider IS NOT NULL",
                 )
                 .bind(old)
@@ -914,7 +886,6 @@ pub async fn store_refreshed(
                     c,
                     org_id,
                     row.try_get("project_id")?,
-                    row.try_get("environment_id")?,
                     &row.try_get::<String, _>("provider")?,
                     row.try_get("created_by")?,
                     input.token_set,

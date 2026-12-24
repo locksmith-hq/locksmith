@@ -109,8 +109,6 @@ pub struct ProviderInfo {
     pub config: Vec<ProviderField>,
     /// What a sync picks on the provider's side (a repository, an app, a path).
     pub scope: Vec<ProviderField>,
-    /// The scope fields the connection check uses once a sync names them. A new connection needs none of them.
-    pub check_scope: Vec<String>,
     /// The scope fields with a picker: `GET /v1/connections/{id}/options/{field}` lists their choices.
     pub options: Vec<String>,
     /// The gateway can run syncs for it today.
@@ -172,7 +170,6 @@ fn provider_info(m: &Manifest) -> ProviderInfo {
             .collect(),
         config: m.config.iter().map(field_info).collect(),
         scope: m.scope.fields.iter().map(field_info).collect(),
-        check_scope: m.check_scope_fields().into_iter().collect(),
         options: m.option_fields(),
         available: ls_providers::runs(m),
     }
@@ -420,27 +417,42 @@ pub(crate) fn names_token(col: &str) -> String {
 }
 
 /// Deletes the project's (`None`: the workspace's own) typed-in tokens that no connection names and that are older than `grace_secs` (a connect
-/// that failed, a token since replaced). `deleted_rows` keeps the copy. `environment_id` narrows it to one
-/// environment's. An MCP server's sign-ins are not a connection's: `mcp_oauth.rs` keeps and drops those.
-pub(crate) async fn drop_unused_tokens(
+/// that failed, a token since replaced). `deleted_rows` keeps the copy. An MCP server's sign-ins are not a
+/// connection's: `mcp_oauth.rs` keeps and drops those.
+async fn drop_unused_tokens(
     c: &mut PgConnection,
     project_id: Option<Uuid>,
-    environment_id: Option<Uuid>,
-    grace_secs: f64,
 ) -> Result<(), ApiError> {
     let named = names_token("n.credentials");
     sql::query(AssertSqlSafe(format!(
         "DELETE FROM integration_credentials t \
-         WHERE t.project_id IS NOT DISTINCT FROM $1 AND ($2::uuid IS NULL OR t.environment_id = $2) \
-           AND t.created_at < now() - make_interval(secs => $3) AND t.provider IS DISTINCT FROM 'mcp' \
+         WHERE t.project_id IS NOT DISTINCT FROM $1 \
+           AND t.created_at < now() - make_interval(secs => $2) AND t.provider IS DISTINCT FROM 'mcp' \
            AND NOT EXISTS (SELECT 1 FROM integration_connections n WHERE n.org_id = t.org_id AND {named})"
     )))
     .bind(project_id)
-    .bind(environment_id)
-    .bind(grace_secs)
+    .bind(UNUSED_TOKEN_GRACE_SECS)
     .execute(&mut *c)
     .await?;
     Ok(())
+}
+
+/// Whether a connection still signs in with a token sealed to a key of this environment. Since migration 0167 every
+/// sign-in is sealed to the workspace's key; one sealed before opens only with the environment's until it is replaced.
+pub(crate) async fn signs_in_with_key_of(
+    c: &mut PgConnection,
+    environment_id: Uuid,
+) -> Result<bool, ApiError> {
+    let named = names_token("n.credentials");
+    Ok(sql::query_scalar(AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM environment_seal_keys k \
+             JOIN integration_credentials t ON t.org_id = k.org_id AND t.key_id = 'seal:' || k.id::text \
+             JOIN integration_connections n ON n.org_id = t.org_id AND {named} \
+             WHERE k.environment_id = $1)"
+    )))
+    .bind(environment_id)
+    .fetch_one(&mut *c)
+    .await?)
 }
 
 /// How long a typed-in token no connection names yet is kept: the connect that stored it runs its check in this time.
@@ -718,12 +730,8 @@ pub struct NewConnection {
     pub config: BTreeMap<String, String>,
     #[serde(default)]
     pub credentials: BTreeMap<String, CredentialRef>,
-    /// Not needed: a connection is a sign-in, and each sync names its own target. Given, the sign-in is also tried on
-    /// this target (the scope fields named by the provider's `check_scope`). Never stored.
-    #[serde(default)]
-    pub check_scope: BTreeMap<String, String>,
-    /// Whether every project of the workspace may use it. Without it: yes when a workspace owner or admin connects,
-    /// otherwise only `project_id`. Only owners and admins may set it.
+    /// Whether every project of the workspace may use it, in any environment. Without it: yes for a connection with no
+    /// project, otherwise only `project_id`. Only owners and admins may set it.
     #[serde(default)]
     pub all_projects: Option<bool>,
 }
@@ -738,10 +746,6 @@ pub struct ConnectionUpdate {
     pub config: Option<BTreeMap<String, String>>,
     #[serde(default)]
     pub credentials: Option<BTreeMap<String, CredentialRef>>,
-    /// As for a new connection. Without it, a provider that checks on a target is checked on the scope of the
-    /// connection's oldest sync.
-    #[serde(default)]
-    pub check_scope: Option<BTreeMap<String, String>>,
 }
 
 const CONNECTION_COLS: &str = "c.id, c.project_id, c.name, c.provider, c.auth_method, c.config::text AS config, \
@@ -965,53 +969,39 @@ fn decides_targets(org: OrgBinding) -> bool {
 /// How long the gateway may take to read a check after it was written.
 const CHECK_WINDOW_SECS: f64 = 60.0;
 
-/// The target a check signs in on: the scope fields the provider's check names, from `given`. Empty when `given` names
-/// none of them: a connection belongs to no target, so its sign-in is checked alone.
-fn check_target(
-    m: &Manifest,
-    given: &BTreeMap<String, String>,
-) -> Result<BTreeMap<String, String>, ApiError> {
-    let mut out = BTreeMap::new();
-    let fields = m.check_scope_fields();
-    if fields
-        .iter()
-        .all(|n| given.get(n).is_none_or(|v| v.trim().is_empty()))
-    {
-        return Ok(out);
-    }
-    for name in fields {
-        let f = m
-            .scope
-            .fields
-            .iter()
-            .find(|f| f.name == name)
-            .ok_or_else(|| ApiError::bare(Kind::Internal))?;
-        let v = given
-            .get(&name)
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty());
-        // An optional field may stay empty (GitHub: no repository is the organization's secrets).
-        if v.is_none() && !f.required {
-            continue;
-        }
-        let v = v.ok_or_else(|| {
-            ApiError::validation(format!(
-                "`check_scope.{name}` is required: {} checks the sign-in on the {} it writes to",
-                m.name,
-                f.label.to_lowercase()
-            ))
-        })?;
-        check_value(f, &v, "check_scope")?;
-        out.insert(name, v);
-    }
-    Ok(out)
+/// The target a check signs in on, from `used`, a sync's scope: the fields the provider's check has to name
+/// ([`Manifest::check_scope_fields`]). Empty for nearly every provider: the sign-in is checked alone.
+fn check_target(m: &Manifest, used: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    m.check_scope_fields()
+        .into_iter()
+        .filter_map(|f| {
+            let v = used.get(&f).filter(|v| !v.is_empty())?.clone();
+            Some((f, v))
+        })
+        .collect()
 }
 
-/// Whether the gateway can try the sign-in now. It cannot for a provider whose check has to name a target
-/// ([`Manifest::check_needs_target`]) before a sync gives one: that connection is saved `unchecked`, and its first
-/// sync says whether the sign-in works.
+/// Whether the gateway can try the sign-in now. It cannot for a provider whose check has to name a target before a
+/// sync gives one: that connection is saved `unchecked`, and its first sync says whether the sign-in works.
 fn can_check(m: &Manifest, target: &BTreeMap<String, String>) -> bool {
-    !target.is_empty() || !m.check_needs_target()
+    m.check_scope_fields()
+        .iter()
+        .all(|f| target.contains_key(f))
+}
+
+/// The scope of the connection's oldest sync, empty when it has none: where the connection is used.
+async fn first_sync_scope(
+    c: &mut PgConnection,
+    connection_id: Uuid,
+) -> Result<BTreeMap<String, String>, ApiError> {
+    Ok(sql::query_scalar::<_, String>(
+        "SELECT scope::text FROM integration_syncs WHERE connection_id = $1 ORDER BY created_at LIMIT 1",
+    )
+    .bind(connection_id)
+    .fetch_optional(&mut *c)
+    .await?
+    .map(|t| from_json(Some(t)))
+    .unwrap_or_default())
 }
 
 /// What a person reads when the gateway could not sign in: the provider's name and what to look at, never the
@@ -1335,15 +1325,16 @@ pub async fn create_connection(
     let name = check_name(&input.name)?;
     let config = check_plain(&m.config, &input.config, "config")?;
     let creds = check_credentials(&m, &input.auth_method, &input.credentials)?;
-    let target = check_target(&m, &input.check_scope)?;
+    // No sync yet, so no target.
+    let target = BTreeMap::new();
     let (config_json, creds_json) = (to_json(&config)?, to_json(&creds)?);
-    // Lending a sign-in to every project is the workspace's call: owners and admins get it by default.
+    // Global or one project's: a connection with no project serves every project, a project's own only that project.
     let all_projects = match input.all_projects {
         Some(true) if !org.has(Permission::ConnectionsManage) => {
             return Err(org.refused(Permission::ConnectionsManage, workspace_admins_only()));
         }
         Some(wanted) => wanted,
-        None => org.has(Permission::ConnectionsManage),
+        None => input.project_id.is_none(),
     };
     // Connect means verified (CV-1): the gateway signs in with it before anything is saved, wherever it can.
     let checked = can_check(&m, &target);
@@ -1412,7 +1403,7 @@ pub async fn create_connection(
                 .fetch_one(&mut *c)
                 .await?;
                 follow_instance(c, binder, &m, &config, &creds).await?;
-                drop_unused_tokens(c, input.project_id, None, UNUSED_TOKEN_GRACE_SECS).await?;
+                drop_unused_tokens(c, input.project_id).await?;
                 let conn = read_connection(c, id).await?;
                 audit::append(
                     c,
@@ -1459,14 +1450,11 @@ pub struct IntegrationCredential {
 
 #[utoipa::path(
     post,
-    path = "/v1/projects/{project_id}/environments/{environment_id}/integration-credentials",
+    path = "/v1/projects/{project_id}/integration-credentials",
     operation_id = "create_integration_credential",
     tag = "integrations",
-    summary = "Store a connection's token, sealed in the browser (those who manage the project)",
-    params(
-        ("project_id" = Uuid, Path, description = "Project id"),
-        ("environment_id" = Uuid, Path, description = "The environment whose seal key sealed it"),
-    ),
+    summary = "Store the token of a project's connection, sealed in the browser to the workspace's seal key (those who manage the project)",
+    params(("project_id" = Uuid, Path, description = "Project id")),
     request_body = NewIntegrationCredential,
     responses(
         (status = 201, description = "Stored; the ref only", body = IntegrationCredential),
@@ -1477,12 +1465,12 @@ pub struct IntegrationCredential {
 pub async fn create_integration_credential(
     State(state): State<AppState>,
     org: OrgBinding,
-    ApiPath((project_id, environment_id)): ApiPath<(Uuid, Uuid)>,
+    ApiPath(project_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<NewIntegrationCredential>,
 ) -> Result<Response, ApiError> {
-    let stored = store_credential(&state, org, Some((project_id, environment_id)), input).await?;
+    let stored = store_credential(&state, org, Some(project_id), input).await?;
     Ok(created(
-        format!("/v1/projects/{project_id}/environments/{environment_id}/integration-credentials"),
+        format!("/v1/projects/{project_id}/integration-credentials"),
         stored,
     ))
 }
@@ -1510,11 +1498,11 @@ pub async fn create_workspace_integration_credential(
     Ok(created("/v1/integrations/credentials".to_owned(), stored))
 }
 
-/// Stores a token sealed for `home`, a project's environment, or for the workspace.
+/// Stores a token sealed to the workspace's key, for the connections of `project_id` or, with none, the global ones.
 async fn store_credential(
     state: &AppState,
     org: OrgBinding,
-    home: Option<(Uuid, Uuid)>,
+    project_id: Option<Uuid>,
     input: NewIntegrationCredential,
 ) -> Result<IntegrationCredential, ApiError> {
     let id = credential_id(&input.credential_ref)
@@ -1534,18 +1522,8 @@ async fn store_credential(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let (project_id, environment_id) = home.unzip();
                 require_home_manager(c, &access, org, project_id).await?;
-                if let Some((project_id, environment_id)) = home {
-                    super::exists_or_404(
-                        c,
-                        sql::query_scalar("SELECT 1 FROM environments WHERE id = $1 AND project_id = $2")
-                            .bind(environment_id)
-                            .bind(project_id),
-                    )
-                    .await?;
-                }
-                let active = super::sealed::active(c, environment_id.unwrap_or(org_id))
+                let active = super::sealed::active(c, org_id)
                     .await?
                     .map(|a| a.key.key_ref);
                 if active.as_deref() != Some(crate::public_id::to_ref(sealed.key_id).as_str()) {
@@ -1568,13 +1546,12 @@ async fn store_credential(
                 }
                 sql::query(
                     "INSERT INTO integration_credentials \
-                         (id, org_id, project_id, environment_id, ciphertext, wrapped_dek, key_id, created_by) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                         (id, org_id, project_id, ciphertext, wrapped_dek, key_id, created_by) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)",
                 )
                 .bind(id)
                 .bind(org_id)
                 .bind(project_id)
-                .bind(environment_id)
                 .bind(sealed.ciphertext)
                 .bind(sealed.wrapped_dek)
                 .bind(format!("seal:{}", sealed.key_id))
@@ -1587,7 +1564,7 @@ async fn store_credential(
         .await?;
     // The project only: the ref names a token, and the log never needs it.
     tracing::info!(
-        project_id = home.map(|(p, _)| tracing::field::display(p)),
+        project_id = project_id.map(tracing::field::display),
         "integration credential stored"
     );
     Ok(IntegrationCredential { credential_ref })
@@ -1623,11 +1600,7 @@ pub async fn update_connection(
     let mut checked = false;
     if changed {
         let access = state.access(org);
-        let (config, credentials, given) = (
-            input.config.clone(),
-            input.credentials.clone(),
-            input.check_scope.clone(),
-        );
+        let (config, credentials) = (input.config.clone(), input.credentials.clone());
         let (m, draft) = state
             .db()
             .with_org(org, move |c| {
@@ -1655,20 +1628,7 @@ pub async fn update_connection(
                         Some(cr) => check_credentials(&m, &current.auth_method, cr)?,
                         None => current.credentials.clone(),
                     };
-                    // Without a target given, the oldest sync's: it is where the connection is used.
-                    let given = match given {
-                        Some(g) => g,
-                        None => sql::query_scalar::<_, String>(
-                            "SELECT scope::text FROM integration_syncs WHERE connection_id = $1 \
-                             ORDER BY created_at LIMIT 1",
-                        )
-                        .bind(connection_id)
-                        .fetch_optional(&mut *c)
-                        .await?
-                        .map(|t| from_json(Some(t)))
-                        .unwrap_or_default(),
-                    };
-                    let scope = check_target(&m, &given)?;
+                    let scope = check_target(&m, &first_sync_scope(c, connection_id).await?);
                     Ok::<_, ApiError>((
                         m,
                         Draft {
@@ -1747,7 +1707,7 @@ pub async fn update_connection(
                 .await?;
                 follow_instance(c, binder, &m, &config, &creds).await?;
                 // A token the new sign-in replaced is no longer named: it goes (after the grace a connect needs).
-                drop_unused_tokens(c, current.project_id, None, UNUSED_TOKEN_GRACE_SECS).await?;
+                drop_unused_tokens(c, current.project_id).await?;
                 // New sign-in or settings: every sync of the connection should run again.
                 sql::query("UPDATE integration_syncs SET stale = true WHERE connection_id = $1")
                     .bind(connection_id)
@@ -1817,16 +1777,7 @@ pub async fn check_connection(
                 .bind(connection_id)
                 .fetch_one(&mut *c)
                 .await?;
-                // A provider that checks on a target is checked where the connection is used: its oldest sync.
-                let used: BTreeMap<String, String> = sql::query_scalar::<_, String>(
-                    "SELECT scope::text FROM integration_syncs WHERE connection_id = $1 ORDER BY created_at LIMIT 1",
-                )
-                .bind(connection_id)
-                .fetch_optional(&mut *c)
-                .await?
-                .map(|t| from_json(Some(t)))
-                .unwrap_or_default();
-                let scope = check_target(&m, &used)?;
+                let scope = check_target(&m, &first_sync_scope(c, connection_id).await?);
                 if !can_check(&m, &scope) {
                     return Err(ApiError::unprocessable(format!(
                         "{} checks the sign-in on what a sync writes to: add a sync first",
@@ -1981,7 +1932,7 @@ pub async fn delete_connection(
                     .bind(connection_id)
                     .execute(&mut *c)
                     .await?;
-                drop_unused_tokens(c, conn.project_id, None, UNUSED_TOKEN_GRACE_SECS).await?;
+                drop_unused_tokens(c, conn.project_id).await?;
                 audit::append(
                     c,
                     org_id,

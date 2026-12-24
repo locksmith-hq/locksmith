@@ -577,15 +577,17 @@ export interface Client {
    * Stores a token typed in the connect dialog, sealed in this browser to the environment's seal key. Returns its
    * `credential_ref`, which a connection's secret sign-in field names (`{ credential_ref }`).
    */
-  createIntegrationCredential(projectId: string, envId: string, body: NewIntegrationCredential): Promise<string>;
-  /** The workspace's own seal key: what is sealed to it signs in for connections with no project. */
+  createIntegrationCredential(projectId: string, body: NewIntegrationCredential): Promise<string>;
+  /** The workspace's own seal key, which every connection's sign-in is sealed to (owners and admins). */
   getWorkspaceSealKey(): Promise<SealKey>;
+  /** The same key, for those who manage this project. */
+  getProjectIntegrationSealKey(projectId: string): Promise<SealKey>;
   createWorkspaceIntegrationCredential(body: NewIntegrationCredential): Promise<string>;
   /** The providers this install can sign in to with OAuth (an OAuth app is set up on its gateway). */
   listOAuthApps(): Promise<string[]>;
-  /** Starts an OAuth sign-in for a connection; its token set is sealed to this environment's key. */
-  startOAuthFlow(projectId: string, provider: string, envId: string): Promise<OAuthFlowStarted>;
-  /** The same for a connection with no project; its token set is sealed to the workspace's own key. */
+  /** Starts an OAuth sign-in for a project's connection. */
+  startOAuthFlow(projectId: string, provider: string): Promise<OAuthFlowStarted>;
+  /** The same for a global connection, which has no project. */
   startWorkspaceOAuthFlow(provider: string): Promise<OAuthFlowStarted>;
   /** How a sign-in this user started went. */
   getOAuthFlow(flowId: string): Promise<OAuthFlow>;
@@ -1231,6 +1233,8 @@ export function createClient(
       ).items,
     listWorkspaceConnections: async () => (await run(c.GET("/v1/connections"))).items,
     getWorkspaceSealKey: () => run(c.GET("/v1/integrations/seal-key")),
+    getProjectIntegrationSealKey: (project_id) =>
+      run(c.GET("/v1/projects/{project_id}/integration-seal-key", { params: { path: { project_id } } })),
     createWorkspaceIntegrationCredential: async (body) =>
       (await run(c.POST("/v1/integrations/credentials", { body }))).credential_ref,
     startWorkspaceOAuthFlow: (provider) => run(c.POST("/v1/integrations/oauth-flows", { body: { provider } })),
@@ -1264,11 +1268,11 @@ export function createClient(
         }),
       ),
     listOAuthApps: async () => (await run(c.GET("/v1/integrations/oauth-apps"))).providers,
-    startOAuthFlow: (project_id, provider, environment_id) =>
+    startOAuthFlow: (project_id, provider) =>
       run(
         c.POST("/v1/projects/{project_id}/oauth-flows", {
           params: { path: { project_id } },
-          body: { provider, environment_id },
+          body: { provider },
         }),
       ),
     getOAuthFlow: (flow_id) =>
@@ -1282,11 +1286,11 @@ export function createClient(
     getGithubApp: () => run(c.GET("/v1/integrations/github-app")),
     startGithubAppSetup: (organization) =>
       run(c.POST("/v1/integrations/github-app/setups", { body: organization ? { organization } : {} })),
-    createIntegrationCredential: async (project_id, environment_id, body) =>
+    createIntegrationCredential: async (project_id, body) =>
       (
         await run(
-          c.POST("/v1/projects/{project_id}/environments/{environment_id}/integration-credentials", {
-            params: { path: { project_id, environment_id } },
+          c.POST("/v1/projects/{project_id}/integration-credentials", {
+            params: { path: { project_id } },
             body,
           }),
         )

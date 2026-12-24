@@ -537,19 +537,10 @@ pub async fn delete(
                     query.delete_secrets,
                 )
                 .await?;
-                // A connection's typed-in token opens only with this environment's seal key: the tokens no connection
-                // names go with it, and a token a connection still names keeps it.
-                super::integrations::drop_unused_tokens(c, Some(project_id), Some(environment_id), 0.0).await?;
-                let in_use: bool = sql::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM integration_credentials WHERE environment_id = $1)",
-                )
-                .bind(environment_id)
-                .fetch_one(&mut *c)
-                .await?;
-                if in_use {
+                if super::integrations::signs_in_with_key_of(c, environment_id).await? {
                     return Err(ApiError::conflict(
-                        "a connection's token is encrypted with this environment's key; \
-                         give the connection a new token or remove it first",
+                        "a connection still signs in with a token encrypted with this environment's key; \
+                         sign in to it again or remove it first",
                     ));
                 }
                 let n = sql::query("DELETE FROM environments WHERE id = $1 AND project_id = $2")

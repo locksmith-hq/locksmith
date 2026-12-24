@@ -342,33 +342,7 @@ async fn lists_every_page_and_never_reads_a_value() {
 }
 
 #[tokio::test]
-async fn the_check_reads_the_target_key_and_a_refused_token_is_auth() {
-    let server = serve(Github::new(&[REPO])).await;
-    let scope = at(&server)
-        .field("owner", "acme")
-        .field("repository", "web");
-    p().check(&scope).await.unwrap();
-    assert_eq!(
-        err(p_with("wrong").check(&scope).await),
-        ProviderError::Auth
-    );
-    // A repository the fake does not have, and an environment without its repository.
-    let other = at(&server)
-        .field("owner", "acme")
-        .field("repository", "api");
-    assert_eq!(err(p().check(&other).await), ProviderError::NotFound);
-    let env_only = at(&server)
-        .field("owner", "acme")
-        .field("environment", "prod");
-    assert_eq!(err(p().check(&env_only).await), ProviderError::Invalid);
-    // Nothing was written.
-    for r in server.received_requests().await.unwrap() {
-        assert_eq!(r.method.as_str(), "GET");
-    }
-}
-
-#[tokio::test]
-async fn a_connection_without_a_target_yet_checks_the_sign_in_alone() {
+async fn the_check_reads_what_the_sign_in_belongs_to() {
     use wiremock::Mock;
     use wiremock::matchers::{header, method, path};
     let app = GithubProvider::new(

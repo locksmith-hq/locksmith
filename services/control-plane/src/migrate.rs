@@ -832,6 +832,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_install_app",
         include_str!("../migrations/0166_mcp_install_app.sql"),
     ),
+    (
+        167,
+        "connection_sign_ins_without_environment",
+        include_str!("../migrations/0167_connection_sign_ins_without_environment.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

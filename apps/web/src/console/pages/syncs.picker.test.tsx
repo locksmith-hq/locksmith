@@ -101,7 +101,7 @@ test("a target past the list can still be typed", async () => {
   expect(screen.getByRole("textbox", { name: "Service ID" })).toBeTruthy();
 });
 
-test("a target that may stay empty has no star, and is left out when nothing is picked", async () => {
+test("a target that may stay empty has no star, and is left out when None is picked", async () => {
   const onMade = vi.fn();
   fake.createSync.mockClear();
   const github = {
@@ -128,9 +128,53 @@ test("a target that may stay empty has no star, and is left out when nothing is 
   toDestination();
   expect(await screen.findByRole("combobox", { name: "Repository" })).toBeTruthy();
   expect(screen.getByText(/Empty: the organization's\./)).toBeTruthy();
+  // A choice made by mistake can be taken back.
+  fireEvent.click(screen.getByRole("combobox", { name: "Repository" }));
+  fireEvent.click(await screen.findByRole("option", { name: /worker/ }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Repository" }));
+  fireEvent.click(await screen.findByRole("option", { name: "None" }));
   fireEvent.change(screen.getByLabelText(/Organization or user/), { target: { value: "acme" } });
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   fireEvent.click(await screen.findByRole("button", { name: "Add sync" }));
   await waitFor(() => expect(onMade).toHaveBeenCalled());
   expect(fake.createSync.mock.calls[0]![2].scope).toEqual({ owner: "acme" });
+});
+
+test("switching the connection keeps the environment and prefix already chosen", async () => {
+  fake.createSync.mockClear();
+  // A target of many fields, as GitHub has.
+  const wide = {
+    ...render_,
+    id: "wide",
+    name: "Wide",
+    scope: ["a", "b", "c", "d"].map((name) => ({ name, label: `Field ${name}`, sealed: false, required: false })),
+    options: [],
+  };
+  render(
+    <SyncModal
+      project="billing"
+      connections={[connection, { ...connection, id: "c2", name: "Wide team", provider: "wide" }] as never}
+      providers={[render_, wide] as never}
+      connectionId="c1"
+      onClose={() => {}}
+      onMade={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole("combobox", { name: "Environment" }));
+  const environments = await screen.findAllByRole("option");
+  const last = environments[environments.length - 1]!;
+  const chosen = last.textContent!;
+  expect(environments.length).toBeGreaterThan(1);
+  fireEvent.click(last);
+  fireEvent.change(screen.getByLabelText("Name prefix"), { target: { value: "APP_" } });
+  fireEvent.click(screen.getByRole("combobox", { name: "Connection" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Wide team" }));
+  toDestination();
+  expect(await screen.findByLabelText("Field d")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add sync" }));
+  await waitFor(() => expect(fake.createSync).toHaveBeenCalled());
+  const [, env, body] = fake.createSync.mock.calls[0]!;
+  expect(env).toBe(chosen);
+  expect(body).toMatchObject({ connection_id: "c2", options: { prefix: "APP_" } });
 });

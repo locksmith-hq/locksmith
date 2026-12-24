@@ -208,6 +208,7 @@ function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionI
           required={f.required}
           aria-label={f.label}
         >
+          {!f.required && <Option value={NONE}>None</Option>}
           {choices.map((c) => (
             <Option key={c.id} value={c.id}>
               {c.name === c.id ? c.name : `${c.name} (${c.id})`}
@@ -232,12 +233,16 @@ function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionI
   );
 }
 
+/** What a picker that may stay empty sends for "None": no id starts with a space, and a choice cannot be empty. */
+const NONE = " none";
+
 /** The plain values a form gave for `fields` under `prefix`. Empty ones are left out. */
 const valuesOf = (form: FormData, fields: ProviderField[], prefix: string) =>
   Object.fromEntries(
     fields
-      .map((f) => [f.name, String(form.get(`${prefix}.${f.name}`) ?? "").trim()] as const)
-      .filter(([, v]) => v !== ""),
+      .map((f) => [f.name, String(form.get(`${prefix}.${f.name}`) ?? "")] as const)
+      .filter(([, v]) => v !== NONE && v.trim() !== "")
+      .map(([name, v]) => [name, v.trim()]),
   );
 
 /** Import: copy the keys the sync's place holds into its environment, sealed by the gateway. */
@@ -387,28 +392,6 @@ export function SyncModal({
       },
     );
   };
-  // A target of many fields (GitHub) has its step to itself, so none needs scrolling.
-  const split = (provider?.scope.length ?? 0) > 3;
-  const connectionField = (
-    <Field>
-      <FieldLabel required>Connection</FieldLabel>
-      <Dropdown aria-required value={connId} onChange={setConnId} aria-label="Connection">
-        {connections.map((c) => (
-          <Option key={c.id} value={c.id}>
-            {c.name}
-          </Option>
-        ))}
-      </Dropdown>
-      {onConnectNew && (
-        <FieldDescription>
-          Not listed?{" "}
-          <Button type="button" variant="link" className="h-auto p-0" onClick={onConnectNew}>
-            Connect another system
-          </Button>
-        </FieldDescription>
-      )}
-    </Field>
-  );
   return (
     <Modal onClose={onClose}>
       <FormSteps
@@ -435,7 +418,7 @@ export function SyncModal({
         onSubmit={submit}
         steps={[
           {
-            name: split ? "Details" : "Secrets",
+            name: "Details",
             body: (
               <>
                 {onProject && projects.length > 1 && (
@@ -463,7 +446,25 @@ export function SyncModal({
                     Put before every key name. <code>{"{env}"}</code> and <code>{"{project}"}</code> become the names.
                   </FieldDescription>
                 </Field>
-                {split && connectionField}
+                {/* Here for every system: the next step holds only the target it asks for. */}
+                <Field>
+                  <FieldLabel required>Connection</FieldLabel>
+                  <Dropdown aria-required value={connId} onChange={setConnId} aria-label="Connection">
+                    {connections.map((c) => (
+                      <Option key={c.id} value={c.id}>
+                        {c.name}
+                      </Option>
+                    ))}
+                  </Dropdown>
+                  {onConnectNew && (
+                    <FieldDescription>
+                      Not listed?{" "}
+                      <Button type="button" variant="link" className="h-auto p-0" onClick={onConnectNew}>
+                        Connect another system
+                      </Button>
+                    </FieldDescription>
+                  )}
+                </Field>
               </>
             ),
           },
@@ -471,7 +472,6 @@ export function SyncModal({
             name: "Destination",
             body: (
               <>
-                {!split && connectionField}
                 {provider?.scope.map((f) => (
                   <ScopeField
                     key={`${connId}.${f.name}`}

@@ -824,8 +824,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         165,
+        "mcp_server_last_used",
+        include_str!("../migrations/0165_mcp_server_last_used.sql"),
+    ),
+    (
+        166,
         "mcp_tool_changes",
-        include_str!("../migrations/0165_mcp_tool_changes.sql"),
+        include_str!("../migrations/0166_mcp_tool_changes.sql"),
     ),
 ];
 

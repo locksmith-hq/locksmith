@@ -56,6 +56,7 @@ import {
   SectionHead,
   Switch,
   UnderTabs,
+  When,
   agents,
   ago,
   members,
@@ -289,6 +290,7 @@ const sampleApi: Api = {
       checked_at: now(),
       check_problem: null,
       disconnected_at: null,
+      last_used_at: null,
       credential_hidden: false,
       my_sign_in: body.credential.auth === "oauth" ? "connected" : null,
       user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
@@ -350,6 +352,7 @@ const sampleApi: Api = {
       checked_at: now(),
       check_problem: null,
       disconnected_at: null,
+      last_used_at: null,
     });
     return { ...s };
   },
@@ -1071,7 +1074,6 @@ function ServerList({ say }: { say: (note: string) => void }) {
   const [probed, setProbed] = useState<McpProbe | null>(null);
   const searchRegistry = useCallback((q: string, cursor?: string) => call((r) => r.listMcpRegistry(q, cursor)), []);
   const probe = useCallback((url: string) => call((r) => r.probeMcpServer(url)), []);
-  const [secs] = useSecrets();
   const [q, setQ] = useState("");
   const [filters, setFilters] = useState<FilterValue>({});
 
@@ -1109,8 +1111,6 @@ function ServerList({ say }: { say: (note: string) => void }) {
       (e: Error) => warn(e.message),
     );
 
-  const secretName = (id: string | null) =>
-    id ? (secs.find((x) => x.id === id)?.name ?? "A secret you cannot see") : "";
   const words = q.trim().toLowerCase();
   const shown = servers.filter(
     (s) =>
@@ -1225,7 +1225,7 @@ function ServerList({ say }: { say: (note: string) => void }) {
               <TableRow>
                 <TableHead>Server</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Sign-in</TableHead>
+                <TableHead>Last used</TableHead>
                 <TableHead className="num">Tools</TableHead>
                 <TableHead>On</TableHead>
                 <TableHead>
@@ -1243,28 +1243,17 @@ function ServerList({ say }: { say: (note: string) => void }) {
                     </a>
                   </TableCell>
                   <TableCell>
-                    <StatusPill server={s} />
-                  </TableCell>
-                  <TableCell className="small text-muted-foreground">
-                    {s.auth === "none" ? (
-                      "None"
-                    ) : s.auth === "oauth" ? (
-                      s.my_sign_in === "connected" ? (
-                        "Your account"
-                      ) : s.my_sign_in === "no_access" ? (
-                        "No access"
-                      ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusPill server={s} />
+                      {(s.my_sign_in === "not_connected" || s.my_sign_in === "needs_sign_in") && (
                         <a href={`${BASE}/${s.id}/accounts`}>
                           <Pill tone="warning">{s.my_sign_in === "needs_sign_in" ? "Sign in again" : "Sign in"}</Pill>
                         </a>
-                      )
-                    ) : s.credential_hidden ? (
-                      "Set by an admin"
-                    ) : s.secret_id ? (
-                      <span className="mono">{secretName(s.secret_id)}</span>
-                    ) : (
-                      <Pill tone="danger">Secret deleted</Pill>
-                    )}
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className={s.last_used_at ? undefined : "text-muted-foreground"}>
+                    <When at={s.last_used_at ? secs(s.last_used_at) : null} />
                   </TableCell>
                   <TableCell className="num whitespace-nowrap">
                     <span className="mono">{toolCount[s.id]?.all ?? "—"}</span>

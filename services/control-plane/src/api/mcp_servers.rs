@@ -181,6 +181,11 @@ pub struct McpServer {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub disconnected_at: Option<OffsetDateTime>,
+    /// When an agent last called one of its tools or loaded one of its skills through the gateway, to the minute;
+    /// `null` until the first use. Refused calls, tool lists and checks do not count.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub last_used_at: Option<OffsetDateTime>,
     /// The credential's settings (`secret_id`, `secret_version`, `header`, `template`) are left out: the caller is
     /// neither an owner, an admin nor one of the server's stewards, so they only see what the server offers.
     pub credential_hidden: bool,
@@ -581,7 +586,7 @@ macro_rules! server_columns {
     () => {
         "id, slug, display_name, catalog_key, url, auth, secret_id, secret_version, header, template, \
          require_secret_grant, enabled, project_grant_max, steward_group_id, icon, check_outcome, checked_at, \
-         disconnected_at, created_by, created_at, updated_at, default_user_read, default_user_write, default_user_destructive, \
+         disconnected_at, last_used_at, created_by, created_at, updated_at, default_user_read, default_user_write, default_user_destructive, \
          default_agent_identity_read, default_agent_identity_write, default_agent_identity_destructive, input_forms, input_links, \
          input_link_domains, dynamic_skills, on_description_change, on_schema_change, on_hints_change, \
          (SELECT coalesce(json_agg(json_build_object('subject_kind', e.subject_kind, \
@@ -624,6 +629,7 @@ fn server_from_row(r: &PgRow) -> Result<McpServer, ApiError> {
             .filter(|o| *o != "ok")
             .map(|o| check_failed(o).to_owned()),
         disconnected_at: super::agents::optional_utc(r, "disconnected_at")?,
+        last_used_at: super::agents::optional_utc(r, "last_used_at")?,
         credential_hidden: false,
         my_sign_in: None,
         user_input: UserInput {

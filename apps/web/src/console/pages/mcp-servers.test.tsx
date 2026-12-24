@@ -24,6 +24,7 @@ const server: McpServer = {
   checked_at: "2026-12-01T00:00:00Z",
   check_problem: null,
   disconnected_at: null,
+  last_used_at: null,
   credential_hidden: false,
   my_sign_in: null,
   user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
@@ -293,22 +294,6 @@ test("a member sees the servers but no way to connect or switch them", async () 
   expect(screen.queryByText(/to review/)).toBeNull();
   expect(screen.queryByRole("button", { name: /Add server/ })).toBeNull();
   expect(screen.getByRole("switch", { name: "GitHub on" })).toBeDisabled();
-});
-
-test("a member sees that an admin set the credential, not which secret it is or that it is missing", async () => {
-  members[0]!.role = "Member";
-  const hidden = {
-    ...server,
-    secret_id: null,
-    secret_version: null,
-    header: null,
-    template: null,
-    credential_hidden: true,
-  };
-  fake.listMcpServers.mockResolvedValueOnce([hidden]);
-  render(<McpServers say={vi.fn()} />);
-  expect(await screen.findByText("Set by an admin")).toBeTruthy();
-  expect(screen.queryByText("Secret deleted")).toBeNull();
 });
 
 test("the tools tab puts changed tools first, shows the old text next to the new and one operation", async () => {

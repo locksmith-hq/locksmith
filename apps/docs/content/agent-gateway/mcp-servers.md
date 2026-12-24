@@ -97,6 +97,9 @@ Each server shows a status in the list and on its page:
 | Disabled | The server is off, so agents get none of its tools. |
 | Not checked | Added before checks were kept, and not checked since. |
 
+**Last used** in the list is when an agent last called one of the server's tools or loaded one of its skills. Refused
+calls, tool lists and checks don't count.
+
 The gateway checks every server that is on once a day. An agent listing a server's tools through the gateway also
 counts as a check that worked. Owners, admins and the server's stewards can choose **Check now** on its page to update
 its status. Each check is in the audit log. While agents or changes are paused in the workspace, the daily

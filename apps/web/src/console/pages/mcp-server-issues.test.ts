@@ -12,6 +12,7 @@ const base = {
   when_tool_changes: { description: "hold", schema: "hold", hints: "hold", exceptions: [] },
   check_problem: null,
   disconnected_at: null,
+  last_used_at: null,
 };
 
 test("the console shows four statuses that say what to do", () => {

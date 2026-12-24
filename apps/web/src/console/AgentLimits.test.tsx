@@ -35,6 +35,8 @@ test("an agent with no limits gets its first rule from the modal, and can lose t
   expect(screen.getByText(/None: it can make any call/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Limit what this agent can do" }));
   fireEvent.click(screen.getByRole("radio", { name: /^Custom rules/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
   fireEvent.click(screen.getByRole("button", { name: "Add a rule" }));
   fireEvent.change(screen.getByLabelText("Methods"), { target: { value: "GET" } });
   fireEvent.change(screen.getByLabelText("Hosts"), { target: { value: "api.github.com" } });
@@ -58,7 +60,8 @@ test("an agent with no limits gets its first rule from the modal, and can lose t
   );
   expect(screen.getByText("Allow: GET calls to api.github.com on any path")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Change limits" }));
-  fireEvent.click(screen.getByRole("button", { name: "Remove all limits" }));
+  fireEvent.click(screen.getByRole("radio", { name: /^Everything/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
   await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(null));
 });
 
@@ -76,6 +79,7 @@ test("Git, databases and cloud credentials are limited with no rule for HTTP cal
   render(<AgentLimits agent="ci-bot" limits={null} onSave={onSave} />);
   fireEvent.click(screen.getByRole("button", { name: "Limit what this agent can do" }));
   fireEvent.click(screen.getByRole("radio", { name: /^Custom rules/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
   for (const [kind, choice] of [
     ["Git", "Ask before deletes and force pushes"],
     ["Databases", "Ask before it connects"],
@@ -84,6 +88,7 @@ test("Git, databases and cloud credentials are limited with no rule for HTTP cal
     fireEvent.keyDown(screen.getByLabelText(kind!), { key: "Enter" });
     fireEvent.click(await screen.findByRole("option", { name: choice }));
   }
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
   fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
   await waitFor(() =>
     expect(onSave).toHaveBeenCalledWith({

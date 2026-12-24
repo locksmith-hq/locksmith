@@ -103,24 +103,41 @@ function Way({ r, client }: { r: Rendered; client: string }) {
   );
 }
 
-/** The user's agent that connected while the panel was open, by name: each Allow makes a new agent. */
-function useConnected(agents: readonly Agent[] | undefined): string | undefined {
+/** The catalog entry of an agent's product ("OpenAI Codex", "Claude Code"), when it is one the catalog has. */
+function toolOf(product: string | null | undefined): string | undefined {
+  const p = product?.toLowerCase().replace("visual studio code", "vs code");
+  if (!p) return undefined;
+  // The longest name first, so Claude Code is not taken for Claude.
+  return INTEGRATIONS.map((i) => ({ id: i.id, name: i.name.toLowerCase().replace(/ \(.*/, "") }))
+    .sort((x, y) => y.name.length - x.name.length)
+    .find((i) => p.includes(i.name))?.id;
+}
+
+/** The agent this tool became while the panel was open, by name: each Allow makes a new agent. One the catalog knows as
+ * another tool is not it; one it does not know may be. */
+function useAllowed(tool: string, agents: readonly Agent[] | undefined): string | undefined {
   const [before] = useState(() => new Set(agents?.map((a) => a.name)));
   const me = account.email;
   if (!me) return undefined;
-  return agents?.find((a) => !before.has(a.name) && a.profile?.type === "person" && a.profile.person?.email === me)
-    ?.name;
+  return agents?.find(
+    (a) =>
+      !before.has(a.name) &&
+      a.profile?.type === "person" &&
+      a.profile.person?.email === me &&
+      (toolOf(a.profile.product) ?? tool) === tool,
+  )?.name;
 }
 
-/** Whether the sign-in went through, so nobody has to go and look. */
-function SignInState({ name, connected }: { name: string; connected: string | undefined }) {
+/** Whether the user allowed the tool, so nobody has to go and look. The console does not hear whether the tool then took
+ * its token, so it says no more than that: the last step shows it works. */
+function SignInState({ name, allowed }: { name: string; allowed: string | undefined }) {
   return (
     <p className="mc-after flex items-center gap-2" role="status">
-      {connected ? (
+      {allowed ? (
         <>
           <CircleCheck className="size-4 shrink-0 text-success" aria-hidden />
           <span>
-            Connected. It is <b className="font-semibold">{connected}</b> under{" "}
+            Allowed. It is <b className="font-semibold">{allowed}</b> under{" "}
             <a className="ls-link" href="#/access/agents">
               Agents
             </a>
@@ -137,7 +154,7 @@ function SignInState({ name, connected }: { name: string; connected: string | un
 }
 
 function Steps({ i, server, agents }: { i: Integration; server: Server; agents: readonly Agent[] | undefined }) {
-  const connected = useConnected(agents);
+  const allowed = useAllowed(i.id, agents);
   const [first, ...more] = render(i, server);
   if (!first) return null;
   const oauth = server.transport === "http" && server.auth === "oauth";
@@ -170,7 +187,7 @@ function Steps({ i, server, agents }: { i: Integration; server: Server; agents: 
               {i.name} opens Locksmith in your browser. After you allow it, it becomes an agent of this workspace and
               can use only the secrets you can, without ever seeing their values.
             </p>
-            {agents && <SignInState name={i.name} connected={connected} />}
+            {agents && <SignInState name={i.name} allowed={allowed} />}
           </StepListItem>
         ) : null}
         <StepListItem title="Try it">

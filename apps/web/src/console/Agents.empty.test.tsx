@@ -10,6 +10,7 @@ test("an empty Agents page drops the filters and offers one New agent button", a
   render(<Agents db={db} />);
   expect(screen.queryByRole("textbox", { name: "Search agents" })).toBeNull();
   expect(screen.getByText("No agents yet")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Connect an AI tool" }).getAttribute("href")).toBe("#/mcp");
   const add = screen.getAllByRole("button", { name: /New agent/ });
   expect(add).toHaveLength(1);
   fireEvent.click(add[0]!);
@@ -22,5 +23,7 @@ test("a member, who the API would refuse, is told who creates agents instead of 
   render(<Agents db={db} />);
   expect(screen.queryByRole("button", { name: /New agent/ })).toBeNull();
   expect(screen.getByText(/ask an owner or admin to create an agent/)).toBeTruthy();
+  // Their own tools need no admin.
+  expect(screen.getByRole("link", { name: "Connect an AI tool" }).getAttribute("href")).toBe("#/mcp");
   setPermissions(null);
 });

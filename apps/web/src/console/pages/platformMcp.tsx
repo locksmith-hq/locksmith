@@ -143,7 +143,7 @@ function Overview() {
       <Head title="Connect AI tools" />
       <Tabs at="" />
 
-      {address("agent") !== undefined && <ConnectGallery layer="agent" />}
+      <ConnectGallery layer="agent" />
 
       <OverviewCharts tools={tools} clients={clients} />
 

@@ -53,7 +53,7 @@ The agent stays signed in for the workspace's sign-in length, counted from when 
 
 Any other MCP client that supports OAuth for MCP connects the same way to `<gateway>/mcp`. In the console, open
 **Agent Gateway** > **Agents** and choose **Connect an AI tool**: pick your tool, then click its link or paste its lines, and
-allow it in the browser. The page says when the tool is connected.
+allow it in the browser. The page says when it is allowed.
 
 > [!SELF-HOSTED]
 > A self-hosted install lists the plugin in its own marketplace, with its gateway address built in, so nobody types a

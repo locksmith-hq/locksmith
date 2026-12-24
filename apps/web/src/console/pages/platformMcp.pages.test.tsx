@@ -34,6 +34,12 @@ test("the overview lists the connected tools and each layer with its state", () 
   ).toBeLessThanOrEqual(5);
 });
 
+test("an install that does not know its gateway's address says what an admin sets, in place of the tools", () => {
+  open();
+  expect(screen.getByText(/An admin sets LOCKSMITH_GATEWAY_URL/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Cursor/ })).toBeNull();
+});
+
 test("a tool that changes things says its risk before it goes on; one that reads does not", async () => {
   open("hub");
   const revoke = () => screen.getByRole("switch", { name: "revoke_grant" });
@@ -114,16 +120,16 @@ test("connecting to the gateway: a coding tool signs in as its user, agent code 
   expect(code).toHaveTextContent("https://gateway.example/mcp");
 });
 
-test("the steps say when the user's own tool has connected", async () => {
+test("the steps say when the user has allowed this tool, and not another one", async () => {
   const [mine] = agents.filter((a) => a.profile?.type === "person");
   const me = "me@acme.example";
   account.email = me;
   onTestFinished(() => void delete account.email);
   const at = (list: Agent[]) => <Gallery where="cloud" url="https://gateway.example/mcp" agents={list} />;
-  const joins = (name: string, email: string): Agent => ({
+  const joins = (name: string, email: string, product = "Cursor"): Agent => ({
     ...mine!,
     name,
-    profile: { ...mine!.profile!, person: { user_id: "u", email } },
+    profile: { ...mine!.profile!, product, person: { user_id: "u", email } },
   });
   const { rerender } = render(at(agents));
   const panel = await steps(/^Cursor/);
@@ -131,8 +137,11 @@ test("the steps say when the user's own tool has connected", async () => {
   const other = joins("their-cursor", "someone@else.example");
   rerender(at([...agents, other]));
   expect(within(panel).getByRole("status")).toHaveTextContent("Waiting");
-  rerender(at([...agents, other, joins("my-cursor", me)]));
-  expect(within(panel).getByRole("status")).toHaveTextContent("Connected. It is my-cursor under Agents.");
+  const codex = joins("my-codex", me, "OpenAI Codex");
+  rerender(at([...agents, other, codex]));
+  expect(within(panel).getByRole("status")).toHaveTextContent("Waiting");
+  rerender(at([...agents, other, codex, joins("my-cursor", me)]));
+  expect(within(panel).getByRole("status")).toHaveTextContent("Allowed. It is my-cursor under Agents.");
 });
 
 test("connecting on the laptop runs the smith command and needs the desktop app", async () => {

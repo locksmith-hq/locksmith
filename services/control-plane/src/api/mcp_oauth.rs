@@ -225,7 +225,7 @@ async fn begin(state: AppState, org: OrgBinding, ask: Ask) -> Result<Response, A
         tracing::warn!(reason = e.reason(), "gateway OAuth apps unavailable");
         ApiError::new(
             Kind::Unavailable,
-            "the gateway did not say whether it can sign in with OAuth: try again",
+            "Locksmith did not say whether it can sign in with OAuth: try again",
         )
     })?;
     if !offered.iter().any(|p| p == PROVIDER) {
@@ -443,6 +443,9 @@ pub struct McpAccount {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub signed_in_at: OffsetDateTime,
+    /// Where the caller chooses what Locksmith's app may reach there, such as a GitHub App's repositories.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_url: Option<String>,
 }
 
 /// One of the caller's agents, and the account picked for it.
@@ -494,7 +497,16 @@ fn account_from_row(r: &PgRow) -> Result<McpAccount, ApiError> {
             McpAccountStatus::NeedsSignIn
         },
         signed_in_at: utc(r, "signed_in_at")?,
+        install_url: r.try_get("install_url")?,
     })
+}
+
+/// What [`account_from_row`] reads, from `mcp_server_accounts a`.
+macro_rules! account_columns {
+    () => {
+        "a.id, a.name, a.is_default, a.status, a.signed_in_at, \
+         (SELECT o.install_url FROM mcp_oauth_clients o WHERE o.id = a.client_id) AS install_url"
+    };
 }
 
 fn name_conflict() -> ApiError {
@@ -543,10 +555,12 @@ async fn own_account(
     server_id: Uuid,
     account_id: Uuid,
 ) -> Result<McpAccount, ApiError> {
-    let row = sql::query(
-        "SELECT id, name, is_default, status, signed_in_at FROM mcp_server_accounts \
-         WHERE id = $1 AND server_id = $2 AND user_id = $3 FOR UPDATE",
-    )
+    let row = sql::query(concat!(
+        "SELECT ",
+        account_columns!(),
+        " FROM mcp_server_accounts a \
+         WHERE a.id = $1 AND a.server_id = $2 AND a.user_id = $3 FOR UPDATE"
+    ))
     .bind(account_id)
     .bind(server_id)
     .bind(me)
@@ -624,8 +638,11 @@ pub async fn list_accounts(
                     });
                 };
                 let items = sql::query(
-                    "SELECT id, name, is_default, status, signed_in_at FROM mcp_server_accounts \
-                     WHERE server_id = $1 AND user_id = $2 ORDER BY is_default DESC, name",
+                    concat!(
+"SELECT ",
+account_columns!(),
+" FROM mcp_server_accounts a \
+                     WHERE a.server_id = $1 AND a.user_id = $2 ORDER BY a.is_default DESC, a.name"),
                 )
                 .bind(server_id)
                 .bind(me)
@@ -1169,6 +1186,8 @@ pub struct McpOAuthClient {
     pub redirect_uri: String,
     /// An admin registered it by hand, so the gateway never replaces it.
     pub manual: bool,
+    /// The install's own app at the vendor: the gateway has its secret.
+    pub install_app: bool,
 }
 
 /// What the gateway signs a user in to an MCP server with.
@@ -1193,6 +1212,7 @@ macro_rules! client_columns {
 }
 
 fn client_from_row(r: &PgRow) -> Result<McpOAuthClient, ApiError> {
+    let source: String = r.try_get("source")?;
     Ok(McpOAuthClient {
         issuer: r.try_get("issuer")?,
         authorization_endpoint: r.try_get("authorization_endpoint")?,
@@ -1204,7 +1224,8 @@ fn client_from_row(r: &PgRow) -> Result<McpOAuthClient, ApiError> {
         resource: r.try_get("resource")?,
         iss_required: r.try_get("iss_required")?,
         redirect_uri: r.try_get("redirect_uri")?,
-        manual: r.try_get::<String, _>("source")? == "manual",
+        manual: source == "manual",
+        install_app: source == "install_app",
     })
 }
 
@@ -1257,6 +1278,8 @@ pub enum McpClientSource {
     MetadataDocument,
     /// The one the admin typed in.
     Manual,
+    /// The install's own app at the vendor, whose secret stays with the gateway.
+    InstallApp,
 }
 
 /// The client the gateway will sign the user in with.
@@ -1288,6 +1311,10 @@ pub struct NewMcpOAuthClient {
     pub iss_required: bool,
     #[schema(max_length = 2048)]
     pub redirect_uri: String,
+    /// For the install's own app: where its users choose what it may reach.
+    #[serde(default)]
+    #[schema(max_length = 2048)]
+    pub install_url: Option<String>,
 }
 
 fn checked_client(n: &NewMcpOAuthClient) -> Result<(), ApiError> {
@@ -1305,6 +1332,13 @@ fn checked_client(n: &NewMcpOAuthClient) -> Result<(), ApiError> {
                 "`{field}` is not an https URL"
             )));
         }
+    }
+    if let Some(u) = &n.install_url
+        && (n.source != McpClientSource::InstallApp || !https(u))
+    {
+        return Err(ApiError::validation(
+            "`install_url` is an https URL, for the install's own app only",
+        ));
     }
     if n.client_id.is_empty() || n.client_id.len() > 2048 || n.client_id.contains('\0') {
         return Err(ApiError::validation("`client_id` is not a client id"));
@@ -1382,6 +1416,12 @@ pub async fn store_client(
                             "a client metadata document has no secret",
                         ));
                     }
+                    McpClientSource::InstallApp if input.secret.is_none() => ("install_app", None),
+                    McpClientSource::InstallApp => {
+                        return Err(ApiError::validation(
+                            "the install's own app keeps its secret in the gateway",
+                        ));
+                    }
                     McpClientSource::Registered => (
                         "registered",
                         match input.secret {
@@ -1393,7 +1433,8 @@ pub async fn store_client(
                         },
                     ),
                 };
-                if (input.token_auth == McpTokenAuth::None) != secret.is_none() {
+                let has_secret = secret.is_some() || source == "install_app";
+                if (input.token_auth == McpTokenAuth::None) == has_secret {
                     return Err(ApiError::validation(
                         "a client has a secret exactly when it signs in with one",
                     ));
@@ -1401,9 +1442,9 @@ pub async fn store_client(
                 let id: Uuid = sql::query_scalar(
                     "INSERT INTO mcp_oauth_clients (org_id, server_id, url, issuer, authorization_endpoint, \
                          token_endpoint, client_id, secret_credential_id, token_auth, scope, resource, iss_required, \
-                         source, redirect_uri, expires_at, created_by) \
+                         source, redirect_uri, expires_at, created_by, install_url) \
                      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
-                         to_timestamp($15::double precision), $16) RETURNING id",
+                         to_timestamp($15::double precision), $16, $17) RETURNING id",
                 )
                 .bind(org_id)
                 .bind(row.try_get::<Option<Uuid>, _>("mcp_server_id")?)
@@ -1426,6 +1467,7 @@ pub async fn store_client(
                         .map(|s| s as f64),
                 )
                 .bind(created_by)
+                .bind(&input.install_url)
                 .fetch_one(&mut *c)
                 .await?;
                 sql::query(

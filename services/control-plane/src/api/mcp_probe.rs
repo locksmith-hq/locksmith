@@ -217,7 +217,7 @@ pub async fn probe(
             note_check(&state, &org, check_id, None, "gateway_unavailable").await?;
             return Err(ApiError::new(
                 Kind::Unavailable,
-                "the gateway did not answer: try again",
+                "Locksmith did not answer: try again",
             ));
         }
     };

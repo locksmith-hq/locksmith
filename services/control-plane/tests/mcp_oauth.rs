@@ -778,6 +778,62 @@ async fn a_client_registered_by_hand_keeps_its_secret_for_the_sign_in_alone() {
 }
 
 #[tokio::test]
+async fn the_installs_own_app_signs_users_in_and_its_secret_never_reaches_the_api() {
+    let s = setup("oauth-install-app").await;
+    let start = as_in(&s.w, "olga", s.org.id).post(FLOWS, json!({ "url": URL }));
+    let started = start.await.expect(StatusCode::CREATED).body;
+    let (flow, _) = s.open(&started).await;
+    let mut client = registered(None);
+    client["source"] = json!("install_app");
+    let uri = format!("/internal/v1/oauth-flows/{flow}/mcp-client");
+    // It signs in with a secret, and that secret is the gateway's to keep.
+    client["token_auth"] = json!("none");
+    let put = |c: Value| gateway(&s.w, s.org.id).put(&uri, c);
+    put(client.clone()).await.expect(StatusCode::BAD_REQUEST);
+    client["token_auth"] = json!("post");
+    let mut with_secret = client.clone();
+    with_secret["secret"] = s.sealed(Uuid::now_v7());
+    put(with_secret).await.expect(StatusCode::BAD_REQUEST);
+    let choose = "https://github.example/apps/locksmith/installations/new";
+    client["install_url"] = json!("http://github.example/apps/locksmith");
+    put(client.clone()).await.expect(StatusCode::BAD_REQUEST);
+    let mut other = registered(None);
+    other["install_url"] = json!(choose);
+    put(other).await.expect(StatusCode::BAD_REQUEST);
+    client["install_url"] = json!(choose);
+    s.register(flow, client).await;
+    s.come_back(&started, flow).await;
+    let id = started["id"].as_str().unwrap();
+    let done = as_in(&s.w, "olga", s.org.id)
+        .get(&format!("/v1/integrations/oauth-flows/{id}"))
+        .await;
+    assert_eq!(done.expect(StatusCode::OK).body["install_url"], choose);
+    let server = as_in(&s.w, "olga", s.org.id)
+        .post(SERVERS, oauth_server("notes", id))
+        .await
+        .expect(StatusCode::CREATED)
+        .body["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mine = as_in(&s.w, "olga", s.org.id)
+        .get(&format!("{SERVERS}/{server}/accounts"))
+        .await;
+    assert_eq!(
+        mine.expect(StatusCode::OK).body["items"][0]["install_url"],
+        choose
+    );
+    // Everyone's next sign-in uses it, and the gateway is told whose it is.
+    let again = s
+        .start_account("olga", server.parse().unwrap(), json!({ "name": "B" }))
+        .await;
+    let (_, told) = s.open(&again).await;
+    assert_eq!(told["mcp"]["client"]["install_app"], true);
+    assert_eq!(told["mcp"]["client"]["manual"], false);
+    assert_eq!(told["mcp"]["client"]["secret_credential_id"], Value::Null);
+}
+
+#[tokio::test]
 async fn changing_how_a_server_signs_in_ends_the_accounts_made_for_it() {
     let s = setup("oauth-change").await;
     let server = s.server().await;

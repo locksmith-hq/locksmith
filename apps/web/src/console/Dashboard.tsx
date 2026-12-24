@@ -90,15 +90,15 @@ export function dashboardOf({ sessions, secrets: all, agents, members, paused, e
     banners.push({
       tone: "danger",
       title: "Every agent is paused",
-      text: "The gateway refuses every agent and issues no token until an admin resumes them.",
+      text: "Locksmith refuses every agent and issues no token until an admin resumes them.",
       href: "#/access/settings",
-      action: "Open gateway settings",
+      action: "Open Agent Gateway settings",
     });
   if (withheld)
     banners.push({
       tone: "danger",
       title: `${plural(withheld, "response")} withheld this week: redaction failed`,
-      text: "The gateway could not strip a secret from an upstream answer, so the agent got nothing. Check those calls.",
+      text: "Locksmith could not strip a secret from an upstream answer, so the agent got nothing. Check those calls.",
       href: "#/access/activity",
       action: "Open activity",
     });
@@ -114,7 +114,7 @@ export function dashboardOf({ sessions, secrets: all, agents, members, paused, e
     banners.push({
       tone: "warning",
       title: `${plural(blocked, "agent")} ${blocked === 1 ? "is" : "are"} blocked`,
-      text: "The gateway refuses each call they make until the block ends.",
+      text: "Locksmith refuses each call they make until the block ends.",
       href: "#/access/agents",
       action: "Review agents",
     });
@@ -227,7 +227,7 @@ export function setupOf(i: SetupInput): SetupStep[] {
       "Grant",
       i.scopeGrants > 0 || secrets.some((s) => s.grants.length > 0),
     ),
-    step("call", "Make a first gateway call", "#/access/sessions", "Watch", i.sessions > 0),
+    step("call", "Make a first agent call", "#/access/sessions", "Watch", i.sessions > 0),
     step("sync", "Add a connection", "#/integrations", "Add", i.connections > 0),
   ];
   // The owner is the first member; an invite not yet accepted counts.
@@ -507,7 +507,7 @@ export function Dashboard({ ownAgents, ...props }: DashboardProps) {
         <Stat label="Idle secrets" value={d.idle} tone={d.idle ? "warning" : undefined} note="not used in 30 days" />
         <Stat
           label="Blocked key uses"
-          {...weekly(d.refused, ownAgents ? "by your agents this week" : "refused by the gateway this week")}
+          {...weekly(d.refused, ownAgents ? "by your agents this week" : "refused by Locksmith this week")}
         />
         <Stat
           label="Redaction failures"

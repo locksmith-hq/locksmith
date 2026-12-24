@@ -292,6 +292,7 @@ fn client(token_auth: TokenAuth) -> Client {
         iss_required: false,
         redirect_uri: REDIRECT.into(),
         manual: false,
+        install_app: false,
     }
 }
 

@@ -39,6 +39,7 @@ pub mod http_client;
 pub mod internal_hosts;
 pub mod kms;
 pub mod mcp_accounts;
+pub mod mcp_apps;
 pub mod mcp_check;
 pub mod mcp_clients;
 pub mod mcp_endpoint;

@@ -79,7 +79,7 @@ describe("auditFilterOf", () => {
     const f = auditFilterOf(
       {
         f: {
-          event: ["Grants", "Secret use (gateway)"],
+          event: ["Grants", "Secret use by agents"],
           outcome: ["Refused or failed"],
           by: ["Agents"],
           project: ["pay"],
@@ -182,7 +182,7 @@ describe("an empty ledger", () => {
     const kept = seed.events.splice(0);
     try {
       render(createElement(ActivityLog, { area: "gateway" }));
-      expect(screen.getByText("No gateway activity yet")).toBeTruthy();
+      expect(screen.getByText("No agent activity yet")).toBeTruthy();
       expect(screen.queryByRole("searchbox", { name: "Search activity" })).toBeNull();
       expect(screen.queryByRole("list", { name: "Activity" })).toBeNull();
     } finally {

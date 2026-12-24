@@ -72,6 +72,7 @@ beforeEach(() => {
   fake.setMcpAgentAccount.mockResolvedValue(undefined);
 });
 
+const CHOOSE = "https://github.example/apps/locksmith/installations/new";
 const URL_ = "https://mcp.example.com/mcp";
 async function customServer() {
   render(<McpServers say={say} />);
@@ -129,6 +130,31 @@ test("a vendor that registers no client asks the admin for one, and its secret l
   expect(JSON.stringify(fake.startMcpSignIn.mock.calls)).not.toContain("canary-secret");
 });
 
+test("with Locksmith's own app nothing is typed, and the admin is led to choose repositories", async () => {
+  const form = await customServer();
+  expect(within(form).queryByLabelText("Client ID")).toBeNull();
+  await user.click(within(form).getByRole("button", { name: "Sign in with Docs" }));
+  expect(fake.startMcpSignIn).toHaveBeenCalledWith({ url: URL_ });
+  await popupEnds({ status: "done", install_url: CHOOSE });
+  expect(await within(form).findByRole("link", { name: "Choose repositories" })).toHaveAttribute("href", CHOOSE);
+});
+
+test("an admin may use an app of their own, and go back to Locksmith's", async () => {
+  vi.stubEnv("VITE_GATEWAY_URL", "https://gw.example");
+  const form = await customServer();
+  await user.click(within(form).getByRole("button", { name: "Use your own app" }));
+  expect(within(form).getByText("https://gw.example/oauth/callback")).toBeTruthy();
+  await user.type(within(form).getByLabelText("Client ID"), "client-1");
+  await user.click(within(form).getByRole("button", { name: "Use Locksmith's app" }));
+  expect(within(form).queryByLabelText("Client ID")).toBeNull();
+  await user.click(within(form).getByRole("button", { name: "Use your own app" }));
+  await user.click(within(form).getByRole("button", { name: "Sign in with Docs" }));
+  await waitFor(() =>
+    expect(fake.startMcpSignIn).toHaveBeenLastCalledWith({ url: URL_, client: { client_id: "client-1" } }),
+  );
+  vi.unstubAllEnvs();
+});
+
 const accounts = async () => {
   render(<McpServers sub={`${notion.id}/accounts`} say={say} />);
   return screen.findByRole("table", { name: "Your accounts" });
@@ -149,6 +175,21 @@ test("a user adds another account, with a name", async () => {
   await popupEnds({ status: "done", account_id: "acc-3" });
   expect(await screen.findByRole("cell", { name: "Side project" })).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("an account signed in to with Locksmith's app ends with choosing repositories, which can be changed later", async () => {
+  db.accounts!.items[0]!.install_url = CHOOSE;
+  await accounts();
+  await user.click(screen.getByRole("button", { name: "Add account" }));
+  await user.click(await screen.findByRole("button", { name: "Sign in with Notion" }));
+  await popupEnds({ status: "done", account_id: "acc-3", install_url: CHOOSE });
+  const dialog = await screen.findByRole("dialog", { name: "Signed in to Notion" });
+  expect(within(dialog).getByRole("link", { name: "Choose repositories" })).toHaveAttribute("href", CHOOSE);
+  await user.click(within(dialog).getByRole("button", { name: "Done" }));
+  const open = vi.fn();
+  vi.stubGlobal("open", open);
+  await menu("Work", "Choose repositories");
+  expect(open).toHaveBeenCalledWith(CHOOSE, "_blank", "noopener,noreferrer");
 });
 
 test("an account whose sign-in ended is signed in to again; a vendor's missing client is an admin's to set", async () => {

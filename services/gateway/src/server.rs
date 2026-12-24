@@ -274,6 +274,7 @@ pub async fn prepare_with(
     let jwks: Arc<dyn crate::auth::JwksSource> = Arc::new(jwks);
     let shared = Shared {
         oauth_http: oauth_http.clone(),
+        mcp_apps: config.oauth_apps.mcp.clone(),
         control_plane: control_plane.clone(),
         jwks: jwks.clone(),
         unwrapper,
@@ -400,6 +401,7 @@ pub async fn prepare_with(
     // Connect means verified: the control plane asks this gateway to reach an MCP server before it saves it.
     let mcp_checks = crate::mcp_check::router(crate::mcp_check::CheckState {
         oauth_http,
+        mcp_apps: shared.mcp_apps.clone(),
         control_plane: control_plane.clone(),
         unwrapper: shared.unwrapper.clone(),
         resolver: Arc::new(crate::egress::SystemResolver),

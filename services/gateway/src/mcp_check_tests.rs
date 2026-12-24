@@ -144,6 +144,7 @@ async fn app_holding(
         internal_hosts: Arc::new(InternalHosts::default()),
         fixed_org,
         oauth_http: crate::http_client::build(CONNECT_TIMEOUT, CHECK_LIMIT, None).unwrap(),
+        mcp_apps: Default::default(),
         local_test_upstream: local,
     })
 }

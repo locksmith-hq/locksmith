@@ -183,7 +183,7 @@ const fake = {
     ...server,
     status: "failing",
     checked_at: new Date().toISOString(),
-    check_problem: "the gateway could not reach the server at that address: check the URL",
+    check_problem: "Locksmith could not reach the server at that address: check the URL",
   })),
   setMcpServerIcon: vi.fn(async (_id: string, icon: string | null) => ({ ...custom, icon })),
   listMcpServerTools: vi.fn(async () => [
@@ -729,16 +729,16 @@ test("Connect waits for the gateway's check and says why it failed", async () =>
   fireEvent.change(within(form).getByLabelText("Address", { exact: true }), {
     target: { value: "https://mcp.example.com/mcp" },
   });
-  fireEvent.change(within(form).getByLabelText("Address on the gateway"), { target: { value: "notes" } });
+  fireEvent.change(within(form).getByLabelText("Address for agents"), { target: { value: "notes" } });
   fireEvent.click(within(form).getByRole("button", { name: "Next" }));
   fireEvent.click(within(form).getByRole("radio", { name: "No sign-in" }));
   fireEvent.click(within(form).getByRole("button", { name: "Next" }));
   fireEvent.click(within(form).getByRole("button", { name: "Add server" }));
   const checking = await within(form).findByRole("button", { name: /Checking/ });
   expect(checking).toBeDisabled();
-  refuse(new Error("the gateway could not reach the server at that address: check the URL"));
+  refuse(new Error("Locksmith could not reach the server at that address: check the URL"));
   expect(await within(form).findByRole("alert")).toHaveTextContent(
-    "Couldn't connect. The gateway could not reach the server at that address: check the URL.",
+    "Couldn't connect. Locksmith could not reach the server at that address: check the URL.",
   );
   expect(within(form).getByRole("button", { name: "Add server" })).not.toBeDisabled();
 });
@@ -770,7 +770,7 @@ test("the directory lists MCP Registry servers, marked, and connects one as a fi
   expect((within(form).getByLabelText("Address", { exact: true }) as HTMLInputElement).value).toBe(
     "https://notes.example.com/mcp",
   );
-  expect((within(form).getByLabelText("Address on the gateway") as HTMLInputElement).value).toBe("team-notes");
+  expect((within(form).getByLabelText("Address for agents") as HTMLInputElement).value).toBe("team-notes");
 });
 
 test("a registry server shows who published it, its last update, a deprecation and its tools before connecting", async () => {
@@ -809,7 +809,7 @@ test("a registry server whose address cannot be tried still opens its form", asy
   fireEvent.click(await screen.findByRole("button", { name: /Add server/ }));
   const section = await screen.findByRole("region", { name: "From the MCP Registry" });
   fireEvent.click(await within(section).findByRole("button", { name: /Team Notes/ }));
-  fake.probeMcpServer.mockRejectedValueOnce(new Error("the gateway could not reach the server at that address"));
+  fake.probeMcpServer.mockRejectedValueOnce(new Error("Locksmith could not reach the server at that address"));
   fireEvent.click(
     within(await screen.findByRole("dialog", { name: "Team Notes" })).getByRole("button", { name: "Connect" }),
   );
@@ -827,7 +827,7 @@ test("a pasted address is tried first, and opens a filled-in form with what the 
   await waitFor(() => expect(fake.probeMcpServer).toHaveBeenCalledWith("https://mcp.notes.example.com/mcp"));
   const form = await screen.findByRole("form", { name: "Connect Notes" });
   expect(within(form).getByText(/answered with no sign-in and offers 1 tool: List notes/)).toBeTruthy();
-  expect((within(form).getByLabelText("Address on the gateway") as HTMLInputElement).value).toBe("notes");
+  expect((within(form).getByLabelText("Address for agents") as HTMLInputElement).value).toBe("notes");
 });
 
 test("a pasted address that signs in with OAuth opens its form on that sign-in", async () => {
@@ -859,9 +859,9 @@ test("a pasted address that cannot be reached says why", async () => {
   const panel = await screen.findByRole("dialog", { name: "Add an MCP server" });
   const box = within(panel).getByRole("textbox", { name: "Search servers" });
   fireEvent.change(box, { target: { value: "https://mcp.docs.example.com/mcp" } });
-  fake.probeMcpServer.mockRejectedValueOnce(new Error("the gateway could not reach the server at that address"));
+  fake.probeMcpServer.mockRejectedValueOnce(new Error("Locksmith could not reach the server at that address"));
   fireEvent.click(within(panel).getByRole("button", { name: "Try this address" }));
-  expect(await within(panel).findByText(/The gateway could not reach the server/)).toBeTruthy();
+  expect(await within(panel).findByText(/Locksmith could not reach the server/)).toBeTruthy();
 });
 
 test("a search with no curated match still finds MCP Registry servers on the API", async () => {

@@ -146,8 +146,8 @@ export function useAgentBlock({
           </>
         ) : (
           <>
-            Within 10 seconds the gateway refuses every call it makes. It stays connected and signed in: each call
-            answers that it is blocked, and it works again{" "}
+            Within 10 seconds Locksmith refuses every call it makes. It stays connected and signed in: each call answers
+            that it is blocked, and it works again{" "}
             {asking?.ms === null
               ? "as soon as someone unblocks it"
               : "on its own when the block ends, or when you unblock it"}
@@ -261,7 +261,7 @@ export function BlockedNotice({ block, onUnblock }: { block: NonNullable<Block>;
       <Ban />
       <AlertTitle>Blocked {blockedUntil(block)}</AlertTitle>
       <AlertDescription>
-        The gateway refuses every call this agent makes and tells it why. It stays connected and signed in.
+        Locksmith refuses every call this agent makes and tells it why. It stays connected and signed in.
       </AlertDescription>
       <AlertAction>
         <Button variant="outline" size="sm" type="button" onClick={onUnblock}>

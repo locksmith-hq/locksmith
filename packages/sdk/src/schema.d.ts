@@ -7019,6 +7019,8 @@ export interface components {
         /** @description One of the caller's accounts at a server. Never a token. */
         McpAccount: {
             id: string;
+            /** @description Where the caller chooses what Locksmith's app may reach there, such as a GitHub App's repositories. */
+            install_url?: string | null;
             /** @description The account the caller's agents use when none is picked for them. */
             is_default: boolean;
             name: string;
@@ -7182,7 +7184,7 @@ export interface components {
          * @description How the gateway got a client.
          * @enum {string}
          */
-        McpClientSource: "registered" | "metadata_document" | "manual";
+        McpClientSource: "registered" | "metadata_document" | "manual" | "install_app";
         /**
          * @description A server's defaults: what user agents and agent identities get on a tool no exception covers. `Defaults::default()`
          *     hides everything: no access until an admin opens it.
@@ -7277,6 +7279,8 @@ export interface components {
         McpOAuthClient: {
             authorization_endpoint: string;
             client_id: string;
+            /** @description The install's own app at the vendor: the gateway has its secret. */
+            install_app: boolean;
             iss_required: boolean;
             issuer: string;
             /** @description An admin registered it by hand, so the gateway never replaces it. */
@@ -8124,6 +8128,8 @@ export interface components {
         NewMcpOAuthClient: {
             authorization_endpoint: string;
             client_id: string;
+            /** @description For the install's own app: where its users choose what it may reach. */
+            install_url?: string | null;
             iss_required?: boolean;
             issuer: string;
             redirect_uri: string;
@@ -8540,6 +8546,11 @@ export interface components {
             /** @description Once done: the token set, for the connection's sign-in field (`{"credential_ref": ...}`). */
             credential_ref?: string | null;
             id: string;
+            /**
+             * @description Once done, for an MCP server signed in to with Locksmith's own app: where the caller chooses what the app may
+             *     reach, such as a GitHub App's repositories.
+             */
+            install_url?: string | null;
             provider: string;
             /**
              * @description Why it failed: `denied` (turned down at the provider), `expired`, `exchange` (the provider did not give a

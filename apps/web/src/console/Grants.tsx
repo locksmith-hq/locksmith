@@ -507,7 +507,7 @@ export function Grants({ db: whole }: { db: GrantsDb }) {
         confirmLabel="Revoke"
       >
         {revoking.length === 1
-          ? `The agent can no longer use ${where(revoking[0]!)} through the gateway, from its next call. You can give it again later.`
+          ? `The agent can no longer use ${where(revoking[0]!)} through Locksmith, from its next call. You can give it again later.`
           : "Each agent loses access to these secrets from its next call. You can give access again later."}
       </ConfirmDialog>
 
@@ -726,7 +726,7 @@ function ScopeGrants({
         confirmLabel="Revoke"
       >
         {revoking &&
-          `The agent can no longer use ${what(revoking)} through the gateway, from its next call. Keys given to it one by one stay.`}
+          `The agent can no longer use ${what(revoking)} through Locksmith, from its next call. Keys given to it one by one stay.`}
       </ConfirmDialog>
     </div>
   );
@@ -1383,7 +1383,7 @@ export function GiveAccess({
           <>
             <ModalTitle>Give access</ModalTitle>
             <ModalDescription>
-              Nobody is handed a value: users see the key, and agents use it through the gateway.
+              Nobody is handed a value: users see the key, and agents use it through Locksmith.
             </ModalDescription>
             <DocsLink topic="grants" />
           </>

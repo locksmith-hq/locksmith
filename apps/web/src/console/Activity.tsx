@@ -207,7 +207,7 @@ const KIND_LABEL: Record<string, string> = {
   "access_grant.changed": "Secret access changed",
   "access_grant.removed": "Secret access removed",
   "restriction.changed": "Secret restriction changed",
-  "policy.changed": "Gateway policy changed",
+  "policy.changed": "Agent policy changed",
   "production_access.given": "Production access given",
   "production_access.removed": "Production access removed",
   "group.created": "Group created",
@@ -258,7 +258,7 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
   ["Secret changes", ["secret.*", "dynamic_secret.*", "rotation.*"], "secrets"],
   ["Access to secrets", ["access_grant.*", "restriction.*"], "secrets"],
   ["Share links", ["share.*"], "secrets"],
-  ["Secret use (gateway)", ["relay.*", "credential.*", "git.*", "aws.*", "gcp.*", "db.*", "lease.*"], "gateway"],
+  ["Secret use by agents", ["relay.*", "credential.*", "git.*", "aws.*", "gcp.*", "db.*", "lease.*"], "gateway"],
   ["MCP servers and tool calls", ["mcp.*"], "gateway"],
   ["Grants", ["grant.*"], "gateway"],
   ["Agents", ["agent.*", "agents.*", "member.agents_blocked", "member.agents_unblocked"], "gateway"],
@@ -412,9 +412,9 @@ export function eventLabel(kind: string, outcome: string): string {
 
 // Sample events say what happened in words; these are the words of each group.
 const SAMPLE_GROUP: Record<string, string> = {
-  "Secret used": "Secret use (gateway)",
-  Blocked: "Secret use (gateway)",
-  "Redaction failed": "Secret use (gateway)",
+  "Secret used": "Secret use by agents",
+  Blocked: "Secret use by agents",
+  "Redaction failed": "Secret use by agents",
   "Session started": "Sessions",
   "Session revoked": "Sessions",
   "Access granted": "Grants",
@@ -610,8 +610,8 @@ const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort((a, b) => a
 const EMPTY: Record<AuditCategory | "all", [title: string, body: string]> = {
   secrets: ["No secret activity yet", "Changes to secrets, and who can use them, show here as they happen."],
   gateway: [
-    "No gateway activity yet",
-    "What agents do through the gateway, and changes to agents, grants and bindings, show here as they happen.",
+    "No agent activity yet",
+    "What agents do through Locksmith, and changes to agents, grants and bindings, show here as they happen.",
   ],
   workspace: [
     "No workspace activity yet",
@@ -755,7 +755,7 @@ export function ActivityLog({
     start !== undefined && JSON.stringify(f) === JSON.stringify(start) && text.trim() === "" && q.trim() === "";
   const quiet = !loading && events.length === 0 && untouched && startEmpty !== undefined;
   const [emptyTitle, emptyBody] = session
-    ? ["No actions in this session", "What the agent does through the gateway in this session shows here."]
+    ? ["No actions in this session", "What the agent does through Locksmith in this session shows here."]
     : EMPTY[area ?? "all"];
 
   return (
@@ -818,10 +818,10 @@ export function ActivityLog({
 }
 
 /** The picks behind `#/access/activity/blocked`: every secret use the gateway refused (it was Allowed hosts' list). */
-const BLOCKED: FilterValue = { event: ["Secret use (gateway)"], outcome: ["Refused or failed"] };
+const BLOCKED: FilterValue = { event: ["Secret use by agents"], outcome: ["Refused or failed"] };
 const BLOCKED_EMPTY: [string, string] = [
   "Nothing was refused",
-  "When the gateway refuses an agent's use of a secret, it shows here.",
+  "When Locksmith refuses an agent's use of a secret, it shows here.",
 ];
 
 /**

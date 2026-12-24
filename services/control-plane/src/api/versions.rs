@@ -153,7 +153,7 @@ pub(crate) async fn refuse_valueless(
             "This is a dynamic secret: its credential is made when it is used, so it has no value to store.",
         )),
         Some("cloud_role") => Err(ApiError::conflict(
-            "This is a cloud role: the gateway signs in to it with its own identity, so it has no value to store.",
+            "This is a cloud role: Locksmith signs in to it with its own identity, so it has no value to store.",
         )),
         _ => Ok(()),
     }

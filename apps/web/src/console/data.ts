@@ -505,7 +505,7 @@ export const products: Product[] = [
     group: "Products",
     href: "#/access",
     blurb:
-      "Give AI agents working access to APIs, Git, AWS and databases. The gateway uses the credential for them, so no agent ever holds it.",
+      "Give AI agents working access to APIs, Git, AWS and databases. Locksmith uses the credential for them, so no agent ever holds it.",
   },
   {
     id: "secrets",
@@ -566,7 +566,7 @@ export const extras: Product[] = [
     icon: "clock",
     tint: "a",
     group: "",
-    blurb: "Seats, agents and gateway requests this month. A billing problem never blocks unlock or export.",
+    blurb: "Seats, agents and their requests this month. A billing problem never blocks unlock or export.",
   },
   {
     id: "settings",

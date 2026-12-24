@@ -1077,8 +1077,8 @@ function AuthorityDialog({
           <>
             <ModalTitle>New authority</ModalTitle>
             <ModalDescription>
-              Locksmith makes its key and keeps it wrapped. Only the gateway can unwrap it, to sign, and nobody can
-              export it.
+              Locksmith makes its key and keeps it wrapped. Only Locksmith can unwrap it, to sign, and nobody can export
+              it.
             </ModalDescription>
             <DocsLink topic="certificates" />
           </>

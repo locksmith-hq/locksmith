@@ -1108,7 +1108,7 @@ export function Console() {
         const b = { until: answer ? answer.until : endOf(d) };
         setBlock(name, b);
         holdSessions((agent) => agent === name, true);
-        say(`Blocked ${agentLabel(name).name} ${blockedUntil(b)}. The gateway refuses it within 10 seconds.`);
+        say(`Blocked ${agentLabel(name).name} ${blockedUntil(b)}. Locksmith refuses it within 10 seconds.`);
       },
       warn,
     );
@@ -2534,7 +2534,7 @@ export function Members({
                                 setUsers((us) => us.map((x) => (x === u ? { ...x, agentsBlock: b } : x)));
                                 onAgentsHeld?.(u.email, true);
                                 toast.success(
-                                  `Blocked ${u.name}'s agents ${blockedUntil(b)}. The gateway refuses them within 10 seconds.`,
+                                  `Blocked ${u.name}'s agents ${blockedUntil(b)}. Locksmith refuses them within 10 seconds.`,
                                 );
                               },
                               warn,
@@ -4524,7 +4524,7 @@ function AgentProfileFacts({ p, part }: { p: AgentProfile; part: "about" | "acti
     ["From browser", p.connected?.user_agent ? <span className="mono">{p.connected.user_agent}</span> : null],
     ["From address", p.connected?.ip ? <span className="mono">{p.connected.ip}</span> : null],
     ["First seen", at(p.usage.first_seen_at)],
-    ["Last seen", at(p.usage.last_seen_at) ?? "Not through the gateway yet"],
+    ["Last seen", at(p.usage.last_seen_at) ?? "Not yet"],
     ["Calls", p.usage.calls.toLocaleString()],
     [
       "Last address",
@@ -4662,7 +4662,7 @@ function AgentGrants({ db, agent }: { db: Db; agent: string }) {
           <p className="m-0 text-muted-foreground">
             {gs.length === 0
               ? "No secrets yet."
-              : `Through the gateway, across ${plural(new Set(gs.map((s) => s.project)).size, "project")}. It never sees a value.`}
+              : `Through Locksmith, across ${plural(new Set(gs.map((s) => s.project)).size, "project")}. It never sees a value.`}
           </p>
         </div>
         <Button asChild variant="outline" size="sm">

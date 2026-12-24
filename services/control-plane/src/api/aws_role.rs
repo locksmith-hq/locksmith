@@ -209,7 +209,7 @@ fn refused(reason: &str) -> &'static str {
             "this gateway has no AWS identity to sign in with: an administrator gives it one"
         }
         "unsupported" => "this gateway is older than the API and cannot test a role: update it",
-        _ => "the gateway could not assume the role",
+        _ => "Locksmith could not assume the role",
     }
 }
 
@@ -303,7 +303,7 @@ pub(super) async fn run_check(
             (
                 "gateway_unavailable".to_owned(),
                 Err(unanswered(
-                    "the gateway did not answer, so the role could not be tested: try again",
+                    "Locksmith did not answer, so the role could not be tested: try again",
                 )),
             )
         }

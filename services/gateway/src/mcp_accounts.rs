@@ -16,6 +16,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::decrypt::{ControlPlane, DecryptError, Decryptor, MaterialError, Unwrapper};
+use crate::mcp_apps::McpApps;
 use crate::mcp_oauth::Client;
 use crate::oauth_broker::{Holder, Refresher, Vendor, client_secret, signed, to_ref};
 use crate::ttl::MAX_CACHE_TTL;
@@ -72,6 +73,7 @@ pub struct McpAccounts {
     decryptor: Decryptor,
     /// For the token endpoints: public addresses only.
     http: reqwest::Client,
+    apps: Arc<McpApps>,
     seen: Mutex<Seen>,
 }
 
@@ -89,6 +91,7 @@ impl McpAccounts {
         unwrapper: Arc<dyn Unwrapper>,
         decryptor: Decryptor,
         http: reqwest::Client,
+        apps: Arc<McpApps>,
     ) -> Self {
         Self {
             org,
@@ -96,6 +99,7 @@ impl McpAccounts {
             unwrapper,
             decryptor,
             http,
+            apps,
             seen: Mutex::default(),
         }
     }
@@ -183,9 +187,12 @@ impl McpAccounts {
             Err(DecryptError::Material(MaterialError::NotFound)) => return Err(Fault::Gone),
             Err(_) => return Err(Fault::Passing),
         };
-        let secret = client_secret(&self.decryptor, &account.client)
-            .await
-            .map_err(|_| Fault::Passing)?;
+        let secret = match client_secret(&self.decryptor, &self.apps, &account.client).await {
+            Ok(secret) => secret,
+            // Only a refresh needs the app: an access token that still works goes on working without it.
+            Err("client_refused") => None,
+            Err(_) => return Err(Fault::Passing),
+        };
         let refresher = Refresher {
             cp: &self.cp,
             unwrapper: self.unwrapper.as_ref(),

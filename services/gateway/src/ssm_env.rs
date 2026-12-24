@@ -3,7 +3,7 @@
 //! On Lambda the secrets (the service token, the bindings) must not sit in the function's
 //! environment, which anyone who can read the function's configuration sees. Instead
 //! `LOCKSMITH_GATEWAY_SSM_ENV=NAME=/param,NAME2=/param2` names, for each setting, the parameter
-//! that holds it. One signed `GetParameters` call (with decryption) reads them all, and the values
+//! that holds it. Signed `GetParameters` calls (with decryption), ten names each, read them all, and the values
 //! stand in for those environment variables when the configuration loads. A parameter that does
 //! not exist stops the start; its name (never a value) is logged.
 
@@ -22,7 +22,9 @@ pub const ENV_SSM_ENV: &str = "LOCKSMITH_GATEWAY_SSM_ENV";
 /// The SSM endpoint (default `https://ssm.<region>.amazonaws.com/`). Tests and Floci only.
 pub const ENV_SSM_ENDPOINT: &str = "LOCKSMITH_GATEWAY_SSM_ENDPOINT";
 /// `GetParameters` takes at most this many names.
-const MAX_NAMES: usize = 10;
+const NAMES_PER_CALL: usize = 10;
+/// Most distinct parameters read at start.
+const MAX_NAMES: usize = 40;
 const MAX_RESPONSE: usize = 256 * 1024;
 
 /// Why the SSM settings could not be read. Carries variable and parameter names only.
@@ -85,7 +87,7 @@ impl SsmEnv {
         Self::load(&client, &endpoint, &signer, &pairs).await
     }
 
-    /// One `GetParameters` call for `pairs` (variable, parameter).
+    /// Reads `pairs` (variable, parameter).
     pub async fn load(
         client: &reqwest::Client,
         endpoint: &Url,
@@ -95,6 +97,40 @@ impl SsmEnv {
         let mut names: Vec<&str> = pairs.iter().map(|(_, p)| p.as_str()).collect();
         names.sort_unstable();
         names.dedup();
+        let mut by_param = HashMap::new();
+        for names in names.chunks(NAMES_PER_CALL) {
+            let read = Self::get_parameters(client, endpoint, signer, names).await?;
+            by_param.extend(
+                read.into_iter()
+                    .map(|p| (p.name, SecretString::from(p.value))),
+            );
+        }
+        let mut values = HashMap::new();
+        let mut missing = Vec::new();
+        for (var, param) in pairs {
+            match by_param.get(param) {
+                Some(v) => {
+                    values.insert(
+                        var.clone(),
+                        SecretString::from(v.expose_secret().to_owned()),
+                    );
+                }
+                None => missing.push(param.clone()),
+            }
+        }
+        if !missing.is_empty() {
+            return Err(SsmEnvError::NotFound(missing));
+        }
+        Ok(Self { values })
+    }
+
+    /// One `GetParameters` call.
+    async fn get_parameters(
+        client: &reqwest::Client,
+        endpoint: &Url,
+        signer: &AwsSigner,
+        names: &[&str],
+    ) -> Result<Vec<Parameter>, SsmEnvError> {
         let body = serde_json::to_vec(&serde_json::json!({
             "Names": names,
             "WithDecryption": true,
@@ -136,28 +172,7 @@ impl SsmEnv {
         if !parsed.invalid_parameters.is_empty() {
             return Err(SsmEnvError::NotFound(parsed.invalid_parameters));
         }
-        let by_param: HashMap<String, SecretString> = parsed
-            .parameters
-            .into_iter()
-            .map(|p| (p.name, SecretString::from(p.value)))
-            .collect();
-        let mut values = HashMap::new();
-        let mut missing = Vec::new();
-        for (var, param) in pairs {
-            match by_param.get(param) {
-                Some(v) => {
-                    values.insert(
-                        var.clone(),
-                        SecretString::from(v.expose_secret().to_owned()),
-                    );
-                }
-                None => missing.push(param.clone()),
-            }
-        }
-        if !missing.is_empty() {
-            return Err(SsmEnvError::NotFound(missing));
-        }
-        Ok(Self { values })
+        Ok(parsed.parameters)
     }
 }
 
@@ -251,8 +266,12 @@ mod tests {
                 "{bad}"
             );
         }
-        let eleven: Vec<String> = (0..11).map(|i| format!("V{i}=/p{i}")).collect();
-        assert!(parse_spec(&eleven.join(",")).is_err());
+        let many = |n: usize| {
+            let items: Vec<String> = (0..n).map(|i| format!("V{i}=/p{i}")).collect();
+            parse_spec(&items.join(","))
+        };
+        assert_eq!(many(MAX_NAMES).unwrap().len(), MAX_NAMES);
+        assert!(many(MAX_NAMES + 1).is_err());
     }
 
     #[tokio::test]
@@ -289,6 +308,37 @@ mod tests {
         assert_eq!(env.get("A_TOKEN").as_deref(), Some("token-value"));
         assert_eq!(env.get("B_TOML").as_deref(), Some("org_id = \"x\""));
         assert_eq!(env.get("OTHER"), None);
+    }
+
+    #[tokio::test]
+    async fn more_than_ten_parameters_take_more_calls() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(|r: &wiremock::Request| {
+                let asked: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                let names = asked["Names"].as_array().unwrap();
+                assert!(names.len() <= 10);
+                let found: Vec<_> = names
+                    .iter()
+                    .map(|n| serde_json::json!({ "Name": n, "Value": format!("of {}", n.as_str().unwrap()) }))
+                    .collect();
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "Parameters": found }))
+            })
+            .expect(2)
+            .mount(&server)
+            .await;
+        let spec: Vec<String> = (0..12).map(|i| format!("V{i}=/p{i}")).collect();
+        let pairs = parse_spec(&spec.join(",")).unwrap();
+        let env = SsmEnv::load(
+            &http(),
+            &Url::parse(&server.uri()).unwrap(),
+            &signer(),
+            &pairs,
+        )
+        .await
+        .unwrap();
+        assert_eq!(env.len(), 12);
+        assert_eq!(env.get("V11").as_deref(), Some("of /p11"));
     }
 
     #[tokio::test]

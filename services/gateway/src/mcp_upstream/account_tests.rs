@@ -14,8 +14,9 @@ use crate::audit::McpUpstreamReason;
 use crate::decrypt::testkit::{Sealed, key};
 use crate::decrypt::{ControlPlane, Unwrapper};
 use crate::mcp_accounts::McpAccounts;
+use crate::mcp_apps::McpApps;
 use crate::mcp_upstream::tests::{Answer, send};
-use crate::oauth_broker::to_ref;
+use crate::oauth_broker::{App, to_ref};
 
 const ACCOUNT: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a1);
 const TOKENS: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000a2);
@@ -123,6 +124,11 @@ fn account_path() -> String {
 /// The gateway over one OAuth server, `docs`. `set`: the account's stored token set; without one the control plane
 /// answers the account lookup with `status`.
 async fn setup(status: &str, set: Option<Vec<u8>>) -> Setup {
+    setup_with(status, set, None).await
+}
+
+/// `own_app`: the account signed in with the install's own app at the vendor (`c-1`), and the install now has this one.
+async fn setup_with(status: &str, set: Option<Vec<u8>>, own_app: Option<&str>) -> Setup {
     let (cp, up) = (MockServer::start().await, guarded().await);
     decisions(&cp, true, "allow").await;
     let mut deks = HashMap::new();
@@ -161,7 +167,9 @@ async fn setup(status: &str, set: Option<Vec<u8>>) -> Setup {
             "account_id": ACCOUNT, "credential_id": TOKENS,
             "client": {
                 "issuer": cp.uri(), "authorization_endpoint": format!("{}/authorize", cp.uri()),
-                "token_endpoint": format!("{}/token", cp.uri()), "client_id": "c-1", "token_auth": "none",
+                "token_endpoint": format!("{}/token", cp.uri()), "client_id": "c-1",
+                "token_auth": if own_app.is_some() { "post" } else { "none" },
+                "install_app": own_app.is_some(),
                 "secret_credential_id": null, "scope": null, "resource": up.url, "iss_required": false,
                 "redirect_uri": "https://gw.example/oauth/callback", "manual": false,
             },
@@ -194,7 +202,15 @@ async fn setup(status: &str, set: Option<Vec<u8>>) -> Setup {
     }
 
     let audit = Arc::new(MemoryAudit::default());
-    let app = accounts_app(&up, &cp, deks, audit.clone());
+    let mut apps = McpApps::default();
+    if let Some(id) = own_app {
+        let app = App {
+            client_id: id.to_owned(),
+            client_secret: "canary-own-secret".to_owned().into(),
+        };
+        apps = apps.with(&up.url, &cp.uri(), app);
+    }
+    let app = accounts_app(&up, &cp, deks, audit.clone(), apps);
     let bearer = format!("Bearer {}", agent_token(600));
     let session = open_session(&app, &bearer).await.session().unwrap();
     Setup {
@@ -212,6 +228,7 @@ fn accounts_app(
     cp: &MockServer,
     deks: HashMap<Uuid, [u8; 32]>,
     audit: Arc<MemoryAudit>,
+    apps: McpApps,
 ) -> Router {
     let auth = Arc::new(AgentAuth::new(
         ORG,
@@ -263,6 +280,7 @@ fn accounts_app(
         kms,
         decryptor,
         http,
+        Arc::new(apps),
     )));
     crate::app::build(
         AppState::new(Arc::new(ReadyFlag::new(true)))
@@ -420,6 +438,38 @@ async fn an_ended_sign_in_is_reported_and_the_agent_told_where_to_sign_in_again(
 }
 
 #[tokio::test]
+async fn the_installs_own_app_renews_with_the_gateways_secret_and_ends_only_when_replaced() {
+    let old = || Some(token_set(OLD, Some("r1"), LATER));
+    let s = setup_with("connected", old(), Some("c-1")).await;
+    s.token_answers(
+        200,
+        serde_json::json!({ "access_token": GOOD, "refresh_token": "r2" }),
+    )
+    .await;
+    assert_ne!(s.tools().await, ["connect_account"]);
+    let asked = s.sent("/token").await;
+    assert_eq!(asked.len(), 1);
+    assert!(
+        asked[0].contains("client_id=c-1") && asked[0].contains("client_secret=canary-own-secret")
+    );
+
+    // Another app took its place: a token that works goes on working...
+    let good = token_set(GOOD, Some("r1"), LATER);
+    let s = setup_with("connected", Some(good), Some("c-2")).await;
+    assert_ne!(s.tools().await, ["connect_account"]);
+    assert!(s.sent("/sign-in-ended").await.is_empty());
+    // ...and one that ended takes a new sign-in. The old client is sent no secret of the new app.
+    let s = setup_with("connected", old(), Some("c-2")).await;
+    assert_eq!(s.tools().await, ["connect_account"]);
+    assert!(s.sent("/token").await.is_empty());
+    let ended = s.sent("/sign-in-ended").await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&ended[0]).unwrap()["client_refused"],
+        true
+    );
+}
+
+#[tokio::test]
 async fn trouble_that_passes_does_not_end_the_sign_in() {
     // The last is a proxy's or a firewall's answer, not the provider's.
     for (status, body) in [
@@ -431,6 +481,21 @@ async fn trouble_that_passes_does_not_end_the_sign_in() {
         let list = s.ask(LIST).await;
         assert_eq!(list.message()["error"]["message"], "sign_in_unavailable");
         assert!(s.sent("/sign-in-ended").await.is_empty(), "{status}");
+    }
+
+    // The install's own app with a wrong secret: whoever runs the install puts it right, and no user signs in again.
+    for (status, error) in [
+        (200, "incorrect_client_credentials"),
+        (401, "invalid_client"),
+    ] {
+        let set = token_set(OLD, Some("r1"), LATER);
+        let s = setup_with("connected", Some(set), Some("c-1")).await;
+        s.token_answers(status, serde_json::json!({ "error": error }))
+            .await;
+        let list = s.ask(LIST).await;
+        assert_eq!(list.message()["error"]["message"], "sign_in_unavailable");
+        assert!(!s.sent("/token").await.is_empty());
+        assert!(s.sent("/sign-in-ended").await.is_empty(), "{error}");
     }
 
     // A `403` is about what the account may do there: signing in again would not help.

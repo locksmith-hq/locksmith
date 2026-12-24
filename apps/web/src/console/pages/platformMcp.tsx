@@ -129,7 +129,7 @@ export function Mcp({ sub, say, agents }: PageProps) {
 const PLAIN: Record<Layer, string> = { hub: "For you", agent: "For coding agents", local: "On your laptop" };
 const WHAT: Record<Layer, string> = {
   hub: "Your assistant reads and manages Locksmith as you. It never returns a secret value.",
-  agent: "Agents use keys through the gateway and get back only results, never the keys.",
+  agent: "Agents use keys through Locksmith and get back only results, never the keys.",
   local: "Agents on your own machine, through the desktop app. No cloud and no network address.",
 };
 
@@ -434,7 +434,7 @@ function LayerTab({ layer, say }: { layer: Layer; say: PageProps["say"] }) {
       {layer !== "hub" && (
         <p className="pf-lead">
           Every tool here uses a key on the agent's behalf; none returns a stored value. <b>{KIND_LABEL.act}</b> means
-          the gateway uses the key for the agent, and only where a grant and a policy allow it.{" "}
+          Locksmith uses the key for the agent, and only where a grant and a policy allow it.{" "}
           <b>{KIND_LABEL.credential}</b> is the only kind that puts a credential in the agent's hands.
         </p>
       )}
@@ -535,7 +535,7 @@ export function AgentTable() {
       </h2>
       <p className="pf-lead">
         Which enrolled agents may use the Agent MCP. Turning one off blocks it until someone turns it back on: it stays
-        signed in, but the gateway refuses every call it makes within 10 seconds and its live sessions end.
+        signed in, but Locksmith refuses every call it makes within 10 seconds and its live sessions end.
       </p>
       <div className="table-wrap pf-scroll">
         <Table>
@@ -580,8 +580,8 @@ export function AgentTable() {
         confirmLabel={asking?.lift ? "Unblock agent" : "Block agent"}
       >
         {asking?.lift
-          ? "It may use the Agent MCP and the gateway again right away, before its block would have ended."
-          : "Within 10 seconds its live sessions end and the gateway refuses every call it makes. It stays connected and signed in, and works again as soon as someone unblocks it."}
+          ? "It may use Locksmith again right away, before its block would have ended."
+          : "Within 10 seconds its live sessions end and Locksmith refuses every call it makes. It stays connected and signed in, and works again as soon as someone unblocks it."}
       </ConfirmDialog>
     </>
   );

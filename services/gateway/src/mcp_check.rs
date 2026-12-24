@@ -56,6 +56,8 @@ pub struct CheckState {
     pub fixed_org: Option<Uuid>,
     /// For refreshing a user's sign-in: public addresses only.
     pub oauth_http: reqwest::Client,
+    /// The apps those sign-ins may be made with.
+    pub mcp_apps: Arc<crate::mcp_apps::McpApps>,
     /// Tests only: a loopback, plain-`http` server stands in for the upstream.
     pub local_test_upstream: bool,
 }
@@ -203,6 +205,7 @@ async fn carry_out(
         state.unwrapper.clone(),
         decryptor.clone(),
         state.oauth_http.clone(),
+        state.mcp_apps.clone(),
     );
     let sign_in = match &spec.oauth {
         Some(account) => Some(accounts.open(account).await.map_err(|f| match f {

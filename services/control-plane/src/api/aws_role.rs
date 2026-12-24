@@ -198,12 +198,12 @@ pub struct AwsRoleTested {
 fn refused(reason: &str) -> &'static str {
     match reason {
         "auth" => {
-            "AWS refused the role: check its ARN, that it trusts the principal shown and that it requires the external ID shown. A role made a moment ago can take a minute to work"
+            "AWS refused the role: check its ARN, and that it trusts the principal and requires the external ID that this cloud role shows in the project's Secrets. A role made a moment ago can take a minute to work"
         }
         "invalid" => {
             "this role is in the gateway's own AWS account: use a role in the account agents work in"
         }
-        "transient" => "AWS did not answer in time: try again",
+        "transient" => "AWS did not answer: check the region, then try again",
         "expired" => "the test took too long to start: try again",
         "not_configured" => {
             "this gateway has no AWS identity to sign in with: an administrator gives it one"
@@ -241,7 +241,8 @@ pub async fn test_secret_aws_role(
     if !secret.cloud_role {
         return Err(ApiError::not_found());
     }
-    if !spec::role_arn(&input.role_arn) {
+    // Also the partitions the gateway knows, so one it does not is not taken for another refusal.
+    if !spec::role_arn(&input.role_arn) || !valid_principal(&input.role_arn) {
         return Err(ApiError::validation("`role_arn` must be an IAM role ARN"));
     }
     if !spec::region(&input.region) {

@@ -282,6 +282,7 @@ async fn a_cloud_role_is_tested_before_it_is_used() {
     // Nothing is tried for a bad address, an external id of the caller's own, or a secret with a value.
     for bad in [
         json!({ "role_arn": "arn:aws:iam::123456789012:user/deploy", "region": "eu-west-1" }),
+        json!({ "role_arn": "arn:aws-gov:iam::123456789012:role/deploy", "region": "eu-west-1" }),
         json!({ "role_arn": good["role_arn"], "region": "evil.example/" }),
         json!({ "role_arn": good["role_arn"], "region": "eu-west-1", "external_id": "sec_other" }),
     ] {
@@ -321,7 +322,12 @@ async fn a_cloud_role_is_tested_before_it_is_used() {
         (
             Ok(Outcome::Failed("auth".into())),
             StatusCode::UNPROCESSABLE_ENTITY,
-            "external ID",
+            "shows in the project's Secrets",
+        ),
+        (
+            Ok(Outcome::Failed("transient".into())),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "check the region",
         ),
         (
             Ok(Outcome::Failed("unsupported".into())),

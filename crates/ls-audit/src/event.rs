@@ -931,6 +931,8 @@ pub mod attr {
     pub const RULE_ID: Code = Code::new("rule_id");
     /// A member's ask for an MCP server or for access.
     pub const REQUEST_ID: Code = Code::new("request_id");
+    /// The user who approved the call this event belongs to; `request_id` is the approval.
+    pub const APPROVED_BY: Code = Code::new("approved_by");
     /// An access rule's effect (`allow`, `approve`, `deny`).
     pub const EFFECT: Code = Code::new("effect");
     /// A tool's reviewed risk (`unreviewed`, `read`, `write`, `destructive`).
@@ -1037,6 +1039,7 @@ pub mod attr {
         SERVER_ID,
         RULE_ID,
         REQUEST_ID,
+        APPROVED_BY,
         RESTORED_FROM,
         COPIED_FROM,
         RESTORE_AT,

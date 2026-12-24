@@ -270,8 +270,66 @@ async fn relay_http_request(
             if let Some(id) = parsed.get("approval_id").filter(|i| i.is_string()) {
                 error["approval_id"] = id.clone();
             }
+            if let Some(url) = parsed.get("approval_url").filter(|u| u.is_string()) {
+                error["approval_url"] = url.clone();
+            }
             ls_mcp_server::error_result(json!({ "error": error }))
         }
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckArgs {
+    approval_id: String,
+    wait_seconds: Option<u64>,
+}
+
+/// How a held call of this agent stands, waiting for the person when asked to.
+async fn check_approval(
+    relay: &Relay,
+    agent: &AgentIdentity,
+    args: Option<JsonObject>,
+) -> Result<CallToolResult, McpError> {
+    let a: CheckArgs = parse(args)?;
+    let wait = a.wait_seconds.unwrap_or(0);
+    if wait > crate::approvals::MAX_WAIT_SECS {
+        return Err(McpError::invalid_params("invalid arguments", None));
+    }
+    let status = match relay.approvals() {
+        Some(source) => {
+            crate::approvals::wait_for(
+                source.as_ref(),
+                agent.agent_id,
+                &a.approval_id,
+                std::time::Duration::from_secs(wait),
+            )
+            .await
+        }
+        None => None,
+    };
+    Ok(match status {
+        None => tool_error("approval_unavailable", 502),
+        Some(crate::approvals::Status::Unknown) => tool_error_message(
+            "not_found",
+            404,
+            "This agent has no approval with that id. Use the approval_id that approval_required gave.",
+        ),
+        Some(s) => CallToolResult::structured(json!({
+            "status": s.as_str(),
+            "next_step": match s {
+                crate::approvals::Status::Approved => {
+                    "Send exactly the same call again now."
+                }
+                crate::approvals::Status::Denied => {
+                    "A person denied the call. Do not retry or look for a workaround; ask your user what to do instead."
+                }
+                crate::approvals::Status::Expired => {
+                    "This approval lets nothing through any more. If the call is still needed, send it again to ask anew."
+                }
+                _ => "Nobody has decided yet. Tell your user it waits for approval in the Locksmith console, then check again.",
+            },
+        })),
     })
 }
 
@@ -379,6 +437,7 @@ async fn issue_short_lived_credential(
         token_jti: agent.jti,
         internal: false,
         refused_by: None,
+        approval_id: None,
     };
     if let Err(e) = relay.audit().append(event).await {
         tracing::error!(agent_id = %agent.agent_id, secret_id = %secret_id, error.message = %e, "credential.issued event not appended; nothing issued");
@@ -431,6 +490,7 @@ pub(crate) async fn call(
     match name {
         "list_my_keys" => list_my_keys(relay, agent, args).await,
         "relay_http_request" => relay_http_request(relay, agent, args).await,
+        "check_approval" => check_approval(relay, agent, args).await,
         // Reached only when the switch is on (`mcp_endpoint` authorizes against the registry).
         "issue_short_lived_credential" => issue_short_lived_credential(relay, agent, args).await,
         _ => Err(McpError::invalid_params("unknown tool", None)),

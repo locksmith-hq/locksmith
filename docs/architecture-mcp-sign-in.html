@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Connecting an agent over MCP: you approve once, it never sees a value</h1>
-    <p class="note">The agent's tools are <code>list_my_keys</code> (names, never values), <code>relay_http_request</code> (the gateway makes the call and redacts the answer) and <code>explain_block</code> (why something was refused). Your company's other MCP servers are reached through the gateway too, at <code>/mcp/upstream/{name}</code>, where each tool is allowed, denied, hidden or held for approval.</p>
+    <p class="note">The agent's tools are <code>list_my_keys</code> (names, never values), <code>relay_http_request</code> (the gateway makes the call and redacts the answer), <code>explain_block</code> (why something was refused) and <code>check_approval</code> (whether a person has decided a call that waits for approval). Your company's other MCP servers are reached through the gateway too, at <code>/mcp/upstream/{name}</code>, where each tool is allowed, denied, hidden or held for approval.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>

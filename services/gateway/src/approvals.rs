@@ -21,6 +21,9 @@ use std::pin::Pin;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use ls_redact::shapes::{REDACTED, Redactor};
 use reqwest::header::{CONTENT_TYPE, HeaderMap};
 use serde::{Deserialize, Serialize};
@@ -36,6 +39,9 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RESPONSE: usize = 4096;
 const PATH: &str = "internal/v1/gateway/relay-approvals";
 const RELEASE_PATH: &str = "internal/v1/gateway/relay-approvals/release";
+const STATUS_PATH: &str = "internal/v1/gateway/relay-approvals/status";
+/// The longest an agent waits for an answer in one request: under the minute most MCP clients give a tool call.
+pub const MAX_WAIT_SECS: u64 = 50;
 /// Longest host or path sent in a preview (the control plane's limit).
 const MAX_PREVIEW_PART: usize = 512;
 /// Longest text of a body in a preview, in bytes (the control plane's limit).
@@ -109,6 +115,124 @@ pub trait ApprovalSource: Send + Sync {
         let _ = (agent_id, approval_id);
         Box::pin(async {})
     }
+
+    /// How the agent's approval stands; `None` when nobody could be asked.
+    fn status<'a>(
+        &'a self,
+        agent_id: Uuid,
+        approval_id: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Option<Status>> + Send + 'a>> {
+        let _ = (agent_id, approval_id);
+        Box::pin(async { None })
+    }
+}
+
+/// How an approval stands for the agent that asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Waiting,
+    Approved,
+    Denied,
+    /// It lets nothing through: not answered in time, used, or ended.
+    Expired,
+    /// No approval of this agent has that id.
+    Unknown,
+}
+
+impl Status {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Approved => "approved",
+            Self::Denied => "denied",
+            Self::Expired => "expired",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// How the approval stands, waiting up to `wait` (at most [`MAX_WAIT_SECS`]) while nobody has decided. Asks again
+/// after 2 s, then less often. An answer that cannot be read again ends the wait with the last one.
+pub async fn wait_for(
+    source: &dyn ApprovalSource,
+    agent_id: Uuid,
+    approval_id: &str,
+    wait: Duration,
+) -> Option<Status> {
+    if approval_ref(Some(approval_id.to_owned())).is_none() {
+        return Some(Status::Unknown);
+    }
+    let end = tokio::time::Instant::now() + wait.min(Duration::from_secs(MAX_WAIT_SECS));
+    let mut pause = Duration::from_secs(2);
+    let mut status = source.status(agent_id, approval_id).await?;
+    while status == Status::Waiting {
+        let left = end.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        tokio::time::sleep(pause.min(left)).await;
+        pause = (pause * 3 / 2).min(Duration::from_secs(5));
+        match source.status(agent_id, approval_id).await {
+            Some(s) => status = s,
+            None => break,
+        }
+    }
+    Some(status)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaitQuery {
+    /// Seconds to wait for an answer, at most [`MAX_WAIT_SECS`].
+    #[serde(default)]
+    wait: u64,
+}
+
+/// `GET /v1/approvals/{apv}?wait=50`: how a held call of the calling agent stands.
+pub async fn route(
+    State(state): State<crate::app::AppState>,
+    axum::extract::Path(approval_id): axum::extract::Path<String>,
+    query: Result<axum::extract::Query<WaitQuery>, axum::extract::rejection::QueryRejection>,
+    headers: HeaderMap,
+) -> Response {
+    use crate::relay::{auth_refused, error, error_slug_only};
+    let request_id = Uuid::new_v4().to_string();
+    let Some(relay) = state.relay() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "unavailable", &request_id);
+    };
+    let agent = match relay.auth().authenticate(&headers).await {
+        Ok(a) => a,
+        Err(e) => {
+            tracing::info!(reason = e.as_str(), "agent token refused");
+            return auth_refused(e, &request_id);
+        }
+    };
+    let Ok(axum::extract::Query(q)) = query else {
+        return error(StatusCode::BAD_REQUEST, "bad_request", &request_id);
+    };
+    let status = match relay.approvals() {
+        Some(source) => {
+            wait_for(
+                source.as_ref(),
+                agent.agent_id,
+                &approval_id,
+                Duration::from_secs(q.wait),
+            )
+            .await
+        }
+        None => None,
+    };
+    let mut r = match status {
+        None => return error(StatusCode::BAD_GATEWAY, "approval_unavailable", &request_id),
+        Some(Status::Unknown) => {
+            return error_slug_only(StatusCode::NOT_FOUND, "not_found", &request_id);
+        }
+        Some(s) => axum::Json(serde_json::json!({ "status": s.as_str() })).into_response(),
+    };
+    if let Ok(v) = request_id.parse() {
+        r.headers_mut().insert("x-request-id", v);
+    }
+    r
 }
 
 /// A one-call pass the relay holds until it sends the call: dropped before then, it gives the pass back.
@@ -636,6 +760,50 @@ impl ApprovalSource for ControlPlane {
             }
         })
     }
+
+    fn status<'a>(
+        &'a self,
+        agent_id: Uuid,
+        approval_id: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Option<Status>> + Send + 'a>> {
+        Box::pin(async move {
+            let body = serde_json::to_vec(&serde_json::json!({
+                "agent_id": agent_id,
+                "approval_id": approval_id,
+            }))
+            .ok()?;
+            let asked = self.internal_post_json(STATUS_PATH, body, MAX_RESPONSE);
+            let (status, resp) = match tokio::time::timeout(TIMEOUT, asked).await {
+                Ok(Ok(answer)) => answer,
+                Ok(Err(e)) => {
+                    tracing::warn!(error = ?e, "an approval's state could not be read");
+                    return None;
+                }
+                Err(_) => {
+                    tracing::warn!("reading an approval's state timed out");
+                    return None;
+                }
+            };
+            #[derive(Deserialize)]
+            struct Stands {
+                state: String,
+            }
+            match status {
+                200 => match serde_json::from_slice::<Stands>(&resp).ok()?.state.as_str() {
+                    "waiting" => Some(Status::Waiting),
+                    "approved" => Some(Status::Approved),
+                    "denied" => Some(Status::Denied),
+                    "expired" => Some(Status::Expired),
+                    _ => None,
+                },
+                404 => Some(Status::Unknown),
+                _ => {
+                    tracing::warn!(status, "reading an approval's state was refused");
+                    None
+                }
+            }
+        })
+    }
 }
 
 #[cfg(test)]
@@ -783,6 +951,88 @@ mod tests {
     }
 
     const JSON: Option<&str> = Some("application/json; charset=utf-8");
+
+    /// Only an answer the control plane gave counts: a state this gateway does not know is not one.
+    #[tokio::test]
+    async fn the_control_plane_says_how_an_approval_stands() {
+        use wiremock::matchers::{body_partial_json, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let agent = Uuid::now_v7();
+        for (code, body, want) in [
+            (200, r#"{"state":"waiting"}"#, Some(Status::Waiting)),
+            (200, r#"{"state":"approved"}"#, Some(Status::Approved)),
+            (200, r#"{"state":"denied"}"#, Some(Status::Denied)),
+            (200, r#"{"state":"expired"}"#, Some(Status::Expired)),
+            (200, r#"{"state":"later"}"#, None),
+            (200, "approved", None),
+            (404, "{}", Some(Status::Unknown)),
+            (500, r#"{"state":"approved"}"#, None),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path(format!("/{STATUS_PATH}")))
+                .and(body_partial_json(
+                    serde_json::json!({"agent_id": agent, "approval_id": "apv_abcdefghij1234"}),
+                ))
+                .respond_with(ResponseTemplate::new(code).set_body_string(body))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let base = format!("{}/", server.uri()).parse().unwrap();
+            let cp = ControlPlane::new(base, Uuid::from_u128(1), "t".to_owned().into()).unwrap();
+            let got = cp.status(agent, "apv_abcdefghij1234").await;
+            assert_eq!(got, want, "{code} {body}");
+        }
+    }
+
+    /// Answers from a list, then the last one again.
+    struct Answers(std::sync::Mutex<Vec<Option<Status>>>);
+
+    impl ApprovalSource for Answers {
+        fn held<'a>(&'a self, _call: HeldCall<'a>) -> HeldFuture<'a> {
+            Box::pin(async { None })
+        }
+
+        fn status<'a>(
+            &'a self,
+            _agent_id: Uuid,
+            _approval_id: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Option<Status>> + Send + 'a>> {
+            let mut left = self.0.lock().unwrap();
+            let next = if left.len() > 1 {
+                left.remove(0)
+            } else {
+                left[0]
+            };
+            Box::pin(async move { next })
+        }
+    }
+
+    async fn waited(answers: &[Option<Status>], id: &str, secs: u64) -> (Option<Status>, u64) {
+        let from = tokio::time::Instant::now();
+        let source = Answers(std::sync::Mutex::new(answers.to_vec()));
+        let s = wait_for(&source, Uuid::now_v7(), id, Duration::from_secs(secs)).await;
+        (s, from.elapsed().as_secs())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_agent_waits_for_an_answer_and_no_longer_than_the_limit() {
+        const ID: &str = "apv_abcdefghij1234";
+        const W: Option<Status> = Some(Status::Waiting);
+        const YES: Option<Status> = Some(Status::Approved);
+        assert_eq!(waited(&[W, YES], ID, 0).await, (W, 0));
+        assert_eq!(waited(&[W, W, YES], ID, 50).await, (YES, 5));
+        assert_eq!(waited(&[W], ID, 7).await, (W, 7));
+        assert_eq!(waited(&[W], ID, 9999).await, (W, MAX_WAIT_SECS));
+        // An answer that can't be read: nothing known at first, the last known answer later.
+        assert_eq!(waited(&[None], ID, 50).await, (None, 0));
+        assert_eq!(waited(&[W, None], ID, 50).await, (W, 2));
+        // What is not an approval's id is never asked.
+        assert_eq!(
+            waited(&[YES], "apv_1/../x", 50).await,
+            (Some(Status::Unknown), 0)
+        );
+    }
 
     #[test]
     fn a_query_parameter_named_for_a_credential_loses_its_value() {

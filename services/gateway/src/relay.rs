@@ -160,6 +160,8 @@ pub struct Relay {
     /// Where calls a limits rule holds for a person's yes are asked (the control plane in production); `None`
     /// refuses them as `approval_required`.
     approvals: Option<Arc<dyn crate::approvals::ApprovalSource>>,
+    /// The console's address, for a link to an approval; none gives the approval's id only.
+    console: Option<Arc<crate::mcp_upstream::elicit::Elicitation>>,
 }
 
 impl Relay {
@@ -186,6 +188,7 @@ impl Relay {
             aws: crate::aws::AwsOptions::default(),
             kms: None,
             approvals: None,
+            console: None,
             short_lived: crate::short_lived::ShortLivedStore::default(),
             revoked_agents: None,
             pinner: None,
@@ -276,6 +279,26 @@ impl Relay {
     pub fn with_approvals(mut self, source: Arc<dyn crate::approvals::ApprovalSource>) -> Self {
         self.approvals = Some(source);
         self
+    }
+
+    pub(crate) fn approvals(&self) -> Option<&Arc<dyn crate::approvals::ApprovalSource>> {
+        self.approvals.as_ref()
+    }
+
+    /// Link a held call's answer to its approval in the console `links` knows.
+    pub fn with_console_links(
+        mut self,
+        links: Arc<crate::mcp_upstream::elicit::Elicitation>,
+    ) -> Self {
+        self.console = Some(links);
+        self
+    }
+
+    /// The console page where a person decides `approval_id`, when the console's address is known.
+    fn approval_link(&self, approval_id: &str) -> Option<String> {
+        self.console
+            .as_ref()?
+            .console_link(&format!("access/approvals/{approval_id}"))
     }
 
     /// Serve Locksmith KMS keys from `source` (the control plane in production).
@@ -413,6 +436,9 @@ struct ErrorBody {
     /// For `approval_required` and `approval_denied`: the approval a person decides (`apv_...`).
     #[serde(skip_serializing_if = "Option::is_none")]
     approval_id: Option<String>,
+    /// For `approval_required`: the console page where a person signs in and decides it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approval_url: Option<String>,
     /// What the refusal means and what to do next, for a person or an agent. Fixed text, plus the origin the key is
     /// bound to for a call to another host; never upstream text.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -473,6 +499,7 @@ fn error_with(
             error: slug,
             reason,
             approval_id: None,
+            approval_url: None,
             message: sentence,
             request_id: request_id.to_owned(),
         }),
@@ -654,6 +681,8 @@ struct CallAudit {
     port: Option<u16>,
     /// Set once the target passed the address guard as one of the install's internal hosts.
     internal: std::sync::atomic::AtomicBool,
+    /// Set once a person's approval let the call through.
+    approval: std::sync::OnceLock<String>,
 }
 
 impl CallAudit {
@@ -683,6 +712,11 @@ impl CallAudit {
             token_jti: self.token_jti,
             internal: host_ok && self.internal.load(std::sync::atomic::Ordering::Relaxed),
             refused_by: None,
+            approval_id: self
+                .approval
+                .get()
+                .cloned()
+                .filter(|_| matches!(kind, EventKind::Attempt | EventKind::Outcome(_))),
         }
     }
 }
@@ -904,6 +938,7 @@ async fn handle_scoped(
         host: req.url.host_str().map(str::to_owned),
         port: req.url.port(),
         internal: Default::default(),
+        approval: Default::default(),
     };
 
     // gateway.relay (ls-flows): a denial is a refusal; a run that failed after the checks, or
@@ -1009,6 +1044,11 @@ async fn handle_scoped(
                     Json(ErrorBody {
                         error: f.slug,
                         reason: None,
+                        approval_url: f
+                            .approval_id
+                            .as_deref()
+                            .filter(|_| f.slug == "approval_required")
+                            .and_then(|id| relay.approval_link(id)),
                         approval_id: f.approval_id,
                         message: f
                             .message
@@ -1211,6 +1251,9 @@ async fn run(
                 tracing::info!(
                     "relay held by the grant's limits, let through by a person's approval"
                 );
+                if let Some(id) = &id {
+                    let _ = call.approval.set(id.clone());
+                }
                 if let Some(source) = &relay.approvals {
                     pass = crate::approvals::PassGuard::new(source.clone(), agent_id, id);
                 }
@@ -2125,7 +2168,13 @@ mod tests {
             relay = relay.with_pinner(pinner);
         }
         if let Some(approvals) = setup.approvals {
-            relay = relay.with_approvals(approvals);
+            let links = crate::mcp_upstream::elicit::Elicitation::new(
+                crate::mcp_upstream::elicit::Sealer::new(b"test"),
+                Some("https://console.test/".parse().unwrap()),
+            );
+            relay = relay
+                .with_approvals(approvals)
+                .with_console_links(Arc::new(links));
         }
         if let Some(backend) = setup.short_lived {
             relay = relay.with_short_lived(
@@ -2338,6 +2387,7 @@ mod tests {
                 token_jti: attempt.token_jti,
                 internal: false,
                 refused_by: None,
+                approval_id: None,
             }
         );
         assert_eq!(
@@ -3291,6 +3341,14 @@ mod tests {
         released: std::sync::Mutex<Vec<String>>,
     }
 
+    fn one_call_pass() -> Arc<StubApprovals> {
+        Arc::new(StubApprovals {
+            answer: crate::approvals::Held::Pass(Some("apv_abcdefghij1234".into())),
+            asked: std::sync::Mutex::new(Vec::new()),
+            released: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
     impl crate::approvals::ApprovalSource for StubApprovals {
         fn held<'a>(
             &'a self,
@@ -3312,6 +3370,25 @@ mod tests {
         ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
             self.released.lock().unwrap().push(approval_id);
             Box::pin(async {})
+        }
+
+        /// Knows the one approval of its answer.
+        fn status<'a>(
+            &'a self,
+            _agent_id: Uuid,
+            approval_id: &'a str,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Option<crate::approvals::Status>> + Send + 'a>,
+        > {
+            use crate::approvals::{Held, Status};
+            let stands = match &self.answer {
+                Held::Pass(Some(id)) if id == approval_id => Some(Status::Approved),
+                Held::Waiting(Some(id)) if id == approval_id => Some(Status::Waiting),
+                Held::Denied(Some(id)) if id == approval_id => Some(Status::Denied),
+                Held::Busy => None,
+                _ => Some(Status::Unknown),
+            };
+            Box::pin(async move { stands })
         }
     }
 
@@ -3349,6 +3426,109 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert_eq!(source.released.lock().unwrap().len(), 1);
+    }
+
+    fn answering(answer: crate::approvals::Held) -> Setup {
+        Setup {
+            approvals: Some(Arc::new(StubApprovals {
+                answer,
+                asked: std::sync::Mutex::new(Vec::new()),
+                released: std::sync::Mutex::new(Vec::new()),
+            })),
+            ..Setup::default()
+        }
+    }
+
+    /// The refusal links to the approval, and `GET /v1/approvals/{id}` says how it stands, to its agent only.
+    #[tokio::test]
+    async fn a_held_call_links_to_its_approval_and_the_agent_can_ask_how_it_stands() {
+        use crate::approvals::Held;
+        const ID: &str = "apv_abcdefghij1234";
+        let h = harness(answering(Held::Waiting(Some(ID.into())))).await;
+        let mut g = grant(SECRET, "STRIPE_KEY", None);
+        g.limits = serde_json::from_value(serde_json::json!([
+            {"v": 1, "rules": [{"methods": ["GET"], "effect": "approve"}]},
+        ]))
+        .unwrap();
+        h.grants.set(AGENT, vec![g]);
+        let (status, raw) = h.relay_get(SECRET, &format!("{}/ok", h.origin())).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let body = String::from_utf8_lossy(&raw);
+        let link = format!("\"approval_url\":\"https://console.test/#/access/approvals/{ID}\"");
+        assert!(body.contains(&link), "{body}");
+
+        let ask = async |h: &Harness, token: Option<&str>, path: &str| {
+            let mut req = Request::get(format!("/v1/approvals/{path}"));
+            if let Some(t) = token {
+                req = req.header("authorization", format!("Bearer {t}"));
+            }
+            let r = h
+                .app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = r.status().as_u16();
+            let body = r.into_body().collect().await.unwrap().to_bytes();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            (status, body)
+        };
+        let token = Some(h.token.as_str());
+        let (status, body) = ask(&h, token, ID).await;
+        assert_eq!((status, &body["status"]), (200, &"waiting".into()));
+        assert_eq!(ask(&h, None, ID).await.0, 401);
+        assert_eq!(ask(&h, token, "apv_zzzzzzzzzz1234").await.0, 404);
+        assert_eq!(ask(&h, token, &format!("{ID}?wait=soon")).await.0, 400);
+        for (answer, status) in [
+            (Held::Pass(Some(ID.into())), "approved"),
+            (Held::Denied(Some(ID.into())), "denied"),
+        ] {
+            let h = harness(answering(answer)).await;
+            let (code, body) = ask(&h, Some(&h.token), &format!("{ID}?wait=5")).await;
+            assert_eq!((code, &body["status"]), (200, &status.into()));
+        }
+        // Not known is never read as an answer.
+        let h = harness(answering(Held::Busy)).await;
+        assert_eq!(ask(&h, Some(&h.token), ID).await.0, 502);
+        let h = harness(Setup::default()).await;
+        assert_eq!(ask(&h, Some(&h.token), ID).await.0, 502);
+    }
+
+    /// Both events of a call a person let through name the approval; a call no limit held names none.
+    #[tokio::test]
+    async fn the_ledger_events_of_an_approved_call_name_its_approval() {
+        let setup = || Setup {
+            approvals: Some(one_call_pass()),
+            ..Setup::default()
+        };
+        let h = harness(setup()).await;
+        let (status, _) = h.relay_get(SECRET, &format!("{}/ok", h.origin())).await;
+        assert_eq!(status, StatusCode::OK);
+        let events = h.audit.events();
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().all(|e| e.approval_id.is_none()));
+
+        let h = harness(setup()).await;
+        let mut g = grant(SECRET, "STRIPE_KEY", None);
+        g.limits = serde_json::from_value(serde_json::json!([
+            {"v": 1, "rules": [{"methods": ["GET"], "effect": "approve"}]},
+        ]))
+        .unwrap();
+        h.grants.set(AGENT, vec![g]);
+        let (status, _) = h.relay_get(SECRET, &format!("{}/ok", h.origin())).await;
+        assert_eq!(status, StatusCode::OK);
+        let events = h.audit.events();
+        let named: Vec<_> = events
+            .iter()
+            .map(|e| (e.kind, e.approval_id.as_deref()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (EventKind::Attempt, Some("apv_abcdefghij1234")),
+                (EventKind::Outcome(Outcome::Ok), Some("apv_abcdefghij1234")),
+            ]
+        );
     }
 
     /// A call a rule holds for approval asks the control plane: `waiting` refuses it with the approval to decide,
@@ -4081,6 +4261,7 @@ mod tests {
             token_jti: Some(Uuid::from_u128(9)),
             internal: false,
             refused_by: None,
+            approval_id: None,
         };
         let attempt = sink.append(base.clone()).await.unwrap();
         let outcome = RelayEvent {

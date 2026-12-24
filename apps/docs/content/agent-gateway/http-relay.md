@@ -55,6 +55,11 @@ An agent's limits say which methods, hosts and paths it may call. A rule can all
 first. A call that needs approval is refused with `approval_required` and waits in the console under **Approvals**. The
 agent sends the same call again once someone approves it.
 
+The refusal carries `approval_id` and, when the gateway knows the console's address, `approval_url`, a link that opens
+the approval. The agent can ask how it stands with the `check_approval` tool, or with
+`GET /v1/approvals/{approval_id}?wait=50`, which answers as soon as someone decides and after 50 seconds at most. The
+state is `waiting`, `approved`, `denied` or `expired`. An approval that has been used also reads `expired`.
+
 Whoever decides sees the method, host, path, query, headers and body. Anything named or shaped like a credential is cut
 out and marked `[REDACTED]`, and a part that is too long to show in full says so. Locksmith deletes the query, headers
 and body as soon as the call is decided.
@@ -63,9 +68,12 @@ An approval of one call is used once, within an hour, and covers the call exactl
 header or the body, it has to ask again. These headers only describe the client, so they may differ and are not listed:
 `Accept`, `Accept-Language`, `Idempotency-Key`, `Traceparent`, `Tracestate`, `User-Agent` and `X-Request-Id`.
 
-An approval can also last from 1 to 24 hours. It then covers calls to the same method, host and path, whatever their
+An approval can also last from 15 minutes to 24 hours. It then covers calls to the same method, host and path, whatever their
 query, headers and body. A `DELETE` is always approved one call at a time. Approving one in a production environment
 asks you for a fresh two-factor authentication (2FA) code if you have 2FA turned on.
+
+The audit log names the approval on every call it let through, with the user who approved it. **Activity** shows them
+next to the call.
 
 An agent with limits cannot send `X-HTTP-Method-Override`, `X-HTTP-Method` or `X-Method-Override`. Some services run the
 method these headers name instead of the one the limits checked. The gateway answers `limit_denied`. Some services

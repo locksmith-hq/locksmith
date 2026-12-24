@@ -1,6 +1,6 @@
 // Agent Gateway > Agents > Approvals: calls an agent's limits hold for approval (agent data model v2, V6).
 // A limit with "Ask for approval first" holds a matching call: the agent is refused at once and asks again later. Here
-// a user lets that exact call through once, lets calls to the same method, host and path through for some hours, or
+// a user lets that exact call through once, lets calls to the same method, host and path through for a while, or
 // refuses it. The list filters and pages; a row opens its details in the side panel; deciding is a centred modal (AGENTS.md,
 // UI rules). Times show in the viewer's own time zone.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -48,8 +48,14 @@ const TONE: Record<State, "default" | "secondary" | "destructive" | "outline"> =
   expired: "outline",
   withdrawn: "outline",
 };
-/** Hours a rule's approval can last, as offered. */
-const HOURS = [1, 4, 8, 24];
+/** How long an approval for a while can last, as offered. */
+const LASTS: [minutes: number, label: string][] = [
+  [15, "15 minutes"],
+  [60, "1 hour"],
+  [240, "4 hours"],
+  [480, "8 hours"],
+  [1440, "24 hours"],
+];
 
 /** "POST api.stripe.com/v1/refunds". */
 export const callLine = (a: Pick<AgentApproval, "preview">) => `${a.preview.method} ${a.preview.host}${a.preview.path}`;
@@ -71,8 +77,17 @@ export function matching(rows: readonly AgentApproval[], q: string): AgentApprov
   });
 }
 
-export function Approvals({ say, load = agentApprovals }: { say: (s: string) => void; load?: typeof agentApprovals }) {
-  const [state, setState] = useState<State | "all">("open");
+export function Approvals({
+  say,
+  focus,
+  load = agentApprovals,
+}: {
+  say: (s: string) => void;
+  /** The approval a link names (`#/access/approvals/<id>`): opened once the list is here. */
+  focus?: string;
+  load?: typeof agentApprovals;
+}) {
+  const [state, setState] = useState<State | "all">(focus ? "all" : "open");
   const [rows, setRows] = useState<AgentApproval[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -93,6 +108,26 @@ export function Approvals({ say, load = agentApprovals }: { say: (s: string) => 
       live = false;
     };
   }, [state, load]);
+  // Once: closing the window must not open it again when the list changes.
+  const linked = useRef(focus);
+  useEffect(() => {
+    if (!rows || !linked.current) return;
+    const id = linked.current;
+    linked.current = undefined;
+    const show = (a: AgentApproval) =>
+      a.state === "open" && a.can_approve ? setDeciding({ a, approve: true }) : setOpen(a.id);
+    const missing = () =>
+      say("That approval isn't in this workspace, isn't yours to see, or was decided too long ago to list here.");
+    const listed = rows.find((x) => x.id === id);
+    if (listed) return show(listed);
+    // The list of every approval stops at the newest few hundred: one that still waits may only be among the open.
+    load("open").then((waiting) => {
+      const a = waiting.find((x) => x.id === id);
+      if (!a) return missing();
+      setRows((now) => (now?.some((x) => x.id === a.id) ? now : [...(now ?? []), a]));
+      show(a);
+    }, missing);
+  }, [rows, load, say]);
   // Another approval came in, or someone else decided one: the rows change in place, with no loading state. An answer
   // for a filter the user has left meanwhile is dropped.
   const current = useRef(state);
@@ -406,7 +441,7 @@ function Decide({
   onDecided: (a: AgentApproval) => void;
 }) {
   const [scope, setScope] = useState<"call" | "rule">("call");
-  const [hours, setHours] = useState(1);
+  const [minutes, setMinutes] = useState(60);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -418,7 +453,7 @@ function Decide({
       const out = await withFreshCode(() =>
         send((r) =>
           approve
-            ? r.approveAgentApproval(a.id, scope === "call" ? { scope } : { scope, hours }, note || undefined)
+            ? r.approveAgentApproval(a.id, scope === "call" ? { scope } : { scope, minutes }, note || undefined)
             : r.denyAgentApproval(a.id, note || undefined),
         ),
       );
@@ -476,10 +511,10 @@ function Decide({
               ))}
             </RadioGroup>
             {scope === "rule" && (
-              <Dropdown aria-label="For how long" value={String(hours)} onChange={(v) => setHours(Number(v))}>
-                {HOURS.map((h) => (
-                  <Option key={h} value={String(h)}>
-                    For {h === 1 ? "1 hour" : `${h} hours`}
+              <Dropdown aria-label="For how long" value={String(minutes)} onChange={(v) => setMinutes(Number(v))}>
+                {LASTS.map(([m, label]) => (
+                  <Option key={m} value={String(m)}>
+                    For {label}
                   </Option>
                 ))}
               </Dropdown>

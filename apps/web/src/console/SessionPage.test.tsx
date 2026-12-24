@@ -59,6 +59,15 @@ const action = (seq: number, more: Partial<Action>): Action => ({
   ...more,
 });
 
+test("a call someone approved says who did", async () => {
+  vi.spyOn(live, "isLive").mockReturnValue(true);
+  const attrs = { host: { host: "api.example.com" }, approved_by: { id: "usr_gone" }, request_id: { id: "apv_1" } };
+  vi.spyOn(live.remote, "session").mockResolvedValue({ ...seed.sessions[0]!, id: "ses_1" });
+  vi.spyOn(live.remote, "sessionActions").mockResolvedValue({ actions: [action(9, { attrs })], next: null });
+  open("ses_1", []);
+  expect(await screen.findByText(/approved by Former user/)).toBeInTheDocument();
+});
+
 test("connected, the session and its actions come from the API, page by page, each with its ledger entry", async () => {
   vi.spyOn(live, "isLive").mockReturnValue(true);
   const session = { ...seed.sessions[0]!, id: "ses_old", state: "expired" as const };

@@ -258,6 +258,9 @@ pub struct RelayEvent {
     /// What refused the call when `denied` alone does not say it (a limit, an approval, a missing binding): the
     /// answer's error slug. Only with [`EventKind::Denied`].
     pub refused_by: Option<&'static str>,
+    /// The approval that let the call through (`apv_...`). Only with [`EventKind::Attempt`] and
+    /// [`EventKind::Outcome`].
+    pub approval_id: Option<String>,
 }
 
 /// What a `credential.issued` event records about the credential: its id and expiry, never the
@@ -611,6 +614,8 @@ struct WireEvent {
     network: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     refused_by: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approval_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -687,12 +692,14 @@ impl HttpAudit {
             token_jti: ev.token_jti,
             network,
             refused_by: ev.refused_by,
+            approval_id: ev.approval_id,
         };
         let body = serde_json::to_vec(&wire).map_err(|_| AuditError::Rejected)?;
         // 201 appended; 200 an outcome already stored for this attempt (a retry).
         let sent = self.append_to(EVENTS_PATH, body, &[200, 201]).await;
-        // An API older than this gateway does not know the field: the refusal is recorded without it, never lost.
-        if sent == Err(AuditError::Rejected) && wire.refused_by.take().is_some() {
+        // An API older than this gateway does not know these fields: the event is recorded without them, never lost.
+        let newer = wire.refused_by.take().is_some() | wire.approval_id.take().is_some();
+        if sent == Err(AuditError::Rejected) && newer {
             let body = serde_json::to_vec(&wire).map_err(|_| AuditError::Rejected)?;
             return self.append_to(EVENTS_PATH, body, &[200, 201]).await;
         }
@@ -982,6 +989,7 @@ mod append_tests {
             token_jti: Some(Uuid::from_u128(4)),
             internal: false,
             refused_by: None,
+            approval_id: None,
         }
     }
 
@@ -1047,6 +1055,33 @@ mod append_tests {
             kind: EventKind::Denied(Outcome::Denied),
             version: 1,
             refused_by: Some("rate_limited"),
+            ..relay_event()
+        };
+        let a = sink(&format!("{}/", server.uri()));
+        assert_eq!(a.post(ev).await, Ok(ID));
+    }
+
+    /// So does the call a person let through.
+    #[tokio::test]
+    async fn an_approved_call_is_recorded_without_its_approval_by_an_older_api() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({"approval_id": "apv_abcdefghij1234"}),
+            ))
+            .respond_with(ResponseTemplate::new(400))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(201).set_body_string(appended()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let ev = RelayEvent {
+            kind: EventKind::Attempt,
+            version: 1,
+            approval_id: Some("apv_abcdefghij1234".into()),
             ..relay_event()
         };
         let a = sink(&format!("{}/", server.uri()));

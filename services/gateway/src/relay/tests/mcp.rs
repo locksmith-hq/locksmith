@@ -111,7 +111,12 @@ async fn mcp_tools_list_has_the_default_on_agent_tools_only() {
     names.sort_unstable();
     assert_eq!(
         names,
-        ["explain_block", "list_my_keys", "relay_http_request"]
+        [
+            "check_approval",
+            "explain_block",
+            "list_my_keys",
+            "relay_http_request"
+        ]
     );
 }
 
@@ -491,6 +496,34 @@ async fn mcp_explain_block_explains_a_refusal_code_and_never_echoes_input() {
     // Bad arguments are a protocol error.
     let bad = call_tool(&h, &sid, "explain_block", json!({})).await;
     assert!(bad["error"].is_object(), "{bad}");
+}
+
+#[tokio::test]
+async fn mcp_check_approval_says_how_a_held_call_stands_and_what_to_do_next() {
+    use crate::approvals::Held;
+    const ID: &str = "apv_abcdefghij1234";
+    for (answer, status, next) in [
+        (Held::Waiting(Some(ID.into())), "waiting", "check again"),
+        (Held::Pass(Some(ID.into())), "approved", "same call again"),
+        (Held::Denied(Some(ID.into())), "denied", "Do not retry"),
+    ] {
+        let h = harness(answering(answer)).await;
+        let sid = session(&h).await;
+        let msg = call_tool(&h, &sid, "check_approval", json!({"approval_id": ID})).await;
+        let out = structured(&msg);
+        assert_eq!(out["status"], status, "{msg}");
+        assert!(out["next_step"].as_str().unwrap().contains(next), "{msg}");
+        let other = json!({"approval_id": "apv_zzzzzzzzzz1234", "wait_seconds": 50});
+        let msg = call_tool(&h, &sid, "check_approval", other).await;
+        assert_eq!(structured(&msg)["error"]["code"], "not_found");
+        let long = json!({"approval_id": ID, "wait_seconds": 51});
+        let msg = call_tool(&h, &sid, "check_approval", long).await;
+        assert!(msg["error"].is_object(), "{msg}");
+    }
+    let h = harness(Setup::default()).await;
+    let sid = session(&h).await;
+    let msg = call_tool(&h, &sid, "check_approval", json!({"approval_id": ID})).await;
+    assert_eq!(structured(&msg)["error"]["code"], "approval_unavailable");
 }
 
 #[tokio::test]

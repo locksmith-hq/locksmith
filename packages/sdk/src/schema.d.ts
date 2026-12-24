@@ -391,6 +391,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/gateway/relay-approvals/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * How an agent's approval stands (gateway only)
+         * @description For the agent that asked: `404` for another agent's approval, as for one that does not exist. Says nothing of who decided or why.
+         */
+        post: operations["read_relay_approval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/holds": {
         parameters: {
             query?: never;
@@ -1000,7 +1020,7 @@ export interface paths {
         put?: never;
         /**
          * Let an agent's held call through
-         * @description `call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.
+         * @description `call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24) or `minutes` (15 to 1440); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.
          */
         post: operations["approve_agent_approval"];
         delete?: never;
@@ -5109,6 +5129,11 @@ export interface components {
              * @description For `rule`: 1 to 24 hours (default 1).
              */
             hours?: number | null;
+            /**
+             * Format: int32
+             * @description For `rule`, instead of `hours`: 15 to 1440 minutes.
+             */
+            minutes?: number | null;
             note?: string | null;
             scope?: components["schemas"]["ApproveScope"] | null;
         };
@@ -6126,8 +6151,9 @@ export interface components {
         };
         HeldRelayAnswer: {
             /**
-             * @description The approval a person decides (`apv_...`), for `waiting` and `denied`; for `pass`, the approval of this exact
-             *     call whose pass was set aside, so the gateway can give it back if the call fails before it is sent.
+             * @description The approval a person decides (`apv_...`), for `waiting` and `denied`; for `pass`, the one that lets the call
+             *     through, for the audit log. A pass of this exact call was set aside: the gateway gives it back if the call
+             *     fails before it is sent.
              */
             approval_id: string | null;
             outcome: components["schemas"]["HeldRelayOutcome"];
@@ -7979,6 +8005,11 @@ export interface components {
              */
             agent_id: string;
             /**
+             * @description The approval that let the call through (`apv_...`, `relay.attempt` and `relay.outcome` only): the event then
+             *     names it (`request_id`) and who gave it (`approved_by`).
+             */
+            approval_id?: string | null;
+            /**
              * Format: uuid
              * @description Links the `relay.outcome` event to its `relay.attempt` event (the `id` the attempt's
              *     append returned). Required for `relay.outcome`, and its idempotency key: an outcome
@@ -9153,6 +9184,21 @@ export interface components {
             redirect_uris: string[];
             response_types: string[];
             token_endpoint_auth_method: string;
+        };
+        /** @description An agent's question about its own approval. */
+        RelayApprovalQuestion: {
+            /** Format: uuid */
+            agent_id: string;
+            /** @description The approval `waiting` or `denied` named (`apv_...`). */
+            approval_id: string;
+        };
+        /**
+         * @description How an approval stands for the agent that asked.
+         * @enum {string}
+         */
+        RelayApprovalState: "waiting" | "approved" | "denied" | "expired";
+        RelayApprovalStatus: {
+            state: components["schemas"]["RelayApprovalState"];
         };
         /**
          * @description The kind of a relay event.
@@ -11428,6 +11474,96 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_relay_approval: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayApprovalQuestion"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayApprovalStatus"];
+                };
             };
             /** @description Invalid request */
             400: {

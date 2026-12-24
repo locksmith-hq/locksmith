@@ -154,7 +154,7 @@ python3 -I - "$GW_LEDGER" "$GW_AGENT_ID" "$ARTIFACT_DIR/ledger-summary.txt" <<'P
 import json, sys
 path, agent, out = sys.argv[1:4]
 events = [e for e in json.load(open(path)) if e["kind"] == "mcp.call" and e["actor"] == "agent:" + agent]
-registry = {"list_my_keys", "relay_http_request", "explain_block", "issue_short_lived_credential"}
+registry = {"list_my_keys", "relay_http_request", "explain_block", "check_approval", "issue_short_lived_credential"}
 by = {}
 for e in events:
     attrs = {k: (v.get("code") if isinstance(v, dict) else v) for k, v in (e.get("attrs") or {}).items()}

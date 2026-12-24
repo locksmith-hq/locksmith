@@ -99,6 +99,8 @@ pub fn build(state: AppState) -> Router {
             post(relay::route).layer(DefaultBodyLimit::max(body_limit)),
         )
         .route("/v1/grants", get(grants::route))
+        // How a call the agent sent, and that waits for a person, stands.
+        .route("/v1/approvals/{approval_id}", get(crate::approvals::route))
         // AWS credential vending (D2): a small JSON request.
         .route(
             "/v1/aws/credentials",

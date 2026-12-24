@@ -272,7 +272,13 @@ const toEvent = (e: AuditEvent): seed.Event => ({
   outcome: e.outcome === "ok" || e.outcome === "pending" || e.outcome === "redaction_failed" ? e.outcome : "denied",
   digest: e.digest.slice(0, 8),
   ...hostOf(e.attrs),
+  ...approverOf(e.attrs),
 });
+/** Who let a held call through, as a reference (`user:<id>`). */
+export const approverOf = (attrs: unknown): { approvedBy?: string } => {
+  const by = (attrs as { approved_by?: { id?: unknown } } | null | undefined)?.approved_by?.id;
+  return typeof by === "string" ? { approvedBy: `user:${by}` } : {};
+};
 /**
  * An environment change says which one it was (production tag, approval for secret changes, approvers), and the hold
  * behind Pause agents reads as the button does.
@@ -1495,8 +1501,12 @@ export const remote = {
   async setAgentLimits(name: string, limits: Limits | null) {
     return (await api!.setAgentLimits(id("agent", name), limits)).limits;
   },
-  /** Lets an agent's held call through, once, or calls to its method, host and path for some hours. */
-  async approveAgentApproval(id: string, choice: { scope: "call" } | { scope: "rule"; hours: number }, note?: string) {
+  /** Lets an agent's held call through, once, or calls to its method, host and path for a while. */
+  async approveAgentApproval(
+    id: string,
+    choice: { scope: "call" } | { scope: "rule"; minutes: number },
+    note?: string,
+  ) {
     return api!.approveAgentApproval(id, choice, note);
   },
   /** Refuses an agent's held call. */

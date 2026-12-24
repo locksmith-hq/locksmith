@@ -7852,8 +7852,8 @@ export interface components {
             /** @description One of the provider's sign-in methods. */
             auth_method: string;
             /**
-             * @description Where the check signs in when the provider checks on a target (a repository-scoped token): the first sync's
-             *     scope fields named by the provider's `check_scope`. Ignored by providers that check the sign-in alone.
+             * @description Not needed: a connection is a sign-in, and each sync names its own target. Given, the sign-in is also tried on
+             *     this target (the scope fields named by the provider's `check_scope`). Never stored.
              */
             check_scope?: {
                 [key: string]: string;
@@ -9270,10 +9270,7 @@ export interface components {
             capabilities: components["schemas"]["ProviderCapabilities"];
             /** @description `cloud`, `ci`, `hosting`, `vault`, `database`, `platform` or `other`. */
             category: string;
-            /**
-             * @description The scope fields the connection check needs (a repository-scoped token is checked on its repository): a new
-             *     connection gives them in `check_scope`. Empty when the sign-in is checked alone.
-             */
+            /** @description The scope fields the connection check uses once a sync names them. A new connection needs none of them. */
             check_scope: string[];
             /** @description Settings of a connection that are not secret (an instance URL, a region). */
             config: components["schemas"]["ProviderField"][];

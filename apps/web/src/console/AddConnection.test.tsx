@@ -146,8 +146,6 @@ it("asks a project's admin which project it is for, and connects the whole works
   expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
   expect(screen.getByText("Every project in this workspace can use it, including new ones.")).toBeTruthy();
   expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Bitbucket");
-  fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "acme" } });
-  fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "web" } });
   fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
   // It belongs to the workspace, not to one of its projects, and so does its token.
@@ -164,19 +162,32 @@ it("says a planned system is not available yet", () => {
   expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
 });
 
-it("asks for the target the sign-in is checked on and sends it", async () => {
+it.each(sampleProviders.map((p) => [p.id, p] as const))(
+  "never asks where a sync writes when connecting %s",
+  async (_, provider) => {
+    const onConnect = vi.fn(async () => {});
+    render(<AddConnection providers={[provider]} projects={[]} workspace onClose={() => {}} onConnect={onConnect} />);
+    fireEvent.click(document.querySelector("section li button")!);
+    const form = screen.getByRole("form", { name: /^Connect / });
+    for (const f of provider.scope) expect(form.querySelector(`[name$=".${f.name}"]`)).toBeNull();
+    expect(screen.queryByText("Settings")).toBeNull();
+  },
+);
+
+it("connects GitHub on one page: a name and a sign-in", async () => {
+  oauth.apps = [];
   const onConnect = vi.fn(async () => {});
-  open(onConnect);
-  fireEvent.click(system(/Bitbucket/));
-  typeToken(/token/i);
-  fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "acme" } });
-  fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "web" } });
-  next();
-  fireEvent.submit(screen.getByRole("form", { name: /Connect Bitbucket/ }));
+  render(
+    <AddConnection providers={sampleProviders} projects={[]} workspace onClose={() => {}} onConnect={onConnect} />,
+  );
+  fireEvent.click(system(/GitHub/));
+  expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+  typeToken(/access token/i);
+  fireEvent.submit(screen.getByRole("form", { name: /Connect GitHub/ }));
   expect(screen.getByRole("button", { name: "Checking…" })).toBeTruthy();
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
-  const [draft] = onConnect.mock.calls[0] as unknown as [{ body: { check_scope?: Record<string, string> } }];
-  expect(draft.body.check_scope).toEqual({ workspace: "acme", repo_slug: "web" });
+  const [draft] = onConnect.mock.calls[0] as unknown as [{ body: Record<string, unknown> }];
+  expect(draft.body).not.toHaveProperty("check_scope");
 });
 
 it("shows the check's answer when the sign-in is refused", async () => {
@@ -213,11 +224,8 @@ it("keeps a setting with a usual value under Advanced settings, and opens it whe
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/GitHub/));
-  next();
   const advanced = screen.getByRole("button", { name: "Advanced settings" });
   expect(advanced.getAttribute("aria-expanded")).toBe("false");
-  typeToken(/access token/i);
-  fireEvent.change(screen.getByLabelText(/Organization or user/), { target: { value: "acme" } });
   const url = screen.getByLabelText("GitHub API URL");
   fireEvent.change(url, { target: { value: "not a url" } });
   const form = screen.getByRole("form", { name: /Connect GitHub/ });
@@ -227,6 +235,7 @@ it("keeps a setting with a usual value under Advanced settings, and opens it whe
   fireEvent.change(url, { target: { value: "https://git.acme.com/api/v3" } });
   fireEvent.click(advanced);
   next();
+  typeToken(/access token/i);
   fireEvent.submit(form);
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
   const [draft] = onConnect.mock.calls[0] as unknown as [{ body: { config: Record<string, string> } }];
@@ -362,7 +371,6 @@ it("connects Azure Key Vault with a Microsoft sign-in, or with an app registrati
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/Azure Key Vault/));
-  fireEvent.change(screen.getByLabelText("Vault name"), { target: { value: "acme-production" } });
   next();
   expect(await screen.findByRole("button", { name: "Sign in with Microsoft" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Use an app registration instead" }));
@@ -373,7 +381,6 @@ it("connects Azure Key Vault with a Microsoft sign-in, or with an app registrati
   await waitFor(() => expect(onConnect).toHaveBeenCalled());
   const [draft] = onConnect.mock.calls[0] as unknown as [{ body: Record<string, unknown> }];
   expect(JSON.stringify(draft.body)).not.toContain("app-secret-for-test");
-  expect(draft.body.check_scope).toEqual({ vault: "acme-production" });
 });
 
 it("shows only the token sign-in when the install has no OAuth app for the provider", async () => {
@@ -393,8 +400,6 @@ it("connects GitHub by installing the GitHub App and sends only the installation
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/GitHub/));
-  next();
-  fireEvent.change(screen.getByLabelText(/Organization or user/), { target: { value: "acme" } });
   next();
   fireEvent.click(await screen.findByRole("button", { name: "Install the GitHub App" }));
   await waitFor(() => expect(popup.location.href).toBe("https://gw.example/oauth/start?state=s"));
@@ -459,7 +464,6 @@ it("connects Google Cloud without a key: shows the account's name and whom it tr
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/Google Cloud Secret Manager/));
-  fireEvent.change(screen.getByLabelText("Project ID"), { target: { value: "acme-production" } });
   next();
   expect(await screen.findByLabelText("Service account ID")).toHaveProperty("value", "locksmith-1a2b3c4d5e");
   const trust = screen.getByTestId("gcp-service-account-trust").textContent!;

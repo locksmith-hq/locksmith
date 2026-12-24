@@ -368,6 +368,39 @@ async fn the_check_reads_the_target_key_and_a_refused_token_is_auth() {
 }
 
 #[tokio::test]
+async fn a_connection_without_a_target_yet_checks_the_sign_in_alone() {
+    use wiremock::Mock;
+    use wiremock::matchers::{header, method, path};
+    let app = GithubProvider::new(
+        registry::find("github").unwrap(),
+        ls_http::builder().unwrap().build().unwrap(),
+        AuthContext::new("github-app").with("token", Zeroizing::new(TOKEN.to_owned())),
+    )
+    .unwrap()
+    .allow_http_for_tests();
+    // An installation has no user, so each sign-in reads what it belongs to.
+    for (provider, at_path) in [(p(), "/user"), (app, "/installation/repositories")] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(at_path))
+            .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&server)
+            .await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(401))
+            .with_priority(9)
+            .mount(&server)
+            .await;
+        provider.check(&at(&server)).await.unwrap();
+        assert_eq!(
+            err(p_with("wrong").check(&at(&server)).await),
+            ProviderError::Auth
+        );
+    }
+}
+
+#[tokio::test]
 async fn refuses_a_plain_http_api_url() {
     // The connection's own api_url is its egress host; a plain-http one is refused outside tests.
     let strict = GithubProvider::new(

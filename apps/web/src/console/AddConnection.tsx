@@ -404,9 +404,6 @@ function ConnectDialog({
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [advanced, setAdvanced] = useState(false);
   const id = `conn-${entry.id}`;
-  // The target fields the provider checks the sign-in on (a repository, a workspace): asked here so the connection
-  // is tested before it is saved.
-  const target = p?.scope.filter((f) => p.check_scope.includes(f.name)) ?? [];
   const check = (step: HTMLElement) => {
     if (!p || !auth) return false;
     const labels = new Map<string, ProviderField>([
@@ -415,7 +412,6 @@ function ConnectDialog({
         [`auth.${f.name}.typed`, f],
       ]),
       ...p.config.map((f): [string, ProviderField] => [`config.${f.name}`, f]),
-      ...target.map((f): [string, ProviderField] => [`check.${f.name}`, f]),
     ]);
     const wrong = problemsOf(step, labels);
     setProblems(wrong);
@@ -447,7 +443,6 @@ function ConnectDialog({
             auth_method: auth.method,
             config: valuesOf(form, p.config, "config"),
             credentials,
-            ...(target.length ? { check_scope: valuesOf(form, target, "check") } : {}),
           },
         }),
       )
@@ -461,11 +456,13 @@ function ConnectDialog({
   // A sign-in that trusts this install's own cloud identity: its instructions come first, then what they made.
   const trusts = auth?.method === "aws-role" || auth?.method === "gcp-impersonation";
   // Counted over every sign-in the provider has, so picking another never moves a step already filled in.
-  const detailCount = (workspace ? 1 : 2) + basic.length + target.length + (more.length ? 1 : 0);
+  const detailCount = (workspace ? 1 : 2) + basic.length + (more.length ? 1 : 0);
   const signInCount = ((p?.auth.length ?? 0) > 1 ? 1 : 0) + Math.max(0, ...(p?.auth.map((a) => a.fields.length) ?? []));
-  const short = !trusts && detailCount + signInCount <= 4;
+  // A provider that can trust it keeps its steps even before the gateway says so: the form must not change shape then.
+  const short = !offersRole && !offersImpersonation && detailCount + signInCount <= 4;
   const title = <ModalTitle>Connect {entry.name}</ModalTitle>;
   // The project comes before the sign-in: a token is encrypted for the project that keeps it.
+  // Where a sync writes (a repository, a vault) is never asked here: a connection is only a sign-in.
   const details = p && (
     <>
       {!workspace && (
@@ -511,9 +508,6 @@ function ConnectDialog({
     <>
       {basic.map((f) => (
         <PlainField key={f.name} f={f} prefix="config" id={id} error={problems[`config.${f.name}`]} />
-      ))}
-      {target.map((f) => (
-        <PlainField key={f.name} f={f} prefix="check" id={id} error={problems[`check.${f.name}`]} />
       ))}
       {more.length > 0 && (
         <Collapsible open={advanced} onOpenChange={setAdvanced}>

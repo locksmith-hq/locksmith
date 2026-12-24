@@ -100,3 +100,37 @@ test("a target past the list can still be typed", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Type the id" }));
   expect(screen.getByRole("textbox", { name: "Service ID" })).toBeTruthy();
 });
+
+test("a target that may stay empty has no star, and is left out when nothing is picked", async () => {
+  const onMade = vi.fn();
+  fake.createSync.mockClear();
+  const github = {
+    ...render_,
+    scope: [
+      { name: "owner", label: "Organization or user", sealed: false, required: true },
+      { name: "repository", label: "Repository", sealed: false, required: false, help: "Empty: the organization's." },
+    ],
+    options: ["repository"],
+  };
+  render(
+    <SyncModal
+      project="billing"
+      connections={[{ ...connection, status: "unchecked" }] as never}
+      providers={[github] as never}
+      connectionId="c1"
+      fresh
+      onClose={() => {}}
+      onMade={onMade}
+    />,
+  );
+  // This connection could not be tried without a target, and the dialog does not claim it was.
+  expect(screen.queryByText(/Connected and checked/)).toBeNull();
+  toDestination();
+  expect(await screen.findByRole("combobox", { name: "Repository" })).toBeTruthy();
+  expect(screen.getByText(/Empty: the organization's\./)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(/Organization or user/), { target: { value: "acme" } });
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add sync" }));
+  await waitFor(() => expect(onMade).toHaveBeenCalled());
+  expect(fake.createSync.mock.calls[0]![2].scope).toEqual({ owner: "acme" });
+});

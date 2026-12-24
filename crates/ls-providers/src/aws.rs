@@ -750,6 +750,17 @@ impl Provider for AwsProvider {
                     .await
                     .map_err(|e| e.kind)?;
             }
+            // No path yet (a connection no sync uses). AWS checks who signed before what they may do, so a sign-in
+            // that is refused only this listing is a good one: its policy may cover just the paths it syncs to.
+            Service::ParameterStore if field(scope, "path").is_none() => {
+                match self
+                    .plain(scope, "DescribeParameters", json!({"MaxResults": 1}), false)
+                    .await
+                {
+                    Err(e) if e.code != "AccessDeniedException" => return Err(e.kind),
+                    _ => {}
+                }
+            }
             Service::ParameterStore => {
                 let path = Self::ssm_path(&Self::path(scope)?);
                 let body = json!({

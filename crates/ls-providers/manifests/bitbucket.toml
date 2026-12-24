@@ -39,7 +39,8 @@ fields = [
   { name = "repo_slug", label = "Repository", example = "web" },
 ]
 
-# A repository access token works on its repository only, so the check reads that repository.
+# A repository access token works on its repository only, so the check reads that repository: a new connection is
+# checked when its first sync names one.
 [ops.check]
 request = { path = "/repositories/{{scope.workspace}}/{{scope.repo_slug}}" }
 

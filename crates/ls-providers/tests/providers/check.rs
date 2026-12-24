@@ -115,15 +115,15 @@ fn cases() -> Vec<Case> {
             scope: &[("workspace", "acme"), ("repo_slug", "web")],
             instance: None,
         },
-        // https://developer.hashicorp.com/terraform/cloud-docs/api-docs/workspaces#show-workspace
+        // https://developer.hashicorp.com/terraform/cloud-docs/api-docs/account
         Case {
             id: "terraform-cloud",
             field: "token",
             auth_header: "authorization",
             auth_value: bearer(),
-            path: "/api/v2/workspaces/ws-a1b2c3d4",
+            path: "/api/v2/account/details",
             config: &[],
-            scope: &[("workspace_id", "ws-a1b2c3d4")],
+            scope: &[],
             instance: None,
         },
         // https://docs.databricks.com/api/workspace/secrets/listscopes
@@ -216,5 +216,13 @@ fn checks_that_need_a_target_say_which_fields() {
         let want: std::collections::BTreeSet<String> =
             c.scope.iter().map(|(k, _)| (*k).to_owned()).collect();
         assert_eq!(m.check_scope_fields(), want, "{}", c.id);
+        assert_eq!(m.check_needs_target(), !want.is_empty(), "{}", c.id);
     }
+    // A repository's own token is the only sign-in that cannot be tried before a sync names its target.
+    let needs: Vec<&str> = registry::BUILTIN
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| registry::find(id).unwrap().check_needs_target())
+        .collect();
+    assert_eq!(needs, ["bitbucket"]);
 }

@@ -318,6 +318,14 @@ async fn the_token_follows_no_link_to_another_host() {
 }
 
 #[tokio::test]
+async fn a_connection_without_a_vault_yet_makes_no_call() {
+    let server = serve(Azure::default()).await;
+    let p = azure(at_fake(&server), TOKEN);
+    p.check(&Scope::new()).await.unwrap();
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn refusals_are_kinds_and_a_vault_is_only_a_vault() {
     let server = serve(Azure::default()).await;
     let p = azure(at_fake(&server), "wrong");
@@ -329,7 +337,6 @@ async fn refusals_are_kinds_and_a_vault_is_only_a_vault() {
         "evil.example#",
         "evil.example?",
         "a@evil.example/",
-        "",
     ] {
         let s = Scope::new().field("vault", vault);
         assert!(

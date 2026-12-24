@@ -200,9 +200,14 @@ function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionI
   if (listed && !typed && choices && choices.length > 0)
     return (
       <Field>
-        <FieldLabel required>{f.label}</FieldLabel>
+        <FieldLabel required={f.required}>{f.label}</FieldLabel>
         {/* Nothing is chosen for the person: secrets go only where they pick. */}
-        <Dropdown name={name} placeholder={`Choose a ${f.label.toLowerCase()}`} required aria-label={f.label}>
+        <Dropdown
+          name={name}
+          placeholder={`Choose a ${f.label.toLowerCase()}`}
+          required={f.required}
+          aria-label={f.label}
+        >
           {choices.map((c) => (
             <Option key={c.id} value={c.id}>
               {c.name === c.id ? c.name : `${c.name} (${c.id})`}
@@ -210,7 +215,7 @@ function ScopeField({ f, connectionId, listed }: { f: ProviderField; connectionI
           ))}
         </Dropdown>
         <FieldDescription>
-          Not listed?{" "}
+          {f.help && `${f.help} `}Not listed?{" "}
           <Button type="button" variant="link" className="h-auto p-0" onClick={() => setTyped(true)}>
             Type the id
           </Button>
@@ -382,6 +387,28 @@ export function SyncModal({
       },
     );
   };
+  // A target of many fields (GitHub) has its step to itself, so none needs scrolling.
+  const split = (provider?.scope.length ?? 0) > 3;
+  const connectionField = (
+    <Field>
+      <FieldLabel required>Connection</FieldLabel>
+      <Dropdown aria-required value={connId} onChange={setConnId} aria-label="Connection">
+        {connections.map((c) => (
+          <Option key={c.id} value={c.id}>
+            {c.name}
+          </Option>
+        ))}
+      </Dropdown>
+      {onConnectNew && (
+        <FieldDescription>
+          Not listed?{" "}
+          <Button type="button" variant="link" className="h-auto p-0" onClick={onConnectNew}>
+            Connect another system
+          </Button>
+        </FieldDescription>
+      )}
+    </Field>
+  );
   return (
     <Modal onClose={onClose}>
       <FormSteps
@@ -392,7 +419,9 @@ export function SyncModal({
             <ModalTitle>{fresh && conn ? `Sync to ${conn.name}` : "Add a sync"}</ModalTitle>
             <ModalDescription>
               {fresh
-                ? "Connected and checked. Now choose what to copy there."
+                ? conn?.status === "ok"
+                  ? "Connected and checked. Now choose what to copy there."
+                  : "Connected. The first sync checks the sign-in. Now choose what to copy there."
                 : "Copy one environment to a place in a connected system."}
             </ModalDescription>
             <DocsLink topic="integrations" />
@@ -406,7 +435,7 @@ export function SyncModal({
         onSubmit={submit}
         steps={[
           {
-            name: "Secrets",
+            name: split ? "Details" : "Secrets",
             body: (
               <>
                 {onProject && projects.length > 1 && (
@@ -434,6 +463,7 @@ export function SyncModal({
                     Put before every key name. <code>{"{env}"}</code> and <code>{"{project}"}</code> become the names.
                   </FieldDescription>
                 </Field>
+                {split && connectionField}
               </>
             ),
           },
@@ -441,24 +471,7 @@ export function SyncModal({
             name: "Destination",
             body: (
               <>
-                <Field>
-                  <FieldLabel required>Connection</FieldLabel>
-                  <Dropdown aria-required value={connId} onChange={setConnId} aria-label="Connection">
-                    {connections.map((c) => (
-                      <Option key={c.id} value={c.id}>
-                        {c.name}
-                      </Option>
-                    ))}
-                  </Dropdown>
-                  {onConnectNew && (
-                    <FieldDescription>
-                      Not listed?{" "}
-                      <Button type="button" variant="link" className="h-auto p-0" onClick={onConnectNew}>
-                        Connect another system
-                      </Button>
-                    </FieldDescription>
-                  )}
-                </Field>
+                {!split && connectionField}
                 {provider?.scope.map((f) => (
                   <ScopeField
                     key={`${connId}.${f.name}`}

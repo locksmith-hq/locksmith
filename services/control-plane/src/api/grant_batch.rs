@@ -398,8 +398,10 @@ pub async fn give(
                                     s,
                                     input.expires_at,
                                     default_expiry,
-                                    policy::manages_production(&caller, &reach.scope, t.project_id),
-                                    ends_with_giver,
+                                    Giver {
+                                        manages: policy::manages_production(&caller, &reach.scope, t.project_id),
+                                        ends_with_giver,
+                                    },
                                 )
                                 .await?
                                 {
@@ -440,6 +442,14 @@ pub async fn give(
     Ok(created("/v1/access-grants".to_owned(), given))
 }
 
+/// What whoever gives a key to an agent has over it themselves.
+struct Giver {
+    /// They manage the project's production access.
+    manages: bool,
+    /// They only hold a grant of it, so what they give ends with it.
+    ends_with_giver: bool,
+}
+
 /// Relay use of one key for an agent, `None` when it already holds it.
 async fn give_agent_key(
     c: &mut PgConnection,
@@ -448,9 +458,12 @@ async fn give_agent_key(
     secret_id: Uuid,
     expires_at: Option<OffsetDateTime>,
     default_expiry: bool,
-    giver_manages: bool,
-    ends_with_giver: bool,
+    giver: Giver,
 ) -> Result<Option<AgentGrant>, ApiError> {
+    let Giver {
+        manages: giver_manages,
+        ends_with_giver,
+    } = giver;
     let row = sql::query(concat!(
         "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, \
            expires_at, created_by, ends_with_giver) \

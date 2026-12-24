@@ -1396,7 +1396,7 @@ async fn the_installs_app_finishes_a_sign_in_with_the_gateways_secret() {
         ),
         (
             serde_json::json!({ "error": "incorrect_client_credentials" }),
-            Some("client_refused"),
+            Some("not_configured"),
         ),
     ] {
         let (server, sealed) = mcp_world_with(kept.clone()).await;

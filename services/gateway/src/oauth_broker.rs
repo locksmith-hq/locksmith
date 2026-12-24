@@ -872,6 +872,12 @@ impl Vendor<'_> {
                     keep_refresh,
                 )
                 .await
+                // The install's app is this gateway's to set right, for every user at once: signing in again would
+                // use the same app, so no account ends over it.
+                .map_err(|e| match e {
+                    "client_refused" if client.install_app => "not_configured",
+                    e => e,
+                })
             }
         }
     }

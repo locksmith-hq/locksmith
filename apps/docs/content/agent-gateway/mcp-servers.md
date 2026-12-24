@@ -114,14 +114,16 @@ A server can also keep refusing its own credential, for example when the vendor'
 or **Check now** works again, owners and admins are told it is connected again. A server that keeps dropping out
 sends at most one disconnect alert every six hours.
 
-## Review each tool's risk
+## Review each tool's operation
 
-The gateway records the tools a server offers the first time an agent lists them. Each tool starts **unreviewed**.
-On the server's **Tools** tab, give each one a risk: **read**, **write** or **destructive**. The hints a server sends
-about its own tools are shown, but they are only hints.
+The gateway records the tools a server offers the first time an agent lists them. Each tool starts **not reviewed**.
+On the server's **Tools** tab, each one has an operation: **Query** (only reads), **Mutation** (creates or changes
+things) or **Delete** (deletes things, or can't be undone). It starts from the hints the server sends about its own
+tools, or as **Not set** when they don't settle it. The hints are only the server's word, so click **Confirm**, or
+pick another operation, to review the tool.
 
 When a server changes a tool's description, the tool goes back to unreviewed, so a tool that changed what it does
-doesn't run unseen under a rule you wrote for what it did before. A risk rule stops covering it. A rule that allows
+doesn't run unseen under a rule you wrote for what it did before. A rule by kind stops covering it. A rule that allows
 it by name, or allows all tools, now needs approval for it. Once someone reviews the tool again, those rules work as
 before. A deny still hides it.
 
@@ -133,7 +135,7 @@ parts.
 | Part | Choices |
 |---|---|
 | Who | Every agent; agents people connected; agent identities; one person's agents; a group's agents (Team plan); a project's agents; one agent |
-| Which tools | All tools, including ones the server adds later; every reviewed tool up to a risk; named tools |
+| Which tools | All tools, including ones the server adds later; reviewed tools by kind (queries only, queries and mutations, or everything); named tools |
 | Effect | **Allow**; **Needs approval**: the agent sees the tool, and each call is held for a person to approve (Enterprise plan; on other plans a held call is refused); **Deny**: the tool is hidden |
 
 A rule can also expire on a date and carry a reason.
@@ -147,10 +149,10 @@ For one agent and one tool:
 3. Any deny that covers it hides it, whatever else matches.
 4. Otherwise the most specific level with a covering rule decides: the agent itself, then its person, then a group or
    project, then agents people connected or agent identities, then every agent.
-5. Within that level, a rule that names the tool beats a risk rule, which beats an all-tools rule. With the same
+5. Within that level, a rule that names the tool beats a rule by kind, which beats an all-tools rule. With the same
    kind of rule, needs approval beats allow.
 
-A risk rule never covers an unreviewed tool: "up to write" means reviewed tools only. A rule a project's admin wrote
+A rule by kind never covers an unreviewed tool: "Queries only" means reviewed queries. A rule a project's admin wrote
 stays within the server's project ceiling as it is now. If a tool is re-reviewed above the ceiling, changes and goes
 back to unreviewed, or an admin lowers the ceiling, the rule stops covering that tool. Its denies always hold. For an agent a person
 connected, a rule on the agent itself can only narrow what its person gets, never widen it.

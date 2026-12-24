@@ -59,7 +59,7 @@ const SAMPLE: DeviceView[] = [
 ];
 
 /** `Chrome on macOS`. */
-export const deviceName = (d: Pick<DeviceView, "browser" | "os">) =>
+const deviceName = (d: Pick<DeviceView, "browser" | "os">) =>
   [d.browser, d.os].filter(Boolean).join(" on ") || "Unknown browser";
 
 type Asking = { device: DeviceView } | "others" | null;

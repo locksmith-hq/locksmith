@@ -40,7 +40,9 @@ logs="$root/target/e2e-dev"
 mkdir -p "$logs"
 kept="$logs/kept.pids" # the processes of a stack left running by --up
 target="${CARGO_TARGET_DIR:-$root/target}"
-export LOCKSMITH_GATEWAY_BIN="$target/debug/locksmith-gateway"
+# Another build of the API or the gateway to test in place of this checkout's (it takes the same settings).
+api_bin="${E2E_API_BIN:-$target/debug/locksmith-api}"
+export LOCKSMITH_GATEWAY_BIN="${E2E_GATEWAY_BIN:-$target/debug/locksmith-gateway}"
 
 playwright() {
   set -a
@@ -136,7 +138,7 @@ fi
 LOCKSMITH_DEV_AUTH=1 LOCKSMITH_ALLOW_DEV_AUTH=1 LOCKSMITH_BIND=127.0.0.1:8080 LOCKSMITH_MCP_RESOURCE_URL=http://127.0.0.1:8080/mcp \
   LOCKSMITH_CORE_URL="http://127.0.0.1:${LOCKSMITH_CORE_PORT}" \
   SMTP_HOST=127.0.0.1 SMTP_PORT=1025 SMTP_FROM=locksmith@locksmith.test \
-  "$target/debug/locksmith-api" >"$logs/control-plane.log" 2>&1 &
+  "$api_bin" >"$logs/control-plane.log" 2>&1 &
 pids+=($!)
 wait_for http://127.0.0.1:8080/readyz "the Rust API" "$logs/control-plane.log"
 # The gateway the API itself calls (LOCKSMITH_GATEWAY_URL, :8090): it checks an MCP server before the API saves it and

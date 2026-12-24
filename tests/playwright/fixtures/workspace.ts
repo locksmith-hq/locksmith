@@ -104,8 +104,7 @@ export class Workspace {
     const t = await this.api.send(undefined, "POST", "/v1/agent-tokens", { enrollment_secret: a.enrollment_secret });
     expect(t.status(), "agent token").toBe(200);
     const token: string = (await t.json()).access_token;
-    const { sub } = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()) as { sub: string };
-    return { id: a.agent.id, uuid: sub, name, token, grants };
+    return { id: a.agent.id, uuid: subject(token), name, token, grants };
   }
 
   /** A key bound to `origin` and agents that may use it: what most setups start from. */
@@ -152,6 +151,10 @@ export class Workspace {
     expect((await this.call("PUT", `/v1/mcp/tools/agent/${name}`, { enabled })).status()).toBe(200);
   }
 }
+
+/** Whom an agent token is for: the agent's internal id. */
+export const subject = (token: string) =>
+  (JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString()) as { sub: string }).sub;
 
 async function created(api: Caller, path: string, org: string | undefined, data: unknown) {
   const r = await api.send(org, "POST", path, data);

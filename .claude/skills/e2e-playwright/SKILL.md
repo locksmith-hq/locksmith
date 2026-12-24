@@ -77,6 +77,26 @@ test("the gateway injects the key and the upstream sees it", async ({ bound, gat
 | `mcpUpstream` | worker | The fake MCP server: `url`, `calls(tool)`, `lastCallAuthorized(tool, value)`; connect it with `workspace.mcpServer()` and reach it with `new AgentClient(gateway, token, "/mcp/upstream/<slug>")` |
 | helpers | | `relay()`, `AgentClient` (`tools()`, `call()`, `issue()`, `secretUuid()`), `Credential`, `keys()`/`pttl()`, `storeKeys(storeKey)` |
 
+## Recipes: users with different access (`fixtures/people.ts`)
+
+A test about who may do what needs several users at once. Each is signed in with the console's own sign-in, over HTTP:
+
+```ts
+const team = await Team.create(2); // an owner, an admin and two members in a new workspace
+const w = await Workspace.ensure(team.owner, team.org, "app", "development"); // a user is a Caller
+expect((await team.member.call("GET", "/v1/projects")).status()).toBe(200);
+```
+
+| Part | Gives |
+| --- | --- |
+| `Person` | `call` (answer), `ok` (body, throws on a refusal), `stepUp()` (the emailed code), `invite(person, role)`, `connect()` (an agent of theirs, as an MCP client connects), `browse(page)` (their console) |
+| `Team` | `owner`, `admin`, `member`, `members`, `everyone` |
+| `furnish(owner, mark)` | One of everything in the workspace, every name holding `mark`; returns the ids by route parameter |
+| `operations()` (`fixtures/contract.ts`) | Every route of the API with a request it accepts: sweep them as each user (`backend/api/access.spec.ts`) |
+| `walk(page, name, …)` (`ui/review/walk.ts`) | Every page the user can reach, with what is wrong on each |
+
+With `E2E_ON=onprem` they sign up on the self-hosted install and join by an invite: one workspace, 100 invites a day.
+
 A setup two specs need becomes a fixture in `fixtures/agents.ts` (`box: true`, so reports show the test's own steps);
 a setup one spec needs stays in the spec.
 

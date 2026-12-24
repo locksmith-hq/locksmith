@@ -39,8 +39,8 @@ host_image() { # core|keycloak|locksmith|locksmith-keycloak inputs-hash [tag]
       ;;
     # The self-hosted server (infra/docker/locksmith.Dockerfile): the same files, user and settings, a debug binary.
     locksmith)
-      cargo build -q -p ls-server --bin locksmith
-      strip -o "$ctx/locksmith" "${CARGO_TARGET_DIR:-$root/target}/debug/locksmith"
+      [ -n "${E2E_SERVER_BIN:-}" ] || cargo build -q -p ls-server --bin locksmith
+      strip -o "$ctx/locksmith" "${E2E_SERVER_BIN:-${CARGO_TARGET_DIR:-$root/target}/debug/locksmith}"
       npx turbo run build --filter=@locksmith/web^... --output-logs=errors-only >"$logs/build.log" 2>&1 \
         && (cd apps/web && VITE_RUNTIME_CONFIG=1 npx vite build --logLevel warn --outDir "$ctx/console" --emptyOutDir) >>"$logs/build.log" 2>&1 \
         || { tail -n 30 "$logs/build.log" >&2; return 1; }

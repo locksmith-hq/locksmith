@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # The presets of the run-e2e skill on an install other than the local cloud stack. Sourced by scripts/e2e-dev.sh for
-# `--on onprem|dev`, which sets `root`, `logs`, `mode` and `playwright`. Only the product review runs there (its checks
-# take what differs from tests/playwright/stacks/target.ts); the suites need the local stack.
+# `--on onprem|dev`, which sets `root`, `logs`, `mode` and `playwright`. The product review runs there (its checks
+# take what differs from tests/playwright/stacks/target.ts), and `--full` on `onprem` adds the access check of every API
+# route; the other suites need the local stack.
 #   onprem  the self-hosted bundle as a customer runs it (infra/docker/compose.yaml), from this checkout's images or a
 #           release's (E2E_ONPREM_VERSION=0.1.1). --up starts it, --down throws it away with its data.
 #   dev     the deployed dev environment, a cloud install. Nothing is started. It needs E2E_DEV_URL, E2E_DEV_GATEWAY_URL,
 #           and E2E_DEV_EMAIL and E2E_DEV_PASSWORD of a test account there; a run deletes what it made.
+# Another build of the server (as E2E_API_BIN is for the cloud stack) runs on `onprem` with E2E_SERVER_BIN=<a Linux
+# binary>, in a cloud container; E2E_ONPREM_OVERRIDE names a compose file to add to the bundle's.
 # shellcheck disable=SC2154 # root, logs and mode come from e2e-dev.sh
 
 export E2E_REVIEW=1 E2E_SUMMARY=1
 # The suites `--quick` names (five words, first) do not run here: it builds every saved setup instead. The other presets
 # name the review themselves. What the caller added is passed on as it is.
+projects=(--project=review)
 case "${1:-}" in
   --project=web) shift 5; set -- -g "saved setup" "$@" ;;
   --project=review) shift ;;
+  *) if [ "$E2E_ON" = onprem ]; then projects+=(--project=api); fi ;;
 esac
 args=("$@")
 run() {
@@ -23,7 +28,7 @@ run() {
     E2E_MOCK_BIND="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
     export E2E_MOCK_BIND
   fi
-  playwright --project=review ${args[@]+"${args[@]}"}
+  playwright "${projects[@]}" ${args[@]+"${args[@]}"}
 }
 
 if [ "$E2E_ON" = dev ]; then
@@ -38,7 +43,8 @@ export E2E_ONPREM_DIR="$logs/onprem"
 name=locksmith-e2e-onprem
 onprem() {
   docker compose --progress quiet -p "$name" --project-directory "$E2E_ONPREM_DIR" \
-    -f "$E2E_ONPREM_DIR/compose.yaml" -f "$E2E_ONPREM_DIR/e2e.yaml" "$@"
+    -f "$E2E_ONPREM_DIR/compose.yaml" -f "$E2E_ONPREM_DIR/e2e.yaml" \
+    ${E2E_ONPREM_OVERRIDE:+-f "$E2E_ONPREM_OVERRIDE"} "$@"
 }
 up() { [ -f "$E2E_ONPREM_DIR/setup-link" ] && curl -sf -o /dev/null http://localhost:8080/readyz; }
 
@@ -77,6 +83,9 @@ if [ "$version" = e2e ]; then
     local repo="ghcr.io/locksmith-hq/$1" dockerfile="$2" want
     shift 2
     want="$(inputs_hash infra/docker "$@")"
+    if [ "$1" = Cargo.toml ] && [ -n "${E2E_SERVER_BIN:-}" ]; then
+      want="$(sha256sum "$E2E_SERVER_BIN" | cut -c1-8)-$want"
+    fi
     [ "$(docker image inspect -f '{{index .Config.Labels "dev.locksmith.inputs"}}' "$repo:e2e" 2>/dev/null || true)" = "$want" ] && return 0
     echo "e2e: building $repo:e2e (inputs changed)" >&2
     if declare -F host_image >/dev/null; then # a cloud container (scripts/e2e-cloud.sh)

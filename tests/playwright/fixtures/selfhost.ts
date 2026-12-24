@@ -4,7 +4,7 @@ import { addAddress } from "./invite";
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 
 /** The password every account made by these tests gets. Dev-only, not a secret. */
-const PASSWORD = "selfhost-e2e-only-1";
+export const PASSWORD = "selfhost-e2e-only-1";
 
 /** The console's home link: there once the user is in a workspace. */
 export const consoleHome = (page: Page) => page.getByRole("link", { name: "Locksmith home" });

@@ -47,6 +47,7 @@ The same presets, saved setups and `--explore` code run on three installs. Put `
 - `onprem` and `dev` have one owner and one workspace. There `--quick` builds every saved setup, `--review` and `--full`
   are the walk and the checks without those tagged `@new-user`, and a run deletes what it made, so build and try a
   setup in one `--explore`.
+- `onprem --full` also checks every API route as nobody and as a member.
 - Neither serves the hub MCP (`hub` is undefined): make projects with `await ensure("project", "environment")`. On `dev`
   the gateway can't reach this machine, so `upstream` is only an address that answers 200, `mcpUpstream` is not there,
   and what arrived can't be checked.
@@ -195,6 +196,13 @@ A document, not chat text. In this order, each part only when it has content:
 
 Put a screenshot beside a finding that is easier to see than to read. This repository is public: keep scores and
 unfixed security findings out of it, and out of pull requests.
+
+## Several users
+
+To judge roles, groups or a big workspace, start from `fixtures/people.ts` (skill `e2e-playwright`, "users with different
+access"): `Team.create(8)` is an owner, an admin and eight members in seconds, on `cloud` and `onprem`; `furnish` puts
+one of everything in the workspace; `walk` opens every page as one of them. On `onprem` use one worker, and the workspace
+takes 100 invites a day: `--down` and `--up` starts a new one.
 
 ## Keep it ready
 

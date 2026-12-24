@@ -81,7 +81,14 @@ const projects: E2EProject[] = [
       ]
     : []),
   // Backend: requests across the services, no browser.
-  { name: "api", stack: "dev", testDir: "backend/api", use: { baseURL: DEV.api } },
+  {
+    name: "api",
+    stack: "dev",
+    testDir: "backend/api",
+    // Of these, a self-hosted install can check who reaches what: the rest takes the dev-only sign-in.
+    ...(TARGET.name === "onprem" ? { testMatch: "access.spec.ts", grepInvert: /@new-user/ } : {}),
+    use: { baseURL: TARGET.name === "onprem" ? TARGET.api : DEV.api },
+  },
   // Agents on gateways the fixtures start (fixtures/agents.ts). No traces: requests carry agent tokens and credentials.
   { name: "gateway", stack: "dev", testDir: "backend/gateway", timeout: 90_000, use: { trace: "off" } },
 ];
@@ -149,14 +156,15 @@ const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
 };
 
 const stack = currentStack();
-// The review can also run on an install that is up elsewhere (E2E_ON, stacks/target.ts): nothing else does, nothing is
-// started for it, and its one workspace takes one test at a time.
+// The review can also run on an install that is up elsewhere (E2E_ON, stacks/target.ts), and on a self-hosted one so can
+// the check of who reaches what. Nothing is started for them, and the one workspace takes one test at a time.
 const elsewhere = TARGET.name !== "cloud";
+const there = TARGET.name === "onprem" ? ["review", "api"] : ["review"];
 
 export default defineConfig({
   ...(elsewhere ? { workers: 1, expect: { timeout: 15_000 } } : perStack[stack]),
   projects: projects
-    .filter((p) => p.stack === stack && (!elsewhere || p.name === "review"))
+    .filter((p) => p.stack === stack && (!elsewhere || there.includes(p.name)))
     .map(({ stack: _, ...p }) => p),
   retries: 0,
   forbidOnly: Boolean(process.env.CI),

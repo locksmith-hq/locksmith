@@ -5,17 +5,33 @@ crate that depends on them (normal, dev or build dependency, directly or not) or
 .config, scripts, a path that belongs to no crate, ...), and nothing when only files no crate reads changed (the
 console, docs). An empty diff prints "--workspace".
 
-Usage: scripts/affected-crates.py [--libs] BASE [HEAD]   (for example origin/main). --libs keeps only crates with a
-library target (for `cargo test --doc`, which refuses a binary-only package named with -p).. Main, nightly and manual runs test everything.
+Usage: scripts/affected-crates.py [--libs] BASE [HEAD]   (for example origin/main), or --files PATH... --libs keeps only crates with a
+library target (for `cargo test --doc`, which refuses a binary-only package named with -p). Main, nightly and manual runs test everything.
 """
 import json, os, re, subprocess, sys
 
-# Paths the `rust` filter in .github/affected.yml already treats as unable to affect the Rust workspace, plus the
-# desktop app (not a workspace member; the `desktop` job tests it).
+# Paths no Rust crate reads: what the `rust` filter in .github/affected.yml leaves out (scripts/affected.test.mjs checks
+# that the two agree), plus the desktop app (not a workspace member; the `desktop` job tests it).
 IGNORE = re.compile(
-    r"^(apps/(web|site|docs|keycloak-theme|desktop)/|design-system/|packages/|tests/playwright/.*\.(tsx?|md|json)$"
-    r"|docs/.*\.(md|html|svg|png)$|[^/]+\.md$|package(-lock)?\.json$)"
+    r"^(apps/(web|site|docs|keycloak-theme|desktop)/|design-system/|packages/|tests/(adversarial|kit)/"
+    r"|tests/playwright/.*\.(tsx?|md|json)$|docs/.*\.(md|html|svg|png|txt)$|[^/]+\.md$"
+    r"|\.(claude|changeset|githooks)/|\.github/(?!workflows/ci\.yml$)"
+    r"|infra/(docker|helm)/|infra/README\.md$|infra/compose/(?![^/]+\.b64$)|integrations/README\.md$"
+    r"|scripts/(?!(apt-install\.sh|affected-crates\.py|coverage\.py|coverage\.toml|junit-annotate\.py)$)"
+    r"|(package|package-lock|turbo|knip|context7|renovate|\.oxfmtrc|\.oxlintrc|\.mcp)\.json$"
+    r"|(\.npmrc|\.nvmrc|\.gitignore|\.gitleaks\.toml|\.gitleaksignore|\.git-blame-ignore-revs|\.dockerignore|install\.sh)$"
+    r"|LICENSE[^/]*$)"
 )
+
+# Files outside the crates that tests read, and whose. A file on neither list tests the whole workspace.
+READERS = {
+    "integrations/": {"smith-cli", "locksmith-mcp"},
+    ".claude-plugin/": {"smith-cli"},
+    "infra/observability/": {"ls-flows"},
+    "infra/compose/dev-checkpoint-ml-dsa-key.b64": {"ls-audit"},
+    "docs/schemas/doctor.v1.json": {"smith-cli", "ls-diag"},
+    "tests/playwright/stacks/dev-seal-verifying-key.b64": {"ls-core-service"},
+}
 
 # Crates whose tests run another crate's program, which no Cargo.toml says. Each pair is tested, and its coverage
 # measured, together: smith-cli's tests start the daemon, and most of the daemon's lines run only there.
@@ -25,10 +41,16 @@ def main() -> int:
     args = sys.argv[1:]
     libs = "--libs" in args
     args = [a for a in args if a != "--libs"]
+    if args == ["--ignored"]:  # for scripts/affected.test.mjs: the paths on stdin that no crate reads
+        print("\n".join(f for f in sys.stdin.read().split("\n") if IGNORE.match(f)))
+        return 0
     base = args[0] if args else "origin/main"
     head = args[1] if len(args) > 1 else "HEAD"
-    files = subprocess.run(["git", "diff", "--name-only", f"{base}...{head}"], check=True, capture_output=True,
-                           text=True).stdout.split()
+    if base == "--files":
+        files = args[1:]
+    else:
+        files = subprocess.run(["git", "diff", "--name-only", f"{base}...{head}"], check=True, capture_output=True,
+                               text=True).stdout.split()
     meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], check=True,
                                      capture_output=True, text=True).stdout)
     root = meta["workspace_root"]
@@ -39,6 +61,9 @@ def main() -> int:
     owners = set()
     for f in files:
         if IGNORE.match(f):
+            continue
+        if readers := [crates for path, crates in READERS.items() if f.startswith(path)]:
+            owners.update(*readers)
             continue
         d = os.path.dirname(f)
         while d and d not in dirs:

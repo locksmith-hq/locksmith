@@ -33,7 +33,7 @@ jobs:
     outputs:
       rust: ${{ github.event_name != 'pull_request' || steps.f.outputs.rust == 'true' }}
       web: ${{ github.event_name != 'pull_request' || steps.f.outputs.web == 'true' }}
-      desktop: ${{ github.event_name != 'pull_request' || steps.f.outputs.desktop == 'true' }}
+      desktop: ${{ github.event_name != 'pull_request' || steps.f.outputs.api_types == 'true' || (vars.DESKTOP_CI == 'true' && steps.f.outputs.desktop == 'true') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: github.event_name == 'pull_request'
@@ -59,10 +59,10 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just
-      - name: tree-check, diagram-check, docs-check, task guard, public-check, dev-stack-check, log-check
+      - name: tree-check, diagram-check, docs-check, task guard, public-check, dev-stack-check, log-check, affected-check
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
-        run: just tree-check diagram-check docs-check public-check migration-guard dev-stack-check log-check
+        run: just tree-check diagram-check docs-check public-check migration-guard dev-stack-check log-check affected-check
       - name: workflow lint (actionlint, zizmor)
         env:
           # zizmor's online audits: impostor commits behind pinned SHAs, actions with known advisories.

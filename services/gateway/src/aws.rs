@@ -52,6 +52,11 @@ pub struct AwsOptions {
     pub sts_endpoint: Option<String>,
     /// The gateway's own AWS identity, for bindings that sign in with a role. `None`: such a binding is refused.
     pub identity: Option<Identity>,
+    /// Sessions that sign agents' calls ([`crate::aws_calls`]), shared by every workspace this process serves.
+    pub sessions: Arc<crate::aws_calls::Sessions>,
+    /// Where signed calls go in tests, in place of the AWS address they name.
+    #[cfg(test)]
+    pub service_endpoint: Option<String>,
 }
 
 /// How the gateway assumes a role with its own AWS identity.
@@ -90,10 +95,10 @@ struct CredentialProcess<'a> {
 
 /// A refusal or failure: the ledger outcome, the status and the fixed slug.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Failure {
-    outcome: Outcome,
-    status: StatusCode,
-    slug: &'static str,
+pub(crate) struct Failure {
+    pub(crate) outcome: Outcome,
+    pub(crate) status: StatusCode,
+    pub(crate) slug: &'static str,
 }
 
 const fn failure(outcome: Outcome, status: StatusCode, slug: &'static str) -> Failure {
@@ -109,6 +114,12 @@ const STS_UNREACHABLE: Failure = failure(
     Outcome::UpstreamUnreachable,
     StatusCode::BAD_GATEWAY,
     "sts_unreachable",
+);
+/// AWS refused the stored key, or its use of the role: the workspace's to fix.
+const KEY_REFUSED: Failure = failure(
+    Outcome::UpstreamError,
+    StatusCode::BAD_GATEWAY,
+    "aws_key_refused",
 );
 /// AWS refused the gateway's identity: the role does not trust it with this cloud role's id, or is not there.
 const ROLE_REFUSED: Failure = failure(
@@ -183,8 +194,11 @@ struct StsCall {
     endpoint: Option<String>,
 }
 
-/// Call STS and build the response body. The base credential is dropped when this returns.
-fn issue(call: StsCall) -> Result<Zeroizing<Vec<u8>>, Failure> {
+/// Temporary credentials and when they end (Unix seconds).
+type Session = (Credentials, i64);
+
+/// Call STS. The base credential is dropped when this returns.
+fn issue(call: StsCall) -> Result<Session, Failure> {
     let StsCall {
         base,
         region,
@@ -208,17 +222,19 @@ fn issue(call: StsCall) -> Result<Zeroizing<Vec<u8>>, Failure> {
     // The error text carries AWS's code and message, which may echo request details: it is
     // classified and dropped, never logged or returned.
     .map_err(|e| {
-        if e.contains("request failed") {
+        // Read from its start: AWS's message can repeat any text.
+        if e.starts_with("AssumeRole failed: HTTP 403 ") {
+            KEY_REFUSED
+        } else if e.starts_with("AssumeRole: request failed") {
             STS_UNREACHABLE
         } else {
             STS_ERROR
         }
     })?;
-    let body = credential_process(&tmp, expiry)?;
-    if leaks_base(&body, &base) {
+    if leaks_base(&credential_process(&tmp, expiry)?, &base) {
         return Err(REDACTION_FAILED);
     }
-    Ok(body)
+    Ok((tmp, expiry))
 }
 
 /// The answer's body for credentials that end at `expiry` (Unix seconds).
@@ -243,6 +259,29 @@ fn credential_process(tmp: &Credentials, expiry: i64) -> Result<Zeroizing<Vec<u8
     ))
 }
 
+/// What the customer's CloudTrail shows for `agent_id`.
+pub(crate) fn session_name(agent_id: Uuid) -> String {
+    format!("locksmith-{}", agent_id.simple())
+}
+
+/// Assume the binding's role for a call that passed every check. Only here is a base credential decrypted, or the
+/// gateway's own identity used.
+pub(crate) async fn assume(
+    relay: &Relay,
+    binding: &AwsBinding,
+    session_name: String,
+    policy: String,
+    duration_secs: u32,
+) -> Result<Session, Failure> {
+    match binding.sign_in {
+        AwsSignIn::Key => issue_with_key(relay, binding, session_name, policy, duration_secs).await,
+        AwsSignIn::Role => {
+            let identity = relay.aws().identity.as_ref();
+            issue_with_role(identity, binding, session_name, policy, duration_secs).await
+        }
+    }
+}
+
 /// The credentials of a call that passed every check, made with the gateway's own identity.
 async fn issue_with_role(
     identity: Option<&Identity>,
@@ -250,7 +289,7 @@ async fn issue_with_role(
     session_name: String,
     policy: String,
     duration_secs: u32,
-) -> Result<Zeroizing<Vec<u8>>, Failure> {
+) -> Result<Session, Failure> {
     let Identity { trust, http } = identity.ok_or(NO_IDENTITY)?;
     let call = crate::aws_role::Assume {
         role_arn: binding.role_arn.clone(),
@@ -261,14 +300,13 @@ async fn issue_with_role(
         policy: Some(policy),
         duration_secs,
     };
-    let (tmp, expiry) = crate::aws_role::assume_role(trust, http, call)
+    crate::aws_role::assume_role(trust, http, call)
         .await
         .map_err(|slug| match slug {
             "not_configured" => NO_IDENTITY,
             "transient" => STS_UNREACHABLE,
             _ => ROLE_REFUSED,
-        })?;
-    credential_process(&tmp, expiry)
+        })
 }
 
 /// The credentials of a call that passed every check, made with the binding's stored access key.
@@ -278,7 +316,7 @@ async fn issue_with_key(
     session_name: String,
     policy: String,
     duration_secs: u32,
-) -> Result<Zeroizing<Vec<u8>>, Failure> {
+) -> Result<Session, Failure> {
     let unavailable = |outcome| failure(outcome, StatusCode::BAD_GATEWAY, "secret_unavailable");
     let value = relay
         .decryptor()
@@ -576,21 +614,15 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
         }
     }
 
-    // Every check passed: only now is a base credential decrypted, or the gateway's own identity used.
-    let session = format!("locksmith-{}", agent.agent_id.simple());
-    let made = match binding.sign_in {
-        AwsSignIn::Key => issue_with_key(&relay, binding, session, policy, duration).await,
-        AwsSignIn::Role => {
-            issue_with_role(
-                relay.aws().identity.as_ref(),
-                binding,
-                session,
-                policy,
-                duration,
-            )
-            .await
-        }
-    };
+    let made = assume(
+        &relay,
+        binding,
+        session_name(agent.agent_id),
+        policy,
+        duration,
+    )
+    .await
+    .and_then(|(tmp, expiry)| credential_process(&tmp, expiry));
     let body = match made {
         Ok(body) => {
             pass.used();

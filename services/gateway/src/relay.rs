@@ -59,6 +59,7 @@ use zeroize::Zeroizing;
 
 use crate::audit::{AuditSink, EventKind, Method, Outcome, RelayEvent};
 use crate::auth::AgentAuth;
+use crate::aws_policy::{AwsBinding, AwsSignIn};
 use crate::config::{Binding, Bindings};
 use crate::decrypt::{DecryptError, Decryptor, MaterialError};
 use crate::egress::{self, EgressError, Resolver};
@@ -234,6 +235,14 @@ impl Relay {
             .lock()
             .ok()
             .and_then(|p| p.get(&secret_id).cloned())
+    }
+
+    /// The AWS binding whose calls with `secret_id` the gateway signs; none when the secret has a relay binding.
+    fn aws_binding_for(&self, secret_id: Uuid) -> Option<&AwsBinding> {
+        match self.bindings.relay_for(secret_id) {
+            Some(_) => None,
+            None => self.bindings.aws_for_secret(secret_id),
+        }
     }
 
     /// Check short-lived credentials against the agent MCP client registry (task 4.2): a
@@ -655,7 +664,11 @@ impl Failure {
         self.outcome.is_denial()
             || matches!(
                 self.slug,
-                "secret_too_short" | "secret_unusable" | "not_found"
+                "secret_too_short"
+                    | "secret_unusable"
+                    | "not_found"
+                    | "role_refused"
+                    | "aws_key_refused"
             )
     }
 
@@ -904,14 +917,20 @@ async fn with_newest_version(
     else {
         return (body, false);
     };
+    let id = args
+        .get("secret_id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok());
+    // An AWS binding names the version it signs with, and a cloud role has none to name.
+    if let Some(aws) = id.and_then(|id| relay.aws_binding_for(id)) {
+        args.insert("version".to_owned(), serde_json::json!(aws.version));
+        let named = serde_json::to_vec(&serde_json::Value::Object(args));
+        return (named.map_or(body, Bytes::from), false);
+    }
     if !args.get("version").is_none_or(serde_json::Value::is_null) {
         return (body, false);
     }
-    let Some(id) = args
-        .get("secret_id")
-        .and_then(serde_json::Value::as_str)
-        .and_then(|s| Uuid::parse_str(s).ok())
-    else {
+    let Some(id) = id else {
         return (body, false);
     };
     let key = || key_names([id]);
@@ -960,7 +979,15 @@ async fn handle_scoped(
     }
     let (body, unread) = with_newest_version(&relay, &agent, body).await;
     let req = match parse(&body, relay.options.max_request_body) {
-        Ok(req) => req,
+        Ok(mut req) => {
+            if let Some(aws) = relay.aws_binding_for(req.secret_id) {
+                crate::aws_calls::drop_signing_headers(&mut req.headers);
+                if aws.sign_in == AwsSignIn::Role {
+                    req.version = 0;
+                }
+            }
+            req
+        }
         Err(reason) => {
             tracing::info!(request_id = %request_id, reason, "relay request refused as malformed");
             return error_with(
@@ -1221,8 +1248,22 @@ async fn run(
     // 4. Binding and origin: refused before any fetch or unwrap. In the shared gateway a secret
     // with no binding of any kind gets a candidate from the request's `https` origin, pinned
     // after the attempt event (GW-2).
+    let aws = relay.aws_binding_for(req.secret_id);
+    let mut signed_for = None;
     let (binding, first_use) = match bound {
         Some(b) => (b, false),
+        // Calls the gateway signs: the host must be one of AWS's own service addresses.
+        None if let Some(aws) = aws => {
+            let scope = crate::aws_calls::scope(aws, &req.url)
+                .ok_or_else(|| denied().with_message(NOT_AN_AWS_ADDRESS))?;
+            signed_for = Some((aws, scope));
+            let to_aws = Binding {
+                secret_id: req.secret_id,
+                origin: req.url.origin().ascii_serialization(),
+                ..Binding::default()
+            };
+            (to_aws, false)
+        }
         None if relay.pinner.is_some() && !relay.bindings.binds(req.secret_id) => (
             crate::pin::candidate(req.secret_id, &req.url).ok_or_else(denied)?,
             true,
@@ -1278,6 +1319,20 @@ async fn run(
                     "This agent has limits, so a call can't name another method in the {header} header. Send the \
                      call with the method itself, without that header."
                 ),
+            ),
+        );
+    }
+    if signed_for.is_some()
+        && crate::aws_calls::hides_an_action(&req.method, &req.url, &req.headers, &req.body)
+        && crate::grants::limited(&grants, req.secret_id, crate::grants::MODE_RELAY, now)
+    {
+        tracing::info!(
+            reason = "hidden_aws_action",
+            "relay refused: a read names an AWS action its method does not show"
+        );
+        return Err(
+            Failure::new(Outcome::Denied, StatusCode::FORBIDDEN, "limit_denied").with_message(
+                "This agent has limits, so an AWS action can't be named in a GET call. Send the same action as a POST.",
             ),
         );
     }
@@ -1394,6 +1449,8 @@ async fn run(
     } else {
         relay.internal_hosts()
     };
+    #[cfg(test)]
+    let (binding, req) = to_test_endpoint(relay, signed_for.is_some(), binding, req);
     let target = egress::check_with(&binding, &req.url, relay.resolver.as_ref(), internal)
         .await
         .map_err(|e| match e {
@@ -1443,28 +1500,33 @@ async fn run(
         pin_first_use(relay, agent_id, &binding).await?;
     }
 
-    // 7. Decrypt every secret the binding names.
-    let mut values = std::collections::HashMap::new();
-    for (id, version) in &versions {
-        let v = relay
-            .decryptor
-            .decrypt(*id, *version)
+    // 7. Sign the call for AWS, or decrypt every secret the binding names.
+    let built = if let Some((aws, scope)) = &signed_for {
+        let creds = crate::aws_calls::session(relay, agent_id, aws)
             .await
-            .map_err(decrypt_failure)?;
-        values.insert(*id, v);
-    }
-
-    // 8. Build the credential, then drop the values; the redactor knows every secret part and
-    // every composed form.
-    let built = credential(relay, &binding, &versions, &values, target.url()).await;
-    drop(values);
+            .map_err(|f| Failure::new(f.outcome, f.status, f.slug))?;
+        aws_credential(&creds, scope, &req, target.url())
+    } else {
+        let mut values = std::collections::HashMap::new();
+        for (id, version) in &versions {
+            let v = relay
+                .decryptor
+                .decrypt(*id, *version)
+                .await
+                .map_err(decrypt_failure)?;
+            values.insert(*id, v);
+        }
+        // 8. Build the credential, then drop the values; the redactor knows every secret part and
+        // every composed form.
+        credential(relay, &binding, &versions, &values, target.url()).await
+    };
     let Credential {
         inject,
         url,
         redactor,
     } = built?;
     let mut headers = req.headers;
-    if let Some((header_name, header_value)) = inject {
+    for (header_name, header_value) in inject {
         headers.remove(&header_name);
         headers.insert(header_name, header_value);
     }
@@ -1590,10 +1652,64 @@ fn decrypt_failure(e: DecryptError) -> Failure {
     }
 }
 
-/// What the relay sends: the header to set (none for `query`), the URL (with the key for
+/// What an agent is told when it sends an AWS key or role somewhere else.
+const NOT_AN_AWS_ADDRESS: &str = "The gateway signs calls with this AWS key or role, and only to an https address of an \
+     AWS service in the role's partition, such as https://dynamodb.us-east-1.amazonaws.com. API Gateway, load balancer \
+     and EC2 addresses are not AWS services. Do not retry with another URL.";
+
+/// The signature of a call to AWS and what must not come back in its answer.
+fn aws_credential(
+    creds: &ls_proxy::aws::Credentials,
+    scope: &crate::aws_calls::Scope,
+    req: &Parsed,
+    url: &Url,
+) -> Result<Credential, Failure> {
+    let mut secrets = vec![
+        Secret::new(REDACTION_LABEL, creds.access_key_id.as_bytes()),
+        Secret::new(REDACTION_LABEL, creds.secret_access_key.as_bytes()),
+    ];
+    if let Some(token) = &creds.session_token {
+        secrets.push(Secret::new(REDACTION_LABEL, token.as_bytes()));
+    }
+    let inject = crate::aws_calls::sign(creds, scope, &req.method, url, &req.headers, &req.body);
+    // The signature too, alone and in its header: S3 repeats it in the answer to a call it refuses.
+    if let Some((_, signed)) = inject.iter().find(|(n, _)| n == "authorization") {
+        let signed = signed.as_bytes();
+        secrets.push(Secret::new(REDACTION_LABEL, signed));
+        if let Some(at) = signed.iter().rposition(|b| *b == b'=') {
+            secrets.push(Secret::new(REDACTION_LABEL, &signed[at + 1..]));
+        }
+    }
+    Ok(Credential {
+        inject,
+        url: url.clone(),
+        redactor: Redactor::new(&secrets),
+    })
+}
+
+/// Sends a signed call to the test's own server in place of the AWS address it named.
+#[cfg(test)]
+fn to_test_endpoint(
+    relay: &Relay,
+    signed: bool,
+    mut binding: Binding,
+    mut req: Parsed,
+) -> (Binding, Parsed) {
+    if signed && let Some(at) = &relay.aws.service_endpoint {
+        let mut at = Url::parse(at).unwrap();
+        at.set_path(req.url.path());
+        at.set_query(req.url.query());
+        binding.origin = at.origin().ascii_serialization();
+        binding.allow_private_hosts = true;
+        req.url = at;
+    }
+    (binding, req)
+}
+
+/// What the relay sends: the headers to set (none for `query`), the URL (with the key for
 /// `query`) and the redactor for the response.
 struct Credential {
-    inject: Option<(HeaderName, HeaderValue)>,
+    inject: Vec<(HeaderName, HeaderValue)>,
     url: Url,
     redactor: Redactor,
 }
@@ -1685,7 +1801,7 @@ async fn credential(
         }
     };
     Ok(Credential {
-        inject,
+        inject: inject.into_iter().collect(),
         url: out_url,
         redactor: Redactor::new(&secrets),
     })

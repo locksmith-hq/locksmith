@@ -58,6 +58,31 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Push again without signing the push (git push --no-signed). Do not look for a workaround.",
     ),
     (
+        "role_refused",
+        "AWS did not let the gateway use the role this secret stands for.",
+        "Tell the human to check that the role exists, trusts Locksmith and requires the external ID the console shows for it.",
+    ),
+    (
+        "aws_identity_missing",
+        "This gateway has no AWS identity, so it cannot use a role that stores no key.",
+        "Tell the human who runs the gateway to give it one, or to bind an AWS access key instead.",
+    ),
+    (
+        "sts_unreachable",
+        "The gateway could not reach AWS to start a session.",
+        "Try again in a moment; if it keeps failing, tell the human.",
+    ),
+    (
+        "aws_key_refused",
+        "AWS refused to start a session with the stored key and its role.",
+        "Tell the human to check the AWS key and the role in the binding.",
+    ),
+    (
+        "sts_error",
+        "AWS did not start a session, and its answer was not a plain refusal.",
+        "Try once more; if it keeps failing, tell the human to check the role and the external ID in the binding.",
+    ),
+    (
         "limit_denied",
         "The limits set for this agent do not allow that method, host or path.",
         "Do not retry; ask the human to change the agent's limits if the call is needed.",
@@ -341,6 +366,11 @@ mod tests {
             "agents_paused",
             "binding_required",
             "binding_unavailable",
+            "role_refused",
+            "aws_identity_missing",
+            "sts_unreachable",
+            "aws_key_refused",
+            "sts_error",
         ] {
             assert_eq!(lookup(code).rule, Some(code), "{code}");
         }

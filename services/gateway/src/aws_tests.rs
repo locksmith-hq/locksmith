@@ -137,6 +137,17 @@ impl Harness {
         sts: Option<String>,
         audit: MemoryAudit,
     ) -> Self {
+        Self::start_calling(bindings, grants, sts, None, audit)
+    }
+
+    /// As [`Self::start`], where the calls the gateway signs go to `service`.
+    fn start_calling(
+        bindings: Vec<AwsBinding>,
+        grants: Vec<Grant>,
+        sts: Option<String>,
+        service: Option<String>,
+        audit: MemoryAudit,
+    ) -> Self {
         let sealed = seal(ORG, VEND, 1, &base_json());
         let kms = Arc::new(FakeKms {
             dek: Some(sealed.dek),
@@ -211,6 +222,8 @@ impl Harness {
                 .unwrap(),
             }),
             sts_endpoint: sts,
+            sessions: Default::default(),
+            service_endpoint: service,
         });
         let app =
             app::build(AppState::new(Arc::new(ReadyFlag::new(true))).with_relay(Arc::new(relay)));
@@ -229,17 +242,25 @@ impl Harness {
     }
 
     async fn post_with(&self, token: Option<&str>, body: Value) -> (StatusCode, String) {
-        let mut req =
-            Request::post("/v1/aws/credentials").header("content-type", "application/json");
+        self.send("/v1/aws/credentials", token, body).await
+    }
+
+    async fn send(&self, path: &str, token: Option<&str>, body: Value) -> (StatusCode, String) {
+        let mut req = Request::post(path).header("content-type", "application/json");
         if let Some(t) = token {
             req = req.header("authorization", format!("Bearer {t}"));
         }
-        let resp = self
-            .app
-            .clone()
-            .oneshot(req.body(Body::from(body.to_string())).unwrap())
+        self.answer(req.body(Body::from(body.to_string())).unwrap())
             .await
-            .unwrap();
+    }
+
+    async fn get(&self, path: &str) -> (StatusCode, String) {
+        let req = Request::get(path).header("authorization", format!("Bearer {}", self.token));
+        self.answer(req.body(Body::empty()).unwrap()).await
+    }
+
+    async fn answer(&self, req: Request<Body>) -> (StatusCode, String) {
+        let resp = self.app.clone().oneshot(req).await.unwrap();
         let status = resp.status();
         let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
             .await
@@ -578,7 +599,7 @@ async fn aws_duration_floor_is_400_and_cap_is_clamped() {
 }
 
 #[tokio::test]
-async fn aws_sts_error_is_a_fixed_slug() {
+async fn aws_refusing_the_stored_key_is_a_fixed_slug() {
     // STS answers with an error that echoes request details and the base key id.
     let reply = ResponseTemplate::new(403).set_body_string(format!(
         "<ErrorResponse><Error><Code>AccessDenied</Code><Message>User {BASE_KEY_ID} \
@@ -594,7 +615,7 @@ async fn aws_sts_error_is_a_fixed_slug() {
     let (status, body) = h.post(json!({})).await;
     assert_eq!(
         (status, slug(&body).as_str()),
-        (StatusCode::BAD_GATEWAY, "sts_error")
+        (StatusCode::BAD_GATEWAY, "aws_key_refused")
     );
     assert!(!body.contains("AccessDenied") && !body.contains("authorized"));
     assert_no_base(&body);
@@ -1019,3 +1040,6 @@ fn a_cloud_role_without_its_external_id_is_not_a_binding() {
     b.external_id = None;
     assert_eq!(b.validate(), Err("aws_binding.external_id"));
 }
+
+#[path = "aws_relay_tests.rs"]
+mod relayed_calls;

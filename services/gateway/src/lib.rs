@@ -12,6 +12,7 @@ pub mod approvals;
 pub mod audit;
 pub mod auth;
 pub mod aws;
+pub mod aws_calls;
 pub mod aws_policy;
 pub mod aws_role;
 pub mod aws_sign;

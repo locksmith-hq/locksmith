@@ -385,7 +385,8 @@ pub async fn prepare_with(
         )
         .with_internal_hosts(shared.internal_hosts.clone())
         .with_oauth_apps(oauth_apps.clone())
-        .with_aws_trust(aws_trust.clone()),
+        .with_aws_trust(aws_trust.clone())
+        .with_gcp_access(shared.gcp.clone()),
     );
     // Deliveries: the control plane asks this gateway to send a body to a saved destination with its credential.
     let deliveries = crate::delivery::router(crate::delivery::DeliveryState {

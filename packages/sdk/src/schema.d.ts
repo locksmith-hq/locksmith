@@ -4125,6 +4125,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/gcp-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a Google Cloud project must trust to let agents in with a cloud role */
+        get: operations["get_secret_gcp_access"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/gcp-access/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test the Google Cloud access behind a cloud role: the gateway signs in once and saves nothing */
+        post: operations["test_secret_gcp_access"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/restricted": {
         parameters: {
             query?: never;
@@ -5445,7 +5479,7 @@ export interface components {
          * @description What a binding lets the gateway do.
          * @enum {string}
          */
-        BindingKind: "http" | "git" | "pg" | "aws" | "mcp";
+        BindingKind: "http" | "git" | "pg" | "aws" | "gcp" | "mcp";
         /** @description Every binding the gateway reports for the org. */
         BindingList: {
             items: components["schemas"]["BindingSummary"][];
@@ -5476,7 +5510,10 @@ export interface components {
              * @description `aws`: the longest vended session, in seconds.
              */
             max_duration_secs?: number | null;
-            /** @description Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`). */
+            /**
+             * @description Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the
+             *     identity provider (`gcp`).
+             */
             name: string;
             /** @description `http`: the exact upstream origin. */
             origin?: string | null;
@@ -5489,7 +5526,7 @@ export interface components {
             region?: string | null;
             /** @description `git`: `owner` or `owner/repo`. */
             repo?: string | null;
-            /** @description `aws`: the role ARN. */
+            /** @description `aws`: the role ARN; `gcp`: the service account. */
             role?: string | null;
             tls?: components["schemas"]["BindingTls"] | null;
             /** @description `mcp`: the per-tool rules, in name order. Refused on every other kind. */
@@ -6062,7 +6099,7 @@ export interface components {
             updated_at: string;
         };
         /** @enum {string} */
-        GatewayBindingKind: "http" | "git" | "aws" | "mcp";
+        GatewayBindingKind: "http" | "git" | "aws" | "gcp" | "mcp";
         GatewayBindingList: {
             items: components["schemas"]["GatewayBinding"][];
             /** @description The `cursor` of the next page; absent on the last one. */
@@ -6074,6 +6111,27 @@ export interface components {
             spec: {
                 [key: string]: unknown;
             };
+        };
+        /** @description What a Google Cloud project must trust. */
+        GcpAccessSetup: {
+            /** @description Whether Google can reach this install's gateway to check its tokens: it reads `https` addresses only. */
+            available: boolean;
+            /** @description The provider's issuer URI: this workspace's address at the gateway. */
+            issuer?: string | null;
+            /** @description The subject of the tokens: this cloud role's own id. Give access to it alone, not to the whole pool. */
+            subject: string;
+        };
+        /** @description The access to try. */
+        GcpAccessTest: {
+            /** @description `projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>`. */
+            provider: string;
+            /** @description The service account agents act as; none when the subject has access itself. */
+            service_account?: string | null;
+        };
+        /** @description The gateway signed in. */
+        GcpAccessTested: {
+            /** @description The number of the Google Cloud project whose provider let it in. */
+            project_number: string;
         };
         /** @description How to make the service account a connection signs in with. */
         GcpServiceAccountSetup: {
@@ -8533,6 +8591,10 @@ export interface components {
             binding: {
                 [key: string]: unknown;
             }[];
+            /** @description Absent when there is none: a gateway older than Google Cloud bindings refuses the field. */
+            gcp_binding?: {
+                [key: string]: unknown;
+            }[];
             git_binding: {
                 [key: string]: unknown;
             }[];
@@ -9246,7 +9308,10 @@ export interface components {
              * @description `aws`: the longest vended session, in seconds.
              */
             max_duration_secs?: number | null;
-            /** @description Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`). */
+            /**
+             * @description Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the
+             *     identity provider (`gcp`).
+             */
             name: string;
             /** @description `http`: the exact upstream origin. */
             origin?: string | null;
@@ -9259,7 +9324,7 @@ export interface components {
             region?: string | null;
             /** @description `git`: `owner` or `owner/repo`. */
             repo?: string | null;
-            /** @description `aws`: the role ARN. */
+            /** @description `aws`: the role ARN; `gcp`: the service account. */
             role?: string | null;
             /**
              * Format: uuid
@@ -30146,6 +30211,172 @@ export interface operations {
                 };
             };
             /** @description The role could not be assumed; the message says what to check */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No gateway answered */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_secret_gcp_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+                /** @description Environment id */
+                environment_id: string;
+                /** @description Secret id */
+                secret_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trust settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GcpAccessSetup"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    test_secret_gcp_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+                /** @description Environment id */
+                environment_id: string;
+                /** @description Secret id */
+                secret_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GcpAccessTest"];
+            };
+        };
+        responses: {
+            /** @description The gateway signed in */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GcpAccessTested"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The gateway was not let in; the message says what to check */
             422: {
                 headers: {
                     [name: string]: unknown;

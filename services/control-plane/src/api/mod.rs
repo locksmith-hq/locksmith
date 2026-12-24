@@ -30,6 +30,7 @@ pub(crate) mod environments;
 pub mod extract;
 mod flags;
 pub(crate) mod gateway_bindings;
+pub mod gcp_access;
 pub mod gcp_service_account;
 pub(crate) mod github_app;
 pub(crate) mod grant_batch;
@@ -381,6 +382,8 @@ fn router_part_4() -> OpenApiRouter<AppState> {
         .routes(routes!(aws_role::aws_role))
         .routes(routes!(aws_role::secret_aws_role))
         .routes(routes!(aws_role::test_secret_aws_role))
+        .routes(routes!(gcp_access::secret_gcp_access))
+        .routes(routes!(gcp_access::test_secret_gcp_access))
         .routes(routes!(gcp_service_account::gcp_service_account))
         .routes(routes!(github_app::github_app))
         .routes(routes!(github_app::start_setup))

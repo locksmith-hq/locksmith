@@ -209,6 +209,26 @@ impl GcpAccess {
         Ok(token)
     }
 
+    /// Signs in once, as an agent's first call would, and drops the token. `account` when Google let the gateway in but
+    /// not as the service account.
+    pub(crate) async fn check(&self, binding: &GcpBinding) -> Result<(), &'static str> {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let direct = GcpBinding {
+            service_account: None,
+            ..binding.clone()
+        };
+        self.make(&direct, now).await?;
+        if binding.service_account.is_some() {
+            self.make(binding, now)
+                .await
+                .map_err(|reason| match reason {
+                    "transient" | "rate_limited" => reason,
+                    _ => "account",
+                })?;
+        }
+        Ok(())
+    }
+
     async fn make(
         &self,
         binding: &GcpBinding,

@@ -1033,14 +1033,20 @@ async fn ask_token(
     }
     match status.as_u16() {
         200 => {}
-        400 | 401 => {
+        code @ (400 | 401 | 403) => {
             #[derive(Deserialize)]
             struct Refusal {
                 error: String,
             }
-            let refused = serde_json::from_slice::<Refusal>(&raw)
-                .is_ok_and(|r| r.error == "invalid_client" || r.error == "unauthorized_client");
-            return Err(if refused { "client_refused" } else { "auth" });
+            return Err(match serde_json::from_slice::<Refusal>(&raw) {
+                Ok(r) if r.error == "invalid_client" || r.error == "unauthorized_client" => {
+                    "client_refused"
+                }
+                // Google answers `403` for an identity its provider's condition rejects; without an OAuth error it can
+                // come from something in between.
+                Err(_) if code == 403 => "transient",
+                _ => "auth",
+            });
         }
         429 => return Err("rate_limited"),
         _ => return Err("transient"),

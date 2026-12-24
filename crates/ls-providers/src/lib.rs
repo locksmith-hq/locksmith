@@ -17,6 +17,10 @@
 /// The most entries a picker offers; past it the console still takes a typed value.
 pub const MAX_CHOICES: usize = 500;
 
+/// The `provider` of a connection check that tries the AWS role behind a cloud role. It is no provider with a manifest:
+/// the API writes the check and the gateway assumes the role once.
+pub const AGENT_AWS_ROLE: &str = "aws-agent-role";
+
 pub mod aws;
 pub mod azure;
 pub mod error;

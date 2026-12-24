@@ -78,7 +78,8 @@ On Locksmith Cloud it has one. A self-hosted gateway needs an AWS identity, name
 1. In the project's **Secrets**, open the environment and choose **Add AWS role**. A project admin can do this.
 2. Create the role in AWS. It must trust the principal shown and require the external ID shown, which belongs to this one
    role. The CloudFormation template makes it: its managed policies are the most any agent can do with the role.
-3. In **Agent Gateway**, **Bindings**, add a binding with that secret and paste the role's ARN.
+3. In **Agent Gateway**, **Bindings**, add a binding with that secret and paste the role's ARN. **Test role** signs in to
+   it once, before you save, and shows the AWS account it reached. The test cannot do anything in the account.
 4. Give agents access to it, as to any secret. Limits and approvals apply to it too.
 
 ## Limit what an agent can do

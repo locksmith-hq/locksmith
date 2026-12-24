@@ -328,6 +328,9 @@ async fn carry_out_check(
     if let Ok(mut g) = org_ref.lock() {
         *g = spec.org_public_id.clone();
     }
+    if spec.provider == ls_providers::AGENT_AWS_ROLE {
+        return try_agent_role(state, &spec.config).await.map(|()| None);
+    }
     let manifest = (state.manifests)(&spec.provider).ok_or("unsupported")?;
     let internal = if spec.internal_allowed {
         state.internal_hosts.clone()
@@ -384,6 +387,37 @@ async fn carry_out_check(
             .map_err(refusal),
         None => provider.check(&scope).await.map(|()| None).map_err(refusal),
     }
+}
+
+/// Assumes the role behind a cloud role once, as an agent's call would, and drops the credentials. They could do
+/// nothing anyway: the session's policy denies every action.
+async fn try_agent_role(
+    state: &SyncState,
+    config: &std::collections::BTreeMap<String, String>,
+) -> Result<(), &'static str> {
+    let field = |name: &str| {
+        config
+            .get(name)
+            .filter(|v| !v.is_empty())
+            .cloned()
+            .ok_or("spec")
+    };
+    let role = crate::aws_role::Assume {
+        role_arn: field("role_arn")?,
+        region: field("region")?,
+        external_id: field("external_id")?,
+        session_name: crate::aws_role::TEST_SESSION_NAME.to_owned(),
+        policy: Some(crate::aws_role::DENY_ALL.to_owned()),
+        duration_secs: crate::aws_role::SESSION_SECS,
+    };
+    let http = client(
+        state.local_test_provider,
+        Arc::new(InternalHosts::default()),
+        Arc::new(AtomicBool::new(false)),
+    )?;
+    crate::aws_role::assume_role(&state.aws_trust, &http, role)
+        .await
+        .map(|_| ())
 }
 
 async fn run(
@@ -1478,18 +1512,39 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
 
     /// Runs a check whose sign-in is an assumed role, with STS answered on `server` at `/sts/`.
     async fn role_check(server: &MockServer, org_public_id: &str) -> serde_json::Value {
+        let spec = serde_json::json!({
+            "check_id": CHECK,
+            "org_public_id": org_public_id,
+            "provider": "fake",
+            "auth_method": "aws-role",
+            "config": { "url": server.uri(), "region": "eu-west-1" },
+            "credentials": [{ "field": "role_arn", "text": "arn:aws:iam::123456789012:role/locksmith" }],
+            "scope": { "app": "web" },
+        });
+        sts_check(server, spec).await
+    }
+
+    /// The check of the AWS role behind a cloud role.
+    async fn agent_role_check(
+        server: &MockServer,
+        role_arn: &str,
+        external_id: &str,
+    ) -> serde_json::Value {
+        let spec = serde_json::json!({
+            "check_id": CHECK,
+            "org_public_id": "org_7Hq2Lm",
+            "provider": ls_providers::AGENT_AWS_ROLE,
+            "auth_method": "role",
+            "config": { "role_arn": role_arn, "region": "eu-west-1", "external_id": external_id },
+        });
+        sts_check(server, spec).await
+    }
+
+    async fn sts_check(server: &MockServer, spec: serde_json::Value) -> serde_json::Value {
         let uri = server.uri();
         Mock::given(method("GET"))
             .and(path(format!("/internal/v1/integration-checks/{CHECK}")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "check_id": CHECK,
-                "org_public_id": org_public_id,
-                "provider": "fake",
-                "auth_method": "aws-role",
-                "config": { "url": uri, "region": "eu-west-1" },
-                "credentials": [{ "field": "role_arn", "text": "arn:aws:iam::123456789012:role/locksmith" }],
-                "scope": { "app": "web" },
-            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(spec))
             .mount(server)
             .await;
         Mock::given(method("POST"))
@@ -1577,6 +1632,32 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
         );
         assert_eq!(calls[0]["ExternalId"], "org_7Hq2Lm");
         assert_eq!(calls[0]["RoleSessionName"], crate::aws_role::SESSION_NAME);
+    }
+
+    #[tokio::test]
+    async fn a_cloud_role_is_tried_with_its_own_external_id_and_a_session_that_can_do_nothing() {
+        let server = MockServer::start().await;
+        let r =
+            agent_role_check(&server, "arn:aws:iam::123456789012:role/deploy", "sec_9Zk4").await;
+        assert_eq!(r, serde_json::json!({ "check_id": CHECK }));
+        let calls = sts_calls(&server.received_requests().await.unwrap());
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["ExternalId"], "sec_9Zk4");
+        assert_eq!(calls[0]["RoleSessionName"], "locksmith-test");
+        assert_eq!(calls[0]["Policy"], crate::aws_role::DENY_ALL);
+    }
+
+    #[tokio::test]
+    async fn a_cloud_role_is_not_tried_in_the_gateway_s_account_or_without_an_external_id() {
+        for (arn, external_id, reason) in [
+            ("arn:aws:iam::111122223333:role/ours", "sec_9Zk4", "invalid"),
+            ("arn:aws:iam::123456789012:role/deploy", "", "spec"),
+        ] {
+            let server = MockServer::start().await;
+            let r = agent_role_check(&server, arn, external_id).await;
+            assert_eq!(r["error"], reason);
+            assert!(sts_calls(&server.received_requests().await.unwrap()).is_empty());
+        }
     }
 
     #[tokio::test]

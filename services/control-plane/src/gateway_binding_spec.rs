@@ -469,7 +469,7 @@ struct AwsSpec {
 }
 
 /// `arn:aws[partition]:iam::<12 digits>:role/<path and name>`.
-fn role_arn(s: &str) -> bool {
+pub(crate) fn role_arn(s: &str) -> bool {
     let Some(rest) = s.strip_prefix("arn:aws") else {
         return false;
     };
@@ -492,7 +492,7 @@ fn role_arn(s: &str) -> bool {
 }
 
 /// Two or more lowercase-alphanumeric parts joined by hyphens (`eu-west-1`).
-fn region(s: &str) -> bool {
+pub(crate) fn region(s: &str) -> bool {
     let mut parts = s.split('-');
     let word = |p: &str| {
         !p.is_empty()

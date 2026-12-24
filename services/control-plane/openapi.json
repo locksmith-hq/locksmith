@@ -2279,6 +2279,37 @@
         ],
         "type": "object"
       },
+      "AwsRoleTest": {
+        "additionalProperties": false,
+        "description": "The role to try.",
+        "properties": {
+          "region": {
+            "type": "string"
+          },
+          "role_arn": {
+            "description": "`arn:aws:iam::<account>:role/<name>`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role_arn",
+          "region"
+        ],
+        "type": "object"
+      },
+      "AwsRoleTested": {
+        "description": "The gateway assumed the role.",
+        "properties": {
+          "account_id": {
+            "description": "The AWS account it reached.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id"
+        ],
+        "type": "object"
+      },
       "BindingKind": {
         "description": "What a binding lets the gateway do.",
         "enum": [
@@ -41656,6 +41687,154 @@
           }
         ],
         "summary": "What the AWS role behind a cloud role must trust, and the template that makes it",
+        "tags": [
+          "secrets"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/aws-role/test": {
+      "post": {
+        "operationId": "test_secret_aws_role",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Environment id",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Secret id",
+            "in": "path",
+            "name": "secret_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AwsRoleTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwsRoleTested"
+                }
+              }
+            },
+            "description": "The gateway assumed the role"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The role could not be assumed; the message says what to check"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No gateway answered"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Test the AWS role behind a cloud role: the gateway assumes it once and saves nothing",
         "tags": [
           "secrets"
         ]

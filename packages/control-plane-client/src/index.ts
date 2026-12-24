@@ -647,6 +647,13 @@ export interface Client {
   getSecret(projectId: string, envId: string, secretId: string): Promise<Secret>;
   /** What the AWS role behind a cloud role must trust, and the template that makes it. */
   getSecretAwsRole(projectId: string, envId: string, secretId: string): Promise<AwsRoleSetup>;
+  /** The gateway assumes the AWS role once, for a cloud role, and saves nothing. Returns the account it reached. */
+  testSecretAwsRole(
+    projectId: string,
+    envId: string,
+    secretId: string,
+    role: { role_arn: string; region: string },
+  ): Promise<{ account_id: string }>;
   listSecretVersions(projectId: string, envId: string, secretId: string): Promise<SecretVersion[]>;
   /** Bring back an older version's value as a new version on top (the gateway re-seals it; no value passes here). */
   restoreSecretVersion(projectId: string, envId: string, secretId: string, version: number): Promise<SecretVersion>;
@@ -1422,6 +1429,13 @@ export function createClient(
       run(
         c.GET("/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/aws-role", {
           params: { path: { project_id, environment_id, secret_id } },
+        }),
+      ),
+    testSecretAwsRole: (project_id, environment_id, secret_id, body) =>
+      run(
+        c.POST("/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/aws-role/test", {
+          params: { path: { project_id, environment_id, secret_id } },
+          body,
         }),
       ),
     listSecretVersions: async (project_id, environment_id, secret_id) =>

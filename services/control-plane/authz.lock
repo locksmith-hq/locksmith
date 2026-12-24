@@ -155,6 +155,8 @@ bindings.manage (Reserved)
   route create_gateway_binding
   route delete_gateway_binding
   route replace_gateway_binding
+  route test_secret_aws_role
+  check api/aws_role.rs 1
   check api/gateway_bindings.rs 2
   check hub_connections.rs 1
 

@@ -380,6 +380,7 @@ fn router_part_4() -> OpenApiRouter<AppState> {
         .routes(routes!(integration_oauth::oauth_apps))
         .routes(routes!(aws_role::aws_role))
         .routes(routes!(aws_role::secret_aws_role))
+        .routes(routes!(aws_role::test_secret_aws_role))
         .routes(routes!(gcp_service_account::gcp_service_account))
         .routes(routes!(github_app::github_app))
         .routes(routes!(github_app::start_setup))

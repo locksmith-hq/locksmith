@@ -1067,6 +1067,12 @@ export const remote = {
   secretAwsRole(project: string, env: string, secretId: string): Promise<AwsRoleSetup> {
     return api!.getSecretAwsRole(id("project", project), id("env", `${project}/${env}`), secretId);
   },
+  /** Has the gateway sign in to the AWS role once, for a cloud role. Returns the account it reached. */
+  async testAwsRole(project: string, env: string, secretId: string, roleArn: string, region: string) {
+    const role = { role_arn: roleArn, region };
+    const at = [id("project", project), id("env", `${project}/${env}`), secretId] as const;
+    return (await api!.testSecretAwsRole(...at, role)).account_id;
+  },
   /** The next version of a secret, sealed in this browser the same way. Returns its number. */
   async newVersion(project: string, env: string, secretId: string, current: number, value: string) {
     const pid = id("project", project);

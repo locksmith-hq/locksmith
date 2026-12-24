@@ -73,12 +73,20 @@ export function cloudSignIn(cloud: "aws" | "gcp") {
         submit="Connect"
         onSubmit={nothing}
         steps={[
-          { name: "Details", body: field("Name") },
+          // AWS also asks for a region; for Google Cloud the name is all, so it is on the sign-in step.
+          ...(cloud === "aws" ? [{ name: "Details", body: field("Name") }] : []),
           {
             name: "Sign-in",
             body: (
               <>
-                {field("Sign in with")}
+                {cloud === "gcp" ? (
+                  <div className="grid items-start gap-5 sm:grid-cols-2">
+                    {field("Name")}
+                    {field("Sign in with")}
+                  </div>
+                ) : (
+                  field("Sign in with")
+                )}
                 {cloud === "aws" ? (
                   <AwsRoleTrust
                     id="aws"

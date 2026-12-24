@@ -359,7 +359,7 @@ it("connects Azure Key Vault with a Microsoft sign-in, or with an app registrati
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/Azure Key Vault/));
-  next();
+  expect(screen.getByLabelText("Name")).toBeTruthy();
   expect(await screen.findByRole("button", { name: "Sign in with Microsoft" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Use an app registration instead" }));
   fireEvent.change(screen.getByLabelText(/tenant/), { target: { value: "tenant-1" } });
@@ -451,7 +451,7 @@ it("connects Google Cloud without a key: shows the account's name and whom it tr
   const onConnect = vi.fn(async () => {});
   open(onConnect);
   fireEvent.click(system(/Google Cloud Secret Manager/));
-  next();
+  expect(screen.getByLabelText("Name")).toBeTruthy();
   expect(await screen.findByLabelText("Service account ID")).toHaveProperty("value", "locksmith-1a2b3c4d5e");
   const trust = screen.getByTestId("gcp-service-account-trust").textContent!;
   expect(trust).toContain("gcloud iam service-accounts create locksmith-1a2b3c4d5e");

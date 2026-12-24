@@ -447,6 +447,8 @@ function ConnectDialog({
   const signInCount = ((p?.auth.length ?? 0) > 1 ? 1 : 0) + Math.max(0, ...(p?.auth.map((a) => a.fields.length) ?? []));
   // A provider that can trust it keeps its steps even before the gateway says so: the form must not change shape then.
   const short = !offersRole && !offersImpersonation && detailCount + signInCount <= 4;
+  // A name alone is no step of its own: it goes above the sign-in.
+  const nameOnly = detailCount === 1;
   const title = <ModalTitle>Connect {entry.name}</ModalTitle>;
   // Where a sync writes (a repository, a vault) is never asked here: a connection is only a sign-in.
   const details = p && (
@@ -517,20 +519,20 @@ function ConnectDialog({
         <PlainField key={`${method}.${f.name}`} f={f} prefix="auth" id={id} error={problems[`auth.${f.name}`]} />
       ),
     );
+  const picker = methods.length > 1 && (
+    <Field>
+      <FieldLabel>Sign in with</FieldLabel>
+      <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
+        {methods.map((a) => (
+          <Option key={a.method} value={a.method}>
+            {a.label ?? a.method}
+          </Option>
+        ))}
+      </Dropdown>
+    </Field>
+  );
   const signIn = p && auth && (
     <>
-      {methods.length > 1 && (
-        <Field>
-          <FieldLabel>Sign in with</FieldLabel>
-          <Dropdown value={method} onChange={setMethod} aria-label="Sign in with">
-            {methods.map((a) => (
-              <Option key={a.method} value={a.method}>
-                {a.label ?? a.method}
-              </Option>
-            ))}
-          </Dropdown>
-        </Field>
-      )}
       {auth.method === "aws-role" && awsRole && <AwsRoleTrust setup={awsRole} provider={p.id} id={id} />}
       {auth.method === "gcp-impersonation" && gcpAccount && <GcpServiceAccountTrust setup={gcpAccount} id={id} />}
       {!trusts && credentials}
@@ -581,30 +583,50 @@ function ConnectDialog({
                       <>
                         {details}
                         {settings}
+                        {picker}
                         {signIn}
                       </>
                     ),
                   },
                 ]
               : [
-                  ...(detailCount > 4
-                    ? [
-                        { name: "Details", check, body: details },
-                        { name: "Settings", check, body: settings },
-                      ]
-                    : [
-                        {
-                          name: "Details",
-                          check,
-                          body: (
-                            <>
-                              {details}
-                              {settings}
-                            </>
-                          ),
-                        },
-                      ]),
-                  { name: "Sign-in", check, body: signIn },
+                  ...(nameOnly
+                    ? []
+                    : detailCount > 4
+                      ? [
+                          { name: "Details", check, body: details },
+                          { name: "Settings", check, body: settings },
+                        ]
+                      : [
+                          {
+                            name: "Details",
+                            check,
+                            body: (
+                              <>
+                                {details}
+                                {settings}
+                              </>
+                            ),
+                          },
+                        ]),
+                  {
+                    name: "Sign-in",
+                    check,
+                    body: (
+                      <>
+                        {nameOnly ? (
+                          // Side by side: the steps to trust an install's own identity need the height.
+                          <div className={picker ? "grid items-start gap-5 sm:grid-cols-2" : "grid gap-5"}>
+                            {details}
+                            {picker}
+                          </div>
+                        ) : (
+                          picker
+                        )}
+                        {signIn}
+                      </>
+                    ),
+                  },
                   ...(trusts
                     ? [{ name: auth.method === "aws-role" ? "Role" : "Service account", check, body: credentials }]
                     : []),

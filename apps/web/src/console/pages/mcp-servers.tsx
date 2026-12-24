@@ -636,9 +636,7 @@ function CredentialFields({
             </Field>
           )}
           {f.auth === "none" ? (
-            <FieldDescription>
-              {takesHeader ? "No credential is sent to the server." : "This server takes no credential."}
-            </FieldDescription>
+            <FieldDescription>No credential is sent to the server.</FieldDescription>
           ) : (
             <>
               <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">

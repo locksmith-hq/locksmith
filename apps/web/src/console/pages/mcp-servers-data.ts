@@ -256,7 +256,8 @@ export const CHANGE_KINDS: { id: ChangeKind; label: string; about: string }[] = 
   {
     id: "schema",
     label: "Breaking schema change",
-    about: "A parameter was removed, became required, or takes other values. New optional ones don't count.",
+    about:
+      "A parameter was removed, became required, or takes other values. A new one that agents may leave out doesn't count.",
   },
   { id: "hints", label: "Server hints", about: "A read-only or destructive hint was changed, added or removed." },
 ];

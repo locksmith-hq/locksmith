@@ -66,6 +66,7 @@ test("the list is searched by name and each row leads to its tabs", async () => 
   for (const [action, tab] of [
     ["Tools", "tools"],
     ["Access", "rules"],
+    ["Controls", "controls"],
     ["Settings", "settings"],
   ] as const) {
     await user.click(screen.getByRole("button", { name: /GitHub/ }));
@@ -162,7 +163,7 @@ test("settings are saved together, can be undone, and turn the server off", asyn
 });
 
 test("an admin keeps calls running on a kind of change, and holds or frees some agents", async () => {
-  open(`${GITHUB}/settings`);
+  open(`${GITHUB}/controls`);
   const card = async () => screen.findByRole("region", { name: "When a tool changes" });
   for (const kind of ["Description", "Breaking schema change", "Server hints"])
     expect(within(await card()).getByRole("combobox", { name: `${kind}: what happens` })).toHaveTextContent(

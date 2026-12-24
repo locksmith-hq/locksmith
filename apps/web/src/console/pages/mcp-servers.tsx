@@ -1277,7 +1277,10 @@ function ServerList({ say }: { say: (note: string) => void }) {
                         { label: "Tools", run: () => (location.hash = `${BASE}/${s.id}/tools`) },
                         { label: "Access", run: () => (location.hash = `${BASE}/${s.id}/rules`) },
                         ...(admin
-                          ? [{ label: "Settings", run: () => (location.hash = `${BASE}/${s.id}/settings`) }]
+                          ? [
+                              { label: "Controls", run: () => (location.hash = `${BASE}/${s.id}/controls`) },
+                              { label: "Settings", run: () => (location.hash = `${BASE}/${s.id}/settings`) },
+                            ]
                           : []),
                       ]}
                     />
@@ -1300,6 +1303,7 @@ const TABS = [
   ["skills", "Skills"],
   ["accounts", "Accounts"],
   ["rules", "Access"],
+  ["controls", "Controls"],
   ["settings", "Settings"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -2492,13 +2496,6 @@ function SettingsTab({
           <Switch label="Server on" checked={server.enabled} onChange={(on) => void toggle(on)} />
         </ItemActions>
       </Item>
-      <ToolChangesCard
-        server={server}
-        subjectId={subjectId}
-        subjectName={subjectName}
-        say={say}
-        save={(when_tool_changes) => call((r) => r.updateMcpServer(server.id, { when_tool_changes })).then(setServer)}
-      />
       {Steward && <Steward serverId={server.id} />}
       <Card variant="panel" className="mt-6 max-w-2xl items-start gap-3 p-6" role="region" aria-labelledby="mcp-delete">
         <div className="min-w-0">
@@ -2542,7 +2539,9 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
     call((r) => r.listMcpRules(id)).then(setRules, (e: Error) => setPart(e.message));
   }, [id]);
   useEffect(load, [load]);
-  const tabs = TABS.filter(([k]) => (k === "settings" ? admin : k === "accounts" ? server?.auth === "oauth" : true));
+  const tabs = TABS.filter(([k]) =>
+    k === "settings" || k === "controls" ? admin : k === "accounts" ? server?.auth === "oauth" : true,
+  );
   const at: Tab = tabs.some(([k]) => k === tab) ? tab : "tools";
   // One list from the API: a server's skills are the entries named `skill.<name>`.
   const plainTools = tools.filter((t) => !isSkill(t));
@@ -2657,6 +2656,20 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
             say={say}
             onChange={(my_sign_in) => setServer({ ...server, my_sign_in })}
           />
+        )}
+        {at === "controls" && (
+          <>
+            <Head title="Controls" />
+            <ToolChangesCard
+              server={server}
+              subjectId={subjectId}
+              subjectName={subjectName}
+              say={say}
+              save={(when_tool_changes) =>
+                call((r) => r.updateMcpServer(server.id, { when_tool_changes })).then(setServer)
+              }
+            />
+          </>
         )}
         {at === "settings" && (
           <SettingsTab

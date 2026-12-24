@@ -394,7 +394,7 @@ test("a reviewed query whose server now says it deletes shows a warning and keep
   expect(screen.getAllByText(/^Server says/)).toHaveLength(1);
 });
 
-test("a member sees each tool's operation but cannot change it, and has no Settings tab", async () => {
+test("a member sees each tool's operation but cannot change it, and has no Controls or Settings tab", async () => {
   members[0]!.role = "Member";
   render(<McpServers sub="s1/tools" say={vi.fn()} />);
   expect(await screen.findByText("merge_pull_request")).toBeTruthy();
@@ -403,6 +403,7 @@ test("a member sees each tool's operation but cannot change it, and has no Setti
   const tabs = screen.getByRole("navigation", { name: "GitHub" });
   expect(within(tabs).getByRole("link", { name: /Tools/ }).getAttribute("aria-current")).toBe("page");
   expect(within(tabs).queryByRole("link", { name: "Settings" })).toBeNull();
+  expect(within(tabs).queryByRole("link", { name: "Controls" })).toBeNull();
 });
 
 test("the access tab shows the default access and the exceptions in one table", async () => {
@@ -585,7 +586,7 @@ test("a catalog server's settings show its company logo, with nothing to upload"
   expect(await screen.findByText("GitHub's own logo, set by the catalog.")).toBeTruthy();
   // The logo and the name come before every other card of the tab.
   const name = screen.getByRole("textbox", { name: /^Name/ });
-  for (const later of ["When a tool changes", "Delete this server"])
+  for (const later of ["Turned on", "Delete this server"])
     expect(
       name.compareDocumentPosition(screen.getByText(later)) & Node.DOCUMENT_POSITION_FOLLOWING,
       later,

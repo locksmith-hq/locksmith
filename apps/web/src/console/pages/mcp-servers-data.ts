@@ -328,7 +328,7 @@ export function toolNotices(
   const running = changed.length - held;
   const fresh = tools.filter((t) => t.risk === "unreviewed" && !changedSinceReview(t)).length;
   const who = admin ? "you review" : "an owner or admin reviews";
-  const but = policy.exceptions.length ? " Some agents have an exception in Settings." : "";
+  const but = policy.exceptions.length ? " Some agents have an exception in Controls." : "";
   const out: string[] = [];
   if (held > 0)
     out.push(

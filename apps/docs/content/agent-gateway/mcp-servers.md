@@ -147,7 +147,7 @@ By default each of them holds agents' calls to that tool until someone reviews i
 approval instead, on plans with approvals, and on other plans the tool is hidden. The tool keeps its operation, so the
 **Tools** tab shows what it was, what the server changed, and a **Confirm** button. A tool the rules hide stays hidden.
 
-Owners and admins choose this on the server's **Settings** tab, under **When a tool changes**. For each kind of change,
+Owners and admins choose this on the server's **Controls** tab, under **When a tool changes**. For each kind of change,
 pick **Hold calls** or **Keep running**. To treat some agents differently, add a change exception for one agent, one
 user's agents, a group's agents (Team plan), a project's agents, all users' agents or all agent identities. The most
 specific exception decides for an agent, in the same order as access rules. When two at one level disagree, the calls

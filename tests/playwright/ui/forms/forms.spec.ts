@@ -219,7 +219,7 @@ const FORMS: Form[] = [
   {
     file: "pages/McpToolChanges.tsx",
     name: "Add a change exception",
-    at: "#/access/mcp-servers/srv-github/settings",
+    at: "#/access/mcp-servers/srv-github/controls",
     open: ["Add a change exception"],
     fill: async (form, page, measure) => {
       await form.getByRole("button", { name: "Add exception" }).click();

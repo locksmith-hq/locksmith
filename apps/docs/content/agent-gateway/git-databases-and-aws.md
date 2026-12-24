@@ -47,3 +47,34 @@ never leaves the gateway.
 
 Credentials from the gateway need a grant that allows delegation and a binding that allows issuing them. The
 credentials are visible to the process that receives them for their lifetime, so keep it short.
+
+## Limit what an agent can do
+
+An agent's limits have a choice for each kind of access that is not an HTTP call. Open the agent in the console and
+choose **Limit what this agent can do**.
+
+| Access | Choices |
+|---|---|
+| Git | Allow, ask before deletes and force pushes, ask before every push, or deny (cloning included) |
+| Databases | Allow, ask before it connects, or deny |
+| Cloud credentials | Allow, ask before they are issued, or deny |
+| MCP servers | Follow each server's access rules, or deny |
+
+Limits apply to what goes through the gateway. Limits saved with rules before these choices existed refuse all four
+until you save them again.
+
+What the agent asks for waits in the console under **Approvals**, and the agent's command fails with a line that says
+so. Once someone approves it, run the same command again.
+
+| Held | What the approver sees | How long an approval lasts |
+|---|---|---|
+| A push | Each branch and tag it creates, updates or deletes, and whether it may drop commits | Once, within an hour, for exactly those commits |
+| A database connection | The database, its host and the user the agent connects as | From 15 minutes to 24 hours. Open connections end with it |
+| Cloud credentials | The role, what the credentials allow and how long they last | Once, or from 15 minutes to 24 hours. In production, once only |
+
+The gateway reads a push to see whether it only adds commits. When the push doesn't prove that, for example because the
+commits are already on the server, it counts as a force push. A push the gateway can't read is refused, and so is a
+signed push (`git push --signed`).
+
+Approving a delete, a force push or cloud credentials in a production environment asks you for a fresh two-factor
+authentication (2FA) code if you have 2FA turned on.

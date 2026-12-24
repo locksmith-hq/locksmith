@@ -22,6 +22,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use ls_agent_token::limits::Effect;
 use ls_proxy::aws::Credentials;
 use ls_proxy::aws::sts::assume_role;
 use serde::{Deserialize, Serialize};
@@ -29,14 +30,16 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::approvals::{HeldAction, PassGuard};
 use crate::audit::{AuditError, AwsEvent, AwsEventKind, Outcome};
 use crate::auth::AgentIdentity;
 use crate::aws_policy::{
-    AwsBinding, MIN_DURATION_SECS, PolicyError, clamp_duration, render_session_policy,
+    AwsBinding, AwsGrantScope, MIN_DURATION_SECS, PolicyError, clamp_duration,
+    render_session_policy,
 };
 use crate::decrypt::{DecryptError, MaterialError};
 use crate::grants::{Grant, delegate_grant, key_names};
-use crate::relay::{Relay, error};
+use crate::relay::{Relay, error, error_held};
 
 /// AWS route options.
 #[derive(Debug, Clone, Default)]
@@ -260,6 +263,54 @@ fn event(
         secret_id: binding.secret_id,
         region: binding.region.clone(),
         duration_secs: duration,
+        approval_id: None,
+    }
+}
+
+/// Most lines of what credentials may do in a preview (the control plane's limit).
+const MAX_ALLOWS: usize = 20;
+
+/// What credentials held for a person's approval are asked with.
+fn held_credentials(
+    agent: &AgentIdentity,
+    binding: &AwsBinding,
+    scope: &AwsGrantScope,
+    policy: &str,
+    duration: u32,
+) -> HeldAction {
+    let secs = duration.to_string();
+    let parts = [&binding.role_arn, &binding.region, policy, &secs].map(|p: &str| p.as_bytes());
+    let sha256 = crate::approvals::digest(b"locksmith.aws-credentials.v1", parts);
+    let on = scope.resources.iter().map(|r| format!("on {r}"));
+    let mut allows: Vec<String> = (scope.actions.iter().cloned().chain(on))
+        .map(|line| crate::approvals::shown_name(&line))
+        .collect();
+    if allows.len() > MAX_ALLOWS {
+        let more = allows.len() - (MAX_ALLOWS - 1);
+        allows.truncate(MAX_ALLOWS - 1);
+        allows.push(format!("and {more} more"));
+    }
+    HeldAction {
+        agent_id: agent.agent_id,
+        token_jti: agent.jti,
+        secret_id: binding.secret_id,
+        rule_sha256: crate::approvals::limit_sha256("cloud", Effect::Approve),
+        payload_sha256: sha256.clone(),
+        // The same role, policy and lifetime again, where the control plane lets an approval last.
+        target_sha256: Some(sha256),
+        preview: serde_json::json!({
+            "method": "ASSUME",
+            "host": "sts.amazonaws.com",
+            "path": format!("/{}", binding.role_arn),
+            "action": {
+                "kind": "cloud_credentials",
+                "provider": "aws",
+                "role": binding.role_arn,
+                "region": binding.region,
+                "duration_secs": duration,
+                "allows": allows,
+            },
+        }),
     }
 }
 
@@ -269,6 +320,8 @@ struct Call<'a> {
     agent: AgentIdentity,
     binding: &'a AwsBinding,
     duration: Option<u32>,
+    /// The approval that let held credentials through.
+    approval_id: Option<String>,
     request_id: &'a str,
 }
 
@@ -298,12 +351,13 @@ impl Call<'_> {
 
     /// Record the issue, retried like a relay outcome. `false` when the ledger did not take it.
     async fn record_issued(&self) -> bool {
-        let ev = event(
+        let mut ev = event(
             AwsEventKind::Issued,
             &self.agent,
             self.binding,
             self.duration,
         );
+        ev.approval_id = self.approval_id.clone();
         let opts = self.relay.options();
         let mut wait = opts.outcome_retry_backoff;
         for try_no in 0..=opts.outcome_retries {
@@ -370,6 +424,7 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
         agent,
         binding,
         duration: None,
+        approval_id: None,
         request_id: &request_id,
     };
     // Off by default (H1-2): the binding must opt in.
@@ -387,13 +442,8 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
             .refuse(failure(Outcome::NoGrant, StatusCode::FORBIDDEN, "no_grant"))
             .await;
     };
-    // Limits read a call's method, host and path, which AWS credentials don't have: a limited grant is refused.
-    if crate::grants::limited(
-        &grants,
-        binding.secret_id,
-        crate::grants::MODE_DELEGATE,
-        now,
-    ) {
+    let access = crate::grants::cloud_access(&grants, binding.secret_id, now);
+    if access.is_none_or(|a| a == Effect::Deny) {
         return call
             .refuse(failure(
                 Outcome::Denied,
@@ -410,6 +460,23 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
         Ok(p) => p,
         Err(e) => return call.refuse(policy_failure(e)).await,
     };
+    // Held for a person: the approval covers this role, policy and lifetime. A one-time one is given back unless the
+    // credentials are issued.
+    let mut pass = PassGuard::none();
+    if access == Some(Effect::Approve) {
+        let action = held_credentials(&agent, binding, &scope, &policy, duration);
+        match crate::approvals::ask(&relay, action).await {
+            Ok((id, guard)) => {
+                call.approval_id = id;
+                pass = guard;
+            }
+            Err(refused) => {
+                call.refuse(failure(Outcome::Denied, refused.status(), refused.slug))
+                    .await;
+                return error_held(&refused, &request_id);
+            }
+        }
+    }
 
     // Every check passed: decrypt the base credential.
     let value = match relay
@@ -453,7 +520,10 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
         endpoint: relay.aws().sts_endpoint.clone(),
     };
     let body = match tokio::task::spawn_blocking(move || issue(sts)).await {
-        Ok(Ok(b)) => b,
+        Ok(Ok(b)) => {
+            pass.used();
+            b
+        }
         Ok(Err(f)) => return call.refuse(f).await,
         Err(_) => {
             return call

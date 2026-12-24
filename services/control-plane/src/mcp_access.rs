@@ -212,6 +212,8 @@ pub struct Caller {
     pub projects: BTreeSet<Uuid>,
     /// The person is an owner or admin of the org: their agents' calls need no approval.
     pub manager: bool,
+    /// The agent's own limits deny it every MCP server, whatever a server's rules open.
+    pub no_servers: bool,
 }
 
 /// One tool the server offers.
@@ -548,7 +550,7 @@ pub fn denied_all(caller: &Caller, rules: &[Rule], now: OffsetDateTime) -> bool 
 }
 
 /// Whether the agent may reach the server at all: it is on, and some live allow or approve rule is for this agent or
-/// the default for its kind opens a risk. A server the agent cannot reach answers 404, so its existence does not
+/// the default for its kind opens a risk. Limits that deny the agent MCP servers close them all. A server the agent cannot reach answers 404, so its existence does not
 /// leak.
 pub fn reachable_with(
     caller: &Caller,
@@ -558,6 +560,7 @@ pub fn reachable_with(
     now: OffsetDateTime,
 ) -> bool {
     enabled
+        && !caller.no_servers
         && (defaults.of(caller).opens_anything()
             || rules.iter().any(|r| {
                 r.live(now)

@@ -5,6 +5,7 @@
 //! together. Events are built only from `ls_audit`'s allow-listed types ([`Code`], [`Actor`],
 //! [`Target`], ids, integers, validated hosts): no string from a request reaches the ledger.
 
+use ls_agent_token::limits::{Effect, GitAccess, Limits, McpAccess};
 use ls_audit::pg::{Appended, append_in_tx};
 use ls_audit::{Actor, Attrs, Code, Event, Host, Target, Text, attr, kind, outcome};
 use time::OffsetDateTime;
@@ -1098,23 +1099,56 @@ pub fn scope_grant_created(
     admin(kind::GRANT_CREATED, actor, Target::Grant(grant_id), attrs)
 }
 
-/// `agent.limited`: limits were set on an agent, changed or (`rules` 0 and `cleared`) taken off. The rule count only,
-/// never the patterns.
-pub fn agent_limited(actor: Actor, agent_id: Uuid, rules: Option<usize>) -> Event {
-    let attrs = match rules {
-        Some(n) => Attrs::new().int(attr::COUNT, i64::try_from(n).unwrap_or(i64::MAX)),
-        None => Attrs::new().code(attr::REASON, Code::new("cleared")),
+/// What the ledger says of a limits document: how many rules it has on HTTP calls, never their patterns, and what it
+/// says of each other kind of access. `None`: the limits were taken off.
+fn limits_attrs(attrs: Attrs, limits: Option<&Limits>) -> Attrs {
+    let Some(l) = limits else {
+        return attrs.code(attr::REASON, Code::new("cleared"));
     };
+    let effect = |e: Effect| match e {
+        Effect::Allow => Code::new("allow"),
+        Effect::Approve => Code::new("approve"),
+        Effect::Deny => Code::new("deny"),
+    };
+    attrs
+        .int(
+            attr::COUNT,
+            i64::try_from(l.rules.len()).unwrap_or(i64::MAX),
+        )
+        .code(
+            attr::LIMIT_GIT,
+            match l.git() {
+                GitAccess::Allow => Code::new("allow"),
+                GitAccess::ApproveDelete => Code::new("approve_delete"),
+                GitAccess::ApprovePush => Code::new("approve_push"),
+                GitAccess::Deny => Code::new("deny"),
+            },
+        )
+        .code(attr::LIMIT_DATABASES, effect(l.databases()))
+        .code(attr::LIMIT_CLOUD, effect(l.cloud()))
+        .code(
+            attr::LIMIT_MCP,
+            match l.mcp() {
+                McpAccess::Rules => Code::new("rules"),
+                McpAccess::Deny => Code::new("deny"),
+            },
+        )
+}
+
+/// `agent.limited`: limits were set on an agent, changed or taken off.
+pub fn agent_limited(actor: Actor, agent_id: Uuid, limits: Option<&Limits>) -> Event {
+    let attrs = limits_attrs(Attrs::new(), limits);
     admin(kind::AGENT_LIMITED, actor, Target::Agent(agent_id), attrs)
 }
 
 /// `grant.limited`: limits were set on one of an agent's grants, changed or taken off.
-pub fn grant_limited(actor: Actor, grant_id: Uuid, agent_id: Uuid, rules: Option<usize>) -> Event {
-    let mut attrs = Attrs::new().id(attr::AGENT_ID, agent_id);
-    attrs = match rules {
-        Some(n) => attrs.int(attr::COUNT, i64::try_from(n).unwrap_or(i64::MAX)),
-        None => attrs.code(attr::REASON, Code::new("cleared")),
-    };
+pub fn grant_limited(
+    actor: Actor,
+    grant_id: Uuid,
+    agent_id: Uuid,
+    limits: Option<&Limits>,
+) -> Event {
+    let attrs = limits_attrs(Attrs::new().id(attr::AGENT_ID, agent_id), limits);
     admin(kind::GRANT_LIMITED, actor, Target::Grant(grant_id), attrs)
 }
 

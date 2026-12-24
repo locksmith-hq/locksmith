@@ -25,6 +25,7 @@ fn user_agent() -> Caller {
         groups: BTreeSet::from([id(GROUP)]),
         projects: BTreeSet::from([id(PROJECT)]),
         manager: false,
+        no_servers: false,
     }
 }
 
@@ -35,6 +36,7 @@ fn agent_identity() -> Caller {
         groups: BTreeSet::new(),
         projects: BTreeSet::from([id(PROJECT)]),
         manager: false,
+        no_servers: false,
     }
 }
 
@@ -240,6 +242,7 @@ fn subjects_match_only_their_agents() {
         groups: BTreeSet::new(),
         projects: BTreeSet::new(),
         manager: false,
+        no_servers: false,
     };
     for s in [
         Subject::AgentIdentities,

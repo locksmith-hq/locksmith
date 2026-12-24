@@ -518,6 +518,8 @@ pub struct AwsEvent {
     pub duration_secs: Option<u32>,
     /// The verified token's `jti` (the session the call belongs to).
     pub token_jti: Option<Uuid>,
+    /// The approval that let held credentials through (`apv_...`).
+    pub approval_id: Option<String>,
 }
 
 /// The wire body of an AWS event on `POST /internal/v1/audit/events`.
@@ -532,6 +534,8 @@ struct WireAwsEvent {
     duration_secs: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     token_jti: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approval_id: Option<String>,
 }
 
 /// Why a call was refused or failed: a closed set of static codes.
@@ -641,7 +645,7 @@ impl HttpAudit {
             return Err(AuditError::Rejected);
         }
         let (kind, outcome) = ev.kind.wire();
-        let body = serde_json::to_vec(&WireAwsEvent {
+        let mut wire = WireAwsEvent {
             kind,
             outcome,
             agent_id: ev.agent_id,
@@ -649,9 +653,16 @@ impl HttpAudit {
             region: ev.region,
             duration_secs: ev.duration_secs,
             token_jti: ev.token_jti,
-        })
-        .map_err(|_| AuditError::Rejected)?;
-        self.append_to(EVENTS_PATH, body, &[200, 201]).await
+            approval_id: ev.approval_id,
+        };
+        let body = serde_json::to_vec(&wire).map_err(|_| AuditError::Rejected)?;
+        let sent = self.append_to(EVENTS_PATH, body, &[200, 201]).await;
+        // As for a relay event: an older API records it without the approval.
+        if sent == Err(AuditError::Rejected) && wire.approval_id.take().is_some() {
+            let body = serde_json::to_vec(&wire).map_err(|_| AuditError::Rejected)?;
+            return self.append_to(EVENTS_PATH, body, &[200, 201]).await;
+        }
+        sent
     }
 
     async fn post(&self, ev: RelayEvent) -> Result<Uuid, AuditError> {

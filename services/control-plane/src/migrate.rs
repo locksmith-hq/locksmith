@@ -792,6 +792,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "agent_approval_target",
         include_str!("../migrations/0158_agent_approval_target.sql"),
     ),
+    (
+        159,
+        "limits_beyond_http",
+        include_str!("../migrations/0159_limits_beyond_http.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

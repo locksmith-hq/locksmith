@@ -435,6 +435,28 @@ async fn approving_a_production_delete_takes_a_fresh_code_from_a_user_with_two_f
         "waiting"
     );
     approve('4', "POST").await.expect(StatusCode::OK);
+    // The same for a push that may lose commits and for cloud credentials, not for a push that only adds.
+    for (call, preview, asked) in [
+        ('a', push(&["force"]), true),
+        ('b', push(&["update", "delete"]), true),
+        ('c', cloud(), true),
+        ('d', push(&["update"]), false),
+        ('e', push(&["create"]), false),
+    ] {
+        let r = held(&w, x.id, bot, key, &preview, call).await;
+        let id = r.expect(StatusCode::OK).body["approval_id"].clone();
+        let r = as_in(&w, "carol", x.id)
+            .post(
+                &format!("{APPROVALS}/{}/approve", id.as_str().unwrap()),
+                json!({}),
+            )
+            .await;
+        if asked {
+            problem(&r, StatusCode::FORBIDDEN, "step-up-required");
+        } else {
+            r.expect(StatusCode::OK);
+        }
+    }
     production(false).await;
     approve('5', "DELETE").await.expect(StatusCode::OK);
 
@@ -466,11 +488,15 @@ async fn approving_a_production_delete_takes_a_fresh_code_from_a_user_with_two_f
 
 /// The gateway's own record that it refused a call to wait for an approval.
 async fn refused(w: &World, org: Uuid, agent: Uuid, secret: Uuid) {
+    refused_as(w, org, agent, secret, "relay.denied").await;
+}
+
+async fn refused_as(w: &World, org: Uuid, agent: Uuid, secret: Uuid, kind: &str) {
     gateway(w, org)
         .post(
             "/internal/v1/audit/events",
             json!({
-                "kind": "relay.denied", "outcome": "denied", "refused_by": "approval_required",
+                "kind": kind, "outcome": "denied", "refused_by": "approval_required",
                 "agent_id": agent, "secret_id": secret,
             }),
         )
@@ -491,6 +517,9 @@ async fn a_held_call_is_told_once() {
     refused(&w, x.id, bot, x.secrets[0]).await;
     assert_eq!(told(&w, "olga", x.id).await, 1);
     assert_eq!(told_of(&w, "olga", x.id, "relay.denied").await, 1);
+    // A push is told the same way.
+    refused_as(&w, x.id, bot, x.secrets[0], "git.denied").await;
+    assert_eq!(told_of(&w, "olga", x.id, "git.denied").await, 0);
     // Another key's refusal is not that call.
     refused(&w, x.id, bot, x.secrets[1]).await;
     assert_eq!(told_of(&w, "olga", x.id, "relay.denied").await, 2);
@@ -643,4 +672,214 @@ async fn a_users_own_grant_does_not_hide_an_admins_limit_on_the_project() {
     assert_eq!(limited_by().await, json!([own]));
     let ok = approves(&w, "carol", x.id, &held, json!({})).await;
     assert_eq!(ok, StatusCode::OK);
+}
+
+/// Limits that ask before every kind of access, and let every HTTP call through.
+fn asks_kinds() -> Value {
+    json!({ "limits": { "v": 2, "rules": [], "git": "approve_push", "databases": "approve", "cloud": "approve",
+                        "mcp": "rules" } })
+}
+
+fn push(changes: &[&str]) -> Value {
+    let updates: Vec<Value> = changes
+        .iter()
+        .map(|c| json!({ "ref": "refs/heads/main", "old": "a".repeat(40), "new": "b".repeat(40), "change": c }))
+        .collect();
+    json!({ "method": "PUSH", "host": "github.com", "path": "/acme/widgets",
+            "action": { "kind": "git_push", "updates": updates, "options": ["ci.skip"] } })
+}
+
+fn database() -> Value {
+    json!({ "method": "CONNECT", "host": "db.example.com", "path": "/app",
+            "action": { "kind": "database", "database": "app", "role": "app_rw" } })
+}
+
+fn cloud() -> Value {
+    json!({ "method": "ASSUME", "host": "sts.amazonaws.com", "path": "/arn:aws:iam::123456789012:role/deploy",
+            "action": { "kind": "cloud_credentials", "provider": "aws", "region": "us-east-1", "duration_secs": 900,
+                        "role": "arn:aws:iam::123456789012:role/deploy", "allows": ["s3:GetObject"] } })
+}
+
+/// The gateway holds something of the agent that `preview` says.
+async fn held(
+    w: &World,
+    org: Uuid,
+    agent: Uuid,
+    secret: Uuid,
+    preview: &Value,
+    call: char,
+) -> common::people::Reply {
+    gateway(w, org)
+        .post(
+            "/internal/v1/gateway/relay-approvals",
+            json!({ "agent_id": agent, "secret_id": secret, "rule_sha256": "a".repeat(64),
+                    "payload_sha256": call.to_string().repeat(64), "target_sha256": "b".repeat(64),
+                    "preview": preview }),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn each_kind_of_access_is_approved_on_its_own_terms() {
+    let (w, x, bot, _) = start().await;
+    let agents = format!("/v1/agents/{bot}/limits");
+    put(&w, "carol", x.id, &agents, asks_kinds()).await;
+    let key = x.secrets[0];
+    let production = async |on: bool| {
+        w.exec(
+            if on {
+                "UPDATE environments e SET production = true FROM secrets k WHERE k.id = $1 AND e.id = k.environment_id"
+            } else {
+                "UPDATE environments e SET production = false FROM secrets k WHERE k.id = $1 AND e.id = k.environment_id"
+            },
+            &[key],
+        )
+        .await;
+    };
+    let mut call = '0';
+    // What it is, in production or not, and whether it can be approved once and for a while.
+    for (preview, kind, in_production, once, a_while) in [
+        (push(&["update"]), "git_push", false, true, false),
+        (push(&["delete"]), "git_push", true, true, false),
+        (database(), "database", false, false, true),
+        (database(), "database", true, false, true),
+        (cloud(), "cloud_credentials", false, true, true),
+        (cloud(), "cloud_credentials", true, true, false),
+    ] {
+        production(in_production).await;
+        for (scope, allowed) in [("call", once), ("rule", a_while)] {
+            // Every action is another one, so that no earlier answer decides it.
+            call = char::from_u32(call as u32 + 1).unwrap();
+            let call = if call > '9' {
+                char::from_u32(call as u32 - ':' as u32 + 'a' as u32).unwrap()
+            } else {
+                call
+            };
+            let r = held(&w, x.id, bot, key, &preview, call).await;
+            let id = r.expect(StatusCode::OK).body["approval_id"].clone();
+            let Some(id) = id.as_str() else {
+                panic!("not held: {kind} {call}")
+            };
+            let list = as_in(&w, "carol", x.id)
+                .get(&format!("{APPROVALS}?state=open"))
+                .await
+                .expect(StatusCode::OK);
+            let shown = &list.body["items"][0];
+            assert_eq!(shown["kind"], kind);
+            assert_eq!(shown["can_approve_once"], once, "{kind}");
+            assert_eq!(shown["can_approve_for_a_while"], a_while, "{kind}");
+            assert_eq!(shown["preview"]["action"]["kind"], kind);
+            let body = match scope {
+                "rule" => json!({ "scope": "rule", "minutes": 15 }),
+                _ => json!({ "scope": "call" }),
+            };
+            let r = as_in(&w, "carol", x.id)
+                .post(&format!("{APPROVALS}/{id}/approve"), body)
+                .await;
+            let want = if allowed {
+                StatusCode::OK
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            assert_eq!(r.status, want, "{kind} {scope}: {}", r.body);
+            let after = held(&w, x.id, bot, key, &preview, call).await;
+            let outcome = if allowed { "pass" } else { "waiting" };
+            assert_eq!(after.body["outcome"], outcome, "{kind} {scope}");
+            // Take it away for the next one.
+            w.exec("DELETE FROM agent_approvals WHERE org_id = $1", &[x.id])
+                .await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_user_is_kept_from_what_an_admins_limit_on_that_kind_holds() {
+    let (w, x, bot, grant) = start().await;
+    let agents = format!("/v1/agents/{bot}/limits");
+    put(&w, "carol", x.id, &agents, asks_kinds()).await;
+    let git = json!({ "limits": { "v": 2, "rules": [{ "effect": "allow" }], "git": "approve_push",
+                                  "databases": "allow", "cloud": "allow", "mcp": "rules" } });
+    put(&w, "adam", x.id, &grant, git).await;
+    let key = x.secrets[0];
+    let id = |r: common::people::Reply| r.body["approval_id"].as_str().unwrap().to_owned();
+    // The admin asks about pushes: carol can't let one through.
+    let one = id(held(&w, x.id, bot, key, &push(&["update"]), '1').await);
+    let r = approves(&w, "carol", x.id, &one, json!({})).await;
+    assert_eq!(r, StatusCode::FORBIDDEN);
+    let r = approves(&w, "adam", x.id, &one, json!({})).await;
+    assert_eq!(r, StatusCode::OK);
+    // Databases are her own limit.
+    let two = id(held(&w, x.id, bot, key, &database(), '2').await);
+    let while_ = json!({ "scope": "rule", "minutes": 15 });
+    let r = approves(&w, "carol", x.id, &two, while_).await;
+    assert_eq!(r, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_action_that_says_nothing_clear_is_refused() {
+    let (w, x, bot, _) = start().await;
+    let key = x.secrets[0];
+    let mut long = push(&["update"]);
+    long["action"]["updates"][0]["ref"] = "r".repeat(256).into();
+    let mut hidden = push(&["update"]);
+    hidden["action"]["updates"][0]["ref"] = "refs/heads/a\nb".into();
+    let mut commit = push(&["update"]);
+    commit["action"]["updates"][0]["new"] = "HEAD".into();
+    let mut nameless = database();
+    nameless["action"]["database"] = "".into();
+    let mut role = cloud();
+    role["action"]["allows"] = vec!["s3:*"; 21].into();
+    let mut unknown = cloud();
+    unknown["action"]["kind"] = "shell".into();
+    for bad in [
+        push(&[]),
+        push(&["update"; 21]),
+        long,
+        hidden,
+        commit,
+        nameless,
+        role,
+        unknown,
+    ] {
+        let r = held(&w, x.id, bot, key, &bad, '1').await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn limits_of_version_2_name_every_kind() {
+    let (w, x, bot, grant) = start().await;
+    // Her agent reaches what she does.
+    let developer = "INSERT INTO project_members (org_id, project_id, user_id, role) \
+         SELECT s.org_id, s.project_id, p.connected_by, 'developer' FROM secrets s, agent_profiles p \
+         WHERE s.id = $1 AND p.agent_id = $2";
+    let mut c = w.pg.admin().await;
+    sql::query(developer)
+        .bind(x.secrets[0])
+        .bind(bot)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let agents = format!("/v1/agents/{bot}/limits");
+    for path in [&agents, &grant] {
+        put(&w, "olga", x.id, path, asks_kinds()).await;
+        for bad in [
+            json!({ "limits": { "v": 2, "rules": [], "git": "allow" } }),
+            json!({ "limits": { "v": 1, "rules": [], "git": "allow" } }),
+            json!({ "limits": { "v": 3, "rules": [] } }),
+        ] {
+            let r = as_in(&w, "olga", x.id).put(path, bad).await;
+            assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+        }
+    }
+    let r = gateway(&w, x.id)
+        .get(&format!("/internal/v1/agents/{bot}/grants"))
+        .await
+        .expect(StatusCode::OK);
+    // The agent's own, then those of the grant on this key.
+    let mut keys = r.body["items"].as_array().unwrap().iter();
+    let key = keys.find(|k| k["secret_id"] == json!(x.secrets[0]));
+    let limits = &key.unwrap()["limits"];
+    assert_eq!(limits[0]["git"], "approve_push", "{}", r.body);
+    assert_eq!(limits[1]["databases"], "approve", "{}", r.body);
 }

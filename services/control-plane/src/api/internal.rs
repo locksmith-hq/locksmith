@@ -854,10 +854,11 @@ pub struct NewRelayEvent {
     /// `internal` when the upstream is one of a self-hosted install's internal hosts. Only with
     /// `host`.
     pub network: Option<RelayNetwork>,
-    /// What refused the call (`relay.denied` with outcome `denied` only). Without it the URL's host is not the
+    /// What refused the call (`relay.denied` and `git.denied` with outcome `denied` only). Without it the URL's host is not the
     /// secret's.
     pub refused_by: Option<RelayRefusal>,
-    /// The approval that let the call through (`apv_...`, `relay.attempt` and `relay.outcome` only): the event then
+    /// The approval that let it through (`apv_...`; for `relay.attempt`, `relay.outcome`, `git.push`,
+    /// `db.session.opened` and `aws.credentials.issued`): the event then
     /// names it (`request_id`) and who gave it (`approved_by`).
     pub approval_id: Option<String>,
 }
@@ -1000,17 +1001,27 @@ impl NewRelayEvent {
             ));
         }
         if self.refused_by.is_some()
-            && (self.kind != RelayEventKind::Denied || self.outcome != RelayOutcome::Denied)
+            && (!matches!(
+                self.kind,
+                RelayEventKind::Denied | RelayEventKind::GitDenied
+            ) || self.outcome != RelayOutcome::Denied)
         {
             return Err(ApiError::validation(
-                "`refused_by` is for `relay.denied` with outcome `denied` only",
+                "`refused_by` is for `relay.denied` and `git.denied` with outcome `denied` only",
             ));
         }
         if self.approval_id.is_some()
-            && !matches!(self.kind, RelayEventKind::Attempt | RelayEventKind::Outcome)
+            && !matches!(
+                self.kind,
+                RelayEventKind::Attempt
+                    | RelayEventKind::Outcome
+                    | RelayEventKind::GitPush
+                    | RelayEventKind::DbSessionOpened
+                    | RelayEventKind::AwsIssued
+            )
         {
             return Err(ApiError::validation(
-                "`approval_id` is for `relay.attempt` and `relay.outcome` only",
+                "`approval_id` is for a use of a secret, not for this kind",
             ));
         }
         // An issue names the credential and its expiry and nothing about an upstream call; no

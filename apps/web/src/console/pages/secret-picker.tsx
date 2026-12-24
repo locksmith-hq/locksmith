@@ -20,7 +20,7 @@ function SecretRow({ s }: { s: Secret }) {
         <span className="truncate text-xs text-muted-foreground">
           {s.project} · {s.env}
           {s.cloudRole
-            ? " · AWS role"
+            ? " · Cloud role"
             : s.version === 0 && <span className="text-(--warning-text)"> · No value yet</span>}
         </span>
       </span>

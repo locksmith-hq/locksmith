@@ -27,6 +27,7 @@ import {
   type OAuthFlow,
   type OAuthFlowStarted,
   type AwsRoleSetup,
+  type GcpAccessSetup,
   type GcpServiceAccountSetup,
   type GithubAppStatus,
   type GithubAppSetupStarted,
@@ -1072,6 +1073,16 @@ export const remote = {
     const role = { role_arn: roleArn, region };
     const at = [id("project", project), id("env", `${project}/${env}`), secretId] as const;
     return (await api!.testSecretAwsRole(...at, role)).account_id;
+  },
+  /** What a Google Cloud project must trust to let agents in with a cloud role. */
+  secretGcpAccess(project: string, env: string, secretId: string): Promise<GcpAccessSetup> {
+    return api!.getSecretGcpAccess(id("project", project), id("env", `${project}/${env}`), secretId);
+  },
+  /** Has the gateway sign in to Google Cloud once, for a cloud role. Returns the number of the project it reached. */
+  async testGcpAccess(project: string, env: string, secretId: string, provider: string, account: string) {
+    const access = { provider, ...(account ? { service_account: account } : {}) };
+    const at = [id("project", project), id("env", `${project}/${env}`), secretId] as const;
+    return (await api!.testSecretGcpAccess(...at, access)).project_number;
   },
   /** The next version of a secret, sealed in this browser the same way. Returns its number. */
   async newVersion(project: string, env: string, secretId: string, current: number, value: string) {

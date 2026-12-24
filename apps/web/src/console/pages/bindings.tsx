@@ -39,7 +39,7 @@ import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
 import { providerIcon } from "@locksmith/integrations";
 import { useEffect, useState } from "react";
 import { Dropdown, Option } from "../../Dropdown";
-import { TestCloudRole } from "../CloudRole";
+import { TestCloudRole, TestGcpAccess } from "../CloudRole";
 import { FormSteps } from "../FormSteps";
 import { Modal, ModalDescription, ModalTitle } from "../Modal";
 import { learnNew, send, write } from "../live";
@@ -66,6 +66,7 @@ import {
   nameFromHost,
   pairFor,
   problems,
+  providerName,
   HEADER_AUTH,
   secretsOf,
   sourceLabel,
@@ -85,16 +86,21 @@ import { SecretPicker } from "./secret-picker";
 
 // MCP servers are connected on their own page (MCP servers), with rules per tool: the API refuses a new `mcp` binding.
 const ORDER: BindingKind[] = ["http", "git", "aws"];
-const KIND_ICON = KIND_ICONS as Record<BindingKind, KindIconComponent>;
+/** What a cloud role signs in to. */
+const CLOUDS: BindingKind[] = ["aws", "gcp"];
+/** The kit's name of a kind's icon: every cloud has the same one. */
+const iconOf = (kind: BindingKind) => (kind === "gcp" ? "aws" : kind);
+const KIND_ICON = { ...KIND_ICONS, gcp: KIND_ICONS["aws"] } as Record<BindingKind, KindIconComponent>;
 const KIND_ABOUT: Record<BindingKind, string> = {
   http: "Any https API, like Stripe or Jira.",
   mcp: "A remote MCP server agents use as tools.",
   git: "Clone, fetch or push repositories.",
   aws: "Short-lived credentials from a role.",
+  gcp: "Google APIs, through a workload identity provider.",
 };
 
-/** A binding's kind as one row, where the kind cannot change: when editing, and for an AWS role (`note`). */
-function KindRow({ kind, where, note }: { kind: BindingKind; where?: string; note?: string }) {
+/** A binding's kind as one row, where the kind cannot change. */
+function KindRow({ kind, where }: { kind: BindingKind; where?: string }) {
   const I = KIND_ICON[kind];
   return (
     <Item variant="outline" className="flex-nowrap gap-3 px-3 py-2.5">
@@ -106,7 +112,7 @@ function KindRow({ kind, where, note }: { kind: BindingKind; where?: string; not
         <span className="truncate text-xs text-muted-foreground">
           {where
             ? `${kindLabel(kind)}. The address is the domain's.`
-            : (note ?? `${KIND_ABOUT[kind]} Set when the binding was made.`)}
+            : `${KIND_ABOUT[kind]} Set when the binding was made.`}
         </span>
       </span>
     </Item>
@@ -337,6 +343,10 @@ function Summary({ f, secret, nameOf }: { f: Fields; secret: string; nameOf: (id
     lines.push(`Agents can clone and fetch ${where}${f.push ? ", and push to it" : ""}.`);
     lines.push(`The gateway sends ${secret} as the password over https. The agent never sees it.`);
     if (!f.push) lines.push("Pushing is refused.");
+  } else if (f.kind === "gcp") {
+    const as = f.account.trim();
+    lines.push(`The gateway signs in to Google Cloud${as ? ` as ${as}` : ""} with its own identity. No key is stored.`);
+    lines.push("It adds a token to each call to a Google API. No Google credential reaches the agent.");
   } else {
     const role = `${f.roleArn.trim() || "the role"} in ${f.region || "the region"}`;
     lines.push(
@@ -412,14 +422,18 @@ function BindingPanel({
   const errs = problems(f);
   const err = (k: FieldName) => (tried.includes(k) ? errs[k] : undefined);
   const title = editing ? `Edit ${start.name}` : at ? `Add a secret to ${at.label}` : "Add a binding";
-  // On another kind of domain a cloud role has nothing to send.
-  const offered = secs.filter((s) => !bound.includes(s.id) && !(at && at.fields.kind !== "aws" && s.cloudRole));
+  // A cloud role has nothing to send to another kind of domain, and Google Cloud takes nothing else.
+  const fits = (s: Secret) =>
+    !at?.fields.kind || (s.cloudRole ? CLOUDS.includes(at.fields.kind) : at.fields.kind !== "gcp");
+  const offered = secs.filter((s) => !bound.includes(s.id) && fits(s));
   const valued = secs.filter((s) => s.id !== f.secretId && !s.cloudRole);
 
   const nameOf = (id: string) => secs.find((x) => x.id === id)?.name ?? "a secret";
   const pick = (s: Secret) => {
+    // Which cloud a role is in shows only when its name says so; the next step asks.
+    const cloud = /gcp|google/i.test(s.name) ? "gcp" : "aws";
     let g: Guess | null = s.cloudRole
-      ? { from: "AWS", kind: "aws", name: "aws", patch: { kind: "aws" } }
+      ? { from: cloud === "gcp" ? "its name" : "AWS", kind: cloud, name: cloud, patch: { kind: cloud } }
       : guessFor(s.name, hosts);
     // A sibling saved apart (JIRA_TOKEN with JIRA_USER, X_CLIENT_SECRET with X_CLIENT_ID) means Basic or OAuth.
     const catalog = g?.patch.header !== undefined;
@@ -474,7 +488,7 @@ function BindingPanel({
     <Modal onClose={onClose} wide>
       <FormSteps
         label={title}
-        icon={editing && <KindIcon kind={f.kind} />}
+        icon={editing && <KindIcon kind={iconOf(f.kind)} />}
         header={
           <>
             <ModalTitle>{title}</ModalTitle>
@@ -523,17 +537,13 @@ function BindingPanel({
           },
           {
             name: "Destination",
-            check: passes("origin", "host", "repos", "role", "region"),
+            check: passes("origin", "host", "repos", "role", "region", "provider", "account"),
             body: (
               <>
-                {editing || at || f.cloudRole ? (
+                {editing || at ? (
                   <Field>
                     <FieldLabel>Connects to</FieldLabel>
-                    <KindRow
-                      kind={f.kind}
-                      where={at?.label}
-                      note={!editing && f.cloudRole ? "The secret is an AWS role, so it signs in to AWS." : undefined}
-                    />
+                    <KindRow kind={f.kind} where={at?.label} />
                   </Field>
                 ) : (
                   <FieldSet>
@@ -541,18 +551,27 @@ function BindingPanel({
                     <Cards
                       name="kind"
                       value={f.kind}
-                      onChange={(kind) => set({ kind })}
-                      options={ORDER.map((id) => ({
+                      onChange={(kind) =>
+                        // A name nobody typed follows the cloud.
+                        set({ kind, ...(f.cloudRole && !named ? { name: uniqueName(kind, taken) } : {}) })
+                      }
+                      options={(f.cloudRole ? CLOUDS : ORDER).map((id) => ({
                         id,
                         title: kindLabel(id),
                         about: KIND_ABOUT[id],
                         icon: KIND_ICON[id],
                       }))}
                     />
-                    <FieldDescription>
-                      An MCP server? Connect it under <a href="#/access/mcp-servers">Smith MCP</a>, where you choose
-                      which agents may use which tools.
-                    </FieldDescription>
+                    {f.cloudRole ? (
+                      <FieldDescription>
+                        The secret is a cloud role: it has no value to send, so it only signs in to a cloud.
+                      </FieldDescription>
+                    ) : (
+                      <FieldDescription>
+                        An MCP server? Connect it under <a href="#/access/mcp-servers">Smith MCP</a>, where you choose
+                        which agents may use which tools.
+                      </FieldDescription>
+                    )}
                   </FieldSet>
                 )}
 
@@ -647,6 +666,37 @@ function BindingPanel({
                     roleArn={f.roleArn.trim()}
                     region={f.region.trim()}
                     ready={!errs.role && !errs.region}
+                  />
+                )}
+
+                {f.kind === "gcp" && (
+                  <>
+                    <TextField
+                      id="binding-provider"
+                      required
+                      label="Provider"
+                      placeholder="projects/123/locations/global/workloadIdentityPools/locksmith/providers/gateway"
+                      value={f.provider}
+                      error={err("provider")}
+                      onChange={(provider) => set({ provider })}
+                    />
+                    <TextField
+                      id="binding-account"
+                      label="Service account"
+                      placeholder="agents@your-project.iam.gserviceaccount.com"
+                      value={f.account}
+                      error={err("account")}
+                      onChange={(account) => set({ account })}
+                    />
+                  </>
+                )}
+                {f.kind === "gcp" && secret && (
+                  <TestGcpAccess
+                    key={`${secret.id} ${f.provider} ${f.account}`}
+                    s={secret}
+                    provider={providerName(f)}
+                    account={f.account.trim()}
+                    ready={!errs.provider && !errs.account}
                   />
                 )}
 
@@ -900,7 +950,7 @@ function DomainIcon({ domain }: { domain: Domain }) {
   if (mark) return <BrandIcon svg={mark.svg} mono={mark.mono} size={16} className="shrink-0" />;
   const src = faviconUrl(domain, setting("VITE_FAVICONS") === "1");
   if (failed || !src)
-    return <KindIcon kind={domain.kinds[0] ?? "http"} className="size-4 shrink-0 text-muted-foreground" />;
+    return <KindIcon kind={iconOf(domain.kinds[0] ?? "http")} className="size-4 shrink-0 text-muted-foreground" />;
   return (
     <img
       src={src}
@@ -921,7 +971,7 @@ function Kinds({ kinds }: { kinds: BindingKind[] }) {
     <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
       {kinds.map((k) => (
         <span key={k} className="inline-flex items-center gap-1">
-          <KindIcon kind={k} className="size-3" />
+          <KindIcon kind={iconOf(k)} className="size-3" />
           {kindLabel(k)}
         </span>
       ))}
@@ -954,7 +1004,7 @@ function DomainPanel({
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        <SheetHeader icon={<KindIcon kind={d.kinds[0] ?? "http"} />}>
+        <SheetHeader icon={<KindIcon kind={iconOf(d.kinds[0] ?? "http")} />}>
           <SheetTitle className="mono truncate">{d.label}</SheetTitle>
           <SheetDescription>
             {n} {n === 1 ? "secret" : "secrets"}

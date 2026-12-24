@@ -100,7 +100,7 @@ describe("binding form", () => {
     expect(problem({ ...ok, template: "Bearer" })).toMatch(/\{secret\}/);
     expect(problem({ ...ok, kind: "git", repoPrefix: "a/b/c" })).toMatch(/^Repositories/);
     expect(problem({ ...ok, kind: "aws", roleArn: "nope" })).toMatch(/^Role/);
-    expect(problem({ ...ok, cloudRole: true })).toMatch(/only signs in to AWS/);
+    expect(problem({ ...ok, cloudRole: true })).toMatch(/only signs in to AWS or Google Cloud/);
   });
 
   it("says where a binding sends the secret and how, without any value", () => {
@@ -258,6 +258,26 @@ describe("binding source", () => {
     expect(uniqueName("stripe", ["stripe", "stripe-2"])).toBe("stripe-3");
     expect(uniqueName("jira", ["stripe"])).toBe("jira");
   });
+});
+
+test("a Google binding is read back as it was saved, and belongs to its project", () => {
+  const spec = {
+    secret_id: S,
+    provider: "projects/123/locations/global/workloadIdentityPools/locksmith/providers/gateway",
+    service_account: "reports@acme.iam.gserviceaccount.com",
+  };
+  const b = { id: "b", kind: "gcp" as const, name: "google", spec };
+  const f = fieldsOf(b);
+  expect(problem(f)).toBeNull();
+  expect(specOf(f)).toEqual(spec);
+  // The subject has access itself when no account is named.
+  expect(specOf({ ...f, account: " " })).toEqual({ secret_id: S, provider: spec.provider });
+  expect(problem({ ...f, cloudRole: false })).toMatch(/needs a cloud role/);
+  expect(problem({ ...f, account: "me@example.com" })).toMatch(/service account's email/);
+  expect(domainOf(b)).toEqual({ key: "gcp:123", label: "Google Cloud project 123" });
+  expect(targetOf(b)).toBe(spec.provider);
+  expect(hostOf(b)).toBeNull();
+  expect(signInOf(b)).toBe("reports@acme.iam.gserviceaccount.com, calls signed in by the gateway");
 });
 
 test("a binding's host comes from its origin, URL or host; an AWS role has none", () => {

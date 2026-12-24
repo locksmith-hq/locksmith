@@ -3028,7 +3028,7 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
                       {s.env}
                     </TableCell>
                     <TableCell>
-                      {s.cloudRole ? <Badge variant="outline">AWS role</Badge> : <Version n={s.version} />}
+                      {s.cloudRole ? <Badge variant="outline">Cloud role</Badge> : <Version n={s.version} />}
                     </TableCell>
                     <TableCell>
                       <When at={s.updated} />
@@ -3926,7 +3926,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
             disabled={addingRole || prodLocked}
           >
             <Icon name="aws" />
-            Add AWS role
+            Add cloud role
           </Button>
         )}
         <Button
@@ -4019,7 +4019,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
             setAddingRole(false);
             setQ("");
             setOpen(sid);
-            toast.success(`Added ${name}`, { description: "Now make the role in AWS that trusts Locksmith." });
+            toast.success(`Added ${name}`, { description: "Now set up your cloud to trust Locksmith." });
           }}
         />
       )}
@@ -4109,7 +4109,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
                       )}
                     </TableCell>
                     <TableCell>
-                      {s.cloudRole ? <Badge variant="outline">AWS role</Badge> : <Version n={s.version} />}
+                      {s.cloudRole ? <Badge variant="outline">Cloud role</Badge> : <Version n={s.version} />}
                     </TableCell>
                     <TableCell>
                       <When at={s.updated} />

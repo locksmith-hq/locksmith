@@ -63,7 +63,7 @@ test("a new secret's value is sealed before it leaves the browser", async () => 
   expect(JSON.stringify(api.asked.map((a) => a.body))).not.toContain("canary-value");
 });
 
-test("an AWS role is added with no value, says what to trust, and signs in to AWS only", async () => {
+test("a cloud role is added with no value and says what AWS and Google Cloud must trust", async () => {
   api.answers["GET /v1/integrations/aws-role"] = { available: true, external_id: "org_1", template: "" };
   api.answers[`POST ${secrets}`] = { id: "sec_role", name: "AWS_DEPLOY", cloud_role: true };
   api.answers[`GET ${secrets}/:id/aws-role`] = {
@@ -72,9 +72,14 @@ test("an AWS role is added with no value, says what to trust, and signs in to AW
     external_id: "sec_role",
     template: "Resources: {}",
   };
+  api.answers[`GET ${secrets}/:id/gcp-access`] = {
+    available: true,
+    issuer: "https://gateway.test/v1/workload/org_1",
+    subject: "sec_role",
+  };
   const { user } = await t.openConsole("#/secrets/shop/secrets/development");
-  await user.click(await screen.findByRole("button", { name: "Add AWS role" }));
-  const form = await screen.findByRole("form", { name: "Add an AWS role" });
+  await user.click(await screen.findByRole("button", { name: "Add cloud role" }));
+  const form = await screen.findByRole("form", { name: "Add a cloud role" });
   // A refusal is said in the form, and nothing is added.
   const made = api.answers[`POST ${secrets}`];
   api.answers[`POST ${secrets}`] = () => new Refused(403, "about:blank", "Project admins only");
@@ -86,8 +91,11 @@ test("an AWS role is added with no value, says what to trust, and signs in to AW
 
   expect(await screen.findByLabelText("External ID")).toHaveValue("sec_role");
   expect(screen.getByLabelText("Trusted principal")).toHaveValue("arn:aws:iam::111122223333:role/gateway");
+  await user.click(screen.getByRole("radio", { name: "Google Cloud" }));
+  expect(screen.getByLabelText("Issuer")).toHaveValue("https://gateway.test/v1/workload/org_1");
+  expect(screen.getByTestId("gcp-access-trust")).toHaveTextContent('/subject/sec_role"');
   expect(api.to("POST", secrets).at(-1)!.body).toEqual({ name: "AWS_DEPLOY", cloud_role: true });
-  expect(t.rowOf("AWS_DEPLOY")).toHaveTextContent("AWS role");
+  expect(t.rowOf("AWS_DEPLOY")).toHaveTextContent("Cloud role");
   await user.click(menuOf("AWS_DEPLOY"));
   expect(await screen.findByRole("menuitem", { name: "Delete" })).toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: "New version" })).toBeNull();

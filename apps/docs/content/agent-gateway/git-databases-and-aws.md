@@ -48,6 +48,18 @@ never leaves the gateway.
 Credentials from the gateway need a grant that allows delegation and a binding that allows issuing them. The
 credentials are visible to the process that receives them for their lifetime, so keep it short.
 
+### AWS with no stored access key
+
+The gateway can assume a role in your AWS account with its own AWS identity, so no access key exists to store or rotate.
+On Locksmith Cloud it has one. A self-hosted gateway needs an AWS identity, named in `LOCKSMITH_AWS_TRUST_PRINCIPAL`
+([settings](../self-hosting/settings.md)).
+
+1. In the project's **Secrets**, open the environment and choose **Add AWS role**. A project admin can do this.
+2. Create the role in AWS. It must trust the principal shown and require the external ID shown, which belongs to this one
+   role. The CloudFormation template makes it: its managed policies are the most any agent can do with the role.
+3. In **Agent Gateway**, **Bindings**, add a binding with that secret and paste the role's ARN.
+4. Give agents access to it, as to any secret. Limits and approvals apply to it too.
+
 ## Limit what an agent can do
 
 Open the agent in the console, choose **Limit what this agent can do**, and pick what it can do without asking:

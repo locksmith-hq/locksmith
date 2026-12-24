@@ -63,6 +63,39 @@ test("a new secret's value is sealed before it leaves the browser", async () => 
   expect(JSON.stringify(api.asked.map((a) => a.body))).not.toContain("canary-value");
 });
 
+test("an AWS role is added with no value, says what to trust, and signs in to AWS only", async () => {
+  api.answers["GET /v1/integrations/aws-role"] = { available: true, external_id: "org_1", template: "" };
+  api.answers[`POST ${secrets}`] = { id: "sec_role", name: "AWS_DEPLOY", cloud_role: true };
+  api.answers[`GET ${secrets}/:id/aws-role`] = {
+    available: true,
+    principal: "arn:aws:iam::111122223333:role/gateway",
+    external_id: "sec_role",
+    template: "Resources: {}",
+  };
+  const { user } = await t.openConsole("#/secrets/shop/secrets/development");
+  await user.click(await screen.findByRole("button", { name: "Add AWS role" }));
+  const form = await screen.findByRole("form", { name: "Add an AWS role" });
+  // A refusal is said in the form, and nothing is added.
+  const made = api.answers[`POST ${secrets}`];
+  api.answers[`POST ${secrets}`] = () => new Refused(403, "about:blank", "Project admins only");
+  await user.type(within(form).getByLabelText("Name"), "aws deploy");
+  await user.click(within(form).getByRole("button", { name: "Add role" }));
+  expect(await within(form).findByText(/Project admins only/)).toBeInTheDocument();
+  api.answers[`POST ${secrets}`] = made;
+  await user.click(within(form).getByRole("button", { name: "Add role" }));
+
+  expect(await screen.findByLabelText("External ID")).toHaveValue("sec_role");
+  expect(screen.getByLabelText("Trusted principal")).toHaveValue("arn:aws:iam::111122223333:role/gateway");
+  expect(api.to("POST", secrets).at(-1)!.body).toEqual({ name: "AWS_DEPLOY", cloud_role: true });
+  expect(t.rowOf("AWS_DEPLOY")).toHaveTextContent("AWS role");
+  await user.click(menuOf("AWS_DEPLOY"));
+  expect(await screen.findByRole("menuitem", { name: "Delete" })).toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: "New version" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Share by link" })).toBeNull();
+  await user.keyboard("{Escape}");
+  api.answers[`POST ${secrets}`] = { id: "sec_new", name: "API_KEY", seal_ref: "seal-ref-new" };
+});
+
 test("a refused deletion keeps the secret on the page and says why", async () => {
   api.answers[`DELETE ${secrets}/:id`] = () => new Refused(403, "about:blank", "Only an admin may delete it");
   const { user } = await t.openConsole("#/secrets/shop/secrets/development");

@@ -43,6 +43,16 @@ const FORMS: Form[] = [
     open: ["Actions for STRIPE_SECRET_KEY", "Share by link"],
   },
   {
+    file: "CloudRole.tsx",
+    name: "Add an AWS role",
+    at: "#/secrets/acme-api/secrets/development",
+    open: ["Add AWS role"],
+    fill: async (form, _page, measure) => {
+      await form.getByLabel("Name").fill("9 not a name");
+      await measure();
+    },
+  },
+  {
     file: "Grants.tsx",
     name: "Give access",
     at: "#/access/grants",

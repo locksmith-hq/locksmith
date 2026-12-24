@@ -111,6 +111,15 @@ test("a decoy is not counted as one of the workspace's secrets", () => {
   expect(with_.idle).toBe(dashboardOf(input).idle);
 });
 
+test("an old AWS role is a secret, but has no value to rotate", () => {
+  const role = { ...secret("api", now - 200 * d, null), cloudRole: true };
+  const with_ = dashboardOf({ ...input, secrets: [...input.secrets, role] });
+  expect(with_.secrets).toBe(4);
+  expect(with_.ages).toEqual(data.ages);
+  expect(with_.banners).toEqual(data.banners);
+  expect(dashboardOf({ ...input, secrets: [role] }).charts.ages).toBe(false);
+});
+
 test("a new workspace draws no empty chart", () => {
   const empty = dashboardOf({ ...input, sessions: [], secrets: [], members: [member("Owner", now)] });
   expect(empty.charts).toEqual({ sessions: false, ages: false, roles: false, projects: false, agents: false });

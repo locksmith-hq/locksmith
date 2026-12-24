@@ -42,17 +42,18 @@ export function Copyable({ id, label, value }: { id: string; label: string; valu
   );
 }
 
-/** Shown above the Role ARN field when the IAM role sign-in is picked. */
-export function AwsRoleTrust({ setup, provider, id }: { setup: AwsRoleSetup; provider: string; id: string }) {
+/** What the role must trust: for a sync's connection to `provider`, or (none) for a role agents get credentials of. */
+export function AwsRoleTrust({ setup, provider, id }: { setup: AwsRoleSetup; provider?: string; id: string }) {
   const href = `data:application/x-yaml;charset=utf-8,${encodeURIComponent(setup.template)}`;
-  const quick = quickCreateUrl(setup, provider);
+  const quick = provider ? quickCreateUrl(setup, provider) : null;
   return (
     <div className="grid gap-4" data-testid="aws-role-trust">
       <Copyable id={`${id}-principal`} label="Trusted principal" value={setup.principal ?? ""} />
       <Copyable id={`${id}-external-id`} label="External ID" value={setup.external_id} />
       <FieldDescription>
-        Create a role in your AWS account that trusts this principal and requires this external ID, then paste its ARN
-        in the next step. The template makes one with access to the name prefix or path you choose only.
+        {provider
+          ? "Create a role in your AWS account that trusts this principal and requires this external ID, then paste its ARN in the next step. The template makes one with access to the name prefix or path you choose only."
+          : "Create a role in your AWS account that trusts this principal and requires this external ID. The template makes one with the managed policies you list: they are the most an agent can ever do with it."}
       </FieldDescription>
       <div className="flex flex-wrap gap-2">
         {quick && (
@@ -63,7 +64,7 @@ export function AwsRoleTrust({ setup, provider, id }: { setup: AwsRoleSetup; pro
           </Button>
         )}
         <Button asChild size="sm" variant="outline">
-          <a href={href} download="locksmith-sync-role.yaml">
+          <a href={href} download={provider ? "locksmith-sync-role.yaml" : "locksmith-agent-role.yaml"}>
             Download CloudFormation template
           </a>
         </Button>

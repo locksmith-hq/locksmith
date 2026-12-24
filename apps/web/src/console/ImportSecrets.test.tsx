@@ -2,7 +2,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { ImportSecrets } from "./ImportSecrets";
 
-const existing = new Map([["EXISTING", { id: "sec_1", version: 3 }]]);
+const existing = new Map([
+  ["EXISTING", { id: "sec_1", version: 3 }],
+  ["AWS_DEPLOY", { id: "sec_2", version: 0, cloudRole: true }],
+]);
 
 function open(onImported = vi.fn(), onClose = vi.fn()) {
   render(<ImportSecrets open onClose={onClose} project="web" env="dev" existing={existing} onImported={onImported} />);
@@ -32,6 +35,18 @@ test("replacing existing secrets adds a new version", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
   fireEvent.click(screen.getByRole("switch"));
   expect(screen.getByText("New version")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Import 1 secret" }));
+  await waitFor(() => expect(onImported).toHaveBeenCalled());
+  expect(onImported.mock.calls[0]![0]).toEqual([{ name: "EXISTING", id: "sec_1", version: 4, isNew: false }]);
+});
+
+test("an AWS role's name is skipped, also when existing secrets are replaced", async () => {
+  const { onImported } = open();
+  fireEvent.change(screen.getByLabelText("Paste"), { target: { value: "EXISTING=v4\nAWS_DEPLOY=x" } });
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
+  fireEvent.click(screen.getByRole("switch"));
+  expect(screen.getByText("AWS role, has no value")).toBeTruthy();
+  expect(screen.getByText("1 to import, 1 skipped.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Import 1 secret" }));
   await waitFor(() => expect(onImported).toHaveBeenCalled());
   expect(onImported.mock.calls[0]![0]).toEqual([{ name: "EXISTING", id: "sec_1", version: 4, isNew: false }]);

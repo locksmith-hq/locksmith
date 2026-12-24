@@ -481,7 +481,7 @@ function useCredentialSecrets(servers: readonly McpServer[], except?: string) {
     ...bindings.map((b) => String(b.spec["secret_id"] ?? "")),
     ...servers.filter((s) => s.id !== except && s.secret_id).map((s) => s.secret_id!),
   ]);
-  return { all: secs, offered: secs.filter((s) => !used.has(s.id)) };
+  return { all: secs, offered: secs.filter((s) => !used.has(s.id) && !s.cloudRole) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

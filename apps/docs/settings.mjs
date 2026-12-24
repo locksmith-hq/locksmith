@@ -206,7 +206,7 @@ export const settings = [
     group: "server",
     default: "unset: AWS connections sign in with an access key only",
     meaning:
-      "The AWS identity the gateway signs in to AWS with (an IAM role or user ARN, or an account id). Set it to offer the IAM role sign-in for AWS connections: the console shows it as the principal a customer's role trusts, with the workspace id as the external id. The gateway takes its own credentials from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or from the ECS or EKS Pod Identity credentials endpoint.",
+      "The AWS identity the gateway signs in to AWS with (an IAM role or user ARN, or an account id). Set it to offer the IAM role sign-in for AWS connections, and AWS roles for agents: the console shows it as the principal a customer's role trusts, with the workspace id (a connection) or the secret's id (an agent's role) as the external id. The gateway takes its own credentials from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or from the ECS or EKS Pod Identity credentials endpoint.",
   },
   {
     name: "LOCKSMITH_AWS_TEMPLATE_URL",

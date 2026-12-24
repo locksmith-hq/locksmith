@@ -28,6 +28,8 @@ serde_json = { workspace = true }
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 # Validates the `ls.session_id` baggage value.
 uuid = { workspace = true }
+# The tokens of `auth::ServiceTokens`, and a client secret (`auth::basic`).
+secrecy = "0.10"
 # The process-wide rustls provider installed before the OTLP client is built (see `init`).
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 # Runs the blocking metrics push of `flush_metrics` off the request's task, with a time limit; `signal` and
@@ -40,7 +42,6 @@ governor = { version = "0.10.4", default-features = false, features = ["std"] }
 
 # Reads an OAuth client's HTTP Basic credentials (`auth::basic`).
 base64 = "0.23"
-secrecy = "0.10"
 url = "2"
 zeroize = "1.9.1"
 

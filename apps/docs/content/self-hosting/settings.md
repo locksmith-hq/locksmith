@@ -151,11 +151,11 @@ The server makes each of these once, in `/data/keys` on the `data` volume, and r
 | Setting | Default | Meaning |
 |---|---|---|
 | `LOCKSMITH_LOCAL_KEK` *secret* | file `local-kek` | The key that wraps every secret's data key. Without it no secret can be opened. The gateway reads it too. |
-| `LOCKSMITH_AGENT_SIGNING_KEY` *secret* | file `agent-signing-key` | Signs agent tokens. |
-| `LOCKSMITH_CORE_SEAL_SIGNING_KEY` *secret* | file `seal-signing-key` | Signs each environment's seal key. The console checks seal keys against its public half before sealing a value. |
+| `LOCKSMITH_AGENT_SIGNING_KEY` *secret* | file `agent-signing-key` | Signs agent tokens, and protects the secrets of authenticator apps. To replace it without breaking anything, set two values separated by a comma for a while: the first is used, both are trusted. Start with `old,new`, then `new,old`, then `new`, and restart after each step. At the second step the authenticator secrets move to the new key. |
+| `LOCKSMITH_CORE_SEAL_SIGNING_KEY` *secret* | file `seal-signing-key` | Signs each environment's seal key. The console checks seal keys against its public half before sealing a value. Replaced in the same three steps as `LOCKSMITH_AGENT_SIGNING_KEY`; after the last one each seal key is made again when it is next needed. |
 | `LOCKSMITH_LOCAL_CHECKPOINT_KEY` *secret* | file `checkpoint-ed25519` | Signs audit log checkpoints (Ed25519). |
 | `LOCKSMITH_AUDIT_CHECKPOINT_ML_DSA_SEED` *secret* | file `checkpoint-ml-dsa` | Signs audit log checkpoints with the post-quantum ML-DSA-65 key, next to the Ed25519 signature. |
-| `LOCKSMITH_GATEWAY_SERVICE_TOKEN` *secret* | file `gateway-service-token` | The token the gateway presents to the server. Both read the same file. At least 32 characters. |
+| `LOCKSMITH_GATEWAY_SERVICE_TOKEN` *secret* | file `gateway-service-token` | The token the gateway presents to the server. Both read the same file. At least 32 characters. Replaced in the same three steps as `LOCKSMITH_AGENT_SIGNING_KEY`, on the server and the gateway. |
 | `LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_KEY` *secret* | file `short-lived-store-key` | Names and seals the agents' short-lived credentials the gateway keeps in the store (`LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_URL`). At least 32 characters. |
 | `LOCKSMITH_APP_DB_PASSWORD` *secret* | file `db-app-password` | The request role's database password, set on the role at each start. Not used when `DATABASE_URL` is set. |
 

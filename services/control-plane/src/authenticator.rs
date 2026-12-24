@@ -7,10 +7,13 @@
 //! a step-up) takes the app's.
 //!
 //! A code works once (`last_step`), and [`MAX_TRIES`] wrong ones stop every try for [`LOCK`]. The secret is encrypted
-//! under [`ls_agent_token::AgentTokenSigner::account_key`]. When that key was replaced the secret cannot be read: the
-//! authenticator then counts as not set up, so the user falls back to the code by email. Where none can be sent, the
-//! recovery codes still work, so nobody is locked out.
+//! under [`AgentTokenSigner::account_key`]. While that key is being replaced a secret under the old one still opens, and
+//! is sealed under the new one then ([`reseal_all`] does it for everyone). Once no key here opens it, the authenticator
+//! counts as not set up, so the user falls back to the code by email. Where none can be sent, the recovery codes still
+//! work, so nobody is locked out.
 //! The secret and the recovery codes are shown once and are never logged.
+
+use std::sync::Arc;
 
 use aws_lc_rs::hmac;
 use data_encoding::BASE32_NOPAD;
@@ -22,9 +25,11 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::agent_token::AgentTokenSigner;
 use crate::app::AppState;
 use crate::audit;
 use crate::db::sql::{self, PgConnection, Row};
+use crate::db::{Database, DbReadiness};
 use crate::problem::{ApiError, Kind};
 use crate::second_step::{self, SignInKey};
 use crate::users;
@@ -158,7 +163,7 @@ impl Live {
 /// The user's authenticator, locked for the transaction, unless none is set up.
 async fn live(
     c: &mut PgConnection,
-    key: &SecretKey32,
+    signer: &AgentTokenSigner,
     user_id: Uuid,
 ) -> Result<Option<Live>, ApiError> {
     let row = sql::query(
@@ -167,12 +172,29 @@ async fn live(
          FROM authenticators WHERE user_id = $1 AND removed_at IS NULL FOR UPDATE",
     )
     .bind(user_id)
-    .fetch_optional(c)
+    .fetch_optional(&mut *c)
     .await?;
     let Some(r) = row else { return Ok(None) };
     let id: Uuid = r.try_get("id")?;
     let stored: Vec<u8> = r.try_get("sealed_secret")?;
-    let secret = open(key, user_id, id, &stored);
+    let mut secret = None;
+    for (n, key) in signer.account_keys().enumerate() {
+        let Some(opened) = open(key, user_id, id, &stored) else {
+            continue;
+        };
+        // Sealed under the key being replaced: seal it under the new one while the row is locked.
+        if n > 0 {
+            let sealed = seal(signer.account_key(), user_id, id, &opened[..])
+                .ok_or_else(|| ApiError::bare(Kind::Internal))?;
+            sql::query("UPDATE authenticators SET sealed_secret = $2 WHERE id = $1")
+                .bind(id)
+                .bind(sealed)
+                .execute(&mut *c)
+                .await?;
+        }
+        secret = Some(opened);
+        break;
+    }
     if secret.is_none() {
         tracing::warn!("authenticator secret not readable with this server's key");
     }
@@ -188,6 +210,63 @@ async fn live(
         set_up_in: r.try_get("set_up_in")?,
         has_email: r.try_get("has_email")?,
     }))
+}
+
+/// How many users [`reseal_all`] reads at a time.
+const RESEAL_PAGE: i32 = 500;
+
+/// Seal every authenticator secret that is still under a key being replaced under the current one, so the old key can
+/// be dropped and nobody has to set up their app again. Returns how many users have an authenticator. Safe to repeat.
+pub async fn reseal_all(db: &Database, signer: Arc<AgentTokenSigner>) -> Result<usize, ApiError> {
+    let mut after = Uuid::nil();
+    let mut seen = 0;
+    loop {
+        let users: Vec<Uuid> = db
+            .with_account(Uuid::nil(), move |c| {
+                Box::pin(async move {
+                    Ok::<_, ApiError>(
+                        sql::query_scalar("SELECT authenticator_owners($1, $2)")
+                            .bind(after)
+                            .bind(RESEAL_PAGE)
+                            .fetch_one(c)
+                            .await?,
+                    )
+                })
+            })
+            .await?;
+        let Some(last) = users.last() else {
+            return Ok(seen);
+        };
+        after = *last;
+        seen += users.len();
+        for user_id in users {
+            let signer = signer.clone();
+            db.with_account(user_id, move |c| {
+                Box::pin(async move { live(c, &signer, user_id).await.map(|_| ()) })
+            })
+            .await?;
+        }
+    }
+}
+
+/// [`reseal_all`] once the migrations are applied, retried while the database does not answer.
+pub(crate) async fn reseal_when_ready(
+    db: Database,
+    readiness: Arc<DbReadiness>,
+    signer: Arc<AgentTokenSigner>,
+) {
+    loop {
+        if readiness.is_migrated()
+            && let Ok(users) = reseal_all(&db, signer.clone()).await
+        {
+            tracing::info!(
+                count = users,
+                "authenticator secrets are sealed under the current agent signing key"
+            );
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
 }
 
 /// A user's authenticator, as the account page shows it.
@@ -207,9 +286,7 @@ pub async fn status(state: &AppState, user_id: Uuid) -> Result<Option<Status>, A
         .db()
         .with_account(user_id, move |c| {
             Box::pin(async move {
-                let row = live(c, signer.account_key(), user_id)
-                    .await?
-                    .filter(|l| l.is_on(mail));
+                let row = live(c, &signer, user_id).await?.filter(|l| l.is_on(mail));
                 Ok::<_, ApiError>(row.and_then(|l| {
                     l.confirmed_at.map(|added_at| Status {
                         added_at,
@@ -271,7 +348,7 @@ pub async fn begin(
         .db()
         .with_account(user_id, move |c| {
             Box::pin(async move {
-                if live(c, signer.account_key(), user_id)
+                if live(c, &signer, user_id)
                     .await?
                     .is_some_and(|l| l.is_on(mail))
                 {
@@ -334,7 +411,7 @@ pub async fn confirm(
         .with_account(user_id, move |c| {
             Box::pin(async move {
                 let now = OffsetDateTime::now_utc();
-                let Some(l) = live(c, signer.account_key(), user_id)
+                let Some(l) = live(c, &signer, user_id)
                     .await?
                     .filter(|l| {
                         l.confirmed_at.is_none()
@@ -421,7 +498,7 @@ pub async fn check(
         .db()
         .with_account(user_id, move |c| {
             Box::pin(async move {
-                let Some(l) = live(c, signer.account_key(), user_id)
+                let Some(l) = live(c, &signer, user_id)
                     .await?
                     .filter(|l| l.is_on(mail))
                 else {

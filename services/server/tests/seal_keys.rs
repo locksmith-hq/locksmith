@@ -19,7 +19,7 @@ use uuid::Uuid;
 async fn the_api_gets_a_key_the_core_signed_and_only_the_wrapped_private_half() {
     let kms = Arc::new(FakeKms::default());
     let core = core_state(kms.clone());
-    let verifying_key = core.seal_keys().unwrap().verifying_key();
+    let verifying_key = core.seal_keys().unwrap().verifying_keys().remove(0);
     let source = InProcessSealKeys::new(core.seal_keys().unwrap());
     let (org, env) = (Uuid::new_v4(), Uuid::new_v4());
 

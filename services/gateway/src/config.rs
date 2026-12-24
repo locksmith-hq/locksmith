@@ -190,6 +190,9 @@ pub struct Config {
     pub control_plane_url: Url,
     /// Presented to the control plane's internal material endpoint (S3 task 1).
     pub service_token: SecretString,
+    /// Accepted from the control plane too, while the token is being replaced: what follows the first comma of
+    /// [`ENV_SERVICE_TOKEN`].
+    pub service_tokens_also_accepted: Vec<SecretString>,
     /// Which KMS unwraps DEKs.
     pub unwrap: UnwrapConfig,
     /// The org and its bindings in [`OrgMode::Fixed`]; `None` in [`OrgMode::Token`].
@@ -899,6 +902,7 @@ impl Config {
                 _ => Err(ConfigError::Missing(var)),
             }
         };
+
         let token = |var: &'static str| -> Result<SecretString, ConfigError> {
             let v = required(var)?;
             if v.trim() != v || v.len() < MIN_TOKEN_BYTES {
@@ -911,7 +915,9 @@ impl Config {
         let bind: SocketAddr = bind.parse().map_err(|_| ConfigError::Invalid(ENV_BIND))?;
 
         let otlp_endpoint = get(ENV_OTLP_ENDPOINT).filter(|v| !v.trim().is_empty());
-        let service_token = token(ENV_SERVICE_TOKEN)?;
+        let service_tokens =
+            ls_service::auth::ServiceTokens::parse(&required(ENV_SERVICE_TOKEN)?, MIN_TOKEN_BYTES)
+                .ok_or(ConfigError::Invalid(ENV_SERVICE_TOKEN))?;
 
         let control_plane_url = Url::parse(&required(ENV_CONTROL_PLANE_URL)?)
             .ok()
@@ -1161,7 +1167,8 @@ impl Config {
             bind,
             otlp_endpoint,
             control_plane_url,
-            service_token,
+            service_token: service_tokens.presented,
+            service_tokens_also_accepted: service_tokens.also_accepted,
             unwrap,
             bindings,
             org_mode,

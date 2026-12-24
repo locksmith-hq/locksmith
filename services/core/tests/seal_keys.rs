@@ -178,6 +178,22 @@ async fn without_a_signing_key_nothing_is_provisioned() {
     assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
 }
 
+/// While the key is being replaced the first seed signs and both verifying keys and ids are given out.
+#[test]
+fn a_seal_signer_being_replaced_is_trusted_and_only_the_first_signs() {
+    let b64 = |b: u8| B64.encode([b; 32]);
+    let one = |b: u8| SealSigner::from_base64_seed(&b64(b)).unwrap();
+    let both = SealSigner::from_base64_seed(&format!("{},{}", b64(2), b64(1))).unwrap();
+    assert_eq!(both.id(), one(2).id());
+    assert_eq!(both.verifying_key(), one(2).verifying_key());
+    assert_eq!(both.trusted_ids(), [one(2).id(), one(1).id()]);
+    assert_eq!(
+        both.verifying_keys(),
+        [one(2).verifying_key(), one(1).verifying_key()]
+    );
+    assert!(SealSigner::from_base64_seed(&format!("{},", b64(1))).is_err());
+}
+
 /// The console's end-to-end tests pin this file as the dev verifying key (Node has no ML-DSA to derive it): it must be
 /// the hybrid public half of the compose core's dev-only seed (bytes 0x20..0x3f).
 #[test]

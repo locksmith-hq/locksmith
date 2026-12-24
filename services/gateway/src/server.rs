@@ -220,7 +220,7 @@ pub async fn prepare_with(
         .bindings
         .as_ref()
         .map_or(uuid::Uuid::nil(), |b| b.org_id);
-    let Ok(mut control_plane) = ControlPlane::new(
+    let Ok(control_plane) = ControlPlane::new(
         config.control_plane_url.clone(),
         default_org,
         config.service_token,
@@ -228,6 +228,7 @@ pub async fn prepare_with(
         tracing::error!("control-plane client could not be configured");
         return Err(StartFailed);
     };
+    let mut control_plane = control_plane.accepting(config.service_tokens_also_accepted);
     // Behind an AWS_IAM endpoint (a Lambda function URL), every control-plane call is signed.
     if let Some(service) = &config.control_plane_sigv4 {
         let signer = match AwsSigner::from_env(service) {

@@ -1,6 +1,6 @@
 //! `seal-verifying-key`: read a seal-signing seed (32 bytes, standard base64) on stdin and print its public hybrid
 //! verifying key (Ed25519 then ML-DSA-65, 1984 bytes, standard base64) on stdout, the value a deploy pins as
-//! `VITE_SEAL_VERIFYING_KEY`. The seed is never printed or logged; a bad seed is a fixed message and exit code 1.
+//! `VITE_SEAL_VERIFYING_KEY`. Several seeds separated by commas give as many keys, in the same form. The seed is never printed or logged; a bad seed is a fixed message and exit code 1.
 
 use std::io::Read as _;
 use std::process::ExitCode;
@@ -18,7 +18,12 @@ fn main() -> ExitCode {
     }
     match SealSigner::from_base64_seed(&seed) {
         Ok(signer) => {
-            println!("{}", B64.encode(signer.verifying_key()));
+            let keys: Vec<_> = signer
+                .verifying_keys()
+                .iter()
+                .map(|k| B64.encode(k))
+                .collect();
+            println!("{}", keys.join(","));
             ExitCode::SUCCESS
         }
         Err(e) => {

@@ -50,8 +50,7 @@ pub async fn serve(
             })?;
             let started = crate::start_core(settings).await?;
             if let Some(dir) = console::console_dir(env) {
-                let public =
-                    PublicSettings::from_lookup(env, started.seal_verifying_key.as_deref());
+                let public = PublicSettings::from_lookup(env, &started.seal_verifying_keys);
                 if public.seal_verifying_key.is_none() {
                     tracing::warn!(
                         "this process makes no seal keys, so the console cannot save a secret value"

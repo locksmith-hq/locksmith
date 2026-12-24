@@ -214,6 +214,11 @@ fn the_verifying_key_of_a_seed_is_printed_and_a_bad_seed_is_not() {
     let good = ask(&seed(5));
     let key = B64.decode(good.stdout.trim_ascii()).unwrap();
     assert_eq!(key.len(), 32 + 1952, "Ed25519, then ML-DSA-65");
+    let both = ask(&format!("{},{}", seed(5), seed(6)));
+    let both = String::from_utf8(both.stdout).unwrap();
+    let (first, second) = both.trim().split_once(',').unwrap();
+    assert_eq!(B64.decode(first).unwrap(), key);
+    assert_ne!(first, second);
     let bad = ask("CANARY");
     assert!(!bad.status.success() && bad.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&bad.stderr).contains("CANARY"));

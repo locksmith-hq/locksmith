@@ -286,6 +286,9 @@ pub struct Config {
     /// The bearer token the gateway presents on `/internal/v1` (S3 design decision 2). `None`
     /// when unset: every internal request is then refused (`401`, fail closed).
     pub gateway_service_token: Option<SecretString>,
+    /// Accepted from the gateway too, while its token is being replaced: what follows the first comma of
+    /// [`ENV_GATEWAY_SERVICE_TOKEN`].
+    pub gateway_service_tokens_also_accepted: Vec<SecretString>,
     /// The gateway's base URL (`LOCKSMITH_GATEWAY_URL`), which seals a saved secret's data key to a share link.
     /// `None` when unset: sharing a saved secret then answers `503`. Needs the gateway service token.
     pub gateway_url: Option<String>,
@@ -507,14 +510,16 @@ impl Config {
             }),
         };
 
-        let gateway_service_token = match get(ENV_GATEWAY_SERVICE_TOKEN) {
-            None => None,
-            Some(v) if v.is_empty() => None,
-            Some(v) if v.trim() != v || v.len() < MIN_SERVICE_TOKEN_BYTES => {
-                return Err(ConfigError::Invalid(ENV_GATEWAY_SERVICE_TOKEN));
-            }
-            Some(v) => Some(SecretString::from(v)),
-        };
+        let (gateway_service_token, gateway_service_tokens_also_accepted) =
+            match get(ENV_GATEWAY_SERVICE_TOKEN).filter(|v| !v.is_empty()) {
+                None => (None, Vec::new()),
+                Some(v) => {
+                    let tokens =
+                        ls_service::auth::ServiceTokens::parse(&v, MIN_SERVICE_TOKEN_BYTES)
+                            .ok_or(ConfigError::Invalid(ENV_GATEWAY_SERVICE_TOKEN))?;
+                    (Some(tokens.presented), tokens.also_accepted)
+                }
+            };
 
         let agent_signing_key = match get(ENV_AGENT_SIGNING_KEY) {
             None => None,
@@ -711,6 +716,7 @@ impl Config {
             audit_checkpoint,
             local_checkpoint,
             gateway_service_token,
+            gateway_service_tokens_also_accepted,
             gateway_url,
             gateway_internal_url,
             aws_trust_principal,
@@ -2002,7 +2008,11 @@ mod tests {
             .ok()
             .unwrap();
         assert!(c.gateway_service_token.is_none());
-        for bad in ["short-hunter5", " hunter5-padded-to-be-long-enough-xx "] {
+        for bad in [
+            "short-hunter5",
+            " hunter5-padded-to-be-long-enough-xx ",
+            "hunter5-0123456789abcdef0123456789abcdef,short-hunter5",
+        ] {
             let err = Config::from_lookup(lookup(&with(&[(ENV_GATEWAY_SERVICE_TOKEN, bad)])))
                 .err()
                 .unwrap();
@@ -2016,6 +2026,22 @@ mod tests {
         .ok()
         .unwrap();
         assert!(c.gateway_service_token.is_some());
+        assert!(c.gateway_service_tokens_also_accepted.is_empty());
+    }
+
+    #[test]
+    fn a_service_token_being_replaced_is_presented_first_and_both_are_accepted() {
+        let (new, old) = ("n".repeat(32), "o".repeat(32));
+        let both: &'static str = format!("{new},{old}").leak();
+        let c = Config::from_lookup(lookup(&with(&[(ENV_GATEWAY_SERVICE_TOKEN, both)])))
+            .ok()
+            .unwrap();
+        assert_eq!(c.gateway_service_token.unwrap().expose_secret(), new);
+        assert_eq!(c.gateway_service_tokens_also_accepted.len(), 1);
+        assert_eq!(
+            c.gateway_service_tokens_also_accepted[0].expose_secret(),
+            old
+        );
     }
 
     #[test]

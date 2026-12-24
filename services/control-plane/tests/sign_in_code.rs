@@ -1727,6 +1727,66 @@ async fn after_the_signing_key_is_replaced_recovery_codes_work_where_no_email_ca
     }
 }
 
+/// The agent signing key also protects authenticator secrets: replacing it moves every one to the new key, so the old
+/// key can be dropped and nobody sets up their app again.
+#[tokio::test]
+async fn replacing_the_agent_signing_key_keeps_every_authenticator() {
+    let (w, outbox) = app_world(true).await;
+    let mut apps = Vec::new();
+    for (n, who) in [(1, "alice"), (2, "bob"), (3, "carol")] {
+        w.person(who).await;
+        prove(&w, &outbox, who, n).await;
+        apps.push((who, add_app(&w, who, n).await.0));
+    }
+    // One that was removed is left alone.
+    w.as_with("carol", sid(3))
+        .delete("/v1/me/authenticator")
+        .await
+        .expect(StatusCode::OK);
+    apps.pop();
+    let secrets = || async {
+        let rows: Vec<Vec<u8>> = ls_control_plane::db::sql::query_scalar(
+            "SELECT sealed_secret FROM authenticators WHERE removed_at IS NULL ORDER BY user_id",
+        )
+        .fetch_all(&mut w.pg.admin().await)
+        .await
+        .unwrap();
+        rows
+    };
+    let b64 = |b: u8| data_encoding::BASE64.encode(&[b; 32]);
+    let (old, new) = (b64(7), b64(8));
+    let pg = &w.pg;
+    let reseal = |keys: String| async move {
+        let signer = ls_agent_token::AgentTokenSigner::from_base64_seed(&keys).unwrap();
+        ls_control_plane::authenticator::reseal_all(
+            &pg.app_db(Default::default()),
+            Arc::new(signer),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e:?}"))
+    };
+    let before = secrets().await;
+    assert_eq!(before.len(), 2);
+
+    // The new key is trusted but does not sign yet: nothing moves.
+    assert_eq!(reseal(format!("{old},{new}")).await, 2);
+    assert_eq!(secrets().await, before);
+    // It takes over: every secret moves, once.
+    assert_eq!(reseal(format!("{new},{old}")).await, 2);
+    let moved = secrets().await;
+    assert!(moved.iter().all(|s| !before.contains(s)));
+    assert_eq!(reseal(new.clone()).await, 2);
+    assert_eq!(secrets().await, moved);
+
+    // Back to the key this server has: the new key alone opened them, and each app still shows the right codes.
+    reseal(format!("{old},{new}")).await;
+    for (n, (who, key)) in (4..).zip(&apps) {
+        enter(&w, who, n, &app_code(key, 1))
+            .await
+            .expect(StatusCode::OK);
+    }
+}
+
 #[tokio::test]
 async fn without_the_agent_signing_key_there_is_no_authenticator() {
     let (w, outbox) = world().await;

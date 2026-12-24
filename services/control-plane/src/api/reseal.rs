@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use super::extract::{ApiJson, ApiPath};
 use super::responses::{InternalReadErrors, InternalWriteErrors};
-use super::sealed::{provision, store_provisioned};
+use super::sealed::{provision, store_provisioned, trusted_signers};
 use crate::app::AppState;
 use crate::auth::ServiceOrgBinding;
 use crate::db::sql::{self, Row};
@@ -203,6 +203,7 @@ pub async fn key(
         return Ok(Json(key));
     }
     let made = provision(&state, org_id, environment_id).await?;
+    let trusted = trusted_signers(&state);
     let key = state
         .db()
         .with_org(org_id, move |c| {
@@ -210,7 +211,7 @@ pub async fn key(
                 if home_of(c, org_id, environment_id).await? != home {
                     return Err(ApiError::not_found());
                 }
-                store_provisioned(c, org_id, home, made).await?;
+                store_provisioned(c, org_id, home, made, trusted).await?;
                 active_xwing(c, environment_id)
                     .await?
                     .ok_or_else(|| ApiError::bare(Kind::Internal))

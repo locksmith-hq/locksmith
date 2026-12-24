@@ -32,8 +32,9 @@ export interface SealedValue {
 export interface SealInput {
   /** The value to seal. The caller clears its own copy (the input field) right after. */
   value: string;
-  /** The pinned hybrid verifying key of the seal-key signer (Ed25519 then ML-DSA-65, 1984 bytes), base64. Never taken
-   * from the API. */
+  /** The pinned hybrid verifying key of the seal-key signer (Ed25519 then ML-DSA-65, 1984 bytes), base64. Several,
+   * separated by commas, while the signer is being replaced: any one of them may have signed. Never taken from the
+   * API. */
   verifyingKey: string;
   key: SealKey;
   /** The environment the caller is writing to (its public id): the key must be this environment's. */
@@ -83,17 +84,29 @@ export async function sealValue(input: SealInput): Promise<SealedValue> {
   await initSeal();
   if (input.key.environment_id !== input.environmentId) throw new Error("the seal key belongs to another environment");
   if (!Number.isInteger(input.version) || input.version < 1) throw new Error("the version must be 1 or more");
-  const sealed = sealWasm(
-    input.value,
-    fromB64(input.verifyingKey),
-    refBytes(input.key.org_ref),
-    refBytes(input.key.environment_ref),
-    refBytes(input.secretRef),
-    input.version,
-    refBytes(input.key.key_ref),
-    fromB64(input.key.public_key),
-    fromB64(input.key.signature),
-  );
+  const sealTo = (pinned: string) =>
+    sealWasm(
+      input.value,
+      fromB64(pinned),
+      refBytes(input.key.org_ref),
+      refBytes(input.key.environment_ref),
+      refBytes(input.secretRef),
+      input.version,
+      refBytes(input.key.key_ref),
+      fromB64(input.key.public_key),
+      fromB64(input.key.signature),
+    );
+  let sealed: ReturnType<typeof sealWasm> | undefined;
+  let refused: unknown;
+  for (const pinned of input.verifyingKey.split(",")) {
+    try {
+      sealed = sealTo(pinned);
+      break;
+    } catch (e) {
+      refused = e;
+    }
+  }
+  if (!sealed) throw refused;
   try {
     return { ciphertext: toB64(sealed.ciphertext), wrapped_dek: toB64(sealed.wrappedDek) };
   } finally {

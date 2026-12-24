@@ -812,6 +812,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "grant_ends_with_giver",
         include_str!("../migrations/0162_grant_ends_with_giver.sql"),
     ),
+    (
+        163,
+        "authenticator_owners",
+        include_str!("../migrations/0163_authenticator_owners.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

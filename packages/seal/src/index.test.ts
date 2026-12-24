@@ -60,6 +60,14 @@ describe("sealValue", () => {
     expect((await sealValue(input)).wrapped_dek).not.toBe(out.wrapped_dek);
   });
 
+  it("seals to a key that any of several pinned signers signed, while the signer is being replaced", async () => {
+    const other = b64(hex(vectors.vectors[2]!.vk_g!));
+    for (const verifyingKey of [`${input.verifyingKey},${other}`, `${other},${input.verifyingKey}`]) {
+      expect((await sealValue({ ...input, verifyingKey })).wrapped_dek).toBeTruthy();
+    }
+    await expect(sealValue({ ...input, verifyingKey: `${other},${other}` })).rejects.toThrow(/not signed/);
+  });
+
   it("seals nothing for a key the pinned signer did not sign, or another environment's key", async () => {
     // Another X-Wing key (vector "other-key") under this key's signature, and an older X25519-sized key.
     const forged = { ...key, public_key: b64(hex(vectors.vectors[2]!.public_key!)) };

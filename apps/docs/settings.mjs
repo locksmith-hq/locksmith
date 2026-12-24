@@ -663,7 +663,8 @@ export const settings = [
     name: "LOCKSMITH_AGENT_SIGNING_KEY",
     group: "keys",
     default: "file `agent-signing-key`",
-    meaning: "Signs agent tokens.",
+    meaning:
+      "Signs agent tokens, and protects the secrets of authenticator apps. To replace it without breaking anything, set two values separated by a comma for a while: the first is used, both are trusted. Start with `old,new`, then `new,old`, then `new`, and restart after each step. At the second step the authenticator secrets move to the new key.",
     secret: true,
   },
   {
@@ -671,7 +672,7 @@ export const settings = [
     group: "keys",
     default: "file `seal-signing-key`",
     meaning:
-      "Signs each environment's seal key. The console checks seal keys against its public half before sealing a value.",
+      "Signs each environment's seal key. The console checks seal keys against its public half before sealing a value. Replaced in the same three steps as `LOCKSMITH_AGENT_SIGNING_KEY`; after the last one each seal key is made again when it is next needed.",
     secret: true,
   },
   {
@@ -692,7 +693,8 @@ export const settings = [
     name: "LOCKSMITH_GATEWAY_SERVICE_TOKEN",
     group: "keys",
     default: "file `gateway-service-token`",
-    meaning: "The token the gateway presents to the server. Both read the same file. At least 32 characters.",
+    meaning:
+      "The token the gateway presents to the server. Both read the same file. At least 32 characters. Replaced in the same three steps as `LOCKSMITH_AGENT_SIGNING_KEY`, on the server and the gateway.",
     secret: true,
   },
   {

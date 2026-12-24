@@ -38,7 +38,7 @@ use super::{
     validate_description, validate_name,
 };
 use crate::agent_rights;
-use crate::agent_token::{AUDIENCE, JwkSet, MintedToken};
+use crate::agent_token::{AUDIENCE, AgentTokenSigner, JwkSet, MintedToken};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
@@ -1715,7 +1715,7 @@ pub async fn jwks(State(state): State<AppState>) -> Response {
 pub(super) fn jwk_set(state: &AppState) -> Response {
     let keys = state
         .agent_signer()
-        .map(|s| vec![s.jwk().clone()])
+        .map(AgentTokenSigner::jwks)
         .unwrap_or_default();
     let mut response = Json(JwkSet { keys }).into_response();
     response.headers_mut().insert(

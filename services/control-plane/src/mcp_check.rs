@@ -20,8 +20,8 @@ use uuid::Uuid;
 
 use crate::share_rewrap::ORG_HEADER;
 
-/// Largest answer read: up to 500 tools with their descriptions.
-const MAX_ANSWER: usize = 4 * 1024 * 1024;
+/// Largest answer read: up to 500 tools, each with a description of 2000 characters and an input schema of 16 KB.
+const MAX_ANSWER: usize = 16 * 1024 * 1024;
 
 /// One tool the server listed, as the gateway reports it when an agent lists them.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -37,6 +37,8 @@ pub struct CheckedTool {
     pub read_only_hint: Option<bool>,
     #[serde(default)]
     pub destructive_hint: Option<bool>,
+    #[serde(default)]
+    pub input_schema: Option<serde_json::Value>,
 }
 
 /// What the check found.
@@ -202,6 +204,23 @@ mod tests {
             parse(body.as_bytes(), CHECK).unwrap(),
             Outcome::Failed("upstream_unreachable".into())
         );
+    }
+
+    #[test]
+    fn the_largest_list_a_gateway_sends_fits() {
+        let tool = serde_json::json!({
+            "name": "n".repeat(128),
+            "title": "\u{1F511}".repeat(200),
+            "description_sha256": "a".repeat(64),
+            "description": "\u{1F511}".repeat(2000),
+            "input_schema": { "enum": ["x".repeat(16 * 1024)] },
+        });
+        let body = serde_json::json!({
+            "check_id": CHECK,
+            "tools": vec![tool; crate::api::mcp_servers::MAX_TOOLS],
+        })
+        .to_string();
+        assert!(body.len() < MAX_ANSWER, "{}", body.len());
     }
 
     #[test]

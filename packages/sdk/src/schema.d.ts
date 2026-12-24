@@ -7114,6 +7114,52 @@ export interface components {
             url: string;
             website_url: string;
         };
+        /** @description What the agents of one subject get when a tool changes, in place of the server's own setting. */
+        McpChangeException: {
+            description: components["schemas"]["McpOnChange"];
+            hints: components["schemas"]["McpOnChange"];
+            schema: components["schemas"]["McpOnChange"];
+            subject_id: string | null;
+            subject_kind: components["schemas"]["SubjectKind"];
+        };
+        McpChangeExceptionBody: {
+            description: components["schemas"]["McpOnChange"];
+            hints: components["schemas"]["McpOnChange"];
+            schema: components["schemas"]["McpOnChange"];
+            /** @description Required for `user`, `group`, `project` and `agent`: the person, group, project or agent's id. */
+            subject_id?: string | null;
+            /** @description Any kind but `everyone`, whose setting is the server's own. */
+            subject_kind: components["schemas"]["SubjectKind"];
+        };
+        /**
+         * @description What a server does with agents' calls to a tool that changed since its review, until someone reviews it again. `hold`
+         *     makes a call the access rules allow wait for a person (hidden on a plan without per-call approvals); `run` decides
+         *     as if nothing changed. It holds the agents of owners and admins too, whose calls otherwise need no approval. A
+         *     changed skill always waits for a review.
+         */
+        McpChangePolicy: {
+            /** @description The tool's description changed. */
+            description: components["schemas"]["McpOnChange"];
+            /**
+             * @description Who gets something else, one entry per subject. The most specific one decides: agent, then user, then group and
+             *     project, then the kind of agent; at one level a hold wins. Empty for a caller who does not run the server.
+             */
+            exceptions: components["schemas"]["McpChangeException"][];
+            /** @description The server changed, added or removed its read-only or destructive hint. */
+            hints: components["schemas"]["McpOnChange"];
+            /**
+             * @description Its input schema changed so that a call that worked may be refused: a parameter removed, now required, or with
+             *     another type or fewer allowed values. A new parameter that need not be sent is no such change.
+             */
+            schema: components["schemas"]["McpOnChange"];
+        };
+        /** @description The change settings as a client sends them: they replace the stored ones whole. */
+        McpChangePolicyBody: {
+            description: components["schemas"]["McpOnChange"];
+            exceptions: components["schemas"]["McpChangeExceptionBody"][];
+            hints: components["schemas"]["McpOnChange"];
+            schema: components["schemas"]["McpOnChange"];
+        };
         /** @description A client that signed in to an MCP server. Never carries a token. */
         McpClient: {
             /** @description The OAuth client id (hub) or the agent id (agent layer). */
@@ -7250,6 +7296,11 @@ export interface components {
             token_auth: components["schemas"]["McpTokenAuth"];
             token_endpoint: string;
         };
+        /**
+         * @description What a change does to an agent's calls until someone reviews the tool again.
+         * @enum {string}
+         */
+        McpOnChange: "hold" | "run";
         McpProbe: {
             /** @description The curated directory's entry for this URL: connect it with this `catalog_key`. */
             catalog_key: string | null;
@@ -7426,6 +7477,8 @@ export interface components {
             url: string;
             /** @description What the server may ask the agent's user mid-call (MCP 2026-07-28 elicitation), passed on by Smith MCP. */
             user_input: components["schemas"]["UserInput"];
+            /** @description What happens to agents' calls when one of the server's tools changes. */
+            when_tool_changes: components["schemas"]["McpChangePolicy"];
         };
         /** @description What an agent gets on one server. */
         McpServerAccess: {
@@ -7468,6 +7521,7 @@ export interface components {
             project_grant_max?: components["schemas"]["GrantMax"] | null;
             url?: string | null;
             user_input?: components["schemas"]["UserInput"] | null;
+            when_tool_changes?: components["schemas"]["McpChangePolicyBody"] | null;
         };
         /** @description One server, as the views that span servers name it. */
         McpServerRef: {
@@ -7506,7 +7560,7 @@ export interface components {
         McpTool: {
             /**
              * Format: date-time
-             * @description When the server last changed the tool's description: its review was cleared then.
+             * @description When the server last changed the tool's description. Newer than `reviewed_at`: it waits for a review.
              */
             changed_at: string | null;
             /**
@@ -7518,6 +7572,11 @@ export interface components {
             destructive_hint: boolean | null;
             /** Format: date-time */
             first_seen: string;
+            /**
+             * Format: date-time
+             * @description When the server last changed, added or removed a hint. Newer than `reviewed_at`: it waits for a review.
+             */
+            hints_changed_at: string | null;
             /** Format: date-time */
             last_seen: string;
             name: string;
@@ -7528,12 +7587,29 @@ export interface components {
              *     never changed, or when the gateway had not sent the text before the change.
              */
             previous_description: string | null;
+            previous_destructive_hint: boolean | null;
+            /**
+             * @description What the server's hints were when a review last saw them, or first; `null` before `hints_changed_at` is set, and
+             *     for a hint the server did not give.
+             */
+            previous_read_only_hint: boolean | null;
             /** @description What the server says about the tool; a hint, not a review. */
             read_only_hint: boolean | null;
             /** Format: date-time */
             reviewed_at: string | null;
             reviewed_by: string | null;
             risk: components["schemas"]["ToolRisk"];
+            /**
+             * Format: date-time
+             * @description When the server last changed the tool's input schema in a way that can refuse a call that worked. Newer than
+             *     `reviewed_at`: it waits for a review.
+             */
+            schema_changed_at: string | null;
+            /**
+             * @description What that change was, one line per parameter (`path: now required`), at most 20. The names are the server's own:
+             *     untrusted, shown as plain text.
+             */
+            schema_changes: string[];
             title: string | null;
         };
         /**
@@ -9738,6 +9814,11 @@ export interface components {
             /** @description SHA-256 of the tool's description, lowercase hex. */
             description_sha256?: string | null;
             destructive_hint?: boolean | null;
+            /**
+             * @description The tool's input schema without its texts (titles, descriptions, examples), or `{"$sha256": "..."}` when that is
+             *     too large; at most 20000 bytes. Left out by an older gateway: the stored one is kept.
+             */
+            input_schema?: Record<string, never> | null;
             name: string;
             read_only_hint?: boolean | null;
             title?: string | null;
@@ -10120,6 +10201,11 @@ export interface components {
         TestState: "queued" | "unavailable";
         ToolAnswer: {
             decision: components["schemas"]["McpToolDecision"];
+            /**
+             * @description The tool changed since its review and the server holds this agent's calls for it (`when_tool_changes`): without
+             *     that the answer would be another.
+             */
+            held_for_change: boolean;
             name: string;
             /**
              * @description Why: `default` when the server's default access decided an allowed or approved tool; for a hidden tool,

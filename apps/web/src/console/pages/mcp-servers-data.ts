@@ -9,6 +9,8 @@ import type {
   McpAccessCheck,
   McpAccessPreview,
   McpCatalogEntry,
+  McpChangeException,
+  McpChangePolicy,
   McpDefaultAccess,
   McpDefaultEffect,
   McpGrantMax,
@@ -246,28 +248,100 @@ export function hintsAbove(t: Hints & Pick<McpServerTool, "risk">): Operation | 
   return t.risk !== "unreviewed" && hinted && RANK[hinted] > RANK[t.risk] ? hinted : null;
 }
 
-/**
- * Whether the server changed a tool's description since anyone last reviewed it. Such a tool is held: an allow rule
- * that covers it waits for a person instead, and calls are not run until someone reviews it again.
- */
-export const changedSinceReview = (t: Pick<McpServerTool, "changed_at" | "reviewed_at">): boolean =>
-  !!t.changed_at && (!t.reviewed_at || Date.parse(t.reviewed_at) < Date.parse(t.changed_at));
+/** What a server can change on a tool, and what that means. */
+export type ChangeKind = "description" | "schema" | "hints";
+export type OnChange = McpChangePolicy[ChangeKind];
+export const CHANGE_KINDS: { id: ChangeKind; label: string; about: string }[] = [
+  { id: "description", label: "Description", about: "The text agents read about the tool is different." },
+  {
+    id: "schema",
+    label: "Breaking schema change",
+    about:
+      "A parameter was removed, became required, or takes other values. A new one that agents may leave out doesn't count.",
+  },
+  { id: "hints", label: "Server hints", about: "A read-only or destructive hint was changed, added or removed." },
+];
+export const ON_CHANGE: { id: OnChange; label: string }[] = [
+  { id: "hold", label: "Hold calls" },
+  { id: "run", label: "Keep running" },
+];
+
+/** How a server starts: every kind of change holds calls, for every agent. */
+export const HOLD_ALL: McpChangePolicy = { description: "hold", schema: "hold", hints: "hold", exceptions: [] };
+
+type Changed = Pick<McpServerTool, "changed_at" | "schema_changed_at" | "hints_changed_at" | "reviewed_at">;
+
+/** What the server changed on a tool since anyone last reviewed it. */
+export function changesSinceReview(t: Changed): ChangeKind[] {
+  const seen = t.reviewed_at ? Date.parse(t.reviewed_at) : -Infinity;
+  const at = { description: t.changed_at, schema: t.schema_changed_at, hints: t.hints_changed_at };
+  return CHANGE_KINDS.map((k) => k.id).filter((k) => !!at[k] && Date.parse(at[k]) > seen);
+}
+
+export const changedSinceReview = (t: Changed): boolean => changesSinceReview(t).length > 0;
+
+/** When the newest of a tool's changes came. */
+export const lastChange = (t: Changed): string | null =>
+  [t.changed_at, t.schema_changed_at, t.hints_changed_at].reduce<string | null>(
+    (a, b) => (b && (!a || Date.parse(b) > Date.parse(a)) ? b : a),
+    null,
+  );
+
+/** Whether a setting holds the calls to a changed tool. An exception is a setting of its own. */
+export const holdsChanges = (p: Pick<McpChangePolicy, ChangeKind>, t: Changed): boolean =>
+  changesSinceReview(t).some((k) => p[k] === "hold");
+
+/** The change settings as the API takes them, with one exception added or taken away. */
+export const policyWith = (p: McpChangePolicy, e: McpChangeException): McpChangePolicy => ({
+  ...p,
+  exceptions: [...p.exceptions.filter((x) => !sameSubject(x, e)), e],
+});
+export const policyWithout = (p: McpChangePolicy, e: McpChangeException): McpChangePolicy => ({
+  ...p,
+  exceptions: p.exceptions.filter((x) => !sameSubject(x, e)),
+});
+type Who = Pick<McpChangeException, "subject_kind" | "subject_id">;
+export const sameSubject = (a: Who, b: Who) => a.subject_kind === b.subject_kind && a.subject_id === b.subject_id;
+
+/** A hint in words: what the server says, or that it says nothing. */
+export const hintsText = (readOnly: boolean | null, destructive: boolean | null): string => {
+  const said = [
+    readOnly === null ? "" : readOnly ? "read-only" : "not read-only",
+    destructive === null ? "" : destructive ? "destructive" : "not destructive",
+  ].filter(Boolean);
+  const text = said.join(", ");
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : "No hints";
+};
 
 /** How many tools wait for a person's eye: not reviewed yet, or changed since. */
 export const toolsToReview = (tools: readonly McpServerTool[]): number =>
   tools.filter((t) => t.risk === "unreviewed" || changedSinceReview(t)).length;
 
-/** The Tools tab's notices: tools no one reviewed yet, and tools held because they changed since their review. */
-export function toolNotices(tools: readonly McpServerTool[], admin: boolean): string[] {
-  const held = tools.filter(changedSinceReview).length;
+/** The Tools tab's notices: tools no one reviewed yet, and tools that changed since their review. */
+export function toolNotices(
+  tools: readonly McpServerTool[],
+  admin: boolean,
+  policy: McpChangePolicy = HOLD_ALL,
+): string[] {
+  const changed = tools.filter(changedSinceReview);
+  const held = changed.filter((t) => holdsChanges(policy, t)).length;
+  const running = changed.length - held;
   const fresh = tools.filter((t) => t.risk === "unreviewed" && !changedSinceReview(t)).length;
   const who = admin ? "you review" : "an owner or admin reviews";
+  const but = policy.exceptions.length ? " Some agents have an exception in Controls." : "";
   const out: string[] = [];
   if (held > 0)
     out.push(
-      held === 1
-        ? `1 tool changed its description since its review, so its calls are held and not run until ${who} it again. Compare the old and new text below.`
-        : `${held} tools changed their description since their review, so their calls are held and not run until ${who} them again. Compare the old and new text below.`,
+      (held === 1
+        ? `1 tool changed since its review, so its calls are held until ${who} it again.`
+        : `${held} tools changed since their review, so their calls are held until ${who} them again.`) + but,
+    );
+  if (running > 0)
+    out.push(
+      (running === 1
+        ? "1 tool changed since its review. Its calls keep running, as this server's settings say."
+        : `${running} tools changed since their review. Their calls keep running, as this server's settings say.`) +
+        but,
     );
   if (fresh > 0)
     out.push(
@@ -313,15 +387,6 @@ export function skillNotices(skills: readonly McpServerTool[], admin: boolean): 
 export function toolsInReviewOrder(tools: readonly McpServerTool[]): McpServerTool[] {
   const rank = (t: McpServerTool) => (changedSinceReview(t) ? 0 : t.risk === "unreviewed" ? 1 : 2);
   return [...tools].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-}
-
-/** Why a tool is hidden, in words. */
-export function reasonLabel(reason: string | null): string {
-  if (reason === "server_off") return "The server is turned off.";
-  if (reason === "default") return "The server's default access.";
-  if (reason === "no_rule") return "No exception covers it, and the default hides it.";
-  if (reason === "denied") return "A deny rule hides it.";
-  return reason ?? "";
 }
 
 export const decisionLabel = (d: McpAccessCheck["tools"][number]["decision"]) =>
@@ -1059,6 +1124,11 @@ const tool = (name: string, risk: McpToolRisk, extra: Partial<McpServerTool> = {
   first_seen: T0,
   last_seen: "2026-12-10T12:00:00Z",
   changed_at: null,
+  schema_changed_at: null,
+  schema_changes: [],
+  hints_changed_at: null,
+  previous_read_only_hint: null,
+  previous_destructive_hint: null,
   ...extra,
 });
 
@@ -1096,6 +1166,12 @@ export function sampleState(secretId: string | null = null): SampleState {
     credential_hidden: false,
     my_sign_in: null,
     user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
+    when_tool_changes: {
+      ...HOLD_ALL,
+      exceptions: [
+        { subject_kind: "agent", subject_id: "ci-deploy", description: "run", schema: "hold", hints: "hold" },
+      ],
+    },
     created_by: "tomer@acme.example",
     created_at: T0,
     updated_at: T0,
@@ -1112,6 +1188,7 @@ export function sampleState(secretId: string | null = null): SampleState {
     header: null,
     template: null,
     my_sign_in: "connected",
+    when_tool_changes: HOLD_ALL,
     last_used_at: null,
   };
   return {
@@ -1127,12 +1204,15 @@ export function sampleState(secretId: string | null = null): SampleState {
         tool("create_issue", "write", { description: "Open a new issue in a repository." }),
         tool("merge_pull_request", "write", {
           changed_at: "2026-12-09T10:00:00Z",
-          risk: "unreviewed",
-          reviewed_by: null,
-          reviewed_at: null,
+          schema_changed_at: "2026-12-09T10:00:00Z",
+          schema_changes: ["merge_method: now required", "force: removed"],
+          hints_changed_at: "2026-12-09T10:00:00Z",
+          previous_read_only_hint: false,
+          previous_destructive_hint: false,
+          read_only_hint: false,
           description: "Merge a pull request, then delete its branch.",
           previous_description: "Merge a pull request.",
-          destructive_hint: false,
+          destructive_hint: true,
         }),
         tool("delete_repository", "destructive", { description: "Delete a repository and everything in it." }),
         tool("run_workflow", "unreviewed", {
@@ -1203,8 +1283,8 @@ function covers(r: McpRule, t: McpServerTool): boolean {
 /**
  * The sample console's check for an agent: rules for that agent and every rule that names no one apply, so the page
  * can show how a check reads. Every sample agent is a person's agent. The control plane answers the real one, with
- * people, groups and projects too. Sample data only: connected, the pages ask `GET /v1/mcp-servers/{id}/check` and the
- * access endpoints, and never call this; it is not a copy of the server's decision to keep in step, only enough to make
+ * people, groups and projects too. Sample data only: connected, the pages ask the access
+ * endpoints and never call this; it is not a copy of the server's decision to keep in step, only enough to make
  * the sample read right.
  */
 export function sampleCheck(
@@ -1223,8 +1303,15 @@ export function sampleCheck(
         r.subject_kind === "everyone" ||
         r.subject_kind === "user_agents"),
   );
+  // The agent's own setting for changed tools, then the one for every user's agents, then the server's.
+  const policy = server.when_tool_changes;
+  const mine =
+    policy.exceptions.find((e) => e.subject_kind === "agent" && e.subject_id === agent) ??
+    policy.exceptions.find((e) => e.subject_kind === "user_agents") ??
+    policy;
+  const held = (t: McpServerTool) => (isSkill(t) ? changedSinceReview(t) : holdsChanges(mine, t));
   const strict = (e: Effect) => (e === "deny" ? 2 : e === "approve" ? 1 : 0);
-  const answers = tools.map((t) => {
+  const plain = tools.map((t) => {
     if (!server.enabled) return { name: t.name, decision: "hide" as const, rule_id: null, reason: "server_off" };
     const hit = applies.filter((r) => covers(r, t));
     const guard = hit.find((r) => r.effect === "deny" && r.guardrail);
@@ -1234,7 +1321,7 @@ export function sampleCheck(
       if (d === "hide") return { name: t.name, decision: "hide" as const, rule_id: null, reason: "no_rule" };
       return {
         name: t.name,
-        decision: d === "approve" || changedSinceReview(t) ? ("approve" as const) : ("allow" as const),
+        decision: d === "approve" ? ("approve" as const) : ("allow" as const),
         rule_id: null,
         reason: "default",
       };
@@ -1245,14 +1332,19 @@ export function sampleCheck(
       .filter((r) => level(r) === top)
       .sort((a, b) => sel(a) - sel(b) || strict(b.effect) - strict(a.effect))[0]!;
     if (best.effect === "deny") return { name: t.name, decision: "hide" as const, rule_id: best.id, reason: "denied" };
-    // A tool that changed since its review waits for a person even where a rule allows it.
     return {
       name: t.name,
-      decision: best.effect === "approve" || changedSinceReview(t) ? ("approve" as const) : ("allow" as const),
+      decision: best.effect === "approve" ? ("approve" as const) : ("allow" as const),
       rule_id: best.id,
       reason: null,
     };
   });
+  // A tool held because it changed waits for a user even where a rule allows it.
+  const answers = plain.map((a, i) =>
+    a.decision === "allow" && held(tools[i]!)
+      ? { ...a, decision: "approve" as const, held_for_change: true }
+      : { ...a, held_for_change: false },
+  );
   return { reachable: server.enabled && answers.some((a) => a.decision !== "hide"), tools: answers };
 }
 

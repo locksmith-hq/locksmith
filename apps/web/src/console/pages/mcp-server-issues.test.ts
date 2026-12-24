@@ -9,6 +9,7 @@ const base = {
   secret_id: "sec1",
   credential_hidden: false,
   user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
+  when_tool_changes: { description: "hold", schema: "hold", hints: "hold", exceptions: [] },
   check_problem: null,
   disconnected_at: null,
   last_used_at: null,

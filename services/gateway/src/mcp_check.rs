@@ -91,6 +91,8 @@ pub struct CheckedTool {
     pub description: Option<String>,
     pub read_only_hint: Option<bool>,
     pub destructive_hint: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_schema: Option<serde_json::Value>,
 }
 
 impl From<CatalogueEntry> for CheckedTool {
@@ -102,6 +104,7 @@ impl From<CatalogueEntry> for CheckedTool {
             description: t.description,
             read_only_hint: t.read_only_hint,
             destructive_hint: t.destructive_hint,
+            input_schema: t.input_schema,
         }
     }
 }

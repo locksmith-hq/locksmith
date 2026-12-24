@@ -6860,6 +6860,129 @@
         ],
         "type": "object"
       },
+      "McpChangeException": {
+        "description": "What the agents of one subject get when a tool changes, in place of the server's own setting.",
+        "properties": {
+          "description": {
+            "$ref": "#/components/schemas/McpOnChange"
+          },
+          "hints": {
+            "$ref": "#/components/schemas/McpOnChange"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/McpOnChange"
+          },
+          "subject_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject_kind": {
+            "$ref": "#/components/schemas/SubjectKind"
+          }
+        },
+        "required": [
+          "subject_kind",
+          "subject_id",
+          "description",
+          "schema",
+          "hints"
+        ],
+        "type": "object"
+      },
+      "McpChangeExceptionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "$ref": "#/components/schemas/McpOnChange"
+          },
+          "hints": {
+            "$ref": "#/components/schemas/McpOnChange"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/McpOnChange"
+          },
+          "subject_id": {
+            "description": "Required for `user`, `group`, `project` and `agent`: the person, group, project or agent's id.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject_kind": {
+            "$ref": "#/components/schemas/SubjectKind",
+            "description": "Any kind but `everyone`, whose setting is the server's own."
+          }
+        },
+        "required": [
+          "subject_kind",
+          "description",
+          "schema",
+          "hints"
+        ],
+        "type": "object"
+      },
+      "McpChangePolicy": {
+        "description": "What a server does with agents' calls to a tool that changed since its review, until someone reviews it again. `hold`\nmakes a call the access rules allow wait for a person (hidden on a plan without per-call approvals); `run` decides\nas if nothing changed. It holds the agents of owners and admins too, whose calls otherwise need no approval. A\nchanged skill always waits for a review.",
+        "properties": {
+          "description": {
+            "$ref": "#/components/schemas/McpOnChange",
+            "description": "The tool's description changed."
+          },
+          "exceptions": {
+            "description": "Who gets something else, one entry per subject. The most specific one decides: agent, then user, then group and\nproject, then the kind of agent; at one level a hold wins. Empty for a caller who does not run the server.",
+            "items": {
+              "$ref": "#/components/schemas/McpChangeException"
+            },
+            "type": "array"
+          },
+          "hints": {
+            "$ref": "#/components/schemas/McpOnChange",
+            "description": "The server changed, added or removed its read-only or destructive hint."
+          },
+          "schema": {
+            "$ref": "#/components/schemas/McpOnChange",
+            "description": "Its input schema changed so that a call that worked may be refused: a parameter removed, now required, or with\nanother type or fewer allowed values. A new parameter that need not be sent is no such change."
+          }
+        },
+        "required": [
+          "description",
+          "schema",
+          "hints",
+          "exceptions"
+        ],
+        "type": "object"
+      },
+      "McpChangePolicyBody": {
+        "additionalProperties": false,
+        "description": "The change settings as a client sends them: they replace the stored ones whole.",
+        "properties": {
+          "description": {
+            "$ref": "#/components/schemas/McpOnChange"
+          },
+          "exceptions": {
+            "items": {
+              "$ref": "#/components/schemas/McpChangeExceptionBody"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "hints": {
+            "$ref": "#/components/schemas/McpOnChange"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/McpOnChange"
+          }
+        },
+        "required": [
+          "description",
+          "schema",
+          "hints",
+          "exceptions"
+        ],
+        "type": "object"
+      },
       "McpClient": {
         "description": "A client that signed in to an MCP server. Never carries a token.",
         "properties": {
@@ -7219,6 +7342,14 @@
           "install_app"
         ],
         "type": "object"
+      },
+      "McpOnChange": {
+        "description": "What a change does to an agent's calls until someone reviews the tool again.",
+        "enum": [
+          "hold",
+          "run"
+        ],
+        "type": "string"
       },
       "McpProbe": {
         "properties": {
@@ -7721,6 +7852,10 @@
           "user_input": {
             "$ref": "#/components/schemas/UserInput",
             "description": "What the server may ask the agent's user mid-call (MCP 2026-07-28 elicitation), passed on by Smith MCP."
+          },
+          "when_tool_changes": {
+            "$ref": "#/components/schemas/McpChangePolicy",
+            "description": "What happens to agents' calls when one of the server's tools changes."
           }
         },
         "required": [
@@ -7748,6 +7883,7 @@
           "credential_hidden",
           "my_sign_in",
           "user_input",
+          "when_tool_changes",
           "created_by",
           "created_at",
           "updated_at"
@@ -7932,6 +8068,17 @@
                 "type": "null"
               }
             ]
+          },
+          "when_tool_changes": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpChangePolicyBody",
+                "description": "Owners and admins change it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object"
@@ -8036,7 +8183,7 @@
       "McpTool": {
         "properties": {
           "changed_at": {
-            "description": "When the server last changed the tool's description: its review was cleared then.",
+            "description": "When the server last changed the tool's description. Newer than `reviewed_at`: it waits for a review.",
             "format": "date-time",
             "type": [
               "string",
@@ -8060,6 +8207,14 @@
             "format": "date-time",
             "type": "string"
           },
+          "hints_changed_at": {
+            "description": "When the server last changed, added or removed a hint. Newer than `reviewed_at`: it waits for a review.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "last_seen": {
             "format": "date-time",
             "type": "string"
@@ -8071,6 +8226,19 @@
             "description": "What the description said before the server changed it (see `changed_at`), so a review can show the old text\nnext to the new. Further changes before anyone reviews it keep this text, so it stays the last text a review\nsaw (or the first the gateway saw). The server's own words: untrusted, shown as plain text. `null` when it\nnever changed, or when the gateway had not sent the text before the change.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "previous_destructive_hint": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "previous_read_only_hint": {
+            "description": "What the server's hints were when a review last saw them, or first; `null` before `hints_changed_at` is set, and\nfor a hint the server did not give.",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -8097,6 +8265,21 @@
           "risk": {
             "$ref": "#/components/schemas/ToolRisk"
           },
+          "schema_changed_at": {
+            "description": "When the server last changed the tool's input schema in a way that can refuse a call that worked. Newer than\n`reviewed_at`: it waits for a review.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schema_changes": {
+            "description": "What that change was, one line per parameter (`path: now required`), at most 20. The names are the server's own:\nuntrusted, shown as plain text.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "title": {
             "type": [
               "string",
@@ -8116,6 +8299,11 @@
           "reviewed_at",
           "first_seen",
           "last_seen",
+          "previous_read_only_hint",
+          "previous_destructive_hint",
+          "hints_changed_at",
+          "schema_changed_at",
+          "schema_changes",
           "changed_at"
         ],
         "type": "object"
@@ -14198,6 +14386,13 @@
               "null"
             ]
           },
+          "input_schema": {
+            "description": "The tool's input schema without its texts (titles, descriptions, examples), or `{\"$sha256\": \"...\"}` when that is\ntoo large; at most 20000 bytes. Left out by an older gateway: the stored one is kept.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -15245,6 +15440,10 @@
           "decision": {
             "$ref": "#/components/schemas/McpToolDecision"
           },
+          "held_for_change": {
+            "description": "The tool changed since its review and the server holds this agent's calls for it (`when_tool_changes`): without\nthat the answer would be another.",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -15267,7 +15466,8 @@
           "name",
           "decision",
           "rule_id",
-          "reason"
+          "reason",
+          "held_for_change"
         ],
         "type": "object"
       },

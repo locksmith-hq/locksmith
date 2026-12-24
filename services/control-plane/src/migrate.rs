@@ -832,6 +832,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_install_app",
         include_str!("../migrations/0166_mcp_install_app.sql"),
     ),
+    (
+        167,
+        "mcp_tool_changes",
+        include_str!("../migrations/0167_mcp_tool_changes.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

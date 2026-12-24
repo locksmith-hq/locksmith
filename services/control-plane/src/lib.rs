@@ -41,6 +41,7 @@ pub mod mcp_endpoint;
 pub mod mcp_recheck;
 pub mod mcp_registry;
 pub mod mcp_registry_live;
+pub mod mcp_schema;
 pub mod mcp_store;
 pub mod mcp_tools;
 pub mod migrate;

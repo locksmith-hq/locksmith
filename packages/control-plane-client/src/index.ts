@@ -240,6 +240,8 @@ export type McpProbe = components["schemas"]["McpProbe"];
 /** An upstream MCP server the org connected. Its credential names a secret, never a value. */
 export type McpServer = components["schemas"]["McpServer"];
 export type NewMcpServer = components["schemas"]["NewMcpServer"];
+export type McpChangePolicy = components["schemas"]["McpChangePolicy"];
+export type McpChangeException = components["schemas"]["McpChangeException"];
 export type McpServerPatch = components["schemas"]["McpServerPatch"];
 /** Locksmith as an admin registered it at a server's vendor by hand. Its secret is named by a sealed ref, never sent. */
 export type McpManualClient = components["schemas"]["McpManualClient"];

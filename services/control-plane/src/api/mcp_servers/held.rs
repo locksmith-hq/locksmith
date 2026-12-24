@@ -22,7 +22,9 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{approvals_on, caller_of, eval_rules, load_server, risk_of, server_on, tool_name_ok};
+use super::{
+    approvals_on, caller_of, eval_rules, load_server, server_on, stored_tool, tool_name_ok,
+};
 use crate::api::extract::{ApiJson, ApiPath};
 use crate::api::responses::InternalWriteErrors;
 use crate::app::AppState;
@@ -150,9 +152,9 @@ pub async fn held_call(
                 let rules = eval_rules(c, &server).await?;
                 let approvals = approvals_on(c, org_id).await?;
                 let row = sql::query(concat!(
-                    "SELECT name, risk, ",
-                    changed_sql!(),
-                    " AS changed FROM mcp_server_tools WHERE server_id = $1 AND name = $2"
+                    "SELECT GREATEST(changed_at, schema_changed_at, hints_changed_at) AS last_changed, ",
+                    stored_tool_columns!(),
+                    " FROM mcp_server_tools WHERE server_id = $1 AND name = $2"
                 ))
                 .bind(server_id)
                 .bind(&tool_name)
@@ -161,21 +163,24 @@ pub async fn held_call(
                 let Some(row) = row else {
                     return Ok(answer(HeldOutcome::Hidden, None));
                 };
-                let tool = mcp_access::Tool {
-                    name: row.try_get("name")?,
-                    risk: risk_of(&row, "risk")?,
-                    changed: row.try_get("changed")?,
-                };
+                let tool = stored_tool(&row)?;
                 let now = OffsetDateTime::now_utc();
-                let d = mcp_access::decide_with(
-                    &caller,
-                    server_on(&server),
-                    &server.default_access,
-                    &rules,
-                    &tool,
-                    now,
-                );
-                match mcp_access::for_caller(d, &caller, approvals) {
+                let changes = server.when_tool_changes.eval()?;
+                let verdict = mcp_access::ServerAccess {
+                    enabled: server_on(&server),
+                    defaults: &server.default_access,
+                    rules: &rules,
+                    changes: &changes,
+                    approvals,
+                }
+                .verdict(&caller, &tool, now);
+                // A pass given for what the tool did before does not cover what it does now.
+                let given_since: Option<OffsetDateTime> = if verdict.changed {
+                    row.try_get("last_changed")?
+                } else {
+                    None
+                };
+                match verdict.decision {
                     // The rules changed since the gateway listed the tool.
                     Decision::Allow { .. } => return Ok(answer(HeldOutcome::Pass, None)),
                     Decision::Hide { .. } => return Ok(answer(HeldOutcome::Hidden, None)),
@@ -188,6 +193,7 @@ pub async fn held_call(
                        AND tool_names[1] = $3 AND pass_until > now() \
                        AND ((approve_scope = 'call' AND args_sha256 = $4 AND spent_at IS NULL) \
                             OR approve_scope = 'tool') \
+                       AND ($5::timestamptz IS NULL OR decided_at >= $5) \
                      ORDER BY approve_scope = 'call' DESC, pass_until DESC LIMIT 1 \
                      FOR UPDATE",
                 )
@@ -195,6 +201,7 @@ pub async fn held_call(
                 .bind(agent_id)
                 .bind(&tool_name)
                 .bind(&sha)
+                .bind(given_since)
                 .fetch_optional(&mut *c)
                 .await?;
                 if let Some((id, scope)) = pass {

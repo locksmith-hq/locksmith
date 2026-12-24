@@ -390,7 +390,10 @@ async fn issue_short_lived_credential(
     // A credential for a secret the gateway cannot relay would be useless: refuse it, saying why
     // (the secret has no relay binding: nowhere it may be sent), not a bare `denied`.
     let bindings = relay.bindings();
-    if bindings.relay_for(secret_id).is_none() && bindings.aws_for_secret(secret_id).is_none() {
+    if bindings.relay_for(secret_id).is_none()
+        && bindings.aws_for_secret(secret_id).is_none()
+        && bindings.gcp_for_secret(secret_id).is_none()
+    {
         return Ok(tool_error_message(
             "no_relay_binding",
             409,

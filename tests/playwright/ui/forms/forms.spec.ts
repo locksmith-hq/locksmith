@@ -44,9 +44,9 @@ const FORMS: Form[] = [
   },
   {
     file: "CloudRole.tsx",
-    name: "Add an AWS role",
+    name: "Add a cloud role",
     at: "#/secrets/acme-api/secrets/development",
-    open: ["Add AWS role"],
+    open: ["Add cloud role"],
     fill: async (form, _page, measure) => {
       await form.getByLabel("Name").fill("9 not a name");
       await measure();

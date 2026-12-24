@@ -70,6 +70,8 @@ pub struct SyncState {
     pub aws_trust: crate::aws_role::AwsTrust,
     /// The gateway's Google identity, and where Google Cloud sign-ins are traded for a token.
     pub gcp_trust: crate::gcp_trust::GcpTrust,
+    /// Google Cloud access with a cloud role; `None`: this gateway signs no identity tokens.
+    pub gcp_access: Option<crate::gcp_calls::GcpAccess>,
 }
 
 impl SyncState {
@@ -88,12 +90,19 @@ impl SyncState {
             oauth_apps: Arc::new(crate::oauth_broker::Apps::default()),
             aws_trust: crate::aws_role::AwsTrust::default(),
             gcp_trust: crate::gcp_trust::GcpTrust::default(),
+            gcp_access: None,
         }
     }
 
     /// Send `aws-role` sign-ins' STS calls here.
     pub fn with_aws_trust(mut self, trust: crate::aws_role::AwsTrust) -> Self {
         self.aws_trust = trust;
+        self
+    }
+
+    /// Test cloud roles' Google Cloud access with this.
+    pub fn with_gcp_access(mut self, access: Option<crate::gcp_calls::GcpAccess>) -> Self {
+        self.gcp_access = access;
         self
     }
 
@@ -330,6 +339,19 @@ async fn carry_out_check(
     }
     if spec.provider == ls_providers::AGENT_AWS_ROLE {
         return try_agent_role(state, &spec.config).await.map(|()| None);
+    }
+    if spec.provider == ls_providers::AGENT_GCP_ACCESS {
+        let access = state.gcp_access.as_ref().ok_or("not_configured")?;
+        let field = |name: &str| spec.config.get(name).cloned().unwrap_or_default();
+        let binding = crate::gcp_calls::GcpBinding {
+            secret_id: check_id,
+            provider: field("provider"),
+            service_account: spec.config.get("service_account").cloned(),
+            workspace: spec.org_public_id.clone(),
+            subject: field("subject"),
+        };
+        binding.validate().map_err(|_| "spec")?;
+        return access.check(&binding).await.map(|()| None);
     }
     let manifest = (state.manifests)(&spec.provider).ok_or("unsupported")?;
     let internal = if spec.internal_allowed {
@@ -1666,6 +1688,124 @@ request = { method = "DELETE", path = "/apps/{{scope.app}}/env/{{key}}" }
         let r = role_check(&server, "").await;
         assert_eq!(r["error"], "spec");
         assert!(sts_calls(&server.received_requests().await.unwrap()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_cloud_role_signs_in_to_google_once_and_says_what_failed() {
+        const PROVIDER: &str =
+            "projects/123/locations/global/workloadIdentityPools/agents/providers/locksmith";
+        let account = "reports@acme-prod.iam.gserviceaccount.com";
+        let refused = || {
+            ResponseTemplate::new(403)
+                .set_body_json(serde_json::json!({ "error": "unauthorized_client" }))
+        };
+        let token = |field: &str| {
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                field: "a-google-token-0123", "expires_in": 3600, "expireTime": "2030-01-01T00:00:00Z",
+            }))
+        };
+        for (issuer, provider, sts, as_account, error) in [
+            (
+                true,
+                PROVIDER,
+                token("access_token"),
+                token("accessToken"),
+                None,
+            ),
+            (
+                true,
+                PROVIDER,
+                refused(),
+                token("accessToken"),
+                Some("auth"),
+            ),
+            (
+                true,
+                PROVIDER,
+                token("access_token"),
+                refused(),
+                Some("account"),
+            ),
+            (
+                true,
+                "projects/acme",
+                token("access_token"),
+                token("accessToken"),
+                Some("spec"),
+            ),
+            (
+                false,
+                PROVIDER,
+                token("access_token"),
+                token("accessToken"),
+                Some("not_configured"),
+            ),
+        ] {
+            let server = MockServer::start().await;
+            let uri = server.uri();
+            Mock::given(method("GET"))
+                .and(path(format!("/internal/v1/integration-checks/{CHECK}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "check_id": CHECK,
+                    "org_public_id": "org_7Hq2Lm",
+                    "provider": ls_providers::AGENT_GCP_ACCESS,
+                    "auth_method": "role",
+                    "config": { "provider": provider, "service_account": account, "subject": "sec_9Zk4" },
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(path("/sts"))
+                .respond_with(sts)
+                .mount(&server)
+                .await;
+            Mock::given(path_regex("generateAccessToken$"))
+                .respond_with(as_account)
+                .mount(&server)
+                .await;
+            let cp = ControlPlane::new(
+                Url::parse(&uri).unwrap(),
+                Uuid::nil(),
+                SecretString::from(TOKEN),
+            )
+            .unwrap();
+            let kms = testkit::FakeKms {
+                dek: None,
+                calls: Default::default(),
+            };
+            let access = issuer.then(|| {
+                let http = crate::http_client::build(
+                    std::time::Duration::from_secs(5),
+                    std::time::Duration::from_secs(5),
+                    None,
+                );
+                crate::gcp_calls::GcpAccess::new(
+                    Arc::new(crate::workload_issuer::tests::issuer()),
+                    http.unwrap(),
+                    crate::gcp_key::GoogleEndpoints {
+                        sts_url: format!("{uri}/sts"),
+                        iam_credentials: uri.clone(),
+                        ..Default::default()
+                    },
+                )
+            });
+            let state = SyncState::new(Arc::new(cp), Arc::new(kms), None).with_gcp_access(access);
+            let resp = router(state)
+                .oneshot(
+                    Request::post(format!("/internal/v1/integration-checks/{CHECK}/run"))
+                        .header("x-locksmith-org", ORG.to_string())
+                        .header("authorization", format!("Bearer {TOKEN}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let body = axum::body::to_bytes(resp.into_body(), 1 << 16)
+                .await
+                .unwrap();
+            let r: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(r["error"].as_str(), error, "{r}");
+            assert!(!r.to_string().contains("a-google-token"));
+        }
     }
 
     /// Runs a check that signs in as `account` without a key, for the workspace `org_public_id`. Google (the metadata

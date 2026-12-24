@@ -49,6 +49,8 @@ pub enum BindingKind {
     Pg,
     /// Vend or relay AWS access through a role.
     Aws,
+    /// Sign calls in to Google Cloud with a cloud role.
+    Gcp,
     /// Proxy an upstream MCP server with per-tool decisions. There is no `secret_id` on this kind:
     /// the gateway keeps the upstream credential's id to itself.
     Mcp,
@@ -94,7 +96,8 @@ pub enum BindingTls {
 #[serde(deny_unknown_fields)]
 pub struct BindingSummary {
     pub kind: BindingKind,
-    /// Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`).
+    /// Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the
+    /// identity provider (`gcp`).
     pub name: String,
     /// `http`: the exact upstream origin.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,7 +123,7 @@ pub struct BindingSummary {
     /// `pg`: the upstream TLS mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tls: Option<BindingTls>,
-    /// `aws`: the role ARN.
+    /// `aws`: the role ARN; `gcp`: the service account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     /// `aws`: the region.
@@ -152,7 +155,8 @@ pub struct BindingSummary {
 #[serde(deny_unknown_fields)]
 pub struct PublishedBinding {
     pub kind: BindingKind,
-    /// Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`).
+    /// Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the
+    /// identity provider (`gcp`).
     pub name: String,
     /// `http`: the exact upstream origin.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -178,7 +182,7 @@ pub struct PublishedBinding {
     /// `pg`: the upstream TLS mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tls: Option<BindingTls>,
-    /// `aws`: the role ARN.
+    /// `aws`: the role ARN; `gcp`: the service account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     /// `aws`: the region.
@@ -466,7 +470,7 @@ mod tests {
 
     #[test]
     fn tools_and_default_decision_are_refused_on_every_other_kind() {
-        for kind in ["http", "git", "pg", "aws"] {
+        for kind in ["http", "git", "pg", "aws", "gcp"] {
             for extra in [
                 ("tools", serde_json::json!([])),
                 ("default_decision", serde_json::json!("allow")),

@@ -179,6 +179,18 @@ const CASES: Record<string, Case[]> = {
       { role_arn: "arn", region: "eu-west-1" },
       { account_id: "123456789012" },
     ],
+    [
+      (c) => c.getSecretGcpAccess("prj_1", "env_1", "se_1"),
+      "GET /v1/projects/prj_1/environments/env_1/secrets/se_1/gcp-access",
+      undefined,
+      { subject: "se_1" },
+    ],
+    [
+      (c) => c.testSecretGcpAccess("prj_1", "env_1", "se_1", { provider: "p" }),
+      "POST /v1/projects/prj_1/environments/env_1/secrets/se_1/gcp-access/test",
+      { provider: "p" },
+      { project_number: "123" },
+    ],
     [(c) => c.getGcpServiceAccount(), "GET /v1/integrations/gcp-service-account", undefined, { email: "e" }],
     [(c) => c.getGithubApp(), "GET /v1/integrations/github-app", undefined, { state: "none" }],
     [

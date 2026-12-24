@@ -12,7 +12,7 @@ export const antigravity: Integration = {
       label: "Config file",
       file: "mcp_config.json",
       format: "json",
-      value: (s) => ({ mcpServers: { [s.name]: entry(s, "serverUrl", (e) => `\${env:${e}}`) } }),
+      value: (s) => ({ mcpServers: { [s.name]: entry(s, "serverUrl") } }),
       note: "In the agent panel, open the MCP Store, choose Manage MCP Servers, then View raw config, and paste it there.",
     },
   ],

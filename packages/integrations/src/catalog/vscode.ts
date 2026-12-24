@@ -1,13 +1,7 @@
+import { entry } from "../helpers";
 import type { Integration, Server } from "../types";
 
-const INPUT = "locksmith-token";
-
-function server(s: Server): Record<string, unknown> {
-  if (s.transport === "stdio") return { type: "stdio", command: s.command, args: s.args };
-  return s.auth === "oauth"
-    ? { type: "http", url: s.url }
-    : { type: "http", url: s.url, headers: { Authorization: `Bearer \${input:${INPUT}}` } };
-}
+const server = (s: Server) => ({ type: s.transport, ...entry(s) });
 
 export const vscode: Integration = {
   id: "vscode",
@@ -18,10 +12,7 @@ export const vscode: Integration = {
     {
       kind: "deeplink",
       label: "Install in VS Code",
-      href: (s) =>
-        s.transport === "http" && s.auth === "token"
-          ? null
-          : `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: s.name, ...server(s) }))}`,
+      href: (s) => `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: s.name, ...server(s) }))}`,
       note: "Opens VS Code with Locksmith filled in. Choose Install, then sign in when it asks.",
     },
     {
@@ -29,16 +20,7 @@ export const vscode: Integration = {
       label: "Workspace file",
       file: ".vscode/mcp.json",
       format: "json",
-      value: (s) => ({
-        ...(s.transport === "http" && s.auth === "token"
-          ? { inputs: [{ type: "promptString", id: INPUT, description: "Locksmith agent token", password: true }] }
-          : {}),
-        servers: { [s.name]: server(s) },
-      }),
-      note: (s) =>
-        s.transport === "http" && s.auth === "token"
-          ? "VS Code asks for the token once and keeps it in its secret storage."
-          : null,
+      value: (s) => ({ servers: { [s.name]: server(s) } }),
     },
   ],
 };

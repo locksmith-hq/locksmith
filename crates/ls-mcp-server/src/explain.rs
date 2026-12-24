@@ -68,6 +68,21 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Tell the human who runs the gateway to give it one, or to bind an AWS access key instead.",
     ),
     (
+        "gcp_refused",
+        "Google Cloud did not let the gateway in with the cloud role this secret stands for.",
+        "Tell the human to check that the workload identity provider trusts the issuer the console shows, and that the subject may use the service account.",
+    ),
+    (
+        "gcp_identity_missing",
+        "This gateway signs no identity tokens, so it cannot reach Google Cloud without a stored key.",
+        "Tell the human who runs the gateway to give it an issuer key.",
+    ),
+    (
+        "gcp_unreachable",
+        "The gateway could not reach Google Cloud to sign in.",
+        "Try again in a moment; if it keeps failing, tell the human.",
+    ),
+    (
         "sts_unreachable",
         "The gateway could not reach AWS to start a session.",
         "Try again in a moment; if it keeps failing, tell the human.",
@@ -367,6 +382,9 @@ mod tests {
             "binding_required",
             "binding_unavailable",
             "role_refused",
+            "gcp_refused",
+            "gcp_identity_missing",
+            "gcp_unreachable",
             "aws_identity_missing",
             "sts_unreachable",
             "aws_key_refused",

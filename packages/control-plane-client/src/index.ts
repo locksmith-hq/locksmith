@@ -155,6 +155,7 @@ export type NewIntegrationCredential = components["schemas"]["NewIntegrationCred
 export type OAuthFlowStarted = components["schemas"]["OAuthFlowStarted"];
 export type GithubAppStatus = components["schemas"]["GithubAppStatus"];
 export type AwsRoleSetup = components["schemas"]["AwsRoleSetup"];
+export type GcpAccessSetup = components["schemas"]["GcpAccessSetup"];
 export type GcpServiceAccountSetup = components["schemas"]["GcpServiceAccountSetup"];
 export type GithubAppSetupStarted = components["schemas"]["GithubAppSetupStarted"];
 /** How an OAuth sign-in went; once done, `credential_ref` names its sealed token set. Never a token. */
@@ -654,6 +655,15 @@ export interface Client {
     secretId: string,
     role: { role_arn: string; region: string },
   ): Promise<{ account_id: string }>;
+  /** What a Google Cloud project must trust to let agents in with a cloud role. */
+  getSecretGcpAccess(projectId: string, envId: string, secretId: string): Promise<GcpAccessSetup>;
+  /** The gateway signs in to Google Cloud once, for a cloud role, and saves nothing. Returns the project it reached. */
+  testSecretGcpAccess(
+    projectId: string,
+    envId: string,
+    secretId: string,
+    access: { provider: string; service_account?: string },
+  ): Promise<{ project_number: string }>;
   listSecretVersions(projectId: string, envId: string, secretId: string): Promise<SecretVersion[]>;
   /** Bring back an older version's value as a new version on top (the gateway re-seals it; no value passes here). */
   restoreSecretVersion(projectId: string, envId: string, secretId: string, version: number): Promise<SecretVersion>;
@@ -1434,6 +1444,19 @@ export function createClient(
     testSecretAwsRole: (project_id, environment_id, secret_id, body) =>
       run(
         c.POST("/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/aws-role/test", {
+          params: { path: { project_id, environment_id, secret_id } },
+          body,
+        }),
+      ),
+    getSecretGcpAccess: (project_id, environment_id, secret_id) =>
+      run(
+        c.GET("/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/gcp-access", {
+          params: { path: { project_id, environment_id, secret_id } },
+        }),
+      ),
+    testSecretGcpAccess: (project_id, environment_id, secret_id, body) =>
+      run(
+        c.POST("/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/gcp-access/test", {
           params: { path: { project_id, environment_id, secret_id } },
           body,
         }),

@@ -91,6 +91,20 @@ const projects: E2EProject[] = [
   },
   // Agents on gateways the fixtures start (fixtures/agents.ts). No traces: requests carry agent tokens and credentials.
   { name: "gateway", stack: "dev", testDir: "backend/gateway", timeout: 90_000, use: { trace: "off" } },
+  // The console's code for each agent framework, with the framework's newest release, and the official MCP conformance
+  // tests. They install packages from the internet and change with other people's releases, so they run nightly and when
+  // asked for (E2E_FRAMEWORKS=1), never on a merge.
+  ...(process.env.E2E_FRAMEWORKS
+    ? [
+        {
+          name: "frameworks",
+          stack: "dev" as const,
+          testDir: "backend/frameworks",
+          timeout: 300_000,
+          use: { trace: "off" as const },
+        },
+      ]
+    : []),
 ];
 
 /** What differs between stacks: how many workers, how long a test may take, and what Playwright starts itself. */

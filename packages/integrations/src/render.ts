@@ -12,7 +12,6 @@ function one(m: Method, s: Server): Rendered | null {
   const note = typeof m.note === "function" ? m.note(s) : m.note;
   const base = { kind: m.kind, label: m.label, ...(note ? { note } : {}) };
   switch (m.kind) {
-    case "marketplace":
     case "deeplink": {
       const href = m.href(s);
       return href === null ? null : { ...base, href };

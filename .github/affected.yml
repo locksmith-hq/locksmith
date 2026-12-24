@@ -1,51 +1,92 @@
 # Which CI jobs a pull request needs, by the files it changes (read by dorny/paths-filter in the `changes` job of
 # ci.yml, ci-platforms.yml and adversarial.yml). The step runs with `predicate-quantifier: every`, so a
 # file counts for a job only when it matches every line: each filter is "everything except" the parts that cannot
-# affect that job. A file nobody listed (a new folder, a workflow, the justfile) therefore runs every job.
+# affect that job. A file nobody listed (a new folder, the justfile) therefore runs every job.
 # Pushes to main, the nightly run (01:30 UTC) and manual runs never read this file: they run everything.
 # Two filters (image, platform) list what they need instead, because their jobs are slow and rarely affected.
 #
 # Pages and pictures under docs/ and the Markdown files at the root affect no job. docs/schemas/*.json and Markdown
 # elsewhere (apps/docs content, plugin skills, adversarial prompts) are inputs, so they are not excluded by type.
+#
+# The hygiene job runs on every pull request and is the only one that checks what `unread` lists. `just affected-check`
+# (scripts/affected.test.mjs, in hygiene) tests these rules; scripts/affected-crates.py then picks the crates to test.
 
-# Rust workspace: fmt, clippy, cargo-deny, tests.
+# Files no job below reads: agent settings, changesets, git hooks, repository settings, other workflows, licences, and
+# every script but the ones CI jobs call. Each filter starts with this list. It is not a job.
+unread: &unread
+  - '!{.claude,.changeset,.githooks,.github/ISSUE_TEMPLATE}/**'
+  - '!.github/*'
+  - '!.github/workflows/!(ci|ci-platforms|adversarial).yml'
+  - '!{.gitleaks.toml,.gitleaksignore,.git-blame-ignore-revs,.mcp.json,.dockerignore,renovate.json,install.sh,LICENSE*}'
+  - '!scripts/!(apt-install.sh|affected-crates.py|coverage.py|coverage.toml|junit-annotate.py|web-coverage.ts)'
+  - '!scripts/*/**'
+  - '!infra/{docker,helm}/**'
+  - '!infra/README.md'
+  - '!integrations/README.md'
+  - '!docs/**/*.{md,html,svg,png,txt}'
+  - '!*.md'
+
+# Files only the TypeScript jobs read.
+web_only: &web_only
+  - '!apps/{web,site,docs,keycloak-theme}/**'
+  - '!tests/playwright/**/*.{ts,tsx,md,json}'
+  - '!{package.json,package-lock.json,turbo.json,knip.json,context7.json,.npmrc,.nvmrc,.oxfmtrc.json,.oxlintrc.json,.gitignore}'
+  - '!scripts/web-coverage.ts'
+
+# Rust workspace: fmt, clippy, cargo-deny, tests. Of infra/compose the tests read only the pinned key, and of the leak
+# harness the oracle and its register of accepted residuals.
 rust:
   - '**'
-  - '!apps/{web,site,docs,keycloak-theme}/**'
+  - *unread
+  - *web_only
   - '!design-system/**'
   - '!packages/**'
-  - '!docs/**/*.{md,html,svg,png}'
-  - '!tests/playwright/**/*.{ts,tsx,md,json}'
-  - '!*.md'
+  - '!tests/kit/!(oracle.py)'
+  - '!tests/adversarial/*'
+  - '!tests/adversarial/!(gateway)/**'
+  - '!tests/adversarial/gateway/!(residuals.toml)'
+  - '!tests/adversarial/gateway/*/**'
+  - '!infra/compose/!(*.b64)'
+  - '!infra/compose/*/**'
+  - '!.github/workflows/{ci-platforms,adversarial}.yml'
 
 # TypeScript: lint, build, tests. services/control-plane/openapi.json stays in (packages/sdk is generated from it).
 web:
   - '**'
+  - *unread
   - '!crates/**'
   - '!services/**/*.{rs,sql,toml}'
   - '!tests/{e2e,adversarial,kit}/**'
   - '!docs/**'
-  - '!*.md'
+  - '!infra/**'
+  - '!{Cargo.toml,Cargo.lock,deny.toml,rustfmt.toml,rust-toolchain.toml,.config/**}'
+  - '!scripts/{apt-install.sh,affected-crates.py,coverage.py,coverage.toml,junit-annotate.py}'
+  - '!.github/workflows/{ci-platforms,adversarial}.yml'
 
-# Desktop app (Tauri: Rust and the kit) and the macOS and Windows jobs.
+# Desktop app (Tauri: Rust and the kit) and the Windows check. Both are paused, so until the repository variable
+# DESKTOP_CI is true the desktop job runs only for `api_types`.
 desktop:
   - '**'
+  - *unread
   - '!apps/{web,site,docs,keycloak-theme}/**'
-  - '!docs/**/*.{md,html,svg,png}'
   - '!tests/playwright/**/*.{ts,tsx,md,json}'
-  - '!*.md'
 
-# Playwright end-to-end tests on the dev stack (the API, the core, Keycloak and the web console).
+# The one check of the desktop job that is not paused: packages/api-types is generated from crates/ls-ipc by ts-rs.
+api_types:
+  - '{crates/{ls-ipc,ls-core}/**,packages/api-types/**,Cargo.toml,Cargo.lock,.oxfmtrc.json,rust-toolchain.toml,justfile,.github/workflows/ci.yml}'
 
 # Adversarial cases (the Rust binaries, the agent plugins and tests/adversarial).
 adversarial:
   - '**'
+  - *unread
+  - *web_only
   - '!apps/**'
   - '!design-system/**'
   - '!packages/**'
-  - '!docs/**/*.{md,html,svg,png}'
-  - '!tests/playwright/**/*.{ts,tsx,md,json}'
-  - '!*.md'
+  - '!{deny.toml,rustfmt.toml}'
+  - '!infra/observability/**'
+  - '!scripts/{affected-crates.py,coverage.py,coverage.toml,junit-annotate.py}'
+  - '!.github/workflows/{ci,ci-platforms}.yml'
 
 # The self-hosted image (infra/docker/locksmith.Dockerfile), 11 minutes: on a pull request only when the image, the
 # server crate, its smoke tests or the lockfiles change. The code inside it is tested by the rust and web jobs; main,

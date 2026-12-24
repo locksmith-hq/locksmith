@@ -437,6 +437,7 @@ pub(crate) mod tests {
             ),
             elicitation: Arc::new(crate::mcp_upstream::elicit::Elicitation::ephemeral()),
             aws: Default::default(),
+            gcp: None,
             upkeep: UpkeepMode::Request,
             first_use_pins: true,
             internal_hosts: Default::default(),

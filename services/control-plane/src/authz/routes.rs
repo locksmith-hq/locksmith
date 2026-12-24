@@ -270,6 +270,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "get_seal_key",
             "get_secret",
             "get_secret_aws_role",
+            "get_secret_gcp_access",
             "give_access_grant",
             "give_grants",
             "give_production_access",
@@ -352,6 +353,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "delete_gateway_binding",
             "replace_gateway_binding",
             "test_secret_aws_role",
+            "test_secret_gcp_access",
         ],
     ),
     (

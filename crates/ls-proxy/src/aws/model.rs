@@ -733,7 +733,8 @@ fn pairs(s: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn decode(s: &str, plus: bool) -> String {
+/// `s` with its percent-encoding undone, and `+` read as a space when `plus`.
+pub fn decode(s: &str, plus: bool) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

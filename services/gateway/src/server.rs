@@ -290,6 +290,9 @@ pub async fn prepare_with(
             }),
             ..Default::default()
         },
+        gcp: config.issuer.clone().map(|issuer| {
+            crate::gcp_calls::GcpAccess::new(issuer, oauth_http.clone(), Default::default())
+        }),
         upkeep: config.upkeep,
         // GW-2: the shared gateway pins a granted secret with no binding on its first relay.
         first_use_pins: config.bindings.is_none(),
@@ -383,7 +386,8 @@ pub async fn prepare_with(
         )
         .with_internal_hosts(shared.internal_hosts.clone())
         .with_oauth_apps(oauth_apps.clone())
-        .with_aws_trust(aws_trust.clone()),
+        .with_aws_trust(aws_trust.clone())
+        .with_gcp_access(shared.gcp.clone()),
     );
     // Deliveries: the control plane asks this gateway to send a body to a saved destination with its credential.
     let deliveries = crate::delivery::router(crate::delivery::DeliveryState {
@@ -415,6 +419,11 @@ pub async fn prepare_with(
             .ok()
         })
         .map_or_else(axum::Router::new, crate::mcp_registry::router);
+    // The files Google Cloud reads to check the identity tokens this gateway signs.
+    let issuer = config
+        .issuer
+        .clone()
+        .map_or_else(axum::Router::new, crate::workload_issuer::router);
     let added = extensions.routes.map_or_else(axum::Router::new, |routes| {
         routes(RouteParts {
             control_plane: control_plane.clone(),
@@ -476,6 +485,7 @@ pub async fn prepare_with(
                 .merge(mcp_registry)
                 .merge(oauth)
                 .merge(github_app_setup)
+                .merge(issuer)
                 .merge(added),
             rate_limits,
         ),

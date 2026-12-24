@@ -961,6 +961,11 @@ impl TokenSet {
         self.access_token
     }
 
+    /// Unix seconds; none when the answer did not say.
+    pub(crate) fn expires_at(&self) -> Option<i64> {
+        self.expires_at
+    }
+
     fn to_bytes(&self) -> Result<SecretBytes, &'static str> {
         let mut out = Zeroizing::new(Vec::with_capacity(8192));
         serde_json::to_writer(
@@ -1028,14 +1033,21 @@ async fn ask_token(
     }
     match status.as_u16() {
         200 => {}
-        400 | 401 => {
+        code @ (400 | 401 | 403) => {
             #[derive(Deserialize)]
             struct Refusal {
                 error: String,
             }
-            let refused = serde_json::from_slice::<Refusal>(&raw)
-                .is_ok_and(|r| r.error == "invalid_client" || r.error == "unauthorized_client");
-            return Err(if refused { "client_refused" } else { "auth" });
+            let error =
+                serde_json::from_slice::<Refusal>(&raw).map_or_else(|_| String::new(), |r| r.error);
+            return Err(match error.as_str() {
+                "invalid_client" | "unauthorized_client" => "client_refused",
+                "invalid_grant" | "access_denied" => "auth",
+                // A `403` that names no OAuth refusal can come from a proxy or firewall in between, and pass: ending a
+                // sign-in over it would make its user sign in again.
+                _ if code == 403 => "transient",
+                _ => "auth",
+            });
         }
         429 => return Err("rate_limited"),
         _ => return Err("transient"),

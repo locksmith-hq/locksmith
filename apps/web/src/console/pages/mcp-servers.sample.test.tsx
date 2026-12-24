@@ -38,7 +38,14 @@ test("a custom server is added with the access chosen, and its exceptions open n
   await user.type(within(form).getByLabelText("Name"), "Team notes");
   await user.type(within(form).getByLabelText("Address", { exact: true }), "https://mcp.notes.example/mcp");
   await next(form);
-  await user.click(within(form).getByRole("radio", { name: "No sign-in" }));
+  await user.click(within(form).getByRole("radio", { name: "Header" }));
+  // The header and its value show at once, and Next waits for the secret.
+  expect(within(form).getByLabelText("Header")).toHaveValue("Authorization");
+  expect(within(form).getByLabelText("Value")).toHaveValue("Bearer {secret}");
+  await next(form);
+  expect(within(form).getByText("Pick the secret to sign in with.")).toBeVisible();
+  await user.click(within(form).getByRole("checkbox", { name: "Connect without an auth header" }));
+  expect(within(form).queryByLabelText("Value")).toBeNull();
   await next(form);
   await pick("Project admins may allow", "Queries and mutations");
   await pick("Users' agents, queries", "Allowed");

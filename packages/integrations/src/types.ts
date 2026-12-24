@@ -4,20 +4,7 @@
 
 /** Where the client connects. Filled in by the deployment (cloud or on-premise), never by an entry. */
 export type Server =
-  | {
-      transport: "http";
-      /** The server's name in the client's config, e.g. `locksmith`. */
-      name: string;
-      /** This deployment's MCP address, e.g. `https://gateway.example.com/mcp`. */
-      url: string;
-      /** `oauth`: the client signs in through the browser. `token`: it sends a bearer token it was given. */
-      auth: "oauth" | "token";
-      /** The environment variable that holds the token. Snippets name it and never hold a token themselves. */
-      tokenEnv: string;
-      /** A Claude plugin with this address built in, when the deployment publishes one: the marketplace to add
-       * (`owner/repo`) and the plugin to install (`name@marketplace`). */
-      claudePlugin?: { marketplace: string; plugin: string };
-    }
+  | HttpServer
   | {
       transport: "stdio";
       name: string;
@@ -26,7 +13,28 @@ export type Server =
       args: string[];
     };
 
-export type HttpServer = Extract<Server, { transport: "http" }>;
+export type HttpServer = {
+  transport: "http";
+  /** The server's name in the client's config, e.g. `locksmith`. */
+  name: string;
+  /** This deployment's MCP address, e.g. `https://gateway.example.com/mcp`. */
+  url: string;
+} & SignIn;
+
+type SignIn =
+  /** The client signs in through the browser. */
+  | {
+      auth: "oauth";
+      /** A Claude plugin with this address built in, when the deployment publishes one: the marketplace to add
+       * (`owner/repo`) and the plugin to install (`name@marketplace`). */
+      claudePlugin?: { marketplace: string; plugin: string };
+    }
+  /** Code that runs without a user signs in with its agent's id and enrollment secret (OAuth client credentials) and
+   * renews by itself. `issuer` is the only place a client may send that secret. */
+  | { auth: "agent"; issuer: string }
+  /** The client sends a bearer token it was given. `tokenEnv` is the environment variable that holds it: snippets name
+   * it and never hold a token themselves. */
+  | { auth: "token"; tokenEnv: string };
 
 /** A template returns null when the method does not apply to this server (for example a deeplink for stdio). */
 type Template<T> = (s: Server) => T | null;

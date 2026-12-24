@@ -165,7 +165,7 @@ if [ "$mode" = up ]; then
   (
     cd apps/web
     export VITE_API_URL=/ VITE_OIDC_ISSUER="$LOCKSMITH_OIDC_ISSUER" VITE_OIDC_CLIENT_ID=locksmith-web
-    export API_PROXY=http://127.0.0.1:8080
+    export API_PROXY=http://127.0.0.1:8080 VITE_GATEWAY_URL="$LOCKSMITH_GATEWAY_URL"
     VITE_SEAL_VERIFYING_KEY="$(tr -d '\n' <"$root/tests/playwright/stacks/dev-seal-verifying-key.b64")"
     export VITE_SEAL_VERIFYING_KEY
     exec npx vite --host localhost

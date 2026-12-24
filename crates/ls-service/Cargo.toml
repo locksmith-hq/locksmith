@@ -38,6 +38,12 @@ tokio = { workspace = true, features = ["rt", "time", "signal", "macros"] }
 # store and the std monotonic clock are enough for one limiter per service.
 governor = { version = "0.10.4", default-features = false, features = ["std"] }
 
+# Reads an OAuth client's HTTP Basic credentials (`auth::basic`).
+base64 = "0.23"
+secrecy = "0.10"
+url = "2"
+zeroize = "1.9.1"
+
 [dev-dependencies]
 opentelemetry_sdk = { version = "0.33.1", features = ["testing"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

@@ -13,9 +13,9 @@ export const geminiCli: Integration = {
       command: (s) =>
         s.transport === "stdio"
           ? `gemini mcp add ${sh(s.name)} ${[s.command, ...s.args].map(sh).join(" ")}`
-          : s.auth === "oauth"
-            ? `gemini mcp add --transport http ${sh(s.name)} ${sh(s.url)}`
-            : `gemini mcp add --transport http ${sh(s.name)} ${sh(s.url)} \\\n  --header "Authorization: Bearer \$${s.tokenEnv}"`,
+          : s.auth === "token"
+            ? `gemini mcp add --transport http ${sh(s.name)} ${sh(s.url)} \\\n  --header "Authorization: Bearer \$${s.tokenEnv}"`
+            : `gemini mcp add --transport http ${sh(s.name)} ${sh(s.url)}`,
       note: "Then run /mcp auth locksmith inside Gemini CLI to sign in.",
     },
     {

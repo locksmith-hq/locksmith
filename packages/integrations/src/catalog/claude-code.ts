@@ -22,9 +22,9 @@ export const claudeCode: Integration = {
       command: (s) =>
         s.transport === "stdio"
           ? `claude mcp add ${sh(s.name)} -- ${[s.command, ...s.args].map(sh).join(" ")}`
-          : s.auth === "oauth"
-            ? `claude mcp add --transport http ${sh(s.name)} ${sh(s.url)}`
-            : `claude mcp add --transport http ${sh(s.name)} ${sh(s.url)} \\\n  --header "Authorization: Bearer \${${s.tokenEnv}}"`,
+          : s.auth === "token"
+            ? `claude mcp add --transport http ${sh(s.name)} ${sh(s.url)} \\\n  --header "Authorization: Bearer \${${s.tokenEnv}}"`
+            : `claude mcp add --transport http ${sh(s.name)} ${sh(s.url)}`,
       note: "Run it in a terminal, then run /mcp inside Claude Code and pick locksmith.",
     },
     {

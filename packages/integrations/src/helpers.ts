@@ -1,11 +1,17 @@
 // Small helpers the catalog entries share.
 import type { HttpServer, Server } from "./types";
 
-/** The server when it signs in through the browser, else null. */
-export const oauth = (s: Server): HttpServer | null => (s.transport === "http" && s.auth === "oauth" ? s : null);
+/** The server when clients sign in the way `auth` says, else null. */
+const signedInBy =
+  <A extends HttpServer["auth"]>(auth: A) =>
+  (s: Server): Extract<HttpServer, { auth: A }> | null =>
+    s.transport === "http" && s.auth === auth ? (s as Extract<HttpServer, { auth: A }>) : null;
 
-/** The server when it takes a bearer token, else null. */
-export const token = (s: Server): HttpServer | null => (s.transport === "http" && s.auth === "token" ? s : null);
+/** The server when it signs in through the browser, else null. */
+export const oauth = signedInBy("oauth");
+
+/** The server when code signs in to it as an agent of its own, else null. */
+export const agent = signedInBy("agent");
 
 /** The common `{ command, args }` or `{ url, headers }` entry most clients use; `urlKey` names the url field. */
 export function entry(s: Server, urlKey: string, header: (env: string) => string): Record<string, unknown> {

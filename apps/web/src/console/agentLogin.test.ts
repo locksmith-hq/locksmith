@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { agentAddresses, agentLoginCommand, GATEWAY_PLACEHOLDER, mcpAddresses } from "./agentLogin";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { agentAddresses, agentLoginCommand, GATEWAY_PLACEHOLDER, mcpAddresses, readIssuer } from "./agentLogin";
 
 describe("agent login command", () => {
   it("fills in this origin for a relative API address and the gateway's own address", () => {
@@ -31,5 +31,27 @@ describe("MCP addresses", () => {
 
   it("are left out when the install has not set them up, never a sample", () => {
     expect(mcpAddresses("http://localhost:8080/", () => undefined)).toEqual({ hub: undefined, agent: undefined });
+  });
+});
+
+describe("the agent sign-in's issuer", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const answers = (body: unknown, ok = true) => {
+    const fetched = vi.fn(async () => ({ ok, json: async () => body }));
+    vi.stubGlobal("fetch", fetched);
+    return fetched;
+  };
+
+  it("is what the API says, which can be the gateway's address", async () => {
+    const fetched = answers({ issuer: "https://gateway.example.com/v1/oauth" });
+    expect(await readIssuer("https://console.example.com")).toBe("https://gateway.example.com/v1/oauth");
+    expect(fetched).toHaveBeenCalledWith("https://console.example.com/v1/oauth/.well-known/oauth-authorization-server");
+  });
+
+  it("is the API's own address when the API does not say", async () => {
+    answers({}, false);
+    expect(await readIssuer("https://console.example.com")).toBe("https://console.example.com/v1/oauth");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    expect(await readIssuer("https://console.example.com")).toBe("https://console.example.com/v1/oauth");
   });
 });

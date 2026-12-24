@@ -1,5 +1,5 @@
 // The integrations catalog (c1-connect-agent): how each IDE, app and agent framework connects to Locksmith over MCP.
-// Every client talks to the same standard server (OAuth sign-in, or a bearer token for headless code), so adding a
+// Every client talks to the same standard server (OAuth: a browser sign-in, or client credentials for code without a user), so adding a
 // client is one file under `catalog/` and one line below. The shared test renders every entry for every server shape.
 import { antigravity } from "./catalog/antigravity";
 import { claudeApp } from "./catalog/claude-app";

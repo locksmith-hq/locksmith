@@ -118,6 +118,8 @@ pub struct ControlPlane {
 /// Where the service token rides when SigV4 owns `Authorization`; the control plane's host
 /// moves it back.
 pub const SIGNED_TOKEN_HEADER: &str = "x-locksmith-authorization";
+/// Names the address of the caller a control-plane call is made for (unsigned, like the token header).
+pub const CLIENT_IP_HEADER: &str = "x-locksmith-client-ip";
 
 impl ControlPlane {
     pub fn new(
@@ -216,6 +218,10 @@ impl ControlPlane {
         // The control plane continues this trace (unsigned: not part of the SigV4 headers).
         for (k, v) in ls_service::telemetry::inject_headers() {
             req = req.header(k, v);
+        }
+        // Whose request this call is for: a sign-in the gateway forwards is checked against the agent's IP allow-list.
+        if let Some(ip) = crate::client_meta::current().and_then(|m| m.ip) {
+            req = req.header(CLIENT_IP_HEADER, ip.to_string());
         }
         let json = "application/json";
         if body.is_some() {

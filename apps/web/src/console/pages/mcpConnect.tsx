@@ -12,10 +12,25 @@ import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTit
 import { StepList, StepListItem } from "@locksmith-hq/ui/step-list";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { ChevronDown, ExternalLink } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { defaultIssuer, mcpAddresses, readIssuer } from "../agentLogin";
+import { isLive } from "../live";
 
 export type Where = "cloud" | "hub" | "local";
-const TOKEN_ENV = "LOCKSMITH_MCP_TOKEN";
+
+/** The agent sign-in's issuer, once the API has said it. */
+function useIssuer(): string {
+  const [issuer, setIssuer] = useState(defaultIssuer);
+  useEffect(() => {
+    if (!isLive()) return;
+    let shown = true;
+    void readIssuer().then((i) => shown && setIssuer(i));
+    return () => {
+      shown = false;
+    };
+  }, []);
+  return issuer;
+}
 
 const KINDS: [Integration["kind"] | "all", string][] = [
   ["all", "All"],
@@ -33,19 +48,13 @@ const HOW: Record<Rendered["kind"], string> = {
   code: "A few lines of code",
 };
 
-/** The server a client connects to. Tools a person uses sign in as that person; agent code uses the agent's token.
+/** The server a client connects to. Tools a person uses sign in as that person; agent code signs in as its agent.
  * The gateway is not named `locksmith`: that is the local server `smith init` writes into a repository, and a client
  * that merges user and project settings (Codex) refuses to start when one name is both a URL and a command. */
-function serverFor(where: Where, url: string, kind: Integration["kind"]): Server {
+function serverFor(where: Where, url: string, kind: Integration["kind"], issuer: string): Server {
   if (where === "local") return { transport: "stdio", name: "locksmith", command: "smith", args: ["mcp"] };
-  const auth = where === "hub" || kind !== "framework" ? "oauth" : "token";
-  return {
-    transport: "http",
-    name: where === "hub" ? "locksmith-hub" : "locksmith-gateway",
-    url,
-    auth,
-    tokenEnv: TOKEN_ENV,
-  };
+  const at = { transport: "http", name: where === "hub" ? "locksmith-hub" : "locksmith-gateway", url } as const;
+  return where === "hub" || kind !== "framework" ? { ...at, auth: "oauth" } : { ...at, auth: "agent", issuer };
 }
 
 /** A client's logo. One-colour logos are drawn in the text colour so they read in light and dark themes. */
@@ -92,8 +101,7 @@ function Way({ r, client }: { r: Rendered; client: string }) {
   );
 }
 
-function Steps({ i, where, url }: { i: Integration; where: Where; url: string }) {
-  const server = serverFor(where, url, i.kind);
+function Steps({ i, server }: { i: Integration; server: Server }) {
   const [first, ...more] = render(i, server);
   if (!first) return null;
   const oauth = server.transport === "http" && server.auth === "oauth";
@@ -116,10 +124,11 @@ function Steps({ i, where, url }: { i: Integration; where: Where; url: string })
             </p>
           </StepListItem>
         ) : (
-          <StepListItem title="Give it the agent's token">
+          <StepListItem title="Give it the agent's ID and access key">
             <p>
-              Put the token in <code>{TOKEN_ENV}</code> where the code runs. You get it once, when you create the agent
-              under Agents.
+              Where the code runs, set <code>LOCKSMITH_AGENT_ID</code> to the agent's ID and{" "}
+              <code>LOCKSMITH_ENROLLMENT_SECRET</code> to its access key, from your secret store. You get both when you
+              create the agent under Agents. The code signs in with them and renews its 15-minute token by itself.
             </p>
           </StepListItem>
         )}
@@ -156,11 +165,49 @@ function Steps({ i, where, url }: { i: Integration; where: Where; url: string })
   );
 }
 
+/** The lines that connect an agent's own code to the gateway, for the framework picked: they read the agent's two
+ * settings from the environment, so they hold nothing of this agent and can go in a repository. */
+export function FrameworkCode() {
+  const url = mcpAddresses().agent;
+  const issuer = useIssuer();
+  const [id, setId] = useState<string | null>(null);
+  if (url === undefined) return null;
+  const ways = INTEGRATIONS.flatMap((i) => {
+    const code = i.kind === "framework" ? render(i, serverFor("cloud", url, i.kind, issuer))[0] : undefined;
+    return code ? [{ i, code }] : [];
+  });
+  const chosen = ways.find((w) => w.i.id === id) ?? ways[0];
+  if (!chosen) return null;
+  return (
+    <>
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        value={chosen.i.id}
+        onValueChange={(v) => v && setId(v)}
+        aria-label="Framework"
+        className="flex-wrap"
+      >
+        {ways.map(({ i }) => (
+          <ToggleGroupItem key={i.id} value={i.id}>
+            <Logo id={i.id} size={16} /> {i.name}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <div className="max-h-56 overflow-y-auto">
+        <Way r={chosen.code} client={chosen.i.id} />
+      </div>
+    </>
+  );
+}
+
 /** Every catalog client that can connect `where`, as a filterable grid of cards; a card opens its steps. */
 export function Gallery({ where, url }: { where: Where; url: string }) {
   const [kind, setKind] = useState<(typeof KINDS)[number][0]>("all");
   const [open, setOpen] = useState<string | null>(null);
-  const usable = INTEGRATIONS.map((i) => ({ i, first: render(i, serverFor(where, url, i.kind))[0] })).filter(
+  const issuer = useIssuer();
+  const usable = INTEGRATIONS.map((i) => ({ i, first: render(i, serverFor(where, url, i.kind, issuer))[0] })).filter(
     (x): x is { i: Integration; first: Rendered } => x.first !== undefined,
   );
   const kinds = KINDS.filter(([k]) => k === "all" || usable.some((x) => x.i.kind === k));
@@ -212,7 +259,7 @@ export function Gallery({ where, url }: { where: Where; url: string }) {
                 <DocsLink topic="connect" />
               </SheetHeader>
               <SheetBody>
-                <Steps i={chosen} where={where} url={url} />
+                <Steps i={chosen} server={serverFor(where, url, chosen.kind, issuer)} />
               </SheetBody>
             </>
           )}

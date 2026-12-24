@@ -9,7 +9,9 @@
 //!   signs in, sees the client and approves; the page calls `POST /v1/oauth/authorize` as the
 //!   person and follows its redirect.
 //! - Registration (RFC 7591) is open and stores nothing: see [`crate::oauth_clients`].
-//! - Tokens: authorization code with PKCE S256, and refresh. Public clients only.
+//! - Tokens: authorization code with PKCE S256 and refresh, for public clients; and client
+//!   credentials for an agent nobody is there to sign in (an agent framework, a job): the client
+//!   id is the agent's id (`agt_...`) and the client secret its enrollment secret.
 //!
 //! The refresh token is the agent's enrollment secret (`lse_...`), replaced when the code is
 //! exchanged, so the code's client holds the only copy. It mints 15-minute agent tokens through
@@ -69,14 +71,15 @@ pub struct OAuthMetadata {
     pub jwks_uri: String,
     pub response_types_supported: [&'static str; 1],
     pub response_modes_supported: [&'static str; 1],
-    /// `authorization_code`, `refresh_token`, and the JWT bearer grant when workload
+    /// `authorization_code`, `refresh_token`, `client_credentials`, and the JWT bearer grant when workload
     /// authorization grants are accepted.
     pub grant_types_supported: Vec<&'static str>,
     /// `urn:ietf:params:oauth:grant-profile:wag` when workload authorization grants are accepted.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub authorization_grant_profiles_supported: Vec<&'static str>,
     pub code_challenge_methods_supported: [&'static str; 1],
-    pub token_endpoint_auth_methods_supported: [&'static str; 1],
+    /// `none` for a client that signs a user in; the other two for `client_credentials`.
+    pub token_endpoint_auth_methods_supported: [&'static str; 3],
     pub authorization_response_iss_parameter_supported: bool,
     pub subject_types_supported: [&'static str; 1],
     pub id_token_signing_alg_values_supported: [&'static str; 1],
@@ -87,7 +90,8 @@ fn metadata(state: &AppState) -> Result<Response, ApiError> {
     let oauth = configured(state)?;
     let iss = &oauth.issuer;
     let wag = oauth_wag::enabled(state);
-    let mut grant_types_supported = vec!["authorization_code", "refresh_token"];
+    let mut grant_types_supported =
+        vec!["authorization_code", "refresh_token", "client_credentials"];
     let mut authorization_grant_profiles_supported = Vec::new();
     if wag {
         grant_types_supported.push(oauth_wag::GRANT_TYPE);
@@ -104,7 +108,11 @@ fn metadata(state: &AppState) -> Result<Response, ApiError> {
         grant_types_supported,
         authorization_grant_profiles_supported,
         code_challenge_methods_supported: ["S256"],
-        token_endpoint_auth_methods_supported: ["none"],
+        token_endpoint_auth_methods_supported: [
+            "none",
+            "client_secret_basic",
+            "client_secret_post",
+        ],
         authorization_response_iss_parameter_supported: true,
         subject_types_supported: ["public"],
         id_token_signing_alg_values_supported: [crate::agent_token::ALG],
@@ -174,6 +182,19 @@ fn oauth_error(error: &'static str, error_description: &'static str) -> Response
         error_description,
     };
     no_store((StatusCode::BAD_REQUEST, Json(body)).into_response())
+}
+
+/// `401 invalid_client` (RFC 6749 section 5.2). One answer for every refused credential.
+fn invalid_client() -> Response {
+    let mut response = oauth_error(
+        "invalid_client",
+        "the agent id and its enrollment secret are not valid",
+    );
+    *response.status_mut() = StatusCode::UNAUTHORIZED;
+    response
+        .headers_mut()
+        .insert(header::WWW_AUTHENTICATE, ls_service::auth::BASIC_CHALLENGE);
+    response
 }
 
 /// RFC 7591 client metadata. Unknown fields are ignored.
@@ -580,13 +601,16 @@ fn agents_blocked(until: Option<OffsetDateTime>) -> ApiError {
 #[derive(Debug, Deserialize, ToSchema)]
 #[allow(dead_code)] // OpenAPI description only: the handler reads either encoding itself.
 pub struct OAuthTokenRequest {
-    /// `authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:jwt-bearer`
+    /// `authorization_code`, `refresh_token`, `client_credentials` or `urn:ietf:params:oauth:grant-type:jwt-bearer`
     /// (a workload authorization grant).
     pub grant_type: String,
     pub code: Option<String>,
     pub code_verifier: Option<String>,
     pub redirect_uri: Option<String>,
+    /// With `client_credentials`: the agent's id (`agt_...`), here or in HTTP Basic.
     pub client_id: Option<String>,
+    /// With `client_credentials`: the agent's enrollment secret, here or in HTTP Basic.
+    pub client_secret: Option<String>,
     pub refresh_token: Option<String>,
     /// The workload authorization grant (`typ: oauth-wag+jwt`), for the JWT bearer grant.
     pub assertion: Option<String>,
@@ -621,11 +645,12 @@ pub struct OAuthToken {
     /// Seconds until the access token expires (900).
     pub expires_in: u64,
     /// The agent's enrollment secret: mints new access tokens until the agent is deleted.
-    #[schema(value_type = String)]
-    refresh_token: RefreshToken,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = String, required = true)]
+    refresh_token: Option<RefreshToken>,
 }
 
-fn token_response(minted: MintedToken, refresh_token: RefreshToken) -> Response {
+fn token_response(minted: MintedToken, refresh_token: Option<RefreshToken>) -> Response {
     no_store(
         Json(OAuthToken {
             access_token: minted.token,
@@ -804,7 +829,7 @@ async fn exchange(
             })
         })
         .await?;
-    Ok(token_response(minted, RefreshToken::New(secret)))
+    Ok(token_response(minted, Some(RefreshToken::New(secret))))
 }
 
 /// `grant_type=refresh_token`: the refresh token is the agent's enrollment secret; it is not
@@ -819,12 +844,68 @@ async fn refresh(
         .filter(|t| t.expose_secret().len() <= MAX_REFRESH_TOKEN)
         .ok_or(TokenError::Grant(BAD_REFRESH))?;
     let presented = EnrollmentInput::from(SecretString::from(token.expose_secret().to_owned()));
-    match agents::mint_for(state, presented, ip).await {
-        Ok(minted) => Ok(token_response(minted, RefreshToken::Same(Presented(token)))),
+    match agents::mint_for(state, presented, None, ip).await {
+        Ok(minted) => Ok(token_response(
+            minted,
+            Some(RefreshToken::Same(Presented(token))),
+        )),
         // The secret was right, so the client may hear why: a person signs it in again.
         Err(agents::Outcome::SignInEnded) => Err(TokenError::Grant(SIGN_IN_ENDED)),
         Err(outcome) if outcome.refused() => Err(TokenError::Grant(BAD_REFRESH)),
         Err(outcome) => Err(outcome.into_error().into()),
+    }
+}
+
+/// `grant_type=client_credentials`: an agent with nobody to sign it in presents its id and its enrollment secret. The
+/// same check, token and session as `POST /v1/agent-tokens`; no refresh token (RFC 6749 section 4.4.3), the client
+/// asks again.
+async fn client_credentials(
+    state: &AppState,
+    headers: &HeaderMap,
+    mut f: HashMap<String, SecretString>,
+    ip: Option<String>,
+) -> Result<Response, ApiError> {
+    let in_body = f.remove("client_secret");
+    // A header of another scheme is not the client's when the body has its secret: the gateway forwards a client with
+    // its own service token there.
+    let basic = |v: &HeaderValue| {
+        v.as_bytes()
+            .get(..6)
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"basic "))
+    };
+    let header = headers
+        .get(header::AUTHORIZATION)
+        .filter(|v| in_body.is_none() || basic(v));
+    let (client_id, secret) = match header {
+        Some(_) if in_body.is_some() => {
+            return Ok(oauth_error(
+                "invalid_request",
+                "send the client secret once: in the Authorization header or in the body",
+            ));
+        }
+        Some(value) => match ls_service::auth::basic(value.as_bytes()) {
+            Some(pair) => pair,
+            None => return Ok(invalid_client()),
+        },
+        None => match (f.remove("client_id"), in_body) {
+            (Some(id), Some(secret)) => (id.expose_secret().to_owned(), secret),
+            _ => return Ok(invalid_client()),
+        },
+    };
+    if secret.expose_secret().len() > MAX_REFRESH_TOKEN {
+        return Ok(invalid_client());
+    }
+    match agents::mint_for(state, EnrollmentInput::from(secret), Some(client_id), ip).await {
+        Ok(minted) => Ok(token_response(minted, None)),
+        Err(outcome) if outcome.refused() => {
+            tracing::info!(outcome = outcome.as_str(), "client credentials refused");
+            Ok(invalid_client())
+        }
+        Err(outcome) => match outcome.into_error() {
+            // An unknown or deleted workspace, the same as an unknown agent.
+            e if e.kind == Kind::NotFound => Ok(invalid_client()),
+            e => Err(e),
+        },
     }
 }
 
@@ -835,13 +916,14 @@ async fn refresh(
     path = "/v1/oauth/token",
     operation_id = "create_oauth_token",
     tag = "oauth",
-    summary = "Exchange a code, a refresh token or a workload authorization grant for an agent token",
-    description = "A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered with `access_token`, `token_type`, `expires_in` and no refresh token.",
+    summary = "Exchange a code, a refresh token, client credentials or a workload authorization grant for an agent token",
+    description = "Client credentials (`grant_type=client_credentials`) are an agent's id and its enrollment secret, in HTTP Basic or in the body: for an agent that runs without a user, through any standard OAuth client. The answer has `access_token`, `token_type` and `expires_in`, and no refresh token: the client asks again. A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered the same way: `access_token`, `token_type`, `expires_in` and no refresh token.",
     request_body(content = OAuthTokenRequest, content_type = "application/x-www-form-urlencoded"),
     responses(
         (status = 200, description = "Tokens", body = OAuthToken,
             headers(("Cache-Control" = String, description = "`no-store`"))),
         (status = 400, description = "Refused", body = OAuthErrorBody),
+        (status = 401, description = "The client credentials are not valid (`invalid_client`)", body = OAuthErrorBody),
         (status = 404, description = "The agent sign-in is not configured", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "Service unavailable", body = Problem, content_type = "application/problem+json"),
     ),
@@ -853,6 +935,7 @@ pub async fn token(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let oauth = configured(&state)?.clone();
+    let from = from.behind_gateway(&state, &headers);
     let f = fields(&headers, &body);
     let grant = f.get("grant_type").map(|g| g.expose_secret().to_owned());
     // Codes and refresh tokens of apps authorized on the hub MCP (`lshc_`, `lshr_`) go to the hub's grant.
@@ -892,13 +975,16 @@ pub async fn token(
     let outcome = match grant.as_deref() {
         Some("authorization_code") => exchange(&state, &f).await,
         Some("refresh_token") => refresh(&state, f, from.ip).await,
+        Some("client_credentials") => {
+            return client_credentials(&state, &headers, f, from.ip).await;
+        }
         Some(oauth_wag::GRANT_TYPE) if oauth_wag::enabled(&state) => {
             return oauth_wag::token(&state, &oauth, f).await;
         }
         _ => {
             return Ok(oauth_error(
                 "unsupported_grant_type",
-                "use authorization_code or refresh_token",
+                "use authorization_code, refresh_token or client_credentials",
             ));
         }
     };

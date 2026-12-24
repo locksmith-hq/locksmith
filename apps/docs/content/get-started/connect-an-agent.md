@@ -58,6 +58,36 @@ shows the exact lines for your install.
 > A self-hosted install lists the plugin in its own marketplace, with its gateway address built in, so nobody types a
 > URL. See the plugin's README in `integrations/claude-gateway`.
 
+## Agent code and frameworks
+
+Code that runs without a user, such as a service built on an agent framework or a scheduled job, signs in as an agent
+of its own. It uses OAuth client credentials, which the official MCP libraries support, so there is nothing of
+Locksmith's to install:
+
+1. An owner or admin creates the agent under **Agent Gateway** > **Agents** and gives it access to the secrets it
+   needs.
+2. The console shows two settings to copy together, `LOCKSMITH_AGENT_ID` and `LOCKSMITH_ENROLLMENT_SECRET` (its access
+   key, shown once). Put them where the code runs, from your secret store.
+3. Pick your framework on the same page and paste its lines. They read the two settings from the environment, so they
+   hold no secret. The same lines are always under **Administration** > **Connect AI tools** > **Agent MCP**.
+
+For a framework that is not listed, any OAuth client works:
+
+| Setting | Value |
+|---|---|
+| MCP server | `<gateway>/mcp` (Streamable HTTP) |
+| Grant type | `client_credentials` |
+| Client ID | the agent ID (`agt_...`) |
+| Client secret | the access key (`lse_...`), in HTTP Basic or in the body |
+| Issuer | the `issuer` in `<console>/v1/oauth/.well-known/oauth-authorization-server` |
+
+The access token lasts 15 minutes. The library asks for a new one by itself. Removing or blocking the agent, or
+resetting its access key, ends its access in 15 minutes at most. Always set the issuer in your code: the library then sends the access key
+nowhere else.
+
+A workload that already has an identity token of its own, such as a CI job or a Kubernetes pod, needs no access key: see
+[Workload identity](../agent-gateway/workload-identity.md).
+
 ## Supported agents
 
 `smith doctor` prints each agent's protection: **prevention** means a hook blocks secret reads and environment dumps

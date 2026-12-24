@@ -3264,8 +3264,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Exchange a code, a refresh token or a workload authorization grant for an agent token
-         * @description A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered with `access_token`, `token_type`, `expires_in` and no refresh token.
+         * Exchange a code, a refresh token, client credentials or a workload authorization grant for an agent token
+         * @description Client credentials (`grant_type=client_credentials`) are an agent's id and its enrollment secret, in HTTP Basic or in the body: for an agent that runs without a user, through any standard OAuth client. The answer has `access_token`, `token_type` and `expires_in`, and no refresh token: the client asks again. A workload authorization grant (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion`, `resource`) is answered the same way: `access_token`, `token_type`, `expires_in` and no refresh token.
          */
         post: operations["create_oauth_token"];
         delete?: never;
@@ -8407,7 +8407,7 @@ export interface components {
             authorization_response_iss_parameter_supported: boolean;
             code_challenge_methods_supported: string[];
             /**
-             * @description `authorization_code`, `refresh_token`, and the JWT bearer grant when workload
+             * @description `authorization_code`, `refresh_token`, `client_credentials`, and the JWT bearer grant when workload
              *     authorization grants are accepted.
              */
             grant_types_supported: string[];
@@ -8420,6 +8420,7 @@ export interface components {
             scopes_supported: string[];
             subject_types_supported: string[];
             token_endpoint: string;
+            /** @description `none` for a client that signs a user in; the other two for `client_credentials`. */
             token_endpoint_auth_methods_supported: string[];
         };
         OAuthToken: {
@@ -8438,11 +8439,14 @@ export interface components {
         OAuthTokenRequest: {
             /** @description The workload authorization grant (`typ: oauth-wag+jwt`), for the JWT bearer grant. */
             assertion?: string | null;
+            /** @description With `client_credentials`: the agent's id (`agt_...`), here or in HTTP Basic. */
             client_id?: string | null;
+            /** @description With `client_credentials`: the agent's enrollment secret, here or in HTTP Basic. */
+            client_secret?: string | null;
             code?: string | null;
             code_verifier?: string | null;
             /**
-             * @description `authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:jwt-bearer`
+             * @description `authorization_code`, `refresh_token`, `client_credentials` or `urn:ietf:params:oauth:grant-type:jwt-bearer`
              *     (a workload authorization grant).
              */
             grant_type: string;
@@ -24947,6 +24951,15 @@ export interface operations {
             };
             /** @description Refused */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthErrorBody"];
+                };
+            };
+            /** @description The client credentials are not valid (`invalid_client`) */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

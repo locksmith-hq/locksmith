@@ -11,10 +11,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::people::{Reply, World};
 use ls_control_plane::agent_token::{AgentTokenSigner, JwkSet, verify};
 use ls_control_plane::app::{AgentOAuth, AppState};
+use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::sql::{self, PgConnection};
 use ls_control_plane::project_access::{
     AccessFuture, Caller, OpenAccess, ProjectAccessSource, ProjectRole, ProjectScope,
 };
+use secrecy::SecretString;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -219,7 +221,13 @@ async fn metadata_is_served_where_mcp_clients_look_for_it() {
         assert_eq!(r.body["code_challenge_methods_supported"], json!(["S256"]));
         assert_eq!(
             r.body["token_endpoint_auth_methods_supported"],
-            json!(["none"])
+            json!(["none", "client_secret_basic", "client_secret_post"])
+        );
+        assert!(
+            r.body["grant_types_supported"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("client_credentials"))
         );
         assert_eq!(
             r.body["authorization_response_iss_parameter_supported"],
@@ -756,4 +764,184 @@ async fn a_sign_in_ends_after_the_workspaces_sign_in_length() {
         r.body["error_description"],
         "the agent's sign-in reached the workspace's sign-in length; sign the agent in again"
     );
+}
+
+/// `Authorization: Basic` for a client id and secret (neither has a character that needs encoding).
+fn basic(id: &str, secret: &str) -> String {
+    let pair = format!("{id}:{secret}");
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(pair)
+    )
+}
+
+const CLIENT_CREDENTIALS: &str = "grant_type=client_credentials";
+
+/// An agent made through the API: its public id, uuid and enrollment secret.
+async fn enrolled(w: &World, org: Uuid, name: &str) -> (String, Uuid, String) {
+    let made = w
+        .anonymous()
+        .dev(org)
+        .post("/v1/agents", json!({ "name": name }))
+        .await
+        .expect(StatusCode::CREATED);
+    let id: Uuid = made.body["agent"]["id"].as_str().unwrap().parse().unwrap();
+    (
+        w.public_id("agents", id).await,
+        id,
+        made.body["enrollment_secret"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[tokio::test]
+async fn client_credentials_that_do_not_prove_the_agent_are_one_invalid_client() {
+    let w = world().await;
+    let o = org(&w, "machine-1").await;
+    let (bot, _, secret) = enrolled(&w, o.id, "bot").await;
+    let (other, _, _) = enrolled(&w, o.id, "other").await;
+    // A user's sign-in: its refresh token has the shape of an enrollment secret, and is not one.
+    let client = register(&w, "Claude Code").await;
+    let a = authorize(&w, o.id, &client, json!({})).await;
+    let exchange = [
+        ("grant_type", "authorization_code"),
+        ("code", a.code.as_str()),
+        ("code_verifier", a.verifier.as_str()),
+        ("redirect_uri", REDIRECT),
+    ];
+    let signed_in = token(&w, &exchange).await.expect(StatusCode::OK);
+    let refresh = signed_in.body["refresh_token"].as_str().unwrap().to_owned();
+    let person = w.public_id("agents", a.agent).await;
+
+    let mut wrong = secret.clone();
+    let last = if wrong.pop() == Some('A') { 'B' } else { 'A' };
+    wrong.insert(wrong.len() - 4, last);
+    let long = "x".repeat(300);
+    let headers = [
+        basic(&other, &secret),
+        basic(&client, &secret),
+        basic("", &secret),
+        basic(&bot, &wrong),
+        basic(&bot, "lse_nope"),
+        basic(&bot, &long),
+        basic(&person, &refresh),
+        "Basic ???".to_owned(),
+        "Bearer x".to_owned(),
+    ];
+    let mut replies = Vec::new();
+    for h in &headers {
+        let call = w.anonymous().header("authorization", h);
+        replies.push(call.post_form(TOKEN, CLIENT_CREDENTIALS.into()).await);
+    }
+    let grant = ("grant_type", "client_credentials");
+    replies.push(token(&w, &[grant]).await);
+    replies.push(token(&w, &[grant, ("client_id", &bot)]).await);
+    replies.push(token(&w, &[grant, ("client_secret", &secret)]).await);
+    for (i, r) in replies.into_iter().enumerate() {
+        let r = r.expect(StatusCode::UNAUTHORIZED);
+        assert_eq!(r.body["error"], "invalid_client", "{i}");
+        assert_eq!(r.headers["www-authenticate"], "Basic realm=\"locksmith\"");
+        assert_eq!(r.headers["cache-control"], "no-store");
+        assert!(!r.body.to_string().contains(&secret), "{i}");
+    }
+
+    // Two ways to authenticate at once are refused (RFC 6749 section 2.3).
+    let twice = form(&[grant, ("client_secret", &secret)]);
+    let r = w.anonymous().header("authorization", &basic(&bot, &secret));
+    let r = r.post_form(TOKEN, twice).await;
+    let r = r.expect(StatusCode::BAD_REQUEST);
+    assert_eq!(r.body["error"], "invalid_request");
+}
+
+#[tokio::test]
+async fn an_agent_signs_in_with_its_id_and_enrollment_secret_until_it_is_deleted() {
+    let w = world().await;
+    let o = org(&w, "machine-2").await;
+    let (bot, id, secret) = enrolled(&w, o.id, "bot").await;
+    let pairs = [
+        ("grant_type", "client_credentials"),
+        ("client_id", bot.as_str()),
+        ("client_secret", secret.as_str()),
+    ];
+    let as_json = json!({
+        "grant_type": "client_credentials", "client_id": bot, "client_secret": secret,
+    });
+    let replies = [
+        w.anonymous()
+            .header("authorization", &basic(&bot, &secret))
+            .post_form(TOKEN, CLIENT_CREDENTIALS.into())
+            .await,
+        token(&w, &pairs).await,
+        // What the gateway's proxy sends.
+        w.anonymous().post(TOKEN, as_json).await,
+    ];
+    let keys = w.anonymous().get("/v1/oauth/jwks.json").await.body;
+    let set: JwkSet = serde_json::from_value(keys).unwrap();
+    for r in replies {
+        let r = r.expect(StatusCode::OK);
+        assert_eq!(r.headers["cache-control"], "no-store");
+        assert_eq!(r.body["token_type"], "Bearer");
+        assert_eq!(r.body["expires_in"], 900);
+        // The client asks again: there is no refresh token (RFC 6749 section 4.4.3).
+        assert_eq!(r.body.as_object().unwrap().len(), 3);
+        let access = r.body["access_token"].as_str().unwrap();
+        let claims = verify(access, &set.keys[0].verifying_key().unwrap()).unwrap();
+        assert_eq!((claims.sub, claims.org), (id, o.id));
+    }
+    // Asking again continues the agent's session, like every other renewal.
+    assert_eq!(w.count("agent_sessions", o.id, "true").await, 1);
+
+    let gone = w.anonymous().dev(o.id);
+    gone.delete(&format!("/v1/agents/{id}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let r = token(&w, &pairs).await.expect(StatusCode::UNAUTHORIZED);
+    assert_eq!(r.body["error"], "invalid_client");
+}
+
+/// The gateway forwards a client's sign-in with its own service token in `Authorization`, and names the client's
+/// address, which nobody else may do.
+#[tokio::test]
+async fn a_sign_in_the_gateway_forwards_is_checked_against_the_agents_own_address() {
+    const SERVICE: &str = "0123456789abcdef0123456789abcdef";
+    let w = World::start_with(|s| {
+        configure(s).with_service_token(ServiceToken::new(SecretString::from(SERVICE)))
+    })
+    .await;
+    let o = org(&w, "machine-3").await;
+    let (office, _, secret) = enrolled(&w, o.id, "office").await;
+    let body = json!({
+        "grant_type": "client_credentials", "client_id": office, "client_secret": secret,
+    });
+    let gateway = format!("Bearer {SERVICE}");
+    let send = async |auth: &str, named: Option<&str>, own: &str| {
+        let mut call = w
+            .anonymous()
+            .header("authorization", auth)
+            .header("x-forwarded-for", own);
+        if let Some(ip) = named {
+            call = call.header("x-locksmith-client-ip", ip);
+        }
+        call.post(TOKEN, body.clone()).await.status
+    };
+    // No allow-list: the gateway's own token beside the body is not a second client credential.
+    assert_eq!(send(&gateway, None, "10.0.0.5").await, StatusCode::OK);
+
+    let mut c = w.pg.admin().await;
+    sql::query(
+        "UPDATE agent_credentials SET allowed_cidrs = '{203.0.113.0/24,10.0.0.0/8}' WHERE org_id = $1",
+    )
+    .bind(o.id)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let (inside, outside) = (Some("203.0.113.9"), Some("198.51.100.7"));
+    let refused = StatusCode::UNAUTHORIZED;
+    // The gateway's own address is in the list; the agent's is what counts.
+    assert_eq!(send(&gateway, outside, "10.0.0.5").await, refused);
+    assert_eq!(send(&gateway, None, "10.0.0.5").await, refused);
+    assert_eq!(send(&gateway, Some("nope"), "10.0.0.5").await, refused);
+    assert_eq!(send(&gateway, inside, "10.0.0.5").await, StatusCode::OK);
+    // Anyone else who names an address is not believed.
+    let stranger = "Bearer 0123456789abcdef0123456789abcdeF";
+    assert_eq!(send(stranger, inside, "198.51.100.7").await, refused);
 }

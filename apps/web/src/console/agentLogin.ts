@@ -43,6 +43,23 @@ export function mcpAddresses(
   };
 }
 
+/**
+ * The issuer of the agent sign-in: what agent code names as the one place its enrollment secret may go. The API says
+ * which address that is (it can be the gateway's); until it answers, the API's own.
+ */
+export const defaultIssuer = (controlPlane: string = agentAddresses().controlPlane) => `${controlPlane}/v1/oauth`;
+
+export async function readIssuer(controlPlane: string = agentAddresses().controlPlane): Promise<string> {
+  const own = defaultIssuer(controlPlane);
+  try {
+    const answer = await fetch(`${own}/.well-known/oauth-authorization-server`);
+    const issuer: unknown = answer.ok ? ((await answer.json()) as { issuer?: unknown }).issuer : undefined;
+    return typeof issuer === "string" ? issuer : own;
+  } catch {
+    return own;
+  }
+}
+
 /** `smith login --agent` for these addresses, one flag per line. */
 export const agentLoginCommand = ({ controlPlane, gateway }: { controlPlane: string; gateway: string }) =>
   ["smith login --agent", `  --control-plane-url ${controlPlane}`, `  --gateway-url ${gateway}`].join(" \\\n");

@@ -114,6 +114,7 @@ const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
       timeout: 300_000,
       env: {
         VITE_API_URL: "/",
+        VITE_GATEWAY_URL: DEV.gateway,
         VITE_OIDC_ISSUER: DEV.issuer,
         VITE_OIDC_CLIENT_ID: "locksmith-web",
         VITE_SEAL_VERIFYING_KEY: process.env.VITE_SEAL_VERIFYING_KEY ?? devSealVerifyingKey(),

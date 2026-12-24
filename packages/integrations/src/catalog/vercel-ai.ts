@@ -1,5 +1,5 @@
-import { token } from "../helpers";
-import { bearerFromEnv, lit } from "../render";
+import { agent } from "../helpers";
+import { AGENT_ID_ENV, AGENT_SECRET_ENV, lit } from "../render";
 import type { Integration } from "../types";
 
 export const vercelAi: Integration = {
@@ -13,15 +13,20 @@ export const vercelAi: Integration = {
       label: "MCP client",
       language: "typescript",
       code: (s) => {
-        const t = token(s);
+        const t = agent(s);
         return t
-          ? `import { experimental_createMCPClient as createMCPClient } from "ai";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+          ? `// npm install ai @ai-sdk/mcp @modelcontextprotocol/client
+import { createMCPClient } from "@ai-sdk/mcp";
+import { ClientCredentialsProvider, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+
+const authProvider = new ClientCredentialsProvider({
+  clientId: process.env.${AGENT_ID_ENV}!,
+  clientSecret: process.env.${AGENT_SECRET_ENV}!,
+  expectedIssuer: ${lit(t.issuer)},
+});
 
 const mcp = await createMCPClient({
-  transport: new StreamableHTTPClientTransport(new URL(${lit(t.url)}), {
-    requestInit: { headers: { Authorization: ${bearerFromEnv.typescript(t.tokenEnv)} } },
-  }),
+  transport: new StreamableHTTPClientTransport(new URL(${lit(t.url)}), { authProvider }),
 });
 
 // generateText({ ..., tools: await mcp.tools() })`

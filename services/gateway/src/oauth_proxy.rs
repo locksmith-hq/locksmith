@@ -7,7 +7,9 @@
 //!
 //! - `GET` the metadata (`/v1/oauth/.well-known/...`, `/.well-known/<kind>/v1/oauth`) and
 //!   `/v1/oauth/jwks.json`;
-//! - `POST /v1/oauth/register` (JSON) and `POST /v1/oauth/token` (a form, sent on as JSON).
+//! - `POST /v1/oauth/register` (JSON) and `POST /v1/oauth/token` (a form, sent on as JSON). A
+//!   client that authenticates with HTTP Basic has its id and secret moved into that JSON: the
+//!   `Authorization` header of the forwarded call is the gateway's own.
 //!
 //! Nothing else is forwarded. The bodies are small and capped; the answers come back with their
 //! status and are never logged (a token answer carries the agent's credentials). The person's own
@@ -21,6 +23,8 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use ls_service::auth::{BASIC_CHALLENGE, basic};
+use secrecy::ExposeSecret;
 
 use crate::decrypt::{ControlPlane, Internal};
 
@@ -85,11 +89,15 @@ async fn fetch(cp: &ControlPlane, path: &str) -> Response {
 
 async fn forward(cp: &ControlPlane, path: &str, body: Vec<u8>) -> Response {
     match cp.internal_post_json(path, body, MAX_ANSWER).await {
-        Ok((status, answer)) => json(
-            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
-            answer,
-            "no-store",
-        ),
+        Ok((status, answer)) => {
+            let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
+            let mut r = json(status, answer, "no-store");
+            if status == StatusCode::UNAUTHORIZED {
+                r.headers_mut()
+                    .insert(header::WWW_AUTHENTICATE, BASIC_CHALLENGE);
+            }
+            r
+        }
         Err(_) => oauth_error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable"),
     }
 }
@@ -101,6 +109,14 @@ async fn register(State(cp): State<Arc<ControlPlane>>, body: Bytes) -> Response 
     forward(&cp, "v1/oauth/register", body.to_vec()).await
 }
 
+/// The refusal of client credentials this gateway cannot read.
+fn invalid_client() -> Response {
+    let mut r = oauth_error(StatusCode::UNAUTHORIZED, "invalid_client");
+    r.headers_mut()
+        .insert(header::WWW_AUTHENTICATE, BASIC_CHALLENGE);
+    r
+}
+
 /// RFC 6749 sends the token request as a form; the control plane takes the same fields as JSON.
 async fn token(State(cp): State<Arc<ControlPlane>>, headers: HeaderMap, body: Bytes) -> Response {
     if body.len() > MAX_BODY {
@@ -110,7 +126,7 @@ async fn token(State(cp): State<Arc<ControlPlane>>, headers: HeaderMap, body: By
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.trim_start().starts_with("application/json"));
-    let fields = if is_json {
+    let mut fields: serde_json::Map<String, serde_json::Value> = if is_json {
         match serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&body) {
             Ok(m) => m,
             Err(_) => return oauth_error(StatusCode::BAD_REQUEST, "invalid_request"),
@@ -120,6 +136,19 @@ async fn token(State(cp): State<Arc<ControlPlane>>, headers: HeaderMap, body: By
             .map(|(k, v)| (k.into_owned(), serde_json::Value::String(v.into_owned())))
             .collect()
     };
+    let with_client =
+        fields.get("grant_type").and_then(|g| g.as_str()) == Some("client_credentials");
+    if let Some(value) = headers.get(header::AUTHORIZATION).filter(|_| with_client) {
+        // One way to authenticate per request (RFC 6749 section 2.3).
+        if fields.contains_key("client_secret") {
+            return oauth_error(StatusCode::BAD_REQUEST, "invalid_request");
+        }
+        let Some((id, secret)) = basic(value.as_bytes()) else {
+            return invalid_client();
+        };
+        fields.insert("client_id".into(), id.into());
+        fields.insert("client_secret".into(), secret.expose_secret().into());
+    }
     let Ok(out) = serde_json::to_vec(&fields) else {
         return oauth_error(StatusCode::BAD_REQUEST, "invalid_request");
     };
@@ -211,6 +240,93 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.status(), StatusCode::NOT_FOUND);
+    }
+
+    async fn token_request(app: &Router, basic: Option<&str>, form: &'static str) -> Response {
+        let mut b = Request::post("/v1/oauth/token")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if let Some(v) = basic {
+            b = b.header(header::AUTHORIZATION, v);
+        }
+        app.clone()
+            .oneshot(b.body(Body::from(form)).unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_basic_client_reaches_the_control_plane_in_the_body_and_a_401_keeps_its_challenge() {
+        let server = MockServer::start().await;
+        let sent = serde_json::json!({
+            "grant_type": "client_credentials", "client_id": "agt_1", "client_secret": "lse_a-b",
+        });
+        Mock::given(method("POST"))
+            .and(path("/v1/oauth/token"))
+            .and(body_json(sent))
+            .respond_with(
+                ResponseTemplate::new(401)
+                    .set_body_json(serde_json::json!({"error": "invalid_client"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        // A client that signs a user in is not asked to authenticate: its header is not read.
+        Mock::given(method("POST"))
+            .and(path("/v1/oauth/token"))
+            .and(body_json(
+                serde_json::json!({"grant_type": "refresh_token", "refresh_token": "lse_x"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let app = router(cp(&server).await);
+
+        // "agt_1:lse_a%2Db"
+        let basic = Some("Basic YWd0XzE6bHNlX2ElMkRi");
+        let r = token_request(&app, basic, "grant_type=client_credentials").await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(r.headers()[header::WWW_AUTHENTICATE], BASIC_CHALLENGE);
+        assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
+
+        let r = token_request(&app, basic, "grant_type=refresh_token&refresh_token=lse_x").await;
+        assert_eq!(r.status(), StatusCode::OK);
+
+        // Refused here: a header that is not Basic, and a secret sent twice.
+        let r = token_request(&app, Some("Bearer x"), "grant_type=client_credentials").await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(r.headers()[header::WWW_AUTHENTICATE], BASIC_CHALLENGE);
+        let twice = "grant_type=client_credentials&client_secret=lse_x";
+        let r = token_request(&app, basic, twice).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn the_control_plane_hears_the_clients_address_and_not_one_it_names_itself() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/oauth/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .mount(&server)
+            .await;
+        let app = router(cp(&server).await);
+        let meta = crate::client_meta::ClientMeta {
+            ip: Some("203.0.113.9".parse().unwrap()),
+            user_agent: None,
+        };
+        let r = Request::post("/v1/oauth/token")
+            .header(crate::decrypt::CLIENT_IP_HEADER, "10.0.0.1")
+            .body(Body::from("grant_type=client_credentials"))
+            .unwrap();
+        let r = crate::client_meta::scope(meta, app.oneshot(r)).await;
+        assert_eq!(r.unwrap().status(), StatusCode::OK);
+        let sent = &server.received_requests().await.unwrap()[0];
+        let named: Vec<_> = sent
+            .headers
+            .get_all(crate::decrypt::CLIENT_IP_HEADER)
+            .iter()
+            .collect();
+        assert_eq!(named, ["203.0.113.9"]);
     }
 
     #[tokio::test]

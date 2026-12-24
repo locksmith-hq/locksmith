@@ -26,6 +26,11 @@ test("a project, its environment and an agent are saved and still there after a 
 
   await newAgent(page, agent);
   // The enrollment secret is the API's, shown once: never the sample placeholder, and never on the command line.
+  const settings = page.getByRole("group", { name: `Settings for ${agent}` });
+  await expect(settings).toContainText(
+    /LOCKSMITH_AGENT_ID=agt_(?!Sample)\w+\s*LOCKSMITH_ENROLLMENT_SECRET=lse_(?!sample)/,
+  );
+  await page.getByRole("radio", { name: "With the smith CLI" }).click();
   await expect(page.getByText(/smith login --agent/)).toBeVisible();
   await expect(page.getByText(/smith login --agent/)).not.toContainText("lse_");
   await expect(page.getByRole("textbox", { name: `Access key for ${agent}` })).toHaveValue(/^lse_(?!sample)/);

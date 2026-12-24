@@ -117,6 +117,7 @@ pub async fn held_call(
     ApiPath(server_id): ApiPath<Uuid>,
     ApiJson(input): ApiJson<HeldCall>,
 ) -> Result<Json<HeldAnswer>, ApiError> {
+    let source = state.project_access();
     if !tool_name_ok(&input.tool) {
         return Err(ApiError::validation("`tool` must be [A-Za-z0-9_.-]{1,128}"));
     }
@@ -145,7 +146,7 @@ pub async fn held_call(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let server = load_server(c, server_id, false).await?;
-                let caller = caller_of(c, agent_id).await?;
+                let caller = caller_of(c, &source, org_id, agent_id).await?;
                 let rules = eval_rules(c, &server).await?;
                 let approvals = approvals_on(c, org_id).await?;
                 let row = sql::query(concat!(

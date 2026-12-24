@@ -1,4 +1,4 @@
-import { cleanup, configure, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { fakeApi, page, Refused } from "./test-api";
@@ -6,6 +6,18 @@ import { fakeApi, page, Refused } from "./test-api";
 // The console as a browser opens it: main.tsx runs from the top against an API that answers `fetch`.
 configure({ asyncUtilTimeout: 10_000 });
 vi.setConfig({ testTimeout: 30_000 });
+
+// main.tsx makes its own root, which `cleanup` does not know: unmounted here, or it goes on working after the test.
+const roots = vi.hoisted(() => [] as { unmount(): void }[]);
+vi.mock("react-dom/client", async (original) => {
+  const real = await original<typeof import("react-dom/client")>();
+  const createRoot: typeof real.createRoot = (...args) => {
+    const root = real.createRoot(...args);
+    roots.push(root);
+    return root;
+  };
+  return { ...real, createRoot, default: { ...real, createRoot } };
+});
 
 async function boot(hash = "", { path = "/", ...env }: Record<string, string> = {}) {
   history.replaceState(null, "", `${path}${hash}`);
@@ -31,6 +43,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  act(() => roots.splice(0).forEach((r) => r.unmount()));
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

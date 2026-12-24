@@ -1764,7 +1764,7 @@ export interface paths {
         put?: never;
         /**
          * Give users and agents keys, whole environments or whole projects, in one call
-         * @description Each user and agent gets each target. A whole environment or project includes secrets added later (for a project, environments too). All or nothing: if one grant is refused, nothing is given. Each grant is its own ledger event. An agent that already holds relay use of a key is left as it is (`unchanged`); a user's grant or an agent's environment or project grant given again is replaced. What the caller may use only because it was given to them, they give an agent identity for as long as they have it: the grant stops working when their own access ends.
+         * @description Each user and agent gets each target. A whole environment or project includes secrets added later (for a project, environments too). All or nothing: if one grant is refused, nothing is given. Each grant is its own ledger event. An agent that already holds relay use of a key is left as it is (`unchanged`); a user's grant or an agent's environment or project grant given again is replaced. What the caller may use only because it was given to them, they give an agent identity for as long as they have it: the grant stops working when their own access ends. It never replaces an environment or project grant that lasts (`unchanged`).
          */
         post: operations["give_grants"];
         delete?: never;
@@ -6089,7 +6089,7 @@ export interface components {
             scope_grants: components["schemas"]["AgentScopeGrant"][];
             /**
              * Format: int32
-             * @description Agent and key pairs left as they were: the agent already held relay use of the key.
+             * @description Agent and target pairs left as they were: the agent already held relay use of the key, or a grant of the environment or project that lasts longer than the caller could give.
              */
             unchanged: number;
         };

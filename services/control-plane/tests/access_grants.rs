@@ -85,6 +85,7 @@ fn configure(s: AppState) -> AppState {
         .with_service_token(ServiceToken::new(secrecy::SecretString::from(
             SERVICE_TOKEN,
         )))
+        .with_mcp_check(Arc::new(common::mcp::FakeCheck::default()))
 }
 
 fn id(v: &Value) -> Uuid {
@@ -1237,4 +1238,75 @@ async fn what_was_passed_on_ends_with_the_access_it_came_from() {
         t.gateway_sees(ci).await,
         sorted(vec![t.api_key, t.db_url, later])
     );
+}
+
+/// What ended with its giver opens nothing else either: the agent leaves the project for the MCP access rules. And a
+/// user who only holds a grant cannot make an agent's lasting grant end with theirs.
+#[tokio::test]
+async fn an_environment_passed_on_ends_for_mcp_rules_too_and_never_replaces_one_that_lasts() {
+    use common::mcp;
+    let t = Team::new(true).await;
+    let ci = t.agent_identity("ci").await;
+    let server = mcp::connect(&t.w, t.org, mcp::open_server("repo")).await;
+    mcp::rule(
+        &t.w,
+        t.org,
+        server,
+        json!({ "subject_kind": "project", "subject_id": t.project, "tools": "all", "effect": "allow" }),
+    )
+    .await;
+    let target = json!({ "project_id": t.project, "environment_id": t.dev_env });
+    let whole = json!({ "agents": [ci], "targets": [target] });
+    let to_bob =
+        json!({ "user_id": t.bob_p, "project_id": t.project, "environment_id": t.dev_env });
+    // The agents of the project, and whether the project's rule opens the server to `ci`.
+    let mcp_access = || async {
+        let get = async |path: String| {
+            let r = t.w.as_("olga").org(t.org).get(&path).await;
+            r.expect(StatusCode::OK).body
+        };
+        let map = get(format!("/v1/mcp-access/map?project_id={}", t.project)).await;
+        let own = get(format!("/v1/mcp-access/agents/{ci}")).await;
+        (
+            map["agents"].as_array().unwrap().len(),
+            own["servers"][0]["reachable"].as_bool().unwrap(),
+        )
+    };
+    let withdraw = async |grant: Uuid| {
+        let path = format!("/v1/access-grants/{grant}");
+        let r = t.w.as_("olga").org(t.org).delete(&path).await;
+        r.expect(StatusCode::NO_CONTENT);
+    };
+
+    let before = mcp_access().await;
+    assert_eq!(before.0, 0);
+    let given = id(&t
+        .give("olga", to_bob.clone())
+        .await
+        .expect(StatusCode::CREATED)
+        .body);
+    t.give_many("bob", whole.clone())
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(mcp_access().await, (1, true));
+    withdraw(given).await;
+    assert_eq!(mcp_access().await, before);
+
+    // Olga gives the environment for good; bob, given it again, gives it on: hers stays as it is.
+    t.give_many("olga", whole.clone())
+        .await
+        .expect(StatusCode::CREATED);
+    let lasting = t.items("olga", "/v1/agent-scope-grants").await;
+    assert_eq!(lasting.len(), 1);
+    let given = id(&t
+        .give("olga", to_bob)
+        .await
+        .expect(StatusCode::CREATED)
+        .body);
+    let again = t.give_many("bob", whole).await.expect(StatusCode::CREATED);
+    assert_eq!(again.body["unchanged"], 1, "{}", again.body);
+    withdraw(given).await;
+    assert_eq!(t.items("olga", "/v1/agent-scope-grants").await, lasting);
+    assert_eq!(t.gateway_sees(ci).await, sorted(vec![t.api_key, t.db_url]));
+    assert_eq!(mcp_access().await, (1, true));
 }

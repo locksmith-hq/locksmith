@@ -891,29 +891,32 @@ pub(crate) async fn handle_as(
 /// A request without `version` relays the secret's newest one, read from the agent's own grant
 /// (the cached set first, then fresh, so a version saved since is found). A secret the agent
 /// holds no grant for gets version 1, so that the relay's own grant check refuses it as `no_grant`: "a version is
-/// missing" would have the agent fix and resend a request it may not make.
+/// missing" would have the agent fix and resend a request it may not make. The second answer is `true` when the
+/// grants could not be read: the newest version is not known then, so the call must be refused and never sent with a
+/// guess, even if a later read works.
 async fn with_newest_version(
     relay: &Relay,
     agent: &crate::auth::AgentIdentity,
     body: Bytes,
-) -> Bytes {
+) -> (Bytes, bool) {
     let Ok(serde_json::Value::Object(mut args)) =
         serde_json::from_slice::<serde_json::Value>(&body)
     else {
-        return body;
+        return (body, false);
     };
     if !args.get("version").is_none_or(serde_json::Value::is_null) {
-        return body;
+        return (body, false);
     }
     let Some(id) = args
         .get("secret_id")
         .and_then(serde_json::Value::as_str)
         .and_then(|s| Uuid::parse_str(s).ok())
     else {
-        return body;
+        return (body, false);
     };
     let key = || key_names([id]);
     let newest = |grants: &[crate::grants::Grant]| grants.first().and_then(|g| g.current_version);
+    let mut unread = false;
     let mut v = relay
         .grants
         .grants_on(agent.agent_id, key())
@@ -923,13 +926,17 @@ async fn with_newest_version(
     if v.is_none() {
         v = match relay.grants.grants_on_uncached(agent.agent_id, key()).await {
             Ok(g) if !g.is_empty() => newest(&g),
-            // No grant, or none that could be read: the relay's own check says which.
-            Ok(_) | Err(_) => Some(1),
+            Ok(_) => Some(1),
+            Err(_) => {
+                unread = true;
+                Some(1)
+            }
         };
     }
-    let Some(v) = v else { return body };
+    let Some(v) = v else { return (body, false) };
     args.insert("version".to_owned(), serde_json::json!(v));
-    serde_json::to_vec(&serde_json::Value::Object(args)).map_or(body, Bytes::from)
+    let body = serde_json::to_vec(&serde_json::Value::Object(args)).map_or(body, Bytes::from);
+    (body, unread)
 }
 
 /// A short-lived credential's restriction: the one secret it may relay.
@@ -951,7 +958,7 @@ async fn handle_scoped(
         tracing::info!(request_id = %request_id, reason = e.as_str(), "relay refused by a hold");
         return auth_refused(e, &request_id);
     }
-    let body = with_newest_version(&relay, &agent, body).await;
+    let (body, unread) = with_newest_version(&relay, &agent, body).await;
     let req = match parse(&body, relay.options.max_request_body) {
         Ok(req) => req,
         Err(reason) => {
@@ -1000,7 +1007,7 @@ async fn handle_scoped(
     let flow = span.in_scope(|| ls_flows::catalog::GATEWAY_RELAY.start());
     async move {
         let mut attempt = None;
-        let result = run(&relay, &call, &mut attempt, req, only)
+        let result = run(&relay, &call, &mut attempt, req, only, unread)
             .instrument(flow.span().clone())
             .await;
         let span = tracing::Span::current();
@@ -1173,17 +1180,29 @@ async fn pin_first_use(relay: &Relay, agent_id: Uuid, candidate: &Binding) -> Re
     }
 }
 
+fn grants_unavailable() -> Failure {
+    Failure::new(
+        Outcome::GrantsUnavailable,
+        StatusCode::BAD_GATEWAY,
+        "grants_unavailable",
+    )
+}
+
 async fn run(
     relay: &Relay,
     call: &CallAudit,
     attempt: &mut Option<Uuid>,
     req: Parsed,
     only: Option<Only>,
+    version_unread: bool,
 ) -> Result<RelayResponse, Failure> {
     let agent_id = call.agent_id;
     // A short-lived credential relays its one secret and nothing else (before any lookup).
     if only.is_some_and(|o| o.secret_id != req.secret_id) {
         return Err(denied());
+    }
+    if version_unread {
+        return Err(grants_unavailable());
     }
     // 3. Grant and its expiry: refused before the binding lookup, DNS, fetch or unwrap. The
     // expiry is re-checked here because the set may come from the cache. Read for the secret and those its binding
@@ -1193,11 +1212,7 @@ async fn run(
     let keys = key_names(combined.chain([req.secret_id]));
     let grants = relay.grants.grants_on(agent_id, keys).await.map_err(|e| {
         tracing::warn!(reason = e.as_str(), "agent grants could not be read");
-        Failure::new(
-            Outcome::GrantsUnavailable,
-            StatusCode::BAD_GATEWAY,
-            "grants_unavailable",
-        )
+        grants_unavailable()
     })?;
     let now = time::OffsetDateTime::now_utc();
     if !allows_relay(&grants, req.secret_id, now) {
@@ -3199,6 +3214,43 @@ mod tests {
             assert_eq!(status, StatusCode::UNAUTHORIZED);
         }
         assert_eq!(h.grants.calls(), 0, "no grant lookup before authentication");
+    }
+
+    /// A call that names no version is never sent with a guessed one: when the grants could not be read to find the
+    /// newest, it is refused even if the next read works.
+    #[tokio::test]
+    async fn a_call_without_a_version_is_refused_when_the_newest_could_not_be_read() {
+        let h = harness(Setup::default()).await;
+        let call = || async {
+            let resp = h
+                .app
+                .clone()
+                .oneshot(
+                    Request::post("/v1/relay")
+                        .header("authorization", format!("Bearer {}", h.token))
+                        .body(Body::from(
+                            serde_json::json!({
+                                "secret_id": SECRET, "method": "GET", "url": format!("{}/x", h.origin())
+                            })
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        };
+        h.grants
+            .fail_next
+            .store(2, std::sync::atomic::Ordering::SeqCst);
+        let (status, body) = call().await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+        assert!(body.contains("grants_unavailable"), "{body}");
+        assert_eq!(h.kms_calls().await, 0);
+        assert_eq!(Harness::hits(&h.upstream).await, 0);
+        assert_eq!(h.outcomes(), ["grants_unavailable"]);
     }
 
     #[tokio::test]

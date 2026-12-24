@@ -920,7 +920,16 @@ async fn grants_of(
     visible: Option<&[Uuid]>,
     agent_id: Uuid,
 ) -> Result<Vec<AgentGrant>, ApiError> {
-    let ended = policy::ended_with_giver(c, &source, org_id, Some(agent_id)).await?;
+    let ended = policy::ended_with_giver(
+        c,
+        &source,
+        org_id,
+        policy::Passed {
+            agents: Some(&[agent_id]),
+            keys: None,
+        },
+    )
+    .await?;
     let rows = sql::query(concat!(
         "SELECT ",
         grant_cols!(),

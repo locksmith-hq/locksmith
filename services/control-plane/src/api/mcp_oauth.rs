@@ -1544,6 +1544,7 @@ pub async fn agent_account(
     org: ServiceOrgBinding,
     ApiPath((server_id, agent_id)): ApiPath<(Uuid, Uuid)>,
 ) -> Result<Json<McpAgentAccount>, ApiError> {
+    let source = state.project_access();
     let answer = state
         .db()
         .with_org(org.org_id, move |c| {
@@ -1557,7 +1558,7 @@ pub async fn agent_account(
                 if load_server(c, server_id, false).await?.auth != ServerAuth::Oauth {
                     return Err(ApiError::not_found());
                 }
-                let Some(user) = caller_of(c, agent_id).await?.person else {
+                let Some(user) = caller_of(c, &source, org.org_id, agent_id).await?.person else {
                     return none(McpAgentAccountStatus::NoUser);
                 };
                 // The account picked for the agent, else the user's default. A pick made by a user the agent no

@@ -370,4 +370,16 @@ mod tests {
             "Single sign-on (SSO) is not included in this plan"
         );
     }
+
+    /// A user reads the refusal: each feature has a name of its own, in words, that starts the sentence.
+    #[test]
+    fn every_feature_is_refused_by_a_name_people_read() {
+        let names: std::collections::BTreeSet<&str> =
+            Feature::ALL.iter().map(|f| f.label()).collect();
+        assert_eq!(names.len(), Feature::ALL.len());
+        for name in names {
+            assert!(name.starts_with(|c: char| c.is_ascii_uppercase()), "{name}");
+            assert!(!name.contains('_'), "{name}");
+        }
+    }
 }

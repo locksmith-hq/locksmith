@@ -191,7 +191,16 @@ pub async fn reached_among(
     if among.is_some_and(<[Uuid]>::is_empty) {
         return Ok(Vec::new());
     }
-    let ended = policy::ended_with_giver(c, &source, org_id, Some(agent_id)).await?;
+    let ended = policy::ended_with_giver(
+        c,
+        &source,
+        org_id,
+        policy::Passed {
+            agents: Some(&[agent_id]),
+            keys: among,
+        },
+    )
+    .await?;
     // Grants on one key, then grants on a whole environment or project expanded to one per secret there now
     // (restricted ones only when the giver managed the project; disabled ones never), except a key the agent holds
     // on its own. Each secret appears once per mode.

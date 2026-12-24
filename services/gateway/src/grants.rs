@@ -867,11 +867,12 @@ pub mod testkit {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// Grants by agent; `fail` makes every read fail.
+    /// Grants by agent; `fail` makes every read fail, `fail_next` that many of the next ones.
     #[derive(Default)]
     pub struct StubGrants {
         pub by_agent: Mutex<HashMap<Uuid, Vec<Grant>>>,
         pub fail: bool,
+        pub fail_next: AtomicUsize,
         pub calls: AtomicUsize,
     }
 
@@ -888,7 +889,10 @@ pub mod testkit {
     impl StubGrants {
         fn all(&self, agent_id: Uuid) -> Result<Vec<Grant>, GrantError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            if self.fail {
+            let next = self
+                .fail_next
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            if self.fail || next.is_ok() {
                 return Err(GrantError::Unavailable);
             }
             let by_agent = self.by_agent.lock().unwrap();

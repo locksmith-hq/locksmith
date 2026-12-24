@@ -121,7 +121,7 @@ pub struct GivenGrants {
     pub agent_grants: Vec<AgentGrant>,
     /// Whole environments and projects given to agents (new or given again).
     pub scope_grants: Vec<AgentScopeGrant>,
-    /// Agent and key pairs left as they were: the agent already held relay use of the key.
+    /// Agent and target pairs left as they were: the agent already held relay use of the key, or a grant of the environment or project that lasts longer than the caller could give.
     pub unchanged: u32,
 }
 
@@ -248,7 +248,7 @@ pub(crate) async fn check_give_scope(
     operation_id = "give_grants",
     tag = "grants",
     summary = "Give users and agents keys, whole environments or whole projects, in one call",
-    description = "Each user and agent gets each target. A whole environment or project includes secrets added later (for a project, environments too). All or nothing: if one grant is refused, nothing is given. Each grant is its own ledger event. An agent that already holds relay use of a key is left as it is (`unchanged`); a user's grant or an agent's environment or project grant given again is replaced. What the caller may use only because it was given to them, they give an agent identity for as long as they have it: the grant stops working when their own access ends.",
+    description = "Each user and agent gets each target. A whole environment or project includes secrets added later (for a project, environments too). All or nothing: if one grant is refused, nothing is given. Each grant is its own ledger event. An agent that already holds relay use of a key is left as it is (`unchanged`); a user's grant or an agent's environment or project grant given again is replaced. What the caller may use only because it was given to them, they give an agent identity for as long as they have it: the grant stops working when their own access ends. It never replaces an environment or project grant that lasts (`unchanged`).",
     request_body = NewGrants,
     responses(
         (status = 201, description = "Given", body = GivenGrants, headers(("Location" = String, description = "The Grants list"))),
@@ -410,7 +410,7 @@ pub async fn give(
                                 },
                                 None => {
                                     let restricted = scopes[&(t.project_id, t.environment_id)];
-                                    let g = give_agent_scope(
+                                    match give_agent_scope(
                                         c,
                                         &org,
                                         *a,
@@ -421,8 +421,11 @@ pub async fn give(
                                         &input.reason,
                                         ends_with_giver,
                                     )
-                                    .await?;
-                                    out.scope_grants.push(g);
+                                    .await?
+                                    {
+                                        Some(g) => out.scope_grants.push(g),
+                                        None => out.unchanged += 1,
+                                    }
                                 }
                             }
                         }
@@ -517,7 +520,8 @@ async fn give_agent_key(
     Ok(Some(grant))
 }
 
-/// An agent's grant on a whole environment or project (or that grant given again), recorded.
+/// An agent's grant on a whole environment or project (or that grant given again), recorded. `None` when the agent
+/// already holds one that lasts and this one would end with its giver: the lasting one stays as it is.
 #[allow(clippy::too_many_arguments)]
 async fn give_agent_scope(
     c: &mut PgConnection,
@@ -529,7 +533,7 @@ async fn give_agent_scope(
     default_expiry: bool,
     reason: &str,
     ends_with_giver: bool,
-) -> Result<AgentScopeGrant, ApiError> {
+) -> Result<Option<AgentScopeGrant>, ApiError> {
     let row = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
         "INSERT INTO agent_grants (public_id, org_id, agent_id, project_id, environment_id, mode, \
            includes_restricted, expires_at, reason, created_by, ends_with_giver) \
@@ -540,6 +544,8 @@ async fn give_agent_scope(
            expires_at = EXCLUDED.expires_at, reason = EXCLUDED.reason, \
            created_by = EXCLUDED.created_by, created_at = now(), \
            ends_with_giver = EXCLUDED.ends_with_giver \
+         WHERE agent_grants.ends_with_giver OR NOT EXCLUDED.ends_with_giver \
+           OR agent_grants.expires_at <= now() \
          RETURNING {SCOPE_COLS}"
     )))
     .bind(org.org_id)
@@ -553,8 +559,11 @@ async fn give_agent_scope(
     .bind(reason)
     .bind(org.user)
     .bind(ends_with_giver)
-    .fetch_one(&mut *c)
+    .fetch_optional(&mut *c)
     .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
     let g = scope_from_row(&row)?;
     let event = audit::scope_grant_created(
         org.actor(),
@@ -565,7 +574,7 @@ async fn give_agent_scope(
         g.expires_at,
     );
     audit::append(c, org.org_id, &event).await?;
-    Ok(g)
+    Ok(Some(g))
 }
 
 #[utoipa::path(
@@ -596,7 +605,16 @@ pub async fn list_scopes(
                 let visible =
                     agent_rights::visible_projects(c, &org, &access, Permission::AgentsView)
                         .await?;
-                let ended = policy::ended_with_giver(c, &source, org.org_id, filter.agent_id).await?;
+                let ended = policy::ended_with_giver(
+                    c,
+                    &source,
+                    org.org_id,
+                    policy::Passed {
+                        agents: filter.agent_id.as_ref().map(std::slice::from_ref),
+                        keys: Some(&[]),
+                    },
+                )
+                .await?;
                 let rows = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
                     "SELECT {SCOPE_COLS} FROM agent_grants \
                      WHERE secret_id IS NULL AND id <> ALL($3) AND ($1::uuid IS NULL OR agent_id = $1) \

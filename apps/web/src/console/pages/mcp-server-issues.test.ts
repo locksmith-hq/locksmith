@@ -11,6 +11,7 @@ const base = {
   user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
   check_problem: null,
   disconnected_at: null,
+  last_used_at: null,
 };
 
 test("the console shows four statuses that say what to do", () => {

@@ -3781,12 +3781,14 @@ async fn record_tools(
             broken.insert(name);
         }
     }
+    // The change times are read from the clock while the row is locked, not from the start of the transaction: a review
+    // that committed in between did not see the change, and must not come out newer than it.
     let breaks: Vec<bool> = names.iter().map(|n| broken.contains(*n)).collect();
     sql::query(
         "INSERT INTO mcp_server_tools AS t (org_id, server_id, name, title, description_sha256, read_only_hint, \
            destructive_hint, description, input_schema, schema_changed_at) \
          SELECT $1, $2, u.name, u.title, u.hash, u.ro, u.de, u.descr, u.schema::jsonb, \
-                CASE WHEN u.breaks THEN now() END \
+                CASE WHEN u.breaks THEN clock_timestamp() END \
            FROM unnest($3::text[], $4::text[], $5::text[], $6::boolean[], $7::boolean[], $8::text[], $9::text[], \
                        $10::boolean[]) AS u(name, title, hash, ro, de, descr, schema, breaks) \
          ON CONFLICT (org_id, server_id, name) DO UPDATE SET \
@@ -3798,7 +3800,7 @@ async fn record_tools(
            description = CASE WHEN excluded.description IS NOT NULL THEN excluded.description \
                   WHEN t.description_sha256 IS NOT DISTINCT FROM excluded.description_sha256 THEN t.description END, \
            changed_at = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
-                  THEN now() ELSE t.changed_at END, \
+                  THEN clock_timestamp() ELSE t.changed_at END, \
            previous_input_schema = CASE WHEN excluded.schema_changed_at IS NOT NULL \
                   AND (t.schema_changed_at IS NULL OR t.reviewed_at >= t.schema_changed_at) \
                   THEN t.input_schema ELSE t.previous_input_schema END, \
@@ -3812,7 +3814,7 @@ async fn record_tools(
                            AND (t.hints_changed_at IS NULL OR t.reviewed_at >= t.hints_changed_at) AS first) h), \
            hints_changed_at = CASE WHEN (t.read_only_hint, t.destructive_hint) \
                     IS DISTINCT FROM (excluded.read_only_hint, excluded.destructive_hint) \
-                  THEN now() ELSE t.hints_changed_at END, \
+                  THEN clock_timestamp() ELSE t.hints_changed_at END, \
            read_only_hint = excluded.read_only_hint, destructive_hint = excluded.destructive_hint \
          WHERE t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
             OR t.title IS DISTINCT FROM excluded.title \

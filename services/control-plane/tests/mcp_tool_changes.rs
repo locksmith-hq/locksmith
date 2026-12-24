@@ -388,3 +388,61 @@ async fn a_changed_skill_waits_for_a_review_whatever_the_settings_say() {
         ("hide".to_owned(), true)
     );
 }
+
+/// The gateway's list began before a review and is written after it: the review never saw the change, so it is held.
+#[tokio::test]
+async fn a_review_made_while_a_change_waits_to_be_written_does_not_cover_it() {
+    use ls_control_plane::db::sql;
+    let w = world().await;
+    let x = workspace(&w, "race").await;
+    let ci = agent(&w, x.id, "ci", None).await;
+    let server = docs(&w, x.id, ci).await;
+    let mut c = w.pg.admin().await;
+    let mut watch = w.pg.admin().await;
+
+    sql::query("BEGIN").execute(&mut c).await.unwrap();
+    sql::query("SELECT 1 FROM mcp_server_tools WHERE server_id = $1 FOR UPDATE")
+        .bind(server)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let mut changed = broken();
+    changed["description_sha256"] = json!("b".repeat(64));
+    changed["read_only_hint"] = json!(false);
+    let review = async {
+        loop {
+            let waiting: bool =
+                sql::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted)")
+                    .fetch_one(&mut watch)
+                    .await
+                    .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        sql::query(
+            "UPDATE mcp_server_tools SET reviewed_at = clock_timestamp() WHERE server_id = $1",
+        )
+        .bind(server)
+        .execute(&mut c)
+        .await
+        .unwrap();
+        sql::query("COMMIT").execute(&mut c).await.unwrap();
+    };
+    let (answer, ()) = tokio::join!(ask(&w, x.id, server, ci, &changed), review);
+    assert_eq!(answer, waits());
+
+    let (description, schema, hints): (bool, bool, bool) = sql::query_as(
+        "SELECT changed_at > reviewed_at, schema_changed_at > reviewed_at, hints_changed_at > reviewed_at \
+           FROM mcp_server_tools WHERE server_id = $1",
+    )
+    .bind(server)
+    .fetch_one(&mut watch)
+    .await
+    .unwrap();
+    assert!(
+        description && schema && hints,
+        "each change is newer than the review"
+    );
+}

@@ -40,7 +40,9 @@ use ls_audit::kind;
 #[serde(deny_unknown_fields)]
 pub struct EnvironmentAgentLimits {
     /// A version 2 document, checked beside the limits on the agent and its grants: the strictest wins. `null`: none.
-    #[schema(value_type = Option<Limits>)]
+    /// Never left out, so that a change to the other field can't take them off unseen.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(value_type = Option<Limits>, required = true)]
     pub limits: Option<Limits>,
     /// They hold for agent identities too, not only for users' agents.
     pub agent_identities: bool,

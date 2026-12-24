@@ -1020,6 +1020,70 @@ async fn limits_of_an_environment_hold_for_every_agent_in_it() {
     assert_eq!(held_to(&w, x.id, later, key).await.len(), 0);
 }
 
+/// The gateway checks the limits of every key a binding combines, and the agent may name any of them.
+#[tokio::test]
+async fn naming_the_other_key_of_a_binding_does_not_get_past_its_limits() {
+    for on_a_grant in [false, true] {
+        let (w, x, bot, _) = start().await;
+        let username = x.secrets[0];
+        let password = {
+            let mut m = w.pg.make(x.id).await;
+            let env = m.place("live", "production").await.env;
+            m.secret(env, "password").await
+        };
+        as_in(&w, "olga", x.id)
+            .post(
+                "/v1/gateway-bindings",
+                json!({ "kind": "http", "name": "basic", "spec": {
+                    "secret_id": password, "origin": "https://api.stripe.com", "auth": "basic",
+                    "username": { "secret_id": username },
+                } }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+        let grant = as_in(&w, "olga", x.id)
+            .post(
+                &format!("/v1/agents/{bot}/grants"),
+                json!({ "secret_id": password, "mode": "relay" }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+        put(
+            &w,
+            "carol",
+            x.id,
+            &format!("/v1/agents/{bot}/limits"),
+            asks(),
+        )
+        .await;
+        let (_, held) = hold(&w, x.id, bot, username, '1').await;
+        let day = json!({ "scope": "rule", "hours": 24 });
+        let ok = approves(&w, "carol", x.id, &held, day.clone()).await;
+        assert_eq!(ok, StatusCode::OK);
+        assert_eq!(hold(&w, x.id, bot, username, '2').await.0, "pass");
+
+        if on_a_grant {
+            let id = grant.body["id"].as_str().unwrap();
+            let path = format!("/v1/agents/{bot}/grants/{id}/limits");
+            put(&w, "adam", x.id, &path, asks()).await;
+        } else {
+            as_in(&w, "adam", x.id)
+                .patch(
+                    &environment_of(&w, password).await,
+                    environment_limits(json!([{ "effect": "approve" }]), false),
+                )
+                .await
+                .expect(StatusCode::OK);
+        }
+        let (outcome, held) = hold(&w, x.id, bot, username, '3').await;
+        assert_eq!(outcome, "waiting", "on a grant: {on_a_grant}");
+        let r = approves(&w, "carol", x.id, &held, day).await;
+        assert_eq!(r, StatusCode::FORBIDDEN, "on a grant: {on_a_grant}");
+        let ok = approves(&w, "adam", x.id, &held, json!({})).await;
+        assert_eq!(ok, StatusCode::OK);
+    }
+}
+
 #[tokio::test]
 async fn limits_of_an_environment_name_every_kind_of_access() {
     let (w, x, _, _) = start().await;
@@ -1036,6 +1100,14 @@ async fn limits_of_an_environment_name_every_kind_of_access() {
             .await
             .expect(StatusCode::BAD_REQUEST);
     }
+    // Left out is not taken off.
+    let r = as_in(&w, "adam", x.id)
+        .patch(
+            &path,
+            json!({ "agent_limits": { "agent_identities": true } }),
+        )
+        .await;
+    assert!(r.status.is_client_error(), "{}", r.body);
 }
 
 #[tokio::test]

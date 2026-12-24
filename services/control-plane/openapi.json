@@ -3810,7 +3810,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/AgentLimits",
-                "description": "A version 2 document, checked beside the limits on the agent and its grants: the strictest wins. `null`: none."
+                "description": "A version 2 document, checked beside the limits on the agent and its grants: the strictest wins. `null`: none.\nNever left out, so that a change to the other field can't take them off unseen."
               },
               {
                 "type": "null"
@@ -3819,6 +3819,7 @@
           }
         },
         "required": [
+          "limits",
           "agent_identities"
         ],
         "type": "object"

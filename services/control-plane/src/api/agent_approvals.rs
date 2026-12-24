@@ -980,24 +980,40 @@ macro_rules! asks {
     };
 }
 
-/// A SQL condition on an approval `p`, its agent `a` and key `k`: an owner or admin set a limit that asks first, on
-/// the agent, on the key's environment or on a grant whose limits the gateway checks for this key. Any such limit for
-/// this kind of access counts, not only the one that held the call: an agent's own people could otherwise put a wider
-/// limit of their own in front of it and approve that.
+/// The keys `used.id` that the call of an approval `p` may use, for a `FROM`: the one it names, and the others of a
+/// binding that has it, because a binding can combine keys of several environments and the gateway checks the limits
+/// of each.
+macro_rules! used_keys {
+    () => {
+        "(SELECT p.secret_id AS id UNION SELECT x.id FROM gateway_binding_defs b \
+           JOIN secrets x ON x.org_id = b.org_id AND strpos(lower(b.spec::text), x.id::text) > 0 \
+           WHERE b.org_id = p.org_id AND strpos(lower(b.spec::text), p.secret_id::text) > 0) used"
+    };
+}
+
+/// A SQL condition on an approval `p` and its agent `a`: an owner or admin set a limit that asks first, on the agent, on
+/// the environment of a key it uses or on a grant whose limits the gateway checks for one. Any such limit for this kind
+/// of access counts, not only the one that held the call: an agent's own people could otherwise put a wider limit of
+/// their own in front of it and approve that.
 macro_rules! asked_by_admin {
     () => {
         concat!(
             "((a.limits_by_admin AND ",
             asks!("a.limits"),
-            ") OR EXISTS (SELECT 1 FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = k.id
+            ") OR EXISTS (SELECT 1 FROM ",
+            used_keys!(),
+            " JOIN secrets s ON s.org_id = p.org_id AND s.id = used.id
+               JOIN agent_grants g ON g.org_id = s.org_id
                JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id
-               WHERE g.org_id = p.org_id AND g.agent_id = p.agent_id AND g.limits_by_admin AND ",
+               WHERE g.agent_id = p.agent_id AND g.limits_by_admin AND ",
             asks!("g.limits"),
-            " AND ((g.secret_id = k.id AND g.mode = CASE p.kind WHEN 'cloud_credentials' THEN 'delegate' ELSE 'relay' END AND (g.expires_at IS NULL OR g.expires_at > now()))
+            " AND ((g.secret_id = s.id AND g.mode = CASE p.kind WHEN 'cloud_credentials' THEN 'delegate' ELSE 'relay' END AND (g.expires_at IS NULL OR g.expires_at > now()))
                    OR ",
             admin_scope_limit_applies!(),
-            ")) OR EXISTS (SELECT 1 FROM secrets s JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id
-               WHERE s.org_id = p.org_id AND s.id = k.id AND ",
+            ")) OR EXISTS (SELECT 1 FROM ",
+            used_keys!(),
+            " JOIN secrets s ON s.org_id = p.org_id AND s.id = used.id
+               JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id WHERE ",
             environment_limit_applies!(),
             " AND ",
             asks!("e.agent_limits"),
@@ -1017,7 +1033,6 @@ pub(crate) async fn is_asked_by_admin(
         "SELECT ",
         asked_by_admin!(),
         " FROM agent_approvals p JOIN agents a ON a.org_id = p.org_id AND a.id = p.agent_id \
-         LEFT JOIN secrets k ON k.org_id = p.org_id AND k.id = p.secret_id \
          WHERE p.org_id = $1 AND p.id = $2"
     ))
     .bind(org_id)
@@ -1071,12 +1086,14 @@ pub(crate) async fn end_environment_passes(
     environment_id: Uuid,
 ) -> Result<(), ApiError> {
     sql::query(concat!(
-        "UPDATE agent_approvals p SET pass_until = now() FROM agents a, secrets s, environments e \
-         WHERE e.id = $1 AND s.org_id = e.org_id AND s.environment_id = e.id \
-           AND p.org_id = s.org_id AND p.secret_id = s.id AND a.org_id = p.org_id AND a.id = p.agent_id \
+        "UPDATE agent_approvals p SET pass_until = now() FROM agents a, environments e \
+         WHERE e.id = $1 AND p.org_id = e.org_id AND a.org_id = p.org_id AND a.id = p.agent_id \
            AND p.state = 'approved' AND p.pass_until > now() \
            AND p.decided_by IN (a.owner_user_id, a.created_by) AND ",
-        environment_limit_applies!()
+        environment_limit_applies!(),
+        " AND EXISTS (SELECT 1 FROM ",
+        used_keys!(),
+        " JOIN secrets s ON s.org_id = p.org_id AND s.id = used.id WHERE s.environment_id = e.id)"
     ))
     .bind(environment_id)
     .execute(c)
@@ -1084,16 +1101,15 @@ pub(crate) async fn end_environment_passes(
     Ok(())
 }
 
-/// A SQL condition on an approval `p`: a key it uses is of a production environment. The call may name any secret its
-/// binding combines, so the binding's others count too.
+/// A SQL condition on an approval `p`: a key it uses is of a production environment.
 macro_rules! in_production {
     () => {
-        "(EXISTS (SELECT 1 FROM secrets x JOIN environments e ON e.org_id = x.org_id AND e.id = x.environment_id \
-           WHERE x.org_id = p.org_id AND x.id = p.secret_id AND e.production) \
-         OR EXISTS (SELECT 1 FROM gateway_binding_defs b \
-           JOIN secrets x ON x.org_id = b.org_id AND strpos(lower(b.spec::text), x.id::text) > 0 \
-           JOIN environments e ON e.org_id = x.org_id AND e.id = x.environment_id \
-           WHERE b.org_id = p.org_id AND strpos(lower(b.spec::text), p.secret_id::text) > 0 AND e.production))"
+        concat!(
+            "EXISTS (SELECT 1 FROM ",
+            used_keys!(),
+            " JOIN secrets s ON s.org_id = p.org_id AND s.id = used.id \
+               JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id WHERE e.production)"
+        )
     };
 }
 
@@ -1338,13 +1354,15 @@ async fn decide(
                         .await?;
                 if scope.is_some() {
                     // Limits being set right now count: see `end_own_passes` and `end_environment_passes`.
-                    sql::query(
-                        "SELECT 1 FROM environments e JOIN secrets s ON s.org_id = e.org_id AND s.environment_id = e.id \
-                         JOIN agent_approvals p ON p.org_id = s.org_id AND p.secret_id = s.id \
-                         WHERE p.id = $1 FOR SHARE OF e",
-                    )
+                    sql::query(concat!(
+                        "SELECT 1 FROM environments e WHERE e.id IN (SELECT s.environment_id FROM agent_approvals p, \
+                         LATERAL ",
+                        used_keys!(),
+                        " JOIN secrets s ON s.id = used.id WHERE p.id = $1 AND s.org_id = p.org_id) \
+                         ORDER BY e.id FOR SHARE OF e"
+                    ))
                     .bind(approval_id)
-                    .fetch_optional(&mut *c)
+                    .fetch_all(&mut *c)
                     .await?;
                     sql::query("SELECT 1 FROM agents WHERE id = $1 FOR SHARE")
                         .bind(agent_id)

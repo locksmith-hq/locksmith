@@ -5917,7 +5917,7 @@ export interface components {
         EnvironmentAgentLimits: {
             /** @description They hold for agent identities too, not only for users' agents. */
             agent_identities: boolean;
-            limits?: components["schemas"]["AgentLimits"] | null;
+            limits: components["schemas"]["AgentLimits"] | null;
         };
         /** @description `PATCH` body of an environment: name, description and the production tag. */
         EnvironmentPatch: {

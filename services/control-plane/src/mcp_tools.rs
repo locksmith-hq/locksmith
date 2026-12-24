@@ -929,6 +929,7 @@ async fn create_secret(
         crate::api::extract::ApiJson(secrets::NewSecret {
             name: a.name,
             description: a.description,
+            cloud_role: false,
         }),
     )
     .await?;

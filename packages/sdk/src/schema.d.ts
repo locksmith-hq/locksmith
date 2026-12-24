@@ -4091,6 +4091,23 @@ export interface paths {
         patch: operations["update_secret"];
         trace?: never;
     };
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/aws-role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the AWS role behind a cloud role must trust, and the template that makes it */
+        get: operations["get_secret_aws_role"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/restricted": {
         parameters: {
             query?: never;
@@ -5387,7 +5404,7 @@ export interface components {
         AwsRoleSetup: {
             /** @description Whether this install's gateway can assume a role: without a principal the role sign-in is not offered. */
             available: boolean;
-            /** @description The external id the role requires: this workspace's public id. */
+            /** @description The external id the role requires: this workspace's public id, or a cloud role's own. */
             external_id: string;
             /** @description The AWS identity the role trusts (an IAM role or user ARN, or an account id). */
             principal?: string | null;
@@ -8194,6 +8211,11 @@ export interface components {
             wrapped_dek: string;
         };
         NewSecret: {
+            /**
+             * @description A cloud role: it stands for a role in a cloud account and never has a value. Only the project's admins make one,
+             *     and it is fixed from then on.
+             */
+            cloud_role?: boolean;
             description?: string;
             name: string;
         };
@@ -8744,6 +8766,11 @@ export interface components {
         /** @description One page of a list. `next` is absent on the last page. */
         Paged_Secret: {
             items: {
+                /**
+                 * @description A cloud role: the gateway assumes a role in the customer's cloud account with its own identity, so there is no
+                 *     stored value and no versions, and `POST .../versions` answers `409`.
+                 */
+                cloud_role: boolean;
                 /** Format: date-time */
                 created_at: string;
                 /**
@@ -9484,6 +9511,11 @@ export interface components {
             wrapped_dek: string;
         };
         Secret: {
+            /**
+             * @description A cloud role: the gateway assumes a role in the customer's cloud account with its own identity, so there is no
+             *     stored value and no versions, and `POST .../versions` answers `409`.
+             */
+            cloud_role: boolean;
             /** Format: date-time */
             created_at: string;
             /**
@@ -29917,6 +29949,69 @@ export interface operations {
             };
             /** @description A workspace hold stops this change; the detail says why */
             423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_secret_aws_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+                /** @description Environment id */
+                environment_id: string;
+                /** @description Secret id */
+                secret_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trust settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwsRoleSetup"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

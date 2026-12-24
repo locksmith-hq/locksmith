@@ -431,7 +431,7 @@ pub async fn create(
                     .bind(environment_id),
                 )
                 .await?;
-                versions::refuse_dynamic(c, secret_id).await?;
+                versions::refuse_valueless(c, secret_id).await?;
                 let key = active(c, environment_id).await?;
                 let active_ref = key.map(|a| a.key.key_ref);
                 if active_ref.as_deref() != Some(crate::public_id::to_ref(input.key_id).as_str()) {

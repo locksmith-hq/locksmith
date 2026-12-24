@@ -269,6 +269,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "get_project_roles",
             "get_seal_key",
             "get_secret",
+            "get_secret_aws_role",
             "give_access_grant",
             "give_grants",
             "give_production_access",

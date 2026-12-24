@@ -278,7 +278,10 @@ async fn a_dynamic_secret_takes_no_version() {
     .await
     .unwrap_err()
     .to_string();
-    assert!(e.contains("a dynamic secret has no stored value"), "{e}");
+    assert!(
+        e.contains("a dynamic secret or a cloud role has no stored value"),
+        "{e}"
+    );
 
     // Nor can a secret that has a value become one.
     let s = api.secret(org).await;
@@ -295,6 +298,26 @@ async fn a_dynamic_secret_takes_no_version() {
     .to_string();
     assert!(e.contains("cannot become dynamic"), "{e}");
     c.close().await.unwrap();
+}
+
+/// Nor does a cloud role, whose sign-in is the gateway's own identity.
+#[tokio::test]
+async fn a_cloud_role_takes_no_version() {
+    let api = Api::start(Some(FakeKms::ok())).await;
+    let org = api.org("cloud-role").await;
+    let plain = api.secret(org).await;
+    let secrets = plain.rsplit_once('/').unwrap().0;
+    let made = api
+        .post(secrets, org, json!({ "name": "ROLE", "cloud_role": true }))
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.raw);
+    let s = format!("{secrets}/{}", made.body["id"].as_str().unwrap());
+    let r = api
+        .post(&format!("{s}/versions"), org, json!({ "value": CANARY }))
+        .await;
+    assert_problem(&r, StatusCode::CONFLICT, "conflict");
+    assert!(r.raw.contains("cloud role"), "{}", r.raw);
+    assert!(api.rows().await.is_empty());
 }
 
 /// Scenario: create a version. `201` with metadata only, `version_count` increases, the

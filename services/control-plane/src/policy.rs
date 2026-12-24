@@ -575,7 +575,7 @@ pub(crate) enum Given {
 }
 
 /// Whether `caller` may use the target only through a grant given to them, not by their role on its project: what
-/// they give an agent identity then ends with their own access (`agent_grants.ends_with_giver`, migration 0161).
+/// they give an agent identity then ends with their own access (`agent_grants.ends_with_giver`, migration 0162).
 pub(crate) async fn rests_on_a_grant(
     c: &mut PgConnection,
     caller: &Caller,

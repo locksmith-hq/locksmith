@@ -135,6 +135,8 @@
   "get_seal_key real": [503,503,503,503],
   "get_secret missing": [404,404,404,404],
   "get_secret real": [200,200,200,200],
+  "get_secret_aws_role missing": [404,404,404,404],
+  "get_secret_aws_role real": [404,404,404,404],
   "get_sign_in_code missing": [200,200,200,401],
   "get_sign_in_rules missing": [200,200,200,401],
   "get_workload_identity missing": [404,404,404,404],

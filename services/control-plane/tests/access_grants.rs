@@ -764,6 +764,30 @@ async fn one_call_gives_many_users_and_agents_keys_environments_and_projects() {
     );
 }
 
+/// Who writes values may not add a role of the company's cloud account: that takes a project admin.
+#[tokio::test]
+async fn only_a_project_admin_makes_a_cloud_role() {
+    let t = Team::new(true).await;
+    t.project_role(t.bob, "developer").await;
+    let secrets = format!(
+        "/v1/projects/{}/environments/{}/secrets",
+        t.project, t.dev_env
+    );
+    let make = async |who: &str, name: &str, cloud_role: bool| {
+        t.w.as_(who)
+            .org(t.org)
+            .post(&secrets, json!({ "name": name, "cloud_role": cloud_role }))
+            .await
+    };
+    make("bob", "PLAIN", false)
+        .await
+        .expect(StatusCode::CREATED);
+    make("bob", "ROLE", true)
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    make("olga", "ROLE", true).await.expect(StatusCode::CREATED);
+}
+
 /// The rules of one grant hold for each grant of a call, and a call with one refused grant gives nothing.
 #[tokio::test]
 async fn a_batch_follows_the_grant_rules_and_is_all_or_nothing() {

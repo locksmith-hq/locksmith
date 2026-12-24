@@ -1,4 +1,6 @@
-//! The `aws-role` sign-in of a sync to AWS (Secrets Manager, Parameter Store): no key is stored. The customer makes a
+//! Roles in a customer's AWS account, assumed with the gateway's own identity: no key is stored. A cloud role
+//! (`aws.rs`, credentials handed to an agent) requires its own public id as the external id; the rest of this page is
+//! about the `aws-role` sign-in of a sync to AWS (Secrets Manager, Parameter Store). The customer makes a
 //! role in their account that trusts this gateway's own AWS identity, on the condition that the external id is their
 //! workspace's public id. For each run the gateway takes its ambient credentials ([`ambient`]), calls STS
 //! `AssumeRole` on the connection's role with that external id, and hands the adapter the short-lived credentials.
@@ -187,6 +189,83 @@ fn role_account(arn: &str) -> Option<&str> {
     arn.split(':').nth(4)
 }
 
+/// One role to assume with the gateway's own identity.
+pub struct Assume {
+    pub role_arn: String,
+    pub region: String,
+    /// What the role's trust must require. Always the control plane's, never typed in by anyone.
+    pub external_id: String,
+    pub session_name: String,
+    /// Narrows what the credentials may do, below what the role allows.
+    pub policy: Option<String>,
+    pub duration_secs: u32,
+}
+
+/// Assumes a customer's role with the gateway's own identity and answers the short-lived credentials and when they end
+/// (Unix seconds), or a fixed reason: `not_configured`, `invalid`, `auth` or `transient`.
+pub async fn assume_role(
+    trust: &AwsTrust,
+    http: &reqwest::Client,
+    call: Assume,
+) -> Result<(Credentials, i64), &'static str> {
+    if !valid_role_arn(&call.role_arn) {
+        return Err("invalid");
+    }
+    let base = ambient(trust.env.as_ref(), http).await?;
+    // A role in the gateway's own account is Locksmith's, not a customer's: one that trusts the gateway without an
+    // external id condition would otherwise be assumed for any workspace that names it. The account is read once.
+    let known = trust.own_account.get().cloned();
+    if known
+        .as_deref()
+        .is_some_and(|own| role_account(&call.role_arn) == Some(own))
+    {
+        return Err("invalid");
+    }
+    let endpoint = trust.sts_endpoint.clone();
+    let (own, assumed) = tokio::task::spawn_blocking(move || {
+        let endpoint = endpoint.as_deref();
+        let own = match known {
+            Some(own) => own,
+            None => match ls_proxy::aws::sts::caller_account(&base, &call.region, endpoint) {
+                Ok(own) => own,
+                Err(e) => return (None, Err(sts_failure(&e))),
+            },
+        };
+        if role_account(&call.role_arn) == Some(own.as_str()) {
+            return (Some(own), Err("invalid"));
+        }
+        // STS refuses an untrusted role, a wrong external id or a missing role alike: the sign-in is refused.
+        let assumed = ls_proxy::aws::sts::assume_role(
+            &base,
+            &call.region,
+            &call.role_arn,
+            Some(&call.external_id),
+            &call.session_name,
+            call.policy.as_deref(),
+            call.duration_secs,
+            endpoint,
+        )
+        .map_err(|e| sts_failure(&e))
+        // The gateway's own credentials never go on, whatever answered.
+        .and_then(|(creds, expiry)| {
+            let own_key = creds.access_key_id == base.access_key_id
+                || *creds.secret_access_key == *base.secret_access_key;
+            if own_key {
+                Err("auth")
+            } else {
+                Ok((creds, expiry))
+            }
+        });
+        (Some(own), assumed)
+    })
+    .await
+    .map_err(|_| "transient")?;
+    if let Some(own) = own {
+        let _ = trust.own_account.set(own);
+    }
+    assumed
+}
+
 /// Assumes the connection's role for one run and answers the adapter's sign-in: the short-lived credentials under the
 /// `aws-role` method. `external_id` is the run's workspace public id.
 pub async fn sign_in(
@@ -214,60 +293,15 @@ pub async fn assume(
     external_id: &str,
     session_name: &'static str,
 ) -> Result<Credentials, &'static str> {
-    if !valid_role_arn(role_arn) {
-        return Err("invalid");
-    }
-    let base = ambient(trust.env.as_ref(), http).await?;
-    // A role in the gateway's own account is Locksmith's, not a customer's: one that trusts the gateway without an
-    // external id condition would otherwise be assumed for any workspace that names it. The account is read once.
-    let known = trust.own_account.get().cloned();
-    if known
-        .as_deref()
-        .is_some_and(|own| role_account(role_arn) == Some(own))
-    {
-        return Err("invalid");
-    }
-    let (role_arn, region, external_id) = (
-        role_arn.to_owned(),
-        region.to_owned(),
-        external_id.to_owned(),
-    );
-    let endpoint = trust.sts_endpoint.clone();
-    let (own, assumed) = tokio::task::spawn_blocking(move || {
-        let own = match known {
-            Some(own) => own,
-            None => match ls_proxy::aws::sts::caller_account(&base, &region, endpoint.as_deref()) {
-                Ok(own) => own,
-                Err(e) => return (None, Err(Err(sts_failure(&e)))),
-            },
-        };
-        if role_account(&role_arn) == Some(own.as_str()) {
-            return (Some(own), Err(Err("invalid")));
-        }
-        let assumed = ls_proxy::aws::sts::assume_role(
-            &base,
-            &region,
-            &role_arn,
-            Some(&external_id),
-            session_name,
-            None,
-            SESSION_SECS,
-            endpoint.as_deref(),
-        )
-        .map_err(Ok);
-        (Some(own), assumed)
-    })
-    .await
-    .map_err(|_| "transient")?;
-    if let Some(own) = own {
-        let _ = trust.own_account.set(own);
-    }
-    // STS refuses an untrusted role, a wrong external id or a missing role alike: the sign-in is refused. `Err(Ok(e))`
-    // is STS's answer, `Err(Err(slug))` a refusal before it.
-    let (creds, _expiry) = assumed.map_err(|e: Result<String, &'static str>| match e {
-        Ok(e) => sts_failure(&e),
-        Err(slug) => slug,
-    })?;
+    let role = Assume {
+        role_arn: role_arn.to_owned(),
+        region: region.to_owned(),
+        external_id: external_id.to_owned(),
+        session_name: session_name.to_owned(),
+        policy: None,
+        duration_secs: SESSION_SECS,
+    };
+    let (creds, _expiry) = assume_role(trust, http, role).await?;
     Ok(creds)
 }
 

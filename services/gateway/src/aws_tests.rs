@@ -122,6 +122,13 @@ impl crate::aws_role::Env for GatewayIdentity {
     }
 }
 
+fn no_bindings() -> Bindings {
+    Bindings {
+        org_id: ORG,
+        ..Bindings::none()
+    }
+}
+
 struct Harness {
     app: Router,
     token: String,
@@ -147,6 +154,38 @@ impl Harness {
         sts: Option<String>,
         service: Option<String>,
         audit: MemoryAudit,
+    ) -> Self {
+        let aws = AwsOptions {
+            identity: sts.as_ref().map(|sts| Identity {
+                trust: crate::aws_role::AwsTrust {
+                    sts_endpoint: Some(sts.clone()),
+                    env: Arc::new(GatewayIdentity),
+                    own_account: Default::default(),
+                },
+                http: crate::http_client::build(
+                    Duration::from_secs(5),
+                    Duration::from_secs(10),
+                    None,
+                )
+                .unwrap(),
+            }),
+            sts_endpoint: sts,
+            sessions: Default::default(),
+            service_endpoint: service,
+        };
+        let bindings = Bindings {
+            aws_bindings: bindings,
+            ..no_bindings()
+        };
+        Self::start_with(bindings, grants, audit, |r| r.with_aws(aws))
+    }
+
+    /// A gateway for any `bindings`; `with` gives its relay the cloud it signs in to.
+    fn start_with(
+        bindings: Bindings,
+        grants: Vec<Grant>,
+        audit: MemoryAudit,
+        with: impl FnOnce(Relay) -> Relay,
     ) -> Self {
         let sealed = seal(ORG, VEND, 1, &base_json());
         let kms = Arc::new(FakeKms {
@@ -189,16 +228,12 @@ impl Harness {
         let relay = Relay::new(
             auth,
             stub,
-            Bindings {
-                org_id: ORG,
-                bindings: Vec::new(),
-                aws_bindings: bindings,
-                pg: Vec::new(),
-                git_bindings: Vec::new(),
-                mcp_upstreams: Vec::new(),
-            },
+            bindings,
             decryptor,
-            Arc::new(StubResolver::default()),
+            Arc::new(StubResolver::with(&[(
+                "storage.googleapis.com",
+                std::net::Ipv4Addr::new(142, 250, 0, 1).into(),
+            )])),
             audit.clone(),
             RelayOptions {
                 outcome_retry_backoff: Duration::from_millis(1),
@@ -206,25 +241,8 @@ impl Harness {
             },
         )
         .with_approvals(approvals.clone())
-        .with_console_links(crate::approvals::testkit::console())
-        .with_aws(AwsOptions {
-            identity: sts.as_ref().map(|sts| Identity {
-                trust: crate::aws_role::AwsTrust {
-                    sts_endpoint: Some(sts.clone()),
-                    env: Arc::new(GatewayIdentity),
-                    own_account: Default::default(),
-                },
-                http: crate::http_client::build(
-                    Duration::from_secs(5),
-                    Duration::from_secs(10),
-                    None,
-                )
-                .unwrap(),
-            }),
-            sts_endpoint: sts,
-            sessions: Default::default(),
-            service_endpoint: service,
-        });
+        .with_console_links(crate::approvals::testkit::console());
+        let relay = with(relay);
         let app =
             app::build(AppState::new(Arc::new(ReadyFlag::new(true))).with_relay(Arc::new(relay)));
         Self {
@@ -1043,3 +1061,6 @@ fn a_cloud_role_without_its_external_id_is_not_a_binding() {
 
 #[path = "aws_relay_tests.rs"]
 mod relayed_calls;
+
+#[path = "gcp_relay_tests.rs"]
+mod google_calls;

@@ -177,8 +177,13 @@ async fn refuse_server_secrets(c: &mut PgConnection, secrets: &[Uuid]) -> Result
     Ok(())
 }
 
-/// The binding's secrets are the org's, no MCP server's, and of the kind it signs in with.
-async fn require_secrets(c: &mut PgConnection, binding: &spec::Spec) -> Result<(), ApiError> {
+/// The binding's secrets are the org's, no MCP server's, and of the kind it signs in with. A cloud role stands for
+/// access in one cloud, so which of two would be used is never a question.
+async fn require_secrets(
+    c: &mut PgConnection,
+    kind: BindingKind,
+    binding: &spec::Spec,
+) -> Result<(), ApiError> {
     require_secret(c, binding.secret_id, "spec.secret_id").await?;
     for other in &binding.others {
         require_secret(c, *other, "spec").await?;
@@ -189,14 +194,28 @@ async fn require_secrets(c: &mut PgConnection, binding: &spec::Spec) -> Result<(
     let roles: Vec<Uuid> =
         sql::query_scalar("SELECT id FROM secrets WHERE id = ANY($1) AND kind = 'cloud_role'")
             .bind(&secrets)
-            .fetch_all(c)
+            .fetch_all(&mut *c)
             .await?;
+    if binding.cloud_role {
+        let other: Option<i32> = sql::query_scalar(
+            "SELECT 1 FROM gateway_binding_defs WHERE spec ->> 'secret_id' = $1 AND kind <> $2 LIMIT 1",
+        )
+        .bind(binding.secret_id.to_string())
+        .bind(kind.as_str())
+        .fetch_optional(&mut *c)
+        .await?;
+        if other.is_some() {
+            return Err(ApiError::conflict(
+                "the cloud role is bound to another cloud: make one for each",
+            ));
+        }
+    }
     match (binding.cloud_role, roles.is_empty()) {
         (true, true) => Err(ApiError::validation(
             "`spec.secret_id` must be a cloud role to sign in with a role",
         )),
         (false, false) => Err(ApiError::validation(
-            "a cloud role has no value to send: bind it to AWS with `sign_in` set to `role`",
+            "a cloud role has no value to send: bind it to Google Cloud, or to AWS with `sign_in` set to `role`",
         )),
         _ => Ok(()),
     }
@@ -453,7 +472,7 @@ pub async fn create(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                require_secrets(c, &checked).await?;
+                require_secrets(c, input.kind, &checked).await?;
                 let count: i64 = sql::query_scalar(
                     "SELECT count(*) FROM gateway_binding_defs WHERE source = 'manual'",
                 )
@@ -531,7 +550,7 @@ pub async fn replace(
                 let kind = stored_kind(&current)?;
                 refuse_mcp(kind)?;
                 let checked = spec::parse(kind, input.spec)?;
-                require_secrets(c, &checked).await?;
+                require_secrets(c, kind, &checked).await?;
                 let row = sql::query(concat!(
                     "UPDATE gateway_binding_defs SET name = $2, spec = $3::jsonb, \
                      source = 'manual', pinned_by = NULL, updated_at = now() \
@@ -606,6 +625,10 @@ pub struct OrgBindingsDocument {
     pub git_binding: Vec<Value>,
     #[schema(value_type = Vec<std::collections::HashMap<String, Value>>)]
     pub aws_binding: Vec<Value>,
+    /// Absent when there is none: a gateway older than Google Cloud bindings refuses the field.
+    #[schema(value_type = Vec<std::collections::HashMap<String, Value>>)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gcp_binding: Vec<Value>,
     #[schema(value_type = Vec<std::collections::HashMap<String, Value>>)]
     pub mcp_upstream: Vec<Value>,
     /// The `after` of the next page; absent on the last one, and without `paged`.
@@ -663,8 +686,9 @@ pub async fn document(
                     "SELECT b.id, b.kind, b.name, b.source, b.spec::text AS spec, \
                        (SELECT max(v.version) FROM secret_versions v WHERE v.org_id = b.org_id \
                           AND v.secret_id = (b.spec ->> 'secret_id')::uuid) AS newest, \
-                       CASE WHEN b.spec ->> 'sign_in' = 'role' THEN (SELECT s.public_id FROM secrets s \
-                         WHERE s.org_id = b.org_id AND s.id = (b.spec ->> 'secret_id')::uuid) END AS external_id \
+                       CASE WHEN b.kind = 'gcp' OR b.spec ->> 'sign_in' = 'role' THEN (SELECT s.public_id FROM secrets s \
+                         WHERE s.org_id = b.org_id AND s.id = (b.spec ->> 'secret_id')::uuid) END AS role_id, \
+                       (SELECT o.public_id FROM orgs o WHERE o.id = b.org_id) AS workspace \
                      FROM gateway_binding_defs b \
                      WHERE b.kind <> 'mcp' AND NOT (b.source = 'first_use' AND EXISTS ( \
                        SELECT 1 FROM secrets s \
@@ -688,6 +712,7 @@ pub async fn document(
                     binding: Vec::new(),
                     git_binding: Vec::new(),
                     aws_binding: Vec::new(),
+                    gcp_binding: Vec::new(),
                     mcp_upstream,
                     next,
                 };
@@ -703,15 +728,21 @@ pub async fn document(
                     ) {
                         fields.entry("version").or_insert(newest.into());
                     }
-                    // A cloud role is assumed with its own id, so knowing another role's ARN is not enough to use it.
-                    // The gateway refuses a document with a role that has none, so once the cloud role is deleted its
-                    // binding is left out.
-                    if spec["sign_in"] == "role" {
-                        let id: Option<String> = r.try_get("external_id")?;
+                    // A cloud role signs in with its own id, so knowing another role's ARN or provider is not enough to
+                    // use it. The gateway refuses a document with a role that has none, so once the cloud role is
+                    // deleted its binding is left out.
+                    if kind == BindingKind::Gcp || spec["sign_in"] == "role" {
+                        let id: Option<String> = r.try_get("role_id")?;
                         let (Some(id), Some(fields)) = (id, spec.as_object_mut()) else {
                             continue;
                         };
-                        fields.insert("external_id".to_owned(), id.into());
+                        if kind == BindingKind::Gcp {
+                            let workspace: String = r.try_get("workspace")?;
+                            fields.insert("workspace".to_owned(), workspace.into());
+                            fields.insert("subject".to_owned(), id.into());
+                        } else {
+                            fields.insert("external_id".to_owned(), id.into());
+                        }
                     }
                     match kind {
                         BindingKind::Http => {
@@ -727,6 +758,7 @@ pub async fn document(
                         }
                         BindingKind::Git => doc.git_binding.push(spec),
                         BindingKind::Aws => doc.aws_binding.push(spec),
+                        BindingKind::Gcp => doc.gcp_binding.push(spec),
                         // Moved to `mcp_servers` (migration 0074); none is left.
                         BindingKind::Mcp => {}
                     }

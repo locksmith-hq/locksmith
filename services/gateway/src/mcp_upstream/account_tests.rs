@@ -228,6 +228,7 @@ fn accounts_app(
         org_id: ORG,
         bindings: Vec::new(),
         aws_bindings: Vec::new(),
+        gcp_bindings: Vec::new(),
         pg: Vec::new(),
         git_bindings: Vec::new(),
         mcp_upstreams: vec![server],
@@ -420,11 +421,17 @@ async fn an_ended_sign_in_is_reported_and_the_agent_told_where_to_sign_in_again(
 
 #[tokio::test]
 async fn trouble_that_passes_does_not_end_the_sign_in() {
-    let s = setup("connected", Some(token_set(OLD, Some("r1"), LATER))).await;
-    s.token_answers(503, serde_json::json!({})).await;
-    let list = s.ask(LIST).await;
-    assert_eq!(list.message()["error"]["message"], "sign_in_unavailable");
-    assert!(s.sent("/sign-in-ended").await.is_empty());
+    // The last is a proxy's or a firewall's answer, not the provider's.
+    for (status, body) in [
+        (503, serde_json::json!({})),
+        (403, serde_json::json!({ "error": "forbidden" })),
+    ] {
+        let s = setup("connected", Some(token_set(OLD, Some("r1"), LATER))).await;
+        s.token_answers(status, body).await;
+        let list = s.ask(LIST).await;
+        assert_eq!(list.message()["error"]["message"], "sign_in_unavailable");
+        assert!(s.sent("/sign-in-ended").await.is_empty(), "{status}");
+    }
 
     // A `403` is about what the account may do there: signing in again would not help.
     let set = token_set("canary-forbidden-0123456789", Some("r1"), LATER);

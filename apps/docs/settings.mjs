@@ -865,6 +865,21 @@ export const settings = [
       "The gateway's own Google credentials as JSON, for service account impersonation: a service account's key, or the configuration of an external account that federates the gateway's AWS identity (`gcloud iam workload-identity-pools create-cred-config --aws`). On Google Cloud leave it unset: the gateway uses the machine's own service account.",
   },
   {
+    name: "LOCKSMITH_GATEWAY_ISSUER_KEY",
+    group: "gateway",
+    secret: true,
+    default: "unset: agents get no Google Cloud access without a stored key",
+    meaning:
+      "The key the gateway signs identity tokens with, so a Google Cloud project can trust a workspace with no stored key: a P-256 private key as PEM (`openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`; `\\n` written out is read as a line break). Whoever has it can reach every Google Cloud project that trusts this install. Needs `LOCKSMITH_GATEWAY_PUBLIC_URL`, an `https` address Google can reach: each workspace's issuer is `<LOCKSMITH_GATEWAY_PUBLIC_URL>/v1/workload/<workspace id>`.",
+  },
+  {
+    name: "LOCKSMITH_GATEWAY_ISSUER_OTHER_KEYS",
+    group: "gateway",
+    default: "unset",
+    meaning:
+      "Public keys (PEM, one after another) listed beside the issuer key's own while you replace it: list the new one here for a day, swap the two, and remove the old one a day later.",
+  },
+  {
     name: "LOCKSMITH_GITHUB_APP_ID",
     group: "gateway",
     default: "unset: GitHub connects with a token only",

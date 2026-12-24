@@ -126,14 +126,14 @@ test("an AWS binding hands out credentials only when that is turned on", async (
   expect(form.textContent).toContain("Agents get credentials that expire within the hour.");
 });
 
-test("an AWS role signs in to AWS only, and the gateway needs no key for it", async () => {
+test("a cloud role signs in to a cloud only, and the gateway needs no key for it", async () => {
   const before = useSecrets.get();
   useSecrets.set((ss) => [{ ...ss[0]!, id: "sec_role", name: "AWS_DEPLOY", version: 0, cloudRole: true }, ...ss]);
   const { user } = open();
   const form = await addFor(user, "AWS_DEPLOY");
   await user.click(within(form).getByRole("button", { name: "Next" }));
   expect(within(form).queryByRole("radio", { name: /^Git/ })).toBeNull();
-  expect(form.textContent).toContain("The secret is an AWS role, so it signs in to AWS.");
+  expect(form.textContent).toContain("it only signs in to a cloud.");
   const test = within(form).getByRole("button", { name: "Test role" });
   expect(test).toHaveProperty("disabled", true);
   await replace(user, within(form).getByLabelText(/^Role ARN/), "arn:aws:iam::123456789012:role/agents");
@@ -148,6 +148,41 @@ test("an AWS role signs in to AWS only, and the gateway needs no key for it", as
   await waitFor(() =>
     expect(store().find((b) => b.spec["secret_id"] === "sec_role")?.spec).toMatchObject({ sign_in: "role" }),
   );
+  useSecrets.set(() => before);
+});
+
+test("a cloud role signs in to Google Cloud through a provider, once that answers", async () => {
+  const before = useSecrets.get();
+  useSecrets.set((ss) => [{ ...ss[0]!, id: "sec_gcp", name: "GCP_REPORTS", version: 0, cloudRole: true }, ...ss]);
+  const { user } = open();
+  const form = await addFor(user, "GCP_REPORTS");
+  await user.click(within(form).getByRole("button", { name: "Next" }));
+  // Its name says which cloud; the other can still be picked.
+  expect(
+    within(form)
+      .getByRole("radio", { name: /^Google Cloud/ })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(within(form).getByRole("radio", { name: /^AWS/ })).toBeTruthy();
+  const provider = "projects/123/locations/global/workloadIdentityPools/locksmith/providers/gateway";
+  await replace(user, within(form).getByLabelText(/^Provider/), "projects/acme");
+  await user.click(within(form).getByRole("button", { name: "Next" }));
+  expect(form.textContent).toContain("with the project's number");
+  await replace(user, within(form).getByLabelText(/^Provider/), `//iam.googleapis.com/${provider}`);
+  await replace(user, within(form).getByLabelText("Service account"), "reports@acme.iam.gserviceaccount.com");
+  await user.click(within(form).getByRole("button", { name: "Test access" }));
+  await waitFor(() => expect(within(form).getByRole("status").textContent).toContain("Google Cloud project 123"));
+  await toEnd(user, form);
+  expect(form.textContent).toContain("No Google credential reaches the agent.");
+  await user.click(within(form).getByRole("button", { name: "Add binding" }));
+  await waitFor(() =>
+    expect(store().find((b) => b.kind === "gcp")?.spec).toEqual({
+      secret_id: "sec_gcp",
+      provider,
+      service_account: "reports@acme.iam.gserviceaccount.com",
+    }),
+  );
+  expect((await screen.findAllByText("Google Cloud project 123")).length).toBeGreaterThan(0);
   useSecrets.set(() => before);
 });
 

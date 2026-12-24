@@ -2317,6 +2317,7 @@
           "git",
           "pg",
           "aws",
+          "gcp",
           "mcp"
         ],
         "type": "string"
@@ -2420,7 +2421,7 @@
             ]
           },
           "name": {
-            "description": "Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`).",
+            "description": "Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the\nidentity provider (`gcp`).",
             "type": "string"
           },
           "origin": {
@@ -2454,7 +2455,7 @@
             ]
           },
           "role": {
-            "description": "`aws`: the role ARN.",
+            "description": "`aws`: the role ARN; `gcp`: the service account.",
             "type": [
               "string",
               "null"
@@ -4146,6 +4147,7 @@
           "http",
           "git",
           "aws",
+          "gcp",
           "mcp"
         ],
         "type": "string"
@@ -4190,6 +4192,65 @@
         "required": [
           "name",
           "spec"
+        ],
+        "type": "object"
+      },
+      "GcpAccessSetup": {
+        "description": "What a Google Cloud project must trust.",
+        "properties": {
+          "available": {
+            "description": "Whether Google can reach this install's gateway to check its tokens: it reads `https` addresses only.",
+            "type": "boolean"
+          },
+          "issuer": {
+            "description": "The provider's issuer URI: this workspace's address at the gateway.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject": {
+            "description": "The subject of the tokens: this cloud role's own id. Give access to it alone, not to the whole pool.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "subject"
+        ],
+        "type": "object"
+      },
+      "GcpAccessTest": {
+        "additionalProperties": false,
+        "description": "The access to try.",
+        "properties": {
+          "provider": {
+            "description": "`projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>`.",
+            "type": "string"
+          },
+          "service_account": {
+            "description": "The service account agents act as; none when the subject has access itself.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "type": "object"
+      },
+      "GcpAccessTested": {
+        "description": "The gateway signed in.",
+        "properties": {
+          "project_number": {
+            "description": "The number of the Google Cloud project whose provider let it in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_number"
         ],
         "type": "object"
       },
@@ -10876,6 +10937,17 @@
             },
             "type": "array"
           },
+          "gcp_binding": {
+            "description": "Absent when there is none: a gateway older than Google Cloud bindings refuses the field.",
+            "items": {
+              "additionalProperties": {},
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "git_binding": {
             "items": {
               "additionalProperties": {},
@@ -13042,7 +13114,7 @@
             ]
           },
           "name": {
-            "description": "Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`).",
+            "description": "Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the\nidentity provider (`gcp`).",
             "type": "string"
           },
           "origin": {
@@ -13076,7 +13148,7 @@
             ]
           },
           "role": {
-            "description": "`aws`: the role ARN.",
+            "description": "`aws`: the role ARN; `gcp`: the service account.",
             "type": [
               "string",
               "null"
@@ -41835,6 +41907,252 @@
           }
         ],
         "summary": "Test the AWS role behind a cloud role: the gateway assumes it once and saves nothing",
+        "tags": [
+          "secrets"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/gcp-access": {
+      "get": {
+        "operationId": "get_secret_gcp_access",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Environment id",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Secret id",
+            "in": "path",
+            "name": "secret_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GcpAccessSetup"
+                }
+              }
+            },
+            "description": "The trust settings"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "What a Google Cloud project must trust to let agents in with a cloud role",
+        "tags": [
+          "secrets"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/gcp-access/test": {
+      "post": {
+        "operationId": "test_secret_gcp_access",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Environment id",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Secret id",
+            "in": "path",
+            "name": "secret_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GcpAccessTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GcpAccessTested"
+                }
+              }
+            },
+            "description": "The gateway signed in"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The gateway was not let in; the message says what to check"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No gateway answered"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Test the Google Cloud access behind a cloud role: the gateway signs in once and saves nothing",
         "tags": [
           "secrets"
         ]

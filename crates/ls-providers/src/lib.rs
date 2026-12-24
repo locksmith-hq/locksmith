@@ -20,6 +20,8 @@ pub const MAX_CHOICES: usize = 500;
 /// The `provider` of a connection check that tries the AWS role behind a cloud role. It is no provider with a manifest:
 /// the API writes the check and the gateway assumes the role once.
 pub const AGENT_AWS_ROLE: &str = "aws-agent-role";
+/// The same for a cloud role's Google Cloud access: the gateway signs in once.
+pub const AGENT_GCP_ACCESS: &str = "gcp-agent-access";
 
 pub mod aws;
 pub mod azure;

@@ -28,6 +28,8 @@ pub enum BindingKind {
     Git,
     /// AWS credential vending (`aws_binding`).
     Aws,
+    /// Google Cloud access with no stored key (`gcp_binding`).
+    Gcp,
     /// An upstream MCP server at `/mcp/upstream/{name}` (`mcp_upstream`).
     Mcp,
 }
@@ -38,12 +40,13 @@ impl BindingKind {
             Self::Http => "http",
             Self::Git => "git",
             Self::Aws => "aws",
+            Self::Gcp => "gcp",
             Self::Mcp => "mcp",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        [Self::Http, Self::Git, Self::Aws, Self::Mcp]
+        [Self::Http, Self::Git, Self::Aws, Self::Gcp, Self::Mcp]
             .into_iter()
             .find(|k| k.as_str() == s)
     }
@@ -542,6 +545,67 @@ impl AwsSpec {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GcpSpec {
+    /// Always a cloud role: there is no Google binding with a stored key.
+    secret_id: String,
+    provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    service_account: Option<String>,
+}
+
+/// The gateway's own checks (`gcp_calls.rs`). `prefix` is how the request names the fields.
+pub(crate) fn gcp_fields(
+    prefix: &str,
+    provider: &str,
+    service_account: Option<&str>,
+) -> Result<(), ApiError> {
+    let id = |s: &str| {
+        (1..=63).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    let parts: Vec<&str> = provider.split('/').collect();
+    let known = matches!(parts.as_slice(),
+        ["projects", number, "locations", "global", "workloadIdentityPools", pool, "providers", name]
+            if (1..=20).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit())
+                && id(pool) && id(name));
+    if !known {
+        return Err(invalid(
+            &format!("{prefix}provider"),
+            "must be projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER, with the project's number",
+        ));
+    }
+    let word = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
+    };
+    let account = |email: &str| {
+        email.len() <= 254
+            && email
+                .strip_suffix(".gserviceaccount.com")
+                .and_then(|rest| rest.split_once('@'))
+                .is_some_and(|(name, domain)| word(name) && word(domain))
+    };
+    if service_account.is_some_and(|a| !account(a)) {
+        return Err(invalid(
+            &format!("{prefix}service_account"),
+            "must be a service account's email address",
+        ));
+    }
+    Ok(())
+}
+
+impl GcpSpec {
+    fn checked(mut self) -> Result<Self, ApiError> {
+        self.secret_id = secret_id("spec.secret_id", &self.secret_id)?.to_string();
+        gcp_fields("spec.", &self.provider, self.service_account.as_deref())?;
+        Ok(self)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Decision {
@@ -647,6 +711,12 @@ pub fn parse(kind: BindingKind, spec: Map<String, Value>) -> Result<Spec, ApiErr
             let s = shaped::<AwsSpec>(kind, v)?.checked()?;
             let mut out = stored(&s, &s.secret_id)?;
             out.cloud_role = s.sign_in == AwsSignIn::Role;
+            Ok(out)
+        }
+        BindingKind::Gcp => {
+            let s = shaped::<GcpSpec>(kind, v)?.checked()?;
+            let mut out = stored(&s, &s.secret_id)?;
+            out.cloud_role = true;
             Ok(out)
         }
         BindingKind::Mcp => {
@@ -876,6 +946,35 @@ mod tests {
         });
         change(&mut spec);
         check(BindingKind::Aws, spec)
+    }
+
+    #[test]
+    fn a_google_binding_names_a_provider_by_project_number_and_nothing_locksmith_fills_in() {
+        let good = json!({
+            "secret_id": SECRET,
+            "provider": "projects/123/locations/global/workloadIdentityPools/agents/providers/locksmith",
+            "service_account": "reports@acme-prod.iam.gserviceaccount.com",
+        });
+        assert_eq!(check(BindingKind::Gcp, good.clone()).unwrap(), good);
+        let with = |field: &str, v: &str| {
+            let mut spec = good.clone();
+            spec[field] = v.into();
+            check(BindingKind::Gcp, spec).unwrap_err()
+        };
+        for provider in [
+            "projects/acme/locations/global/workloadIdentityPools/agents/providers/locksmith",
+            "projects/123/locations/global/workloadIdentityPools/a?b/providers/locksmith",
+            "projects/123",
+        ] {
+            assert!(with("provider", provider).starts_with("`spec.provider`"));
+        }
+        for account in ["me@example.com", "a/b@p.iam.gserviceaccount.com", ""] {
+            assert!(with("service_account", account).starts_with("`spec.service_account`"));
+        }
+        // The token's subject and issuer are the control plane's to say.
+        for field in ["subject", "workspace"] {
+            assert!(with(field, "sec_other").contains("does not have the fields of a gcp binding"));
+        }
     }
 
     #[test]

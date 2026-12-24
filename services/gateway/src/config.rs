@@ -224,6 +224,8 @@ pub struct Config {
     pub mcp_state_key: Option<SecretBytes>,
     /// [`ENV_PUBLIC_URL`]: where browsers reach this gateway (the OAuth broker's redirect URI is under it).
     pub public_url: Option<Url>,
+    /// Signs identity tokens Google Cloud accepts ([`crate::workload_issuer::ENV_KEY`]).
+    pub issuer: Option<std::sync::Arc<crate::workload_issuer::Issuer>>,
     /// The install's OAuth apps for connections (`LOCKSMITH_OAUTH_<PROVIDER>_CLIENT_ID` and `_CLIENT_SECRET`).
     pub oauth_apps: crate::oauth_broker::Apps,
     /// Making the install's own GitHub App ([`crate::github_app_setup::ENV_FILE`]).
@@ -675,6 +677,9 @@ pub struct Bindings {
     /// AWS credential-vending bindings (D2); none by default.
     #[serde(default, rename = "aws_binding")]
     pub aws_bindings: Vec<crate::aws_policy::AwsBinding>,
+    /// Google Cloud access for agents, with no stored key; none by default.
+    #[serde(default, rename = "gcp_binding")]
+    pub gcp_bindings: Vec<crate::gcp_calls::GcpBinding>,
     #[serde(default, rename = "pg")]
     pub pg: Vec<PgBinding>,
     /// Git repositories a secret may be used for through `/git/...` (D1).
@@ -693,6 +698,7 @@ impl Bindings {
             org_id: Uuid::nil(),
             bindings: Vec::new(),
             aws_bindings: Vec::new(),
+            gcp_bindings: Vec::new(),
             pg: Vec::new(),
             git_bindings: Vec::new(),
             mcp_upstreams: Vec::new(),
@@ -747,6 +753,17 @@ impl Bindings {
                 return Err(ConfigError::Binding {
                     index,
                     field: "aws_binding.secret_id",
+                });
+            }
+        }
+        let mut gcp_seen = HashSet::new();
+        for (index, g) in self.gcp_bindings.iter().enumerate() {
+            g.validate()
+                .map_err(|field| ConfigError::Binding { index, field })?;
+            if !gcp_seen.insert(g.secret_id) {
+                return Err(ConfigError::Binding {
+                    index,
+                    field: "gcp_binding.secret_id",
                 });
             }
         }
@@ -827,6 +844,11 @@ impl Bindings {
         self.aws_bindings.iter().find(|b| b.secret_id == secret_id)
     }
 
+    /// The Google Cloud binding for `secret_id`, if any.
+    pub fn gcp_for_secret(&self, secret_id: Uuid) -> Option<&crate::gcp_calls::GcpBinding> {
+        self.gcp_bindings.iter().find(|b| b.secret_id == secret_id)
+    }
+
     /// The Postgres binding named `name`, if any.
     pub fn pg_by_name(&self, name: &str) -> Option<&PgBinding> {
         self.pg.iter().find(|b| b.name == name)
@@ -837,7 +859,7 @@ impl Bindings {
         self.git_bindings.iter().find(|b| b.secret_id == secret_id)
     }
 
-    /// Whether `secret_id` has a binding of any kind (relay, Git, AWS, Postgres or MCP), or is
+    /// Whether `secret_id` has a binding of any kind (relay, Git, AWS, Google Cloud, Postgres or MCP), or is
     /// one part of a relay binding's credential (a username or client id secret).
     pub fn binds(&self, secret_id: Uuid) -> bool {
         self.bindings
@@ -845,6 +867,7 @@ impl Bindings {
             .any(|b| b.secret_ids().contains(&secret_id))
             || self.git_for_secret(secret_id).is_some()
             || self.aws_for_secret(secret_id).is_some()
+            || self.gcp_for_secret(secret_id).is_some()
             || self.pg.iter().any(|b| b.secret_id == secret_id)
             || self
                 .mcp_upstreams
@@ -1127,6 +1150,22 @@ impl Config {
             None => None,
             Some(v) => Some(Url::parse(&v).map_err(|_| ConfigError::Invalid(ENV_PUBLIC_URL))?),
         };
+        let issuer = {
+            use crate::workload_issuer::{BadIssuer, ENV_KEY, ENV_OTHER_KEYS, Issuer};
+            Issuer::from_settings(
+                nonempty(ENV_KEY).map(zeroize::Zeroizing::new),
+                nonempty(ENV_OTHER_KEYS).as_deref(),
+                public_url.as_ref(),
+            )
+            .map_err(|e| {
+                ConfigError::Invalid(match e {
+                    BadIssuer::Key => ENV_KEY,
+                    BadIssuer::OtherKeys => ENV_OTHER_KEYS,
+                    BadIssuer::PublicUrl => ENV_PUBLIC_URL,
+                })
+            })?
+            .map(std::sync::Arc::new)
+        };
         let oauth_apps =
             crate::oauth_broker::Apps::from_lookup(&get).map_err(ConfigError::OAuthAppHalf)?;
         // With no app in the environment, the one the manifest flow saved.
@@ -1154,6 +1193,7 @@ impl Config {
 
         Ok(Self {
             public_url,
+            issuer,
             oauth_apps,
             github_setup,
             console_url,

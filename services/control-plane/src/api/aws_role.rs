@@ -248,18 +248,32 @@ pub async fn test_secret_aws_role(
     if !spec::region(&input.region) {
         return Err(ApiError::validation("`region` must be an AWS region"));
     }
-    let unanswered = |message| ApiError::new(Kind::Unavailable, message);
-    let checker = state.integration_check().cloned().ok_or_else(|| {
-        unanswered("testing a role needs the gateway, and none is set up (LOCKSMITH_GATEWAY_URL)")
-    })?;
     let account_id = input.role_arn.split(':').nth(4).unwrap_or("").to_owned();
     let config = serde_json::json!({
         "role_arn": input.role_arn,
         "region": input.region,
         "external_id": external_id(&state, org, secret.id).await?,
-    })
-    .to_string();
-    let (org_id, project, by) = (org.org_id, at.0, org.user);
+    });
+    let provider = ls_providers::AGENT_AWS_ROLE;
+    run_check(&state, org, at.0, provider, config, refused).await?;
+    Ok(Json(AwsRoleTested { account_id }))
+}
+
+/// Has the gateway sign in once with a cloud role. `provider` says to which cloud, `config` how, and `refused` what a
+/// person reads for the gateway's reason when it could not.
+pub(super) async fn run_check(
+    state: &AppState,
+    org: OrgBinding,
+    project: Uuid,
+    provider: &'static str,
+    config: serde_json::Value,
+    refused: fn(&str) -> &'static str,
+) -> Result<(), ApiError> {
+    let unanswered = |message| ApiError::new(Kind::Unavailable, message);
+    let checker = state.integration_check().cloned().ok_or_else(|| {
+        unanswered("testing a role needs the gateway, and none is set up (LOCKSMITH_GATEWAY_URL)")
+    })?;
+    let (org_id, by) = (org.org_id, org.user);
     let check_id: Uuid = state
         .db()
         .with_org(org, move |c| {
@@ -270,8 +284,8 @@ pub async fn test_secret_aws_role(
                 )
                 .bind(org_id)
                 .bind(project)
-                .bind(ls_providers::AGENT_AWS_ROLE)
-                .bind(config)
+                .bind(provider)
+                .bind(config.to_string())
                 .bind(by)
                 .fetch_one(&mut *c)
                 .await
@@ -279,9 +293,7 @@ pub async fn test_secret_aws_role(
         })
         .await?;
     let (outcome, result) = match checker.run(org_id, check_id).await {
-        Ok(Outcome::Passed | Outcome::Listed(_)) => {
-            ("ok".to_owned(), Ok(Json(AwsRoleTested { account_id })))
-        }
+        Ok(Outcome::Passed | Outcome::Listed(_)) => ("ok".to_owned(), Ok(())),
         Ok(Outcome::Failed(reason)) => {
             let message = refused(&reason);
             (reason, Err(ApiError::unprocessable(message)))

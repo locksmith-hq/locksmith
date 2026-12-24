@@ -47,6 +47,8 @@ pub struct Shared {
     /// Smith MCP's elicitation relay ([`crate::mcp_upstream::elicit`]), the same for every org.
     pub elicitation: Arc<crate::mcp_upstream::elicit::Elicitation>,
     pub aws: AwsOptions,
+    /// Google Cloud access with no stored key ([`crate::gcp_calls`]); `None`: this gateway signs no identity tokens.
+    pub gcp: Option<crate::gcp_calls::GcpAccess>,
     pub upkeep: UpkeepMode,
     /// Pin a granted secret with no binding on its first `https` relay (GW-2): the shared
     /// gateway only, where bindings are org data in the control plane.
@@ -175,6 +177,7 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     // Short-lived credentials of a revoked agent are refused on `/v1` too.
     .with_revoked_agents(clients)
     .with_aws(shared.aws.clone())
+    .with_gcp(shared.gcp.clone())
     .with_kms(kms)
     .with_approvals(approvals)
     .with_console_links(shared.elicitation.clone())

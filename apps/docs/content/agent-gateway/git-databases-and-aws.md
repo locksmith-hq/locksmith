@@ -1,9 +1,9 @@
 ---
-description: Let agents push to private Git hosts, query databases and call AWS without holding a token, password or access key.
-nav: Git, databases and AWS
+description: Let agents push to private Git hosts, query databases and call AWS and Google Cloud without holding a token, password or key.
+nav: Git, databases and clouds
 ---
 
-# Git, databases and AWS
+# Git, databases and clouds
 
 ## Git
 
@@ -75,12 +75,44 @@ The gateway can assume a role in your AWS account with its own AWS identity, so 
 On Locksmith Cloud it has one. A self-hosted gateway needs an AWS identity, named in `LOCKSMITH_AWS_TRUST_PRINCIPAL`
 ([settings](../self-hosting/settings.md)).
 
-1. In the project's **Secrets**, open the environment and choose **Add AWS role**. A project admin can do this.
+1. In the project's **Secrets**, open the environment and choose **Add cloud role**. A project admin can do this.
 2. Create the role in AWS. It must trust the principal shown and require the external ID shown, which belongs to this one
    role. The CloudFormation template makes it: its managed policies are the most any agent can do with the role.
 3. In **Agent Gateway**, **Bindings**, add a binding with that secret and paste the role's ARN. **Test role** signs in to
    it once, before you save, and shows the AWS account it reached. The test cannot do anything in the account.
 4. Give agents access to it, as to any secret. Limits and approvals apply to it too.
+
+## Google Cloud
+
+An agent calls Google APIs through the gateway with no Google credential, and no service account key exists. The gateway
+signs a short-lived identity token for the workspace, Google trades it for an access token, and the gateway adds that to
+the call:
+
+```sh
+smith relay --secret-id GCP_REPORTS https://storage.googleapis.com/storage/v1/b/my-bucket/o
+```
+
+Google reads the gateway's public key from its address, so the gateway needs an https address that Google can reach. A
+self-hosted gateway also needs `LOCKSMITH_GATEWAY_ISSUER_KEY`, and the server needs `LOCKSMITH_GATEWAY_URL`
+([settings](../self-hosting/settings.md)). For a gateway that only your network reaches, give Google the key yourself:
+save `jwks.json` from under the issuer's address and pass the file as `--jwk-json-path` when you create the
+provider. Do it again when you change the key.
+
+1. In the project's **Secrets**, open the environment and choose **Add cloud role**. A project admin can do this.
+2. Open its row and choose **Google Cloud**. Run the commands shown: they make a workload identity provider that trusts
+   the issuer, and let this one role act as a service account. What that account may do is the most an agent can do.
+3. In **Agent Gateway**, **Bindings**, add a binding with that secret, choose **Google Cloud**, and paste the provider's
+   name and the service account. Leave the account empty if you gave the role access itself. **Test access** signs in
+   once, before you save, and shows the project it reached.
+4. Give agents access to it, as to any secret. Limits and approvals apply to it too.
+
+- Only `https://` addresses under `googleapis.com` are reached.
+- Calls that make credentials are refused: Google's token and API key services, service account keys and signatures, and
+  storage HMAC keys. So are batch calls, calls by RPC method name and headers that change a call's method, because
+  limits could not read them.
+- A call can send 1 MiB and get back 10 MiB.
+- A token is used for up to an hour. After you remove trust in Google Cloud, it can work until then; removing the binding
+  or the agent's access in Locksmith stops calls sooner.
 
 ## Limit what an agent can do
 

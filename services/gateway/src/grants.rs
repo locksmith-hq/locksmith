@@ -779,7 +779,8 @@ pub struct GrantView {
     pub mode: String,
     #[serde(with = "time::serde::rfc3339::option")]
     pub expires_at: Option<OffsetDateTime>,
-    /// The origin this gateway sends the secret to ([`AWS_ORIGIN`] for calls it signs for AWS); `null` when this gateway has no binding for
+    /// The origin this gateway sends the secret to ([`AWS_ORIGIN`] for calls it signs for AWS,
+    /// [`crate::gcp_calls::ORIGIN`] for Google Cloud); `null` when this gateway has no binding for
     /// it (the grant cannot be used here).
     pub allowed_origin: Option<String>,
     /// The secret's newest version, when the control plane reports it.
@@ -799,14 +800,25 @@ pub(crate) fn grant_views(relay: &Relay, grants: Vec<ListedGrant>) -> Vec<GrantV
         .filter(|g| g.expires_at.is_none_or(|e| e > now))
         .map(|g| {
             let to = relay.bindings().relay_for(g.secret_id);
-            let aws = match to {
-                None if g.mode == MODE_RELAY => relay.bindings().aws_for_secret(g.secret_id),
+            // Where it signs in for the agent, and the version it uses.
+            let cloud = match to {
+                None if g.mode == MODE_RELAY => {
+                    let bindings = relay.bindings();
+                    bindings
+                        .aws_for_secret(g.secret_id)
+                        .map(|b| (AWS_ORIGIN, b.version))
+                        .or_else(|| {
+                            bindings
+                                .gcp_for_secret(g.secret_id)
+                                .map(|_| (crate::gcp_calls::ORIGIN, 1))
+                        })
+                }
                 _ => None,
             };
             GrantView {
                 allowed_origin: to
                     .map(|b| b.origin.clone())
-                    .or_else(|| aws.map(|_| AWS_ORIGIN.to_owned())),
+                    .or_else(|| cloud.map(|(origin, _)| origin.to_owned())),
                 secret_id: g.secret_id,
                 public_id: g.secret_public_id,
                 secret_name: g.secret_name,
@@ -815,7 +827,7 @@ pub(crate) fn grant_views(relay: &Relay, grants: Vec<ListedGrant>) -> Vec<GrantV
                 mode: g.mode,
                 expires_at: g.expires_at,
                 // A cloud role has no version, and clients take a key with none for one with no value yet.
-                current_version: g.current_version.or(aws.map(|b| b.version)),
+                current_version: g.current_version.or(cloud.map(|(_, version)| version)),
             }
         })
         .collect()

@@ -43,7 +43,7 @@ const LABEL: Record<string, string> = {
   new: "New",
   replace: "New version",
   exists: "Already exists",
-  role: "AWS role, has no value",
+  role: "Cloud role, has no value",
   empty: "No value",
   duplicate: "Repeated below",
 };

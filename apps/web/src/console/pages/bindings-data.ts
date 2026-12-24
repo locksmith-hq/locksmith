@@ -3,7 +3,7 @@
 import { CATALOG } from "@locksmith/service-catalog";
 import { createStore, secrets } from "../kit";
 
-export type BindingKind = "http" | "git" | "aws" | "mcp";
+export type BindingKind = "http" | "git" | "aws" | "gcp" | "mcp";
 
 export interface Binding {
   id: string;
@@ -25,6 +25,7 @@ const KINDS: [kind: BindingKind, label: string, about: string][] = [
   ["http", "HTTP API", "Calls to one https origin get the secret in a header."],
   ["git", "Git", "Clone, fetch or push to repositories on one host."],
   ["aws", "AWS role", "Short-lived AWS credentials from assuming one role."],
+  ["gcp", "Google Cloud", "Google Cloud calls the gateway signs in, with no stored key."],
   ["mcp", "MCP server", "An upstream MCP server agents reach through the gateway."],
 ];
 export const kindLabel = (k: BindingKind) => KINDS.find(([x]) => x === k)?.[1] ?? k;
@@ -90,6 +91,9 @@ export interface Fields {
   roleArn: string;
   region: string;
   vend: boolean;
+  /** Google Cloud: the workload identity provider that trusts the gateway, and the service account agents act as. */
+  provider: string;
+  account: string;
   decision: "allow" | "hide" | "deny" | "hold";
   /** Basic auth: the username. */
   userFrom: PartFrom;
@@ -121,6 +125,8 @@ export const blankFields = (secretId = ""): Fields => ({
   roleArn: "",
   region: "us-east-1",
   vend: false,
+  provider: "",
+  account: "",
   decision: "hide",
   userFrom: "value",
   username: "",
@@ -191,9 +197,15 @@ export function fieldsOf(b: Binding): Fields {
     const services = Array.isArray(s["services"]) ? s["services"] : [];
     return { ...f, host: str(s["host"]), repoPrefix: str(s["repo_prefix"]), push: services.includes("push") };
   }
+  if (b.kind === "gcp")
+    return { ...f, cloudRole: true, provider: str(s["provider"]), account: str(s["service_account"]) };
   const cloudRole = s["sign_in"] === "role";
   return { ...f, cloudRole, roleArn: str(s["role_arn"]), region: str(s["region"]), vend: s["vend"] === true };
 }
+
+/** The provider as the API takes it: Google's pages also show it as an audience, with its host in front. */
+export const providerName = (f: Pick<Fields, "provider">) =>
+  f.provider.trim().replace(/^(https:)?\/\/iam\.googleapis\.com\//, "");
 
 /** The spec the API takes for these fields. `keep` carries the fields the form does not edit from the old spec. */
 export function specOf(f: Fields, keep: Record<string, unknown> = {}): Record<string, unknown> {
@@ -251,6 +263,8 @@ export function specOf(f: Fields, keep: Record<string, unknown> = {}): Record<st
         region: t(f.region),
         vend: f.vend,
       };
+    case "gcp":
+      return { secret_id, provider: providerName(f), ...(t(f.account) ? { service_account: t(f.account) } : {}) };
   }
 }
 
@@ -266,6 +280,8 @@ export type FieldName =
   | "repos"
   | "role"
   | "region"
+  | "provider"
+  | "account"
   | "username"
   | "param"
   | "client"
@@ -319,7 +335,19 @@ export function problems(f: Fields): Partial<Record<FieldName, string>> {
     if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)?$/.test(f.repoPrefix.trim().replace(/^\/+|\/+$/g, "")))
       p.repos = "An owner (all of its repositories) or owner/repo.";
   }
-  if (f.cloudRole && f.kind !== "aws") p.secret = "An AWS role has no value to send, so it only signs in to AWS.";
+  if (f.cloudRole && f.kind !== "aws" && f.kind !== "gcp")
+    p.secret = "A cloud role has no value to send, so it only signs in to AWS or Google Cloud.";
+  if (f.kind === "gcp") {
+    if (!f.cloudRole) p.secret = "Google Cloud needs a cloud role, not a secret with a value.";
+    if (
+      !/^projects\/\d+\/locations\/global\/workloadIdentityPools\/[a-z0-9-]+\/providers\/[a-z0-9-]+$/.test(
+        providerName(f),
+      )
+    )
+      p.provider = "The provider's full name, with the project's number: projects/123/locations/global/…";
+    if (f.account.trim() && !/^[a-z0-9.-]+@[a-z0-9.-]+\.gserviceaccount\.com$/.test(f.account.trim()))
+      p.account = "A service account's email address.";
+  }
   if (f.kind === "aws") {
     if (!/^arn:aws[a-z-]*:iam::\d{12}:role\/.+$/.test(f.roleArn.trim()))
       p.role = "An IAM role ARN, like arn:aws:iam::123456789012:role/deploy.";
@@ -339,6 +367,8 @@ const LABEL: Record<FieldName, string> = {
   repos: "Repositories",
   role: "Role",
   region: "Region",
+  provider: "Provider",
+  account: "Service account",
   username: "Username",
   param: "Parameter",
   client: "Client id",
@@ -462,10 +492,10 @@ export function targetOf(b: Binding): string {
   if (b.kind === "http") return str(s["origin"]);
   if (b.kind === "mcp") return str(s["url"]);
   if (b.kind === "git") return `${str(s["host"])}/${str(s["repo_prefix"])}`;
-  return str(s["role_arn"]);
+  return str(s[b.kind === "gcp" ? "provider" : "role_arn"]);
 }
 
-/** The host a binding sends its secret to: the origin's for `http`, the URL's for `mcp`, the host for `git`. AWS has none. */
+/** The host a binding sends its secret to: the origin's for `http`, the URL's for `mcp`, the host for `git`. A cloud has none. */
 export function hostOf(b: Pick<Binding, "kind" | "spec">): string | null {
   const s = b.spec;
   if (b.kind === "git") return str(s["host"]).toLowerCase() || null;
@@ -491,6 +521,8 @@ export function usageOf(b: Binding): string {
     const services = Array.isArray(s["services"]) ? s["services"] : [];
     return services.includes("push") ? "Clone, fetch and push" : "Clone and fetch";
   }
+  if (b.kind === "gcp")
+    return `${str(s["service_account"]) || "The cloud role itself"}, calls signed in by the gateway`;
   return `${str(s["region"])}${s["vend"] === true ? ", credentials handed to the agent" : ", calls signed by the gateway"}`;
 }
 
@@ -510,7 +542,7 @@ export interface Domain {
   bindings: Binding[];
 }
 
-const KIND_ORDER: BindingKind[] = ["http", "mcp", "git", "aws"];
+const KIND_ORDER: BindingKind[] = ["http", "mcp", "git", "aws", "gcp"];
 
 /** The domain a binding belongs to: its host, or the account of an AWS role. */
 export function domainOf(b: Pick<Binding, "kind" | "spec">): { key: string; label: string } {
@@ -519,6 +551,10 @@ export function domainOf(b: Pick<Binding, "kind" | "spec">): { key: string; labe
   if (b.kind === "aws") {
     const account = str(b.spec["role_arn"]).split(":")[4] ?? "";
     return account ? { key: `aws:${account}`, label: `AWS account ${account}` } : { key: "aws:", label: "AWS" };
+  }
+  if (b.kind === "gcp") {
+    const project = str(b.spec["provider"]).split("/")[1] ?? "";
+    return { key: `gcp:${project}`, label: `Google Cloud project ${project}`.trim() };
   }
   const target = targetOf(b as Binding) || "No address";
   return { key: `?:${target}`, label: target };
@@ -650,12 +686,13 @@ export function domainFields(d: Domain): Partial<Fields> {
   if (f.kind === "mcp") at.url = f.url;
   if (f.kind === "git") at.host = f.host;
   if (f.kind === "aws") at.roleArn = f.roleArn;
+  if (f.kind === "gcp") Object.assign(at, { provider: f.provider, account: f.account });
   return at;
 }
 
 /** How a binding signs in, in a word or two: the auth type for http and MCP, what it allows for Git and AWS. */
 export function signInOf(b: Binding): string {
-  if (b.kind === "git" || b.kind === "aws") return usageOf(b);
+  if (b.kind === "git" || b.kind === "aws" || b.kind === "gcp") return usageOf(b);
   const auth = str(b.spec["auth"]);
   const id: AuthType =
     auth === "basic"

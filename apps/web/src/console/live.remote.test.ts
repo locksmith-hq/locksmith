@@ -308,3 +308,34 @@ test("an admin hold is placed and lifted, and the page keeps the server's list",
   expect(seed.holds.items).toEqual([hold]);
   seed.holds.items = [];
 });
+
+test("opening the console asks for everything together, so it takes a few round trips", async () => {
+  fakeApi();
+  const real = globalThis.fetch;
+  // An API that answers everything asked so far in one go: each go is one round trip.
+  let waiting: (() => void)[] = [];
+  const trips: number[] = [];
+  vi.stubGlobal("fetch", async (...a: Parameters<typeof fetch>) => {
+    await new Promise<void>((go) => waiting.push(go));
+    return real(...a);
+  });
+  let open = true;
+  const opened = load(createClient("org_1", ""), "current", {
+    name: "Ada",
+    email: "ada@example.com",
+  }).finally(() => (open = false));
+  while (open) {
+    await new Promise((r) => setTimeout(r));
+    if (!waiting.length) continue;
+    const now = waiting;
+    waiting = [];
+    trips.push(now.length);
+    for (const go of now) go();
+  }
+  await opened;
+  vi.stubGlobal("fetch", real);
+  const reads = trips.reduce((a, b) => a + b);
+  expect(reads).toBeGreaterThan(25);
+  // As many as the client sends at once, on every trip but the last ones.
+  expect(trips.length).toBeLessThanOrEqual(Math.ceil(reads / Math.max(...trips)) + 1);
+});

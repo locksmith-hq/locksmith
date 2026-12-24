@@ -194,7 +194,7 @@ pub enum Adapter {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Native {
-    /// The scope fields its check is made on (as `[ops.check]`'s request names them).
+    /// The scope fields its check is made on once a sync names them. Without them it checks the sign-in alone.
     #[serde(default)]
     pub check_scope: Vec<String>,
     /// The scope fields it offers a picker for (as `[[ops.options]]`).
@@ -275,8 +275,9 @@ pub struct WriteOp {
     pub failed: Option<String>,
 }
 
-/// A cheap call that proves a connection works before it is saved: any 2xx passes. It may use the connection's
-/// settings and sign-in only, never a sync's scope or a key, so it can run before any sync exists.
+/// A cheap call that proves a connection works before it is saved: any 2xx passes. It should use the
+/// connection's settings and sign-in only, so it can run before any sync exists. One that has to name a sync's scope
+/// leaves a new connection unchecked until its first sync ([`Manifest::check_needs_target`]).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckOp {
@@ -548,8 +549,8 @@ impl Manifest {
         let check = ops.check.as_ref().ok_or_else(|| {
             bad("an http adapter needs ops.check, so a connection is tested before it is saved")
         })?;
-        // The check may name a sync's scope (a repository-scoped token can only be tried on its repository); the
-        // connect flow then asks for that target first. It never names a key or a value.
+        // The check may name a sync's scope (a repository-scoped token can only be tried on its repository); a new
+        // connection then waits for its first sync to be checked. It never names a key or a value.
         check_request(&check.request, names, false, "ops.check")?;
         let mut picked = BTreeSet::new();
         for o in &ops.options {
@@ -656,8 +657,7 @@ impl Manifest {
 }
 
 impl Manifest {
-    /// The scope fields the connection check names: a connection to this provider is checked on a target, so the
-    /// connect flow asks for them. Empty when the check needs only the connection's settings and sign-in.
+    /// The scope fields the connection check uses once a sync names them. Connecting never asks for them.
     pub fn check_scope_fields(&self) -> BTreeSet<String> {
         if self.adapter == Adapter::Native {
             return self.native.check_scope.iter().cloned().collect();
@@ -667,6 +667,11 @@ impl Manifest {
             .and_then(|o| o.check.as_ref())
             .map(|c| scope_vars(&c.request))
             .unwrap_or_default()
+    }
+
+    /// Whether the check cannot run without a target: its one request names a sync's scope.
+    pub fn check_needs_target(&self) -> bool {
+        self.adapter == Adapter::Http && !self.check_scope_fields().is_empty()
     }
 
     /// The scope fields the console can offer a picker for.

@@ -255,6 +255,16 @@ async fn lists_every_page_and_skips_secrets_with_no_readable_value() {
 }
 
 #[tokio::test]
+async fn a_connection_without_a_project_yet_makes_no_call() {
+    let server = serve(Gcp::default()).await;
+    let p = gcp(at_fake(&server), TOKEN);
+    p.check(&Scope::new()).await.unwrap();
+    assert!(server.received_requests().await.unwrap().is_empty());
+    let region_only = Scope::new().field("location", "europe-west1");
+    assert_eq!(p.check(&region_only).await, Err(ProviderError::Invalid));
+}
+
+#[tokio::test]
 async fn refusals_are_kinds_and_a_region_is_only_a_region() {
     let server = serve(Gcp::default()).await;
     let m = at_fake(&server);

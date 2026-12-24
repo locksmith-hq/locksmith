@@ -205,7 +205,6 @@ test("Add sync connects another system from its Connection field, with the full 
   expect(await screen.findByText(/staging to web/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Add sync" }));
   const sync = await screen.findByRole("form", { name: "Add a sync" });
-  fireEvent.click(within(sync).getByRole("button", { name: "Next" }));
   fireEvent.click(within(sync).getByRole("button", { name: "Connect another system" }));
   expect(await screen.findByRole("dialog", { name: "Add a connection" })).toBeTruthy();
   expect(screen.queryByRole("form", { name: "Add a sync" })).toBeNull();

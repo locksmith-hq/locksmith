@@ -16,6 +16,9 @@
 //!   key; this overlap is what keeps rotation seamless. Honest trade-off: a key removed because it
 //!   leaked is also honoured for that window.
 //! - A failed fetch keeps the cached keys (availability); it never empties the cache.
+//! - Until a set was read (the gateway started before the control plane), and when the fetch for an unknown `kid`
+//!   failed, nothing can be said about a token: it is refused as [`AuthError::AccessUnavailable`], a `503` to retry,
+//!   never as a bad one. Without a set the next fetch waits only [`RETRY_WITHOUT_KEYS`].
 //!
 //! Errors are an enum of reasons, never token text. Nothing here logs a token.
 
@@ -44,6 +47,9 @@ const MAX_JWKS_RESPONSE: usize = 64 * 1024;
 /// Most keys kept at once (current, plus retired keys inside their overlap window).
 const MAX_KEYS: usize = 32;
 
+/// How soon a failed fetch is tried again while no key set was ever read: every agent is refused until then.
+const RETRY_WITHOUT_KEYS: Duration = Duration::from_millis(500);
+
 /// The verified caller: the agent and its org. Ids only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentIdentity {
@@ -54,7 +60,7 @@ pub struct AgentIdentity {
     pub jti: Option<Uuid>,
 }
 
-/// Why a caller was refused. Every variant is a `401`; none carries token text.
+/// Why a caller was refused; none carries token text. `relay::auth_refused` says how each is answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthError {
     /// No `Authorization: Bearer` credential.
@@ -78,7 +84,7 @@ pub enum AuthError {
     Removed,
     /// A workspace hold stops agents or the relay (quota, billing, quarantine).
     Held,
-    /// The pause and revoke state could not be read: refused (fail closed, T8).
+    /// The signing keys, or the pause and revoke state, could not be read: refused (fail closed, T8).
     AccessUnavailable,
 }
 
@@ -238,6 +244,8 @@ struct KeyState {
     keys: HashMap<String, CachedKey>,
     fetched_at: Option<Instant>,
     last_attempt: Option<Instant>,
+    /// The latest fetch got no set.
+    failed: bool,
 }
 
 impl KeyState {
@@ -499,9 +507,13 @@ impl AgentAuth {
             return Ok(key.clone());
         }
         self.refresh().await;
-        self.lock()
-            .lookup(kid, Instant::now(), self.settings.retain_retired)
-            .ok_or(AuthError::UnknownKey)
+        let s = self.lock();
+        match s.lookup(kid, Instant::now(), self.settings.retain_retired) {
+            Some(key) => Ok(key),
+            // The set that may hold this key could not be read.
+            None if s.failed || s.fetched_at.is_none() => Err(AuthError::AccessUnavailable),
+            None => Err(AuthError::UnknownKey),
+        }
     }
 
     /// Fetch the JWKS unless a fetch was attempted within the rate-limit interval. A caller that
@@ -511,9 +523,13 @@ impl AgentAuth {
         {
             let now = Instant::now();
             let mut s = self.lock();
-            if s.last_attempt.is_some_and(|at| {
-                now.saturating_duration_since(at) < self.settings.min_refetch_interval
-            }) {
+            let interval = match s.fetched_at {
+                Some(_) => self.settings.min_refetch_interval,
+                None => self.settings.min_refetch_interval.min(RETRY_WITHOUT_KEYS),
+            };
+            if s.last_attempt
+                .is_some_and(|at| now.saturating_duration_since(at) < interval)
+            {
                 return;
             }
             s.last_attempt = Some(now);
@@ -522,9 +538,18 @@ impl AgentAuth {
             Ok(set) => {
                 let mut s = self.lock();
                 s.merge(set, Instant::now(), self.settings.retain_retired);
+                s.failed = false;
                 tracing::debug!(count = s.keys.len(), "agent-token JWKS refreshed");
             }
-            Err(JwksError) => tracing::warn!("agent-token JWKS could not be fetched"),
+            Err(JwksError) => {
+                {
+                    let mut s = self.lock();
+                    s.failed = true;
+                    // Counted from the end, so the callers that waited behind a slow fetch don't each start one.
+                    s.last_attempt = Some(Instant::now());
+                }
+                tracing::warn!("agent-token JWKS could not be fetched");
+            }
         }
     }
 }
@@ -792,7 +817,54 @@ mod tests {
         assert!(src.fetches() >= 2, "a refresh was attempted");
 
         let empty = auth(Arc::new(StubJwks::default()), JwksSettings::default());
-        assert_eq!(empty.verify(&t).await, Err(AuthError::UnknownKey));
+        assert_eq!(empty.verify(&t).await, Err(AuthError::AccessUnavailable));
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_starts_first_takes_tokens_as_soon_as_the_keys_can_be_read() {
+        let s = signer(1);
+        let src = Arc::new(StubJwks::default());
+        let a = auth(src.clone(), JwksSettings::default());
+        let start = Instant::now();
+        // A good token is not a bad one while the keys are missing, and a flood of calls is not a flood of fetches.
+        for _ in 0..20 {
+            assert_eq!(
+                a.verify(&token(&s)).await,
+                Err(AuthError::AccessUnavailable)
+            );
+        }
+        let most = 1 + start.elapsed().as_millis() / RETRY_WITHOUT_KEYS.as_millis();
+        assert!((src.fetches() as u128) <= most, "{} fetches", src.fetches());
+        src.replace(Some(vec![s.jwk().clone()]));
+        tokio::time::sleep(RETRY_WITHOUT_KEYS).await;
+        assert!(a.verify(&token(&s)).await.is_ok());
+        // With a set read, a key that is not in it is refused for good.
+        assert_eq!(
+            a.verify(&token(&signer(2))).await,
+            Err(AuthError::UnknownKey)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_key_that_could_not_be_fetched_is_not_called_unknown() {
+        let (old, new) = (signer(1), signer(2));
+        let src = Arc::new(StubJwks::with(vec![old.jwk().clone()]));
+        let a = auth(
+            src.clone(),
+            JwksSettings {
+                min_refetch_interval: Duration::ZERO,
+                ..JwksSettings::default()
+            },
+        );
+        assert!(a.verify(&token(&old)).await.is_ok());
+        src.replace(None);
+        assert_eq!(
+            a.verify(&token(&new)).await,
+            Err(AuthError::AccessUnavailable)
+        );
+        assert!(a.verify(&token(&old)).await.is_ok());
+        src.replace(Some(vec![new.jwk().clone()]));
+        assert!(a.verify(&token(&new)).await.is_ok());
     }
 
     #[tokio::test]

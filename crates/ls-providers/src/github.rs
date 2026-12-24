@@ -335,8 +335,22 @@ impl Provider for GithubProvider {
         &self.manifest
     }
 
-    /// Reads the target's public key: proves the token may manage its secrets, and writes nothing.
+    /// With a target, reads its public key: proves the token may manage its secrets. Without one (a connection no
+    /// sync uses yet), reads what the sign-in belongs to. Writes nothing.
     async fn check(&self, scope: &Scope) -> Result<(), ProviderError> {
+        if ["owner", "repository", "environment"]
+            .iter()
+            .all(|f| field(scope, f).is_none())
+        {
+            // An installation token has no user.
+            let path = if self.app {
+                "/installation/repositories?per_page=1"
+            } else {
+                "/user"
+            };
+            let url = self.url(scope, path)?;
+            return self.send(Method::GET, url, None).await.map(|_| ());
+        }
         let t = Target::of(scope)?;
         self.public_key(scope, &t).await.map(|_| ())
     }

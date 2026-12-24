@@ -571,7 +571,7 @@ function ServerDetail({
                   <>
                     {" "}
                     Or one key for everyone: {lowerFirst(e.credential_hint)}, kept as a secret in Locksmith.
-                    {e.credential_optional && " It also works with no sign-in."}
+                    {e.credential_optional && " It also works without an auth header."}
                   </>
                 )}
               </>

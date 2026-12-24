@@ -23,13 +23,13 @@ use zeroize::Zeroizing;
 
 use crate::approvals::{HeldAction, PassGuard, Refused};
 use crate::audit::{EventKind, Method as AuditMethod, Outcome, RelayEvent};
-use crate::auth::AgentIdentity;
+use crate::auth::{AgentIdentity, AuthError};
 use crate::config::Binding;
 use crate::decrypt::{DecryptError, MaterialError};
 use crate::egress::{self, EgressError};
 use crate::git_push::{self, Push};
 use crate::grants::{git_access, key_names};
-use crate::relay::{Relay, error, error_held};
+use crate::relay::{Relay, error, error_held, try_later};
 
 /// What a Git operation does to the repository; a grant for one does not allow the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -630,7 +630,11 @@ async fn handle(
         Ok(a) => a,
         Err(e) => {
             tracing::info!(reason = e.as_str(), "git: agent token refused");
-            return challenge(&request_id);
+            // Git forgets a saved token after a `401`: only a refused one gets that.
+            return match e {
+                AuthError::AccessUnavailable => try_later(&request_id),
+                _ => challenge(&request_id),
+            };
         }
     };
     // The bindings of this repository decide; the others are looked at only to name a secret in a denial.

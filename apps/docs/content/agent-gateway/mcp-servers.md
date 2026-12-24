@@ -17,8 +17,8 @@ productivity, AI and automation), with a search box.
 
 - **From the directory.** Pick a server to see what it does, who publishes it, how the gateway signs in to it and
   its links, then choose **Connect**. Its address is filled in, and a server that offers [OAuth](#sign-in-with-oauth)
-  starts on it. Choose **A secret in a header** for one key everyone shares, or **No sign-in** where the server
-  works without one, such as Context7 or Hugging Face. You can switch later on its Settings tab.
+  starts on it. Choose **Header** for one key everyone shares: name the header, its value and the secret that fills
+  it. Where the server works without a key, such as Context7 or Hugging Face, tick **Connect without an auth header**. You can switch later on its Settings tab.
 - **From the MCP Registry.** After the curated list come the remote servers of the official MCP Registry, a page at a
   time: choose **Show more**, or search all of them by name (at least 3 characters). Locksmith reads the registry through the gateway, or
   from the API when there is none, and sends it only the words you search for. If the registry can't be reached, the

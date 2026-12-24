@@ -35,12 +35,15 @@ export function SecretPicker({
   onPick,
   onClear,
   autoFocus,
+  short,
 }: {
   chosen: Secret | undefined;
   offered: readonly Secret[];
   onPick: (s: Secret) => void;
   onClear: () => void;
   autoFocus?: boolean;
+  /** A shorter list, for a form with other fields beside it. */
+  short?: boolean;
 }) {
   if (chosen)
     return (
@@ -62,7 +65,7 @@ export function SecretPicker({
   return (
     <Command label="Search secrets" className="h-auto border shadow-none">
       <CommandInput aria-required autoFocus={autoFocus} placeholder="Search secrets" />
-      <CommandList className="max-h-52">
+      <CommandList className={short ? "max-h-22" : "max-h-52"}>
         <CommandEmpty>No secret matches.</CommandEmpty>
         <CommandGroup>
           {offered.map((s) => (

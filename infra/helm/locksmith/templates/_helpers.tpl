@@ -121,3 +121,53 @@ app.kubernetes.io/component: {{ .component }}
       key: {{ $otlp.headersSecretKey | default "headers" }}
 {{- end }}
 {{- end }}
+
+{{/*
+A pod's annotations: podAnnotations, and a checksum of the Secret values the pod reads as environment variables, so an
+upgrade that changes only one of them still replaces the pod (Kubernetes never restarts one for a changed Secret).
+(dict "ctx" $ "env" <the pod's extra EnvVars> "server" true for the server's pod, which also reads smtp and otlp)
+
+Anyone who may read pods sees the checksum, so it is salted with the release's own random Secret: a password can't be
+guessed from it. Without that Secret (the first install, or `helm template`, which can't see the cluster) there is no
+checksum; the first upgrade adds it.
+*/}}
+{{- define "locksmith.podAnnotations" -}}
+{{- $ctx := .ctx }}
+{{- $ns := $ctx.Release.Namespace }}
+{{- $annotations := dict }}
+{{- $issuer := lookup "v1" "Secret" $ns (printf "%s-issuer-admin" (include "locksmith.fullname" $ctx)) }}
+{{- if $issuer }}
+{{- $parts := list (index $issuer.data "client-secret") }}
+{{- $refs := list }}
+{{- $auth := $ctx.Values.postgresql.auth }}
+{{- if $auth.existingSecret }}
+{{- $refs = append $refs (dict "name" $auth.existingSecret "key" $auth.existingSecretKey) }}
+{{- else }}
+{{- $parts = append $parts (toString $auth.password | b64enc) }}
+{{- end }}
+{{- if .server }}
+{{- $smtp := $ctx.Values.smtp }}
+{{- if and $smtp.host $smtp.existingSecret }}
+{{- $refs = append $refs (dict "name" $smtp.existingSecret "key" $smtp.existingSecretKey) }}
+{{- end }}
+{{- $otlp := $ctx.Values.otlp | default dict }}
+{{- if $otlp.headersSecret }}
+{{- $refs = append $refs (dict "name" $otlp.headersSecret "key" ($otlp.headersSecretKey | default "headers")) }}
+{{- end }}
+{{- end }}
+{{- range .env }}
+{{- with ((.valueFrom | default dict).secretKeyRef) }}
+{{- $refs = append $refs (dict "name" .name "key" .key) }}
+{{- end }}
+{{- end }}
+{{- range $refs }}
+{{- $data := (lookup "v1" "Secret" $ns .name).data | default dict }}
+{{- $parts = append $parts (printf "%s/%s=%s" .name .key (get $data .key)) }}
+{{- end }}
+{{- $_ := set $annotations "checksum/secrets" (join "\n" $parts | sha256sum) }}
+{{- end }}
+{{- $annotations = merge $annotations ($ctx.Values.podAnnotations | default dict) }}
+{{- if $annotations }}
+{{- toYaml $annotations }}
+{{- end }}
+{{- end }}

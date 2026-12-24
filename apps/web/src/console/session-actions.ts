@@ -100,6 +100,7 @@ export const ACTION_TYPES: [label: string, kinds: string[]][] = [
   ["HTTP requests", ["relay.*"]],
   ["Git", ["git.*"]],
   ["AWS credentials", ["aws.*"]],
+  ["Google Cloud credentials", ["gcp.*"]],
   ["Postgres", ["db.*"]],
   ["MCP tools", ["mcp.*"]],
   ["Short-lived credentials", ["credential.*"]],
@@ -156,6 +157,9 @@ export function titleOf(a: Action): string {
     case "aws.credentials.issued":
     case "aws.credentials.denied":
       return `AWS credentials${a.region ? ` in ${a.region}` : ""}`;
+    case "gcp.credentials.issued":
+    case "gcp.credentials.denied":
+      return "Google Cloud credentials";
     case "db.session.opened":
     case "db.session.denied":
       return `Postgres session${where ? ` to ${where}` : ""}`;

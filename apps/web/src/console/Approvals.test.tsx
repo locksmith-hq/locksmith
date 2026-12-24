@@ -260,3 +260,21 @@ test("held cloud credentials show the role and what they allow", async () => {
   expect(screen.getByText("Everything the role may do")).toBeTruthy();
   expect(screen.getByText("The same credentials, each time it asks, for a while")).toBeTruthy();
 });
+
+test("held Google Cloud credentials name the service account", async () => {
+  const account = "reports@acme-prod.iam.gserviceaccount.com";
+  const allows = ["Everything this service account can do"];
+  const a = row({
+    kind: "cloud_credentials",
+    preview: {
+      method: "ASSUME",
+      host: "iamcredentials.googleapis.com",
+      path: `/${account}`,
+      action: { kind: "cloud_credentials", provider: "gcp", role: account, duration_secs: 900, allows },
+    },
+  });
+  render(<Approvals say={vi.fn()} load={async () => [a]} />);
+  fireEvent.click(await screen.findByText(`Google Cloud credentials for ${account}`));
+  expect(await screen.findByText("Everything this service account can do")).toBeTruthy();
+  expect(screen.getByText("15 minutes")).toBeTruthy();
+});

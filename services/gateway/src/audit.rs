@@ -298,8 +298,8 @@ impl std::error::Error for AuditError {}
 pub trait AuditSink: Send + Sync {
     fn append(&self, ev: RelayEvent) -> BoxFuture<'_, Result<Uuid, AuditError>>;
 
-    /// Append an AWS credential-vending event (D2).
-    fn append_aws(&self, ev: AwsEvent) -> BoxFuture<'_, Result<Uuid, AuditError>>;
+    /// Append an event of cloud credentials handed out or refused.
+    fn append_cloud(&self, ev: CloudEvent) -> BoxFuture<'_, Result<Uuid, AuditError>>;
 
     /// Append the `mcp.call` event for one `/mcp` tool call (m1-remote-mcp task 3.4).
     fn append_mcp_call(&self, ev: McpCallEvent) -> BoxFuture<'_, Result<Uuid, AuditError>>;
@@ -467,20 +467,32 @@ struct WireMcpInput<'a> {
     action: Option<&'static str>,
 }
 
-/// What happened to one `POST /v1/aws/credentials` call (D2).
+/// The cloud whose credentials were asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cloud {
+    /// The bound region (configuration, validated at load).
+    Aws {
+        region: String,
+    },
+    Gcp,
+}
+
+/// What happened to one `POST /v1/aws/credentials` or `/v1/gcp/credentials` call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AwsEventKind {
+pub enum CloudEventKind {
     /// Credentials were issued and returned; outcome `ok`.
     Issued,
     /// Refused or failed; never `ok` or `pending`.
     Denied(Outcome),
 }
 
-impl AwsEventKind {
-    fn wire(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Issued => ("aws.credentials.issued", "ok"),
-            Self::Denied(o) => ("aws.credentials.denied", o.as_str()),
+impl CloudEventKind {
+    fn wire(self, cloud: &Cloud) -> (&'static str, &'static str) {
+        match (self, cloud) {
+            (Self::Issued, Cloud::Aws { .. }) => ("aws.credentials.issued", "ok"),
+            (Self::Denied(o), Cloud::Aws { .. }) => ("aws.credentials.denied", o.as_str()),
+            (Self::Issued, Cloud::Gcp) => ("gcp.credentials.issued", "ok"),
+            (Self::Denied(o), Cloud::Gcp) => ("gcp.credentials.denied", o.as_str()),
         }
     }
 }
@@ -503,17 +515,15 @@ impl McpOutcome {
     }
 }
 
-/// One AWS credential event: the binding (its base-credential secret id names the bound role in
-/// the gateway's bindings file), its region, the clamped duration and the outcome. Never a key,
-/// a secret, a session token, a policy or an STS response.
+/// One event of cloud credentials: the binding (its secret id names the bound role or service account), the AWS region,
+/// the clamped duration and the outcome. Never a key, a secret, a token, a policy or the cloud's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AwsEvent {
-    pub kind: AwsEventKind,
+pub struct CloudEvent {
+    pub kind: CloudEventKind,
     pub agent_id: Uuid,
-    /// The binding's base-credential secret (the event's target).
+    /// The binding's secret or cloud role (the event's target).
     pub secret_id: Uuid,
-    /// The bound region (configuration, validated at load).
-    pub region: String,
+    pub cloud: Cloud,
     /// The credential lifetime, once clamped.
     pub duration_secs: Option<u32>,
     /// The verified token's `jti` (the session the call belongs to).
@@ -522,14 +532,15 @@ pub struct AwsEvent {
     pub approval_id: Option<String>,
 }
 
-/// The wire body of an AWS event on `POST /internal/v1/audit/events`.
+/// The wire body of a cloud credentials event on `POST /internal/v1/audit/events`.
 #[derive(Serialize)]
-struct WireAwsEvent {
+struct WireCloudEvent {
     kind: &'static str,
     outcome: &'static str,
     agent_id: Uuid,
     secret_id: Uuid,
-    region: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     duration_secs: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -638,19 +649,22 @@ impl HttpAudit {
         Self { control_plane }
     }
 
-    async fn post_aws(&self, ev: AwsEvent) -> Result<Uuid, AuditError> {
-        if ev.kind == AwsEventKind::Denied(Outcome::AuditUnavailable)
-            || ev.kind == AwsEventKind::Denied(Outcome::Ok)
+    async fn post_cloud(&self, ev: CloudEvent) -> Result<Uuid, AuditError> {
+        if ev.kind == CloudEventKind::Denied(Outcome::AuditUnavailable)
+            || ev.kind == CloudEventKind::Denied(Outcome::Ok)
         {
             return Err(AuditError::Rejected);
         }
-        let (kind, outcome) = ev.kind.wire();
-        let mut wire = WireAwsEvent {
+        let (kind, outcome) = ev.kind.wire(&ev.cloud);
+        let mut wire = WireCloudEvent {
             kind,
             outcome,
             agent_id: ev.agent_id,
             secret_id: ev.secret_id,
-            region: ev.region,
+            region: match ev.cloud {
+                Cloud::Aws { region } => Some(region),
+                Cloud::Gcp => None,
+            },
             duration_secs: ev.duration_secs,
             token_jti: ev.token_jti,
             approval_id: ev.approval_id,
@@ -786,8 +800,8 @@ impl AuditSink for HttpAudit {
         Box::pin(self.post(ev))
     }
 
-    fn append_aws(&self, ev: AwsEvent) -> BoxFuture<'_, Result<Uuid, AuditError>> {
-        Box::pin(self.post_aws(ev))
+    fn append_cloud(&self, ev: CloudEvent) -> BoxFuture<'_, Result<Uuid, AuditError>> {
+        Box::pin(self.post_cloud(ev))
     }
 
     fn append_mcp_call(&self, ev: McpCallEvent) -> BoxFuture<'_, Result<Uuid, AuditError>> {
@@ -811,7 +825,7 @@ pub struct MemoryAudit {
     /// Every append tried, failed ones included.
     pub tries: Mutex<usize>,
     /// Stored AWS events (D2); `fail` fails these too.
-    pub aws_events: Mutex<Vec<AwsEvent>>,
+    pub cloud_events: Mutex<Vec<CloudEvent>>,
     /// The `mcp.call` events appended.
     pub mcp_calls: Mutex<Vec<McpCallEvent>>,
     /// The upstream-call events appended, with the ids the sink gave them. `fail` fails these
@@ -868,8 +882,8 @@ impl MemoryAudit {
     }
 
     /// The stored AWS events in order.
-    pub fn aws_events(&self) -> Vec<AwsEvent> {
-        self.aws_events
+    pub fn cloud_events(&self) -> Vec<CloudEvent> {
+        self.cloud_events
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
@@ -955,12 +969,12 @@ impl AuditSink for MemoryAudit {
         Box::pin(async move { result })
     }
 
-    fn append_aws(&self, ev: AwsEvent) -> BoxFuture<'_, Result<Uuid, AuditError>> {
+    fn append_cloud(&self, ev: CloudEvent) -> BoxFuture<'_, Result<Uuid, AuditError>> {
         *self.tries.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         let result = if self.fail {
             Err(AuditError::Unavailable)
         } else {
-            self.aws_events
+            self.cloud_events
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push(ev);

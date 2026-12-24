@@ -93,6 +93,10 @@ pub mod kind {
     pub const AWS_CREDENTIALS_ISSUED: Code = Code::new("aws.credentials.issued");
     /// A refused or failed AWS credential request (D2).
     pub const AWS_CREDENTIALS_DENIED: Code = Code::new("aws.credentials.denied");
+    /// A Google Cloud access token handed to an agent by the gateway.
+    pub const GCP_CREDENTIALS_ISSUED: Code = Code::new("gcp.credentials.issued");
+    /// A refused or failed request for one.
+    pub const GCP_CREDENTIALS_DENIED: Code = Code::new("gcp.credentials.denied");
     /// A refused session on the gateway's Postgres listener (D3).
     pub const DB_SESSION_DENIED: Code = Code::new("db.session.denied");
     /// A relayed Postgres session was established (D3).
@@ -540,6 +544,8 @@ pub mod kind {
         GIT_DENIED,
         AWS_CREDENTIALS_ISSUED,
         AWS_CREDENTIALS_DENIED,
+        GCP_CREDENTIALS_ISSUED,
+        GCP_CREDENTIALS_DENIED,
         DB_SESSION_DENIED,
         DB_SESSION_OPENED,
         DB_SESSION_CLOSED,

@@ -198,7 +198,13 @@ export function fieldsOf(b: Binding): Fields {
     return { ...f, host: str(s["host"]), repoPrefix: str(s["repo_prefix"]), push: services.includes("push") };
   }
   if (b.kind === "gcp")
-    return { ...f, cloudRole: true, provider: str(s["provider"]), account: str(s["service_account"]) };
+    return {
+      ...f,
+      cloudRole: true,
+      provider: str(s["provider"]),
+      account: str(s["service_account"]),
+      vend: s["vend"] === true,
+    };
   const cloudRole = s["sign_in"] === "role";
   return { ...f, cloudRole, roleArn: str(s["role_arn"]), region: str(s["region"]), vend: s["vend"] === true };
 }
@@ -264,7 +270,12 @@ export function specOf(f: Fields, keep: Record<string, unknown> = {}): Record<st
         vend: f.vend,
       };
     case "gcp":
-      return { secret_id, provider: providerName(f), ...(t(f.account) ? { service_account: t(f.account) } : {}) };
+      return {
+        secret_id,
+        provider: providerName(f),
+        ...(t(f.account) ? { service_account: t(f.account) } : {}),
+        ...(f.vend ? { vend: true } : {}),
+      };
   }
 }
 
@@ -347,6 +358,7 @@ export function problems(f: Fields): Partial<Record<FieldName, string>> {
       p.provider = "The provider's full name, with the project's number: projects/123/locations/global/…";
     if (f.account.trim() && !/^[a-z0-9.-]+@[a-z0-9.-]+\.gserviceaccount\.com$/.test(f.account.trim()))
       p.account = "A service account's email address.";
+    else if (f.vend && !f.account.trim()) p.account = "Agents are only given a token of a service account: name one.";
   }
   if (f.kind === "aws") {
     if (!/^arn:aws[a-z-]*:iam::\d{12}:role\/.+$/.test(f.roleArn.trim()))
@@ -522,7 +534,7 @@ export function usageOf(b: Binding): string {
     return services.includes("push") ? "Clone, fetch and push" : "Clone and fetch";
   }
   if (b.kind === "gcp")
-    return `${str(s["service_account"]) || "The cloud role itself"}, calls signed in by the gateway`;
+    return `${str(s["service_account"]) || "The cloud role itself"}, ${s["vend"] === true ? "tokens handed to the agent" : "calls signed in by the gateway"}`;
   return `${str(s["region"])}${s["vend"] === true ? ", credentials handed to the agent" : ", calls signed by the gateway"}`;
 }
 

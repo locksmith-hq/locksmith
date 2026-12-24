@@ -553,6 +553,9 @@ struct GcpSpec {
     provider: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     service_account: Option<String>,
+    /// Whether agents may be handed a token of the service account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vend: Option<bool>,
 }
 
 /// The gateway's own checks (`gcp_calls.rs`). `prefix` is how the request names the fields.
@@ -602,6 +605,13 @@ impl GcpSpec {
     fn checked(mut self) -> Result<Self, ApiError> {
         self.secret_id = secret_id("spec.secret_id", &self.secret_id)?.to_string();
         gcp_fields("spec.", &self.provider, self.service_account.as_deref())?;
+        // The account's own roles are the only bound on what a token that was handed out can do.
+        if self.vend == Some(true) && self.service_account.is_none() {
+            return Err(invalid(
+                "spec.vend",
+                "needs `spec.service_account`: a token is only handed out as a service account",
+            ));
+        }
         Ok(self)
     }
 }
@@ -971,6 +981,21 @@ mod tests {
         for account in ["me@example.com", "a/b@p.iam.gserviceaccount.com", ""] {
             assert!(with("service_account", account).starts_with("`spec.service_account`"));
         }
+        let mut handed_out = good.clone();
+        handed_out["vend"] = json!(true);
+        assert_eq!(
+            check(BindingKind::Gcp, handed_out.clone()).unwrap(),
+            handed_out
+        );
+        handed_out
+            .as_object_mut()
+            .unwrap()
+            .remove("service_account");
+        assert!(
+            check(BindingKind::Gcp, handed_out)
+                .unwrap_err()
+                .starts_with("`spec.vend`")
+        );
         // The token's subject and issuer are the control plane's to say.
         for field in ["subject", "workspace"] {
             assert!(with(field, "sec_other").contains("does not have the fields of a gcp binding"));

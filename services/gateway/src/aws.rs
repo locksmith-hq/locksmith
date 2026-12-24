@@ -34,7 +34,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::approvals::{HeldAction, PassGuard};
-use crate::audit::{AuditError, AwsEvent, AwsEventKind, Outcome};
+use crate::audit::{AuditError, Cloud, CloudEvent, CloudEventKind, Outcome};
 use crate::auth::AgentIdentity;
 use crate::aws_policy::{
     AwsBinding, AwsGrantScope, AwsSignIn, MIN_DURATION_SECS, PolicyError, clamp_duration,
@@ -101,7 +101,7 @@ pub(crate) struct Failure {
     pub(crate) slug: &'static str,
 }
 
-const fn failure(outcome: Outcome, status: StatusCode, slug: &'static str) -> Failure {
+pub(crate) const fn failure(outcome: Outcome, status: StatusCode, slug: &'static str) -> Failure {
     Failure {
         outcome,
         status,
@@ -387,17 +387,19 @@ fn select<'a>(
 }
 
 fn event(
-    kind: AwsEventKind,
+    kind: CloudEventKind,
     agent: &AgentIdentity,
     binding: &AwsBinding,
     duration: Option<u32>,
-) -> AwsEvent {
-    AwsEvent {
+) -> CloudEvent {
+    CloudEvent {
         kind,
         agent_id: agent.agent_id,
         token_jti: agent.jti,
         secret_id: binding.secret_id,
-        region: binding.region.clone(),
+        cloud: Cloud::Aws {
+            region: binding.region.clone(),
+        },
         duration_secs: duration,
         approval_id: None,
     }
@@ -474,12 +476,12 @@ impl Call<'_> {
             "aws credentials refused"
         );
         let ev = event(
-            AwsEventKind::Denied(f.outcome),
+            CloudEventKind::Denied(f.outcome),
             &self.agent,
             self.binding,
             self.duration,
         );
-        if let Err(e) = self.relay.audit().append_aws(ev).await {
+        if let Err(e) = self.relay.audit().append_cloud(ev).await {
             tracing::error!(agent_id = %self.agent.agent_id, error.message = %e, "aws denied event not appended");
         }
         error(f.status, f.slug, self.request_id)
@@ -488,29 +490,34 @@ impl Call<'_> {
     /// Record the issue, retried like a relay outcome. `false` when the ledger did not take it.
     async fn record_issued(&self) -> bool {
         let mut ev = event(
-            AwsEventKind::Issued,
+            CloudEventKind::Issued,
             &self.agent,
             self.binding,
             self.duration,
         );
         ev.approval_id = self.approval_id.clone();
-        let opts = self.relay.options();
-        let mut wait = opts.outcome_retry_backoff;
-        for try_no in 0..=opts.outcome_retries {
-            match self.relay.audit().append_aws(ev.clone()).await {
-                Ok(_) => return true,
-                Err(AuditError::Rejected) => break,
-                Err(AuditError::Unavailable) => {
-                    if try_no < opts.outcome_retries {
-                        tokio::time::sleep(wait).await;
-                        wait = wait.saturating_mul(2);
-                    }
+        record_issued(self.relay, ev).await
+    }
+}
+
+/// Append an issue, retried like a relay outcome. `false` when the ledger did not take it: the credentials are withheld.
+pub(crate) async fn record_issued(relay: &Relay, ev: CloudEvent) -> bool {
+    let opts = relay.options();
+    let mut wait = opts.outcome_retry_backoff;
+    for try_no in 0..=opts.outcome_retries {
+        match relay.audit().append_cloud(ev.clone()).await {
+            Ok(_) => return true,
+            Err(AuditError::Rejected) => break,
+            Err(AuditError::Unavailable) => {
+                if try_no < opts.outcome_retries {
+                    tokio::time::sleep(wait).await;
+                    wait = wait.saturating_mul(2);
                 }
             }
         }
-        tracing::error!(agent_id = %self.agent.agent_id, "aws issued event not appended; credentials withheld");
-        false
     }
+    tracing::error!(agent_id = %ev.agent_id, "cloud credentials issue not appended; credentials withheld");
+    false
 }
 
 /// The handler. See the module docs for the order of checks.

@@ -23,6 +23,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::gcp_key::{GoogleEndpoints, SCOPE};
+use crate::gcp_trust::LIFETIME_SECS;
 use crate::workload_issuer::Issuer;
 
 /// Where a Google binding's calls go, as an agent reads it.
@@ -43,6 +44,9 @@ pub struct GcpBinding {
     /// The service account to act as; none when the provider's subject has access itself.
     #[serde(default)]
     pub service_account: Option<String>,
+    /// Off by default: the binding must opt in to handing tokens to the agent ([`crate::gcp_credentials`]).
+    #[serde(default)]
+    pub vend: bool,
     /// The workspace's public id, which names the issuer. Always the control plane's.
     pub workspace: String,
     /// The cloud role's own public id, the token's subject. Always the control plane's: whoever knows another cloud
@@ -206,7 +210,7 @@ impl GcpAccess {
                 return Ok(token.clone());
             }
         }
-        let (token, ends) = self.make(binding, now).await?;
+        let (token, ends) = self.make(binding, now, LIFETIME_SECS).await?;
         let token = Arc::new(token);
         if let Ok(mut all) = self.tokens.lock() {
             if all.len() >= MAX_TOKENS {
@@ -225,9 +229,9 @@ impl GcpAccess {
             service_account: None,
             ..binding.clone()
         };
-        self.make(&direct, now).await?;
+        self.make(&direct, now, LIFETIME_SECS).await?;
         if binding.service_account.is_some() {
-            self.make(binding, now)
+            self.make(binding, now, LIFETIME_SECS)
                 .await
                 .map_err(|reason| match reason {
                     "transient" | "rate_limited" => reason,
@@ -237,10 +241,23 @@ impl GcpAccess {
         Ok(())
     }
 
+    /// A new token of the binding's service account for an agent to hold, never one the gateway uses itself, and when
+    /// it ends (Unix seconds).
+    pub(crate) async fn issue(
+        &self,
+        binding: &GcpBinding,
+        lifetime_secs: u32,
+    ) -> Result<(Zeroizing<String>, i64), &'static str> {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        self.make(binding, now, i64::from(lifetime_secs)).await
+    }
+
+    /// `lifetime_secs` is for a service account's token; Google decides how long the provider's own lasts.
     async fn make(
         &self,
         binding: &GcpBinding,
         now: i64,
+        lifetime_secs: i64,
     ) -> Result<(Zeroizing<String>, i64), &'static str> {
         // What a provider expects unless it is told otherwise; the exchange names it without the scheme.
         let audience = format!("//iam.googleapis.com/{}", binding.provider);
@@ -276,9 +293,10 @@ impl GcpAccess {
             &self.google,
             &federated.into_access_token(),
             account,
+            lifetime_secs,
         )
         .await?;
-        Ok((token, now + crate::gcp_trust::LIFETIME_SECS))
+        Ok((token, now + lifetime_secs))
     }
 }
 

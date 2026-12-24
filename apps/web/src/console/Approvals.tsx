@@ -69,7 +69,7 @@ export function callLine({ preview: p }: Pick<AgentApproval, "preview">): string
     case "database":
       return `Connect to ${p.action.database} on ${p.host}${p.action.role ? ` as ${p.action.role}` : ""}`;
     case "cloud_credentials":
-      return `${p.action.provider.toUpperCase()} credentials for ${p.action.role}`;
+      return `${p.action.provider === "gcp" ? "Google Cloud" : p.action.provider.toUpperCase()} credentials for ${p.action.role}`;
     default:
       return `${p.method} ${p.host}${p.path}`;
   }

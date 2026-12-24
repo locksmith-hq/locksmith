@@ -611,6 +611,12 @@ pub enum RelayEventKind {
     /// `region`.
     #[serde(rename = "aws.credentials.denied")]
     AwsDenied,
+    /// A Google Cloud access token handed to an agent; outcome `ok`, with `duration_secs`.
+    #[serde(rename = "gcp.credentials.issued")]
+    GcpIssued,
+    /// A refused or failed request for one; any outcome but `pending` and `ok`.
+    #[serde(rename = "gcp.credentials.denied")]
+    GcpDenied,
     /// A refused Postgres session on the gateway's pg listener (D3); a denial outcome, or
     /// `upstream_unreachable`, `material_error` or `decrypt_failed` (refused before any upstream
     /// connect).
@@ -641,6 +647,8 @@ impl RelayEventKind {
             Self::GitDenied => kind::GIT_DENIED,
             Self::AwsIssued => kind::AWS_CREDENTIALS_ISSUED,
             Self::AwsDenied => kind::AWS_CREDENTIALS_DENIED,
+            Self::GcpIssued => kind::GCP_CREDENTIALS_ISSUED,
+            Self::GcpDenied => kind::GCP_CREDENTIALS_DENIED,
             Self::DbSessionDenied => kind::DB_SESSION_DENIED,
             Self::DbSessionOpened => kind::DB_SESSION_OPENED,
             Self::DbSessionClosed => kind::DB_SESSION_CLOSED,
@@ -650,6 +658,11 @@ impl RelayEventKind {
 
     fn is_aws(self) -> bool {
         matches!(self, Self::AwsIssued | Self::AwsDenied)
+    }
+
+    /// Credentials of a cloud, handed to the agent or refused.
+    fn is_cloud(self) -> bool {
+        self.is_aws() || matches!(self, Self::GcpIssued | Self::GcpDenied)
     }
 }
 
@@ -846,7 +859,7 @@ pub struct NewRelayEvent {
     pub expires_at: Option<i64>,
     /// AWS region of the binding (`aws.credentials.*` only, required there), e.g. `us-east-1`.
     pub region: Option<String>,
-    /// Lifetime of the vended credentials (`aws.credentials.*` only; required for `issued`).
+    /// Lifetime of the credentials (`aws.credentials.*` and `gcp.credentials.*` only; required for `issued`).
     #[schema(minimum = 900, maximum = 3600)]
     pub duration_secs: Option<u32>,
     /// The verified agent token's `jti`, so the event is tagged with the session it belongs to
@@ -859,7 +872,7 @@ pub struct NewRelayEvent {
     /// secret's.
     pub refused_by: Option<RelayRefusal>,
     /// The approval that let it through (`apv_...`; for `relay.attempt`, `relay.outcome`, `git.push`,
-    /// `db.session.opened` and `aws.credentials.issued`): the event then
+    /// `db.session.opened`, `aws.credentials.issued` and `gcp.credentials.issued`): the event then
     /// names it (`request_id`) and who gave it (`approved_by`).
     pub approval_id: Option<String>,
 }
@@ -871,6 +884,7 @@ impl RelayEventKind {
             Self::Attempt | Self::Outcome | Self::Denied => "http",
             Self::GitFetch | Self::GitPush | Self::GitDenied => "git",
             Self::AwsIssued | Self::AwsDenied => "aws",
+            Self::GcpIssued | Self::GcpDenied => "gcp",
             Self::DbSessionDenied | Self::DbSessionOpened | Self::DbSessionClosed => "pg",
             Self::CredentialIssued => "mcp",
         }
@@ -887,6 +901,7 @@ impl RelayEventKind {
                 | Self::GitFetch
                 | Self::GitPush
                 | Self::AwsIssued
+                | Self::GcpIssued
                 | Self::DbSessionOpened
         )
     }
@@ -967,8 +982,10 @@ impl NewRelayEvent {
                 self.outcome != RelayOutcome::Pending && !self.outcome.is_denial()
             }
             RelayEventKind::Denied | RelayEventKind::GitDenied => self.outcome.is_denial(),
-            RelayEventKind::AwsIssued => self.outcome == RelayOutcome::Ok,
-            RelayEventKind::AwsDenied => {
+            RelayEventKind::AwsIssued | RelayEventKind::GcpIssued => {
+                self.outcome == RelayOutcome::Ok
+            }
+            RelayEventKind::AwsDenied | RelayEventKind::GcpDenied => {
                 !matches!(self.outcome, RelayOutcome::Ok | RelayOutcome::Pending)
             }
             RelayEventKind::DbSessionDenied => {
@@ -1019,6 +1036,7 @@ impl NewRelayEvent {
                     | RelayEventKind::GitPush
                     | RelayEventKind::DbSessionOpened
                     | RelayEventKind::AwsIssued
+                    | RelayEventKind::GcpIssued
             )
         {
             return Err(ApiError::validation(
@@ -1049,8 +1067,8 @@ impl NewRelayEvent {
             ));
         }
         let mut attrs = Attrs::new();
-        if self.kind.is_aws() {
-            // Binding, region, duration and outcome only.
+        if self.kind.is_cloud() {
+            // Binding, region (AWS), duration and outcome only.
             if self.version.is_some()
                 || self.method.is_some()
                 || self.network.is_some()
@@ -1060,26 +1078,40 @@ impl NewRelayEvent {
                 || self.attempt_id.is_some()
             {
                 return Err(ApiError::validation(
-                    "`aws.credentials.*` takes only `region` and `duration_secs`",
+                    "`aws.credentials.*` and `gcp.credentials.*` take only `region` and `duration_secs`",
                 ));
             }
-            let region = self
-                .region
-                .as_deref()
-                .filter(|r| valid_region(r))
-                .and_then(|r| Host::parse(r).ok())
-                .ok_or_else(|| ApiError::validation("`region` must be an AWS region code"))?;
-            attrs = attrs.host(attr::REGION, region);
+            if self.kind.is_aws() {
+                let region = self
+                    .region
+                    .as_deref()
+                    .filter(|r| valid_region(r))
+                    .and_then(|r| Host::parse(r).ok())
+                    .ok_or_else(|| ApiError::validation("`region` must be an AWS region code"))?;
+                attrs = attrs.host(attr::REGION, region);
+            } else if self.region.is_some() {
+                return Err(ApiError::validation(
+                    "`region` is for `aws.credentials.*` only",
+                ));
+            }
+            // AWS has a shortest session. A Google token lasts as little as its grant says.
+            let shortest = if self.kind.is_aws() { 900 } else { 1 };
             match self.duration_secs {
-                Some(d) if (900..=3600).contains(&d) => {
+                Some(d) if (shortest..=3600).contains(&d) => {
                     attrs = attrs.int(attr::DURATION_SECS, i64::from(d));
                 }
                 Some(_) => {
-                    return Err(ApiError::validation("`duration_secs` must be 900 to 3600"));
-                }
-                None if self.kind == RelayEventKind::AwsIssued => {
                     return Err(ApiError::validation(
-                        "`aws.credentials.issued` needs `duration_secs`",
+                        "`duration_secs` must be 900 to 3600, or 1 to 3600 for Google Cloud",
+                    ));
+                }
+                None if matches!(
+                    self.kind,
+                    RelayEventKind::AwsIssued | RelayEventKind::GcpIssued
+                ) =>
+                {
+                    return Err(ApiError::validation(
+                        "credentials that were issued need `duration_secs`",
                     ));
                 }
                 None => {}
@@ -1094,7 +1126,7 @@ impl NewRelayEvent {
         }
         if self.region.is_some() || self.duration_secs.is_some() {
             return Err(ApiError::validation(
-                "`region` and `duration_secs` are for `aws.credentials.*` only",
+                "`region` and `duration_secs` are for `aws.credentials.*` and `gcp.credentials.*` only",
             ));
         }
         // The outcome is idempotent on its attempt (design decision 5), so it must name one.

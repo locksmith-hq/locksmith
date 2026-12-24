@@ -343,6 +343,10 @@ impl Relay {
         self
     }
 
+    pub(crate) fn gcp(&self) -> Option<&crate::gcp_calls::GcpAccess> {
+        self.gcp.as_ref()
+    }
+
     pub(crate) fn aws(&self) -> &crate::aws::AwsOptions {
         &self.aws
     }

@@ -347,6 +347,7 @@ async fn carry_out_check(
             secret_id: check_id,
             provider: field("provider"),
             service_account: spec.config.get("service_account").cloned(),
+            vend: false,
             workspace: spec.org_public_id.clone(),
             subject: field("subject"),
         };

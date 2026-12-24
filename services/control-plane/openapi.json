@@ -9906,7 +9906,7 @@
             "type": "string"
           },
           "approval_id": {
-            "description": "The approval that let it through (`apv_...`; for `relay.attempt`, `relay.outcome`, `git.push`,\n`db.session.opened` and `aws.credentials.issued`): the event then\nnames it (`request_id`) and who gave it (`approved_by`).",
+            "description": "The approval that let it through (`apv_...`; for `relay.attempt`, `relay.outcome`, `git.push`,\n`db.session.opened`, `aws.credentials.issued` and `gcp.credentials.issued`): the event then\nnames it (`request_id`) and who gave it (`approved_by`).",
             "type": [
               "string",
               "null"
@@ -9956,7 +9956,7 @@
             ]
           },
           "duration_secs": {
-            "description": "Lifetime of the vended credentials (`aws.credentials.*` only; required for `issued`).",
+            "description": "Lifetime of the credentials (`aws.credentials.*` and `gcp.credentials.*` only; required for `issued`).",
             "format": "int32",
             "maximum": 3600,
             "minimum": 900,
@@ -13453,6 +13453,8 @@
           "git.denied",
           "aws.credentials.issued",
           "aws.credentials.denied",
+          "gcp.credentials.issued",
+          "gcp.credentials.denied",
           "db.session.denied",
           "db.session.opened",
           "db.session.closed",

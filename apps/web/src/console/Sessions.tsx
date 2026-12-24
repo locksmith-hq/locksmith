@@ -27,6 +27,7 @@ export const KIND: Record<string, string> = {
   http: "HTTP relay",
   git: "Git",
   aws: "AWS credentials",
+  gcp: "Google Cloud credentials",
   pg: "Postgres relay",
   mcp: "Agent MCP",
 };

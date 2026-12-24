@@ -4,7 +4,7 @@
 use wiremock::matchers::{method, path};
 
 use super::*;
-use crate::audit::EventKind;
+use crate::audit::{Cloud, CloudEventKind, EventKind};
 use crate::gcp_calls::{GcpAccess, GcpBinding};
 use crate::gcp_key::GoogleEndpoints;
 use crate::workload_issuer::tests::part;
@@ -21,6 +21,7 @@ fn google_binding(account: Option<&str>) -> GcpBinding {
         secret_id: VEND,
         provider: PROVIDER.into(),
         service_account: account.map(str::to_owned),
+        vend: false,
         workspace: "org_7Hq2Lm".into(),
         subject: "sec_cloudrole0001".into(),
     }
@@ -255,4 +256,250 @@ async fn a_sign_in_that_fails_says_what_to_check_and_never_google_s_words() {
         assert!(!answer.to_string().contains("acme"));
     }
     assert!(at(&refusing, "/storage/v1/b/reports").await.is_empty());
+}
+
+/// A binding that hands tokens out, and a grant that says a token is not narrowed.
+fn handing_out() -> GcpBinding {
+    GcpBinding {
+        vend: true,
+        ..google_binding(Some(ACCOUNT_EMAIL))
+    }
+}
+
+fn everything() -> Grant {
+    grant(VEND, "delegate", Some(scope(&["*"], &["*"])))
+}
+
+async fn ask(h: &Harness, body: Value) -> (StatusCode, Value) {
+    let (status, body) = h.send("/v1/gcp/credentials", Some(&h.token), body).await;
+    (status, serde_json::from_str(&body).unwrap())
+}
+
+#[tokio::test]
+async fn a_token_is_handed_out_as_the_service_account_and_written_down_first() {
+    let google = google(exchanged()).await;
+    let h = harness(handing_out(), everything(), Some(access(&google)));
+    let before = OffsetDateTime::now_utc().unix_timestamp();
+    let (status, answer) = ask(&h, json!({"duration_secs": 7200})).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["access_token"], AS_ACCOUNT);
+    assert_eq!(answer["token_type"], "Bearer");
+    assert_eq!(answer["service_account"], ACCOUNT_EMAIL);
+    assert!((3540..=3600).contains(&answer["expires_in"].as_i64().unwrap()));
+    let ends = OffsetDateTime::parse(
+        answer["expires_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap()
+    .unix_timestamp();
+    assert!(
+        (before + 3600..before + 3660).contains(&ends),
+        "an hour at most"
+    );
+    assert!(!answer.to_string().contains(FEDERATED));
+
+    let made = at(
+        &google,
+        &format!("/v1/projects/-/serviceAccounts/{ACCOUNT_EMAIL}:generateAccessToken"),
+    )
+    .await;
+    let sent: Value = serde_json::from_slice(&made[0].body).unwrap();
+    assert_eq!(sent["lifetime"], "3600s");
+
+    let ev = h.audit.cloud_events();
+    assert_eq!(ev.len(), 1);
+    assert_eq!(
+        (
+            ev[0].kind,
+            ev[0].secret_id,
+            &ev[0].cloud,
+            ev[0].duration_secs
+        ),
+        (CloudEventKind::Issued, VEND, &Cloud::Gcp, Some(3600))
+    );
+    assert!(!format!("{ev:?}").contains(AS_ACCOUNT));
+}
+
+#[tokio::test]
+async fn a_token_lasts_fifteen_minutes_unless_asked_and_never_longer_than_the_grant() {
+    let google = google(exchanged()).await;
+    let capped = |secs| Grant {
+        scope: Some(AwsGrantScope {
+            max_duration_secs: Some(secs),
+            ..scope(&["*"], &["*"])
+        }),
+        ..everything()
+    };
+    for (grant, asked, secs) in [
+        (everything(), json!({}), 900),
+        (
+            capped(1200),
+            json!({"secret_id": VEND, "duration_secs": 3600}),
+            1200,
+        ),
+        (capped(300), json!({}), 300),
+        (capped(300), json!({"duration_secs": 900}), 300),
+    ] {
+        let h = harness(handing_out(), grant, Some(access(&google)));
+        let (status, answer) = ask(&h, asked).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(h.audit.cloud_events()[0].duration_secs, Some(secs));
+    }
+}
+
+#[tokio::test]
+async fn no_token_is_made_for_a_request_that_is_refused() {
+    let google = google(exchanged()).await;
+    let off = google_binding(Some(ACCOUNT_EMAIL));
+    let no_account = GcpBinding {
+        vend: true,
+        ..google_binding(None)
+    };
+    let ended = Grant {
+        expires_at: Some(OffsetDateTime::now_utc() - time::Duration::seconds(1)),
+        ..everything()
+    };
+    let denied = Grant {
+        limits: vec![limits("allow", "allow", "deny")],
+        ..everything()
+    };
+    for (binding, grant, why) in [
+        (off, everything(), "vend_disabled"),
+        (no_account, everything(), "vend_disabled"),
+        (handing_out(), grant(VEND, "relay", None), "no_grant"),
+        (handing_out(), ended, "no_grant"),
+        (handing_out(), denied, "limit_denied"),
+        // Google could not hold the token to less than all, so it is not handed out as if it did.
+        (
+            handing_out(),
+            grant(VEND, "delegate", Some(s3_scope())),
+            "grant_not_enforceable",
+        ),
+        (
+            handing_out(),
+            grant(VEND, "delegate", Some(scope(&["*"], &["one-bucket"]))),
+            "grant_not_enforceable",
+        ),
+    ] {
+        let h = harness(binding, grant, Some(access(&google)));
+        let (status, answer) = ask(&h, json!({})).await;
+        assert_eq!(
+            (status, &answer["error"]),
+            (StatusCode::FORBIDDEN, &json!(why))
+        );
+        let ev = h.audit.cloud_events();
+        assert!(matches!(ev[0].kind, CloudEventKind::Denied(_)), "{why}");
+        assert_eq!(ev[0].cloud, Cloud::Gcp);
+    }
+    let h = harness(handing_out(), everything(), Some(access(&google)));
+    for (body, status, why) in [
+        (json!({"secret_id": NO_VEND}), 403, "not_bound"),
+        (json!({"duration_secs": 60}), 400, "duration_too_short"),
+        (json!({"duration_secs": "long"}), 400, "invalid_request"),
+    ] {
+        let (got, answer) = ask(&h, body).await;
+        assert_eq!((got.as_u16(), &answer["error"]), (status, &json!(why)));
+    }
+    let (status, _) = h.send("/v1/gcp/credentials", None, json!({})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(google.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn with_two_bindings_the_granted_one_is_meant() {
+    let google = google(exchanged()).await;
+    let other = GcpBinding {
+        secret_id: NO_VEND,
+        ..handing_out()
+    };
+    let start = |grants| {
+        let bindings = Bindings {
+            gcp_bindings: vec![other.clone(), handing_out()],
+            ..no_bindings()
+        };
+        Harness::start_with(bindings, grants, MemoryAudit::default(), |r| {
+            r.with_gcp(Some(access(&google)))
+        })
+    };
+    let h = start(vec![everything()]);
+    assert_eq!(ask(&h, json!({})).await.0, StatusCode::OK);
+    assert_eq!(h.audit.cloud_events()[0].secret_id, VEND);
+    let on_other = Grant {
+        secret_id: NO_VEND,
+        ..everything()
+    };
+    for (grants, why) in [
+        (vec![everything(), on_other], "binding_ambiguous"),
+        (vec![], "no_grant"),
+    ] {
+        assert_eq!(ask(&start(grants), json!({})).await.1["error"], why);
+    }
+}
+
+#[tokio::test]
+async fn a_token_that_waits_for_approval_is_made_once_it_is_given() {
+    let google = google(exchanged()).await;
+    let held = Grant {
+        limits: vec![limits("allow", "allow", "approve")],
+        ..everything()
+    };
+    let h = harness(handing_out(), held, Some(access(&google)));
+    *h.approvals.answer.lock().unwrap() = Some(Held::Waiting(Some(APPROVAL.into())));
+    let (_, answer) = ask(&h, json!({})).await;
+    assert_eq!(answer["error"], "approval_required", "{answer}");
+    assert!(google.received_requests().await.unwrap().is_empty());
+
+    h.approvals.answers(Held::Pass);
+    assert_eq!(ask(&h, json!({})).await.0, StatusCode::OK);
+    let last = h.audit.cloud_events().pop().unwrap();
+    assert_eq!(last.kind, CloudEventKind::Issued);
+    assert_eq!(last.approval_id.as_deref(), Some(APPROVAL));
+    let action = &h.approvals.previews()[0]["action"];
+    assert_eq!(action["provider"], "gcp");
+    assert_eq!(action["role"], ACCOUNT_EMAIL);
+    assert_eq!(action["duration_secs"], 900);
+    // A longer life is another thing to approve.
+    ask(&h, json!({"duration_secs": 1800})).await;
+    let asked = h.approvals.asked.lock().unwrap();
+    assert_eq!(asked[0].payload_sha256, asked[1].payload_sha256);
+    assert_ne!(asked[1].payload_sha256, asked[2].payload_sha256);
+}
+
+#[tokio::test]
+async fn google_or_the_ledger_failing_hands_out_nothing() {
+    let refusing = google(ResponseTemplate::new(403).set_body_json(
+        json!({"error": "access_denied", "error_description": "no such pool: agents"}),
+    ))
+    .await;
+    let down = google(ResponseTemplate::new(503)).await;
+    for (access, why) in [
+        (Some(access(&refusing)), "gcp_refused"),
+        (Some(access(&down)), "gcp_unreachable"),
+        (None, "gcp_identity_missing"),
+    ] {
+        let h = harness(handing_out(), everything(), access);
+        let (status, answer) = ask(&h, json!({})).await;
+        assert_eq!(
+            (status, &answer["error"]),
+            (StatusCode::BAD_GATEWAY, &json!(why))
+        );
+        assert!(!answer.to_string().contains("no such pool"));
+    }
+
+    let google = google(exchanged()).await;
+    let bindings = Bindings {
+        gcp_bindings: vec![handing_out()],
+        ..no_bindings()
+    };
+    let full = MemoryAudit {
+        fail: true,
+        ..Default::default()
+    };
+    let h = Harness::start_with(bindings, vec![everything()], full, |r| {
+        r.with_gcp(Some(access(&google)))
+    });
+    let (status, answer) = ask(&h, json!({})).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(answer["error"], "audit_failed");
+    assert!(!answer.to_string().contains(AS_ACCOUNT));
 }

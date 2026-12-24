@@ -211,6 +211,13 @@ async fn non_allow_listed_bodies_are_400() {
         json!({"kind": "aws.credentials.denied", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "region": "us-east-1"}),
         json!({"kind": "aws.credentials.denied", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "region": "us-east-1", "host": "sts.amazonaws.com"}),
         json!({"kind": "relay.denied", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "region": "us-east-1"}),
+        // Google Cloud events: a duration, and no region.
+        json!({"kind": "gcp.credentials.issued", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7()}),
+        json!({"kind": "gcp.credentials.issued", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "duration_secs": 0}),
+        json!({"kind": "gcp.credentials.issued", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "duration_secs": 900}),
+        json!({"kind": "gcp.credentials.issued", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "region": "us-east-1", "duration_secs": 900}),
+        json!({"kind": "gcp.credentials.denied", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7()}),
+        json!({"kind": "gcp.credentials.denied", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "host": "sts.googleapis.com"}),
         // Postgres refusals (D3): only denial outcomes.
         json!({"kind": "db.session.denied", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7()}),
         json!({"kind": "db.session.denied", "outcome": "pending", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7()}),
@@ -286,10 +293,10 @@ async fn git_events_append_to_the_chain() {
     );
 }
 
-/// AWS credential events (D2): `aws.credentials.issued` and `.denied` append with the region
-/// and duration as attributes and the binding's secret as the target.
+/// Credential events of a cloud: `aws.credentials.*` append with the region, `gcp.credentials.*` without one, both with
+/// the duration as an attribute and the binding's secret as the target.
 #[tokio::test]
-async fn aws_credential_events_append_to_the_chain() {
+async fn cloud_credential_events_append_to_the_chain() {
     let f = Fixture::start().await;
     let org = f.org("aws").await;
     let auth = bearer(TOKEN);
@@ -301,6 +308,10 @@ async fn aws_credential_events_append_to_the_chain() {
                "secret_id": secret, "region": "eu-west-2"}),
         json!({"kind": "aws.credentials.denied", "outcome": "upstream_error", "agent_id": agent,
                "secret_id": secret, "region": "eu-west-2", "duration_secs": 1800}),
+        json!({"kind": "gcp.credentials.issued", "outcome": "ok", "agent_id": agent,
+               "secret_id": secret, "duration_secs": 300}),
+        json!({"kind": "gcp.credentials.denied", "outcome": "no_grant", "agent_id": agent,
+               "secret_id": secret}),
     ]
     .iter()
     .enumerate()
@@ -322,7 +333,9 @@ async fn aws_credential_events_append_to_the_chain() {
         [
             ("aws.credentials.issued", "ok"),
             ("aws.credentials.denied", "no_grant"),
-            ("aws.credentials.denied", "upstream_error")
+            ("aws.credentials.denied", "upstream_error"),
+            ("gcp.credentials.issued", "ok"),
+            ("gcp.credentials.denied", "no_grant")
         ]
     );
     let attrs = rows[0].attrs.as_ref().unwrap().to_json();
@@ -330,6 +343,8 @@ async fn aws_credential_events_append_to_the_chain() {
         attrs,
         json!({"duration_secs": {"int": 900}, "region": {"host": "eu-west-2"}})
     );
+    let google = rows[3].attrs.as_ref().unwrap().to_json();
+    assert_eq!(google, json!({"duration_secs": {"int": 300}}));
     assert_eq!(
         rows[0].target.as_deref(),
         Some(format!("secret:{secret}").as_str())

@@ -172,14 +172,16 @@ test("a cloud role signs in to Google Cloud through a provider, once that answer
   await replace(user, within(form).getByLabelText("Service account"), "reports@acme.iam.gserviceaccount.com");
   await user.click(within(form).getByRole("button", { name: "Test access" }));
   await waitFor(() => expect(within(form).getByRole("status").textContent).toContain("Google Cloud project 123"));
+  await user.click(within(form).getByRole("switch", { name: /Hand credentials/ }));
   await toEnd(user, form);
-  expect(form.textContent).toContain("No Google credential reaches the agent.");
+  expect(form.textContent).toContain("It can do everything the service account can");
   await user.click(within(form).getByRole("button", { name: "Add binding" }));
   await waitFor(() =>
     expect(store().find((b) => b.kind === "gcp")?.spec).toEqual({
       secret_id: "sec_gcp",
       provider,
       service_account: "reports@acme.iam.gserviceaccount.com",
+      vend: true,
     }),
   );
   expect((await screen.findAllByText("Google Cloud project 123")).length).toBeGreaterThan(0);

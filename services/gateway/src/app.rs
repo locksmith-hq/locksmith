@@ -106,6 +106,11 @@ pub fn build(state: AppState) -> Router {
             "/v1/aws/credentials",
             post(aws::route).layer(DefaultBodyLimit::max(16 * 1024)),
         )
+        // A Google Cloud token for the tools that cannot call through the relay: a small JSON request.
+        .route(
+            "/v1/gcp/credentials",
+            post(crate::gcp_credentials::route).layer(DefaultBodyLimit::max(16 * 1024)),
+        )
         .route(
             "/v1/kms/keys/{key_id}/{operation}",
             post(crate::kms::route).layer(DefaultBodyLimit::max(crate::kms::MAX_BODY)),

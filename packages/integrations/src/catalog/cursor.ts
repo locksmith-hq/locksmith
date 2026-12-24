@@ -1,8 +1,6 @@
 import { entry } from "../helpers";
 import { base64 } from "../render";
-import type { Integration, Server } from "../types";
-
-const server = (s: Server) => entry(s, "url", (e) => `\${env:${e}}`);
+import type { Integration } from "../types";
 
 export const cursor: Integration = {
   id: "cursor",
@@ -14,7 +12,7 @@ export const cursor: Integration = {
       kind: "deeplink",
       label: "Add to Cursor",
       href: (s) =>
-        `cursor://anysphere.cursor-deeplink/mcp/install?name=${encodeURIComponent(s.name)}&config=${encodeURIComponent(base64(JSON.stringify(server(s))))}`,
+        `cursor://anysphere.cursor-deeplink/mcp/install?name=${encodeURIComponent(s.name)}&config=${encodeURIComponent(base64(JSON.stringify(entry(s))))}`,
       note: "Opens Cursor with Locksmith filled in. Confirm it there, then sign in when Cursor asks.",
     },
     {
@@ -22,7 +20,7 @@ export const cursor: Integration = {
       label: "Project file",
       file: ".cursor/mcp.json",
       format: "json",
-      value: (s) => ({ mcpServers: { [s.name]: server(s) } }),
+      value: (s) => ({ mcpServers: { [s.name]: entry(s) } }),
     },
   ],
 };

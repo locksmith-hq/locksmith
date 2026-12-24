@@ -14,12 +14,9 @@ export const oauth = signedInBy("oauth");
 /** The server when code signs in to it as an agent of its own, else null. */
 export const agent = signedInBy("agent");
 
-/** The common `{ command, args }` or `{ url, headers }` entry most clients use; `urlKey` names the url field. */
-export function entry(s: Server, urlKey: string, header: (env: string) => string): Record<string, unknown> {
-  if (s.transport === "stdio") return { command: s.command, args: s.args };
-  return s.auth === "token"
-    ? { [urlKey]: s.url, headers: { Authorization: `Bearer ${header(s.tokenEnv)}` } }
-    : { [urlKey]: s.url };
+/** The common `{ command, args }` or `{ url }` entry most clients use; `urlKey` names the url field. */
+export function entry(s: Server, urlKey = "url"): Record<string, unknown> {
+  return s.transport === "stdio" ? { command: s.command, args: s.args } : { [urlKey]: s.url };
 }
 
 /** A shell argument in single quotes. */

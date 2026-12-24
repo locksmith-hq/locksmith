@@ -34,6 +34,8 @@ const CLIENTS_PATH: &str = "internal/v1/mcp/agent-clients";
 const NOTE_EVERY: Duration = Duration::from_secs(300);
 /// Agents remembered as recorded. Over it, the old ones are forgotten and recorded again when they call.
 const MAX_NOTED: usize = 10_000;
+/// Clients remembered for one agent. Over it, the one recorded longest ago is forgotten.
+const MAX_NOTED_CLIENTS: usize = 8;
 
 /// The control plane could not be read or written, or refused. Carries no response text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,8 +192,9 @@ impl AgentClients for ControlPlane {
 pub struct ClientsCache {
     source: std::sync::Arc<dyn AgentClients>,
     cell: TtlCell<HashSet<Uuid>>,
-    /// What each agent's client last said, and when that was recorded.
-    noted: Mutex<HashMap<Uuid, (McpClientInfo, Instant)>>,
+    /// What each agent's clients said (several can share one agent's token), and when that was recorded. An agent in
+    /// it has a row in the control plane.
+    noted: Mutex<HashMap<Uuid, Vec<(McpClientInfo, Instant)>>>,
 }
 
 impl ClientsCache {
@@ -203,25 +206,63 @@ impl ClientsCache {
         }
     }
 
-    /// Whether `agent`'s client was recorded as it is now, less than [`NOTE_EVERY`] ago.
-    fn noted(&self, agent: Uuid, client: &McpClientInfo) -> bool {
-        self.noted
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&agent)
-            .is_some_and(|(said, at)| {
-                // Not the address: a client behind several exits would be recorded on every call.
-                let same = McpClientInfo {
-                    ip: said.ip.clone(),
-                    ..client.clone()
-                } == *said;
-                same && at.elapsed() < NOTE_EVERY
-            })
+    /// Whether this client of `agent` was recorded as it is now, less than [`NOTE_EVERY`] ago.
+    fn is_noted(&self, agent: Uuid, client: &McpClientInfo) -> bool {
+        let noted = self.noted.lock().unwrap_or_else(|e| e.into_inner());
+        noted.get(&agent).is_some_and(|clients| {
+            clients
+                .iter()
+                .any(|(said, at)| same_client(said, client) && at.elapsed() < NOTE_EVERY)
+        })
+    }
+
+    /// Whether any client of `agent` was recorded before, however long ago.
+    fn has_row(&self, agent: Uuid) -> bool {
+        let noted = self.noted.lock().unwrap_or_else(|e| e.into_inner());
+        noted.contains_key(&agent)
+    }
+
+    fn remember(&self, agent: Uuid, client: &McpClientInfo) {
+        let mut noted = self.noted.lock().unwrap_or_else(|e| e.into_inner());
+        if noted.len() >= MAX_NOTED && !noted.contains_key(&agent) {
+            noted.retain(|_, clients| clients.iter().any(|(_, at)| at.elapsed() < NOTE_EVERY));
+            if noted.len() >= MAX_NOTED {
+                return;
+            }
+        }
+        let clients = noted.entry(agent).or_default();
+        clients.retain(|(said, _)| !same_client(said, client));
+        if clients.len() >= MAX_NOTED_CLIENTS {
+            // Kept in the order they were recorded.
+            clients.remove(0);
+        }
+        clients.push((client.clone(), Instant::now()));
     }
 
     async fn read(&self) -> Result<HashSet<Uuid>, ClientsError> {
         self.cell.get_or_fetch(|| self.source.revoked()).await
     }
+}
+
+/// Whether both say the same, whatever their address: a client behind several exits would be recorded on every call.
+fn same_client(a: &McpClientInfo, b: &McpClientInfo) -> bool {
+    let McpClientInfo {
+        name,
+        title,
+        version,
+        website,
+        protocol_version,
+        capabilities,
+        user_agent,
+        ip: _,
+    } = a;
+    *name == b.name
+        && *title == b.title
+        && *version == b.version
+        && *website == b.website
+        && *protocol_version == b.protocol_version
+        && *capabilities == b.capabilities
+        && *user_agent == b.user_agent
 }
 
 impl AgentClients for ClientsCache {
@@ -248,18 +289,20 @@ impl AgentClients for ClientsCache {
     ) -> BoxFuture<'a, Result<bool, ClientsError>> {
         Box::pin(async move {
             // A revoke is not missed: every request checks the revoked set first.
-            if self.noted(agent, client) {
+            if self.is_noted(agent, client) {
                 return Ok(false);
             }
-            let revoked = self.source.record_client(agent, client).await?;
+            let revoked = match self.source.record_client(agent, client).await {
+                Ok(revoked) => revoked,
+                // The agent has its row, so it can be revoked: it is served, and recorded when next due.
+                Err(_) if self.has_row(agent) => {
+                    tracing::warn!(agent_id = %agent, "MCP client not recorded again; request served");
+                    false
+                }
+                Err(e) => return Err(e),
+            };
             if !revoked {
-                let mut noted = self.noted.lock().unwrap_or_else(|e| e.into_inner());
-                if noted.len() >= MAX_NOTED {
-                    noted.retain(|_, (_, at)| at.elapsed() < NOTE_EVERY);
-                }
-                if noted.len() < MAX_NOTED {
-                    noted.insert(agent, (client.clone(), Instant::now()));
-                }
+                self.remember(agent, client);
             }
             Ok(revoked)
         })
@@ -369,6 +412,56 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(calls(), 4);
+    }
+
+    #[tokio::test]
+    async fn clients_sharing_an_agent_are_each_noted_once_and_a_failure_does_not_stop_a_recorded_agent()
+     {
+        #[derive(Default)]
+        struct Source {
+            calls: AtomicUsize,
+            down: std::sync::atomic::AtomicBool,
+        }
+        impl AgentClients for Source {
+            fn revoked(&self) -> BoxFuture<'_, Result<HashSet<Uuid>, ClientsError>> {
+                Box::pin(async { Ok(HashSet::new()) })
+            }
+            fn record(&self, _a: Uuid, _n: &str) -> BoxFuture<'_, Result<bool, ClientsError>> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                let down = self.down.load(Ordering::SeqCst);
+                Box::pin(async move { if down { Err(ClientsError) } else { Ok(false) } })
+            }
+        }
+        let src = Arc::new(Source::default());
+        let cache = ClientsCache::new(src.clone(), Duration::ZERO);
+        let named = |name: &str| McpClientInfo {
+            name: name.into(),
+            ..McpClientInfo::default()
+        };
+        let calls = || src.calls.load(Ordering::SeqCst);
+        for name in ["a", "b", "a", "b"] {
+            cache.note_client(A, &named(name)).await.unwrap();
+        }
+        assert_eq!(calls(), 2);
+
+        src.down.store(true, Ordering::SeqCst);
+        // The agent has its row: served, and not tried again on every call.
+        assert_eq!(cache.note_client(A, &named("c")).await, Ok(false));
+        assert_eq!(cache.note_client(A, &named("c")).await, Ok(false));
+        assert_eq!(calls(), 3);
+        // An agent with no row is not.
+        let other = Uuid::from_u128(2);
+        assert_eq!(
+            cache.note_client(other, &named("a")).await,
+            Err(ClientsError)
+        );
+
+        // One agent cannot fill the memory with made-up names.
+        src.down.store(false, Ordering::SeqCst);
+        for n in 0..50 {
+            cache.note_client(A, &named(&n.to_string())).await.unwrap();
+        }
+        assert_eq!(cache.noted.lock().unwrap()[&A].len(), MAX_NOTED_CLIENTS);
     }
 
     #[tokio::test]

@@ -182,6 +182,14 @@ async fn mcp_an_agent_that_cannot_be_recorded_gets_no_session() {
     let _ = sid;
     let (_, msg) = modern(&h, "mastra", "tools/list", json!({})).await;
     assert!(msg["error"].is_object(), "{msg}");
+    // A refused call is in the audit log like any other.
+    let call = json!({"name": "list_my_keys", "arguments": {}});
+    let (_, msg) = modern(&h, "mastra", "tools/call", call).await;
+    assert!(msg["error"].is_object(), "{msg}");
+    let calls = h.audit.mcp_calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].tool, "list_my_keys");
+    assert_eq!(calls[0].outcome, crate::audit::McpOutcome::Denied);
 }
 
 fn credential(msg: &Value) -> String {

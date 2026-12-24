@@ -281,13 +281,13 @@ impl GatewayMcp {
             .ok_or_else(|| McpError::invalid_request("unauthenticated", None))
     }
 
-    /// [`Self::agent`], recorded as an MCP client when this request names its client itself: from MCP 2026-07-28 a
-    /// client sends no `initialize`, and without its row the console could neither show nor revoke it.
-    async fn caller(
+    /// Records `agent` as an MCP client when this request names its client itself: from MCP 2026-07-28 a client
+    /// sends no `initialize`, and without its row the console could neither show nor revoke it.
+    async fn note(
+        agent: &AgentIdentity,
         context: &RequestContext<RoleServer>,
         clients: &dyn AgentClients,
-    ) -> Result<AgentIdentity, McpError> {
-        let agent = Self::agent(context)?;
+    ) -> Result<(), McpError> {
         if let Some(info) = context.meta.client_info() {
             let client = client_info(
                 &info,
@@ -297,7 +297,7 @@ impl GatewayMcp {
             );
             registered(clients.note_client(agent.agent_id, &client).await)?;
         }
-        Ok(agent)
+        Ok(())
     }
 }
 
@@ -439,7 +439,8 @@ impl ServerHandler for GatewayMcp {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        Self::caller(&context, &*self.clients).await?;
+        let agent = Self::agent(&context)?;
+        Self::note(&agent, &context, &*self.clients).await?;
         // An unreadable switch lists nothing: never fall back to the defaults.
         let settings = self
             .settings
@@ -463,9 +464,14 @@ impl ServerHandler for GatewayMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let agent = Self::caller(&context, &*self.clients).await?;
+        let agent = Self::agent(&context)?;
         // Only a registry name is ever recorded, never client-supplied text.
         let tool = self.registry.tool_name(&request.name).unwrap_or("unknown");
+        if let Err(e) = Self::note(&agent, &context, &*self.clients).await {
+            self.record(&agent, tool, McpOutcome::Denied, Some(McpReason::ToolError))
+                .await;
+            return Err(e);
+        }
         if let Some(block) = blocked(&context) {
             self.record(&agent, tool, McpOutcome::Denied, Some(McpReason::ToolError))
                 .await;

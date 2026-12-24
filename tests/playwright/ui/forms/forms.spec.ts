@@ -78,6 +78,19 @@ const FORMS: Form[] = [
     name: "Limit an agent (one rule; the ones a user adds make it longer)",
     at: "#/access/agents",
     open: [/^ci-deploy/, "Limit what this agent can do"],
+    fill: async (form, _page, measure) => {
+      await form.getByRole("radio", { name: /^Ask before deletes/ }).click();
+      await measure();
+      // Custom rules start from the choice they replace: none here, so that the one rule is the one added.
+      await form.getByRole("radio", { name: /^Everything/ }).click();
+      await form.getByRole("radio", { name: /^Custom rules/ }).click();
+      await measure();
+      await next(form);
+      await measure();
+      await next(form);
+      await button(form, "Add a rule").click();
+      await measure();
+    },
   },
   { file: "AgentSignInCard.tsx", name: "Agent sign-in length", at: "#/access/settings", open: ["Change"] },
   { file: "HoldsCard.tsx", name: "Pause activity", at: "#/settings/controls", open: ["Pause activity"] },

@@ -6,7 +6,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Stepper } from "@locksmith-hq/ui/stepper";
 import { cn } from "cn";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { ModalBody, ModalClose, ModalFooter, ModalHeader } from "./Modal";
 
 export interface FormStep {
@@ -28,6 +28,7 @@ export function FormSteps({
   label,
   header,
   icon,
+  iconTone,
   steps,
   submit,
   busy = false,
@@ -45,6 +46,7 @@ export function FormSteps({
   /** The title, description and docs link, as in `ModalHeader`. */
   header: ReactNode;
   icon?: ReactNode;
+  iconTone?: ComponentProps<typeof ModalHeader>["iconTone"];
   steps: FormStep[];
   /** The last button: "Create agent". */
   submit: string;
@@ -129,7 +131,7 @@ export function FormSteps({
         if (steps.every((_, i) => passes(i)) && !disabled) onSubmit(e);
       }}
     >
-      <ModalHeader icon={icon}>
+      <ModalHeader icon={icon} {...(iconTone ? { iconTone } : {})}>
         {header}
         {steps.length > 1 && (
           <Stepper steps={steps.map((s) => s.name)} current={step} label={`${label} steps`} className="mt-3" />

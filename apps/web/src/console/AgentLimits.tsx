@@ -8,10 +8,21 @@ import { Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { LimitRule, Limits } from "@locksmith/control-plane-client";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+  FieldTitle,
+} from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { Label } from "@locksmith-hq/ui/label";
+import { RadioGroup, RadioGroupItem } from "@locksmith-hq/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@locksmith-hq/ui/select";
-import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
+import { FormSteps, type FormStep } from "./FormSteps";
+import { Modal, ModalDescription, ModalTitle } from "./Modal";
 
 type Effect = LimitRule["effect"];
 type Per = NonNullable<LimitRule["rate"]>["per"];
@@ -58,6 +69,49 @@ export function accessOf(limits: Limits | null | undefined): Access {
     mcp: limits.mcp ?? "deny",
   };
 }
+
+/** A choice that fits most agents, saved as ordinary limits. */
+export type Preset = "everything" | "read_only" | "deletes" | "every_time";
+export const PRESETS: Record<Preset, { name: string; about: string; rules: LimitRule[]; access: Access }> = {
+  everything: { name: "Everything", about: "It asks for nothing.", rules: [], access: OPEN },
+  read_only: {
+    name: "Read only, ask before changes",
+    about:
+      "GET, HEAD and OPTIONS calls, git clone and git fetch go through. Other calls, pushes, databases and cloud credentials wait for approval.",
+    rules: [{ effect: "allow", methods: ["GET", "HEAD", "OPTIONS"] }, { effect: "approve" }],
+    access: { git: "approve_push", databases: "approve", cloud: "approve", mcp: "rules" },
+  },
+  deletes: {
+    name: "Ask before deletes",
+    about:
+      "DELETE calls, pushes that delete or force, databases and cloud credentials wait for approval. Other calls and pushes go through.",
+    rules: [{ effect: "approve", methods: ["DELETE"] }, { effect: "allow" }],
+    access: { git: "approve_delete", databases: "approve", cloud: "approve", mcp: "rules" },
+  },
+  every_time: {
+    name: "Ask every time",
+    about: "Every HTTP call, push, database connection and cloud credential waits for approval.",
+    rules: [{ effect: "approve" }],
+    access: { git: "approve_push", databases: "approve", cloud: "approve", mcp: "rules" },
+  },
+};
+/** The choices that ask leave MCP tool calls to the servers' own rules, so say it wherever one is shown. */
+const MCP_HINT = "MCP servers follow their own access rules.";
+const PRESET_KEYS = Object.keys(PRESETS) as Preset[];
+
+/** The choice that limits are, or `custom` when they are none of them. */
+export function presetOf(limits: Limits | null | undefined): Preset | "custom" {
+  const access = accessOf(limits);
+  const rules = (limits?.rules ?? []).map(sameRule);
+  const is = (p: Preset) =>
+    KINDS.every((kind) => access[kind] === PRESETS[p].access[kind]) &&
+    rules.join() === PRESETS[p].rules.map(sameRule).join();
+  return PRESET_KEYS.find(is) ?? "custom";
+}
+
+/** A rule as text that is the same for two rules that match the same calls. */
+const sameRule = (r: LimitRule) =>
+  JSON.stringify([r.effect, [...(r.methods ?? [])].sort(), r.hosts ?? [], r.paths ?? [], r.rate ?? null]);
 
 /** "Git: Ask before every push". */
 const accessLine = <K extends keyof Access>(kind: K, access: Access) =>
@@ -133,20 +187,24 @@ export function AgentLimits({
   const [open, setOpen] = useState(false);
   const rules = limits?.rules ?? [];
   const access = accessOf(limits);
+  const preset = presetOf(limits);
+  const custom = preset === "custom";
   return (
     <section aria-labelledby="agent-limits" className="grid gap-3 border-t border-border p-4 text-[13px]">
       <header className="flex items-start justify-between gap-3">
         <div className="grid gap-0.5">
           <h3 id="agent-limits" className="m-0 flex items-center gap-2 text-[14px] font-semibold">
             Limits
-            {rules.length > 0 && <Badge variant="secondary">{rules.length}</Badge>}
+            {custom && rules.length > 0 && <Badge variant="secondary">{rules.length}</Badge>}
           </h3>
           <p className="m-0 text-muted-foreground">
-            {!limits
+            {preset === "everything"
               ? "None: it can make any call its access reaches."
-              : rules.length > 0
-                ? "The first rule that matches an HTTP call decides. A call that matches none is refused."
-                : "Any HTTP call its access reaches is allowed."}
+              : preset !== "custom"
+                ? `${PRESETS[preset].name}. ${PRESETS[preset].about} ${MCP_HINT}`
+                : rules.length > 0
+                  ? "The first rule that matches an HTTP call decides. A call that matches none is refused."
+                  : "Any HTTP call its access reaches is allowed."}
           </p>
         </div>
         <Button variant="outline" size="sm" type="button" onClick={() => setOpen(true)}>
@@ -154,7 +212,7 @@ export function AgentLimits({
           {limits ? "Change limits" : "Limit what this agent can do"}
         </Button>
       </header>
-      {rules.length > 0 && (
+      {custom && rules.length > 0 && (
         <ol className="m-0 grid list-none gap-1 p-0" aria-label={`Limits of ${agent}`}>
           {rules.map((r, i) => (
             <li key={i} className="rounded-[10px] border border-border px-3 py-2">
@@ -163,7 +221,7 @@ export function AgentLimits({
           ))}
         </ol>
       )}
-      {limits && (
+      {custom && (
         <ul className="m-0 grid list-none gap-1 p-0" aria-label={`Other access of ${agent}`}>
           {KINDS.map((kind) => (
             <li key={kind} className="rounded-[10px] border border-border px-3 py-2">
@@ -223,12 +281,20 @@ function LimitsModal({
 }) {
   const [rows, setRows] = useState<Row[]>(() => (limits?.rules ?? []).map(toRow));
   const [access, setAccess] = useState<Access>(() => accessOf(limits));
+  const [choice, setChoice] = useState<Preset | "custom">(() => presetOf(limits));
+  // Custom rules start from the choice they replace.
+  const choose = (next: Preset | "custom") => {
+    setChoice(next);
+    if (next === "custom") return;
+    setRows(PRESETS[next].rules.map(toRow));
+    setAccess(PRESETS[next].access);
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const checked = rows.map(toRule);
   const problem = checked.find((r): r is string => typeof r === "string");
   const set = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const save = async (next: Limits | null) => {
+  const send = async (next: Limits | null) => {
     setSaving(true);
     setError(null);
     try {
@@ -240,174 +306,206 @@ function LimitsModal({
       setSaving(false);
     }
   };
-  return (
-    <Modal wide onClose={onClose}>
-      <ModalHeader icon={logo} iconTone="plain">
-        <ModalTitle>Limit what {agent} can do</ModalTitle>
-        <ModalDescription>
-          These apply on top of the agent's access, and the stricter of the two wins. The gateway applies a change
-          within 10 seconds.
-        </ModalDescription>
-      </ModalHeader>
-      <form
-        id="agent-limits-form"
-        className="contents"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (problem) return;
-          // Nothing limited is the same as no limits.
-          const open = rows.length === 0 && KINDS.every((kind) => access[kind] === OPEN[kind]);
-          if (open && !limits) onClose();
-          else void save(open ? null : { v: 2, rules: checked as LimitRule[], ...access });
-        }}
-      >
-        <ModalBody className="grid gap-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            {KINDS.map((kind) => (
-              <AccessChoice
-                key={kind}
-                kind={kind}
-                value={access[kind]}
-                onChange={(v) => setAccess((a) => ({ ...a, [kind]: v }))}
-              />
-            ))}
-          </div>
-          <div className="grid gap-0.5 border-t border-border pt-3">
-            <h3 className="m-0 text-[14px] font-semibold">HTTP calls</h3>
+  const save = () => {
+    // Nothing limited is the same as no limits.
+    const open = rows.length === 0 && KINDS.every((kind) => access[kind] === OPEN[kind]);
+    if (open && !limits) onClose();
+    else void send(open ? null : { v: 2, rules: checked as LimitRule[], ...access });
+  };
+  const steps: FormStep[] = [
+    {
+      name: "Choice",
+      body: (
+        <>
+          <FieldSet>
+            <FieldLegend variant="label">What it can do without asking</FieldLegend>
+            <RadioGroup
+              value={choice}
+              onValueChange={(v) => choose(v as Preset | "custom")}
+              aria-label="What it can do without asking"
+            >
+              {[
+                ...PRESET_KEYS.map((p) => [p, PRESETS[p].name, PRESETS[p].about] as const),
+                ["custom", "Custom rules", "Your own rules by method, host and path, with rates."] as const,
+              ].map(([v, name, about]) => (
+                <FieldLabel key={v} htmlFor={`limits-choice-${v}`}>
+                  <Field orientation="horizontal">
+                    <FieldContent>
+                      <FieldTitle>{name}</FieldTitle>
+                      <FieldDescription>{about}</FieldDescription>
+                    </FieldContent>
+                    <RadioGroupItem value={v} id={`limits-choice-${v}`} />
+                  </Field>
+                </FieldLabel>
+              ))}
+            </RadioGroup>
+          </FieldSet>
+          {choice !== "custom" && choice !== "everything" && (
             <p className="m-0 text-[13px] text-muted-foreground">
-              {rows.length === 0
-                ? "Any call is allowed. Add a rule to limit them."
-                : "Leave a field empty to match any. The first rule that matches decides, and a call that matches none is refused."}
-            </p>
-          </div>
-          <ol className="m-0 grid list-none gap-3 p-0">
-            {rows.map((row, i) => (
-              <li key={i} className="grid gap-3 rounded-[10px] border border-border p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-semibold">Rule {i + 1}</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    type="button"
-                    aria-label={`Remove rule ${i + 1}`}
-                    onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}
-                  >
-                    <Trash2 />
-                  </Button>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="grid gap-1.5">
-                    <Label htmlFor={`limit-effect-${i}`}>Then</Label>
-                    <Select value={row.effect} onValueChange={(v) => set(i, { effect: v as Effect })}>
-                      <SelectTrigger id={`limit-effect-${i}`} className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {(Object.keys(EFFECT) as Effect[]).map((e) => (
-                          <SelectItem key={e} value={e}>
-                            {EFFECT[e]}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Label htmlFor={`limit-methods-${i}`}>Methods</Label>
-                    <Input
-                      id={`limit-methods-${i}`}
-                      placeholder="Any, or GET, POST"
-                      value={row.methods}
-                      onChange={(e) => set(i, { methods: e.target.value })}
-                    />
-                  </div>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="grid gap-1.5">
-                    <Label htmlFor={`limit-hosts-${i}`}>Hosts</Label>
-                    <Input
-                      id={`limit-hosts-${i}`}
-                      placeholder="Any, or api.github.com, *.slack.com"
-                      value={row.hosts}
-                      onChange={(e) => set(i, { hosts: e.target.value })}
-                    />
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Label htmlFor={`limit-paths-${i}`}>Paths</Label>
-                    <Input
-                      id={`limit-paths-${i}`}
-                      placeholder="Any, or /repos/*"
-                      value={row.paths}
-                      onChange={(e) => set(i, { paths: e.target.value })}
-                    />
-                  </div>
-                </div>
-                {row.effect === "allow" && (
-                  <div className="grid grid-cols-[120px_160px] items-end gap-3">
-                    <div className="grid gap-1.5">
-                      <Label htmlFor={`limit-max-${i}`}>At most</Label>
-                      <Input
-                        id={`limit-max-${i}`}
-                        inputMode="numeric"
-                        placeholder="No cap"
-                        value={row.max}
-                        onChange={(e) => set(i, { max: e.target.value })}
-                      />
-                    </div>
-                    <Select value={row.per} onValueChange={(v) => set(i, { per: v as Per })}>
-                      <SelectTrigger aria-label={`Calls per, rule ${i + 1}`} className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {(Object.keys(PER) as Per[]).map((p) => (
-                          <SelectItem key={p} value={p}>
-                            calls {PER[p]}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ol>
-          <Button
-            variant="outline"
-            size="sm"
-            type="button"
-            className="justify-self-start"
-            disabled={rows.length >= 32}
-            onClick={() => setRows((rs) => [...rs, blank()])}
-          >
-            <Plus />
-            Add a rule
-          </Button>
-          {(problem || error) && (
-            <p role="alert" className="m-0 text-[13px] text-(--destructive-text)">
-              {problem ?? error}
+              A method is a hint: some services change things on GET, and many read with POST. For those, use custom
+              rules. {MCP_HINT}
             </p>
           )}
-        </ModalBody>
-      </form>
-      <ModalFooter className="flex-wrap">
-        {limits && (
-          <Button
-            variant="ghost"
-            type="button"
-            className="mr-auto text-(--destructive-text)"
-            disabled={saving}
-            onClick={() => void save(null)}
-          >
-            Remove all limits
-          </Button>
-        )}
-        {/* The same order as every form: Cancel, then the action at the right end. */}
-        <Button variant="outline" type="button" onClick={onClose}>
-          Cancel
-        </Button>
-        <Button type="submit" form="agent-limits-form" disabled={saving || !!problem}>
-          Save limits
-        </Button>
-      </ModalFooter>
+        </>
+      ),
+    },
+    ...(choice === "custom"
+      ? [
+          {
+            name: "Other access",
+            body: (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {KINDS.map((kind) => (
+                  <AccessChoice
+                    key={kind}
+                    kind={kind}
+                    value={access[kind]}
+                    onChange={(v) => setAccess((a) => ({ ...a, [kind]: v }))}
+                  />
+                ))}
+              </div>
+            ),
+          },
+          {
+            name: "HTTP calls",
+            body: (
+              <>
+                <p className="m-0 text-[13px] text-muted-foreground">
+                  {rows.length === 0
+                    ? "Any call is allowed. Add a rule to limit them."
+                    : "Leave a field empty to match any. The first rule that matches decides, and a call that matches none is refused."}
+                </p>
+                <ol className="m-0 grid list-none gap-3 p-0">
+                  {rows.map((row, i) => (
+                    <li key={i} className="grid gap-3 rounded-[10px] border border-border p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-semibold">Rule {i + 1}</span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          type="button"
+                          aria-label={`Remove rule ${i + 1}`}
+                          onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid gap-1.5">
+                          <Label htmlFor={`limit-effect-${i}`}>Then</Label>
+                          <Select value={row.effect} onValueChange={(v) => set(i, { effect: v as Effect })}>
+                            <SelectTrigger id={`limit-effect-${i}`} className="w-full">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {(Object.keys(EFFECT) as Effect[]).map((e) => (
+                                <SelectItem key={e} value={e}>
+                                  {EFFECT[e]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="grid gap-1.5">
+                          <Label htmlFor={`limit-methods-${i}`}>Methods</Label>
+                          <Input
+                            id={`limit-methods-${i}`}
+                            placeholder="Any, or GET, POST"
+                            value={row.methods}
+                            onChange={(e) => set(i, { methods: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid gap-1.5">
+                          <Label htmlFor={`limit-hosts-${i}`}>Hosts</Label>
+                          <Input
+                            id={`limit-hosts-${i}`}
+                            placeholder="Any, or api.github.com, *.slack.com"
+                            value={row.hosts}
+                            onChange={(e) => set(i, { hosts: e.target.value })}
+                          />
+                        </div>
+                        <div className="grid gap-1.5">
+                          <Label htmlFor={`limit-paths-${i}`}>Paths</Label>
+                          <Input
+                            id={`limit-paths-${i}`}
+                            placeholder="Any, or /repos/*"
+                            value={row.paths}
+                            onChange={(e) => set(i, { paths: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                      {row.effect === "allow" && (
+                        <div className="grid grid-cols-[120px_160px] items-end gap-3">
+                          <div className="grid gap-1.5">
+                            <Label htmlFor={`limit-max-${i}`}>At most</Label>
+                            <Input
+                              id={`limit-max-${i}`}
+                              inputMode="numeric"
+                              placeholder="No cap"
+                              value={row.max}
+                              onChange={(e) => set(i, { max: e.target.value })}
+                            />
+                          </div>
+                          <Select value={row.per} onValueChange={(v) => set(i, { per: v as Per })}>
+                            <SelectTrigger aria-label={`Calls per, rule ${i + 1}`} className="w-full">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {(Object.keys(PER) as Per[]).map((p) => (
+                                <SelectItem key={p} value={p}>
+                                  calls {PER[p]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  className="justify-self-start"
+                  disabled={rows.length >= 32}
+                  onClick={() => setRows((rs) => [...rs, blank()])}
+                >
+                  <Plus />
+                  Add a rule
+                </Button>
+              </>
+            ),
+          },
+        ]
+      : []),
+  ];
+  return (
+    <Modal wide onClose={onClose}>
+      <FormSteps
+        label="Limits"
+        icon={logo}
+        iconTone="plain"
+        header={
+          <>
+            <ModalTitle>Limit what {agent} can do</ModalTitle>
+            <ModalDescription>
+              These apply on top of the agent's access, and the stricter of the two wins. The gateway applies a change
+              within 10 seconds.
+            </ModalDescription>
+          </>
+        }
+        steps={steps}
+        submit="Save limits"
+        busy={saving}
+        disabled={!!problem}
+        error={problem ?? error}
+        editing={!!limits}
+        className="gap-3"
+        onSubmit={save}
+      />
     </Modal>
   );
 }

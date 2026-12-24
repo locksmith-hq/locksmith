@@ -50,8 +50,24 @@ credentials are visible to the process that receives them for their lifetime, so
 
 ## Limit what an agent can do
 
-An agent's limits have a choice for each kind of access that is not an HTTP call. Open the agent in the console and
-choose **Limit what this agent can do**.
+Open the agent in the console, choose **Limit what this agent can do**, and pick what it can do without asking:
+
+| Choice | What goes through | What waits for approval |
+|---|---|---|
+| Everything | Everything its access reaches | Nothing |
+| Read only, ask before changes | `GET`, `HEAD` and `OPTIONS` calls, `git clone` and `git fetch` | Other calls, every push, databases and cloud credentials |
+| Ask before deletes | Other calls and pushes | `DELETE` calls, pushes that delete or force, databases and cloud credentials |
+| Ask every time | `git clone` and `git fetch` | Every call, every push, databases and cloud credentials |
+| Custom rules | What your rules allow | What your rules ask for |
+
+The choices go by HTTP method. Some services change things on `GET`, and many read with `POST`, so use custom rules for
+those.
+
+None of these choices holds a call to an MCP server's tool: each server's own access rules decide that. To keep an agent
+off MCP servers, use custom rules and refuse them.
+
+Custom rules match [HTTP calls](./http-relay.md#ask-before-a-call) by method, host and path. Access that is not an HTTP
+call has a choice for each kind:
 
 | Access | Choices |
 |---|---|

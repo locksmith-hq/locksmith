@@ -206,6 +206,18 @@ const FORMS: Form[] = [
       await measure();
     },
   },
+  {
+    file: "pages/McpToolChanges.tsx",
+    name: "Add a change exception",
+    at: "#/access/mcp-servers/srv-github/settings",
+    open: ["Add a change exception"],
+    fill: async (form, page, measure) => {
+      await form.getByRole("button", { name: "Add exception" }).click();
+      await expect(form.getByText("Choose who the exception is for.")).toBeVisible();
+      await measure();
+      void page;
+    },
+  },
   { file: "pages/certs.tsx", name: "New authority", at: "#/app/certs/authorities", open: ["New authority"] },
   { file: "pages/certs.tsx", name: "Issue a certificate", at: "#/app/certs/certificates", open: ["Issue certificate"] },
   { file: "pages/lifecycle.tsx", name: "Add a sync", at: "#/projects/acme-api/integrations", open: ["Add sync"] },

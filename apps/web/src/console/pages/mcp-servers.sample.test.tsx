@@ -167,6 +167,50 @@ test("settings are saved together, can be undone, and turn the server off", asyn
   await waitFor(() => expect(say).toHaveBeenLastCalledWith("Team notes archive is off: agents lose its tools at once"));
 });
 
+test("an admin keeps calls running on a kind of change, and holds or frees some agents", async () => {
+  open(`${GITHUB}/settings`);
+  const card = async () => screen.findByRole("region", { name: "When a tool changes" });
+  for (const kind of ["Description", "Breaking schema change", "Server hints"])
+    expect(within(await card()).getByRole("combobox", { name: `${kind}: what happens` })).toHaveTextContent(
+      "Hold calls",
+    );
+  await pick("Description: what happens", "Keep running");
+  await waitFor(() => expect(say).toHaveBeenLastCalledWith("Description: keep running on GitHub"));
+  await waitFor(async () =>
+    expect(within(await card()).getByRole("combobox", { name: /^Description/ })).toHaveTextContent("Keep running"),
+  );
+
+  await user.click(within(await card()).getByRole("button", { name: "Add a change exception" }));
+  const form = await screen.findByRole("form", { name: "Add a change exception" });
+  const add = within(form).getByRole("button", { name: "Add exception" });
+  await user.click(add);
+  expect(within(form).getByText("Choose who the exception is for.")).toBeInTheDocument();
+  await pick("Agent", "ci-deploy");
+  await user.click(add);
+  expect(within(form).getByText("There is already an exception for them.")).toBeInTheDocument();
+  // A group's exception is part of a plan the sample does not have.
+  await pick("For", /A group's agents/);
+  expect(add).toBeDisabled();
+  await pick("For", "All users' agents");
+  // It starts as the opposite of the server's setting.
+  expect(within(form).getByRole("combobox", { name: "Description" })).toHaveTextContent("Hold calls");
+  expect(within(form).getByRole("combobox", { name: "Server hints" })).toHaveTextContent("Keep running");
+  await user.click(add);
+  await waitFor(() => expect(say).toHaveBeenLastCalledWith("Exception added"));
+  const row = () => screen.getByRole("row", { name: /^All users' agents/ });
+  await waitFor(() => expect(row()).toBeInTheDocument());
+
+  await user.click(within(row()).getByRole("button"));
+  await user.click(await screen.findByRole("menuitem", { name: "Change" }));
+  await pick("Server hints", "Hold calls");
+  await user.click(screen.getByRole("button", { name: "Save exception" }));
+  await waitFor(() => expect(row()).toHaveTextContent(/Hold calls.*Keep running.*Hold calls/));
+  await user.click(within(row()).getByRole("button"));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  await waitFor(() => expect(say).toHaveBeenLastCalledWith("Exception deleted for all users' agents"));
+  await waitFor(() => expect(screen.queryByRole("row", { name: /^All users' agents/ })).toBeNull());
+});
+
 test("Check now says whether the server answered", async () => {
   open(`${GITHUB}/tools`);
   await user.click(await screen.findByRole("button", { name: /Check now|Check connection/ }));

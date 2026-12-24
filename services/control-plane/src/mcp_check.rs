@@ -37,6 +37,8 @@ pub struct CheckedTool {
     pub read_only_hint: Option<bool>,
     #[serde(default)]
     pub destructive_hint: Option<bool>,
+    #[serde(default)]
+    pub input_schema: Option<serde_json::Value>,
 }
 
 /// What the check found.

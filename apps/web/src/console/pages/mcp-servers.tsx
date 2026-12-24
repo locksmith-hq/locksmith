@@ -60,7 +60,6 @@ import {
   ago,
   members,
   plural,
-  projects,
   secrets,
   warn,
   type PageProps,
@@ -79,6 +78,7 @@ import {
   GRANT_MAX,
   GRANT_MAX_ABOUT,
   HIDE_ALL,
+  HOLD_ALL,
   PLAN_FEATURE,
   KIND_CHOICES,
   OPERATIONS,
@@ -130,6 +130,10 @@ import {
   toolsInReviewOrder,
   toolsToReview,
   changedSinceReview,
+  changesSinceReview,
+  hintsText,
+  holdsChanges,
+  lastChange,
   disconnectedSince,
   toolsLabel,
   type Effect,
@@ -145,6 +149,7 @@ import { AccountsTab, sampleAccounts } from "./McpAccounts";
 import { McpSignIn } from "./McpSignIn";
 import { SecretPicker } from "./secret-picker";
 import { ServerLogo } from "./mcp-logo";
+import { SubjectDropdown, ToolChangesCard } from "./McpToolChanges";
 import { McpDirectory } from "./mcp-directory";
 
 const BASE = "#/access/mcp-servers";
@@ -287,6 +292,7 @@ const sampleApi: Api = {
       credential_hidden: false,
       my_sign_in: body.credential.auth === "oauth" ? "connected" : null,
       user_input: { forms: true, links: false, link_domains: [], dynamic_skills: false },
+      when_tool_changes: HOLD_ALL,
       created_by: viewer()?.email ?? null,
       created_at: now(),
       updated_at: now(),
@@ -314,6 +320,14 @@ const sampleApi: Api = {
       ...(p.project_grant_max != null ? { project_grant_max: p.project_grant_max } : {}),
       ...(p.default_access != null ? { default_access: p.default_access } : {}),
       ...(p.user_input != null ? { user_input: p.user_input } : {}),
+      ...(p.when_tool_changes != null
+        ? {
+            when_tool_changes: {
+              ...p.when_tool_changes,
+              exceptions: p.when_tool_changes.exceptions.map((e) => ({ ...e, subject_id: e.subject_id ?? null })),
+            },
+          }
+        : {}),
       ...(c
         ? {
             auth: c.auth,
@@ -368,7 +382,7 @@ const sampleApi: Api = {
   reviewMcpTool: async (id, name, risk) => {
     const t = sampleRows().tools[id]?.find((x) => x.name === name);
     if (!t) return Promise.reject(new Error("No such tool."));
-    Object.assign(t, { risk, reviewed_by: viewer()?.email ?? null, reviewed_at: now(), changed_at: null });
+    Object.assign(t, { risk, reviewed_by: viewer()?.email ?? null, reviewed_at: now() });
     return { ...t };
   },
   listMcpRules: async (id) => [...(sampleRows().rules[id] ?? [])],
@@ -1311,7 +1325,8 @@ const KINDS = {
     column: "Tool",
     one: "tool",
     empty: "No tools seen yet. They appear the first time an agent lists this server's tools through the gateway.",
-    changed: "Changed, calls held",
+    held: "Changed, calls held",
+    running: "Changed, calls running",
   },
   skill: {
     title: "Skills",
@@ -1319,7 +1334,8 @@ const KINDS = {
     one: "skill",
     empty:
       "No skills seen yet. They appear the first time an agent lists this server's skills through the gateway. A skill is instructions and files an agent reads, so a rule allows or hides it by the name skill.<name>.",
-    changed: "New version, hidden",
+    held: "New version, hidden",
+    running: "New version, hidden",
   },
 } as const;
 
@@ -1338,7 +1354,7 @@ function ToolsTab({
 }) {
   const admin = setsRules();
   const words = KINDS[kind];
-  const notices = kind === "skill" ? skillNotices(tools, admin) : toolNotices(tools, admin);
+  const notices = kind === "skill" ? skillNotices(tools, admin) : toolNotices(tools, admin, server.when_tool_changes);
   const review = (t: McpServerTool, risk: McpToolRisk) =>
     call((r) => r.reviewMcpTool(server.id, t.name, risk)).then(
       (next) => {
@@ -1396,22 +1412,19 @@ function ToolsTab({
                         <span className="mono strong">{skillName(t)}</span>
                         {t.title && <span className="text-xs text-muted-foreground">{t.title}</span>}
                         {/* The server's own words about the tool: shown as plain text, never as markup. */}
-                        {changedSinceReview(t) ? (
-                          <>
-                            <span>
-                              <Pill tone="warning" title={`Changed ${ago(secs(t.changed_at!))}`}>
-                                {words.changed}
-                              </Pill>
-                            </span>
-                            <DescriptionChange before={t.previous_description} now={t.description} />
-                          </>
-                        ) : (
-                          t.description && (
-                            <ClampedText className="max-w-prose text-xs text-muted-foreground">
-                              {t.description}
-                            </ClampedText>
-                          )
+                        {changedSinceReview(t) && (
+                          <span>
+                            <Pill tone="warning" title={`Changed ${ago(secs(lastChange(t)!))}`}>
+                              {holdsChanges(server.when_tool_changes, t) ? words.held : words.running}
+                            </Pill>
+                          </span>
                         )}
+                        {t.description && !changesSinceReview(t).includes("description") && (
+                          <ClampedText className="max-w-prose text-xs text-muted-foreground">
+                            {t.description}
+                          </ClampedText>
+                        )}
+                        <ToolChange tool={t} />
                       </span>
                     </TableCell>
                     <TableCell>
@@ -1453,6 +1466,16 @@ function ToolsTab({
                       ) : (
                         <span className="grid justify-items-start gap-1">
                           {t.reviewed_at ? `${personName(t.reviewed_by)}, ${ago(secs(t.reviewed_at))}` : "—"}
+                          {admin && changedSinceReview(t) && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-label={`Confirm ${skillName(t)} as ${operationLabel(t.risk)}`}
+                              onClick={() => void review(t, t.risk)}
+                            >
+                              Confirm
+                            </Button>
+                          )}
                           {above && (
                             <Pill
                               tone="warning"
@@ -1475,26 +1498,52 @@ function ToolsTab({
   );
 }
 
-/** A changed tool's old description next to its new one, so a review sees what changed. Plain text only. */
-function DescriptionChange({ before, now }: { before: string | null; now: string | null }) {
-  // An unknown old text (recorded before the console kept it) is not an empty one.
-  const line = (label: string, text: string | null, none: string) => (
+/** What the server changed on a tool since its review, old next to new. The server's words, so plain text only. */
+function ToolChange({ tool: t }: { tool: McpServerTool }) {
+  const changes = changesSinceReview(t);
+  if (changes.length === 0) return null;
+  const line = (label: string, text: ReactNode) => (
     <span className="grid gap-0.5">
       <span className="text-xs font-medium text-muted-foreground">{label}</span>
-      {text == null ? (
-        <span className="text-xs text-muted-foreground">{none}</span>
-      ) : (
-        <ClampedText className="max-w-prose text-xs">{text}</ClampedText>
-      )}
+      {text}
     </span>
   );
+  const quiet = (text: string) => <span className="text-xs text-muted-foreground">{text}</span>;
+  const words = (text: string | null, none: string) =>
+    text == null ? quiet(none) : <ClampedText className="max-w-prose text-xs">{text}</ClampedText>;
   return (
     <span
       className="mt-1 grid max-w-prose gap-2 rounded-md border border-border bg-background p-2"
-      data-slot="description-change"
+      data-slot="tool-change"
     >
-      {line("Before", before, "Not recorded")}
-      {line("Now", now, "No description")}
+      {changes.includes("description") && (
+        <>
+          {/* An unknown old text (recorded before the console kept it) is not an empty one. */}
+          {line("Description before", words(t.previous_description, "Not recorded"))}
+          {line("Description now", words(t.description, "No description"))}
+        </>
+      )}
+      {changes.includes("schema") &&
+        line(
+          "Schema",
+          t.schema_changes.length === 0 ? (
+            quiet("Changed in a way that may refuse calls")
+          ) : (
+            <ul className="m-0 grid list-none gap-0.5 p-0">
+              {t.schema_changes.map((c) => (
+                <li key={c} className="mono text-xs [overflow-wrap:anywhere]">
+                  {c}
+                </li>
+              ))}
+            </ul>
+          ),
+        )}
+      {changes.includes("hints") && (
+        <>
+          {line("Hints before", words(hintsText(t.previous_read_only_hint, t.previous_destructive_hint), ""))}
+          {line("Hints now", words(hintsText(t.read_only_hint, t.destructive_hint), ""))}
+        </>
+      )}
     </span>
   );
 }
@@ -1597,49 +1646,8 @@ function RuleModal({
           </Option>
         ))}
       </Dropdown>
-      {f.subjectKind === "agent" && (
-        <Dropdown
-          aria-label="Agent"
-          placeholder="Pick an agent"
-          value={f.subjectId}
-          onChange={(subjectId) => set({ subjectId })}
-        >
-          {agents.map((a) => (
-            <Option key={a.name} value={a.name}>
-              {a.name}
-            </Option>
-          ))}
-        </Dropdown>
-      )}
-      {f.subjectKind === "user" && (
-        <Dropdown
-          aria-label="User"
-          placeholder="Pick a user"
-          value={f.subjectId}
-          onChange={(subjectId) => set({ subjectId })}
-        >
-          {members
-            .filter((m) => m.email)
-            .map((m) => (
-              <Option key={m.email} value={m.email}>
-                {m.name} ({m.email})
-              </Option>
-            ))}
-        </Dropdown>
-      )}
-      {f.subjectKind === "project" && (
-        <Dropdown
-          aria-label="Project"
-          placeholder="Pick a project"
-          value={f.subjectId}
-          onChange={(subjectId) => set({ subjectId })}
-        >
-          {projects.map((p) => (
-            <Option key={p.id} value={p.id}>
-              {p.id}
-            </Option>
-          ))}
-        </Dropdown>
+      {f.subjectKind !== "group" && (
+        <SubjectDropdown kind={f.subjectKind} value={f.subjectId} onChange={(subjectId) => set({ subjectId })} />
       )}
       {f.subjectKind === "group" && !groupBlocked && !groupForm && (
         <Input
@@ -2320,8 +2328,9 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
       on = false;
     };
   }, [server.id, agent, rules]);
-  const decidedBy = (ruleId: string | null, reason: string | null) => {
-    const r = ruleId ? rules.find((x) => x.id === ruleId) : undefined;
+  const decidedBy = ({ rule_id, reason, held_for_change }: McpAccessCheck["tools"][number]) => {
+    if (held_for_change) return "It changed since its review.";
+    const r = rule_id ? rules.find((x) => x.id === rule_id) : undefined;
     if (r) return `${ruleLabel(r)}, for ${subjectInText(r, subjectName)}`;
     return reasonLabel(reason) || "—";
   };
@@ -2390,7 +2399,7 @@ function CheckTab({ server, rules }: { server: McpServer; rules: McpRule[] }) {
                           {decisionLabel(t.decision)}
                         </Badge>
                       </TableCell>
-                      <TableCell className="small text-muted-foreground">{decidedBy(t.rule_id, t.reason)}</TableCell>
+                      <TableCell className="small text-muted-foreground">{decidedBy(t)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -2509,6 +2518,13 @@ function SettingsTab({
           <Switch label="Server on" checked={server.enabled} onChange={(on) => void toggle(on)} />
         </ItemActions>
       </Item>
+      <ToolChangesCard
+        server={server}
+        subjectId={subjectId}
+        subjectName={subjectName}
+        say={say}
+        save={(when_tool_changes) => call((r) => r.updateMcpServer(server.id, { when_tool_changes })).then(setServer)}
+      />
       {/* The form in one card, the same surface as the switch above it, so no field floats on the page. */}
       <Card variant="panel" className="max-w-2xl p-6">
         <form className="grid gap-6" onSubmit={save} aria-label="Server settings" noValidate>
@@ -2644,7 +2660,7 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
   const plainTools = tools.filter((t) => !isSkill(t));
   const skills = tools.filter(isSkill);
   const unreviewed = (k: "tools" | "skills") =>
-    (k === "tools" ? plainTools : skills).filter((t) => t.risk === "unreviewed").length;
+    (k === "tools" ? plainTools : skills).filter((t) => t.risk === "unreviewed" || changedSinceReview(t)).length;
   const [checking, setChecking] = useState(false);
   const checkNow = () => {
     if (!server) return;

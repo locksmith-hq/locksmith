@@ -88,6 +88,7 @@ impl FakeCheck {
                 description: Some(format!("{n} does one thing")),
                 read_only_hint: Some(true),
                 destructive_hint: None,
+                input_schema: None,
             })
             .collect();
         *self.answer.lock().unwrap() = Some(Outcome::Tools(tools));

@@ -361,6 +361,9 @@ export const apiIdOf = (kind: "agent" | "member" | "project" | "group", key: str
 export const apiNameOf = (kind: "agent" | "member" | "project" | "group", value: string): string | undefined =>
   [...ids[kind]].find(([, v]) => v === value)?.[0];
 
+/** The names of the groups the console knows: those its members are in. */
+export const groupNames = (): string[] => [...ids.group.keys()].sort((a, b) => a.localeCompare(b));
+
 /** A user's public id (`usr_...`) by their email, when the console knows them as a member. */
 export const userIdOf = (email: string): string | undefined => ids.member.get(email);
 /** The email of the member with public id `userId`, when the console knows them. */

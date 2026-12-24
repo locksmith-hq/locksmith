@@ -44,7 +44,7 @@ use crate::authz::Permission;
 use crate::db::sql::{self, PgRow, Row};
 use crate::gateway_binding_spec as spec;
 use crate::mcp_access::{
-    self, DefaultEffect, Defaults, Effect, Risk, Subject, TierDefaults, Tools,
+    self, DefaultEffect, Defaults, Effect, OnChange, Risk, Subject, TierDefaults, Tools,
 };
 use crate::mcp_catalog;
 use crate::mcp_check;
@@ -190,6 +190,8 @@ pub struct McpServer {
     pub my_sign_in: Option<mcp_oauth::McpMySignIn>,
     /// What the server may ask the agent's user mid-call (MCP 2026-07-28 elicitation), passed on by Smith MCP.
     pub user_input: UserInput,
+    /// What happens to agents' calls when one of the server's tools changes.
+    pub when_tool_changes: McpChangePolicy,
     #[schema(required = true)]
     pub created_by: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339")]
@@ -214,6 +216,197 @@ pub struct UserInput {
     /// Serve the server's skills whose files have no digests to check (`dynamic`). Required like the others: the
     /// object replaces the stored one whole, so leaving it out never turns it off unnoticed.
     pub dynamic_skills: bool,
+}
+
+/// What a server does with agents' calls to a tool that changed since its review, until someone reviews it again. `hold`
+/// makes a call the access rules allow wait for a person (hidden on a plan without per-call approvals); `run` decides
+/// as if nothing changed. It holds the agents of owners and admins too, whose calls otherwise need no approval. A
+/// changed skill always waits for a review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct McpChangePolicy {
+    /// The tool's description changed.
+    pub description: OnChange,
+    /// Its input schema changed so that a call that worked may be refused: a parameter removed, now required, or with
+    /// another type or fewer allowed values. A new parameter that need not be sent is no such change.
+    pub schema: OnChange,
+    /// The server changed, added or removed its read-only or destructive hint.
+    pub hints: OnChange,
+    /// Who gets something else, one entry per subject. The most specific one decides: agent, then user, then group and
+    /// project, then the kind of agent; at one level a hold wins. Empty for a caller who does not run the server.
+    pub exceptions: Vec<McpChangeException>,
+}
+
+/// What the agents of one subject get when a tool changes, in place of the server's own setting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct McpChangeException {
+    pub subject_kind: SubjectKind,
+    #[schema(required = true)]
+    pub subject_id: Option<Uuid>,
+    pub description: OnChange,
+    pub schema: OnChange,
+    pub hints: OnChange,
+}
+
+/// The change settings as a client sends them: they replace the stored ones whole.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpChangePolicyBody {
+    pub description: OnChange,
+    pub schema: OnChange,
+    pub hints: OnChange,
+    #[schema(max_items = 50)]
+    pub exceptions: Vec<McpChangeExceptionBody>,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpChangeExceptionBody {
+    /// Any kind but `everyone`, whose setting is the server's own.
+    pub subject_kind: SubjectKind,
+    /// Required for `user`, `group`, `project` and `agent`: the person, group, project or agent's id.
+    pub subject_id: Option<String>,
+    pub description: OnChange,
+    pub schema: OnChange,
+    pub hints: OnChange,
+}
+
+/// Most change exceptions one server has.
+const MAX_CHANGE_EXCEPTIONS: usize = 50;
+
+impl McpChangePolicyBody {
+    /// The settings with each subject as a uuid of this org, checked.
+    async fn resolve(
+        self,
+        c: &mut PgConnection,
+        org_id: Uuid,
+        current: &McpChangePolicy,
+    ) -> Result<McpChangePolicy, ApiError> {
+        let groups = crate::plans::read(c, org_id)
+            .await?
+            .has(ls_entitlements::Feature::Groups);
+        if self.exceptions.len() > MAX_CHANGE_EXCEPTIONS {
+            return Err(ApiError::validation(format!(
+                "`exceptions` holds at most {MAX_CHANGE_EXCEPTIONS} entries"
+            )));
+        }
+        let mut seen = BTreeSet::new();
+        let mut exceptions = Vec::with_capacity(self.exceptions.len());
+        for e in self.exceptions {
+            if e.subject_kind == SubjectKind::Everyone {
+                return Err(ApiError::validation(
+                    "an exception is for some agents: everyone gets the server's own setting",
+                ));
+            }
+            if e.subject_kind.takes_id() != e.subject_id.is_some() {
+                return Err(ApiError::validation(
+                    "`subject_id` is required for user, group, project and agent, and taken by no other kind",
+                ));
+            }
+            let subject_id = subject_uuid(c, e.subject_kind, e.subject_id.as_deref()).await?;
+            require_subject(c, e.subject_kind, subject_id).await?;
+            // One kept from before the plan ended may stay.
+            let kept = current
+                .exceptions
+                .iter()
+                .any(|k| k.subject_kind == e.subject_kind && k.subject_id == subject_id);
+            if e.subject_kind == SubjectKind::Group && !groups && !kept {
+                return Err(plan_groups());
+            }
+            if !seen.insert((e.subject_kind.as_str(), subject_id)) {
+                return Err(ApiError::validation(
+                    "`exceptions` names the same subject twice",
+                ));
+            }
+            exceptions.push(McpChangeException {
+                subject_kind: e.subject_kind,
+                subject_id,
+                description: e.description,
+                schema: e.schema,
+                hints: e.hints,
+            });
+        }
+        Ok(McpChangePolicy {
+            description: self.description,
+            schema: self.schema,
+            hints: self.hints,
+            exceptions,
+        })
+    }
+}
+
+impl McpChangePolicy {
+    /// The settings as the evaluator reads them.
+    fn eval(&self) -> Result<mcp_access::ChangePolicy, ApiError> {
+        Ok(mcp_access::ChangePolicy {
+            everyone: mcp_access::ChangeActions {
+                description: self.description,
+                schema: self.schema,
+                hints: self.hints,
+            },
+            exceptions: self
+                .exceptions
+                .iter()
+                .map(|e| {
+                    Ok::<_, ApiError>((
+                        subject_of(e.subject_kind, e.subject_id)?,
+                        mcp_access::ChangeActions {
+                            description: e.description,
+                            schema: e.schema,
+                            hints: e.hints,
+                        },
+                    ))
+                })
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    fn from_row(r: &PgRow) -> Result<Self, ApiError> {
+        let one = |col: &str| -> Result<OnChange, ApiError> {
+            let v: String = r.try_get(col)?;
+            OnChange::parse(&v).ok_or_else(|| ApiError::bare(Kind::Internal))
+        };
+        let exceptions: String = r.try_get("change_exceptions")?;
+        Ok(Self {
+            description: one("on_description_change")?,
+            schema: one("on_schema_change")?,
+            hints: one("on_hints_change")?,
+            exceptions: serde_json::from_str(&exceptions)
+                .map_err(|_| ApiError::bare(Kind::Internal))?,
+        })
+    }
+}
+
+/// Replaces a server's change exceptions.
+async fn save_change_exceptions(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    server_id: Uuid,
+    exceptions: &[McpChangeException],
+) -> Result<(), ApiError> {
+    sql::query("DELETE FROM mcp_change_exceptions WHERE server_id = $1")
+        .bind(server_id)
+        .execute(&mut *c)
+        .await?;
+    for e in exceptions {
+        let id_for = |kind: SubjectKind| e.subject_id.filter(|_| e.subject_kind == kind);
+        sql::query(
+            "INSERT INTO mcp_change_exceptions (org_id, server_id, subject_kind, user_id, group_id, project_id, \
+               agent_id, on_description, on_schema, on_hints) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        )
+        .bind(org_id)
+        .bind(server_id)
+        .bind(e.subject_kind.as_str())
+        .bind(id_for(SubjectKind::User))
+        .bind(id_for(SubjectKind::Group))
+        .bind(id_for(SubjectKind::Project))
+        .bind(id_for(SubjectKind::Agent))
+        .bind(e.description.as_str())
+        .bind(e.schema.as_str())
+        .bind(e.hints.as_str())
+        .execute(&mut *c)
+        .await?;
+    }
+    Ok(())
 }
 
 /// Most link hosts one server allows.
@@ -380,6 +573,8 @@ pub struct McpServerPatch {
     pub default_access: Option<Defaults>,
     /// Owners, admins and the server's stewards change it.
     pub user_input: Option<UserInput>,
+    /// Owners and admins change it.
+    pub when_tool_changes: Option<McpChangePolicyBody>,
 }
 
 macro_rules! server_columns {
@@ -388,7 +583,13 @@ macro_rules! server_columns {
          require_secret_grant, enabled, project_grant_max, steward_group_id, icon, check_outcome, checked_at, \
          disconnected_at, created_by, created_at, updated_at, default_user_read, default_user_write, default_user_destructive, \
          default_agent_identity_read, default_agent_identity_write, default_agent_identity_destructive, input_forms, input_links, \
-         input_link_domains, dynamic_skills"
+         input_link_domains, dynamic_skills, on_description_change, on_schema_change, on_hints_change, \
+         (SELECT coalesce(json_agg(json_build_object('subject_kind', e.subject_kind, \
+                   'subject_id', coalesce(e.user_id, e.group_id, e.project_id, e.agent_id), \
+                   'description', e.on_description, 'schema', e.on_schema, 'hints', e.on_hints) \
+                 ORDER BY e.id), '[]')::text \
+            FROM mcp_change_exceptions e \
+           WHERE e.org_id = mcp_servers.org_id AND e.server_id = mcp_servers.id) AS change_exceptions"
     };
 }
 
@@ -431,6 +632,7 @@ fn server_from_row(r: &PgRow) -> Result<McpServer, ApiError> {
             link_domains: r.try_get("input_link_domains")?,
             dynamic_skills: r.try_get("dynamic_skills")?,
         },
+        when_tool_changes: McpChangePolicy::from_row(r)?,
         created_by: r.try_get("created_by")?,
         created_at: utc(r, "created_at")?,
         updated_at: utc(r, "updated_at")?,
@@ -748,6 +950,8 @@ fn as_seen_by(mut server: McpServer, power: Power) -> McpServer {
         server.header = None;
         server.template = None;
         server.credential_hidden = true;
+        // They name other users, groups and agents.
+        server.when_tool_changes.exceptions.clear();
     }
     server
 }
@@ -1229,11 +1433,15 @@ pub(crate) fn seen_tools(tools: Vec<mcp_check::CheckedTool>) -> Vec<SeenTool> {
             description: t.description,
             read_only_hint: t.read_only_hint,
             destructive_hint: t.destructive_hint,
+            input_schema: t.input_schema,
         })
         .filter(seen_tool_ok)
         .take(MAX_TOOLS)
         .collect()
 }
+
+/// Longest input schema the gateway sends, in bytes.
+const MAX_INPUT_SCHEMA: usize = 20_000;
 
 fn seen_tool_ok(t: &SeenTool) -> bool {
     let hash_ok = t.description_sha256.as_deref().is_none_or(|h| {
@@ -1241,8 +1449,14 @@ fn seen_tool_ok(t: &SeenTool) -> bool {
             && h.bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     });
+    let schema_ok = t.input_schema.as_ref().is_none_or(|s| {
+        // Postgres keeps no NUL in JSON; the gateway sends the digest of a schema that has one.
+        let text = s.to_string();
+        s.is_object() && text.len() <= MAX_INPUT_SCHEMA && !text.contains("\\u0000")
+    });
     tool_name_ok(&t.name)
         && hash_ok
+        && schema_ok
         && t.title.as_ref().is_none_or(|s| s.chars().count() <= 200)
         && t.description.as_ref().is_none_or(|s| {
             s.chars().count() <= MAX_DESCRIPTION && !s.chars().any(char::is_control)
@@ -1536,7 +1750,8 @@ pub async fn update(
                 let admin_only = input.url.is_some()
                     || input.credential.is_some()
                     || input.display_name.is_some()
-                    || input.project_grant_max.is_some();
+                    || input.project_grant_max.is_some()
+                    || input.when_tool_changes.is_some();
                 let allowed = match power {
                     Power::Admin => true,
                     Power::Steward => !admin_only,
@@ -1593,6 +1808,18 @@ pub async fn update(
                 if let Some(secret_id) = cred.as_ref().and_then(|c| c.secret_id) {
                     require_free_secret(c, secret_id, Some(server_id)).await?;
                 }
+                let changes = match input.when_tool_changes {
+                    Some(body) => Some(
+                        body.resolve(c, org.org_id, &current.when_tool_changes)
+                            .await?,
+                    ),
+                    None => None,
+                };
+                if let Some(new) = &changes
+                    && new.exceptions != current.when_tool_changes.exceptions
+                {
+                    save_change_exceptions(c, org.org_id, server_id, &new.exceptions).await?;
+                }
                 let new_defaults = input.default_access.as_ref().map(default_columns);
                 let flow_id = cred.as_ref().and_then(|c| c.flow_id);
                 // A new credential ends the bridge from an old binding: from now on the server's rules decide.
@@ -1620,6 +1847,9 @@ pub async fn update(
                      input_links = coalesce($19, input_links), \
                      input_link_domains = coalesce($20, input_link_domains), \
                      dynamic_skills = coalesce($21, dynamic_skills), \
+                     on_description_change = coalesce($22, on_description_change), \
+                     on_schema_change = coalesce($23, on_schema_change), \
+                     on_hints_change = coalesce($24, on_hints_change), \
                      updated_at = now() \
                      WHERE id = $1 RETURNING ",
                     server_columns!()
@@ -1645,6 +1875,9 @@ pub async fn update(
                 .bind(new_input.as_ref().map(|i| i.links))
                 .bind(new_input.as_ref().map(|i| i.link_domains.clone()))
                 .bind(new_input.as_ref().map(|i| i.dynamic_skills))
+                .bind(changes.as_ref().map(|p| p.description.as_str()))
+                .bind(changes.as_ref().map(|p| p.schema.as_str()))
+                .bind(changes.as_ref().map(|p| p.hints.as_str()))
                 .fetch_one(&mut *c)
                 .await?;
                 if let Some((check_id, secret_id, seen)) = checked {
@@ -1896,7 +2129,25 @@ pub struct McpTool {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub last_seen: OffsetDateTime,
-    /// When the server last changed the tool's description: its review was cleared then.
+    /// What the server's hints were when a review last saw them, or first; `null` before `hints_changed_at` is set, and
+    /// for a hint the server did not give.
+    #[schema(required = true)]
+    pub previous_read_only_hint: Option<bool>,
+    #[schema(required = true)]
+    pub previous_destructive_hint: Option<bool>,
+    /// When the server last changed, added or removed a hint. Newer than `reviewed_at`: it waits for a review.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub hints_changed_at: Option<OffsetDateTime>,
+    /// When the server last changed the tool's input schema in a way that can refuse a call that worked. Newer than
+    /// `reviewed_at`: it waits for a review.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, required = true)]
+    pub schema_changed_at: Option<OffsetDateTime>,
+    /// What that change was, one line per parameter (`path: now required`), at most 20. The names are the server's own:
+    /// untrusted, shown as plain text.
+    pub schema_changes: Vec<String>,
+    /// When the server last changed the tool's description. Newer than `reviewed_at`: it waits for a review.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub changed_at: Option<OffsetDateTime>,
@@ -1918,7 +2169,23 @@ fn risk_of(r: &PgRow, column: &str) -> Result<Risk, ApiError> {
     Risk::parse(&s).ok_or_else(|| ApiError::bare(Kind::Internal))
 }
 
+macro_rules! tool_columns {
+    () => {
+        "name, title, description, previous_description, read_only_hint, destructive_hint, risk, reviewed_by, \
+         reviewed_at, first_seen, last_seen, changed_at, previous_read_only_hint, previous_destructive_hint, \
+         hints_changed_at, schema_changed_at, input_schema::text AS input_schema, \
+         previous_input_schema::text AS previous_input_schema"
+    };
+}
+
+fn json(text: &str) -> Result<serde_json::Value, ApiError> {
+    serde_json::from_str(text).map_err(|_| ApiError::bare(Kind::Internal))
+}
+
 fn tool_from_row(r: &PgRow) -> Result<McpTool, ApiError> {
+    let schema_changed_at: Option<OffsetDateTime> = r.try_get("schema_changed_at")?;
+    let current: Option<String> = r.try_get("input_schema")?;
+    let previous: Option<String> = r.try_get("previous_input_schema")?;
     Ok(McpTool {
         name: r.try_get("name")?,
         title: r.try_get("title")?,
@@ -1932,6 +2199,16 @@ fn tool_from_row(r: &PgRow) -> Result<McpTool, ApiError> {
         first_seen: utc(r, "first_seen")?,
         last_seen: utc(r, "last_seen")?,
         changed_at: r.try_get("changed_at")?,
+        previous_read_only_hint: r.try_get("previous_read_only_hint")?,
+        previous_destructive_hint: r.try_get("previous_destructive_hint")?,
+        hints_changed_at: r.try_get("hints_changed_at")?,
+        schema_changed_at,
+        schema_changes: match (schema_changed_at, previous, current) {
+            (Some(_), Some(old), Some(new)) => {
+                crate::mcp_schema::breaks(&json(&old)?, &json(&new)?)
+            }
+            _ => Vec::new(),
+        },
     })
 }
 
@@ -1958,16 +2235,18 @@ pub async fn tools(
         .with_org(org, move |c| {
             Box::pin(async move {
                 load_server(c, server_id, false).await?;
-                let rows = sql::query(
-                    "SELECT name, title, description, previous_description, read_only_hint, destructive_hint, risk, \
-                     reviewed_by, reviewed_at, first_seen, last_seen, changed_at FROM mcp_server_tools WHERE server_id = $1 \
-                     ORDER BY name LIMIT $2",
-                )
+                let rows = sql::query(concat!(
+                    "SELECT ",
+                    tool_columns!(),
+                    " FROM mcp_server_tools WHERE server_id = $1 ORDER BY name LIMIT $2"
+                ))
                 .bind(server_id)
                 .bind(MAX_TOOLS as i64)
                 .fetch_all(c)
                 .await?;
-                rows.iter().map(tool_from_row).collect::<Result<Vec<_>, _>>()
+                rows.iter()
+                    .map(tool_from_row)
+                    .collect::<Result<Vec<_>, _>>()
             })
         })
         .await?;
@@ -2010,13 +2289,12 @@ pub async fn review(
                 if power(c, &org, server.steward_group_id).await? == Power::Member {
                     return Err(org.refused(Permission::McpRules, ApiError::forbidden()));
                 }
-                let row = sql::query(
+                let row = sql::query(concat!(
                     "UPDATE mcp_server_tools SET risk = $3, \
                      reviewed_by = CASE WHEN $4 THEN $5 END, reviewed_at = CASE WHEN $4 THEN now() END \
-                     WHERE server_id = $1 AND name = $2 \
-                     RETURNING name, title, description, previous_description, read_only_hint, destructive_hint, risk, \
-                     reviewed_by, reviewed_at, first_seen, last_seen, changed_at",
-                )
+                     WHERE server_id = $1 AND name = $2 RETURNING ",
+                    tool_columns!()
+                ))
                 .bind(server_id)
                 .bind(&tool)
                 .bind(risk.as_str())
@@ -2215,23 +2493,32 @@ pub struct NewMcpRuleBody {
     pub reason: Option<String>,
 }
 
+/// A subject's id as a uuid. A person comes by public id (`usr_…`); the other kinds arrive as uuids, since the
+/// public-id layer swapped them on the way in.
+async fn subject_uuid(
+    c: &mut PgConnection,
+    kind: SubjectKind,
+    id: Option<&str>,
+) -> Result<Option<Uuid>, ApiError> {
+    const BAD: &str = "`subject_id` is not a user, group, project or agent of this org";
+    Ok(match id {
+        None => None,
+        Some(s) => Some(match Uuid::parse_str(s) {
+            Ok(id) => id,
+            Err(_) if kind == SubjectKind::User => {
+                crate::public_id::Kind::User
+                    .resolve_input(c, s, BAD)
+                    .await?
+            }
+            Err(_) => return Err(ApiError::validation(BAD)),
+        }),
+    })
+}
+
 impl NewMcpRuleBody {
-    /// The rule with its subject as a uuid. A person comes by public id (`usr_…`); the other kinds arrive as uuids,
-    /// since the public-id layer swapped them on the way in.
+    /// The rule with its subject as a uuid.
     pub async fn resolve(self, c: &mut PgConnection) -> Result<NewMcpRule, ApiError> {
-        const BAD: &str = "`subject_id` is not a user, group, project or agent of this org";
-        let subject_id = match self.subject_id.as_deref() {
-            None => None,
-            Some(s) => Some(match Uuid::parse_str(s) {
-                Ok(id) => id,
-                Err(_) if self.subject_kind == SubjectKind::User => {
-                    crate::public_id::Kind::User
-                        .resolve_input(c, s, BAD)
-                        .await?
-                }
-                Err(_) => return Err(ApiError::validation(BAD)),
-            }),
-        };
+        let subject_id = subject_uuid(c, self.subject_kind, self.subject_id.as_deref()).await?;
         Ok(NewMcpRule {
             subject_kind: self.subject_kind,
             subject_id,
@@ -2246,11 +2533,26 @@ impl NewMcpRuleBody {
     }
 }
 
-/// Whether a tool's description changed since anyone last reviewed it, as SQL over `mcp_server_tools`.
-macro_rules! changed_sql {
+/// What [`stored_tool`] reads from `mcp_server_tools`: a change counts until a review newer than it.
+macro_rules! stored_tool_columns {
     () => {
-        "(changed_at IS NOT NULL AND (reviewed_at IS NULL OR reviewed_at < changed_at))"
+        "name, risk, \
+         (changed_at IS NOT NULL AND (reviewed_at IS NULL OR reviewed_at < changed_at)) AS description_changed, \
+         (schema_changed_at IS NOT NULL AND (reviewed_at IS NULL OR reviewed_at < schema_changed_at)) AS schema_changed, \
+         (hints_changed_at IS NOT NULL AND (reviewed_at IS NULL OR reviewed_at < hints_changed_at)) AS hints_changed"
     };
+}
+
+fn stored_tool(r: &PgRow) -> Result<mcp_access::StoredTool, ApiError> {
+    Ok(mcp_access::StoredTool {
+        name: r.try_get("name")?,
+        risk: risk_of(r, "risk")?,
+        changes: mcp_access::Changes {
+            description: r.try_get("description_changed")?,
+            schema: r.try_get("schema_changed")?,
+            hints: r.try_get("hints_changed")?,
+        },
+    })
 }
 
 macro_rules! rule_columns {
@@ -2324,13 +2626,10 @@ fn eval_rule(r: &PgRow, ceiling: GrantMax) -> Result<mcp_access::Rule, ApiError>
     )
 }
 
-/// A rule as the evaluator reads it, with the cap [`eval_rule`] worked out.
-fn eval_of(rule: &McpRule, cap: Option<Risk>) -> Result<mcp_access::Rule, ApiError> {
-    let id = || {
-        rule.subject_id
-            .ok_or_else(|| ApiError::bare(Kind::Internal))
-    };
-    let subject = match rule.subject_kind {
+/// A stored subject as the evaluator reads it.
+fn subject_of(kind: SubjectKind, id: Option<Uuid>) -> Result<Subject, ApiError> {
+    let id = || id.ok_or_else(|| ApiError::bare(Kind::Internal));
+    Ok(match kind {
         SubjectKind::Everyone => Subject::Everyone,
         SubjectKind::UserAgents => Subject::UserAgents,
         SubjectKind::AgentIdentities => Subject::AgentIdentities,
@@ -2338,7 +2637,12 @@ fn eval_of(rule: &McpRule, cap: Option<Risk>) -> Result<mcp_access::Rule, ApiErr
         SubjectKind::Group => Subject::Group(id()?),
         SubjectKind::Project => Subject::Project(id()?),
         SubjectKind::Agent => Subject::Agent(id()?),
-    };
+    })
+}
+
+/// A rule as the evaluator reads it, with the cap [`eval_rule`] worked out.
+fn eval_of(rule: &McpRule, cap: Option<Risk>) -> Result<mcp_access::Rule, ApiError> {
+    let subject = subject_of(rule.subject_kind, rule.subject_id)?;
     let tools = match rule.tools {
         ToolsKind::All => Tools::All,
         ToolsKind::Risk => Tools::UpTo(
@@ -2887,6 +3191,9 @@ pub struct ToolAnswer {
     /// `server_off`, `no_rule` (no exception covers it and the default hides it) or `denied`.
     #[schema(required = true)]
     pub reason: Option<String>,
+    /// The tool changed since its review and the server holds this agent's calls for it (`when_tool_changes`): without
+    /// that the answer would be another.
+    pub held_for_change: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -3098,7 +3405,8 @@ pub(super) async fn open_to_me(
         .collect())
 }
 
-fn answer(name: String, d: mcp_access::Decision) -> ToolAnswer {
+fn answer(name: String, v: mcp_access::Verdict) -> ToolAnswer {
+    let d = v.decision;
     let (decision, reason) = match d {
         mcp_access::Decision::Allow { rule } => (
             ToolDecision::Allow,
@@ -3117,6 +3425,7 @@ fn answer(name: String, d: mcp_access::Decision) -> ToolAnswer {
         decision,
         rule_id: d.rule(),
         reason,
+        held_for_change: v.held_for_change,
     }
 }
 
@@ -3165,9 +3474,9 @@ pub async fn check(
                 may_see_agent(c, &org, &access, q.agent_id, &caller).await?;
                 let rules = eval_rules(c, &server).await?;
                 let tools = sql::query(concat!(
-                    "SELECT name, risk, ",
-                    changed_sql!(),
-                    " AS changed FROM mcp_server_tools WHERE server_id = $1 ORDER BY name LIMIT $2"
+                    "SELECT ",
+                    stored_tool_columns!(),
+                    " FROM mcp_server_tools WHERE server_id = $1 ORDER BY name LIMIT $2"
                 ))
                 .bind(server_id)
                 .bind(MAX_TOOLS as i64)
@@ -3176,23 +3485,19 @@ pub async fn check(
                 let now = OffsetDateTime::now_utc();
                 let enabled = server_on(&server);
                 let approvals = approvals_on(c, org.org_id).await?;
+                let changes = server.when_tool_changes.eval()?;
+                let decides = mcp_access::ServerAccess {
+                    enabled,
+                    defaults: &server.default_access,
+                    rules: &rules,
+                    changes: &changes,
+                    approvals,
+                };
                 let mut answers = Vec::with_capacity(tools.len());
                 for r in &tools {
-                    let tool = mcp_access::Tool {
-                        name: r.try_get("name")?,
-                        risk: risk_of(r, "risk")?,
-                        changed: r.try_get("changed")?,
-                    };
-                    let d = mcp_access::decide_with(
-                        &caller,
-                        enabled,
-                        &server.default_access,
-                        &rules,
-                        &tool,
-                        now,
-                    );
-                    let d = mcp_access::for_caller(d, &caller, approvals);
-                    answers.push(answer(tool.name, d));
+                    let tool = stored_tool(r)?;
+                    let v = decides.verdict(&caller, &tool, now);
+                    answers.push(answer(tool.name, v));
                 }
                 Ok::<_, ApiError>(AccessCheck {
                     reachable: mcp_access::reachable_with(
@@ -3318,23 +3623,17 @@ pub async fn preview(
                 }
                 let before_defaults = server.default_access;
                 let after_defaults = input.default_access.unwrap_or(before_defaults);
-                let tools: Vec<mcp_access::Tool> = sql::query(concat!(
-                    "SELECT name, risk, ",
-                    changed_sql!(),
-                    " AS changed FROM mcp_server_tools WHERE server_id = $1 ORDER BY name LIMIT $2"
+                let tools: Vec<mcp_access::StoredTool> = sql::query(concat!(
+                    "SELECT ",
+                    stored_tool_columns!(),
+                    " FROM mcp_server_tools WHERE server_id = $1 ORDER BY name LIMIT $2"
                 ))
                 .bind(server_id)
                 .bind(MAX_TOOLS as i64)
                 .fetch_all(&mut *c)
                 .await?
                 .iter()
-                .map(|r| {
-                    Ok::<_, ApiError>(mcp_access::Tool {
-                        name: r.try_get("name")?,
-                        risk: risk_of(r, "risk")?,
-                        changed: r.try_get("changed")?,
-                    })
-                })
+                .map(stored_tool)
                 .collect::<Result<_, _>>()?;
                 let per_agent =
                     tools.len().max(1) * (before_rules.len() + after_rules.len()).max(1);
@@ -3351,12 +3650,19 @@ pub async fn preview(
                 let enabled = server_on(&server);
                 let approvals = approvals_on(c, org.org_id).await?;
                 let now = OffsetDateTime::now_utc();
+                let on_change = server.when_tool_changes.eval()?;
                 let decision = |caller: &mcp_access::Caller,
                                 defaults: &Defaults,
                                 rules: &[mcp_access::Rule],
-                                tool: &mcp_access::Tool| {
-                    let d = mcp_access::decide_with(caller, enabled, defaults, rules, tool, now);
-                    answer(String::new(), mcp_access::for_caller(d, caller, approvals)).decision
+                                tool: &mcp_access::StoredTool| {
+                    let decides = mcp_access::ServerAccess {
+                        enabled,
+                        defaults,
+                        rules,
+                        changes: &on_change,
+                        approvals,
+                    };
+                    answer(String::new(), decides.verdict(caller, tool, now)).decision
                 };
                 let mut changes = Vec::new();
                 let mut agents_changed = 0;
@@ -3433,7 +3739,7 @@ async fn record_tools(
     org_id: Uuid,
     server_id: Uuid,
     seen: Vec<SeenTool>,
-) -> Result<Vec<mcp_access::Tool>, ApiError> {
+) -> Result<Vec<mcp_access::StoredTool>, ApiError> {
     let mut names = BTreeSet::new();
     let seen: Vec<SeenTool> = seen
         .into_iter()
@@ -3451,33 +3757,68 @@ async fn record_tools(
     let descriptions: Vec<Option<&str>> = seen.iter().map(|t| t.description.as_deref()).collect();
     let read_only: Vec<Option<bool>> = seen.iter().map(|t| t.read_only_hint).collect();
     let destructive: Vec<Option<bool>> = seen.iter().map(|t| t.destructive_hint).collect();
+    let schemas: Vec<Option<String>> = seen
+        .iter()
+        .map(|t| t.input_schema.as_ref().map(serde_json::Value::to_string))
+        .collect();
+    // Only a schema that differs from the stored one is compared here, so a server that did not change costs one read.
+    // The rows stay locked, in the order the write below takes them.
+    let differ: Vec<(String, String, String)> = sql::query_as(
+        "SELECT t.name, t.input_schema::text, u.schema FROM unnest($2::text[], $3::text[]) \
+             WITH ORDINALITY AS u(name, schema, n) \
+           JOIN mcp_server_tools t ON t.server_id = $1 AND t.name = u.name \
+          WHERE u.schema IS NOT NULL AND t.input_schema IS NOT NULL AND t.input_schema <> u.schema::jsonb \
+          ORDER BY u.n FOR UPDATE OF t",
+    )
+    .bind(server_id)
+    .bind(&names)
+    .bind(&schemas)
+    .fetch_all(&mut *c)
+    .await?;
+    let mut broken = BTreeSet::new();
+    for (name, old, new) in differ {
+        if !crate::mcp_schema::breaks(&json(&old)?, &json(&new)?).is_empty() {
+            broken.insert(name);
+        }
+    }
+    let breaks: Vec<bool> = names.iter().map(|n| broken.contains(*n)).collect();
     sql::query(
         "INSERT INTO mcp_server_tools AS t (org_id, server_id, name, title, description_sha256, read_only_hint, \
-           destructive_hint, description) \
-         SELECT $1, $2, u.name, u.title, u.hash, u.ro, u.de, u.descr \
-           FROM unnest($3::text[], $4::text[], $5::text[], $6::boolean[], $7::boolean[], $8::text[]) \
-             AS u(name, title, hash, ro, de, descr) \
+           destructive_hint, description, input_schema, schema_changed_at) \
+         SELECT $1, $2, u.name, u.title, u.hash, u.ro, u.de, u.descr, u.schema::jsonb, \
+                CASE WHEN u.breaks THEN now() END \
+           FROM unnest($3::text[], $4::text[], $5::text[], $6::boolean[], $7::boolean[], $8::text[], $9::text[], \
+                       $10::boolean[]) AS u(name, title, hash, ro, de, descr, schema, breaks) \
          ON CONFLICT (org_id, server_id, name) DO UPDATE SET \
-           title = excluded.title, read_only_hint = excluded.read_only_hint, \
-           destructive_hint = excluded.destructive_hint, last_seen = now(), \
+           title = excluded.title, last_seen = now(), \
            description_sha256 = excluded.description_sha256, \
            previous_description = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
                   AND (t.changed_at IS NULL OR t.reviewed_at >= t.changed_at) \
                   THEN t.description ELSE t.previous_description END, \
            description = CASE WHEN excluded.description IS NOT NULL THEN excluded.description \
                   WHEN t.description_sha256 IS NOT DISTINCT FROM excluded.description_sha256 THEN t.description END, \
-           risk = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
-                  THEN 'unreviewed' ELSE t.risk END, \
-           reviewed_by = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
-                  THEN NULL ELSE t.reviewed_by END, \
-           reviewed_at = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
-                  THEN NULL ELSE t.reviewed_at END, \
            changed_at = CASE WHEN t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
-                  THEN now() ELSE t.changed_at END \
+                  THEN now() ELSE t.changed_at END, \
+           previous_input_schema = CASE WHEN excluded.schema_changed_at IS NOT NULL \
+                  AND (t.schema_changed_at IS NULL OR t.reviewed_at >= t.schema_changed_at) \
+                  THEN t.input_schema ELSE t.previous_input_schema END, \
+           input_schema = coalesce(excluded.input_schema, t.input_schema), \
+           schema_changed_at = coalesce(excluded.schema_changed_at, t.schema_changed_at), \
+           (previous_read_only_hint, previous_destructive_hint) = (SELECT \
+              CASE WHEN h.first THEN t.read_only_hint ELSE t.previous_read_only_hint END, \
+              CASE WHEN h.first THEN t.destructive_hint ELSE t.previous_destructive_hint END \
+              FROM (SELECT (t.read_only_hint, t.destructive_hint) \
+                             IS DISTINCT FROM (excluded.read_only_hint, excluded.destructive_hint) \
+                           AND (t.hints_changed_at IS NULL OR t.reviewed_at >= t.hints_changed_at) AS first) h), \
+           hints_changed_at = CASE WHEN (t.read_only_hint, t.destructive_hint) \
+                    IS DISTINCT FROM (excluded.read_only_hint, excluded.destructive_hint) \
+                  THEN now() ELSE t.hints_changed_at END, \
+           read_only_hint = excluded.read_only_hint, destructive_hint = excluded.destructive_hint \
          WHERE t.description_sha256 IS DISTINCT FROM excluded.description_sha256 \
             OR t.title IS DISTINCT FROM excluded.title \
             OR t.read_only_hint IS DISTINCT FROM excluded.read_only_hint \
             OR t.destructive_hint IS DISTINCT FROM excluded.destructive_hint \
+            OR (excluded.input_schema IS NOT NULL AND t.input_schema IS DISTINCT FROM excluded.input_schema) \
             OR (excluded.description IS NOT NULL AND t.description IS DISTINCT FROM excluded.description) \
             OR t.last_seen < now() - interval '1 minute'",
     )
@@ -3489,12 +3830,14 @@ async fn record_tools(
     .bind(&read_only)
     .bind(&destructive)
     .bind(&descriptions)
+    .bind(&schemas)
+    .bind(&breaks)
     .execute(&mut *c)
     .await?;
     let rows = sql::query(concat!(
-        "SELECT name, risk, ",
-        changed_sql!(),
-        " AS changed FROM mcp_server_tools WHERE server_id = $1 AND name = ANY($2)"
+        "SELECT ",
+        stored_tool_columns!(),
+        " FROM mcp_server_tools WHERE server_id = $1 AND name = ANY($2)"
     ))
     .bind(server_id)
     .bind(&names)
@@ -3502,24 +3845,15 @@ async fn record_tools(
     .await?;
     let mut known = std::collections::BTreeMap::new();
     for r in &rows {
-        let name: String = r.try_get("name")?;
-        known.insert(
-            name,
-            (risk_of(r, "risk")?, r.try_get::<bool, _>("changed")?),
-        );
+        let tool = stored_tool(r)?;
+        known.insert(tool.name.clone(), tool);
     }
     names
         .into_iter()
         .map(|name| {
-            let (risk, changed) = known
-                .get(name)
-                .copied()
-                .ok_or_else(|| ApiError::bare(Kind::Internal))?;
-            Ok(mcp_access::Tool {
-                name: name.to_owned(),
-                risk,
-                changed,
-            })
+            known
+                .remove(name)
+                .ok_or_else(|| ApiError::bare(Kind::Internal))
         })
         .collect()
 }
@@ -3544,6 +3878,11 @@ pub struct SeenTool {
     pub description: Option<String>,
     pub read_only_hint: Option<bool>,
     pub destructive_hint: Option<bool>,
+    /// The tool's input schema without its texts (titles, descriptions, examples), or `{"$sha256": "..."}` when that is
+    /// too large; at most 20000 bytes. Left out by an older gateway: the stored one is kept.
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub input_schema: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -3665,7 +4004,8 @@ async fn record_link_failures(
 }
 
 /// The gateway reports the tools a server listed and gets each one's decision for the agent. A tool seen for the
-/// first time is kept unreviewed; a tool whose description changed goes back to unreviewed.
+/// first time is kept unreviewed; one whose description, hints or schema changed (in a way that can refuse old calls)
+/// needs a new review, and until then the server's `when_tool_changes` says whose calls wait.
 #[utoipa::path(
     post,
     path = "/internal/v1/gateway/mcp-servers/{server_id}/decisions",
@@ -3699,7 +4039,8 @@ pub async fn decisions(
         if !seen_tool_ok(t) {
             return Err(ApiError::validation(
                 "each tool needs a name of [A-Za-z0-9_.-]{1,128}, a title of at most 200 characters, a \
-                 lowercase hex SHA-256 and a description of at most 2000 characters with no control characters",
+                 lowercase hex SHA-256, a description of at most 2000 characters with no control characters and an \
+                 input schema that is an object of at most 20000 bytes",
             ));
         }
     }
@@ -3720,18 +4061,19 @@ pub async fn decisions(
                     // The server answered the gateway with its tools: it works.
                     record_link_ok(c, org_id, server_id).await?;
                 }
+                let changes = server.when_tool_changes.eval()?;
+                let decides = mcp_access::ServerAccess {
+                    enabled,
+                    defaults: &server.default_access,
+                    rules: &rules,
+                    changes: &changes,
+                    approvals,
+                };
                 let answers = tools
                     .into_iter()
                     .map(|tool| {
-                        let d = mcp_access::decide_with(
-                            &caller,
-                            enabled,
-                            &server.default_access,
-                            &rules,
-                            &tool,
-                            now,
-                        );
-                        answer(tool.name, mcp_access::for_caller(d, &caller, approvals))
+                        let v = decides.verdict(&caller, &tool, now);
+                        answer(tool.name, v)
                     })
                     .collect();
                 Ok::<_, ApiError>(DecisionsAnswer {
@@ -4042,7 +4384,8 @@ const MAX_MAP_AGENTS: i64 = 200;
 struct Everything {
     servers: Vec<McpServer>,
     rules: std::collections::BTreeMap<Uuid, Vec<mcp_access::Rule>>,
-    tools: std::collections::BTreeMap<Uuid, Vec<mcp_access::Tool>>,
+    changes: std::collections::BTreeMap<Uuid, mcp_access::ChangePolicy>,
+    tools: std::collections::BTreeMap<Uuid, Vec<mcp_access::StoredTool>>,
     /// The plan approves calls one by one ([`approvals_on`]).
     approvals: bool,
 }
@@ -4083,12 +4426,16 @@ async fn everything(c: &mut PgConnection, org_id: Uuid) -> Result<Everything, Ap
                 .push(eval_rule(r, *ceiling)?);
         }
     }
-    let mut tools: std::collections::BTreeMap<Uuid, Vec<mcp_access::Tool>> =
+    let changes = servers
+        .iter()
+        .map(|s| Ok::<_, ApiError>((s.id, s.when_tool_changes.eval()?)))
+        .collect::<Result<_, _>>()?;
+    let mut tools: std::collections::BTreeMap<Uuid, Vec<mcp_access::StoredTool>> =
         std::collections::BTreeMap::new();
     let rows = sql::query(concat!(
-        "SELECT server_id, name, risk, ",
-        changed_sql!(),
-        " AS changed FROM mcp_server_tools ORDER BY server_id, name LIMIT $1"
+        "SELECT server_id, ",
+        stored_tool_columns!(),
+        " FROM mcp_server_tools ORDER BY server_id, name LIMIT $1"
     ))
     .bind(MAX_SERVERS * MAX_TOOLS as i64)
     .fetch_all(&mut *c)
@@ -4097,15 +4444,12 @@ async fn everything(c: &mut PgConnection, org_id: Uuid) -> Result<Everything, Ap
         tools
             .entry(r.try_get("server_id")?)
             .or_default()
-            .push(mcp_access::Tool {
-                name: r.try_get("name")?,
-                risk: risk_of(r, "risk")?,
-                changed: r.try_get("changed")?,
-            });
+            .push(stored_tool(r)?);
     }
     Ok(Everything {
         servers,
         rules,
+        changes,
         tools,
         approvals: approvals_on(c, org_id).await?,
     })
@@ -4118,31 +4462,23 @@ impl Everything {
         caller: &mcp_access::Caller,
         server: &McpServer,
         now: OffsetDateTime,
-    ) -> (bool, Vec<(String, mcp_access::Decision)>) {
+    ) -> (bool, Vec<(String, mcp_access::Verdict)>) {
         let rules = self.rules.get(&server.id).map(Vec::as_slice).unwrap_or(&[]);
         let on = server_on(server);
+        let holds_all = mcp_access::ChangePolicy::default();
+        let decides = mcp_access::ServerAccess {
+            enabled: on,
+            defaults: &server.default_access,
+            rules,
+            changes: self.changes.get(&server.id).unwrap_or(&holds_all),
+            approvals: self.approvals,
+        };
         let tools = self
             .tools
             .get(&server.id)
             .map(|ts| {
                 ts.iter()
-                    .map(|t| {
-                        (
-                            t.name.clone(),
-                            mcp_access::for_caller(
-                                mcp_access::decide_with(
-                                    caller,
-                                    on,
-                                    &server.default_access,
-                                    rules,
-                                    t,
-                                    now,
-                                ),
-                                caller,
-                                self.approvals,
-                            ),
-                        )
-                    })
+                    .map(|t| (t.name.clone(), decides.verdict(caller, t, now)))
                     .collect()
             })
             .unwrap_or_default();
@@ -4501,7 +4837,7 @@ pub async fn access_map(
                             hidden: 0,
                         };
                         for (_, d) in &tools {
-                            match d {
+                            match d.decision {
                                 mcp_access::Decision::Allow { .. } => cell.allow += 1,
                                 mcp_access::Decision::Approve { .. } => cell.approve += 1,
                                 mcp_access::Decision::Hide { .. } => cell.hidden += 1,

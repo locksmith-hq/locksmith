@@ -122,10 +122,30 @@ things) or **Delete** (deletes things, or can't be undone). It starts from the h
 tools, or as **Not set** when they don't settle it. The hints are only the server's word, so click **Confirm**, or
 pick another operation, to review the tool.
 
-When a server changes a tool's description, the tool goes back to unreviewed, so a tool that changed what it does
-doesn't run unseen under a rule you wrote for what it did before. A rule by kind stops covering it. A rule that allows
-it by name, or allows all tools, now needs approval for it. Once someone reviews the tool again, those rules work as
-before. A deny still hides it.
+## When a tool changes
+
+A server can change a tool after you reviewed it. The gateway notices three kinds of change each time an agent lists
+the server's tools:
+
+| Change | What counts |
+|---|---|
+| Description | The text agents read about the tool is different |
+| Breaking schema change | A parameter was removed, became required, or takes another type or fewer values. A new parameter that need not be sent doesn't count, and neither does a parameter's reworded description |
+| Server hints | A read-only or destructive hint was changed, added or removed |
+
+By default each of them holds agents' calls to that tool until someone reviews it again: a call the rules allow needs
+approval instead, on plans with approvals, and on other plans the tool is hidden. The tool keeps its operation, so the
+**Tools** tab shows what it was, what the server changed, and a **Confirm** button. A tool the rules hide stays hidden.
+
+Owners and admins choose this on the server's **Settings** tab, under **When a tool changes**. For each kind of change,
+pick **Hold calls** or **Keep running**. To treat some agents differently, add a change exception for one agent, one
+user's agents, a group's agents (Team plan), a project's agents, all users' agents or all agent identities. The most
+specific exception decides for an agent, in the same order as access rules. When two at one level disagree, the calls
+are held.
+
+- A held change also holds the agents of owners and admins. They can review the tool, which ends the hold.
+- An approval given before the change doesn't cover calls after it.
+- A changed skill always waits for a review, whatever these settings say.
 
 ## Write access rules
 
@@ -151,10 +171,11 @@ For one agent and one tool:
    project, then agents people connected or agent identities, then every agent.
 5. Within that level, a rule that names the tool beats a rule by kind, which beats an all-tools rule. With the same
    kind of rule, needs approval beats allow.
+6. An allowed tool that [changed since its review](#when-a-tool-changes) needs approval, unless the server's settings
+   keep it running.
 
 A rule by kind never covers an unreviewed tool: "Queries only" means reviewed queries. A rule a project's admin wrote
-stays within the server's project ceiling as it is now. If a tool is re-reviewed above the ceiling, changes and goes
-back to unreviewed, or an admin lowers the ceiling, the rule stops covering that tool. Its denies always hold. For an agent a person
+stays within the server's project ceiling as it is now. If a tool is re-reviewed above the ceiling, or an admin lowers the ceiling, the rule stops covering that tool. Its denies always hold. For an agent a person
 connected, a rule on the agent itself can only narrow what its person gets, never widen it.
 
 ## Approve held calls
@@ -178,8 +199,8 @@ a request for its person:
 The agent's person is told the answer. The agent tries the call again, and the gateway lets it through when it was
 approved. An agent can have at most 20 requests open at once.
 
-Owners' and admins' own agents are never held: they could change the rule themselves, so a call that needs approval
-runs for them. An agent identity has no person to ask for it, so its held call is refused.
+A rule never holds owners' and admins' own agents: they could change the rule themselves, so a call that needs approval
+runs for them. A tool that [changed since its review](#when-a-tool-changes) does hold them. An agent identity has no person to ask for it, so its held call is refused.
 
 When the agent's client can open links (MCP 2026-07-28 or later), the held call shows its user a link to the request
 instead, once. Coming back while the request still waits gets the plain answer above.

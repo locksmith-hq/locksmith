@@ -185,14 +185,16 @@ async fn a_cloud_role_has_no_value_and_its_own_external_id() {
         .expect(StatusCode::CREATED);
 
     // The gateway reads the external id with the binding, and no version.
-    let document = w
-        .anonymous()
-        .header("authorization", &format!("Bearer {TOKEN}"))
-        .header(common::people::ORG, &org.to_string())
-        .get("/internal/v1/gateway/org-bindings")
-        .await
-        .expect(StatusCode::OK)
-        .body;
+    let read = async || {
+        w.anonymous()
+            .header("authorization", &format!("Bearer {TOKEN}"))
+            .header(common::people::ORG, &org.to_string())
+            .get("/internal/v1/gateway/org-bindings")
+            .await
+            .expect(StatusCode::OK)
+            .body
+    };
+    let document = read().await;
     let bound = document["aws_binding"].as_array().unwrap();
     let of = |s: &str| {
         bound
@@ -207,4 +209,12 @@ async fn a_cloud_role_has_no_value_and_its_own_external_id() {
     // A binding that signs in with a key reads as it did before there were roles.
     assert!(of(&key).get("sign_in").is_none());
     assert!(of(&key).get("external_id").is_none());
+
+    // The gateway refuses a role without its external id, and the whole document with it: once the cloud role is gone,
+    // its binding is left out and the others stay.
+    me().delete(&one).await.expect(StatusCode::NO_CONTENT);
+    let left = read().await;
+    let left = left["aws_binding"].as_array().unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0]["secret_id"], key.as_str());
 }

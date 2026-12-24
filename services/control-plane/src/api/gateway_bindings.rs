@@ -704,10 +704,13 @@ pub async fn document(
                         fields.entry("version").or_insert(newest.into());
                     }
                     // A cloud role is assumed with its own id, so knowing another role's ARN is not enough to use it.
-                    if let (Some(id), Some(fields)) = (
-                        r.try_get::<Option<String>, _>("external_id")?,
-                        spec.as_object_mut(),
-                    ) {
+                    // The gateway refuses a document with a role that has none, so once the cloud role is deleted its
+                    // binding is left out.
+                    if spec["sign_in"] == "role" {
+                        let id: Option<String> = r.try_get("external_id")?;
+                        let (Some(id), Some(fields)) = (id, spec.as_object_mut()) else {
+                            continue;
+                        };
                         fields.insert("external_id".to_owned(), id.into());
                     }
                     match kind {

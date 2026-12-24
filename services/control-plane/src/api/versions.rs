@@ -139,7 +139,7 @@ async fn require_secret(
 }
 
 /// A dynamic secret and a cloud role have no stored value, so they take no version (`409`). The caller holds the
-/// secret's row lock; the trigger of migrations 0136 and 0160 is the guard behind this one.
+/// secret's row lock; the trigger of migrations 0136 and 0161 is the guard behind this one.
 pub(crate) async fn refuse_valueless(
     c: &mut PgConnection,
     secret_id: Uuid,

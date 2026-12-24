@@ -69,12 +69,15 @@ const EXPECTED = {
   "knip.json": "web",
   "package-lock.json": "web,image",
   "scripts/web-coverage.ts": "web",
-  "Cargo.lock": "rust,adversarial,image,platform",
+  "Cargo.lock": "rust,api_types,adversarial,image,platform",
   "deny.toml": "rust",
   "scripts/coverage.toml": "rust",
   "crates/ls-kms/src/lib.rs": "rust,adversarial",
   "crates/ls-ipc/src/lib.rs": "rust,api_types,adversarial,platform",
   "tests/adversarial/run.sh": "adversarial",
+  "tests/kit/leak_scan_test.sh": "adversarial",
+  "tests/kit/oracle.py": "rust,adversarial",
+  "tests/adversarial/gateway/residuals.toml": "rust,adversarial",
   "services/control-plane/openapi.json": "rust,web,adversarial",
   "integrations/claude-gateway/.mcp.json": "rust,web,adversarial",
   // Everything they are part of, and a file nobody has heard of.
@@ -112,7 +115,11 @@ for (const f of tracked)
   if (!f.startsWith("apps/desktop/"))
     same(`${f} (skips the rust jobs, ignored by affected-crates.py)`, !jobs(f).includes("rust"), ignored.has(f));
 
-// A file outside its crate that Rust code compiles in or a test opens by a literal path still runs that crate's tests.
+// A file outside its crate that Rust code compiles in or a test opens still runs that crate's tests: a relative path in
+// include_str! or join(), or any string that is the path of a file of this repository.
+const files = new Set(tracked);
+// Strings that name a file here but are not read from this repository.
+const NOT_READ = [/^\.(claude|github)\//, /^docs\/runbooks\//]; // agent settings the tests write; links in alerts
 const manifests = new Set(tracked.filter((f) => f.endsWith("/Cargo.toml")).map(dirname));
 const crateOf = (f) => (manifests.has(f) || f === "." ? f : crateOf(dirname(f)));
 const seen = new Map();
@@ -121,6 +128,9 @@ for (const rs of tracked.filter((f) => /^(crates|services)\/.*\.rs$/.test(f))) {
   const found = [
     ...[...text.matchAll(/include_(?:str|bytes)!\(\s*"(\.\.\/[^"]+)"/g)].map((m) => join(dirname(rs), m[1])),
     ...[...text.matchAll(/\.join\(\s*"(\.\.\/\.\.\/[^"]+)"/g)].map((m) => join(crateOf(rs), m[1])),
+    ...[...text.matchAll(/"([\w.-]+\/[\w./-]+)"/g)]
+      .map((m) => m[1])
+      .filter((f) => files.has(f) && !NOT_READ.some((r) => r.test(f))),
   ];
   for (const f of found.map(normalize)) {
     // For a folder, one file of it that some crate reads (its README may be read by none).

@@ -33,14 +33,19 @@ web_only: &web_only
   - '!{package.json,package-lock.json,turbo.json,knip.json,context7.json,.npmrc,.nvmrc,.oxfmtrc.json,.oxlintrc.json,.gitignore}'
   - '!scripts/web-coverage.ts'
 
-# Rust workspace: fmt, clippy, cargo-deny, tests. Of infra/compose the tests read only the pinned key.
+# Rust workspace: fmt, clippy, cargo-deny, tests. Of infra/compose the tests read only the pinned key, and of the leak
+# harness the oracle and its register of accepted residuals.
 rust:
   - '**'
   - *unread
   - *web_only
   - '!design-system/**'
   - '!packages/**'
-  - '!tests/{adversarial,kit}/**'
+  - '!tests/kit/!(oracle.py)'
+  - '!tests/adversarial/*'
+  - '!tests/adversarial/!(gateway)/**'
+  - '!tests/adversarial/gateway/!(residuals.toml)'
+  - '!tests/adversarial/gateway/*/**'
   - '!infra/compose/!(*.b64)'
   - '!infra/compose/*/**'
   - '!.github/workflows/{ci-platforms,adversarial}.yml'
@@ -66,9 +71,9 @@ desktop:
   - '!apps/{web,site,docs,keycloak-theme}/**'
   - '!tests/playwright/**/*.{ts,tsx,md,json}'
 
-# The one check of the desktop job that is not paused: packages/api-types is generated from crates/ls-ipc.
+# The one check of the desktop job that is not paused: packages/api-types is generated from crates/ls-ipc by ts-rs.
 api_types:
-  - '{crates/{ls-ipc,ls-core}/**,packages/api-types/**,.oxfmtrc.json,rust-toolchain.toml,justfile,.github/workflows/ci.yml}'
+  - '{crates/{ls-ipc,ls-core}/**,packages/api-types/**,Cargo.toml,Cargo.lock,.oxfmtrc.json,rust-toolchain.toml,justfile,.github/workflows/ci.yml}'
 
 # Adversarial cases (the Rust binaries, the agent plugins and tests/adversarial).
 adversarial:

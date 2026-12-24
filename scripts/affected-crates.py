@@ -13,7 +13,8 @@ import json, os, re, subprocess, sys
 # Paths no Rust crate reads: what the `rust` filter in .github/affected.yml leaves out (scripts/affected.test.mjs checks
 # that the two agree), plus the desktop app (not a workspace member; the `desktop` job tests it).
 IGNORE = re.compile(
-    r"^(apps/(web|site|docs|keycloak-theme|desktop)/|design-system/|packages/|tests/(adversarial|kit)/"
+    r"^(apps/(web|site|docs|keycloak-theme|desktop)/|design-system/|packages/"
+    r"|tests/(kit/(?!oracle\.py$)|adversarial/(?!gateway/residuals\.toml$))"
     r"|tests/playwright/.*\.(tsx?|md|json)$|docs/.*\.(md|html|svg|png|txt)$|[^/]+\.md$"
     r"|\.(claude|changeset|githooks)/|\.github/(?!workflows/ci\.yml$)"
     r"|infra/(docker|helm)/|infra/README\.md$|infra/compose/(?![^/]+\.b64$)|integrations/README\.md$"
@@ -30,6 +31,8 @@ READERS = {
     "infra/observability/": {"ls-flows"},
     "infra/compose/dev-checkpoint-ml-dsa-key.b64": {"ls-audit"},
     "docs/schemas/doctor.v1.json": {"smith-cli", "ls-diag"},
+    "tests/kit/oracle.py": {"ls-gateway"},
+    "tests/adversarial/gateway/residuals.toml": {"ls-gateway"},
     "tests/playwright/stacks/dev-seal-verifying-key.b64": {"ls-core-service"},
 }
 

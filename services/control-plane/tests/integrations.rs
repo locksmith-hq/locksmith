@@ -1702,13 +1702,12 @@ async fn a_sign_in_sealed_to_an_environments_key_before_still_opens_until_it_is_
     let old = Uuid::from_u128(0x0198_c0de_7777_7000_8000_0000_0000_0011);
     let new = Uuid::from_u128(0x0198_c0de_7777_7000_8000_0000_0000_0012);
     sql::query(
-        "INSERT INTO integration_credentials (id, org_id, project_id, environment_id, ciphertext, wrapped_dek, key_id) \
-         VALUES ($1, $2, $3, $4, decode(repeat('0a', 72), 'hex'), decode(repeat('0b', 1188), 'hex'), $5)",
+        "INSERT INTO integration_credentials (id, org_id, project_id, ciphertext, wrapped_dek, key_id) \
+         VALUES ($1, $2, $3, decode(repeat('0a', 72), 'hex'), decode(repeat('0b', 1188), 'hex'), $4)",
     )
     .bind(old)
     .bind(s.org)
     .bind(s.project)
-    .bind(s.env)
     .bind(format!("seal:{old_key}"))
     .execute(&mut c)
     .await

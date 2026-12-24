@@ -435,6 +435,28 @@ async fn approving_a_production_delete_takes_a_fresh_code_from_a_user_with_two_f
         "waiting"
     );
     approve('4', "POST").await.expect(StatusCode::OK);
+    // The same for a push that may lose commits and for cloud credentials, not for a push that only adds.
+    for (call, preview, asked) in [
+        ('a', push(&["force"]), true),
+        ('b', push(&["update", "delete"]), true),
+        ('c', cloud(), true),
+        ('d', push(&["update"]), false),
+        ('e', push(&["create"]), false),
+    ] {
+        let r = held(&w, x.id, bot, key, &preview, call).await;
+        let id = r.expect(StatusCode::OK).body["approval_id"].clone();
+        let r = as_in(&w, "carol", x.id)
+            .post(
+                &format!("{APPROVALS}/{}/approve", id.as_str().unwrap()),
+                json!({}),
+            )
+            .await;
+        if asked {
+            problem(&r, StatusCode::FORBIDDEN, "step-up-required");
+        } else {
+            r.expect(StatusCode::OK);
+        }
+    }
     production(false).await;
     approve('5', "DELETE").await.expect(StatusCode::OK);
 

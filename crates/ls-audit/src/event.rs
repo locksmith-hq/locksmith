@@ -933,6 +933,12 @@ pub mod attr {
     pub const REQUEST_ID: Code = Code::new("request_id");
     /// The user who approved the call this event belongs to; `request_id` is the approval.
     pub const APPROVED_BY: Code = Code::new("approved_by");
+    /// What an agent's limits say of each kind of access that is not an HTTP call: `allow`, `approve` or `deny`; for
+    /// Git also `approve_delete` and `approve_push`, for MCP servers `rules` or `deny`.
+    pub const LIMIT_GIT: Code = Code::new("limit_git");
+    pub const LIMIT_DATABASES: Code = Code::new("limit_databases");
+    pub const LIMIT_CLOUD: Code = Code::new("limit_cloud");
+    pub const LIMIT_MCP: Code = Code::new("limit_mcp");
     /// An access rule's effect (`allow`, `approve`, `deny`).
     pub const EFFECT: Code = Code::new("effect");
     /// A tool's reviewed risk (`unreviewed`, `read`, `write`, `destructive`).
@@ -1047,6 +1053,10 @@ pub mod attr {
         LEASE_ID,
         ROTATION_ID,
         CHANGES,
+        LIMIT_GIT,
+        LIMIT_DATABASES,
+        LIMIT_CLOUD,
+        LIMIT_MCP,
         EFFECT,
         RISK,
         STREAM_ID,

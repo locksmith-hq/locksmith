@@ -121,9 +121,8 @@ pub enum McpAccess {
 #[schema(as = AgentLimits)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
-    /// 2, or 1 for a document of rules alone: with any rule set, it refuses Git, databases, cloud credentials and MCP
-    /// servers.
-    #[schema(minimum = 1, maximum = 2)]
+    /// 2, or 1 for a document of rules alone (no other version is taken): with any rule set, version 1 refuses Git,
+    /// databases, cloud credentials and MCP servers.
     pub v: u8,
     #[schema(max_items = 32)]
     pub rules: Vec<Rule>,

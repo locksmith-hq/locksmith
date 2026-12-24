@@ -282,7 +282,8 @@ pub async fn read(body: axum::body::Body) -> Result<(Push, Body), Unreadable> {
             None => (line.as_str(), ""),
         };
         for c in capabilities.split_ascii_whitespace() {
-            match c {
+            // Git reads a capability with or without a value (`push-options=x`), and so does this.
+            match c.split_once('=').map_or(c, |(name, _)| name) {
                 "report-status" | "report-status-v2" => push.report = true,
                 "side-band" | "side-band-64k" => push.side_band = true,
                 "push-options" => with_options = true,
@@ -326,6 +327,12 @@ pub async fn read(body: axum::body::Body) -> Result<(Push, Body), Unreadable> {
             }
             push.options.push(option.to_owned());
         }
+    }
+    // The pack comes next, or nothing after deletes alone. Anything else is something this reading missed, which the
+    // server might act on.
+    let packed = body.fill(at + 4).await?;
+    if !(body.start.len() == at || packed && body.start[at..].starts_with(b"PACK")) {
+        return Err(Unreadable::Malformed);
     }
     if push.updates.iter().any(|u| u.change == Change::Force) {
         body.fill(at + MAX_PACK_START).await?;
@@ -520,6 +527,13 @@ mod tests {
         assert_ne!(hash, other.sha256("github.com", "acme/widgets"));
 
         assert!(read_bytes(b"0000").await.unwrap().is_probe());
+
+        // Git takes the capability with a value too.
+        let first = format!("{NONE} {B} refs/heads/new\0report-status push-options=x");
+        let mut body = lines(&[&first]);
+        body.extend(lines(&["ci.skip"]));
+        body.extend(pack(&[]).0);
+        assert_eq!(read_bytes(&body).await.unwrap().options, ["ci.skip"]);
     }
 
     #[tokio::test]
@@ -528,6 +542,7 @@ mod tests {
         let many: Vec<String> = (0..20)
             .map(|i| format!("{NONE} {A} refs/heads/{i}{long}"))
             .collect();
+        let create = format!("{NONE} {B} refs/heads/new\0report-status");
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         for (body, why) in [
             (b"".to_vec(), Unreadable::Cut),
@@ -541,6 +556,15 @@ mod tests {
             (lines(&["a b refs/heads/x"]), Unreadable::Malformed),
             (lines(&[&format!("{A} {B} a\nb")]), Unreadable::Malformed),
             (lines(&many), Unreadable::TooLarge),
+            // Options nothing announced, and what is neither a pack nor the end.
+            (
+                [lines(&[&create]), lines(&["ci.skip"])].concat(),
+                Unreadable::Malformed,
+            ),
+            (
+                [lines(&[&create]), b"PA".to_vec()].concat(),
+                Unreadable::Malformed,
+            ),
         ] {
             assert_eq!(
                 read_bytes(&body).await.unwrap_err(),

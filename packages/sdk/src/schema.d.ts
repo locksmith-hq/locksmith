@@ -4874,8 +4874,8 @@ export interface components {
             rules: components["schemas"]["LimitRule"][];
             /**
              * Format: int32
-             * @description 2, or 1 for a document of rules alone: with any rule set, it refuses Git, databases, cloud credentials and MCP
-             *     servers.
+             * @description 2, or 1 for a document of rules alone (no other version is taken): with any rule set, version 1 refuses Git,
+             *     databases, cloud credentials and MCP servers.
              */
             v: number;
         };

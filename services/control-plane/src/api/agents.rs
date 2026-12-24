@@ -1261,7 +1261,8 @@ pub async fn set_agent_limits(
     ApiJson(input): ApiJson<SetLimits>,
 ) -> Result<Json<Agent>, ApiError> {
     let stored = limits_json(&input.limits)?;
-    let rules = input.limits.as_ref().map(|l| l.rules.len());
+    let limits = input.limits;
+    let rules = limits.as_ref().map(|l| l.rules.len());
     let agent = state
         .db()
         .with_org(org, move |c| {
@@ -1291,7 +1292,7 @@ pub async fn set_agent_limits(
                     super::agent_approvals::end_own_passes(c, agent_id, &people, org.user).await?;
                 }
                 let agent = agent_from_row(&row)?;
-                audit::append(c, org.org_id, &audit::agent_limited(org.actor(), agent_id, rules))
+                audit::append(c, org.org_id, &audit::agent_limited(org.actor(), agent_id, limits.as_ref()))
                     .await?;
                 Ok::<_, ApiError>(agent)
             })
@@ -1332,9 +1333,9 @@ pub async fn set_grant_limits(
     ApiJson(input): ApiJson<SetLimits>,
 ) -> Result<Json<GrantLimits>, ApiError> {
     let stored = limits_json(&input.limits)?;
-    let rules = input.limits.as_ref().map(|l| l.rules.len());
     let limits = input.limits;
-    state
+    let rules = limits.as_ref().map(|l| l.rules.len());
+    let limits = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
@@ -1366,10 +1367,10 @@ pub async fn set_grant_limits(
                 audit::append(
                     c,
                     org.org_id,
-                    &audit::grant_limited(org.actor(), grant_id, agent_id, rules),
+                    &audit::grant_limited(org.actor(), grant_id, agent_id, limits.as_ref()),
                 )
                 .await?;
-                Ok::<_, ApiError>(())
+                Ok::<_, ApiError>(limits)
             })
         })
         .await?;

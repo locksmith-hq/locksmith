@@ -964,10 +964,9 @@
             "type": "array"
           },
           "v": {
-            "description": "2, or 1 for a document of rules alone: with any rule set, it refuses Git, databases, cloud credentials and MCP\nservers.",
+            "description": "2, or 1 for a document of rules alone (no other version is taken): with any rule set, version 1 refuses Git,\ndatabases, cloud credentials and MCP servers.",
             "format": "int32",
-            "maximum": 2,
-            "minimum": 1,
+            "minimum": 0,
             "type": "integer"
           }
         },

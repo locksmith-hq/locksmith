@@ -80,6 +80,7 @@ pub trait SealKeySource: Send + Sync {
 
     /// The ids of the signers whose seal keys stay in use. A key signed by any other is replaced on its next read,
     /// because no client accepts it any more. `None` when the source does not say: then no key is replaced for it.
+    /// [`CoreSealKeys`] does not: a core in its own process is for development, and its signer is not replaced in steps.
     fn trusted_signers(&self) -> Option<Vec<String>> {
         None
     }

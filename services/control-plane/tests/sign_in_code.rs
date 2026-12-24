@@ -1771,6 +1771,40 @@ async fn replacing_the_agent_signing_key_keeps_every_authenticator() {
     // The new key is trusted but does not sign yet: nothing moves.
     assert_eq!(reseal(format!("{old},{new}")).await, 2);
     assert_eq!(secrets().await, before);
+    // One that cannot move does not stop the others, and the answer says the old key must stay.
+    let mut admin = pg.admin().await;
+    let first: Uuid = ls_control_plane::db::sql::query_scalar(
+        "SELECT user_id FROM authenticators WHERE removed_at IS NULL ORDER BY user_id LIMIT 1",
+    )
+    .fetch_one(&mut admin)
+    .await
+    .unwrap();
+    for statement in [
+        "CREATE FUNCTION stuck() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'stuck'; END $$".to_owned(),
+        format!(
+            "CREATE TRIGGER stuck BEFORE UPDATE ON authenticators FOR EACH ROW \
+             WHEN (OLD.user_id = '{first}') EXECUTE FUNCTION stuck()"
+        ),
+    ] {
+        ls_control_plane::db::sql::query(sqlx_core::sql_str::AssertSqlSafe(statement))
+            .execute(&mut admin)
+            .await
+            .unwrap();
+    }
+    let signer = ls_agent_token::AgentTokenSigner::from_base64_seed(&format!("{new},{old}"));
+    let stopped = ls_control_plane::authenticator::reseal_all(
+        &pg.app_db(Default::default()),
+        Arc::new(signer.unwrap()),
+    )
+    .await;
+    assert!(stopped.is_err());
+    let partly = secrets().await;
+    assert_eq!(partly[0], before[0]);
+    assert_ne!(partly[1], before[1]);
+    ls_control_plane::db::sql::query("DROP TRIGGER stuck ON authenticators")
+        .execute(&mut admin)
+        .await
+        .unwrap();
     // It takes over: every secret moves, once.
     assert_eq!(reseal(format!("{new},{old}")).await, 2);
     let moved = secrets().await;

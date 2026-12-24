@@ -216,10 +216,13 @@ async fn live(
 const RESEAL_PAGE: i32 = 500;
 
 /// Seal every authenticator secret that is still under a key being replaced under the current one, so the old key can
-/// be dropped and nobody has to set up their app again. Returns how many users have an authenticator. Safe to repeat.
+/// be dropped and nobody has to set up their app again. Returns how many users have an authenticator. A user whose
+/// secret cannot be moved does not stop the others; then the answer is an error and the old key must stay. Safe to
+/// repeat.
 pub async fn reseal_all(db: &Database, signer: Arc<AgentTokenSigner>) -> Result<usize, ApiError> {
     let mut after = Uuid::nil();
     let mut seen = 0;
+    let mut failed = None;
     loop {
         let users: Vec<Uuid> = db
             .with_account(Uuid::nil(), move |c| {
@@ -235,37 +238,52 @@ pub async fn reseal_all(db: &Database, signer: Arc<AgentTokenSigner>) -> Result<
             })
             .await?;
         let Some(last) = users.last() else {
-            return Ok(seen);
+            return failed.map_or(Ok(seen), Err);
         };
         after = *last;
         seen += users.len();
         for user_id in users {
             let signer = signer.clone();
-            db.with_account(user_id, move |c| {
-                Box::pin(async move { live(c, &signer, user_id).await.map(|_| ()) })
-            })
-            .await?;
+            let moved = db
+                .with_account(user_id, move |c| {
+                    Box::pin(async move { live(c, &signer, user_id).await.map(|_| ()) })
+                })
+                .await;
+            if let Err(e) = moved {
+                failed = Some(e);
+            }
         }
     }
 }
 
-/// [`reseal_all`] once the migrations are applied, retried while the database does not answer.
+/// The longest wait before [`reseal_when_ready`] tries again.
+const RESEAL_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// [`reseal_all`] once the migrations are applied, tried again until every secret is moved.
 pub(crate) async fn reseal_when_ready(
     db: Database,
     readiness: Arc<DbReadiness>,
     signer: Arc<AgentTokenSigner>,
 ) {
+    let mut wait = std::time::Duration::from_secs(5);
+    while !readiness.is_migrated() {
+        tokio::time::sleep(wait).await;
+    }
     loop {
-        if readiness.is_migrated()
-            && let Ok(users) = reseal_all(&db, signer.clone()).await
-        {
-            tracing::info!(
-                count = users,
-                "authenticator secrets are sealed under the current agent signing key"
-            );
-            return;
+        match reseal_all(&db, signer.clone()).await {
+            Ok(users) => {
+                tracing::info!(
+                    count = users,
+                    "authenticator secrets are sealed under the current agent signing key"
+                );
+                return;
+            }
+            Err(_) => tracing::warn!(
+                "not every authenticator secret is sealed under the current agent signing key yet: keep the old key"
+            ),
         }
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(RESEAL_RETRY_MAX);
     }
 }
 

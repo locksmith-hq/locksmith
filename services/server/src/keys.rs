@@ -9,6 +9,8 @@
 //! What the files hold is the install's root of trust, labelled **containment**: whoever has the data volume and the
 //! database can open every secret. Back the directory up with the database; a lost key file cannot be recovered.
 //!
+//! The operator may edit the file of a [`Key::replaceable`] key to replace it in steps (`old,new`, `new,old`, `new`).
+//!
 //! No value is ever logged; errors name the file, never its content.
 //!
 //! `locksmith keys export <file>` writes every key file to one JSON backup (`0600`, never to standard output) and
@@ -40,6 +42,20 @@ struct Key {
     file: &'static str,
     vars: &'static [&'static str],
     kind: Kind,
+    /// The file may hold several values separated by commas while the key is being replaced: the first is used, all
+    /// are trusted.
+    replaceable: bool,
+}
+
+impl Key {
+    /// Whether `value` is what this key's file may hold.
+    fn accepts(&self, value: &str) -> bool {
+        if self.replaceable {
+            value.split(',').all(|v| valid(v.trim(), self.kind))
+        } else {
+            valid(value, self.kind)
+        }
+    }
 }
 
 /// Every value a self-hosted install makes. The variable names are the services' own (see each crate's `config`).
@@ -49,35 +65,41 @@ const KEYS: &[Key] = &[
         file: "local-kek",
         vars: &["LOCKSMITH_LOCAL_KEK"],
         kind: Kind::Seed32,
+        replaceable: false,
     },
     // Signs agent tokens (the core in this process falls back to the API's variable).
     Key {
         file: "agent-signing-key",
         vars: &["LOCKSMITH_AGENT_SIGNING_KEY"],
         kind: Kind::Seed32,
+        replaceable: true,
     },
     // Signs each environment's seal key; its public half is the console's pinned verifying key.
     Key {
         file: "seal-signing-key",
         vars: &["LOCKSMITH_CORE_SEAL_SIGNING_KEY"],
         kind: Kind::Seed32,
+        replaceable: true,
     },
     // Signs audit checkpoints: Ed25519 and ML-DSA-65 (post-quantum).
     Key {
         file: "checkpoint-ed25519",
         vars: &["LOCKSMITH_LOCAL_CHECKPOINT_KEY"],
         kind: Kind::Seed32,
+        replaceable: false,
     },
     Key {
         file: "checkpoint-ml-dsa",
         vars: &["LOCKSMITH_AUDIT_CHECKPOINT_ML_DSA_SEED"],
         kind: Kind::Seed32,
+        replaceable: false,
     },
     // The gateway presents it to the API's internal routes; both read it.
     Key {
         file: "gateway-service-token",
         vars: &["LOCKSMITH_GATEWAY_SERVICE_TOKEN"],
         kind: Kind::Token,
+        replaceable: true,
     },
     // Name and seal what the API and the gateway keep in the install's Valkey (console sessions, sign-in state, 2FA
     // codes, agents' short-lived credentials): Valkey holds only ciphertext under keys it cannot reverse. Lost, those entries are unreadable.
@@ -85,17 +107,20 @@ const KEYS: &[Key] = &[
         file: "redis-key",
         vars: &["LOCKSMITH_REDIS_KEY"],
         kind: Kind::Seed32,
+        replaceable: false,
     },
     Key {
         file: "short-lived-store-key",
         vars: &["LOCKSMITH_GATEWAY_SHORT_LIVED_STORE_KEY"],
         kind: Kind::Seed32,
+        replaceable: false,
     },
     // The request role's database password, set at each start when DATABASE_URL is not given ([`crate::app_role`]).
     Key {
         file: "db-app-password",
         vars: &[crate::app_role::ENV_APP_DB_PASSWORD],
         kind: Kind::Token,
+        replaceable: false,
     },
 ];
 
@@ -211,7 +236,7 @@ pub fn prepare(dir: &Path, env: impl Fn(&str) -> Option<String>) -> Result<KeySt
             continue;
         }
         let path = keys.join(key.file);
-        let value = match read(&path, key.kind)? {
+        let value = match read(&path, key)? {
             Some(v) => v,
             None => {
                 let v = make(key.kind)?;
@@ -220,7 +245,7 @@ pub fn prepare(dir: &Path, env: impl Fn(&str) -> Option<String>) -> Result<KeySt
                     v
                 } else {
                     // Another process made it first: use its value.
-                    read(&path, key.kind)?.ok_or_else(|| KeyError::File(path.clone()))?
+                    read(&path, key)?.ok_or_else(|| KeyError::File(path.clone()))?
                 }
             }
         };
@@ -264,12 +289,12 @@ fn valid(value: &str, kind: Kind) -> bool {
 }
 
 /// The file's value, `None` when there is no file yet.
-fn read(path: &Path, kind: Kind) -> Result<Option<Zeroizing<String>>, KeyError> {
+fn read(path: &Path, key: &Key) -> Result<Option<Zeroizing<String>>, KeyError> {
     match std::fs::read_to_string(path) {
         Ok(s) => {
             let s = Zeroizing::new(s);
             let v = Zeroizing::new(s.trim().to_owned());
-            if valid(&v, kind) {
+            if key.accepts(&v) {
                 Ok(Some(v))
             } else {
                 Err(KeyError::Invalid(path.to_owned()))
@@ -337,7 +362,7 @@ pub fn export(dir: &Path, to: &Path) -> Result<Vec<&'static str>, KeyError> {
     // Values are base64 (checked by `read`), so they go into the JSON text without escaping.
     let mut body = Zeroizing::new(String::new());
     for key in KEYS {
-        let Some(value) = read(&keys.join(key.file), key.kind)? else {
+        let Some(value) = read(&keys.join(key.file), key)? else {
             continue;
         };
         body.push_str(if names.is_empty() { "\n" } else { ",\n" });
@@ -414,7 +439,7 @@ pub fn import(dir: &Path, from: &Path) -> Result<Vec<&'static str>, KeyError> {
             .iter()
             .find(|k| k.file == name)
             .ok_or_else(not_a_backup)?;
-        if !valid(value.0.trim(), key.kind) {
+        if !key.accepts(value.0.trim()) {
             return Err(not_a_backup());
         }
         restore.push((key.file, value.0.trim()));
@@ -469,7 +494,7 @@ mod tests {
         assert_eq!(first.made().len(), KEYS.len());
         for key in KEYS {
             let v = first.get(key.vars[0]).unwrap();
-            assert!(valid(&v, key.kind), "{}", key.file);
+            assert!(key.accepts(&v), "{}", key.file);
         }
         let second = prepare(dir.path(), no_env).unwrap();
         assert!(second.made().is_empty());
@@ -585,6 +610,40 @@ mod tests {
     }
 
     #[cfg(unix)]
+    /// While a key is being replaced its file holds two values: the start reads them, and a backup carries both.
+    #[test]
+    fn a_key_being_replaced_is_read_exported_and_imported() {
+        for key in KEYS {
+            let dir = tempfile::tempdir().unwrap();
+            let old = prepare(dir.path(), no_env)
+                .unwrap()
+                .get(key.vars[0])
+                .unwrap();
+            let both = format!("{old},{}", *make(key.kind).unwrap());
+            let path = dir.path().join("keys").join(key.file);
+            std::fs::write(&path, format!("{both}\n")).unwrap();
+            let read = prepare(dir.path(), no_env);
+            if !key.replaceable {
+                assert_eq!(read.err(), Some(KeyError::Invalid(path)));
+                continue;
+            }
+            assert_eq!(read.unwrap().get(key.vars[0]).unwrap(), both);
+
+            let backup = dir.path().join("backup.json");
+            export(dir.path(), &backup).unwrap();
+            let restored = tempfile::tempdir().unwrap();
+            import(restored.path(), &backup).unwrap();
+            let restored = prepare(restored.path(), no_env).unwrap();
+            assert_eq!(restored.get(key.vars[0]).unwrap(), both);
+
+            std::fs::write(&path, format!("{old},")).unwrap();
+            assert_eq!(
+                prepare(dir.path(), no_env).err(),
+                Some(KeyError::Invalid(path))
+            );
+        }
+    }
+
     #[test]
     fn the_backup_is_private_and_never_replaced() {
         use std::os::unix::fs::PermissionsExt as _;

@@ -146,12 +146,12 @@ Read by the `locksmith` service. Set them in `.env`: the compose file passes the
 
 ## Keys made on first start
 
-The server makes each of these once, in `/data/keys` on the `data` volume, and reads them on every start. Set one only to bring a key from elsewhere; a value set in the environment wins over its file. Never change one on a running install: data sealed with the old key can no longer be opened.
+The server makes each of these once, in `/data/keys` on the `data` volume, and reads them on every start. Set one only to bring a key from elsewhere; a value set in the environment wins over its file. Three of them can be replaced on a running install, in the steps described there: the agent signing key, the seal signing key and the gateway's service token. Edit the file in `/data/keys`, or the variable if you set one, and export the keys again when you are done (`locksmith keys export`). Never change any other: data sealed with the old key can no longer be opened.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `LOCKSMITH_LOCAL_KEK` *secret* | file `local-kek` | The key that wraps every secret's data key. Without it no secret can be opened. The gateway reads it too. |
-| `LOCKSMITH_AGENT_SIGNING_KEY` *secret* | file `agent-signing-key` | Signs agent tokens, and protects the secrets of authenticator apps. To replace it without breaking anything, set two values separated by a comma for a while: the first is used, both are trusted. Start with `old,new`, then `new,old`, then `new`, and restart after each step. At the second step the authenticator secrets move to the new key. |
+| `LOCKSMITH_AGENT_SIGNING_KEY` *secret* | file `agent-signing-key` | Signs agent tokens, and protects the secrets of authenticator apps. To replace it without breaking anything, set two values separated by a comma for a while: the first is used, both are trusted. Start with `old,new`, then `new,old`, then `new`, and restart the server and the gateway after each step. At the second step the authenticator secrets move to the new key: wait for the log line `authenticator secrets are sealed under the current agent signing key`, and 20 minutes for the last tokens of the old key, before the third. |
 | `LOCKSMITH_CORE_SEAL_SIGNING_KEY` *secret* | file `seal-signing-key` | Signs each environment's seal key. The console checks seal keys against its public half before sealing a value. Replaced in the same three steps as `LOCKSMITH_AGENT_SIGNING_KEY`; after the last one each seal key is made again when it is next needed. |
 | `LOCKSMITH_LOCAL_CHECKPOINT_KEY` *secret* | file `checkpoint-ed25519` | Signs audit log checkpoints (Ed25519). |
 | `LOCKSMITH_AUDIT_CHECKPOINT_ML_DSA_SEED` *secret* | file `checkpoint-ml-dsa` | Signs audit log checkpoints with the post-quantum ML-DSA-65 key, next to the Ed25519 signature. |

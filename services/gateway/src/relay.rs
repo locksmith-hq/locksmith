@@ -1722,6 +1722,9 @@ fn gcp_refusal(why: crate::gcp_calls::Refusal) -> &'static str {
         Refusal::Method => {
             "Send the call with the method it is meant to run, not with a header that names another."
         }
+        Refusal::Rpc => {
+            "The gateway cannot check a call that names an RPC method. Send it to the API's REST address instead."
+        }
         Refusal::Batch => {
             "A batch call carries other calls the gateway cannot check. Send them one at a time."
         }

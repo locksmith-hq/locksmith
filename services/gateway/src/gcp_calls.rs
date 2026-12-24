@@ -110,6 +110,8 @@ pub(crate) enum Refusal {
     Credential,
     /// A header asks Google to run another method than the one that was checked.
     Method,
+    /// It names an RPC method instead of a REST address, where the checks and limits cannot tell what it does.
+    Rpc,
     /// It carries other calls inside it, where neither limits nor an approver see them.
     Batch,
 }
@@ -144,10 +146,15 @@ pub(crate) fn refused(method: &Method, url: &Url, headers: &HeaderMap) -> Option
     if path == "batch" || path.starts_with("batch/") {
         return Some(Refusal::Batch);
     }
+    // Google's libraries can also call a method by its RPC name (`/$rpc/google.iam.admin.v1.IAM/SignJwt`), always with
+    // `POST`. Neither the checks below nor a limit on methods and paths would know what such a call does.
+    if path.contains("$rpc/") || path.starts_with("google.") {
+        return Some(Refusal::Rpc);
+    }
     let reads = matches!(*method, Method::GET | Method::HEAD);
     let makes_one = !reads
         // Keys of a service account, and tokens signed in its name.
-        && ((serves("iam") && (path.contains("key") || path.contains(":sign")))
+        && ((serves("iam") && (path.contains("key") || path.contains("sign")))
             // The same calls, should a host that serves several APIs answer them too.
             || (path.contains("serviceaccounts/")
                 && ["/keys", ":sign", ":generate"].iter().any(|call| path.contains(call)))

@@ -108,7 +108,8 @@ provider. Do it again when you change the key.
 
 - Only `https://` addresses under `googleapis.com` are reached.
 - Calls that make credentials are refused: Google's token and API key services, service account keys and signatures, and
-  storage HMAC keys. So are batch calls and headers that change a call's method, because limits could not read them.
+  storage HMAC keys. So are batch calls, calls by RPC method name and headers that change a call's method, because
+  limits could not read them.
 - A call can send 1 MiB and get back 10 MiB.
 - A token is used for up to an hour. After you remove trust in Google Cloud, it can work until then; removing the binding
   or the agent's access in Locksmith stops calls sooner.

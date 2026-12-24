@@ -191,6 +191,15 @@ fn a_call_that_hides_others_is_refused() {
     ] {
         assert_eq!(why("POST", url), Some(Refusal::Batch), "{url}");
     }
+    // The same methods by their RPC names.
+    for url in [
+        "https://iam.googleapis.com/$rpc/google.iam.admin.v1.IAM/SignJwt",
+        "https://iam.googleapis.com/%24rpc/google.iam.admin.v1.IAM/SignBlob",
+        "https://iam.googleapis.com/google.iam.admin.v1.IAM/SignJwt",
+        "https://storage.googleapis.com/$rpc/google.storage.v2.Storage/DeleteBucket",
+    ] {
+        assert_eq!(why("POST", url), Some(Refusal::Rpc), "{url}");
+    }
     let mut headers = HeaderMap::new();
     headers.insert("x-http-method-override", "DELETE".parse().unwrap());
     let url = Url::parse("https://storage.googleapis.com/storage/v1/b/x").unwrap();

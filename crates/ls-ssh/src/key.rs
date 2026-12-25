@@ -2,7 +2,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as B64, STANDARD_NO_PAD as B64_NO_PAD};
-use ed25519_dalek::{Signer as _, SigningKey};
+use ed25519_dalek::SigningKey;
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
@@ -270,7 +270,9 @@ impl PrivateKey {
     }
 
     /// A signature in SSH's form: its kind and its bytes.
+    #[cfg(feature = "verify")]
     pub(crate) fn sign(&self, data: &[u8]) -> Vec<u8> {
+        use ed25519_dalek::Signer as _;
         let mut out = Vec::with_capacity(83);
         put(&mut out, ED25519.as_bytes());
         put(&mut out, &self.0.sign(data).to_bytes());

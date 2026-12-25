@@ -166,19 +166,38 @@ fn a_login_to_another_server_is_refused() {
         ask(&data, &other, &saved.key),
         Err(Refusal::HostKeyMismatch)
     );
-    // The other server claims to be the saved one, whose key it does not have.
-    let claims = Host {
-        key: saved.key.clone(),
-        sign: ed25519_host(2).sign,
-    };
-    let data = login(&SESSION, "deploy", &key, Some(&saved.key));
-    assert_eq!(ask(&data, &claims, &saved.key), Err(Refusal::HostNotProven));
     // The login itself names the other server.
     let data = login(&SESSION, "deploy", &key, Some(&other.key));
     assert_eq!(
         ask(&data, &saved, &saved.key),
         Err(Refusal::HostKeyMismatch)
     );
+}
+
+/// A server that claims to be the saved one signs with a key of the same kind that is not the saved one: the signature
+/// is well formed, and only checking it tells.
+#[test]
+fn a_server_that_only_claims_to_be_the_saved_one_is_refused() {
+    let key = agent_key().public();
+    let pairs = [
+        (ed25519_host(1), ed25519_host(2)),
+        (ecdsa_host(), ecdsa_host()),
+        (rsa_host("rsa-sha2-256"), rsa_host("rsa-sha2-256")),
+        (rsa_host("rsa-sha2-512"), rsa_host("rsa-sha2-512")),
+    ];
+    for (saved, other) in pairs {
+        let claims = Host {
+            key: saved.key.clone(),
+            sign: other.sign,
+        };
+        let data = login(&SESSION, "deploy", &key, Some(&saved.key));
+        assert_eq!(
+            ask(&data, &claims, &saved.key),
+            Err(Refusal::HostNotProven),
+            "{}",
+            saved.key.kind()
+        );
+    }
 }
 
 #[test]

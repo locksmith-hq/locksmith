@@ -139,7 +139,7 @@ impl Case {
             actor: match self.by {
                 By::User => actor(ActorType::User, "dana@acme.test"),
                 By::Agent => actor(ActorType::Agent, "deploy-bot"),
-                By::Locksmith => actor(ActorType::Service, "locksmith"),
+                By::Locksmith => actor(ActorType::Service, "Locksmith"),
                 By::Nobody => None,
             },
             object_name: owned(self.object),

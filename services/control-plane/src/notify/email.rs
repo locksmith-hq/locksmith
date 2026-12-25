@@ -654,11 +654,12 @@ fn message_for(
     } = describe(p);
     let href = console_link(console_url, &p.link);
     let when = when(&p.occurred_at, time_zone);
-    // What Locksmith did itself needs no "By": the email comes from Locksmith.
+    // What Locksmith did itself needs no "By": the email comes from Locksmith. A service account, which is a service
+    // here too, is named: its id is a UUID and never a service's code.
     let by = p
         .actor
         .as_ref()
-        .filter(|a| a.kind != ActorType::Service)
+        .filter(|a| a.kind != ActorType::Service || uuid::Uuid::try_parse(&a.id).is_ok())
         .map(|a| a.name.as_str());
     let mut rows: Vec<(String, String)> = workspace_row
         .map(|w| ("Workspace".to_owned(), w.to_owned()))
@@ -825,6 +826,21 @@ mod tests {
                 .contains(&("By".into(), "dana@acme.test".into()))
         );
         assert!(!paused.rendered().html.contains("locksmith-alert"));
+
+        // A service account is a service here too, but not Locksmith: it is named.
+        let by_ci = Payload {
+            actor: Some(PayloadActor {
+                kind: ActorType::Service,
+                id: "0b8e4c5a-7f1d-4a7e-9d8b-3f6f0f1c2d3e".into(),
+                name: "deploy-ci".into(),
+            }),
+            ..failing
+        };
+        let rows = message(&by_ci, "Acme", None, None).content.rows;
+        assert!(
+            rows.contains(&("By".into(), "deploy-ci".into())),
+            "{rows:?}"
+        );
     }
 
     #[test]

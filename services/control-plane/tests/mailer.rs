@@ -138,7 +138,7 @@ async fn smtp_delivers_html_text_and_the_inline_logo_to_mailpit() {
         .map(|i| i["ContentID"].as_str().unwrap())
         .collect();
     inline.sort_unstable();
-    assert_eq!(inline, ["locksmith-logo"]);
+    assert_eq!(inline, ["locksmith-logo", "locksmith-relay-urgent"]);
     assert!(
         msg["Text"]
             .as_str()
@@ -263,7 +263,7 @@ async fn the_queue_mailer_puts_one_message_with_the_rendered_email_on_the_queue(
     let inline = body["inline"].as_array().unwrap();
     assert_eq!(
         inline.iter().map(|i| &i["content_id"]).collect::<Vec<_>>(),
-        ["locksmith-logo"]
+        ["locksmith-logo", "locksmith-relay-urgent"]
     );
     assert_eq!(inline[0]["content_type"], "image/png");
     assert!(inline[0]["content"].as_str().unwrap().starts_with("iVBOR"));

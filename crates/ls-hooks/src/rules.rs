@@ -442,4 +442,35 @@ mod tests {
         assert_eq!(names("web/package-lock.json", &text), ["github-token"]);
         assert_eq!(names("web/package.json", &text).len(), 2);
     }
+
+    /// The console's Rules page lists what `smith scan` can report. `UPDATE_RULES=1` writes the list.
+    #[test]
+    fn the_console_lists_every_rule() {
+        let known: std::collections::BTreeSet<&str> = rules()
+            .rules
+            .iter()
+            .filter(|r| !r.part)
+            .map(|r| r.id.as_str())
+            .chain(generic::RULES.iter().map(|(id, _)| *id))
+            .chain([
+                guess::PASSWORD,
+                guess::SECRET,
+                guess::URL,
+                guess::HEADER,
+                guess::JWT,
+            ])
+            .collect();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../apps/web/src/console/pages/scan-rules.json"
+        );
+        let list = format!("[\n  \"{}\"\n]\n", Vec::from_iter(known).join("\",\n  \""));
+        if std::env::var_os("UPDATE_RULES").is_some() {
+            std::fs::write(path, &list).unwrap();
+        }
+        assert!(
+            std::fs::read_to_string(path).unwrap_or_default() == list,
+            "run UPDATE_RULES=1 cargo test -p ls-hooks the_console_lists_every_rule"
+        );
+    }
 }

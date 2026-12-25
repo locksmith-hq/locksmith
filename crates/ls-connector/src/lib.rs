@@ -26,8 +26,10 @@ use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
 pub mod identity;
+mod known_service;
 mod service_account;
 mod workload;
+pub use known_service::{KNOWN_SERVICES, known_service};
 pub use service_account::*;
 pub use workload::*;
 mod scan;
@@ -274,7 +276,7 @@ pub fn parse_endpoint(raw: &str) -> Result<String> {
 /// The hex SHA-256 of a request body, for `x-amz-content-sha256`. The cloud API sits behind
 /// CloudFront, which signs each request to its Lambda origin and needs the client to state the
 /// body's hash on a POST; a self-hosted API ignores the header.
-pub(crate) fn body_sha256(body: &[u8]) -> String {
+pub fn body_sha256(body: &[u8]) -> String {
     use sha2::Digest as _;
     hex(&sha2::Sha256::digest(body))
 }

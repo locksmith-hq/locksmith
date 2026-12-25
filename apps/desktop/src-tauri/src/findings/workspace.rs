@@ -6,41 +6,12 @@ use crate::http::Http;
 use crate::session::Session;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use ls_connector::known_service;
 use ls_envelope::{
     EnvelopeError, KeyId, SealKey, SealTarget, SealedWrite, SecretBytes, seal_for_environment,
 };
 use serde::Deserialize;
 use serde_json::json;
-
-/// Known services by the start of their keys, as in `packages/service-catalog`. The API learns only the service's name
-/// and lets agents use the key at that service's address.
-const SERVICES: &[(&str, &[&str])] = &[
-    (
-        "github",
-        &["ghp_", "github_pat_", "gho_", "ghu_", "ghs_", "ghr_"],
-    ),
-    ("gitlab", &["glpat-"]),
-    ("anthropic", &["sk-ant-"]),
-    ("openai", &["sk-proj-", "sk-svcacct-", "sk-"]),
-    ("stripe", &["sk_live_", "sk_test_", "rk_live_", "rk_test_"]),
-    ("slack", &["xoxb-", "xoxp-", "xoxe-"]),
-    ("sendgrid", &["SG."]),
-    ("resend", &["re_"]),
-    ("huggingface", &["hf_"]),
-    ("npm", &["npm_"]),
-    ("linear", &["lin_api_"]),
-    ("groq", &["gsk_"]),
-    ("digitalocean", &["dop_v1_"]),
-];
-
-fn service(value: &[u8]) -> Option<&'static str> {
-    SERVICES
-        .iter()
-        .flat_map(|(id, starts)| starts.iter().map(move |s| (*id, s.as_bytes())))
-        .filter(|(_, s)| value.starts_with(s) && value.len() > s.len())
-        .max_by_key(|(_, s)| s.len())
-        .map(|(id, _)| id)
-}
 
 /// Where the user puts the key: public ids, and the new secret's name.
 pub struct Target {
@@ -238,7 +209,7 @@ fn write(
         "ciphertext": STANDARD.encode(&sealed.ciphertext),
         "wrapped_dek": STANDARD.encode(&sealed.wrapped_dek),
     });
-    if let Some(s) = service(value.expose()) {
+    if let Some(s) = known_service(value.expose()) {
         body["service"] = json!(s);
     }
     let path = format!("{secret}/sealed-versions");
@@ -262,8 +233,6 @@ fn write(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn the_services_are_the_consoles() {
         let ts = include_str!("../../../../../packages/service-catalog/src/index.ts");
@@ -277,10 +246,10 @@ mod tests {
                 (s.split_once('"').unwrap().0, starts)
             })
             .collect();
-        let ours: Vec<_> = SERVICES.iter().map(|(id, s)| (*id, s.to_vec())).collect();
+        let ours: Vec<_> = ls_connector::KNOWN_SERVICES
+            .iter()
+            .map(|(id, s)| (*id, s.to_vec()))
+            .collect();
         assert_eq!(ours, theirs);
-        assert_eq!(service(b"sk-ant-abc"), Some("anthropic"));
-        assert_eq!(service(b"sk-abc"), Some("openai"));
-        assert_eq!(service(b"ghp_"), None);
     }
 }

@@ -497,29 +497,31 @@ pub fn sign_in(
     ))
 }
 
-/// The issuer the server at `control_plane` publishes for its console (`/config.json`,
-/// `oidcIssuer`). Public settings only; nothing is sent but the request.
-fn issuer_from_server(control_plane: &str) -> Result<String, Fail> {
-    let url = format!("{control_plane}/config.json");
-    let no_issuer = || {
-        fail(&format!(
-            "the server at {control_plane} does not publish its sign-in service (no oidcIssuer in {url}); give it with --issuer or SMITH_OIDC_ISSUER"
-        ))
-    };
-    let v = Http::new()?
-        .get_json(&url)
+/// What the server at `control_plane` publishes for its console (`/config.json`). Public settings only; nothing is sent
+/// but the request. `None`: the server has no such document.
+pub fn server_settings(control_plane: &str) -> Result<Option<serde_json::Value>, Fail> {
+    Http::new()?
+        .get_json(&format!("{control_plane}/config.json"))
         .map_err(|()| {
             fail(&format!(
                 "could not reach the Locksmith server at {control_plane}"
             ))
-        })?
-        .ok_or_else(no_issuer)?;
-    v.get("oidcIssuer")
-        .and_then(serde_json::Value::as_str)
+        })
+}
+
+/// The issuer the server at `control_plane` publishes (`oidcIssuer`).
+fn issuer_from_server(control_plane: &str) -> Result<String, Fail> {
+    server_settings(control_plane)?
+        .as_ref()
+        .and_then(|v| v.get("oidcIssuer")?.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .ok_or_else(no_issuer)
+        .ok_or_else(|| {
+            fail(&format!(
+                "the server at {control_plane} does not publish its sign-in service (no oidcIssuer in {control_plane}/config.json); give it with --issuer or SMITH_OIDC_ISSUER"
+            ))
+        })
 }
 
 /// Where to sign in: `--issuer` when given, else the server's own issuer. One of the two is

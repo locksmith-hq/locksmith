@@ -41,6 +41,7 @@ Neither prints a secret, a key's name, a header, a body or an address.
 | Command | What it does |
 |---|---|
 | `smith vault init / passwd / recover / recovery rotate` | Create the local vault, change its passphrase, or get back in with the recovery phrase. |
+| `smith vault move` | Move every secret of the local vault to a workspace, after `smith login --user`. See [Move the local vault to a workspace](#move-the-local-vault-to-a-workspace). |
 | `smith project add / ls / rm` | Manage the vault's projects. |
 | `smith env add / ls / rm` | Manage a project's environments (`--project`). `rm` removes the environment's secrets too. |
 | `smith add <name>` | Store a secret: the value comes from a prompt, `--stdin` or `--from-file`, never an argument. |
@@ -80,6 +81,27 @@ hides a value that is in the vault.
 tests/fixtures/
 docs/**/*.md aws-access-key-id
 ```
+
+### Move the local vault to a workspace
+
+`smith vault move` sends the vault's secrets to the workspace you are signed in to, each encrypted on this computer to
+the environment's public key before it leaves. Projects and environments keep their names and are made when the
+workspace lacks them. Start with `--dry-run`: it prints the plan and changes nothing.
+
+```sh
+smith login --user
+smith vault move --dry-run
+smith vault move
+```
+
+- A secret name is written with capitals, digits and underscores in a workspace, so `db.password` moves as
+  `DB_PASSWORD`. The plan shows every name that changes.
+- A secret the workspace already has stays as it is there. `--new-version` saves the vault's value as its next version.
+- Only current versions move. Older ones stay in the vault, and are deleted with it when you delete it.
+- A move that stops halfway goes on when you run it again. Nothing is saved twice.
+- `-p` and `-e` move one project or environment; `--to-project` and `--to-env` give it another place.
+- The vault is deleted only after the workspace confirms every secret, and only when you say yes or give
+  `--delete-vault`. Its audit log is kept in a file, with the hashes that show whether a line was changed.
 
 ## Sessions
 

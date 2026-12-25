@@ -134,8 +134,8 @@ struct WagToken {
 
 /// The issuer of the agent sign-in as one workspace gives it to an agent platform. A grant made for it signs in to that
 /// workspace only, and the platform signs it, so no other workspace can take the grant.
-pub(super) fn workspace_issuer(oauth: &AgentOAuth, org_public_id: &str) -> String {
-    format!("{}/{org_public_id}", oauth.issuer)
+pub(super) fn workspace_issuer(issuer: &str, org_public_id: &str) -> String {
+    format!("{issuer}/{org_public_id}")
 }
 
 /// The workspace id in an audience made by [`workspace_issuer`].
@@ -802,7 +802,7 @@ mod tests {
     #[test]
     fn wag_audience_names_a_workspace_only_under_the_issuer() {
         let o = oauth("https://gw.example/v1/oauth", None);
-        let own = workspace_issuer(&o, "org_1");
+        let own = workspace_issuer(&o.issuer, "org_1");
         assert_eq!(own, "https://gw.example/v1/oauth/org_1");
         assert_eq!(named_workspace(&o, &own), Some("org_1"));
         for other in [

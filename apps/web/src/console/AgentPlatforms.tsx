@@ -157,7 +157,7 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
     workspace: p.workspace ? (
       <span className="mono small">{p.workspace}</span>
     ) : (
-      <span className="text-muted-foreground">Any</span>
+      <span className="text-muted-foreground">{sharedIssuer(p.issuer) ? "Not set" : "Any"}</span>
     ),
     last: <span className="text-muted-foreground">{p.last === null ? "Not yet" : ago(p.last)}</span>,
     actions: <RowActions name={p.name} actions={[{ label: "Remove", run: () => setRemoving(p), danger: true }]} />,

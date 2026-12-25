@@ -780,6 +780,18 @@ async fn wag_shared_issuer_is_trusted_only_with_the_customer_named() {
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
     // The issuer URL its admin enters at the platform.
     assert_eq!(r.body["audience"], format!("{ISSUER}/{public}"));
+
+    // A platform added before its issuer needed one shows it too.
+    let conditions = json!([{"claim": "tenant", "op": "eq", "value": "org_acme"}]);
+    w.register_issuer(org, "Older", CLAUDE_TAG_ISSUER, conditions)
+        .await;
+    let r = call(&w.app, "GET", "/v1/workload-identities", Some(org), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let listed = r.body["items"].as_array().unwrap();
+    assert_eq!(listed.len(), 2, "{}", r.raw);
+    for platform in listed {
+        assert_eq!(platform["audience"], format!("{ISSUER}/{public}"));
+    }
 }
 
 /// A new project and environment of `org`: their public ids.

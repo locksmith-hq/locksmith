@@ -463,8 +463,8 @@ async fn remember(
                 }
                 let first = match used {
                     Some((digest, ends)) => {
- identity_token_uses::first_use(c, org_id, digest, ends).await?
- }
+                        identity_token_uses::first_use(c, org_id, digest, ends).await?
+                    }
                     None => false,
                 };
                 for statement in [

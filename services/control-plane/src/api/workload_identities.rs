@@ -115,6 +115,7 @@ macro_rules! cols {
     () => {
         "id, org_id, name, issuer_kind, issuer, audience, agent_id, \
          conditions::text AS conditions, created_at, last_used_at, \
+         (SELECT o.public_id FROM orgs o WHERE o.id = workload_identities.org_id) AS workspace, \
          COALESCE((SELECT jsonb_agg(jsonb_build_object('project_id', a.project_id, \
                                                       'environment_id', a.environment_id) \
                                     ORDER BY a.created_at, a.id) \
@@ -138,12 +139,19 @@ fn view(r: &sql::PgRow) -> sql::Result<WorkloadIdentity> {
             claim: c.claim,
         })
         .collect();
+    let issuer_kind: String = r.try_get("issuer_kind")?;
+    let issuer: String = r.try_get("issuer")?;
+    let mut audience: String = r.try_get("audience")?;
+    // Worked out here and not stored, so a platform added before its issuer needed this shows it too.
+    if issuer_kind == "wag" && workload::shared_wag_issuer(&issuer) {
+        audience = super::oauth_wag::workspace_issuer(&audience, r.try_get("workspace")?);
+    }
     Ok(WorkloadIdentity {
         id,
         name: r.try_get("name")?,
-        issuer_kind: r.try_get("issuer_kind")?,
-        issuer: r.try_get("issuer")?,
-        audience: r.try_get("audience")?,
+        issuer_kind,
+        issuer,
+        audience,
         agent_id: r.try_get("agent_id")?,
         conditions,
         access: serde_json::from_str(r.try_get::<&str, _>("access")?)
@@ -200,29 +208,7 @@ pub async fn create(
         let oauth = state.agent_oauth().ok_or_else(|| {
             ApiError::unprocessable("the agent sign-in (LOCKSMITH_CONSOLE_URL) is not configured")
         })?;
-        if workload::shared_wag_issuer(
-            input
-                .issuer
-                .as_deref()
-                .unwrap_or_default()
-                .trim_end_matches('/'),
-        ) {
-            let org_id = org.org_id;
-            let workspace: String = state
-                .db()
-                .with_org(org_id, move |c| {
-                    Box::pin(async move {
-                        sql::query_scalar("SELECT public_id FROM orgs WHERE id = $1")
-                            .bind(org_id)
-                            .fetch_one(c)
-                            .await
-                    })
-                })
-                .await?;
-            super::oauth_wag::workspace_issuer(oauth, &workspace)
-        } else {
-            oauth.issuer.clone()
-        }
+        oauth.issuer.clone()
     } else {
         input.audience
     };

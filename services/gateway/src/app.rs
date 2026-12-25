@@ -111,6 +111,12 @@ pub fn build(state: AppState) -> Router {
             "/v1/gcp/credentials",
             post(crate::gcp_credentials::route).layer(DefaultBodyLimit::max(16 * 1024)),
         )
+        // One SSH login, signed; and the servers the agent may log in to.
+        .route(
+            "/v1/ssh/sign",
+            post(crate::ssh_sign::route).layer(DefaultBodyLimit::max(crate::ssh_sign::MAX_BODY)),
+        )
+        .route("/v1/ssh/servers", get(crate::ssh_sign::servers))
         .route(
             "/v1/kms/keys/{key_id}/{operation}",
             post(crate::kms::route).layer(DefaultBodyLimit::max(crate::kms::MAX_BODY)),

@@ -372,42 +372,38 @@
   .app { overflow: hidden; border: 1px solid var(--input); border-radius: 8px; background: var(--card); box-shadow: var(--shadow-md); font-size: 14px; line-height: 20px; }
   .app-in { display: grid; grid-template-columns: minmax(0, 1fr); }
   .app-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; height: 44px; padding-inline: 16px; border-bottom: 1px solid var(--border); background: var(--sidebar); font-weight: 600; }
-  .app-bar [data-slot="pill"] { margin-left: auto; }
   .app-side, .app-list { display: none; }
-  .app-side { padding: 12px 8px; border-right: 1px solid var(--border); background: var(--sidebar); }
-  .app-side li { display: flex; align-items: center; gap: 10px; height: 36px; padding-inline: 10px; border-radius: var(--radius-lg); color: var(--ink-soft); }
-  .app-side li[data-on] { background: var(--state-selected); color: var(--foreground); font-weight: 600; }
+  .app-side { padding: 16px 8px; border-right: 1px solid var(--border); background: var(--sidebar); }
+  .app-side > [data-slot="wordmark-lockup"] { padding-inline: 8px; }
+  .app-side .app-space { margin-block: 14px 12px; padding: 7px 10px; border: 1px solid var(--input); border-radius: var(--radius-lg); }
+  .app-side li { display: flex; align-items: center; gap: 10px; height: 36px; padding-inline: 10px; border: 1px solid transparent; border-radius: var(--radius-lg); }
+  .app-side li[data-on] { border-color: var(--border); background: var(--card); font-weight: 600; }
+  .app-side li span { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--ink-soft); }
   .app-side svg { width: 16px; height: 16px; }
-  .app-title { display: flex; align-items: baseline; gap: 10px; font-size: 16px; font-weight: 600; }
-  .app-title span { font: 400 12px var(--font-mono); color: var(--ink-soft); }
-  .app-list { padding: 20px 12px; border-right: 1px solid var(--border); }
-  .app-list .app-title { padding-inline: 8px; margin-bottom: 12px; }
-  .app-list li { display: grid; gap: 6px; padding: 12px; border: 1px solid transparent; border-radius: var(--radius-xl); }
-  .app-list li[data-on] { border-color: var(--brand-border); background: var(--state-selected); transition: border-color 0.4s var(--ease-out), background 0.4s var(--ease-out); }
-  .app-list li[data-ended] { border-color: var(--destructive-border); background: var(--destructive-weak); }
-  .app-list li[data-ended] strong { text-decoration: line-through; text-decoration-color: var(--destructive-text); }
+  .app-title { font-size: 16px; font-weight: 600; }
+  .app-list { align-content: start; gap: 8px; padding: 24px 16px; }
+  .app-list .app-title { margin-bottom: 8px; font-size: 20px; line-height: 28px; }
+  .app-list > button { width: 100%; }
   /* Revoking: the window answers with one short red flash along its edge. */
   .app { transition: border-color 0.5s var(--ease-out), box-shadow 0.5s var(--ease-out); }
   .app[data-revoked] { border-color: var(--destructive-border); }
   @media (prefers-reduced-motion: no-preference) {
     .app[data-revoked] { animation: app-revoke 0.9s var(--ease-out); }
-    .app[data-revoked] [data-slot="timeline"] > :first-child { animation: site-up 0.5s var(--ease-out) both; }
   }
   @keyframes app-revoke { 0% { box-shadow: 0 0 0 0 var(--destructive-weak), var(--shadow-md); } 30% { box-shadow: 0 0 0 10px var(--destructive-weak), var(--shadow-md); } 100% { box-shadow: 0 0 0 0 transparent, var(--shadow-md); } }
-  .app-list li p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ink-soft); }
-  .app-list li p:first-child { justify-content: space-between; color: var(--foreground); }
   .app-open { display: grid; align-content: start; gap: 12px; padding: 20px; }
   @media (min-width: 1024px) { #product .head { margin-bottom: 24px; } #product .head p { margin-top: 8px; } }
   .app-open-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
   .app-open > * { min-width: 0; }
   @media (min-width: 640px) {
     .app-in { grid-template-columns: 280px minmax(0, 1fr); }
-    .app-list { display: block; }
+    .app-list { display: grid; }
     .app-open { padding: 24px 28px; }
   }
   @media (min-width: 1024px) {
-    .app-in { grid-template-columns: 184px 340px minmax(0, 1fr); }
+    .app-in { grid-template-columns: 200px 320px minmax(0, 1fr); }
     .app-side { display: block; }
+    .app-bar { display: none; }
   }
 
   /* Ways: three ways and one stage */

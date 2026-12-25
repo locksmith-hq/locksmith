@@ -1,5 +1,5 @@
 //! `smith server …`: a workspace on a Locksmith server, as the signed-in user
-//! (`smith login --user`). Names, ids and times only: the API gives users no secret value, and
+//! (`smith login --user`) or with an API key (`LOCKSMITH_API_KEY`). Names, ids and times only: the API gives users no secret value, and
 //! this file asks for none. A decoy secret looks like any other here, because an agent may be
 //! the one reading the list.
 
@@ -24,6 +24,7 @@ const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495
 const MAX_PAGE: u64 = 8 << 20;
 /// A list longer than this many pages of 100 is an error, never a silently short answer.
 const MAX_PAGES: usize = 200;
+const SIGN_IN_AGAIN: &str = "the server did not accept your sign-in: run smith login --user again";
 
 #[derive(Args)]
 pub struct ServerArgs {
@@ -84,6 +85,8 @@ pub struct Api {
     client: Client,
     base: String,
     auth: HeaderValue,
+    /// What to say when the server does not accept the credential.
+    refused: &'static str,
     /// The workspace, once known.
     pub org: Option<String>,
 }
@@ -103,8 +106,27 @@ impl Api {
                 .map_err(|_| setup())?,
             base: base.trim_end_matches('/').to_owned(),
             auth,
+            refused: SIGN_IN_AGAIN,
             org: None,
         })
+    }
+
+    /// With an API key instead of a sign-in. The key says which workspace it is for.
+    fn with_key(key: &SecretString, server: Option<&str>, org: Option<&str>) -> Result<Self, Fail> {
+        let server = server.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+            usage("LOCKSMITH_API_KEY is set: give the Locksmith server's address in LOCKSMITH_CONTROL_PLANE_URL too")
+        })?;
+        if org.is_some() {
+            return Err(usage(
+                "--org does not go with LOCKSMITH_API_KEY: a key works in the workspace it was made in",
+            ));
+        }
+        // https, or http on this machine: a key is never sent in the clear.
+        let server = ls_connector::parse_endpoint(server)?;
+        let mut api = Self::new(&server, key, Duration::from_secs(30))
+            .map_err(|_| fail("LOCKSMITH_API_KEY is not usable: it holds characters no key has"))?;
+        api.refused = "the server did not accept LOCKSMITH_API_KEY: the key ended, was revoked, or is not allowed from this address";
+        Ok(api)
     }
 
     /// The server the stored user sign-in is for, and nowhere else.
@@ -156,7 +178,7 @@ impl Api {
         }
         let slug = ls_connector::error_slug(&body);
         Err(match status.as_u16() {
-            401 => fail("the server did not accept your sign-in: run smith login --user again"),
+            401 => fail(self.refused),
             403 => Fail(
                 ExitCode::Blocked,
                 format!("you are not allowed to {what} ({slug})"),
@@ -263,11 +285,24 @@ fn show(json: bool, lines: &[String], none: &str, doc: Value) {
     util::answer(json, if lines.is_empty() { none } else { &body }, doc);
 }
 
+/// A setting from the environment; one that is empty is not set.
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
 pub fn run(json: bool, a: ServerArgs) -> Result<ExitCode, Fail> {
-    let session = user_login::session()?
-        .ok_or_else(|| fail("sign in first with smith login --user --control-plane-url <url>"))?;
-    let mut api = Api::signed_in(&session)?;
-    api.choose_workspace(a.org.as_deref())?;
+    let key = env("LOCKSMITH_API_KEY").map(SecretString::from);
+    let api = if let Some(key) = key {
+        let server = env("LOCKSMITH_CONTROL_PLANE_URL");
+        Api::with_key(&key, server.as_deref(), a.org.as_deref())?
+    } else {
+        let session = user_login::session()?.ok_or_else(|| {
+            fail("sign in first with smith login --user --control-plane-url <url>, or set LOCKSMITH_API_KEY")
+        })?;
+        let mut api = Api::signed_in(&session)?;
+        api.choose_workspace(a.org.as_deref())?;
+        api
+    };
     if let ServerCmd::Revoke {
         all: true,
         yes: false,

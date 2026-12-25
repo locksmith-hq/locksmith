@@ -583,6 +583,7 @@ pub(super) fn object_label(p: &Payload) -> &'static str {
         Kind::SignInPassGiven | Kind::MemberCustomRoleChanged | Kind::MemberRoleChanged => "User",
         // A user or a group.
         Kind::ProductionAccessGiven => "Given to",
+        Kind::ApiKeyShortened => "API key",
         Kind::SecurityAlert => match p.reason.as_deref() {
             Some("sign_in_failures" | "permission_refusals") => "User",
             _ => "Agent",
@@ -664,6 +665,9 @@ fn footer(p: &Payload) -> String {
             return "You get this email because you own this workspace in Locksmith. Every owner is told when the \
                     way users sign in changes, and this cannot be turned off."
                 .to_owned();
+        }
+        Kind::ApiKeyShortened => {
+            return "You get this email because this API key is yours, and it cannot be turned off.".to_owned();
         }
         k if k.always_told() => {
             return "You get this email because you own this workspace in Locksmith. Every owner is told when \

@@ -68,6 +68,7 @@ const KIND_LABEL: Record<string, string> = {
   "api_key.revoked": "API key revoked",
   "api_key.reported": "Found API key revoked",
   "api_key.settings_changed": "API key rules changed",
+  "api_key.shortened": "API key ends sooner",
   "mcp.issuer_revoke": "MCP client sign-in revoked",
   "secret.created": "Secret created",
   "secret.renamed": "Secret renamed",

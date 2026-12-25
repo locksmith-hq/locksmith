@@ -231,7 +231,7 @@ projects.all (Reserved)
 
 api_keys.manage (Reserved)
   route set_api_key_settings
-  check api/api_keys.rs 3
+  check api/api_keys.rs 4
 
 # What an API key may call, by what the key must have. `Agents` and `SendOut` are given to no key yet.
 

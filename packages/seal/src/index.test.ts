@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
@@ -7,6 +8,7 @@ import {
   newSshKey,
   openShare,
   readSshKey,
+  sealKeyDigest,
   sealShare,
   sealValue,
   shareLookup,
@@ -87,6 +89,13 @@ describe("sealValue", () => {
     await expect(sealValue({ ...input, environmentId: "env_00000000other" })).rejects.toThrow(/another environment/);
     await expect(sealValue({ ...input, value: "" })).rejects.toThrow(/empty/);
     await expect(sealValue({ ...input, version: 0 })).rejects.toThrow();
+  });
+
+  it("names a signed key by the hash of its public half, and no other key", async () => {
+    const want = createHash("sha256").update(hex(v.public_key!)).digest("hex");
+    expect(await sealKeyDigest(input.verifyingKey, key)).toBe(want);
+    const forged = { ...key, public_key: b64(hex(vectors.vectors[2]!.public_key!)) };
+    await expect(sealKeyDigest(input.verifyingKey, forged)).rejects.toThrow(/not signed/);
   });
 
   // `GEN_SEAL_VECTOR=1 npx vitest run` writes crates/ls-envelope/vectors/browser-sealed-v2.json: a value sealed by

@@ -310,7 +310,24 @@ const Findings = (p: PageProps) =>
 
 /** How a repository's scan is set up: one file to commit. */
 function Workflow({ source, onClose }: { source: ScanSource; onClose: () => void }) {
-  const file = workflowFor(source.handle);
+  // The key found keys are sealed to; "" when they are not compared.
+  const [sealKey, setSealKey] = useState<string>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let gone = false;
+    call(async (r) => ((await r.getScanSettings()).match_stored === false ? "" : r.scanSealKeyDigest())).then(
+      (k) => !gone && setSealKey(k),
+      (e: unknown) => {
+        if (gone) return;
+        setError(message(e));
+        setSealKey("");
+      },
+    );
+    return () => {
+      gone = true;
+    };
+  }, []);
+  const file = workflowFor(source.handle, sealKey);
   return (
     <Modal wide onClose={onClose}>
       <ModalHeader icon={<Icon name="git" />}>
@@ -321,17 +338,29 @@ function Workflow({ source, onClose }: { source: ScanSource; onClose: () => void
         </ModalDescription>
       </ModalHeader>
       <ModalBody className="grid content-start gap-3">
-        <CodeBlock size="sm">
-          <CodeBlockHeader>
-            <CodeBlockTitle>.github/workflows/secret-scan.yml</CodeBlockTitle>
-            <CodeBlockActions>
-              <CodeBlockCopyButton value={file} />
-            </CodeBlockActions>
-          </CodeBlockHeader>
-          <CodeBlockContent className="max-h-72 overflow-auto" language="yaml">
-            {file}
-          </CodeBlockContent>
-        </CodeBlock>
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              This file scans, but its found keys are not compared with your stored secrets, because the
+              workspace&apos;s key could not be checked: {error} Open it again to retry.
+            </AlertDescription>
+          </Alert>
+        )}
+        {sealKey === undefined ? (
+          <Loading />
+        ) : (
+          <CodeBlock size="sm">
+            <CodeBlockHeader>
+              <CodeBlockTitle>.github/workflows/secret-scan.yml</CodeBlockTitle>
+              <CodeBlockActions>
+                <CodeBlockCopyButton value={file} />
+              </CodeBlockActions>
+            </CodeBlockHeader>
+            <CodeBlockContent className="max-h-72 overflow-auto" language="yaml">
+              {file}
+            </CodeBlockContent>
+          </CodeBlock>
+        )}
         <p className="m-0 text-[13px] text-muted-foreground">
           There is no secret in it: the job proves which repository it runs in with the identity GitHub gives it. Make{" "}
           <span className="mono">secret-scan</span> a required check to stop a merge that brings a key.
@@ -596,7 +625,7 @@ function Rules({ say }: PageProps) {
           <h2 id="sc-stored">Stored secrets</h2>
           <SettingRow
             title="Compare found keys with stored secrets"
-            about="Shows which secret leaked and whether it is still in use. Scans send the keys sealed, so only the gateway can open them, and it keeps none."
+            about="Shows which secret leaked and whether it is still in use. Scans send the keys sealed, so only the gateway can open them, and it keeps none. After turning it on, copy each workflow file from Sources again."
           >
             <Switch
               label="Compare found keys with stored secrets"

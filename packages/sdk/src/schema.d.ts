@@ -4986,7 +4986,8 @@ export interface components {
             /**
              * Format: password
              * @description Exchange at `POST /v1/agent-tokens`. Shown only in this response; only its Argon2id
-             *     hash is stored, so it cannot be read back. Not a vault secret.
+             *     hash is stored, so it cannot be read back. Not a vault secret. Empty when the agent was registered with
+             *     `with_enrollment_secret: false`.
              */
             readonly enrollment_secret: string;
         };
@@ -5949,16 +5950,6 @@ export interface components {
             environments: components["schemas"]["ConsentEnvironment"][];
             id: string;
             name: string;
-        };
-        /** @description A registered agent, and its enrollment secret when one was made. No `Debug`. */
-        CreatedAgent: {
-            agent: components["schemas"]["Agent"];
-            /**
-             * Format: password
-             * @description Exchange at `POST /v1/agent-tokens`. Shown only in this response. Absent when the request had
-             *     `with_enrollment_secret: false`.
-             */
-            readonly enrollment_secret?: string;
         };
         /**
          * @description One sign-in field of a connection: a token typed in and sealed in the browser, a secret of the project, or a plain
@@ -15534,7 +15525,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CreatedAgent"];
+                    "application/json": components["schemas"]["AgentEnrollment"];
                 };
             };
             /** @description Invalid request */

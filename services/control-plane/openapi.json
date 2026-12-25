@@ -766,7 +766,7 @@
             "$ref": "#/components/schemas/Agent"
           },
           "enrollment_secret": {
-            "description": "Exchange at `POST /v1/agent-tokens`. Shown only in this response; only its Argon2id\nhash is stored, so it cannot be read back. Not a vault secret.",
+            "description": "Exchange at `POST /v1/agent-tokens`. Shown only in this response; only its Argon2id\nhash is stored, so it cannot be read back. Not a vault secret. Empty when the agent was registered with\n`with_enrollment_secret: false`.",
             "format": "password",
             "readOnly": true,
             "type": "string"
@@ -3447,24 +3447,6 @@
           "id",
           "name",
           "environments"
-        ],
-        "type": "object"
-      },
-      "CreatedAgent": {
-        "description": "A registered agent, and its enrollment secret when one was made. No `Debug`.",
-        "properties": {
-          "agent": {
-            "$ref": "#/components/schemas/Agent"
-          },
-          "enrollment_secret": {
-            "description": "Exchange at `POST /v1/agent-tokens`. Shown only in this response. Absent when the request had\n`with_enrollment_secret: false`.",
-            "format": "password",
-            "readOnly": true,
-            "type": "string"
-          }
-        },
-        "required": [
-          "agent"
         ],
         "type": "object"
       },
@@ -22772,7 +22754,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreatedAgent"
+                  "$ref": "#/components/schemas/AgentEnrollment"
                 }
               }
             },

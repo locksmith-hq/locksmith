@@ -171,20 +171,22 @@ fn allowed_cidrs(entries: &[String]) -> Result<Option<Vec<String>>, ApiError> {
 pub struct AgentEnrollment {
     pub agent: Agent,
     /// Exchange at `POST /v1/agent-tokens`. Shown only in this response; only its Argon2id
-    /// hash is stored, so it cannot be read back. Not a vault secret.
+    /// hash is stored, so it cannot be read back. Not a vault secret. Empty when the agent was registered with
+    /// `with_enrollment_secret: false`.
+    #[serde(serialize_with = "secret_or_empty")]
     #[schema(value_type = String, format = Password, read_only)]
-    pub enrollment_secret: EnrollmentSecret,
+    pub enrollment_secret: Option<EnrollmentSecret>,
 }
 
-/// A registered agent, and its enrollment secret when one was made. No `Debug`.
-#[derive(Serialize, ToSchema)]
-pub struct CreatedAgent {
-    pub agent: Agent,
-    /// Exchange at `POST /v1/agent-tokens`. Shown only in this response. Absent when the request had
-    /// `with_enrollment_secret: false`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = String, format = Password, read_only, required = false)]
-    pub enrollment_secret: Option<EnrollmentSecret>,
+/// Always a string, so a client that was built when every agent had a secret still reads the answer.
+fn secret_or_empty<S: serde::Serializer>(
+    secret: &Option<EnrollmentSecret>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    match secret {
+        Some(secret) => secret.serialize(s),
+        None => s.serialize_str(""),
+    }
 }
 
 /// How a grant lets the agent use the secret.
@@ -446,7 +448,7 @@ pub(super) async fn new_enrollment(
     summary = "Register an agent identity; returns its enrollment secret once. Workspace owners and admins.",
     request_body = NewAgent,
     responses(
-        (status = 201, description = "Created. `enrollment_secret` is shown only here.", body = CreatedAgent,
+        (status = 201, description = "Created. `enrollment_secret` is shown only here.", body = AgentEnrollment,
             headers(("Location" = String, description = "URL of the new agent"),
                     ("Cache-Control" = String, description = "`no-store`"))),
         CreateErrors,
@@ -463,7 +465,7 @@ pub async fn create(
     let (agent, enrollment_secret) = register(&state, org, input).await?;
     Ok(no_store(created(
         format!("/v1/agents/{}", agent.id),
-        CreatedAgent {
+        AgentEnrollment {
             agent,
             enrollment_secret,
         },
@@ -736,7 +738,7 @@ pub async fn rotate_enrollment(
     Ok(no_store(
         Json(AgentEnrollment {
             agent,
-            enrollment_secret: secret,
+            enrollment_secret: Some(secret),
         })
         .into_response(),
     ))

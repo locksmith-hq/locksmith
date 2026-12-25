@@ -535,7 +535,7 @@ async fn an_agent_may_be_registered_without_an_enrollment_secret() {
         async |body: Value| call(&f.app, "POST", "/v1/agents", Some(f.a.org), Some(body)).await;
     let r = register(json!({ "name": "keyless", "with_enrollment_secret": false })).await;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
-    assert!(!r.raw.contains("enrollment_secret"), "{}", r.raw);
+    assert_eq!(r.body["enrollment_secret"], "");
     let agent = r.body["agent"]["id"].as_str().unwrap().to_owned();
     let mut c = f.pg.admin().await;
     let credentials: i64 = sql::query_scalar("SELECT count(*) FROM agent_credentials")

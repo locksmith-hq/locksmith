@@ -3,8 +3,10 @@
 //!
 //! The token says who it is and what it can never do, not what the account may do: it lives 15 minutes, and in that
 //! time the account may be paused, its trust removed or its grants taken away. So a handler asks the database with
-//! [`standing`] in the transaction that answers. A user's token and an agent's are refused here, and this token is
-//! refused everywhere else.
+//! [`standing`] in the transaction that answers. A user's token and an agent's are refused here.
+//!
+//! On the management routes the token does what the account's own API keys do, and no more
+//! ([`crate::api_keys::bind_service`]). The gateway, the MCP endpoints and the sign-in routes refuse it.
 
 use axum::http::header;
 use axum::http::request::Parts;
@@ -23,6 +25,14 @@ pub struct ServiceCaller {
     pub token: SecretString,
 }
 
+/// The claims of the service account token an `Authorization` header carries: `None` when it carries something else, or
+/// a token this server did not sign or that has ended. Reads nothing from the database.
+pub(crate) fn sent(state: &AppState, authorization: &[u8]) -> Option<ServiceClaims> {
+    let token = std::str::from_utf8(ls_service::auth::bearer(authorization)?).ok()?;
+    let key = state.agent_signer()?.jwk().verifying_key()?;
+    verify_service(token, &key).ok()
+}
+
 impl axum::extract::FromRequestParts<AppState> for ServiceCaller {
     type Rejection = ApiError;
 
@@ -32,9 +42,8 @@ impl axum::extract::FromRequestParts<AppState> for ServiceCaller {
     ) -> Result<Self, Self::Rejection> {
         let read = || {
             let value = parts.headers.get(header::AUTHORIZATION)?;
+            let claims = sent(state, value.as_bytes())?;
             let token = std::str::from_utf8(ls_service::auth::bearer(value.as_bytes())?).ok()?;
-            let key = state.agent_signer()?.jwk().verifying_key()?;
-            let claims = verify_service(token, &key).ok()?;
             Some(Self {
                 claims,
                 token: SecretString::from(token),

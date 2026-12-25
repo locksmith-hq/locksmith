@@ -93,9 +93,10 @@ impl Permission {
     }
 }
 
-/// The API key a request came with.
+/// The API key a request came with, or the trust through which its service account signed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyInUse {
+    /// The key's id, or the trust's.
     pub id: Uuid,
     /// It works in every project its owner opens; otherwise only in the ones listed for it (`api_key_projects`, or
     /// `service_account_projects` for a service account).

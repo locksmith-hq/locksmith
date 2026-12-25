@@ -56,7 +56,7 @@ pub fn applies(path: &str) -> bool {
 }
 
 /// Whether a request carries a credential that holds: a human bearer token that verifies against the issuer's keys,
-/// the gateway's service token, a live API key, or the dev-only org header where dev auth is on. Only a well-formed API
+/// the gateway's service token, a live API key, a service account token this server signed, or the dev-only org header where dev auth is on. Only a well-formed API
 /// key is looked up in the database, by its hash; none of the other checks reads it, so a stranger's request, with or
 /// without a made-up token, does not reach it here. The `/v1` routes that take no credential (an invite preview, a share
 /// link, a password reset, the setup claim) name nothing by public id.
@@ -66,6 +66,7 @@ async fn credentialed(state: &AppState, headers: &axum::http::HeaderMap) -> bool
             ls_service::auth::bearer(value.as_bytes()).is_some_and(|t| expected.matches(t))
         });
         return service
+            || crate::service_auth::sent(state, value.as_bytes()).is_some()
             || crate::api_keys::holds(state, headers).await
             || crate::auth::human_identity(state, value.as_bytes())
                 .await

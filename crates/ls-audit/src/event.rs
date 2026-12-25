@@ -945,6 +945,8 @@ pub mod attr {
     pub const NEW_API_KEY_ID: Code = Code::new("new_api_key_id");
     /// The API key the actor did it with.
     pub const VIA_KEY_ID: Code = Code::new("via_key_id");
+    /// The trust through which the actor, a service account, signed in to do it.
+    pub const VIA_TRUST_ID: Code = Code::new("via_trust_id");
     /// How many live sessions a revoke-all ended (T8).
     pub const SESSIONS_REVOKED: Code = Code::new("sessions_revoked");
     /// The key of a workspace hold, such as `billing.suspension` (a [`Text`](super::Text)).
@@ -1122,6 +1124,7 @@ pub mod attr {
         API_KEY_ID,
         NEW_API_KEY_ID,
         VIA_KEY_ID,
+        VIA_TRUST_ID,
         SESSIONS_REVOKED,
         HOLD,
         STOPS,

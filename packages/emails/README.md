@@ -22,7 +22,7 @@ How it behaves in a mail client:
   images" click. Whoever sends the HTML must attach what `imagesIn(html)` returns (the API's mailers do the same from
   the generated template), or a picture shows as broken.
 - An icon has one shade for light and dark, at 3:1 or better on both cards. In a `Badge` it is decoration: the words
-  beside it say the same, and no one shade reaches 3:1 on both of a badge's fills.
+  beside it say the same, and no one shade reaches 3:1 on both of the teal badge's fills.
 - Chakra Petch loads from Google Fonts where the client allows web fonts; elsewhere the system sans is used.
 - The colours must equal `design-system/ui/styles/tokens.css`: `src/brand.test.ts` fails when they drift.
 

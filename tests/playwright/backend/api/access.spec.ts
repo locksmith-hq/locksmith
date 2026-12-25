@@ -106,9 +106,10 @@ test("a member is refused every route of a permission they don't hold", async ()
   const needs = new Map<string, string>();
   let permission = "";
   for (const line of lock.split("\n")) {
-    permission = /^([\w.]+) \(/.exec(line)?.[1] ?? permission;
+    // The file's last part lists what an API key may call, under headings that name no permission.
+    if (/^\S/.test(line)) permission = /^([\w.]+) \(/.exec(line)?.[1] ?? "";
     const route = /^ {2}route (\w+)/.exec(line)?.[1];
-    if (route) needs.set(route, permission);
+    if (route && permission) needs.set(route, permission);
   }
   const held = (await team.member.ok<{ permissions: string[] }>("GET", "/v1/orgs/current/permissions")).permissions;
   const wrong: string[] = [];

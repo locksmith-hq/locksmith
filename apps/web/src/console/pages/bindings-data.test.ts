@@ -503,6 +503,10 @@ test("an SSH server's fields go to the API and back, and each wrong one says so"
 
   const wrong = { host: "root@web-1", port: "70000", login: "-l root", hostKey: "x", publicKey: RSA_KEY };
   expect(Object.keys(problems({ ...f, ...wrong })).sort()).toEqual(["host", "hostKey", "login", "port", "publicKey"]);
+  // The API's own rules: what it saved can be edited, and what it refuses is said here.
+  expect(problems({ ...f, login: "deploy@corp.example" })).toEqual({});
+  for (const host of ["web_1", "web..example.com", "web-.example.com", "web.", `${"a".repeat(64)}.com`])
+    expect(Object.keys(problems({ ...f, host })), host).toEqual(["host"]);
   const secret = "-----BEGIN OPENSSH PRIVATE KEY-----";
   expect(problems({ ...f, hostKey: secret }).hostKey).toContain("private key");
 });

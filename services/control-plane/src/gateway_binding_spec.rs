@@ -659,7 +659,11 @@ impl SshSpec {
                         || also.contains(&b)
                 })
         };
-        if !(1..=253).contains(&self.host.len()) || !word(&self.host, b"") {
+        // A login is only signed once the audit log has it, so a host the log refuses could never be logged in to.
+        if !word(&self.host, b"")
+            || self.host.ends_with('.')
+            || ls_audit::Host::parse(&self.host).is_err()
+        {
             return Err(invalid(
                 "spec.host",
                 "must be a lowercase host name or an IPv4 address",

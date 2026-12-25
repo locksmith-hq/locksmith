@@ -419,11 +419,12 @@ function sshProblems(
   f: Pick<Fields, "host" | "port" | "login" | "hostKey" | "publicKey">,
 ): Partial<Record<FieldName, string>> {
   const p: Partial<Record<FieldName, string>> = {};
-  if (!/^[a-z0-9][a-z0-9._-]{0,252}$/i.test(f.host.trim()))
+  const host = f.host.trim();
+  if (host.length > 253 || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(host))
     p.host = "A host name or IPv4 address only, like web-1.example.com.";
   const port = Number(f.port.trim());
   if (!/^\d+$/.test(f.port.trim()) || port < 1 || port > 65535) p.port = "A number from 1 to 65535.";
-  if (!/^[a-z0-9_][a-z0-9._-]{0,63}$/i.test(f.login.trim())) p.login = "A user name on the server, like deploy.";
+  if (!/^[a-z0-9_.@][a-z0-9_.@-]{0,63}$/i.test(f.login.trim())) p.login = "A user name on the server, like deploy.";
   if (/PRIVATE KEY/.test(f.hostKey)) p.hostKey = "That is a private key. Paste the server's public key.";
   else if (!publicKeyIn(f.hostKey)) p.hostKey = "The server's public key, starting with ssh-ed25519.";
   if (!publicKeyIn(f.publicKey)?.startsWith("ssh-ed25519")) p.publicKey = "An Ed25519 public key.";

@@ -1015,6 +1015,23 @@ async fn an_ssh_server_is_bound_to_its_key_and_its_logins_are_recorded() {
     };
     let r = me().post(BINDINGS, server("web", "not a key")).await;
     r.expect(StatusCode::BAD_REQUEST);
+    // The audit log takes none of these, and a login it cannot record is not signed.
+    let long = format!("{}.example.com", "a".repeat(64));
+    for host in [
+        "web..example.com",
+        "web-.example.com",
+        ".example.com",
+        "web.",
+        "web_1",
+        "-web",
+        "",
+        &long,
+    ] {
+        let mut bad = server("web", KEY);
+        bad["spec"]["host"] = host.into();
+        let r = me().post(BINDINGS, bad).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{host}");
+    }
     let made = me().post(BINDINGS, server("web", &format!("{KEY} root@web-1")));
     let made = made.await.expect(StatusCode::CREATED).body;
     assert_eq!(made["spec"]["port"], 22);

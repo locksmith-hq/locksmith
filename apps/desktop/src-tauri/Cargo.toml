@@ -21,6 +21,7 @@ unimplemented = "warn"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+ls-agents = { path = "../../../crates/ls-agents" }
 ls-connector = { path = "../../../crates/ls-connector" }
 # Seals a found key for the workspace; the KMS clients and the signer stay out.
 ls-envelope = { path = "../../../crates/ls-envelope", default-features = false }

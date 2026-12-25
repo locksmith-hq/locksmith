@@ -259,7 +259,9 @@ fn a_moved_settings_folder_is_used() {
 fn a_removed_hook_and_server_come_back() {
     let lab = Lab::new();
     lab.set_up(Agent::Cursor);
+    assert!(has_hook(&lab.home, Agent::Cursor));
     lab.write(".cursor/hooks.json", r#"{"version": 1, "hooks": {}}"#);
+    assert!(!has_hook(&lab.home, Agent::Cursor));
     fs::remove_file(lab.home.dir.join(".cursor/mcp.json")).unwrap();
     let r = lab.set_up(Agent::Cursor);
     assert_eq!(r.changed.len(), 2);

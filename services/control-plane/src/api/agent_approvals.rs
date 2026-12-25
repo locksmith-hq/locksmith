@@ -1186,13 +1186,13 @@ impl Standing {
 
     /// Whether the caller may let a held call of this agent through: whoever may change every limit; the agent's own
     /// people while no owner or admin asked for the approval and nobody was chosen for it; for other agents, a user
-    /// chosen for it and a member with `agents.approve`.
+    /// chosen for it or, where nobody was, a member with `agents.approve`, who may still refuse it otherwise.
     fn may_approve(self, org: &OrgBinding, people: &AgentPeople) -> bool {
         org.has(Permission::AgentsOthers)
             || if agent_rights::owns(org, people) {
                 !self.asked_by_admin && !self.routed
             } else {
-                self.chosen || org.has(Permission::AgentsApprove)
+                self.chosen || (!self.routed && org.has(Permission::AgentsApprove))
             }
     }
 }

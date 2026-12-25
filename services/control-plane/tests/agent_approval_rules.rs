@@ -3,10 +3,13 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use axum::http::StatusCode;
 use common::mcp::*;
 use common::people::World;
 use ls_control_plane::auth::ServiceToken;
+use ls_control_plane::authz::Permission;
 use ls_control_plane::db::sql;
 use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
 use serde_json::{Value, json};
@@ -1391,4 +1394,55 @@ async fn choosing_approvers_ends_what_others_let_through() {
             .await
             .unwrap();
     }
+}
+
+/// Every extra role holds `agents.approve`.
+struct Approves;
+
+impl ls_control_plane::authz::roles::RoleSource for Approves {
+    fn keys<'a>(
+        &'a self,
+        _: &'a mut sql::PgConnection,
+        _: Uuid,
+    ) -> ls_control_plane::project_access::AccessFuture<'a, Vec<String>> {
+        Box::pin(async { Ok(vec![Permission::AgentsApprove.key().to_owned()]) })
+    }
+}
+
+#[tokio::test]
+async fn a_role_that_approves_agents_calls_only_refuses_where_others_were_chosen() {
+    let w = World::start_with(|s| {
+        s.with_project_access(Arc::new(RowAccess))
+            .with_mcp_check(Arc::new(FakeCheck::default()))
+            .with_service_token(ServiceToken::new(secrecy::SecretString::from(TOKEN)))
+            .with_role_source(Arc::new(Approves))
+    })
+    .await;
+    let x = workspace(&w, "roles").await;
+    let key = x.secrets[0];
+    let carol = member(&w, x.id, "carol", "member").await;
+    let dana = member(&w, x.id, "dana", "member").await;
+    let mia = member(&w, x.id, "mia", "member").await;
+    let bot = agent(&w, x.id, "bot", Some(carol)).await;
+    w.exec(
+        "INSERT INTO member_roles (org_id, user_id, role_id) VALUES ($1, $2, $3)",
+        &[x.id, mia, Uuid::from_u128(1)],
+    )
+    .await;
+    let (_, held) = hold(&w, x.id, bot, key, '1').await;
+    assert_eq!(
+        approves(&w, "mia", x.id, &held, json!({})).await,
+        StatusCode::OK
+    );
+
+    let environment = id_of(&environment_of(&w, key).await);
+    choose(&w, &[(environment, &[dana])]).await;
+    let (_, held) = hold(&w, x.id, bot, key, '2').await;
+    assert_eq!(approvals_of(&w, "mia", x.id).await[0]["can_approve"], false);
+    let r = approves(&w, "mia", x.id, &held, json!({})).await;
+    assert_eq!(r, StatusCode::FORBIDDEN);
+    as_in(&w, "mia", x.id)
+        .post(&format!("{APPROVALS}/{held}/deny"), json!({}))
+        .await
+        .expect(StatusCode::OK);
 }

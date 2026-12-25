@@ -132,6 +132,7 @@ impl Server {
             server: self.url.clone(),
             console: None,
             issuer: format!("{}/realm", self.url),
+            client_id: CLIENT_ID.into(),
             resource: None,
             workspace: None,
         }
@@ -244,6 +245,33 @@ fn signs_in_with_only_the_servers_address() {
     assert!(asked.contains("code_verifier="));
     assert_eq!(mem.load().unwrap().unwrap().0.expose_secret(), "rt-1");
     assert_eq!(session.pass(false).unwrap().token.expose_secret(), "at-1");
+}
+
+#[test]
+fn the_server_can_name_the_apps_client() {
+    let server = Server::start();
+    let config = serde_json::json!({
+        "apiUrl": "/", "oidcIssuer": format!("{}/realm", server.url), "desktopClientId": "7abc",
+    });
+    server.answer("/config.json", &[(200, &config.to_string())]);
+    let session = Session::new(Mem::default());
+    let browser = back("code=c&state={state}");
+    session.sign_in_within(&server.url, &browser, SOON).unwrap();
+    let page = browser.1.lock().unwrap().clone().unwrap();
+    assert!(page.query().unwrap().contains("client_id=7abc"));
+    assert!(server.last("/token").contains("client_id=7abc"));
+    session.pass(true).unwrap();
+    let renewed = server.last("/token");
+    assert!(renewed.contains("grant_type=refresh_token") && renewed.contains("client_id=7abc"));
+    session.sign_out().unwrap();
+    assert!(server.last("/revoke").contains("client_id=7abc"));
+}
+
+#[test]
+fn a_sign_in_saved_before_servers_named_a_client_still_works() {
+    let old = r#"{"server":"https://x.example","issuer":"https://x.example/realm"}"#;
+    let about: About = serde_json::from_str(old).unwrap();
+    assert_eq!(about.client_id, CLIENT_ID);
 }
 
 #[test]

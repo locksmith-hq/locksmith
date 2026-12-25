@@ -218,14 +218,19 @@ test("a list that does not load can be asked for again, and an older API has non
 });
 
 test("admins see whose key each is and can only revoke it", async () => {
-  api.apiKeys
-    .mockResolvedValueOnce({ items: [key("key_1")], next: "more" })
-    .mockResolvedValueOnce({ items: [key("key_2", { name: "second", user_id: "usr_9" })], next: null });
+  api.apiKeys.mockResolvedValueOnce({ items: [key("key_1")], next: "more" }).mockResolvedValueOnce({
+    items: [
+      key("key_2", { name: "second", user_id: "usr_9" }),
+      key("key_3", { name: "pipeline", user_id: undefined, service_account_id: "svc_1", prefix: "lssk_" }),
+    ],
+    next: null,
+  });
   render(<WorkspaceApiKeys say={say} />);
   expect(await screen.findByText("alice@example.com")).toBeVisible();
   expect(api.apiKeys).toHaveBeenCalledWith(true, null);
   await press("Show more");
   expect(await screen.findByText("Former user")).toBeVisible();
+  expect(screen.getByText("A service account")).toBeVisible();
   expect(api.apiKeys).toHaveBeenLastCalledWith(true, "more");
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Actions for second" }));

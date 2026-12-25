@@ -13,6 +13,8 @@ export function title({ preview: p }: Pick<Approval, "preview">): string {
       return `Push to ${p.host}${p.path}`;
     case "database":
       return `Connect to ${p.action.database} on ${p.host}`;
+    case "ssh":
+      return `Log in to ${p.host} as ${p.action.user}`;
     case "cloud_credentials":
       return `${p.action.provider === "gcp" ? "Google Cloud" : p.action.provider.toUpperCase()} credentials for ${p.action.role}`;
     default:
@@ -68,12 +70,14 @@ const ONCE: Record<Approval["kind"], string> = {
   http: "This exact call, within an hour.",
   git_push: "The same branches, tags and commits, within an hour.",
   database: "",
+  ssh: "",
   cloud_credentials: "The same role, permissions and lifetime, within an hour.",
 };
 const AGAIN: Record<Approval["kind"], string> = {
   http: "Calls to this method, host and path. The query, headers and body may differ, and you won't see them.",
   git_push: "",
   database: "Connections to this database as this user. You won't see the queries the agent runs.",
+  ssh: "Logins to this server as this user. You won't see the commands the agent runs, and an open session stays open.",
   cloud_credentials: "The same credentials, each time the agent asks. You won't see what it does with them.",
 };
 

@@ -72,6 +72,7 @@ mod sealed;
 pub mod sealed_versions;
 pub(crate) mod secrets;
 mod service_account_grants;
+mod service_account_keys;
 mod service_account_reads;
 mod service_account_tokens;
 mod service_account_trusts;
@@ -337,6 +338,14 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(service_account_reads::read))
         .routes(routes!(service_account_reads::confirm))
         .routes(routes!(service_account_tokens::exchange))
+        .routes(routes!(
+            service_account_keys::get_access,
+            service_account_keys::set_access
+        ))
+        .routes(routes!(
+            service_account_keys::list_keys,
+            service_account_keys::create_key
+        ))
         .routes(routes!(workload_tokens::exchange))
         .routes(routes!(scan::create_source, scan::list_sources))
         .routes(routes!(scan::delete_source))

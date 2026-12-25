@@ -9,8 +9,8 @@ bin="${LOCKSMITH_BIN_DIR:-$HOME/.local/bin}"
 
 [[ "$(uname)" == Darwin ]] || { echo "macOS only; on Linux run the binaries from target/debug" >&2; exit 1; }
 
-cargo build --manifest-path "$root/Cargo.toml" -p smith-cli -p locksmithd -p locksmith-mcp
-(cd "$root/apps/desktop" && npm exec -- tauri build --debug --bundles app --config '{"bundle":{"active":true}}')
+cargo build --manifest-path "$root/Cargo.toml" -p locksmithd
+"$root/scripts/desktop-package.sh" --debug --bundles app
 
 # A daemon started from the old bundle keeps the old binaries pinned; stop it first.
 pkill -f "$dest/Contents/MacOS/locksmithd" || true
@@ -18,8 +18,8 @@ pkill -f "$dest/Contents/MacOS/locksmithd" || true
 rm -rf "$dest"
 mkdir -p "$(dirname "$dest")" "$bin"
 ditto "$root/apps/desktop/src-tauri/target/debug/bundle/macos/Locksmith.app" "$dest"
-cp "$root/target/debug/smith" "$root/target/debug/locksmithd" "$root/target/debug/locksmith-mcp" "$dest/Contents/MacOS/"
-# Adding binaries breaks the bundle seal; re-sign ad hoc so macOS launches it.
+cp "$root/target/debug/locksmithd" "$dest/Contents/MacOS/"
+# Adding a binary breaks the bundle seal; re-sign ad hoc so macOS launches it.
 codesign --force --deep --sign - "$dest" >/dev/null
 ln -sf "$dest/Contents/MacOS/smith" "$bin/smith"
 ln -sf "$dest/Contents/MacOS/locksmith-mcp" "$bin/locksmith-mcp"

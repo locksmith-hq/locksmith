@@ -631,7 +631,7 @@
             "type": "boolean"
           },
           "can_approve_once": {
-            "description": "Whether it can be approved for this once (`call`). A database connection is approved for a while instead.",
+            "description": "Whether it can be approved for this once (`call`). A connection to a database or an SSH server is approved for a while instead.",
             "type": "boolean"
           },
           "created_at": {
@@ -1604,7 +1604,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "The most it may do in each area, by area name; an area left out is closed to it.",
+            "description": "The most it may do in each area, by area name; an area left out is closed to it. A service account's key has the\naccess of its account.",
             "propertyNames": {
               "type": "string"
             },
@@ -1655,7 +1655,7 @@
             "type": "string"
           },
           "prefix": {
-            "description": "What the key starts with: `lsuk_`.",
+            "description": "What the key starts with: `lsuk_` for a user's, `lssk_` for a service account's.",
             "type": "string"
           },
           "project_ids": {
@@ -1672,17 +1672,27 @@
               "null"
             ]
           },
+          "service_account_id": {
+            "description": "The service account it acts as. Absent for a user's key.",
+            "example": "svc_4Hq2Lm8Xw1Zt9B",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/ApiKeyState"
           },
           "user_id": {
-            "description": "The user it acts as.",
-            "type": "string"
+            "description": "The user it acts as. Absent for a service account's key.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
-          "user_id",
           "name",
           "prefix",
           "last4",
@@ -1773,7 +1783,8 @@
           "http",
           "git_push",
           "database",
-          "cloud_credentials"
+          "cloud_credentials",
+          "ssh"
         ],
         "type": "string"
       },
@@ -2468,6 +2479,7 @@
           "pg",
           "aws",
           "gcp",
+          "ssh",
           "mcp"
         ],
         "type": "string"
@@ -2552,7 +2564,7 @@
             ]
           },
           "host": {
-            "description": "`pg`, `git`: the upstream host.",
+            "description": "`pg`, `git`, `ssh`: the upstream host.",
             "type": [
               "string",
               "null"
@@ -2571,7 +2583,7 @@
             ]
           },
           "name": {
-            "description": "Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the\nidentity provider (`gcp`).",
+            "description": "Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the\nidentity provider (`gcp`), the user and server (`ssh`).",
             "type": "string"
           },
           "origin": {
@@ -2582,7 +2594,7 @@
             ]
           },
           "port": {
-            "description": "`pg`: the upstream port.",
+            "description": "`pg`, `ssh`: the upstream port.",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -2634,7 +2646,7 @@
             ]
           },
           "user": {
-            "description": "`pg`: the bound database user.",
+            "description": "`pg`: the bound database user; `ssh`: the user on the server.",
             "type": [
               "string",
               "null"
@@ -2872,7 +2884,7 @@
             "type": "string"
           },
           "method": {
-            "description": "Upper case. `PUSH`, `CONNECT` and `ASSUME` for a push, a database and cloud credentials.",
+            "description": "Upper case. `PUSH`, `CONNECT` and `ASSUME` for a push, a database or SSH server, and cloud credentials.",
             "maxLength": 16,
             "type": "string"
           },
@@ -4563,6 +4575,7 @@
           "git",
           "aws",
           "gcp",
+          "ssh",
           "mcp"
         ],
         "type": "string"
@@ -5056,6 +5069,32 @@
               "provider",
               "role",
               "duration_secs",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "ssh"
+                ],
+                "type": "string"
+              },
+              "port": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "user": {
+                "description": "The user on the server.",
+                "maxLength": 64,
+                "type": "string"
+              }
+            },
+            "required": [
+              "user",
+              "port",
               "kind"
             ],
             "type": "object"
@@ -10691,7 +10730,7 @@
             "type": "string"
           },
           "approval_id": {
-            "description": "The approval that let it through (`apv_...`; for `relay.attempt`, `relay.outcome`, `git.push`,\n`db.session.opened`, `aws.credentials.issued` and `gcp.credentials.issued`): the event then\nnames it (`request_id`) and who gave it (`approved_by`).",
+            "description": "The approval that let it through (`apv_...`; for `relay.attempt`, `relay.outcome`, `git.push`,\n`db.session.opened`, `aws.credentials.issued`, `gcp.credentials.issued` and `ssh.login.signed`): the event then\nnames it (`request_id`) and who gave it (`approved_by`).",
             "type": [
               "string",
               "null"
@@ -10816,7 +10855,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/RelayRefusal",
-                "description": "What refused the call (`relay.denied` and `git.denied` with outcome `denied` only). Without it the URL's host is not the\nsecret's."
+                "description": "What refused the call (`relay.denied`, `git.denied` and `ssh.login.denied` with outcome `denied` only). Without it the URL's host is not the\nsecret's."
               },
               {
                 "type": "null"
@@ -10968,6 +11007,34 @@
         },
         "required": [
           "value"
+        ],
+        "type": "object"
+      },
+      "NewServiceAccountApiKey": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_cidrs": {
+            "description": "The addresses it may be used from, as IP addresses or CIDR ranges; empty for any. At most 20.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expires_in_days": {
+            "description": "Days until it ends, 1 to 365. 365 when left out.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Where the key is used, such as `deploy pipeline`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -11817,6 +11884,17 @@
           "org_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "ssh_binding": {
+            "description": "Absent when there is none, for the same reason.",
+            "items": {
+              "additionalProperties": {},
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -12011,7 +12089,7 @@
                   "type": "boolean"
                 },
                 "can_approve_once": {
-                  "description": "Whether it can be approved for this once (`call`). A database connection is approved for a while instead.",
+                  "description": "Whether it can be approved for this once (`call`). A connection to a database or an SSH server is approved for a while instead.",
                   "type": "boolean"
                 },
                 "created_at": {
@@ -12216,7 +12294,7 @@
                   "additionalProperties": {
                     "type": "string"
                   },
-                  "description": "The most it may do in each area, by area name; an area left out is closed to it.",
+                  "description": "The most it may do in each area, by area name; an area left out is closed to it. A service account's key has the\naccess of its account.",
                   "propertyNames": {
                     "type": "string"
                   },
@@ -12267,7 +12345,7 @@
                   "type": "string"
                 },
                 "prefix": {
-                  "description": "What the key starts with: `lsuk_`.",
+                  "description": "What the key starts with: `lsuk_` for a user's, `lssk_` for a service account's.",
                   "type": "string"
                 },
                 "project_ids": {
@@ -12284,17 +12362,27 @@
                     "null"
                   ]
                 },
+                "service_account_id": {
+                  "description": "The service account it acts as. Absent for a user's key.",
+                  "example": "svc_4Hq2Lm8Xw1Zt9B",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "state": {
                   "$ref": "#/components/schemas/ApiKeyState"
                 },
                 "user_id": {
-                  "description": "The user it acts as.",
-                  "type": "string"
+                  "description": "The user it acts as. Absent for a service account's key.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
                 "id",
-                "user_id",
                 "name",
                 "prefix",
                 "last4",
@@ -14250,7 +14338,7 @@
             ]
           },
           "host": {
-            "description": "`pg`, `git`: the upstream host.",
+            "description": "`pg`, `git`, `ssh`: the upstream host.",
             "type": [
               "string",
               "null"
@@ -14269,7 +14357,7 @@
             ]
           },
           "name": {
-            "description": "Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the\nidentity provider (`gcp`).",
+            "description": "Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the\nidentity provider (`gcp`), the user and server (`ssh`).",
             "type": "string"
           },
           "origin": {
@@ -14280,7 +14368,7 @@
             ]
           },
           "port": {
-            "description": "`pg`: the upstream port.",
+            "description": "`pg`, `ssh`: the upstream port.",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -14340,7 +14428,7 @@
             ]
           },
           "user": {
-            "description": "`pg`: the bound database user.",
+            "description": "`pg`: the bound database user; `ssh`: the user on the server.",
             "type": [
               "string",
               "null"
@@ -14688,6 +14776,8 @@
           "aws.credentials.denied",
           "gcp.credentials.issued",
           "gcp.credentials.denied",
+          "ssh.login.signed",
+          "ssh.login.denied",
           "db.session.denied",
           "db.session.opened",
           "db.session.closed",
@@ -14744,7 +14834,10 @@
           "approval_denied",
           "approvals_busy",
           "binding_required",
-          "binding_unavailable"
+          "binding_unavailable",
+          "host_key_mismatch",
+          "user_not_allowed",
+          "not_a_login"
         ],
         "type": "string"
       },
@@ -16025,6 +16118,45 @@
           "created_at",
           "last_used_at",
           "paused_at"
+        ],
+        "type": "object"
+      },
+      "ServiceAccountAccess": {
+        "additionalProperties": false,
+        "description": "What a service account may do in this API.",
+        "properties": {
+          "access": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Area to level (`none`, `view`, `change`, and `change_only` for `secrets`); an area left out is closed to it. At\nmost `change` for `projects`, `secrets` and `agent_access`, and `view` for the other areas. Never a secret's\nvalue.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "all_projects": {
+            "description": "Every project of the workspace, new ones included. The areas that cover the whole workspace need it.",
+            "type": "boolean"
+          },
+          "manage_agents": {
+            "description": "It may also make and remove agent identities and their trusted workloads, give and end access, and restrict\nsecrets. Needs every project, and `agent_access` at `change`. Never the agents users connected.",
+            "type": "boolean"
+          },
+          "production": {
+            "description": "It may also change secrets in production environments and restricted ones.",
+            "type": "boolean"
+          },
+          "project_ids": {
+            "description": "The projects it works in, when not in all.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "access"
         ],
         "type": "object"
       },
@@ -26347,7 +26479,7 @@
     },
     "/v1/api-keys": {
       "get": {
-        "description": "Your own keys in this workspace, oldest first, or with `all=true` every user's (owners and admins). One that ended stays for 90 days. The keys themselves are never shown again.",
+        "description": "Your own keys in this workspace, oldest first, or with `all=true` those of every user and service account (owners and admins). One that ended stays for 90 days. The keys themselves are never shown again.",
         "operationId": "list_api_keys",
         "parameters": [
           {
@@ -26634,7 +26766,7 @@
     },
     "/v1/api-keys/revoke": {
       "post": {
-        "description": "For anyone who comes across a key where it should not be: needs no sign-in, only the key. It stops working at once and its user is emailed. The answer is the same for a key that never worked.",
+        "description": "For anyone who comes across a key where it should not be: needs no sign-in, only the key. It stops working at once and its user is emailed, or the owners and admins for a service account's. The answer is the same for a key that never worked.",
         "operationId": "revoke_found_api_key",
         "requestBody": {
           "content": {
@@ -26896,7 +27028,7 @@
     },
     "/v1/api-keys/{api_key_id}": {
       "delete": {
-        "description": "The next request with it is refused. Your own key, or any user's for owners and admins. Revoking one that ended already changes nothing.",
+        "description": "The next request with it is refused. Your own key, or for owners and admins any user's or service account's. Revoking one that ended already changes nothing.",
         "operationId": "revoke_api_key",
         "parameters": [
           {
@@ -26990,7 +27122,7 @@
     },
     "/v1/api-keys/{api_key_id}/replace": {
       "post": {
-        "description": "Makes a key with the same name and access as one of yours, for `expires_in_days` or as long as the old one lasted. The old one ends now, or after `overlap_hours` so that you can change it where it is used. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). `409` for a key that was revoked or replaced.",
+        "description": "Makes a key with the same name and access as one of yours, or for owners and admins as a service account's, for `expires_in_days` or as long as the old one lasted. The old one ends now, or after `overlap_hours` so that you can change it where it is used. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). `409` for a key that was revoked or replaced.",
         "operationId": "replace_api_key",
         "parameters": [
           {
@@ -49555,6 +49687,433 @@
           }
         ],
         "summary": "Rename a service account",
+        "tags": [
+          "service-accounts"
+        ]
+      }
+    },
+    "/v1/service-accounts/{service_account_id}/access": {
+      "get": {
+        "operationId": "get_service_account_access",
+        "parameters": [
+          {
+            "description": "Service account id",
+            "in": "path",
+            "name": "service_account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountAccess"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Get what a service account may do",
+        "tags": [
+          "service-accounts"
+        ]
+      },
+      "put": {
+        "description": "Replaces the account's access in this API. All its API keys have it from their next request. It never lets the account read a secret's value, manage users or approve anything; it gives access only with `manage_agents`. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required).",
+        "operationId": "set_service_account_access",
+        "parameters": [
+          {
+            "description": "Service account id",
+            "in": "path",
+            "name": "service_account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceAccountAccess"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountAccess"
+                }
+              }
+            },
+            "description": "Set"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Set what a service account may do",
+        "tags": [
+          "service-accounts"
+        ]
+      }
+    },
+    "/v1/service-accounts/{service_account_id}/api-keys": {
+      "get": {
+        "description": "Oldest first. One that ended stays for 90 days. The keys themselves are never shown again.",
+        "operationId": "list_service_account_api_keys",
+        "parameters": [
+          {
+            "description": "Service account id",
+            "in": "path",
+            "name": "service_account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size, 1 to 100 (default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor: the `next` value of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Paged_ApiKey"
+                }
+              }
+            },
+            "description": "A page of keys"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "List a service account's API keys",
+        "tags": [
+          "service-accounts"
+        ]
+      },
+      "post": {
+        "description": "The key calls this API as the service account, with the account's access. It goes on working when whoever made it leaves the workspace. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). You are emailed. `409` when the account has 10.",
+        "operationId": "create_service_account_api_key",
+        "parameters": [
+          {
+            "description": "Service account id",
+            "in": "path",
+            "name": "service_account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewServiceAccountApiKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedApiKey"
+                }
+              }
+            },
+            "description": "Created. `key` is shown only here.",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "URL of the new key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create an API key for a service account",
         "tags": [
           "service-accounts"
         ]

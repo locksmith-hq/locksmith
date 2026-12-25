@@ -816,9 +816,9 @@ pub async fn create_grant(
                     input.expires_at.is_none() && agent_identity_expiry_applies(c, agent_id).await?;
                 let row = sql::query(concat!(
                     "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, \
-                       scope, expires_at, created_by, ends_with_giver) \
+                       scope, expires_at, created_by, ends_with_giver, created_by_account) \
                      SELECT $1, $2, k.project_id, k.environment_id, k.id, $4, $5::text::jsonb, \
-                       COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9, $10 FROM secrets k WHERE k.id = $3 \
+                       COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9, $10, $11 FROM secrets k WHERE k.id = $3 \
                      RETURNING *) \
                      SELECT ",
                     grant_cols!(),
@@ -834,6 +834,7 @@ pub async fn create_grant(
                 .bind(policy::SERVICE_GRANT_LIFETIME)
                 .bind(org.user)
                 .bind(ends_with_giver)
+                .bind(org.held.service_account())
                 .fetch_one(&mut *c)
                 .await
                 .map_err(grant_conflict)?;

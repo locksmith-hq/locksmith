@@ -861,18 +861,23 @@ fn account() -> Vec<(&'static str, &'static str, Wordings)> {
         (
             "account.api_key",
             "API key made or found",
-            [("Made", News::Made), ("Found", News::Found)]
-                .map(|(when, news)| {
-                    let mail = key_mail(
-                        news,
-                        ("Backup script", "x7Qa"),
-                        &email::when(AT, Some(ZONE)),
-                        &caller,
-                        email::console_link(Some(CONSOLE), "account"),
-                    );
-                    (when, mail)
-                })
-                .into(),
+            [
+                ("Made", News::Made),
+                ("Found", News::Found),
+                ("Made for a service account", News::ServiceMade),
+                ("Service account's found", News::ServiceFound),
+            ]
+            .map(|(when, news)| {
+                let mail = key_mail(
+                    news,
+                    ("Backup script", "x7Qa"),
+                    &email::when(AT, Some(ZONE)),
+                    &caller,
+                    email::console_link(Some(CONSOLE), "account"),
+                );
+                (when, mail)
+            })
+            .into(),
         ),
         (
             "account.sign_in_method",

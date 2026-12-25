@@ -616,6 +616,13 @@ pub enum RelayEventKind {
     /// A refused or failed request for one; any outcome but `pending` and `ok`.
     #[serde(rename = "gcp.credentials.denied")]
     GcpDenied,
+    /// The gateway signed an agent's login to an SSH server; outcome `ok`, with `host` and `port`. Written before the
+    /// signature is answered. The commands run in it are not seen.
+    #[serde(rename = "ssh.login.signed")]
+    SshSigned,
+    /// A login that was not signed; any outcome but `pending` and `ok`.
+    #[serde(rename = "ssh.login.denied")]
+    SshDenied,
     /// A refused Postgres session on the gateway's pg listener (D3); a denial outcome, or
     /// `upstream_unreachable`, `material_error` or `decrypt_failed` (refused before any upstream
     /// connect).
@@ -648,6 +655,8 @@ impl RelayEventKind {
             Self::AwsDenied => kind::AWS_CREDENTIALS_DENIED,
             Self::GcpIssued => kind::GCP_CREDENTIALS_ISSUED,
             Self::GcpDenied => kind::GCP_CREDENTIALS_DENIED,
+            Self::SshSigned => kind::SSH_LOGIN_SIGNED,
+            Self::SshDenied => kind::SSH_LOGIN_DENIED,
             Self::DbSessionDenied => kind::DB_SESSION_DENIED,
             Self::DbSessionOpened => kind::DB_SESSION_OPENED,
             Self::DbSessionClosed => kind::DB_SESSION_CLOSED,
@@ -802,6 +811,12 @@ pub enum RelayRefusal {
     BindingRequired,
     /// The first-use binding could not be written.
     BindingUnavailable,
+    /// The agent reached an SSH server with another key than the saved one, or one that did not prove it has it.
+    HostKeyMismatch,
+    /// The agent logs in as another user than the saved one.
+    UserNotAllowed,
+    /// What the agent asked to have signed is not a login on its own connection.
+    NotALogin,
 }
 
 impl RelayRefusal {
@@ -814,6 +829,9 @@ impl RelayRefusal {
             Self::ApprovalsBusy => Code::new("approvals_busy"),
             Self::BindingRequired => Code::new("binding_required"),
             Self::BindingUnavailable => Code::new("binding_unavailable"),
+            Self::HostKeyMismatch => Code::new("host_key_mismatch"),
+            Self::UserNotAllowed => Code::new("user_not_allowed"),
+            Self::NotALogin => Code::new("not_a_login"),
         }
     }
 }
@@ -867,11 +885,11 @@ pub struct NewRelayEvent {
     /// `internal` when the upstream is one of a self-hosted install's internal hosts. Only with
     /// `host`.
     pub network: Option<RelayNetwork>,
-    /// What refused the call (`relay.denied` and `git.denied` with outcome `denied` only). Without it the URL's host is not the
+    /// What refused the call (`relay.denied`, `git.denied` and `ssh.login.denied` with outcome `denied` only). Without it the URL's host is not the
     /// secret's.
     pub refused_by: Option<RelayRefusal>,
     /// The approval that let it through (`apv_...`; for `relay.attempt`, `relay.outcome`, `git.push`,
-    /// `db.session.opened`, `aws.credentials.issued` and `gcp.credentials.issued`): the event then
+    /// `db.session.opened`, `aws.credentials.issued`, `gcp.credentials.issued` and `ssh.login.signed`): the event then
     /// names it (`request_id`) and who gave it (`approved_by`).
     pub approval_id: Option<String>,
 }
@@ -884,6 +902,7 @@ impl RelayEventKind {
             Self::GitFetch | Self::GitPush | Self::GitDenied => "git",
             Self::AwsIssued | Self::AwsDenied => "aws",
             Self::GcpIssued | Self::GcpDenied => "gcp",
+            Self::SshSigned | Self::SshDenied => "ssh",
             Self::DbSessionDenied | Self::DbSessionOpened | Self::DbSessionClosed => "pg",
             Self::CredentialIssued => "mcp",
         }
@@ -901,6 +920,7 @@ impl RelayEventKind {
                 | Self::GitPush
                 | Self::AwsIssued
                 | Self::GcpIssued
+                | Self::SshSigned
                 | Self::DbSessionOpened
         )
     }
@@ -1000,10 +1020,10 @@ impl NewRelayEvent {
                 self.outcome != RelayOutcome::Pending && !self.outcome.is_denial()
             }
             RelayEventKind::Denied | RelayEventKind::GitDenied => self.outcome.is_denial(),
-            RelayEventKind::AwsIssued | RelayEventKind::GcpIssued => {
+            RelayEventKind::AwsIssued | RelayEventKind::GcpIssued | RelayEventKind::SshSigned => {
                 self.outcome == RelayOutcome::Ok
             }
-            RelayEventKind::AwsDenied | RelayEventKind::GcpDenied => {
+            RelayEventKind::AwsDenied | RelayEventKind::GcpDenied | RelayEventKind::SshDenied => {
                 !matches!(self.outcome, RelayOutcome::Ok | RelayOutcome::Pending)
             }
             RelayEventKind::DbSessionDenied => {
@@ -1039,11 +1059,11 @@ impl NewRelayEvent {
         if self.refused_by.is_some()
             && (!matches!(
                 self.kind,
-                RelayEventKind::Denied | RelayEventKind::GitDenied
+                RelayEventKind::Denied | RelayEventKind::GitDenied | RelayEventKind::SshDenied
             ) || self.outcome != RelayOutcome::Denied)
         {
             return Err(ApiError::validation(
-                "`refused_by` is for `relay.denied` and `git.denied` with outcome `denied` only",
+                "`refused_by` is for `relay.denied`, `git.denied` and `ssh.login.denied` with outcome `denied` only",
             ));
         }
         if self.approval_id.is_some()
@@ -1055,6 +1075,7 @@ impl NewRelayEvent {
                     | RelayEventKind::DbSessionOpened
                     | RelayEventKind::AwsIssued
                     | RelayEventKind::GcpIssued
+                    | RelayEventKind::SshSigned
             )
         {
             return Err(ApiError::validation(
@@ -1145,6 +1166,18 @@ impl NewRelayEvent {
         if self.region.is_some() || self.duration_secs.is_some() {
             return Err(ApiError::validation(
                 "`region` and `duration_secs` are for `aws.credentials.*` and `gcp.credentials.*` only",
+            ));
+        }
+        if matches!(
+            self.kind,
+            RelayEventKind::SshSigned | RelayEventKind::SshDenied
+        ) && (self.host.is_none()
+            || self.method.is_some()
+            || self.status.is_some()
+            || self.attempt_id.is_some())
+        {
+            return Err(ApiError::validation(
+                "`ssh.login.*` needs `host` and takes no `method`, `status` or `attempt_id`",
             ));
         }
         // The outcome is idempotent on its attempt (design decision 5), so it must name one.

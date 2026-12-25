@@ -52,6 +52,29 @@ you keep there, so a key is never enough to reach a value.
 
 A call the key may not make answers `403`. The gateway and the MCP addresses refuse API keys.
 
+## Keys for a service account
+
+Your own key stops when you leave the workspace. For a pipeline or a server, use a key of a
+**service account**: it belongs to the workspace, so it goes on working whoever leaves. Owners and admins manage them.
+
+The access is set on the account, and all its keys have it. A new account can do nothing. You choose the levels in the
+table above, for all projects or for chosen ones. Changing the access counts from the next request of every key.
+
+- An account changes secrets in production and restricted environments only when you allow it.
+- Where a change needs approval, the account's change waits until a user approves it. The answer is `403` with the type
+  `approval-required` and a `change_id`.
+- **Manage agents and give access** is off until you turn it on. The account can then make and remove agent identities
+  and their workload identities, give and end access, and restrict secrets. It needs all projects and **Change** on
+  agent access. It never touches the agents your users connected.
+- The workspace's [IP allowlist](../sign-in/ip-allowlist.md) does not cover these keys, because a pipeline rarely has an
+  office address. A key works from anywhere unless you give it allowed addresses of its own, so set them when you can.
+- Pausing the account stops its keys until you resume it. Deleting it ends them.
+- Its keys last a year unless you choose less, and it can have 10. Setting a limit for users' keys, or turning them off,
+  does not change them.
+
+Making a key and changing the access need a 2FA code. The activity shows the service account, and which of its keys was
+used.
+
 ## How long a key lasts
 
 Every key has an expiration date of its own. It is 90 days away unless you pick another day, and never more than a year.
@@ -76,7 +99,7 @@ curl -s https://locksmith.example.com/v1/api-keys/revoke \
   -d "{\"key\": \"$FOUND_KEY\"}"
 ```
 
-Every key starts with `lsuk_`, so secret scanners can recognize one.
+A user's key starts with `lsuk_` and a service account's with `lssk_`, so secret scanners can recognize one.
 
 ## For admins
 

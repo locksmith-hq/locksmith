@@ -97,6 +97,10 @@ pub mod kind {
     pub const GCP_CREDENTIALS_ISSUED: Code = Code::new("gcp.credentials.issued");
     /// A refused or failed request for one.
     pub const GCP_CREDENTIALS_DENIED: Code = Code::new("gcp.credentials.denied");
+    /// The gateway signed an agent's login to an SSH server (`host`, `port`).
+    pub const SSH_LOGIN_SIGNED: Code = Code::new("ssh.login.signed");
+    /// A login the gateway did not sign.
+    pub const SSH_LOGIN_DENIED: Code = Code::new("ssh.login.denied");
     /// A refused session on the gateway's Postgres listener (D3).
     pub const DB_SESSION_DENIED: Code = Code::new("db.session.denied");
     /// A relayed Postgres session was established (D3).
@@ -136,6 +140,8 @@ pub mod kind {
     /// A CI job or a server signed in as a service account, or was refused.
     pub const SERVICE_ACCOUNT_SIGNED_IN: Code = Code::new("service_account.signed_in");
     pub const SERVICE_ACCOUNT_SIGN_IN_REFUSED: Code = Code::new("service_account.sign_in_refused");
+    /// What an account may do in the management API changed: `access` is what it is now.
+    pub const SERVICE_ACCOUNT_ACCESS_CHANGED: Code = Code::new("service_account.access_changed");
     /// A service account asked for a secret it may not read.
     pub const SERVICE_ACCOUNT_READ_REFUSED: Code = Code::new("service_account.read_refused");
     /// A service account was given a secret's value, sealed to its job.
@@ -493,7 +499,7 @@ pub mod kind {
     pub const ORG_AGENT_SIGN_IN_CHANGED: Code = Code::new("org.agent_sign_in_changed");
     /// An owner or admin changed after how many idle days an MCP client's agent sign-in ends (`days`, 0: off).
     pub const ORG_AGENT_IDLE_CHANGED: Code = Code::new("org.agent_idle_changed");
-    /// A user made an API key (`api_key_id`, `expires_at`).
+    /// An API key was made, for a user or, when the target is one, a service account (`api_key_id`, `expires_at`).
     pub const API_KEY_CREATED: Code = Code::new("api_key.created");
     /// A user replaced their API key (`api_key_id`) with a new one (`new_api_key_id`).
     pub const API_KEY_REPLACED: Code = Code::new("api_key.replaced");
@@ -601,6 +607,8 @@ pub mod kind {
         AWS_CREDENTIALS_DENIED,
         GCP_CREDENTIALS_ISSUED,
         GCP_CREDENTIALS_DENIED,
+        SSH_LOGIN_SIGNED,
+        SSH_LOGIN_DENIED,
         DB_SESSION_DENIED,
         DB_SESSION_OPENED,
         DB_SESSION_CLOSED,
@@ -719,6 +727,7 @@ pub mod kind {
         SERVICE_ACCOUNT_READ_REMOVED,
         SERVICE_ACCOUNT_SIGNED_IN,
         SERVICE_ACCOUNT_SIGN_IN_REFUSED,
+        SERVICE_ACCOUNT_ACCESS_CHANGED,
         SERVICE_ACCOUNT_READ_REFUSED,
         SECRET_READ,
         KUBERNETES_CLUSTER_ADDED,
@@ -911,6 +920,8 @@ pub mod attr {
     /// The `name=value` pairs of the verified external-token claims a workload identity policy
     /// names (a [`Text`](super::Text)); nothing else from the token.
     pub const CLAIMS: Code = Code::new("claims");
+    /// The levels of a service account as `area=level` pairs (a [`Text`](super::Text)).
+    pub const ACCESS: Code = Code::new("access");
     /// The user a member event is about (T6).
     pub const MEMBER_ID: Code = Code::new("member_id");
     /// The id of an invite (never its token).
@@ -1097,6 +1108,7 @@ pub mod attr {
         UPSTREAM,
         DECISION,
         CLAIMS,
+        ACCESS,
         MEMBER_ID,
         INVITE_ID,
         ROLE_ID,

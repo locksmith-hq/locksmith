@@ -1,8 +1,8 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { emit } from "@tauri-apps/api/event";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { mockApp, tell } from "../../app-mock";
 import { Page, useCount } from ".";
 import sample from "./sample";
 import { moreLine, title, updateLine, type Approval } from "./words";
@@ -18,16 +18,13 @@ beforeEach(() => {
   list = { status: 200, body: { items: [HTTP, PUSH, DATABASE] } };
   calls = [];
   answers = { "plugin:presence|approve": () => "approved" };
-  mockIPC(
-    (command, args) => {
-      const a = args as Record<string, unknown>;
-      if (command === "api" && a.method === "GET" && String(a.path).startsWith("/v1/agent-approvals?"))
-        return { status: list.status, body: JSON.stringify(list.body) };
-      calls.push([command, a]);
-      return (answers[command === "api" ? String(a.path) : command] ?? (() => ({ status: 200, body: "{}" })))();
-    },
-    { shouldMockEvents: true },
-  );
+  mockApp((command, args) => {
+    const a = args as Record<string, unknown>;
+    if (command === "api" && a.method === "GET" && String(a.path).startsWith("/v1/agent-approvals?"))
+      return { status: list.status, body: JSON.stringify(list.body) };
+    calls.push([command, a]);
+    return (answers[command === "api" ? String(a.path) : command] ?? (() => ({ status: 200, body: "{}" })))();
+  });
 });
 afterEach(async () => {
   cleanup();
@@ -38,7 +35,7 @@ afterEach(async () => {
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const change = async (items: Approval[]) => {
   list.body = { items };
-  await act(() => emit("live", ["approvals"]));
+  await tell("live", ["approvals"]);
 };
 const allow = async (name: string) => {
   await userEvent.click(screen.getByRole("combobox", { name: "Allow" }));
@@ -256,4 +253,19 @@ test("the words for each kind of request", () => {
   expect(push("delete", 2)).toBe("And 2 more, which may also delete or drop commits");
   expect(push("create", 2)).toBe("And 2 more that only add");
   expect(push("create", 0)).toBeUndefined();
+});
+
+test("an SSH login names the server and the user, and is approved for a while", async () => {
+  const action = { kind: "ssh", user: "deploy", port: 2222 } as const;
+  const preview = { method: "CONNECT", host: "web-1.acme.example", path: "/", action };
+  const login: Approval = { ...HTTP, kind: "ssh", can_approve_once: false, preview };
+  expect(title(login)).toBe("Log in to web-1.acme.example as deploy");
+  await change([login]);
+  render(<Page />);
+  expect(await screen.findByText("web-1.acme.example", { selector: "dd *, dd" })).toBeVisible();
+  expect(screen.getByText("2222")).toBeVisible();
+  expect(screen.getByText(/won't see the commands/)).toBeVisible();
+  await userEvent.click(button("Approve"));
+  await screen.findByRole("status");
+  expect(calls[0]![1]).toEqual({ id: "apv_1", pass: { scope: "rule", minutes: 15 } });
 });

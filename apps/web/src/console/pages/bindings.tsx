@@ -33,14 +33,15 @@ import {
 import { Switch } from "@locksmith-hq/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
-import { KeyRound, ShieldCheck, Sparkles } from "lucide-react";
-import { KIND_ICONS, KindIcon, type KindIconComponent } from "@locksmith-hq/ui/kind-icon";
+import { KeyRound, Server, ShieldCheck, Sparkles } from "lucide-react";
+import { type KindIconComponent, kindIconFor } from "@locksmith-hq/ui/kind-icon";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
 import { providerIcon } from "@locksmith/integrations";
 import { useEffect, useState } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { TestCloudRole, TestGcpAccess } from "../CloudRole";
 import { FormSteps } from "../FormSteps";
+import { KeyField, ServerFields } from "../SshFields";
 import { Modal, ModalDescription, ModalTitle } from "../Modal";
 import { learnNew, send, write } from "../live";
 import { setting } from "../runtimeSettings";
@@ -88,14 +89,24 @@ import { SecretPicker } from "./secret-picker";
 const ORDER: BindingKind[] = ["http", "git", "aws"];
 /** What a cloud role signs in to. */
 const CLOUDS: BindingKind[] = ["aws", "gcp"];
-/** The kit's name of a kind's icon: every cloud has the same one. */
-const iconOf = (kind: BindingKind) => (kind === "gcp" ? "aws" : kind);
-const KIND_ICON = { ...KIND_ICONS, gcp: KIND_ICONS["aws"] } as Record<BindingKind, KindIconComponent>;
+const KIND_ICON: Record<BindingKind, KindIconComponent> = {
+  http: kindIconFor("http"),
+  mcp: kindIconFor("mcp"),
+  git: kindIconFor("git"),
+  aws: kindIconFor("aws"),
+  gcp: kindIconFor("aws"),
+  ssh: Server,
+};
+const BindingIcon = ({ kind, className }: { kind: BindingKind; className?: string }) => {
+  const I = KIND_ICON[kind];
+  return <I className={className} />;
+};
 const KIND_ABOUT: Record<BindingKind, string> = {
   http: "Any https API, like Stripe or Jira.",
   mcp: "A remote MCP server agents use as tools.",
   git: "Clone, fetch or push repositories.",
   aws: "Short-lived credentials from a role.",
+  ssh: "Logins to one server as one user.",
   gcp: "Google APIs, through a workload identity provider.",
 };
 
@@ -343,6 +354,11 @@ function Summary({ f, secret, nameOf }: { f: Fields; secret: string; nameOf: (id
     lines.push(`Agents can clone and fetch ${where}${f.push ? ", and push to it" : ""}.`);
     lines.push(`Locksmith sends ${secret} as the password over https. The agent never sees it.`);
     if (!f.push) lines.push("Pushing is refused.");
+  } else if (f.kind === "ssh") {
+    const who = `${f.login.trim() || "a user"} on ${f.host.trim() || "the server"}`;
+    lines.push(`Agents log in as ${who} with smith ssh.`);
+    lines.push("Locksmith signs each login after the server proves which one it is. The key never reaches the agent.");
+    lines.push("The session runs straight from the agent's machine to the server, so Locksmith does not see it.");
   } else if (f.kind === "gcp") {
     const as = f.account.trim();
     lines.push(`Locksmith signs in to Google Cloud${as ? ` as ${as}` : ""} with its own identity. No key is stored.`);
@@ -493,7 +509,7 @@ function BindingPanel({
     <Modal onClose={onClose} wide>
       <FormSteps
         label={title}
-        icon={editing && <KindIcon kind={iconOf(f.kind)} />}
+        icon={editing && <BindingIcon kind={f.kind} />}
         header={
           <>
             <ModalTitle>{title}</ModalTitle>
@@ -542,7 +558,19 @@ function BindingPanel({
           },
           {
             name: "Destination",
-            check: passes("origin", "host", "repos", "role", "region", "provider", "account"),
+            check: passes(
+              "origin",
+              "host",
+              "repos",
+              "role",
+              "region",
+              "provider",
+              "account",
+              "port",
+              "login",
+              "hostKey",
+              "publicKey",
+            ),
             body: (
               <>
                 {editing || at ? (
@@ -642,6 +670,25 @@ function BindingPanel({
                       onChange={(repoPrefix) => set({ repoPrefix })}
                     />
                   </div>
+                )}
+                {f.kind === "ssh" && (
+                  <>
+                    <ServerFields id="binding" f={f} set={set} err={err} />
+                    <KeyField
+                      id="binding-host-key"
+                      label="Server key"
+                      value={f.hostKey}
+                      error={err("hostKey")}
+                      onChange={(hostKey) => set({ hostKey })}
+                    />
+                    <KeyField
+                      id="binding-login-key"
+                      label="Login key (public half)"
+                      value={f.publicKey}
+                      error={err("publicKey")}
+                      onChange={(publicKey) => set({ publicKey })}
+                    />
+                  </>
                 )}
                 {f.kind === "aws" && (
                   <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
@@ -957,7 +1004,7 @@ function DomainIcon({ domain }: { domain: Domain }) {
   if (mark) return <BrandIcon svg={mark.svg} mono={mark.mono} size={16} className="shrink-0" />;
   const src = faviconUrl(domain, setting("VITE_FAVICONS") === "1");
   if (failed || !src)
-    return <KindIcon kind={iconOf(domain.kinds[0] ?? "http")} className="size-4 shrink-0 text-muted-foreground" />;
+    return <BindingIcon kind={domain.kinds[0] ?? "http"} className="size-4 shrink-0 text-muted-foreground" />;
   return (
     <img
       src={src}
@@ -978,7 +1025,7 @@ function Kinds({ kinds }: { kinds: BindingKind[] }) {
     <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
       {kinds.map((k) => (
         <span key={k} className="inline-flex items-center gap-1">
-          <KindIcon kind={iconOf(k)} className="size-3" />
+          <BindingIcon kind={k} className="size-3" />
           {kindLabel(k)}
         </span>
       ))}
@@ -1011,7 +1058,7 @@ function DomainPanel({
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
-        <SheetHeader icon={<KindIcon kind={iconOf(d.kinds[0] ?? "http")} />}>
+        <SheetHeader icon={<BindingIcon kind={d.kinds[0] ?? "http"} />}>
           <SheetTitle className="mono truncate">{d.label}</SheetTitle>
           <SheetDescription>
             {n} {n === 1 ? "secret" : "secrets"}

@@ -2023,7 +2023,9 @@ export const signOutOtherDevices = () => api!.send<unknown>("POST", "/v1/me/devi
 /** A user's API key, as `GET /v1/api-keys` lists it: never its text. */
 export interface ApiKeyView {
   id: string;
-  user_id: string;
+  /** The user it acts as; a service account's key has `service_account_id` instead. */
+  user_id?: string;
+  service_account_id?: string;
   name: string;
   prefix: string;
   last4: string;

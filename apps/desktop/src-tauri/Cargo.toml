@@ -37,5 +37,16 @@ oauth2 = { version = "5", default-features = false }
 open = "5"
 keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 
+# Asking the system for proof that the user is there (`src/presence`).
+[target.'cfg(target_os = "macos")'.dependencies]
+robius-authentication = "0.3.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6.3", default-features = false, features = ["default-rt"] }
+
 [dev-dependencies]
 base64 = "0.23"
+
+# A stand-in for polkit, over a socket of its own.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "6.3", default-features = false, features = ["p2p", "service"] }

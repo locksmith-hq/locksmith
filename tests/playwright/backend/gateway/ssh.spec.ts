@@ -56,14 +56,16 @@ test("an agent runs a command and copies a file on a server, without the key", a
   expect(own.out).toBe("by name\ncopied\n");
 });
 
-test("the gateway signs nothing for another server than the saved one", async ({ workspace, gateways }) => {
-  // The address is right and the key logs in, but the server there is not the one that was saved.
+test("smith ssh refuses a server that is not the saved one", async ({ workspace, gateways }) => {
+  // The address is right and the key logs in, but the server there is not the one that was saved. The gateway's own
+  // check, for an agent that skips this one, is in services/gateway/src/ssh_sign_tests.rs.
   const other = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
   const { agent } = await saved(workspace, { host_key: other });
   const s = smith(agent, gateways.a.url);
   await listed(s);
   const ran = s.run("ssh", "connect", "WEB_1", "--", "echo in");
   expect(ran.code).toBe(255);
+  expect(ran.err).toContain("Host key verification failed");
   expect(ran.out).toBe("");
 });
 
@@ -85,7 +87,7 @@ test("removing the server or the agent's access stops the next login", async ({ 
   await expect.poll(() => login(two), { timeout: 20_000 }).toBe("");
 });
 
-test("a login that needs approval waits for it", async ({ workspace, gateways }) => {
+test("a login that needs approval goes through once it is approved", async ({ workspace, gateways }) => {
   const { agent } = await saved(workspace);
   const limits = {
     v: 2,
@@ -99,7 +101,14 @@ test("a login that needs approval waits for it", async ({ workspace, gateways })
   expect(set.status(), await set.text()).toBe(200);
   const s = smith(agent, gateways.a.url);
   await listed(s);
-  await expect
-    .poll(() => s.run("ssh", "connect", "WEB_1", "--", "echo in").err, { timeout: 20_000 })
-    .toContain("once it is approved");
+  const login = () => s.run("ssh", "connect", "WEB_1", "--", "echo in");
+  await expect.poll(() => login().err, { timeout: 20_000 }).toContain("once it is approved");
+  expect(login().out, "the command did not run").toBe("");
+
+  const { items } = await (await workspace.call("GET", "/v1/agent-approvals?state=open")).json();
+  expect(items, "asking again adds no second request").toHaveLength(1);
+  const pass = { scope: "rule", minutes: 15 };
+  const yes = await workspace.call("POST", `/v1/agent-approvals/${items[0].id}/approve`, pass);
+  expect(yes.ok(), await yes.text()).toBe(true);
+  await expect.poll(() => login().out, { timeout: 20_000 }).toBe("in\n");
 });

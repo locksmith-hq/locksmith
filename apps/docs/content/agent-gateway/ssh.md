@@ -61,8 +61,9 @@ Locksmith refuses does not go through with one of them.
 ## Approvals
 
 The **Databases and servers** choice in an agent's [limits](./git-databases-and-aws.md#limit-what-an-agent-can-do) covers
-SSH logins: allow, ask before it connects, or deny. The approver sees the server and the user. **Read only** asks before
-every login, because Locksmith can't tell which commands only read.
+SSH logins: allow, ask before it connects, or deny. The approver sees the server and the user. An approval lasts from 15
+minutes to 24 hours, and the agent can log in to that server again until it ends. **Read only** holds logins for approval
+too, because Locksmith can't tell which commands only read.
 
 ## What to know
 

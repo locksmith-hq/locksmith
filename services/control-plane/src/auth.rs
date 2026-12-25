@@ -73,7 +73,8 @@ impl OrgRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrgBinding {
     pub org_id: Uuid,
-    /// The signed-in person's role in the org, read on this request. `None` with the dev header
+    /// The signed-in person's role in the org, read on this request. `None` for a service account
+    /// ([`Held::service_account`]), and with the dev header
     /// (it names no person): a signed-in person acts only where they are a member.
     pub role: Option<OrgRole>,
     /// The signed-in person: every tenant transaction of the request checks their membership
@@ -102,9 +103,12 @@ impl OrgBinding {
         }
     }
 
-    /// Who the ledger names for this request: the signed-in person, or the dev-auth service with
+    /// Who the ledger names for this request: the service account, the signed-in person, or the dev-auth service with
     /// the dev header, which names no person.
     pub fn actor(&self) -> ls_audit::Actor {
+        if let Some(id) = self.held.service_account() {
+            return ls_audit::Actor::ServiceAccount(id);
+        }
         self.user
             .map_or(crate::audit::DEV_AUTH_ACTOR, ls_audit::Actor::User)
     }

@@ -1011,7 +1011,12 @@ pub async fn invites(
     ApiQuery(page): ApiQuery<PageParams>,
 ) -> Result<Json<Paged<Invite>>, ApiError> {
     let page = page.resolve()?;
-    org.require_user(Permission::MembersView)?;
+    // A service account names itself in the log as a user does.
+    if org.held.service_account().is_some() {
+        org.require(Permission::MembersView)?;
+    } else {
+        org.require_user(Permission::MembersView)?;
+    }
     let org_id = org.org_id;
     let rows = state
         .db()

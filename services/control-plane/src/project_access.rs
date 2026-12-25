@@ -48,6 +48,7 @@ impl Caller {
     /// Whether they hold a workspace permission: the rule of [`OrgBinding::has`], for a caller checked as someone else.
     pub fn has(&self, permission: Permission) -> bool {
         self.dev
+            || self.held.service_holds(permission)
             || (self.user.is_some()
                 && self.held.user_holds(self.org_role, permission)
                 && self.held.allows(permission))
@@ -400,9 +401,19 @@ impl Access {
     }
 
     pub async fn scope(&self, c: &mut PgConnection) -> Result<ProjectScope, ApiError> {
-        let mut scope = self.source.scope(c, self.caller).await?;
-        if let Some(key) = self.caller.held.key().filter(|k| !k.all_projects) {
-            scope.only = Some(crate::api_keys::projects_of(c, key.id).await?);
+        let key = self.caller.held.key();
+        // A service account is in no group and has no project role, so the source knows nothing of it. Its own access
+        // says which projects it opens, and what it may do there was checked for its route.
+        let mut scope = if self.caller.held.service_account().is_some() {
+            ProjectScope {
+                everywhere: Some(ProjectRole::Admin),
+                ..ProjectScope::default()
+            }
+        } else {
+            self.source.scope(c, self.caller).await?
+        };
+        if let Some(key) = key.filter(|k| !k.all_projects) {
+            scope.only = Some(crate::api_keys::projects_of(c, key).await?);
         }
         Ok(scope)
     }
@@ -474,6 +485,10 @@ impl Access {
     }
 
     pub async fn created(&self, c: &mut PgConnection, project_id: Uuid) -> Result<(), ApiError> {
+        // It makes the creator the project's admin; a service account has no roles.
+        if self.caller.held.service_account().is_some() {
+            return Ok(());
+        }
         self.source.created(c, self.caller, project_id).await
     }
 }

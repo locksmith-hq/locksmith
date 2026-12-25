@@ -139,8 +139,8 @@ pub async fn restore(
                     }
                     let id: Uuid = sql::query_scalar(
                         "INSERT INTO version_restores (org_id, project_id, environment_id, secret_id, \
-                             from_version, to_version, requested_by) \
-                         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+                             from_version, to_version, requested_by, requested_by_account) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
                     )
                     .bind(org_id)
                     .bind(project_id)
@@ -149,6 +149,7 @@ pub async fn restore(
                     .bind(version)
                     .bind(newest + 1)
                     .bind(org.user)
+                    .bind(org.held.service_account())
                     .fetch_one(&mut *c)
                     .await?;
                     Ok::<_, ApiError>(Written::Done((id, newest + 1)))
@@ -352,7 +353,7 @@ pub async fn store(
         .with_org(org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT secret_id, from_secret_id, environment_id, from_version, to_version, requested_by, \
+                    "SELECT secret_id, from_secret_id, environment_id, from_version, to_version, requested_by, requested_by_account, \
                          change_id, approved_by FROM version_restores \
                      WHERE id = $1 AND org_id = $2 AND stored_at IS NULL \
                        AND created_at > now() - make_interval(secs => $3) \
@@ -368,7 +369,7 @@ pub async fn store(
                 let environment_id: Uuid = row.try_get("environment_id")?;
                 let from_version: i32 = row.try_get("from_version")?;
                 let to_version: i32 = row.try_get("to_version")?;
-                let requested_by: Option<Uuid> = row.try_get("requested_by")?;
+                let asker = secret_changes::Asker::from_row(&row)?;
                 let copied_from: Option<Uuid> = row.try_get("from_secret_id")?;
                 if copied_from.is_some_and(|from| opened != Some(from)) {
                     return Err(ApiError::conflict(
@@ -417,7 +418,7 @@ pub async fn store(
                     .execute(&mut *c)
                     .await?;
                 // Who restored which version, in this transaction: a value is never saved unrecorded.
-                let actor = requested_by.map_or(audit::DEV_AUTH_ACTOR, ls_audit::Actor::User);
+                let actor = asker.actor();
                 let number = |v: i32| u32::try_from(v).map_err(|_| ApiError::bare(Kind::Internal));
                 let event = match copied_from {
                     Some(source) => audit::secret_version_copied(

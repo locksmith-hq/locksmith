@@ -80,6 +80,7 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::SERVICE_ACCOUNT_DELETED,
             k::SERVICE_ACCOUNT_TRUST_ADDED,
             k::SERVICE_ACCOUNT_TRUST_REMOVED,
+            k::SERVICE_ACCOUNT_ACCESS_CHANGED,
             k::SERVICE_ACCOUNT_READ_GIVEN,
             k::SERVICE_ACCOUNT_READ_REMOVED,
             k::ORG_RENAMED,

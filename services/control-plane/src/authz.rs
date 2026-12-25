@@ -408,9 +408,11 @@ impl Permission {
 
 impl OrgBinding {
     /// Whether the caller holds `permission`: a signed-in user whose role holds it, through a token that allows it, or
-    /// the development caller. A binding that names no user and is not the development caller holds nothing.
+    /// the development caller, or a service account whose access gives it. Any other binding that names no user holds
+    /// nothing.
     pub fn has(&self, permission: Permission) -> bool {
         self.dev
+            || self.held.service_holds(permission)
             || (self.user.is_some()
                 && self.held.user_holds(self.role, permission)
                 && self.held.allows(permission))
@@ -426,7 +428,8 @@ impl OrgBinding {
 
     /// The `403` for a caller who does not hold `permission`, with its trace.
     pub fn refuse(&self, permission: Permission) -> ApiError {
-        let error = if self.user.is_some() && !self.held.allows(permission) {
+        let named = self.user.is_some() || self.held.service_account().is_some();
+        let error = if named && !self.held.allows(permission) {
             match self.held.key() {
                 Some(_) => ApiError::not_with_api_key(),
                 None => ApiError::new(Kind::Forbidden, "This app is not authorized to do this."),

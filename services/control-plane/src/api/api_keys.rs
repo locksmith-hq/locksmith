@@ -25,8 +25,8 @@ use uuid::Uuid;
 use super::agents::{allowed_cidrs, no_store};
 use super::extract::{ApiJson, ApiPath, ApiQuery, SecretJson};
 use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors, WriteErrors};
-use super::{PageParams, Paged, all, created, one, utc, utc_opt, validate_name};
-use crate::api_keys::{self, KeyInput, NewKey, Stored};
+use super::{Page, PageParams, Paged, all, created, one, utc, utc_opt, validate_name};
+use crate::api_keys::{self, KeyInput, KeyOwner, NewKey, Stored};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{HumanSession, OrgBinding};
@@ -60,14 +60,20 @@ pub enum ApiKeyState {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ApiKey {
     pub id: Uuid,
-    /// The user it acts as.
-    pub user_id: Uuid,
+    /// The user it acts as. Absent for a service account's key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<Uuid>,
+    /// The service account it acts as. Absent for a user's key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, example = "svc_4Hq2Lm8Xw1Zt9B")]
+    pub service_account_id: Option<Uuid>,
     pub name: String,
-    /// What the key starts with: `lsuk_`.
+    /// What the key starts with: `lsuk_` for a user's, `lssk_` for a service account's.
     pub prefix: &'static str,
     /// Its last four characters.
     pub last4: String,
-    /// The most it may do in each area, by area name; an area left out is closed to it.
+    /// The most it may do in each area, by area name; an area left out is closed to it. A service account's key has the
+    /// access of its account.
     pub access: BTreeMap<String, String>,
     /// It works in every project its user opens, new ones included.
     pub all_projects: bool,
@@ -177,6 +183,13 @@ struct Rules {
     max_days: i32,
 }
 
+/// Service accounts' keys: whether users may have keys is not about them, and they may last a year.
+pub(super) const SERVICE_MAX_DAYS: i32 = 365;
+const SERVICE_RULES: Rules = Rules {
+    enabled: true,
+    max_days: SERVICE_MAX_DAYS,
+};
+
 /// Each field is optional; a field left out keeps its value.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -208,11 +221,16 @@ pub struct ApiKeyParams {
 
 macro_rules! key_cols {
     () => {
-        "k.id, k.user_id, k.name, k.last4, k.access::text AS access, k.all_projects, \
-         ARRAY(SELECT p.project_id FROM api_key_projects p WHERE p.org_id = k.org_id AND p.api_key_id = k.id \
-               ORDER BY p.project_id) AS project_ids, \
+        "k.id, k.user_id, k.service_account_id, k.name, k.last4, coalesce(s.access, k.access)::text AS access, \
+         coalesce(s.all_projects, k.all_projects) AS all_projects, \
+         CASE WHEN s.id IS NULL \
+           THEN ARRAY(SELECT p.project_id FROM api_key_projects p WHERE p.org_id = k.org_id AND p.api_key_id = k.id \
+                      ORDER BY p.project_id) \
+           ELSE ARRAY(SELECT p.project_id FROM service_account_projects p WHERE p.org_id = s.org_id \
+                      AND p.service_account_id = s.id ORDER BY p.project_id) END AS project_ids, \
          coalesce(k.allowed_cidrs::text[], '{}') AS allowed_cidrs, k.created_at, k.expires_at, k.last_used_at, \
-         k.last_used_ip, k.replaced_by, k.revoked_at IS NOT NULL AS revoked, k.expires_at <= now() AS expired"
+         k.last_used_ip, k.replaced_by, k.revoked_at IS NOT NULL AS revoked, k.expires_at <= now() AS expired \
+         FROM api_keys k LEFT JOIN service_accounts s ON s.org_id = k.org_id AND s.id = k.service_account_id"
     };
 }
 
@@ -224,11 +242,14 @@ fn from_row(r: &PgRow) -> sql::Result<ApiKey> {
         (false, true) => ApiKeyState::Expired,
         (false, false) => ApiKeyState::Active,
     };
+    let owner = KeyOwner::of(r)?;
+    let (user_id, service_account_id) = owner.columns();
     Ok(ApiKey {
         id: r.try_get("id")?,
-        user_id: r.try_get("user_id")?,
+        user_id,
+        service_account_id,
         name: r.try_get("name")?,
-        prefix: api_keys::USER_PREFIX,
+        prefix: owner.prefix(),
         last4: r.try_get("last4")?,
         access: levels
             .iter()
@@ -247,14 +268,10 @@ fn from_row(r: &PgRow) -> sql::Result<ApiKey> {
 }
 
 async fn read(c: &mut PgConnection, id: Uuid) -> Result<ApiKey, ApiError> {
-    let row = sql::query(concat!(
-        "SELECT ",
-        key_cols!(),
-        " FROM api_keys k WHERE k.id = $1"
-    ))
-    .bind(id)
-    .fetch_optional(c)
-    .await?;
+    let row = sql::query(concat!("SELECT ", key_cols!(), " WHERE k.id = $1"))
+        .bind(id)
+        .fetch_optional(c)
+        .await?;
     one(row, from_row)
 }
 
@@ -281,7 +298,7 @@ async fn shown(
     if org.has(Permission::ApiKeysManage) {
         for max_days in MAX_DAYS_PRESETS {
             let keys = sql::query_scalar(sqlx_core::sql_str::AssertSqlSafe(format!(
-                "SELECT count(*) FROM api_keys WHERE org_id = $1 AND revoked_at IS NULL AND expires_at > {SHORTENED}"
+                "SELECT count(*) FROM api_keys WHERE org_id = $1 AND user_id IS NOT NULL AND revoked_at IS NULL AND expires_at > {SHORTENED}"
             )))
             .bind(org.org_id)
             .bind(max_days)
@@ -303,7 +320,7 @@ async fn shown(
 async fn shorten(c: &mut PgConnection, org: OrgBinding, max_days: i32) -> Result<(), ApiError> {
     let ended: Vec<(Uuid, Uuid, i64)> = sql::query_as(sqlx_core::sql_str::AssertSqlSafe(format!(
         "UPDATE api_keys SET expires_at = {SHORTENED} \
-         WHERE org_id = $1 AND revoked_at IS NULL AND expires_at > {SHORTENED} \
+         WHERE org_id = $1 AND user_id IS NOT NULL AND revoked_at IS NULL AND expires_at > {SHORTENED} \
          RETURNING id, user_id, ceil(extract(epoch FROM expires_at - now()) / 86400)::bigint"
     )))
     .bind(org.org_id)
@@ -324,7 +341,7 @@ async fn shorten(c: &mut PgConnection, org: OrgBinding, max_days: i32) -> Result
     operation_id = "list_api_keys",
     tag = "api-keys",
     summary = "List API keys",
-    description = "Your own keys in this workspace, oldest first, or with `all=true` every user's (owners and admins). One that ended stays for 90 days. The keys themselves are never shown again.",
+    description = "Your own keys in this workspace, oldest first, or with `all=true` those of every user and service account (owners and admins). One that ended stays for 90 days. The keys themselves are never shown again.",
     params(ApiKeyParams),
     responses((status = 200, description = "A page of keys", body = Paged<ApiKey>), ListErrors),
     security(("bearer" = []), ("dev_org" = []))
@@ -341,6 +358,18 @@ pub async fn list(
         Some(org.user.ok_or_else(ApiError::unauthenticated)?)
     };
     let page = PageParams::of(q.limit, q.cursor).resolve()?;
+    let keys = page_of(&state, org, page, of.map(KeyOwner::User)).await?;
+    Ok(Json(keys))
+}
+
+/// The keys of `owner`, or all of the workspace's.
+pub(super) async fn page_of(
+    state: &AppState,
+    org: OrgBinding,
+    page: Page,
+    owner: Option<KeyOwner>,
+) -> Result<Paged<ApiKey>, ApiError> {
+    let (user, account) = owner.map_or((None, None), KeyOwner::columns);
     let rows = state
         .db()
         .with_org(org, move |c| {
@@ -348,19 +377,22 @@ pub async fn list(
                 let rows = sql::query(concat!(
                     "SELECT ",
                     key_cols!(),
-                    " FROM api_keys k WHERE ($1::uuid IS NULL OR k.id > $1) AND ($3::uuid IS NULL OR k.user_id = $3) \
+                    " WHERE ($1::uuid IS NULL OR k.id > $1) \
+                       AND CASE WHEN $4 THEN k.service_account_id = $3 \
+                                ELSE $3 IS NULL OR k.user_id = $3 END \
                        AND least(k.revoked_at, k.expires_at) > now() - interval '90 days' ORDER BY k.id LIMIT $2"
                 ))
                 .bind(page.after)
                 .bind(page.fetch())
-                .bind(of)
+                .bind(user.or(account))
+                .bind(account.is_some())
                 .fetch_all(c)
                 .await?;
                 all(&rows, from_row)
             })
         })
         .await?;
-    Ok(Json(Paged::new(rows, page, |k| k.id)))
+    Ok(Paged::new(rows, page, |k| k.id))
 }
 
 /// `GET /v1/api-keys/current`: the key this request came with.
@@ -386,50 +418,62 @@ pub async fn current(
     Ok(Json(key))
 }
 
-const MAKE_IN_CONSOLE: &str = "API keys are made in the console. Sign in there to make one.";
+pub(super) const MAKE_IN_CONSOLE: &str =
+    "API keys are made in the console. Sign in there to make one.";
 
 /// What a new key is made with.
-struct Making {
-    id: Uuid,
-    name: String,
-    access: Access,
-    project_ids: Vec<Uuid>,
-    cidrs: Option<Vec<String>>,
-    lasts: Duration,
+pub(super) struct Making {
+    pub id: Uuid,
+    pub name: String,
+    /// `None` for a service account's key, which has its account's.
+    pub access: Option<Access>,
+    pub project_ids: Vec<Uuid>,
+    pub cidrs: Option<Vec<String>>,
+    pub lasts: Duration,
 }
 
-async fn insert(
+pub(super) async fn insert(
     c: &mut PgConnection,
     org: OrgBinding,
-    user: Uuid,
+    owner: KeyOwner,
     stored: Stored,
     m: Making,
 ) -> Result<ApiKey, ApiError> {
+    let (user, account) = owner.columns();
     // Two requests at once may not both take the last place.
     sql::query(
         "SELECT pg_advisory_xact_lock(hashtextextended('api_keys:' || $1::text || ':' || $2::text, 0))",
     )
     .bind(org.org_id)
-    .bind(user)
+    .bind(user.or(account))
     .execute(&mut *c)
     .await?;
     let live: i64 = sql::query_scalar(
-        "SELECT count(*) FROM api_keys WHERE org_id = $1 AND user_id = $2 AND revoked_at IS NULL \
-         AND replaced_by IS NULL AND expires_at > now()",
+        "SELECT count(*) FROM api_keys WHERE org_id = $1 AND (user_id = $2 OR service_account_id = $3) \
+         AND revoked_at IS NULL AND replaced_by IS NULL AND expires_at > now()",
     )
     .bind(org.org_id)
     .bind(user)
+    .bind(account)
     .fetch_one(&mut *c)
     .await?;
     if live >= MAX_LIVE {
         return Err(ApiError::new(
             Kind::Conflict,
-            "You have 10 API keys in this workspace, the most a user may have. Revoke one you do not use.",
+            match owner {
+                KeyOwner::User(_) => {
+                    "You have 10 API keys in this workspace, the most a user may have. Revoke one you do not use."
+                }
+                KeyOwner::ServiceAccount(_) => {
+                    "This service account has 10 API keys, the most it may have. Revoke one it does not use."
+                }
+            },
         ));
     }
     sql::query(
-        "INSERT INTO api_keys (id, org_id, user_id, name, token_hash, last4, access, all_projects, allowed_cidrs, expires_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7::text::jsonb, $8, $9::text[]::cidr[], now() + make_interval(secs => $10))",
+        "INSERT INTO api_keys (id, org_id, user_id, name, token_hash, last4, access, all_projects, allowed_cidrs, expires_at, \
+           service_account_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7::text::jsonb, $8, $9::text[]::cidr[], now() + make_interval(secs => $10), $11)",
     )
     .bind(m.id)
     .bind(org.org_id)
@@ -437,10 +481,15 @@ async fn insert(
     .bind(m.name)
     .bind(stored.hash.as_slice())
     .bind(stored.last4)
-    .bind(hub_connections::levels_json(&m.access.levels).to_string())
-    .bind(m.access.all_projects)
+    .bind(
+        m.access
+            .as_ref()
+            .map_or_else(|| "{}".to_owned(), |a| hub_connections::levels_json(&a.levels).to_string()),
+    )
+    .bind(m.access.as_ref().is_some_and(|a| a.all_projects))
     .bind(m.cidrs)
     .bind(m.lasts.as_seconds_f64())
+    .bind(account)
     .execute(&mut *c)
     .await
     .map_err(|e| match e.as_database_error().and_then(|d| d.code()) {
@@ -492,6 +541,7 @@ pub async fn create(
     let access = Access {
         levels,
         all_projects: input.all_projects,
+        agents: false,
     };
     access.check()?;
     let projects: BTreeSet<Uuid> = input.project_ids.into_iter().collect();
@@ -502,7 +552,7 @@ pub async fn create(
     }
     let cidrs = allowed_cidrs(&input.allowed_cidrs)?;
     second_step::require_step_up(&state, &s).await?;
-    let (key, stored) = NewKey::generate(org.org_id)?;
+    let (key, stored) = NewKey::generate(org.org_id, api_keys::USER_PREFIX)?;
     let (user, name, days) = (
         s.user_id,
         input.name.trim().to_owned(),
@@ -527,13 +577,20 @@ pub async fn create(
                 let making = Making {
                     id: Uuid::now_v7(),
                     name,
-                    access,
+                    access: Some(access),
                     project_ids: projects.into_iter().collect(),
                     cidrs,
                     lasts,
                 };
-                let made = insert(c, org, user, stored, making).await?;
-                let event = audit::api_key_created(user, org.org_id, made.id, made.expires_at);
+                let owner = KeyOwner::User(user);
+                let made = insert(c, org, owner, stored, making).await?;
+                let event = audit::api_key_created(
+                    org.actor(),
+                    org.org_id,
+                    owner,
+                    made.id,
+                    made.expires_at,
+                );
                 audit::append(c, org.org_id, &event).await?;
                 Ok(made)
             })
@@ -556,7 +613,7 @@ pub async fn create(
 }
 
 /// How long a key of `days` days lasts, in a workspace that allows `max`.
-fn lasting(days: i32, max: i32) -> Result<Duration, ApiError> {
+pub(super) fn lasting(days: i32, max: i32) -> Result<Duration, ApiError> {
     if days < 1 || days > max {
         return Err(ApiError::validation(format!(
             "`expires_in_days` must be 1 to {max}"
@@ -572,7 +629,7 @@ fn lasting(days: i32, max: i32) -> Result<Duration, ApiError> {
     operation_id = "replace_api_key",
     tag = "api-keys",
     summary = "Replace an API key",
-    description = "Makes a key with the same name and access as one of yours, for `expires_in_days` or as long as the old one lasted. The old one ends now, or after `overlap_hours` so that you can change it where it is used. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). `409` for a key that was revoked or replaced.",
+    description = "Makes a key with the same name and access as one of yours, or for owners and admins as a service account's, for `expires_in_days` or as long as the old one lasted. The old one ends now, or after `overlap_hours` so that you can change it where it is used. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). `409` for a key that was revoked or replaced.",
     params(("api_key_id" = Uuid, Path, description = "API key id")),
     request_body = ReplaceApiKey,
     responses(
@@ -596,19 +653,31 @@ pub async fn replace(
         return Err(ApiError::validation("`overlap_hours` must be 0, 24 or 168"));
     }
     second_step::require_step_up(&state, &s).await?;
-    let (key, stored) = NewKey::generate(org.org_id)?;
     let user = s.user_id;
+    let owner = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move { owner_of(c, &org, old).await })
+        })
+        .await?;
+    // Nobody replaces another user's key, whatever they may manage: they would get to act as that user.
+    if matches!(owner, KeyOwner::User(id) if id != user) {
+        return Err(ApiError::not_found());
+    }
+    let (key, stored) = NewKey::generate(org.org_id, owner.prefix())?;
     let api_key = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let rules = settings(c, org.org_id).await?;
+                let rules = match owner {
+                    KeyOwner::User(_) => settings(c, org.org_id).await?,
+                    KeyOwner::ServiceAccount(_) => SERVICE_RULES,
+                };
                 if !rules.enabled {
                     return Err(ApiError::new(Kind::Forbidden, OFF));
                 }
-                sql::query("SELECT 1 FROM api_keys WHERE id = $1 AND user_id = $2 FOR UPDATE")
+                sql::query("SELECT 1 FROM api_keys WHERE id = $1 FOR UPDATE")
                     .bind(old)
-                    .bind(user)
                     .fetch_optional(&mut *c)
                     .await?
                     .ok_or_else(ApiError::not_found)?;
@@ -636,19 +705,30 @@ pub async fn replace(
                 .bind(input.overlap_hours)
                 .execute(&mut *c)
                 .await?;
+                let (access, project_ids) = match owner {
+                    KeyOwner::User(_) => {
+                        let access = Access {
+                            levels: hub_limits::from_json(
+                                &serde_json::json!(before.access),
+                                false,
+                            )?,
+                            all_projects: before.all_projects,
+                            agents: false,
+                        };
+                        (Some(access), before.project_ids)
+                    }
+                    KeyOwner::ServiceAccount(_) => (None, Vec::new()),
+                };
                 let making = Making {
                     id,
                     name: before.name,
-                    access: Access {
-                        levels: hub_limits::from_json(&serde_json::json!(before.access), false)?,
-                        all_projects: before.all_projects,
-                    },
-                    project_ids: before.project_ids,
+                    access,
+                    project_ids,
                     cidrs: (!before.allowed_cidrs.is_empty()).then_some(before.allowed_cidrs),
                     lasts,
                 };
-                let made = insert(c, org, user, stored, making).await?;
-                let event = audit::api_key_replaced(user, org.org_id, old, made.id);
+                let made = insert(c, org, owner, stored, making).await?;
+                let event = audit::api_key_replaced(org.actor(), org.org_id, owner, old, made.id);
                 audit::append(c, org.org_id, &event).await?;
                 Ok(made)
             })
@@ -658,7 +738,10 @@ pub async fn replace(
     api_keys::tell(
         &state,
         user,
-        api_keys::News::Made,
+        match owner {
+            KeyOwner::User(_) => api_keys::News::Made,
+            KeyOwner::ServiceAccount(_) => api_keys::News::ServiceMade,
+        },
         &api_key.name,
         &api_key.last4,
         &from,
@@ -670,6 +753,25 @@ pub async fn replace(
     )))
 }
 
+/// Whose key `id` is, for a caller who owns it or may manage it: a user's with `api_keys.manage`, a service account's
+/// with `service_accounts.manage`. Any other key is not there.
+async fn owner_of(c: &mut PgConnection, org: &OrgBinding, id: Uuid) -> Result<KeyOwner, ApiError> {
+    let row = sql::query("SELECT user_id, service_account_id FROM api_keys WHERE id = $1")
+        .bind(id)
+        .fetch_optional(c)
+        .await?;
+    let owner = one(row, KeyOwner::of)?;
+    let may = match owner {
+        KeyOwner::User(user) => org.user == Some(user) || org.has(Permission::ApiKeysManage),
+        KeyOwner::ServiceAccount(_) => org.has(Permission::ServiceAccountsManage),
+    };
+    if may {
+        Ok(owner)
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
 /// `DELETE /v1/api-keys/{api_key_id}`: end a key at once.
 #[utoipa::path(
     delete,
@@ -677,7 +779,7 @@ pub async fn replace(
     operation_id = "revoke_api_key",
     tag = "api-keys",
     summary = "Revoke an API key",
-    description = "The next request with it is refused. Your own key, or any user's for owners and admins. Revoking one that ended already changes nothing.",
+    description = "The next request with it is refused. Your own key, or for owners and admins any user's or service account's. Revoking one that ended already changes nothing.",
     params(("api_key_id" = Uuid, Path, description = "API key id")),
     responses((status = 204, description = "Revoked"), DeleteErrors),
     security(("bearer" = []), ("dev_org" = []))
@@ -687,23 +789,13 @@ pub async fn revoke(
     org: OrgBinding,
     ApiPath(id): ApiPath<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    let everyones = org.has(Permission::ApiKeysManage);
     state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                // Another user's key is not there for a user who may not see it.
-                let owner: Uuid = sql::query_scalar(
-                    "SELECT user_id FROM api_keys WHERE id = $1 AND ($2 OR user_id = $3)",
-                )
-                .bind(id)
-                .bind(everyones)
-                .bind(org.user)
-                .fetch_optional(&mut *c)
-                .await?
-                .ok_or_else(ApiError::not_found)?;
+                let owner = owner_of(c, &org, id).await?;
                 if api_keys::end(c, id).await? {
-                    let event = audit::api_key_revoked(org.actor(), org.org_id, id, owner);
+                    let event = audit::api_key_revoked(org.actor(), org.org_id, owner, id);
                     audit::append(c, org.org_id, &event).await?;
                 }
                 Ok::<_, ApiError>(())
@@ -720,7 +812,7 @@ pub async fn revoke(
     operation_id = "revoke_found_api_key",
     tag = "api-keys",
     summary = "Revoke an API key you found",
-    description = "For anyone who comes across a key where it should not be: needs no sign-in, only the key. It stops working at once and its user is emailed. The answer is the same for a key that never worked.",
+    description = "For anyone who comes across a key where it should not be: needs no sign-in, only the key. It stops working at once and its user is emailed, or the owners and admins for a service account's. The answer is the same for a key that never worked.",
     request_body = FoundApiKey,
     responses((status = 204, description = "If it was a key, it no longer works"), CreateErrors),
 )]
@@ -733,15 +825,7 @@ pub async fn revoke_found(
         && let Some(ended) = api_keys::end_found(&state, key).await?
     {
         tracing::info!(org_id = %key.org_id, api_key_id = %ended.id, "found API key revoked");
-        api_keys::tell(
-            &state,
-            ended.user_id,
-            api_keys::News::Found,
-            &ended.name,
-            &ended.last4,
-            &from,
-        )
-        .await;
+        api_keys::tell_found(&state, key.org_id, &ended, &from).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }

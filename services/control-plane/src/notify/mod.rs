@@ -1222,16 +1222,10 @@ pub fn describe(p: &Payload) -> Described {
         ),
         Kind::SecurityAlert if p.reason.as_deref() == Some("leaked_key") => {
             let place = p.object_name.as_deref().unwrap_or("a repository");
-            // A long report is counted by its first part only, so a large number is said as a minimum.
+            // A long report comes in parts and the first one with a new key sends this, so its count is not the total.
             let (title, keys, them, each) = match p.count.unwrap_or(0) {
-                0 | 1 => (format!("A key was found in {place}"), "a key".to_owned(), "it", "it"),
-                n if n < 50 => (format!("{n} keys were found in {place}"), format!("{n} keys"), "them", "each"),
-                _ => (
-                    format!("50 or more keys were found in {place}"),
-                    "50 or more keys".to_owned(),
-                    "them",
-                    "each",
-                ),
+                0 | 1 => (format!("A key was found in {place}"), "a key", "it", "it"),
+                _ => (format!("New keys were found in {place}"), "keys", "them", "each"),
             };
             words(
                 title,

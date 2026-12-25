@@ -6,8 +6,6 @@ mod common;
 #[path = "common/terminal.rs"]
 mod terminal;
 
-use std::time::{Duration, Instant};
-
 use common::{Home, PW, VALUE};
 use terminal::Terminal;
 
@@ -46,6 +44,7 @@ fn a_secret_is_typed_unseen_and_shown_only_on_request() {
 #[test]
 fn a_copied_secret_goes_to_the_clipboard_and_not_to_the_screen() {
     use std::os::unix::fs::PermissionsExt as _;
+    use std::time::{Duration, Instant};
     let home = ready();
     let bin = home.0.join("bin");
     std::fs::create_dir(&bin).unwrap();

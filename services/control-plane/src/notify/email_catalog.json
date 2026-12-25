@@ -1548,10 +1548,6 @@
             "Acme"
           ],
           [
-            "By",
-            "Locksmith"
-          ],
-          [
             "Repository",
             "acme/billing"
           ],
@@ -1577,10 +1573,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Repository",

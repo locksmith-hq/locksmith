@@ -128,19 +128,21 @@ async fn a_key_that_would_do_too_much_or_nothing_is_not_made() {
     make(&w, "bob", alice.org, body.clone())
         .await
         .expect(StatusCode::NOT_FOUND);
-    // The development caller is nobody, and the token `smith login` keeps is not the console's.
+    // The development caller is nobody, and the tokens `smith login` and the desktop app keep are not the console's.
     w.anonymous()
         .dev(alice.org)
         .post(KEYS, body.clone())
         .await
         .expect(StatusCode::UNAUTHORIZED);
-    let r = w
-        .as_with("alice", json!({ "azp": "smith-cli" }))
-        .org(alice.org)
-        .post(KEYS, body)
-        .await
-        .expect(StatusCode::FORBIDDEN);
-    assert!(r.text.contains("console"), "{}", r.text);
+    for client in ["smith-cli", "locksmith-desktop"] {
+        let r = w
+            .as_with("alice", json!({ "azp": client }))
+            .org(alice.org)
+            .post(KEYS, body.clone())
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{client}: {}", r.text);
+        assert!(r.text.contains("console"), "{}", r.text);
+    }
     assert_eq!(w.count("api_keys", alice.org, "true").await, 0);
 }
 

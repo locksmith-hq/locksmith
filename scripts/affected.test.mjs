@@ -69,11 +69,11 @@ const EXPECTED = {
   "knip.json": "web",
   "package-lock.json": "web,image",
   "scripts/web-coverage.ts": "web",
-  "Cargo.lock": "rust,api_types,adversarial,image,platform",
+  "Cargo.lock": "rust,adversarial,image,platform",
   "deny.toml": "rust",
   "scripts/coverage.toml": "rust",
   "crates/ls-kms/src/lib.rs": "rust,adversarial",
-  "crates/ls-ipc/src/lib.rs": "rust,api_types,adversarial,platform",
+  "crates/ls-ipc/src/lib.rs": "rust,adversarial,platform",
   "tests/adversarial/run.sh": "adversarial",
   "tests/kit/leak_scan_test.sh": "adversarial",
   "tests/kit/oracle.py": "rust,adversarial",
@@ -84,8 +84,8 @@ const EXPECTED = {
   "apps/desktop/src-tauri/src/main.rs": "web,desktop,platform",
   "crates/ls-connector/src/lib.rs": "rust,desktop,adversarial",
   // Everything they are part of, and a file nobody has heard of.
-  ".github/workflows/ci.yml": "rust,web,desktop,api_types",
-  justfile: "rust,web,desktop,api_types,adversarial",
+  ".github/workflows/ci.yml": "rust,web,desktop",
+  justfile: "rust,web,desktop,adversarial",
   "new-folder/file": "rust,web,adversarial",
 };
 for (const [file, want] of Object.entries(EXPECTED))
@@ -137,8 +137,7 @@ for (const rs of tracked.filter((f) => /^(crates|services)\/.*\.rs$/.test(f))) {
   for (const f of found.map(normalize)) {
     // For a folder, one file of it that some crate reads (its README may be read by none).
     const inside = tracked.find((t) => t === f || (t.startsWith(`${f}/`) && !ignored.has(t)));
-    // packages/api-types is written by ls-ipc; the desktop job checks it.
-    if (!inside || crateOf(dirname(inside)) !== "." || f.startsWith("packages/api-types")) continue;
+    if (!inside || crateOf(dirname(inside)) !== ".") continue;
     const name = /^name = "(.+)"/m.exec(readFileSync(`${crateOf(rs)}/Cargo.toml`, "utf8"))[1];
     if (!seen.has(inside)) seen.set(inside, crates(inside));
     const got = seen.get(inside).split(" ");

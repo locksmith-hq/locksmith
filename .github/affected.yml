@@ -76,10 +76,6 @@ windows:
   - '!apps/{web,site,docs,keycloak-theme}/**'
   - '!tests/playwright/**/*.{ts,tsx,md,json}'
 
-# The desktop job's other check: packages/api-types is generated from crates/ls-ipc by ts-rs.
-api_types:
-  - '{crates/{ls-ipc,ls-core}/**,packages/api-types/**,Cargo.toml,Cargo.lock,.oxfmtrc.json,rust-toolchain.toml,justfile,.github/workflows/ci.yml}'
-
 # Adversarial cases (the Rust binaries, the agent plugins and tests/adversarial).
 adversarial:
   - '**'

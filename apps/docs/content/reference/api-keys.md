@@ -84,6 +84,9 @@ Owners and admins set the longest expiry under **Administration > API keys**. Wh
 what happens to keys that outlast it: the keys keep their dates, or they are shortened to the new limit. A shortened key
 works for at least 7 more days, and its user gets an email. A longer limit never extends a key.
 
+You get an email 30, 7 and 1 days before your key ends, unless you made it to last no longer than that or already
+replaced it. For a service account's key, the owners and admins get it.
+
 To change a key without stopping what uses it, open its menu and select **Replace**. You get a new key with the same
 access and the expiration date you pick, and the old one goes on working for 1 day or 7 days, or ends at once.
 

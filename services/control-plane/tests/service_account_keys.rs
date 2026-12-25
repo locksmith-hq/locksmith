@@ -710,3 +710,33 @@ async fn admins_replace_and_revoke_an_accounts_key_and_hear_of_a_found_one() {
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
     assert!(r.text.contains("This service account has 10"), "{}", r.text);
 }
+
+#[tokio::test]
+async fn owners_and_admins_hear_before_an_accounts_key_ends() {
+    let s = Shop::open().await;
+    let key = s.full().await;
+    let id = s.w.internal_id(&key.id).await;
+    let mut c = s.w.pg.admin().await;
+    ls_control_plane::db::sql::query(
+        "UPDATE api_keys SET expires_at = now() + interval '7 days' - interval '1 hour', \
+                created_at = now() - interval '300 days' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let told = async |who: &str| {
+        let r = s.as_(who).get("/v1/notifications").await;
+        let all = r.body["items"].as_array().unwrap().clone();
+        all.iter()
+            .filter(|i| i["kind"] == "api_key.ending")
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+    };
+    for who in ["alice", "dana"] {
+        let all = told(who).await;
+        assert_eq!(all.len(), 1, "{who}: {all:?}");
+        assert!(all[0].contains("deploy / ci ends in 7 days"), "{all:?}");
+    }
+    assert!(told("bob").await.is_empty());
+}

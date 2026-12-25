@@ -316,10 +316,13 @@ async fn shown(
     })
 }
 
-/// Makes the keys that outlast `max_days` end sooner, and writes each to the ledger, which tells its user.
+/// Makes the keys that outlast `max_days` end sooner, and writes each to the ledger, which tells its user. That is also
+/// the reminder for the days a key has left ([`remind_due`]).
 async fn shorten(c: &mut PgConnection, org: OrgBinding, max_days: i32) -> Result<(), ApiError> {
     let ended: Vec<(Uuid, Uuid, i64)> = sql::query_as(sqlx_core::sql_str::AssertSqlSafe(format!(
-        "UPDATE api_keys SET expires_at = {SHORTENED} \
+        "UPDATE api_keys SET expires_at = {SHORTENED}, reminded_days = CASE \
+           WHEN {SHORTENED} <= now() + interval '7 days' THEN 7 \
+           WHEN {SHORTENED} <= now() + interval '30 days' THEN 30 END \
          WHERE org_id = $1 AND user_id IS NOT NULL AND revoked_at IS NULL AND expires_at > {SHORTENED} \
          RETURNING id, user_id, ceil(extract(epoch FROM expires_at - now()) / 86400)::bigint"
     )))
@@ -330,6 +333,39 @@ async fn shorten(c: &mut PgConnection, org: OrgBinding, max_days: i32) -> Result
     for (key, user, days_left) in ended {
         let event = audit::api_key_shortened(org.actor(), org.org_id, key, user, days_left);
         audit::append(c, org.org_id, &event).await?;
+    }
+    Ok(())
+}
+
+/// Writes `api_key.ending` 30, 7 and 1 days before a key of the bound org ends, each once, so the fan-out tells its user,
+/// or for a service account's key the owners and admins. Run before each fan-out pass. Not told: a key made to last no
+/// longer than that, one already replaced, and a user's key while the workspace has them turned off.
+pub(crate) async fn remind_due(c: &mut PgConnection, org_id: Uuid) -> Result<(), sql::Error> {
+    let due: Vec<(Uuid, Option<Uuid>, Option<Uuid>, i64)> = sql::query_as(
+        "UPDATE api_keys k SET reminded_days = r.days \
+         FROM (SELECT x.id, min(d.days) AS days FROM api_keys x \
+                 JOIN (VALUES (30), (7), (1)) AS d (days) \
+                   ON x.expires_at <= now() + make_interval(days => d.days) \
+               WHERE x.org_id = $1 AND x.revoked_at IS NULL AND x.replaced_by IS NULL AND x.expires_at > now() \
+               GROUP BY x.id) r \
+         WHERE k.org_id = $1 AND k.id = r.id AND (k.reminded_days IS NULL OR k.reminded_days > r.days) \
+           AND k.expires_at > k.created_at + make_interval(days => r.days, hours => 1) \
+           AND (k.user_id IS NULL OR (SELECT user_api_keys FROM orgs WHERE id = $1)) \
+         RETURNING k.id, k.user_id, k.service_account_id, \
+                   greatest(1, ceil(extract(epoch FROM k.expires_at - now()) / 86400))::bigint",
+    )
+    .bind(org_id)
+    .fetch_all(&mut *c)
+    .await?;
+    for (key, user, account, days_left) in due {
+        let Some(owner) = user
+            .map(KeyOwner::User)
+            .or(account.map(KeyOwner::ServiceAccount))
+        else {
+            continue;
+        };
+        let event = audit::api_key_ending(org_id, owner, key, days_left);
+        audit::append(&mut *c, org_id, &event).await?;
     }
     Ok(())
 }

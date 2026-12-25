@@ -1035,6 +1035,13 @@ pub fn api_key_shortened(
     api_key(kind::API_KEY_SHORTENED, actor, org_id, owner, key, attrs)
 }
 
+/// `api_key.ending`: `owner`'s key ends in `days_left` days.
+pub fn api_key_ending(org_id: Uuid, owner: KeyOwner, key: Uuid, days_left: i64) -> Event {
+    let actor = Actor::Service(ls_audit::service::CONTROL_PLANE);
+    let attrs = key_member(owner).int(attr::DAYS_LEFT, days_left);
+    api_key(kind::API_KEY_ENDING, actor, org_id, owner, key, attrs)
+}
+
 /// `api_key.settings_changed`: whether users may have API keys, and the longest a new one lasts.
 pub fn api_key_settings_changed(actor: Actor, org_id: Uuid, on: bool, days: i64) -> Event {
     admin(

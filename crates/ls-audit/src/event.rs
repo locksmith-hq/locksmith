@@ -507,6 +507,8 @@ pub mod kind {
     pub const API_KEY_SETTINGS_CHANGED: Code = Code::new("api_key.settings_changed");
     /// A key now ends sooner, because the workspace's longest expiration became shorter.
     pub const API_KEY_SHORTENED: Code = Code::new("api_key.shortened");
+    /// An API key ends in `days_left` days: a user's (`member_id`) or a service account's (the target).
+    pub const API_KEY_ENDING: Code = Code::new("api_key.ending");
     /// An owner or admin changed how long an agent identity's enrollment secret lasts (`days`).
     pub const ORG_CREDENTIAL_DAYS_CHANGED: Code = Code::new("org.credential_days_changed");
 
@@ -792,6 +794,7 @@ pub mod kind {
         API_KEY_REPORTED,
         API_KEY_SETTINGS_CHANGED,
         API_KEY_SHORTENED,
+        API_KEY_ENDING,
         ORG_CREDENTIAL_DAYS_CHANGED,
         CERTIFICATE_AUTHORITY_CREATED,
         CERTIFICATE_AUTHORITY_ACTIVATED,

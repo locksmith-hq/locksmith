@@ -327,6 +327,7 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::API_KEY_REPORTED,
             k::API_KEY_SETTINGS_CHANGED,
             k::API_KEY_SHORTENED,
+            k::API_KEY_ENDING,
         ],
     ),
 ];

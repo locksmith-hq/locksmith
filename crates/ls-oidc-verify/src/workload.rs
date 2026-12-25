@@ -308,14 +308,16 @@ pub fn parse_trust_handle(text: &str) -> Option<(Uuid, Uuid)> {
     parse_ids(TRUST_HANDLE_PREFIX, text)
 }
 
-fn encode_ids(prefix: &str, org_id: Uuid, id: Uuid) -> String {
+/// A handle for the row `id` of `org_id` that a caller with no sign-in names it by: `prefix`, then both ids.
+pub fn encode_ids(prefix: &str, org_id: Uuid, id: Uuid) -> String {
     let mut raw = [0u8; 32];
     raw[..16].copy_from_slice(org_id.as_bytes());
     raw[16..].copy_from_slice(id.as_bytes());
     format!("{prefix}{}", URL_SAFE_NO_PAD.encode(raw))
 }
 
-fn parse_ids(prefix: &str, text: &str) -> Option<(Uuid, Uuid)> {
+/// The `(org_id, id)` of a handle [`encode_ids`] made with `prefix`.
+pub fn parse_ids(prefix: &str, text: &str) -> Option<(Uuid, Uuid)> {
     let raw = URL_SAFE_NO_PAD
         .decode(text.trim().strip_prefix(prefix)?)
         .ok()?;

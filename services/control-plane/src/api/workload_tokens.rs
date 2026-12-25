@@ -42,7 +42,7 @@ const LAST_USED_THROTTLE_SECS: i64 = 300;
 /// The peer address of the connection, when the server provides it (`main` serves with connect
 /// info; in-process test requests have none, and then no per-source limit applies). Behind a
 /// reverse proxy this is the proxy's address; forwarded headers are deliberately not trusted.
-pub struct Peer(Option<IpAddr>);
+pub struct Peer(pub(crate) Option<IpAddr>);
 
 impl Peer {
     pub fn address(&self) -> Option<IpAddr> {

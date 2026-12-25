@@ -3444,6 +3444,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
+ "ed25519-dalek",
  "flate2",
  "futures-util",
  "getrandom 0.4.4",
@@ -3466,6 +3467,7 @@ dependencies = [
  "ls-redact",
  "ls-redis",
  "ls-service",
+ "ls-ssh",
  "pgwire",
  "proptest",
  "psl",
@@ -3497,7 +3499,9 @@ name = "ls-hooks"
 version = "0.1.1"
 dependencies = [
  "aho-corasick",
+ "base64 0.23.1",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_json",
  "tree-sitter",

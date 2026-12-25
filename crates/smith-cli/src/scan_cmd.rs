@@ -6,6 +6,7 @@ use crate::{Fail, scan_history, vault_cmds};
 use clap::Args;
 use ls_core::ExitCode;
 use ls_hooks::ignore::Ignore;
+use ls_hooks::rules::Confidence;
 use ls_ipc::{Client, Request, Response};
 use ls_redact::{Redactor, Secret};
 use serde_json::json;
@@ -22,6 +23,36 @@ const MIN_LEN: usize = 8;
 /// Largest text sent to the daemon in one request (frames are capped at 1 MiB, JSON-escaped).
 const CHUNK: usize = 128 << 10;
 
+/// The least sure finding to show.
+#[derive(clap::ValueEnum, Clone, Copy, PartialEq, Eq)]
+pub enum Least {
+    /// Only formats that nothing else has.
+    High,
+    /// And values that look like a secret beside a name that says so.
+    Medium,
+    /// And likely samples: weak passwords, and values in tests and documentation.
+    Low,
+}
+
+impl Least {
+    fn shows(self, c: Confidence) -> bool {
+        c >= match self {
+            Least::High => Confidence::High,
+            Least::Medium => Confidence::Medium,
+            Least::Low => Confidence::Low,
+        }
+    }
+}
+
+/// The word for `c` in what we print.
+fn word(c: Confidence) -> &'static str {
+    match c {
+        Confidence::High => "high",
+        Confidence::Medium => "medium",
+        Confidence::Low => "low",
+    }
+}
+
 #[derive(Args)]
 pub struct ScanArgs {
     /// Scan the files staged for commit (the pre-commit hook uses this).
@@ -36,6 +67,9 @@ pub struct ScanArgs {
     /// Use only the built-in key-format rules; do not open the vault.
     #[arg(long)]
     pub no_vault: bool,
+    /// How sure a finding must be. A vault value is always shown.
+    #[arg(long, value_enum, default_value = "medium", value_name = "LEVEL")]
+    pub confidence: Least,
     /// File or directory to scan (default: the current directory).
     pub path: Option<PathBuf>,
 }
@@ -47,6 +81,8 @@ pub struct Finding {
     pub line: usize,
     pub name: String,
     pub vault: bool,
+    /// How sure it is a live secret.
+    pub confidence: Confidence,
     /// The commit that added it, when commits were scanned.
     pub commit: Option<String>,
 }
@@ -221,17 +257,18 @@ fn scan_bytes(src: &mut Source, ignore: &Ignore, within: &str, data: &[u8]) -> V
     if !scannable(data) {
         return vec![];
     }
-    let finding = |line, name: &str, vault| Finding {
+    let finding = |line, name: &str, vault, confidence| Finding {
         path: within.into(),
         line,
         name: name.into(),
         vault,
+        confidence,
         commit: None,
     };
     let mut out: Vec<_> = src
         .vault_hits(data)
         .into_iter()
-        .map(|(line, name)| finding(line, &name, true))
+        .map(|(line, name)| finding(line, &name, true, Confidence::High))
         .collect();
     let text = String::from_utf8_lossy(data);
     for hit in ls_hooks::rules::find(within, &text) {
@@ -244,6 +281,7 @@ fn scan_bytes(src: &mut Source, ignore: &Ignore, within: &str, data: &[u8]) -> V
             line_of(text.as_bytes(), hit.at.start),
             hit.rule,
             false,
+            hit.confidence,
         ));
     }
     out
@@ -388,19 +426,28 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
     }
     found.sort();
     found.dedup();
+    let all = found.len();
+    found.retain(|f| a.confidence.shows(f.confidence));
+    let hidden = all - found.len();
     if o.json {
         let rows: Vec<_> = found
             .iter()
             .map(|f| {
                 let k = if f.vault { "key" } else { "rule" };
                 let mut row = json!({ "path": f.path, "line": f.line, k: f.name });
+                if !f.vault {
+                    row["confidence"] = json!(word(f.confidence));
+                }
                 if let Some(c) = &f.commit {
                     row["commit"] = json!(c);
                 }
                 row
             })
             .collect();
-        println!("{}", json!({ "clean": found.is_empty(), "findings": rows }));
+        println!(
+            "{}",
+            json!({ "clean": found.is_empty(), "findings": rows, "hidden": hidden })
+        );
     } else {
         for f in &found {
             let commit = f
@@ -419,6 +466,11 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
             eprintln!(
                 "smith: {} finding(s); values are not shown. Remove them or move them into the vault.",
                 found.len()
+            );
+        }
+        if hidden > 0 {
+            eprintln!(
+                "smith: {hidden} less sure finding(s) not shown. See them with --confidence low."
             );
         }
     }

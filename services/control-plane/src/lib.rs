@@ -58,6 +58,7 @@ pub mod public_id;
 pub mod public_id_layer;
 pub mod purge;
 pub mod reset_link;
+pub mod scan;
 pub mod seal_keys;
 pub mod second_step;
 pub mod secret_changes;

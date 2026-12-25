@@ -406,3 +406,36 @@ test("a product shows only the pages a user may open, and goes when they may ope
   expect(scan((k) => k === "scan/decoys")).toEqual(every.filter((h) => h !== "#/app/scan/decoys"));
   expect(scan((k) => k.startsWith("scan/"))).toBeUndefined();
 });
+
+test("a page a paid build adds sits after the page it names, for whoever opens one of its tabs", () => {
+  const extra = {
+    id: "reports",
+    label: "Reports",
+    icon: "doc" as const,
+    tabs: [["reports", "All reports"]] as [string, string][],
+  };
+  const menu = [
+    { ...extra, product: "access", after: "sessions", tabs: [...extra.tabs, ["plans", "Plans"]] as [string, string][] },
+    { ...extra, product: "scan" },
+    { ...extra, product: "secrets" },
+  ];
+  const labels = (product: string, over?: Partial<NavInput>) =>
+    navModel(input({ menu, ...over }))
+      .products.find((p) => p.id === product)
+      ?.pages.map((p) => p.label);
+  expect(labels("access")?.slice(0, 3)).toEqual(["Sessions", "Reports", "Agents"]);
+  expect(tabs("access", "Reports", { menu })).toEqual(["#/access/reports", "#/access/plans"]);
+  expect(where("access/reports/r-1", { menu })).toEqual(["Agent Gateway", "Reports", "All reports"]);
+  expect(tabs("scan", "Reports", { menu })).toEqual(["#/app/scan/reports"]);
+  // A project's menu has only its own pages.
+  expect(labels("secrets")).not.toContain("Reports");
+  expect(labels("secrets", { project: undefined })?.at(-1)).toBe("Reports");
+  const closed = (page: string) => !page.startsWith("access/");
+  expect(labels("access", { menu, opensPaid: closed })).not.toContain("Reports");
+  // A tab without its page is left out, and Secret Management asks by the key its pages are opened with.
+  const has = (...keys: string[]) => ({ menu, hasPage: (key: string) => keys.includes(key) });
+  expect(tabs("access", "Reports", has("access/reports"))).toEqual(["#/access/reports"]);
+  expect(labels("access", has("scan/reports"))).not.toContain("Reports");
+  expect(labels("secrets", { project: undefined, ...has("secrets-lobby/reports") })).toContain("Reports");
+  expect(labels("secrets", { project: undefined, ...has("secrets/reports") })).not.toContain("Reports");
+});

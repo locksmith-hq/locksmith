@@ -45,6 +45,8 @@ pub fn applies(path: &str) -> bool {
         && path != "/v1/agent-tokens"
         && path != "/v1/workload-tokens"
         && path != "/v1/service-account-tokens"
+        && path != "/v1/scan/jobs"
+        && path != "/v1/scan/reports"
         // The ledger copy: its digests cover the ledger's own ids, so they stay as they are.
         && path != "/v1/audit/ledger"
         // Diagnostics logs: operational text, with the install's own ids in it, and exports far

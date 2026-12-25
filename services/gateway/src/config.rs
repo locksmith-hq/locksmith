@@ -683,6 +683,9 @@ pub struct Bindings {
     /// Google Cloud access for agents, with no stored key; none by default.
     #[serde(default, rename = "gcp_binding")]
     pub gcp_bindings: Vec<crate::gcp_calls::GcpBinding>,
+    /// SSH servers agents log in to with a key they never hold; none by default.
+    #[serde(default, rename = "ssh_binding")]
+    pub ssh_bindings: Vec<crate::ssh_sign::SshBinding>,
     #[serde(default, rename = "pg")]
     pub pg: Vec<PgBinding>,
     /// Git repositories a secret may be used for through `/git/...` (D1).
@@ -702,6 +705,7 @@ impl Bindings {
             bindings: Vec::new(),
             aws_bindings: Vec::new(),
             gcp_bindings: Vec::new(),
+            ssh_bindings: Vec::new(),
             pg: Vec::new(),
             git_bindings: Vec::new(),
             mcp_upstreams: Vec::new(),
@@ -767,6 +771,17 @@ impl Bindings {
                 return Err(ConfigError::Binding {
                     index,
                     field: "gcp_binding.secret_id",
+                });
+            }
+        }
+        let mut ssh_seen = HashSet::new();
+        for (index, s) in self.ssh_bindings.iter().enumerate() {
+            s.validate()
+                .map_err(|field| ConfigError::Binding { index, field })?;
+            if !ssh_seen.insert(s.secret_id) {
+                return Err(ConfigError::Binding {
+                    index,
+                    field: "ssh_binding.secret_id",
                 });
             }
         }
@@ -852,6 +867,11 @@ impl Bindings {
         self.gcp_bindings.iter().find(|b| b.secret_id == secret_id)
     }
 
+    /// The SSH server `secret_id` is the key of, if any.
+    pub fn ssh_for_secret(&self, secret_id: Uuid) -> Option<&crate::ssh_sign::SshBinding> {
+        self.ssh_bindings.iter().find(|b| b.secret_id == secret_id)
+    }
+
     /// The Postgres binding named `name`, if any.
     pub fn pg_by_name(&self, name: &str) -> Option<&PgBinding> {
         self.pg.iter().find(|b| b.name == name)
@@ -862,7 +882,7 @@ impl Bindings {
         self.git_bindings.iter().find(|b| b.secret_id == secret_id)
     }
 
-    /// Whether `secret_id` has a binding of any kind (relay, Git, AWS, Google Cloud, Postgres or MCP), or is
+    /// Whether `secret_id` has a binding of any kind (relay, Git, AWS, Google Cloud, SSH, Postgres or MCP), or is
     /// one part of a relay binding's credential (a username or client id secret).
     pub fn binds(&self, secret_id: Uuid) -> bool {
         self.bindings
@@ -871,6 +891,7 @@ impl Bindings {
             || self.git_for_secret(secret_id).is_some()
             || self.aws_for_secret(secret_id).is_some()
             || self.gcp_for_secret(secret_id).is_some()
+            || self.ssh_for_secret(secret_id).is_some()
             || self.pg.iter().any(|b| b.secret_id == secret_id)
             || self
                 .mcp_upstreams

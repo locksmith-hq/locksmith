@@ -874,8 +874,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         175,
+        "secret_scanning",
+        include_str!("../migrations/0175_secret_scanning.sql"),
+    ),
+    (
+        180,
         "service account trusts",
-        include_str!("../migrations/0175_service_account_trusts.sql"),
+        include_str!("../migrations/0180_service_account_trusts.sql"),
     ),
 ];
 

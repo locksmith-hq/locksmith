@@ -480,6 +480,9 @@ const NO_TOKEN: &[&str] = &[
     "create_agent_token",
     "create_workload_token",
     "create_service_account_token",
+    // A CI job's scan: the forge's signed identity token comes in the body.
+    "create_scan_job",
+    "create_scan_report",
     "preview_invite",
     "check_share",
     "open_share",

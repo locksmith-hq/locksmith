@@ -97,4 +97,4 @@ image:
 
 # The macOS job (15 minutes): crates with platform-specific code, the desktop app, the toolchain and the test profile.
 platform:
-  - '{apps/desktop/**,crates/{locksmith-audit,locksmith-mcp,locksmithd,ls-broker,ls-core,ls-diag,ls-ipc,ls-platform,ls-redact,ls-update,ls-vault,smith-cli}/**,services/{gateway,server}/**,Cargo.lock,rust-toolchain*,.config/nextest.toml,.github/workflows/ci-platforms.yml}'
+  - '{apps/desktop/**,crates/{locksmith-audit,locksmith-mcp,locksmithd,ls-agents,ls-broker,ls-core,ls-diag,ls-ipc,ls-platform,ls-redact,ls-update,ls-vault,smith-cli}/**,services/{gateway,server}/**,Cargo.lock,rust-toolchain*,.config/nextest.toml,.github/workflows/ci-platforms.yml}'

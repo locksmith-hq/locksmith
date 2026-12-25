@@ -9,7 +9,7 @@ use axum::body::{Body, BodyDataStream};
 use axum::http::{Request, StatusCode};
 use common::people::{ORG, World};
 use futures_util::StreamExt as _;
-use ls_audit::kind;
+use ls_audit::{Code, kind};
 use ls_control_plane::agent_token::AgentTokenSigner;
 use ls_control_plane::live::{
     AccountChange, Change, LiveBus, LiveUpdates, Publisher, Publishing, Topic, notify_on_change,
@@ -225,6 +225,10 @@ impl Publisher for Sent {
         })
     }
 
+    fn follows(&self, kind: Code) -> bool {
+        [kind::MEMBER_PERMISSION_REFUSED, kind::AUTH_VERIFY_FAILED].contains(&kind)
+    }
+
     fn publish_accounts(&self, accounts: Vec<AccountChange>) -> Publishing<'_> {
         self.accounts.lock().unwrap().extend(accounts);
         Box::pin(std::future::ready(()))
@@ -311,7 +315,7 @@ async fn a_hosting_build_sends_changes_its_own_way_before_the_request_is_answere
 }
 
 #[tokio::test]
-async fn a_hosting_build_hears_which_events_were_written_even_ones_no_page_follows() {
+async fn a_hosting_build_hears_of_the_events_it_follows_even_ones_on_no_page() {
     let sent = Arc::new(Sent::default());
     let publisher: Arc<dyn Publisher> = sent.clone();
     let w = World::start_on(

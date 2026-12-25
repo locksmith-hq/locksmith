@@ -334,8 +334,16 @@ pub struct Change {
     pub notify: bool,
     /// A sync may have become due: the automatic runs have work ([`crate::work::Job::Syncs`]).
     pub syncs: bool,
-    /// The kinds of audit event it wrote, for a build that starts work of its own on some of them.
+    /// The kinds of audit event it wrote that the publisher follows ([`Publisher::follows`]). A call's outcome
+    /// ([`crate::audit::append_outcome_once`]) is not among them: only the attempt is noted.
     pub events: BTreeSet<Code>,
+}
+
+impl Change {
+    /// Whether anyone has to hear of it.
+    fn says_something(&self) -> bool {
+        self.left || self.notify || self.syncs || !self.topics.is_empty() || !self.events.is_empty()
+    }
 }
 
 /// What one transaction wrote to one user's own account log, which belongs to no workspace.
@@ -452,6 +460,12 @@ pub trait Publisher: Send + Sync {
     /// requests may do nothing after its answer. It gets [`PUBLISH_LIMIT`], and a failure is its own to log.
     fn publish(&self, changes: Vec<Change>) -> Publishing<'_>;
 
+    /// Whether this build starts work of its own when an event of `kind` is written. A transaction that wrote only
+    /// events nobody follows is not published at all, so an agent's allowed call does not wait for the publisher.
+    fn follows(&self, _kind: Code) -> bool {
+        false
+    }
+
     /// Hears what the transaction wrote to users' own account logs, under the same limit. No console follows those, so
     /// a build with no work of its own there leaves it out.
     fn publish_accounts(&self, _: Vec<AccountChange>) -> Publishing<'_> {
@@ -474,11 +488,27 @@ impl Live {
         match self {
             Self::Bus(bus) => bus.publish(noted),
             Self::Embedded(p) => {
-                let changes: Vec<_> = noted.changes.into_values().collect();
+                let followed = |mut events: BTreeSet<Code>| {
+                    events.retain(|k| p.follows(*k));
+                    events
+                };
+                let changes: Vec<_> = noted
+                    .changes
+                    .into_values()
+                    .map(|c| Change {
+                        events: followed(c.events),
+                        ..c
+                    })
+                    .filter(|c| c.says_something())
+                    .collect();
                 let accounts: Vec<_> = noted
                     .accounts
                     .into_iter()
-                    .map(|(user, events)| AccountChange { user, events })
+                    .map(|(user, events)| AccountChange {
+                        user,
+                        events: followed(events),
+                    })
+                    .filter(|a| !a.events.is_empty())
                     .collect();
                 let sent = async {
                     if !changes.is_empty() {
@@ -687,6 +717,46 @@ mod tests {
             [k::MEMBER_REMOVED].into()
         );
         assert!(changes.try_recv().is_err());
+    }
+
+    #[derive(Default)]
+    struct Heard(std::sync::Mutex<Vec<Change>>);
+
+    impl Publisher for Heard {
+        fn publish(&self, changes: Vec<Change>) -> Publishing<'_> {
+            self.0.lock().unwrap().extend(changes);
+            Box::pin(std::future::ready(()))
+        }
+
+        fn follows(&self, kind: Code) -> bool {
+            kind == k::HONEY_TRIGGERED
+        }
+
+        fn offers(&self) -> Option<LiveUpdates> {
+            None
+        }
+    }
+
+    #[tokio::test]
+    async fn an_event_nobody_follows_is_not_published() {
+        let heard = Arc::new(Heard::default());
+        let live = Live::Embedded(heard.clone());
+        let org = Uuid::now_v7();
+        for kind in [k::RELAY_ATTEMPT, k::MCP_CALL] {
+            let ((), noted) = noting(async { note_event(org, kind) }).await;
+            live.publish(noted).await;
+        }
+        assert!(heard.0.lock().unwrap().is_empty());
+
+        let ((), noted) = noting(async {
+            note_event(org, k::RELAY_ATTEMPT);
+            note_event(org, k::HONEY_TRIGGERED);
+        })
+        .await;
+        live.publish(noted).await;
+        let told = heard.0.lock().unwrap();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].events, [k::HONEY_TRIGGERED].into());
     }
 
     #[test]

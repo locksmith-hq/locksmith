@@ -458,7 +458,7 @@ pub async fn set_rules(
                     .bind(rules.require_email_code)
                     .execute(&mut *c)
                     .await?;
-                    audit::append(c, org_id, &audit::org_sign_in_rules_changed(me, org_id, &rules))
+                    audit::append(c, org_id, &audit::org_sign_in_rules_changed(me, org_id, &before, &rules))
                         .await?;
                     Ok::<_, ApiError>(())
                 })

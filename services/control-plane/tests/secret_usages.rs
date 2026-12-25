@@ -148,7 +148,13 @@ async fn deleting_a_secret_lists_its_uses_first_and_tells_owners_and_admins() {
         "{page}"
     );
 
-    // The same words go by email to the owner and the admin, once each, linking to the server's settings.
+    // The same words go by email to the owner and the admin, once each, linking to the server's settings by its public
+    // id, the one the console knows.
+    let public: String = sql::query_scalar("SELECT public_id FROM public_ids WHERE id = $1")
+        .bind(linear)
+        .fetch_one(&mut w.pg.admin().await)
+        .await
+        .unwrap();
     let mail = outbox.0.lock().unwrap().clone();
     let mut to: Vec<&str> = mail
         .iter()
@@ -172,7 +178,7 @@ async fn deleting_a_secret_lists_its_uses_first_and_tells_owners_and_admins() {
             .filter(|m| m.subject.contains("linear needs a new secret"))
             .all(|m| m
                 .text
-                .contains(&format!("/access/mcp-servers/{linear}/settings")))
+                .contains(&format!("/access/mcp-servers/{public}/settings")))
     );
 
     // A new secret makes it active again by itself.

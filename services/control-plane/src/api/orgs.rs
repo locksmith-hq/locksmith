@@ -25,6 +25,7 @@ use crate::audit;
 use crate::auth::{OrgBinding, OrgRole, Person};
 use crate::authz::Permission;
 use crate::db::sql::{self, Row};
+use crate::notify::told;
 use crate::problem::ApiError;
 use crate::public_id::Kind;
 
@@ -448,7 +449,7 @@ pub async fn delete(
     let org_id = bound(&state, org, &path.org_id).await?;
     let me = org.require_user(Permission::WorkspaceDelete)?;
     let single = state.single_workspace().is_some();
-    state
+    let change = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
@@ -466,6 +467,14 @@ pub async fn delete(
                 {
                     return Err(ApiError::conflict("the organization still has secrets"));
                 }
+                // Read while the workspace can still be: every owner is told, the one who deletes it included.
+                let owners: Vec<Uuid> = sql::query_scalar(
+                    "SELECT user_id FROM memberships WHERE org_id = $1 AND role = 'owner'",
+                )
+                .bind(org_id)
+                .fetch_all(&mut *c)
+                .await?;
+                let change = told::change(c, org_id, me, &owners).await?;
                 for statement in [
                     "UPDATE invites SET revoked_at = now() \
                      WHERE org_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL",
@@ -476,10 +485,11 @@ pub async fn delete(
                     sql::query(statement).bind(org_id).execute(&mut *c).await?;
                 }
                 audit::append(c, org_id, &audit::org_deleted(me, org_id)).await?;
-                Ok(())
+                Ok::<_, ApiError>(change)
             })
         })
         .await?;
+    told::tell(&state, &change, "workspace-deleted", told::deleted_mail).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

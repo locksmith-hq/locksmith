@@ -7,6 +7,8 @@
 //! so no secret value can reach an inbox or an email.
 
 pub mod account;
+#[cfg(test)]
+mod catalog;
 pub mod delivery;
 pub mod email;
 pub mod fanout;
@@ -346,10 +348,11 @@ impl Channel {
 pub enum ActorType {
     User,
     Agent,
+    /// Locksmith itself, or a service account (a CI job, a server or Terraform): the name says which.
     Service,
 }
 
-/// Who acted: a person (their email), an agent (its name) or Locksmith itself.
+/// Who acted: a person (their email), an agent or a service account (its name) or Locksmith itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct PayloadActor {
     #[serde(rename = "type")]
@@ -432,7 +435,6 @@ fn hold_source<'a>(hold: Option<&str>, who: &'a str) -> &'a str {
 /// both say the same thing.
 pub fn describe(p: &Payload) -> Described {
     let who = match &p.actor {
-        Some(a) if a.kind == ActorType::Service => "Locksmith",
         Some(a) => a.name.as_str(),
         None => "Someone",
     };
@@ -1322,7 +1324,11 @@ mod tests {
         );
 
         let mut service = payload(Kind::AgentsResumed);
-        service.actor.as_mut().unwrap().kind = ActorType::Service;
+        service.actor = Some(PayloadActor {
+            kind: ActorType::Service,
+            id: "system".into(),
+            name: "Locksmith".into(),
+        });
         assert!(describe(&service).body.starts_with("Locksmith resumed"));
         service.actor = None;
         assert!(describe(&service).body.starts_with("Someone resumed"));

@@ -12,15 +12,16 @@
 
 use std::sync::OnceLock;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::mailer::InlineImage;
-use super::{ActorType, Described, Kind, Level, Payload, describe};
+use super::mailer::{InlineImage, OutboundMail};
+use super::{Described, Kind, Level, Payload, describe};
 
 const TEMPLATE: &str = include_str!("email_template.json");
-const FOOTER: &str = "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console.";
+/// What the button says when nothing more exact fits.
+pub const OPEN: &str = "Open in Locksmith";
 /// A sign-in alert goes to the person whose codes were guessed, owner or not.
 const SIGN_IN_FOOTER: &str = "You get this email because it is about your own Locksmith account. If you were not signing in, nothing is needed from Locksmith: keep your email account safe.";
 /// The longest subject, in characters.
@@ -53,6 +54,7 @@ struct Tones {
 #[derive(Deserialize)]
 struct Parts {
     head: String,
+    code: String,
     row: String,
     middle: String,
     action: String,
@@ -74,7 +76,7 @@ struct IconParts {
 }
 
 /// A small picture before the product, above the title.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Icon {
     /// Beside "Security".
@@ -116,7 +118,7 @@ pub fn inline_images_for(c: &Content) -> &'static [InlineImage] {
 }
 
 /// How loud the line above the title is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tone {
     Brand,
@@ -135,8 +137,9 @@ impl From<Level> for Tone {
 }
 
 /// What the template shows. The same fields as `NotificationEmailProps` in `packages/emails`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Content {
+    /// Only the plain-text form starts with it; the HTML names a workspace in a row.
     pub workspace: String,
     pub product: String,
     #[serde(default)]
@@ -212,15 +215,31 @@ fn preview(body: &str, p: &Preview) -> (String, String) {
     (escape(&body[..end]), pad)
 }
 
-/// The HTML of one email.
+/// The HTML of one email, with the button "Open in Locksmith".
 pub fn html(c: &Content) -> String {
+    html_with(c, OPEN, None)
+}
+
+/// The HTML of one email whose button says `button`, with a one-time code shown large when it has one.
+fn html_with(c: &Content, button: &str, code: Option<&str>) -> String {
     let t = template();
     let parts = match c.tone {
         Tone::Brand => &t.tones.brand,
         Tone::Warning => &t.tones.warning,
         Tone::Urgent => &t.tones.urgent,
     };
-    let (line, pad) = preview(&c.body, &t.preview);
+    let mut code_block = String::new();
+    let (line, pad) = match code {
+        Some(code) => {
+            fill(
+                &mut code_block,
+                &parts.code,
+                &[("@@LS_CODE_VALUE@@", &escape(code))],
+            );
+            preview(&format!("{code} is your code. {}", c.body), &t.preview)
+        }
+        None => preview(&c.body, &t.preview),
+    };
     let (icon_preload, icon) = match c.icon {
         Some(Icon::Shield) => (
             parts.icons.shield.preload.as_str(),
@@ -236,11 +255,11 @@ pub fn html(c: &Content) -> String {
             ("@@LS_PREVIEW_PAD@@", &pad),
             ("@@LS_PREVIEW@@", &line),
             ("@@LS_ICON_PRELOAD@@", icon_preload),
-            ("@@LS_WORKSPACE@@", &escape(&c.workspace)),
             ("@@LS_ICON@@", icon),
             ("@@LS_PRODUCT@@", &escape(&c.product)),
             ("@@LS_TITLE@@", &escape(&c.title)),
             ("@@LS_BODY@@", &escape(&c.body)),
+            ("@@LS_CODE@@", &code_block),
         ],
     );
     for (label, value) in &c.rows {
@@ -255,7 +274,14 @@ pub fn html(c: &Content) -> String {
     }
     out.push_str(&parts.middle);
     if let Some(href) = &c.href {
-        fill(&mut out, &parts.action, &[("@@LS_HREF@@", &escape(href))]);
+        fill(
+            &mut out,
+            &parts.action,
+            &[
+                ("@@LS_HREF@@", &escape(href)),
+                ("@@LS_ACTION@@", &escape(button)),
+            ],
+        );
     }
     fill(
         &mut out,
@@ -263,6 +289,117 @@ pub fn html(c: &Content) -> String {
         &[("@@LS_FOOTER@@", &escape(&c.footer))],
     );
     out
+}
+
+/// One email before it has a reader: what the template shows, the subject and what the button says. Every email this
+/// API sends is one of these, so each has the same HTML and plain-text form, and the catalog (`notify::catalog`) can
+/// show them all. It may hold a one-time link or code, so it has no `Debug`.
+pub struct Message {
+    pub subject: String,
+    pub content: Content,
+    pub button: &'static str,
+    /// A one-time code, shown large under the body.
+    pub code: Option<String>,
+}
+
+impl Message {
+    /// An email whose subject is its title.
+    pub fn new(content: Content, button: &'static str) -> Self {
+        Self {
+            subject: one_line(&content.title).chars().take(SUBJECT_MAX).collect(),
+            content,
+            button,
+            code: None,
+        }
+    }
+
+    /// An email about the user's own account rather than a workspace, with no button.
+    pub fn account(product: &str, title: &str, body: &str, footer: &str) -> Self {
+        Self::new(
+            Content {
+                workspace: ACCOUNT_HEADER.to_owned(),
+                product: product.to_owned(),
+                icon: None,
+                tone: Tone::Brand,
+                title: title.to_owned(),
+                body: body.to_owned(),
+                rows: Vec::new(),
+                href: None,
+                footer: footer.to_owned(),
+            },
+            OPEN,
+        )
+    }
+
+    /// The same email with a one-time code under its body. The body calls it "this code"; the plain-text form, which
+    /// has nothing under it, says the code itself there.
+    pub fn with_code(mut self, code: &str) -> Self {
+        self.code = Some(code.to_owned());
+        self
+    }
+
+    pub fn with_rows(mut self, rows: Vec<(String, String)>) -> Self {
+        self.content.rows = rows;
+        self
+    }
+
+    /// The same email with a button that says `button` and goes to `href`; no button without an address.
+    pub fn with_button(mut self, button: &'static str, href: Option<String>) -> Self {
+        self.button = button;
+        self.content.href = href;
+        self
+    }
+
+    /// The plain-text form: everything the HTML says, the details included.
+    pub(super) fn text(&self) -> String {
+        let c = &self.content;
+        let body = match &self.code {
+            Some(code) => c.body.replacen("this code", code, 1),
+            None => c.body.clone(),
+        };
+        let mut text = format!(
+            "{} · {}\n\n{}\n\n{}\n",
+            c.workspace, c.product, c.title, body
+        );
+        if !c.rows.is_empty() {
+            text.push('\n');
+        }
+        for (label, value) in &c.rows {
+            // One line each: a name with a line break in it must not read as another detail.
+            text.push_str(&format!("{label}: {}\n", one_line(value)));
+        }
+        if let Some(href) = &c.href {
+            text.push_str(&format!("\n{}: {href}\n", self.button));
+        }
+        text.push_str(&format!("\n--\n{}\n", c.footer));
+        text
+    }
+
+    pub fn rendered(self) -> Rendered {
+        Rendered {
+            html: html_with(&self.content, self.button, self.code.as_deref()),
+            text: self.text(),
+            inline: inline_images_for(&self.content),
+            subject: self.subject,
+        }
+    }
+
+    /// The email to `to`. `key` is its idempotency key: the same key twice sends one email.
+    pub fn to(self, to: &str, key: String) -> OutboundMail {
+        let mail = self.rendered();
+        OutboundMail {
+            to: to.to_owned(),
+            subject: mail.subject,
+            html: mail.html,
+            text: mail.text,
+            idempotency_key: key,
+            inline: mail.inline,
+        }
+    }
+}
+
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// One email, ready for a mailer.
@@ -326,25 +463,137 @@ pub fn render(
     time_zone: Option<&str>,
     console_url: Option<&str>,
 ) -> Rendered {
-    render_for(p, workspace, Some(workspace), time_zone, console_url)
+    message(p, workspace, time_zone, console_url).rendered()
 }
 
-/// An email about the user's own account, in no workspace (decision WA-2): the header says "Your account" and there
-/// is no Workspace row.
+/// The email of [`render`], before it is rendered.
+pub(super) fn message(
+    p: &Payload,
+    workspace: &str,
+    time_zone: Option<&str>,
+    console_url: Option<&str>,
+) -> Message {
+    message_for(p, workspace, Some(workspace), time_zone, console_url)
+}
+
+/// An email about the user's own account, in no workspace (decision WA-2): its text starts with "Your account" and
+/// there is no Workspace row.
 pub fn render_account(p: &Payload, time_zone: Option<&str>, console_url: Option<&str>) -> Rendered {
-    render_for(p, ACCOUNT_HEADER, None, time_zone, console_url)
+    account_message(p, time_zone, console_url).rendered()
+}
+
+/// The email of [`render_account`], before it is rendered.
+pub(super) fn account_message(
+    p: &Payload,
+    time_zone: Option<&str>,
+    console_url: Option<&str>,
+) -> Message {
+    message_for(p, ACCOUNT_HEADER, None, time_zone, console_url)
 }
 
 /// What an account email names in place of a workspace.
 const ACCOUNT_HEADER: &str = "Your account";
 
-fn render_for(
+/// What a notification's `object_name` is, as its row in the details is labelled.
+fn object_label(p: &Payload) -> &'static str {
+    match p.kind {
+        Kind::HoneyTriggered => "Secret",
+        Kind::SignInPassGiven | Kind::MemberCustomRoleChanged | Kind::MemberRoleChanged => "User",
+        // A user or a group.
+        Kind::ProductionAccessGiven => "Given to",
+        Kind::SecurityAlert => match p.reason.as_deref() {
+            Some("sign_in_failures" | "permission_refusals") => "User",
+            _ => "Agent",
+        },
+        Kind::CertificateExpiring if p.reason.as_deref() == Some("authority") => {
+            "Certificate authority"
+        }
+        Kind::CertificateExpiring => "Certificate",
+        Kind::McpServerNeedsAttention
+        | Kind::McpServerReconnected
+        | Kind::McpRequestOpened
+        | Kind::McpRequestDecided => "MCP server",
+        Kind::ProjectRestored => "Project",
+        Kind::SyncFailing => "Connection",
+        Kind::RoleCreated | Kind::RoleChanged | Kind::RoleDeleted => "Role",
+        Kind::AuditStreamFailing => "Destination",
+        Kind::SecretChangeRequested
+        | Kind::SecretChangeDecided
+        | Kind::LeaseCleanupFailed
+        | Kind::RotationFailed
+        | Kind::RotationOldValueKept
+        | Kind::RotationDue => "Secret",
+        Kind::RelayDenied
+        | Kind::GitDenied
+        | Kind::GrantRevoked
+        | Kind::AgentDeleted
+        | Kind::AgentsPaused
+        | Kind::AgentsResumed
+        | Kind::SessionRevoked
+        | Kind::BindingPinned
+        | Kind::WorkspaceHeld
+        | Kind::WorkspaceReleased
+        | Kind::AgentQuarantined
+        | Kind::AgentSignInEnding
+        | Kind::AgentApprovalRequested
+        | Kind::AgentApprovalDecided
+        | Kind::Test => "Agent",
+    }
+}
+
+/// What the button of a notification's email says.
+fn button(kind: Kind) -> &'static str {
+    match kind {
+        Kind::McpRequestOpened | Kind::AgentApprovalRequested => "Review the request",
+        Kind::SecretChangeRequested => "Review the change",
+        _ => OPEN,
+    }
+}
+
+/// Why the reader gets a notification's email, and whether it can be turned off. It follows who the fan-out tells
+/// (`fanout::scoped_audience` and [`Kind::always_told`]).
+fn footer(p: &Payload) -> String {
+    let why = match p.kind {
+        Kind::SecurityAlert if p.reason.as_deref() == Some("sign_in_failures") => {
+            return SIGN_IN_FOOTER.to_owned();
+        }
+        Kind::Test => {
+            return "You get this email because you asked Locksmith to send a test.".to_owned();
+        }
+        k if k.always_told() => {
+            return "You get this email because you own this workspace in Locksmith. Every owner is told when \
+                    someone's access changes, and this cannot be turned off."
+                .to_owned();
+        }
+        Kind::McpServerNeedsAttention
+        | Kind::McpServerReconnected
+        | Kind::SyncFailing
+        | Kind::LeaseCleanupFailed => "you are an owner or admin of this workspace in Locksmith",
+        Kind::McpRequestOpened => "you can approve this request",
+        // The agent's own user may only refuse when an admin set the limit that asks.
+        Kind::AgentApprovalRequested => "you can answer this request",
+        Kind::SecretChangeRequested => "you can approve this change",
+        Kind::McpRequestDecided => "you asked for this",
+        Kind::SecretChangeDecided => "you asked for this change",
+        Kind::AgentApprovalDecided => "this agent works for you",
+        Kind::AgentSignInEnding => "you connected this agent",
+        Kind::RotationFailed | Kind::RotationOldValueKept | Kind::RotationDue => {
+            "you are an admin of this secret's project or workspace"
+        }
+        _ => "you own this workspace in Locksmith",
+    };
+    format!(
+        "You get this email because {why}. An owner can turn email alerts off in Notifications, in the console."
+    )
+}
+
+fn message_for(
     p: &Payload,
     workspace: &str,
     workspace_row: Option<&str>,
     time_zone: Option<&str>,
     console_url: Option<&str>,
-) -> Rendered {
+) -> Message {
     let Described {
         title,
         body,
@@ -353,10 +602,7 @@ fn render_for(
     } = describe(p);
     let href = console_link(console_url, &p.link);
     let when = when(&p.occurred_at, time_zone);
-    let by = p.actor.as_ref().map(|a| match a.kind {
-        ActorType::Service => "Locksmith",
-        _ => a.name.as_str(),
-    });
+    let by = p.actor.as_ref().map(|a| a.name.as_str());
     let mut rows: Vec<(String, String)> = workspace_row
         .map(|w| ("Workspace".to_owned(), w.to_owned()))
         .into_iter()
@@ -365,20 +611,7 @@ fn render_for(
         rows.push(("By".to_owned(), by.to_owned()));
     }
     if let Some(name) = &p.object_name {
-        let label = match p.kind {
-            Kind::HoneyTriggered => "Secret",
-            Kind::SignInPassGiven => "User",
-            Kind::SecurityAlert
-                if matches!(
-                    p.reason.as_deref(),
-                    Some("sign_in_failures" | "permission_refusals")
-                ) =>
-            {
-                "User"
-            }
-            _ => "Agent",
-        };
-        rows.push((label.to_owned(), name.clone()));
+        rows.push((object_label(p).to_owned(), name.clone()));
     }
     if p.kind == Kind::SecurityAlert
         && let Some(count) = p.count
@@ -397,7 +630,7 @@ fn render_for(
     if let Some(host) = &p.host {
         rows.push(("Host".to_owned(), host.clone()));
     }
-    rows.push(("When".to_owned(), when.clone()));
+    rows.push(("When".to_owned(), when));
 
     let prefix = if level == Level::Urgent {
         "Action needed: "
@@ -405,25 +638,10 @@ fn render_for(
         ""
     };
     // One line: a name with a line break in it must not start a second header.
-    let subject: String = format!("{prefix}{title}")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let subject: String = one_line(&format!("{prefix}{title}"))
         .chars()
         .take(SUBJECT_MAX)
         .collect();
-
-    let mut text = format!("{workspace} · {product}\n\n{title}\n\n{body}\n\n{when}\n");
-    if let Some(href) = &href {
-        text.push_str(&format!("\nOpen in Locksmith: {href}\n"));
-    }
-    let footer = if p.kind == Kind::SecurityAlert && p.reason.as_deref() == Some("sign_in_failures")
-    {
-        SIGN_IN_FOOTER
-    } else {
-        FOOTER
-    };
-    text.push_str(&format!("\n--\n{footer}\n"));
 
     let content = Content {
         workspace: workspace.to_owned(),
@@ -434,24 +652,34 @@ fn render_for(
         body,
         rows,
         href,
-        footer: footer.to_owned(),
+        footer: footer(p),
     };
-    Rendered {
+    Message {
         subject,
-        html: html(&content),
-        text,
-        inline: inline_images_for(&content),
+        content,
+        button: button(p.kind),
+        code: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notify::PayloadActor;
+    use crate::notify::{ActorType, PayloadActor};
+
+    #[derive(Deserialize)]
+    struct Input {
+        #[serde(flatten)]
+        content: Content,
+        #[serde(default)]
+        action: Option<String>,
+        #[serde(default)]
+        code: Option<String>,
+    }
 
     #[derive(Deserialize)]
     struct Sample {
-        input: Content,
+        input: Input,
         html: String,
     }
 
@@ -461,11 +689,12 @@ mod tests {
             serde_json::from_str(include_str!("email_samples.json")).unwrap();
         assert!(samples.len() >= 4);
         for s in samples {
-            let ours = html(&s.input);
+            let button = s.input.action.as_deref().unwrap_or(OPEN);
+            let ours = html_with(&s.input.content, button, s.input.code.as_deref());
             assert!(
                 ours == s.html,
                 "the filled template differs from react-email's render of {:?}",
-                s.input.title
+                s.input.content.title
             );
         }
     }
@@ -567,7 +796,7 @@ mod tests {
         };
         let mail = render(&burst, "Acme", None, None);
         assert!(mail.html.contains("Requests refused"), "{}", mail.html);
-        assert!(mail.text.contains(FOOTER));
+        assert!(mail.text.contains("you own this workspace"));
     }
 
     #[test]
@@ -581,7 +810,7 @@ mod tests {
         assert_eq!(mail.subject, "Action needed: All agents are paused");
         assert_eq!(
             mail.text,
-            "Acme · Agent Gateway\n\nAll agents are paused\n\ndana@acme.test paused every agent in this workspace. Locksmith refuses all of their requests until someone resumes them.\n\nThu, 03 Dec 2026 10:00:00 GMT\n\nOpen in Locksmith: https://console.example.test/#/access/agents\n\n--\nYou get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console.\n"
+            "Acme · Agent Gateway\n\nAll agents are paused\n\ndana@acme.test paused every agent in this workspace. Locksmith refuses all of their requests until someone resumes them.\n\nWorkspace: Acme\nBy: dana@acme.test\nWhen: Thu, 03 Dec 2026 10:00:00 GMT\n\nOpen in Locksmith: https://console.example.test/#/access/agents\n\n--\nYou get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console.\n"
         );
         assert!(mail.html.contains("Open in Locksmith"));
         assert!(

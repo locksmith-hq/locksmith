@@ -1,11 +1,12 @@
 // The stacks the projects run against. A stack is what a script brings up before Playwright runs: the local
 // development stack (scripts/e2e-dev.sh), the self-hosted bundle (scripts/bundle-smoke.sh --e2e), the same bundle
 // upgraded from the previous release (scripts/upgrade-smoke.sh), the docs site (built and served by Playwright), the
-// console on its sample data (no API: Playwright starts its dev server), and later the desktop app. E2E_STACK picks one; the
+// console on its sample data (no API: Playwright starts its dev server), the emails (nothing is brought up), and later
+// the desktop app. E2E_STACK picks one; the
 // config then runs only the projects that need it.
 import { readFileSync } from "node:fs";
 
-const STACKS = ["dev", "selfhost", "upgrade", "desktop", "docs", "sample"] as const;
+const STACKS = ["dev", "selfhost", "upgrade", "desktop", "docs", "sample", "emails"] as const;
 export type Stack = (typeof STACKS)[number];
 
 /** The stack this run targets (E2E_STACK, default `dev`). */

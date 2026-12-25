@@ -34,7 +34,7 @@ export type AuditCategory = "secrets" | "gateway" | "workspace";
 export interface AuditFilter {
   kind?: string[];
   actor?: string[];
-  actor_type?: ("agent" | "user" | "service")[];
+  actor_type?: ("agent" | "user" | "serviceaccount" | "service")[];
   target?: string[];
   result?: ("ok" | "pending" | "failed")[];
   /** Project ids: events about their secrets. */
@@ -128,6 +128,9 @@ export type ProjectRole = ProjectRoles["projects"][number]["role"];
 /** A built-in policy and whether the workspace enforces it (GP-1 to GP-7). */
 export type Policy = components["schemas"]["Policy"];
 export type PolicyKey = components["schemas"]["PolicyKey"];
+export type Comparison = components["schemas"]["Comparison"];
+export type ComparisonPatch = components["schemas"]["ComparisonPatch"];
+export type EnvironmentComparison = components["schemas"]["EnvironmentComparison"];
 /** Production access on one project, for one member or one group. */
 export type ProductionAccess = components["schemas"]["ProductionAccess"];
 export type ProductionAccessList = components["schemas"]["ProductionAccessList"];
@@ -504,6 +507,10 @@ export interface Client {
   listAllEnvironments(): Promise<Environment[]>;
   createEnvironment(projectId: string, body: NewEnvironment): Promise<Environment>;
   updateEnvironment(projectId: string, envId: string, body: EnvironmentPatch): Promise<Environment>;
+  /** Which differences between a project's environments are on purpose (whoever has a role on the project). */
+  getEnvironmentComparison(projectId: string): Promise<Comparison>;
+  /** Names are for whoever may add a secret there, `compared` for the project's admins. */
+  updateEnvironmentComparison(projectId: string, envId: string, body: ComparisonPatch): Promise<EnvironmentComparison>;
   /** Deletes the environment with its secrets and their grants. */
   deleteEnvironment(projectId: string, envId: string): Promise<void>;
   /** The environments a new project starts with, in order. Existing projects keep theirs when it changes. */
@@ -1128,6 +1135,15 @@ export function createClient(
     updateEnvironment: (project_id, environment_id, body) =>
       run(
         c.PATCH("/v1/projects/{project_id}/environments/{environment_id}", {
+          params: { path: { project_id, environment_id } },
+          body,
+        }),
+      ),
+    getEnvironmentComparison: (project_id) =>
+      run(c.GET("/v1/projects/{project_id}/comparison", { params: { path: { project_id } } })),
+    updateEnvironmentComparison: (project_id, environment_id, body) =>
+      run(
+        c.PATCH("/v1/projects/{project_id}/environments/{environment_id}/comparison", {
           params: { path: { project_id, environment_id } },
           body,
         }),

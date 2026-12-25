@@ -446,7 +446,14 @@ fn parse_ref(reference: Option<&str>) -> Option<(String, String)> {
     let (kind, id) = reference?.split_once(':')?;
     let kind = kind.to_ascii_lowercase();
     let known = [
-        "user", "agent", "service", "org", "grant", "secret", "workload",
+        "user",
+        "agent",
+        "service",
+        "serviceaccount",
+        "org",
+        "grant",
+        "secret",
+        "workload",
     ];
     let plain = (1..=64).contains(&id.len())
         && id
@@ -1029,6 +1036,20 @@ async fn actor(
                 .await?
                 .unwrap_or_else(|| "An agent".to_owned()),
         }),
+        "serviceaccount" => {
+            let name: Option<String> = sql::query_scalar(
+                "SELECT name FROM service_accounts WHERE org_id = $1 AND id = $2",
+            )
+            .bind(org_id)
+            .bind(uuid)
+            .fetch_optional(c)
+            .await?;
+            Some(PayloadActor {
+                kind: ActorType::Service,
+                id,
+                name: name.unwrap_or_else(|| "A service account".to_owned()),
+            })
+        }
         "user" => {
             // Visible while the person is a member of the bound org (migration 0025).
             let email: Option<String> = sql::query_scalar("SELECT email FROM users WHERE id = $1")

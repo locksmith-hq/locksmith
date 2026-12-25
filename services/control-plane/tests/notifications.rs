@@ -124,6 +124,40 @@ fn kinds(ledger: &[(String, String, Option<String>, String)], kind: &str) -> usi
     ledger.iter().filter(|e| e.0 == kind).count()
 }
 
+/// A notice names the service account that acted, and says what it was once the account is gone.
+#[tokio::test]
+async fn a_notice_names_the_service_account_that_acted() {
+    let Setup { w, bob, .. } = setup().await;
+    let as_bob = || w.as_("bob").org(bob.org);
+    let mut last = Uuid::nil();
+    for name in ["deploy", "gone"] {
+        let made = as_bob()
+            .post("/v1/service-accounts", json!({ "name": name }))
+            .await
+            .expect(StatusCode::CREATED);
+        last = made.body["id"].as_str().unwrap().parse().unwrap();
+        let event = audit::agents_paused(Actor::ServiceAccount(last), bob.org, true);
+        ledger(&w, bob.org, event).await;
+    }
+    as_bob()
+        .delete(&format!("/v1/service-accounts/{last}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let page = inbox(&w, "bob").await;
+    let mut names: Vec<&str> = items(&page)
+        .iter()
+        .filter(|i| i["payload"]["actor"]["type"] == "service")
+        .inspect(|i| {
+            let name = i["payload"]["actor"]["name"].as_str().unwrap();
+            let body = i["body"].as_str().unwrap();
+            assert!(body.contains(name), "{body}");
+        })
+        .map(|i| i["payload"]["actor"]["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["A service account", "deploy"], "{page}");
+}
+
 #[tokio::test]
 async fn a_pause_reaches_the_owners_inbox_and_email_with_the_same_words_and_nobody_else() {
     let Setup { w, outbox, bob, .. } = setup().await;
@@ -1373,4 +1407,38 @@ async fn a_rotation_tells_the_owners_the_admins_and_the_projects_admins() {
         }
     }
     assert!(!has_kind(&inbox_in("dave").await, "rotation.failed"));
+}
+
+/// The catalog the owner reviews (`src/notify/catalog.rs`) says which emails a new workspace gets.
+#[tokio::test]
+async fn a_new_workspace_gets_the_emails_the_catalog_says() {
+    let Setup { w, .. } = setup().await;
+    let rules = w
+        .as_("bob")
+        .get("/v1/notification-rules")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let catalog: Value =
+        serde_json::from_str(include_str!("../src/notify/email_catalog.json")).unwrap();
+    for email in catalog.as_array().unwrap() {
+        let (id, sent) = (
+            email["id"].as_str().unwrap(),
+            email["sent"].as_str().unwrap(),
+        );
+        // No rule governs an email about the user's own account, one every owner gets, or the test.
+        if sent == "always" || id == "notification.test" {
+            continue;
+        }
+        let rule = rules["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["kind"] == id && r["channel"] == "email");
+        assert_eq!(
+            rule.map(|r| r["enabled"].clone()),
+            Some(json!(sent == "on")),
+            "{id}"
+        );
+    }
 }

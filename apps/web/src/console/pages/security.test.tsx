@@ -84,6 +84,11 @@ test("findings are listed with where they are, and found by status, file and con
   await user.type(screen.getByRole("searchbox", { name: "Search findings" }), "BOOTSTRAP");
   await waitFor(async () => expect(await rows()).toHaveLength(1));
   expect((await rows())[0]).toHaveTextContent("Private key");
+  // By the name of the rule as it is shown.
+  await user.clear(screen.getByRole("searchbox", { name: "Search findings" }));
+  await user.type(screen.getByRole("searchbox", { name: "Search findings" }), "Stripe live");
+  await waitFor(async () => expect((await rows())[0]).toHaveTextContent("Stripe live key"));
+  expect(await rows()).toHaveLength(1);
   await user.click(screen.getByRole("radio", { name: /Resolved/ }));
   expect(await screen.findByText("No findings match")).toBeInTheDocument();
   await user.clear(screen.getByRole("searchbox", { name: "Search findings" }));
@@ -191,23 +196,80 @@ test("a workspace that scans nothing yet starts at adding a repository", async (
 
 test("older findings come a page at a time, and a new report is read by itself", async () => {
   const asked = vi.fn();
-  let items = [finding(1), finding(2, { decided_by: "usr_ada" })];
+  let down = false;
+  let items = [finding(1), finding(2)];
   api = {
     listScanSources: async () => [pay],
     listScanFindings: async (q: { cursor?: string }) => {
       asked(q);
+      if (down) throw new Error("Try again later");
       return q.cursor ? { items: [finding(3)], next: null } : { items, next: "more" };
     },
   };
-  const { user } = open("findings");
+  const { user, say } = open("findings");
   expect(await rows()).toHaveLength(2);
+  down = true;
+  await user.click(screen.getByRole("button", { name: "Show older findings" }));
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Try again later"));
+  expect(await rows()).toHaveLength(2);
+  down = false;
   await user.click(screen.getByRole("button", { name: "Show older findings" }));
   await waitFor(async () => expect(await rows()).toHaveLength(3));
   expect(asked).toHaveBeenLastCalledWith({ state: "open", limit: 50, cursor: "more" });
   expect(screen.queryByRole("button", { name: "Show older findings" })).toBeNull();
+  // The older page is read again too.
   items = [finding(4)];
   act(() => changed("syncs"));
-  await waitFor(async () => expect(await rows()).toHaveLength(1), { timeout: 5000 });
+  await waitFor(async () => expect(await rows()).toHaveLength(2), { timeout: 5000 });
+}, 20_000);
+
+test("findings on screen stay when they cannot be read again", async () => {
+  let down = false;
+  const asked = vi.fn();
+  api = {
+    listScanSources: async () => [pay],
+    listScanFindings: async () => {
+      asked();
+      if (down) throw new Error("Try again later");
+      return { items: [finding(1), finding(2)], next: null };
+    },
+  };
+  const { say } = open("findings");
+  expect(await rows()).toHaveLength(2);
+  down = true;
+  asked.mockClear();
+  act(() => changed("syncs"));
+  await waitFor(() => expect(asked).toHaveBeenCalled(), { timeout: 5000 });
+  expect(await rows()).toHaveLength(2);
+  expect(say).not.toHaveBeenCalled();
+}, 20_000);
+
+test("a change to the rules keeps what someone else changed meanwhile", async () => {
+  let kept = { rules_off: [] as string[], ignore_paths: ["vendor/**"] };
+  api = { getScanSettings: async () => kept, setScanSettings: async (next: typeof kept) => (kept = next) };
+  const { user, say } = open("rules");
+  await user.type(await screen.findByRole("searchbox", { name: "Search rules" }), "stripe-live-key");
+  kept = { rules_off: ["a-rule-of-tomorrow"], ignore_paths: ["vendor/**", "docs/**"] };
+  await user.click(screen.getByRole("switch", { name: "Look for Stripe live key" }));
+  await waitFor(() => expect(say).toHaveBeenCalled());
+  expect(kept).toEqual({
+    rules_off: ["a-rule-of-tomorrow", "stripe-live-key"],
+    ignore_paths: ["vendor/**", "docs/**"],
+  });
+});
+
+test("a finding names who closed it, also after they left", async () => {
+  const closed = { state: "resolved", reason: "rotated", decided_at: "2026-12-21T08:00:00Z" };
+  api = {
+    getScanFinding: async (id: string) =>
+      finding(1, { ...closed, decided_by: id === "fnd_1" ? "usr_ada" : "usr_gone" } as Parameters<typeof finding>[1]),
+  };
+  const one = open("findings", "fnd_1");
+  expect(await screen.findByText(/ada@example\.com/)).toBeInTheDocument();
+  one.unmount();
+  open("findings", "fnd_2");
+  expect(await screen.findByText(/Former user/)).toBeInTheDocument();
+  expect(screen.queryByText(/usr_gone/)).toBeNull();
 });
 
 test("a refused change says why and changes nothing", async () => {

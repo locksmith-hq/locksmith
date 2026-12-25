@@ -233,7 +233,9 @@ const sampleApi: Api = {
             (!q.state || f.state === q.state) &&
             (!q.source_id || f.source_id === q.source_id) &&
             (!q.confidence || f.confidence === q.confidence) &&
-            (f.path.toLowerCase().includes(text) || f.rule.includes(text)),
+            (f.path.toLowerCase().includes(text) ||
+              f.rule.includes(text) ||
+              f.rule.replaceAll("-", " ").includes(text)),
         ),
       next: null,
     };

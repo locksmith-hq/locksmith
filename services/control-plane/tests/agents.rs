@@ -527,6 +527,42 @@ async fn agent_identities_have_a_kind_and_an_absolute_end() {
     assert_eq!(blocked, [agent.to_string()]);
 }
 
+/// For an agent that signs in with a CI or cloud identity: there is no secret to keep out of a Terraform state file.
+#[tokio::test]
+async fn an_agent_may_be_registered_without_an_enrollment_secret() {
+    let f = Fixture::start().await;
+    let register =
+        async |body: Value| call(&f.app, "POST", "/v1/agents", Some(f.a.org), Some(body)).await;
+    let r = register(json!({ "name": "keyless", "with_enrollment_secret": false })).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    assert_eq!(r.body["enrollment_secret"], "");
+    let agent = r.body["agent"]["id"].as_str().unwrap().to_owned();
+    let mut c = f.pg.admin().await;
+    let credentials: i64 = sql::query_scalar("SELECT count(*) FROM agent_credentials")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(credentials, 0);
+    c.close().await.unwrap();
+
+    // One can still be made later, and it works.
+    let r = call(
+        &f.app,
+        "POST",
+        &format!("/v1/agents/{agent}/enrollment-secret"),
+        Some(f.a.org),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let secret = r.body["enrollment_secret"].as_str().unwrap();
+    assert_eq!(mint(&f.app, secret).await.status, StatusCode::OK);
+
+    // An address list limits the secret, so it is refused rather than dropped.
+    let body = json!({ "name": "limited", "with_enrollment_secret": false, "allowed_cidrs": ["203.0.113.0/24"] });
+    assert_eq!(register(body).await.status, StatusCode::BAD_REQUEST);
+}
+
 /// Agent data model v2, slice V2a: an agent's enrollment secret is its live `secret` credential; rotating it revokes
 /// that credential (kept, not deleted) and starts a new one; minting stamps the live one's `last_used_at`.
 #[tokio::test]

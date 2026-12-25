@@ -1180,7 +1180,7 @@ async fn a_tool_keeps_the_description_the_gateway_last_saw() {
         described('d', Some("One.\u{2028}Two.")),
     )
     .await;
-    assert_eq!(read().await, "One.\u{2028}Two.");
+    assert_eq!(read().await, r"One.\u{2028}Two.");
     // A second change before any review keeps the text from before the first: no step slips past the review.
     assert_eq!(before().await, "Reads an issue.");
     // Once reviewed, the next change keeps the reviewed text.
@@ -1193,7 +1193,7 @@ async fn a_tool_keeps_the_description_the_gateway_last_saw() {
         described('e', Some("Deletes an issue.")),
     )
     .await;
-    assert_eq!(before().await, "One.\u{2028}Two.");
+    assert_eq!(before().await, r"One.\u{2028}Two.");
     decisions(
         &w,
         x.id,
@@ -1205,7 +1205,7 @@ async fn a_tool_keeps_the_description_the_gateway_last_saw() {
     // A new digest with no text: the old text no longer describes the tool.
     decisions(&w, x.id, server, service, described('c', None)).await;
     assert_eq!(read().await, Value::Null);
-    assert_eq!(before().await, "One.\u{2028}Two.");
+    assert_eq!(before().await, r"One.\u{2028}Two.");
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 
+use ls_mcp_server::upstream::visible;
 use serde_json::{Map, Value};
 
 /// Most differences listed; the rest are only counted as a break.
@@ -37,14 +38,16 @@ impl Found {
         if self.0.len() >= MAX_LISTED {
             return;
         }
-        // A name comes from the server: one line of plain text, whatever it holds.
-        let path: String = path
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(MAX_PATH)
-            .collect();
+        // Names, and types in `what`, come from the server: one line of plain text that hides nothing, whatever they
+        // hold.
+        let plain = |text: &str| {
+            let line: String = text.chars().filter(|c| !c.is_control()).collect();
+            visible(&line)
+        };
+        let path: String = plain(path).chars().take(MAX_PATH).collect();
+        let what = plain(what);
         self.0.push(if path.is_empty() {
-            what.to_owned()
+            what
         } else {
             format!("{path}: {what}")
         });
@@ -339,6 +342,26 @@ mod tests {
         ] {
             assert_eq!(breaks(&old, &new), Vec::<String>::new(), "{old} -> {new}");
         }
+    }
+
+    #[test]
+    fn a_character_that_hides_or_reorders_others_is_written_out() {
+        let found = breaks(
+            &of(
+                json!({ "a\u{202e}b": {}, "c\u{200b}": {}, "d": {} }),
+                json!([]),
+            ),
+            &json!({ "type": "object", "properties": { "d": { "type": "x\u{2066}\ny" } }, "z\u{feff}": 1 }),
+        );
+        assert_eq!(
+            found,
+            [
+                r"a\u{202e}b: removed",
+                r"c\u{200b}: removed",
+                r"d: now x\u{2066}y",
+                r"`z\u{feff}` changed",
+            ]
+        );
     }
 
     #[test]

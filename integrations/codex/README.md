@@ -1,6 +1,6 @@
 # Codex
 
-`config.toml` is the hook snippet (generated from `crates/smith-cli/src/agents.rs`; `smith init`
+`config.toml` is the hook snippet (generated from `crates/ls-agents/src/lib.rs`; `smith init`
 merges it into `.codex/config.toml`). Codex hooks (https://learn.chatgpt.com/docs/hooks, checked
 2026-11-14) are on by default, but project hooks load only from a trusted `.codex/` layer and must
 be reviewed once with `/hooks`.

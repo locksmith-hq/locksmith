@@ -26,7 +26,7 @@ IGNORE = re.compile(
 
 # Files outside the crates that tests read, and whose. A file on neither list tests the whole workspace.
 READERS = {
-    "integrations/": {"smith-cli", "locksmith-mcp"},
+    "integrations/": {"ls-agents", "smith-cli", "locksmith-mcp"},
     ".claude-plugin/": {"smith-cli"},
     "infra/observability/": {"ls-flows"},
     "infra/compose/dev-checkpoint-ml-dsa-key.b64": {"ls-audit"},

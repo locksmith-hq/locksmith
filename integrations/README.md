@@ -5,8 +5,8 @@ Thin agent, IDE and CI plugins. They call `smith hook` or `locksmith-mcp` and co
 Language rule: TypeScript/JavaScript only, managed with npm. Decisions about secrets, policy or licensing belong in Rust, not here.
 
 Hook config files here (`claude-code/hooks/hooks.json`, `cursor/hooks.json`, `codex/config.toml`, plus the MCP snippets `claude-code/.mcp.json`, `cursor/mcp.json`, `generic-mcp/mcp.json`, and the Gemini CLI, Copilot, Windsurf, Cline, OpenCode and Kiro files listed below)
-are generated from `crates/smith-cli/src/agents.rs`; a unit test fails on drift. Regenerate with
-`UPDATE_INTEGRATIONS=1 cargo test -p smith-cli --bin smith agents`.
+are generated from `crates/ls-agents/src/lib.rs`; a unit test fails on drift. Regenerate with
+`UPDATE_INTEGRATIONS=1 cargo test -p ls-agents`.
 
 ## Agent policy (human-owned)
 
@@ -41,6 +41,21 @@ command needs.
 
 `integrations/claude-gateway` is a second Claude plugin, `locksmith-gateway`, for working through a hosted or self-hosted Locksmith gateway instead of a local vault. It needs no binary: the gateway's `/mcp` is an OAuth-protected MCP server, and Claude signs in through the console's Connect page (the agent is created for the app and granted the secrets its person may use). This repository's marketplace lists it for Locksmith Cloud (`/plugin install locksmith-gateway@locksmith`); a test or self-hosted deployment lists its own copy in its own marketplace with its gateway address built into `.mcp.json`, so nobody types a URL. See its README.
 
+## The whole computer
+
+The files here are for one repository. The same hook and MCP server can go into each agent's own settings
+in the home folder, for every project: `ls_agents::computer::set_up` in `crates/ls-agents`, which the desktop
+app calls again and again. It adds only our entries, points at the installed programs by their full path,
+and puts back what was removed. Three things differ from `smith init`:
+
+- When `smith` is gone, the hook lets the agent go on, so deleting the app does not stop every agent.
+- Codex runs a new or changed hook only after its user approves it with `/hooks`. We report that and
+  never write the approval.
+- Cline runs one script per event. A script that is there already is kept and still answers.
+
+Tried on 2026-12-25 with Claude Code 2.1.358, Codex 0.180.0 (its approval step skipped with its own flag), Gemini CLI 0.74.1,
+Copilot CLI 1.0.129, OpenCode 1.19.6 and Cline 3.0.77 on Linux: each one refused to show a `.env` file.
+
 ## Supported agents
 
 `smith init --yes` detects the agents in a repository and merges the hook and MCP entries for each.
@@ -62,6 +77,6 @@ blocks the agent's own shell.
 | Any other MCP client | `generic-mcp` | merge `mcp.json` by hand | none |
 
 Each directory's README states what is blocked and the known gaps. Regenerate every generated file
-with `UPDATE_INTEGRATIONS=1 cargo test -p smith-cli --bin smith agents`.
+with `UPDATE_INTEGRATIONS=1 cargo test -p ls-agents`.
 
 Test commands for each integration: [docs/testing.md](../docs/testing.md).

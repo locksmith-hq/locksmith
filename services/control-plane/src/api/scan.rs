@@ -41,6 +41,7 @@ use crate::auth::issuers::IssuerError;
 use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::live::{self, Topic};
+use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind};
 use crate::scan;
 use crate::workload::{GITHUB_ISSUER, encode_ids, parse_ids};
@@ -426,6 +427,7 @@ pub async fn create_source(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                plans::room(c, org_id, Counted::ScanRepositories).await?;
                 scan::ensure_key(c, &signer, org_id).await?;
                 let sources: i64 = sql::query_scalar("SELECT count(*) FROM scan_sources")
                     .fetch_one(&mut *c)

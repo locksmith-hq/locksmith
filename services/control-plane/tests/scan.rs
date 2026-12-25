@@ -657,6 +657,47 @@ async fn settings_reach_the_next_job_and_bad_ones_are_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_plan_limit_stops_one_more_repository_and_no_report() {
+    let ci = Ci::start().await;
+    let alice = || ci.w.as_("alice").org(ci.org);
+    let (id, handle) = ci.source("acme/api").await;
+    ci.source("acme/web").await;
+    // The plan now includes fewer than there are: both go on, and no other is added.
+    ci.w.exec(
+        r#"UPDATE plans SET limits = '{"scan_repositories": 1}'"#,
+        &[],
+    )
+    .await;
+    let more = || alice().post("/v1/scan/sources", json!({ "name": "acme/docs" }));
+    let refused = more().await.expect(StatusCode::FORBIDDEN);
+    assert_eq!(refused.body["type"], "urn:locksmith:problem:plan-limit");
+    let detail = refused.body["detail"].as_str().unwrap();
+    assert!(
+        detail.ends_with("plan includes 1 scanned repository"),
+        "{detail}"
+    );
+    ci.report(
+        &handle,
+        &ci.token(&handle, "acme/api", "42"),
+        json!([found(PRINT)]),
+    )
+    .await
+    .expect(StatusCode::OK);
+    let plan = alice().get("/v1/entitlements").await.expect(StatusCode::OK);
+    assert_eq!(plan.body["limits"]["scan_repositories"], 1);
+    assert_eq!(plan.body["usage"]["scan_repositories"], 2);
+
+    // One fewer still fills the plan.
+    alice()
+        .delete(&format!("/v1/scan/sources/{id}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    more().await.expect(StatusCode::FORBIDDEN);
+    ci.w.exec("UPDATE plans SET limits = '{}'", &[]).await;
+    more().await.expect(StatusCode::CREATED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_member_sees_and_changes_nothing() {
     let ci = Ci::start().await;
     let (id, _) = ci.source("acme/api").await;

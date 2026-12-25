@@ -97,7 +97,8 @@ fn full_fixture(
     truncate: bool,
     companions: Option<bool>,
 ) -> Fixture {
-    let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+    let kp =
+        minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap();
     let hash = hex::encode(Sha256::digest(NEW_BIN));
     let files = match companions {
         None => String::new(),

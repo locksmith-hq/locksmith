@@ -159,16 +159,21 @@ fn write_token(file: &Path, token: &GoogleToken) -> std::io::Result<()> {
     std::fs::rename(&next, file)
 }
 
-/// The folder of the token file, gone when the command ends.
-struct Folder(PathBuf);
+/// A folder for the files one command needs, gone when the command ends.
+pub(crate) struct Folder(PathBuf);
 
 impl Folder {
-    fn new() -> std::io::Result<Self> {
-        let dir = ls_core::config_dir().join(format!("gcp-{}", std::process::id()));
+    pub(crate) fn new(name: &str) -> std::io::Result<Self> {
+        let dir = ls_core::config_dir().join(format!("{name}-{}", std::process::id()));
         // Left behind by a killed run that had the same process id.
         let _ = std::fs::remove_dir_all(&dir);
         ensure_private_dir(&dir)?;
         Ok(Self(dir))
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
     }
 }
 
@@ -418,7 +423,8 @@ pub fn run(c: GcpCmd) -> Result<ExitCode, Fail> {
         );
     }
 
-    let folder = Folder::new().map_err(|_| fail("cannot make a private folder for the token"))?;
+    let folder =
+        Folder::new("gcp").map_err(|_| fail("cannot make a private folder for the token"))?;
     let file = folder.0.join("token");
     write_token(&file, &token).map_err(|_| fail("cannot write the token file"))?;
     let listener = TcpListener::bind(("127.0.0.1", 0))

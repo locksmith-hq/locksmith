@@ -237,6 +237,7 @@ impl Harness {
                 iat: now,
                 exp: now + 600,
                 jti: None,
+                resource: None,
             })
             .unwrap();
         let stub = Arc::new(StubGrants::default());

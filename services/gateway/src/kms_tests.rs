@@ -201,6 +201,7 @@ impl Harness {
                 iat: now,
                 exp: now + 600,
                 jti: None,
+                resource: None,
             })
             .unwrap();
         let kms = Arc::new(StubKms::default());

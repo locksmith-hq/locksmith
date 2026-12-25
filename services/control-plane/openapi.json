@@ -11508,11 +11508,11 @@
             ]
           },
           "audience": {
-            "description": "The `aud` the external token must carry. Required for `github` and `oidc`; for `wag` it is\nalways the authorization server's issuer, so omit it.",
+            "description": "The `aud` the external token must carry. Required for `github` and `oidc`; for `wag` it is\nalways the authorization server's issuer (this workspace's own, when all the platform's\ncustomers share one issuer), so omit it.",
             "type": "string"
           },
           "conditions": {
-            "description": "ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must\npin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. Optional for\n`wag`, where they narrow which platform agents may sign in (`agent_id`,\n`workspace`, `sub`).",
+            "description": "ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must\npin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. For `wag` they\nnarrow which platform agents may sign in (`agent_id`, `workspace`, `sub`) and may be left\nout, unless all the platform's customers share its issuer\n(`https://identity.anthropic.com/agents`): then one must name your organization there, as\nan exact `tenant` or a `sub` up to and including `/agent/`.",
             "items": {
               "$ref": "#/components/schemas/ConditionView"
             },
@@ -13414,6 +13414,7 @@
                   ]
                 },
                 "audience": {
+                  "description": "The `aud` the external token must carry. For `wag`, the issuer URL to give the platform.",
                   "type": "string"
                 },
                 "conditions": {
@@ -18177,6 +18178,7 @@
             ]
           },
           "audience": {
+            "description": "The `aud` the external token must carry. For `wag`, the issuer URL to give the platform.",
             "type": "string"
           },
           "conditions": {

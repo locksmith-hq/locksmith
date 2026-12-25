@@ -44,3 +44,25 @@ test("a platform is added with its default access, then removed after a question
   await user.click(within(ask).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(screen.getByText("No agent platforms yet")).toBeInTheDocument());
 });
+
+test("Claude Tag is added with the organization, and the page then shows what to enter there", async () => {
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  render(<AgentPlatforms say={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "Add platform" }));
+  const form = await screen.findByRole("form", { name: "Add platform" });
+  const press = (name: string) => user.click(within(form).getByRole("button", { name }));
+
+  expect(within(form).queryByLabelText(/Organization ID/)).not.toBeInTheDocument();
+  await user.type(within(form).getByLabelText("Name"), "Claude Tag");
+  await user.type(within(form).getByLabelText("Issuer URL"), "https://identity.anthropic.com/agents");
+  await press("Next");
+  expect(await within(form).findByText("Paste your organization ID from the platform")).toBeInTheDocument();
+  await user.type(within(form).getByLabelText("Organization ID"), "org_acme");
+  await press("Next");
+  await press("Add platform");
+
+  const row = (await screen.findAllByRole("row")).find((r) => r.textContent!.includes("Claude Tag"))!;
+  expect(row).toHaveTextContent("org_acme");
+  expect(screen.getByText("https://gateway.example.com/v1/oauth/token")).toBeInTheDocument();
+  expect(screen.getByText("https://gateway.example.com/v1/oauth/org_sample")).toBeInTheDocument();
+});

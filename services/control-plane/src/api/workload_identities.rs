@@ -56,6 +56,7 @@ pub struct WorkloadIdentity {
     /// `github`, `oidc` or `wag` (an agent platform that signs Workload Authorization Grants).
     pub issuer_kind: String,
     pub issuer: String,
+    /// The `aud` the external token must carry. For `wag`, the issuer URL to give the platform.
     pub audience: String,
     /// The agent the workload signs in as. `null` for `wag`: an agent platform names no agent,
     /// each of its agents is an agent of its own.
@@ -85,7 +86,8 @@ pub struct NewWorkloadIdentity {
     #[serde(default)]
     pub issuer: Option<String>,
     /// The `aud` the external token must carry. Required for `github` and `oidc`; for `wag` it is
-    /// always the authorization server's issuer, so omit it.
+    /// always the authorization server's issuer (this workspace's own, when all the platform's
+    /// customers share one issuer), so omit it.
     #[serde(default)]
     pub audience: String,
     /// The existing agent whose token the workload receives (same org). Required for `github`
@@ -93,9 +95,11 @@ pub struct NewWorkloadIdentity {
     #[serde(default)]
     pub agent_id: Option<Uuid>,
     /// ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must
-    /// pin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. Optional for
-    /// `wag`, where they narrow which platform agents may sign in (`agent_id`,
-    /// `workspace`, `sub`).
+    /// pin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. For `wag` they
+    /// narrow which platform agents may sign in (`agent_id`, `workspace`, `sub`) and may be left
+    /// out, unless all the platform's customers share its issuer
+    /// (`https://identity.anthropic.com/agents`): then one must name your organization there, as
+    /// an exact `tenant` or a `sub` up to and including `/agent/`.
     #[serde(default)]
     pub conditions: Vec<ConditionView>,
     /// `wag` only: projects, or environments of a project, that every new agent of the platform
@@ -111,6 +115,7 @@ macro_rules! cols {
     () => {
         "id, org_id, name, issuer_kind, issuer, audience, agent_id, \
          conditions::text AS conditions, created_at, last_used_at, \
+         (SELECT o.public_id FROM orgs o WHERE o.id = workload_identities.org_id) AS workspace, \
          COALESCE((SELECT jsonb_agg(jsonb_build_object('project_id', a.project_id, \
                                                       'environment_id', a.environment_id) \
                                     ORDER BY a.created_at, a.id) \
@@ -134,12 +139,19 @@ fn view(r: &sql::PgRow) -> sql::Result<WorkloadIdentity> {
             claim: c.claim,
         })
         .collect();
+    let issuer_kind: String = r.try_get("issuer_kind")?;
+    let issuer: String = r.try_get("issuer")?;
+    let mut audience: String = r.try_get("audience")?;
+    // Worked out here and not stored, so a platform added before its issuer needed this shows it too.
+    if issuer_kind == "wag" && workload::shared_wag_issuer(&issuer) {
+        audience = super::oauth_wag::workspace_issuer(&audience, r.try_get("workspace")?);
+    }
     Ok(WorkloadIdentity {
         id,
         name: r.try_get("name")?,
-        issuer_kind: r.try_get("issuer_kind")?,
-        issuer: r.try_get("issuer")?,
-        audience: r.try_get("audience")?,
+        issuer_kind,
+        issuer,
+        audience,
         agent_id: r.try_get("agent_id")?,
         conditions,
         access: serde_json::from_str(r.try_get::<&str, _>("access")?)

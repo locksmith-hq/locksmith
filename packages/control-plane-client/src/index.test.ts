@@ -709,6 +709,10 @@ describe("buildAgentPlatform", () => {
       access: [{ project_id: "prj_a" }, { project_id: "prj_b", environment_id: "env_b" }],
     });
   });
+  it("pins the organization when the platform's customers share its issuer", () => {
+    const f = { name: "p", issuer: "https://i.example", organization: " org_1 ", access: [] };
+    expect(buildAgentPlatform(f).conditions).toEqual([{ claim: "tenant", pattern: "org_1" }]);
+  });
   it("has no conditions without a workspace", () => {
     expect(buildAgentPlatform({ name: "p", issuer: "https://i.example", access: [] }).conditions).toEqual([]);
   });

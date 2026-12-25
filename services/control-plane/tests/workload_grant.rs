@@ -21,14 +21,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use http_body_util::BodyExt;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
-use ls_control_plane::agent_token::{AUDIENCE, AgentTokenSigner, JwkSet, verify};
+use ls_control_plane::agent_token::{AUDIENCE, AgentClaims, AgentTokenSigner, JwkSet, verify};
 use ls_control_plane::app::{self, AgentOAuth, AppState};
 use ls_control_plane::auth::abuse::AbuseLimits;
 use ls_control_plane::auth::external::{DEFAULT_MAX_LIFETIME, ExternalVerifier};
 use ls_control_plane::auth::issuers::{IssuerAccess, IssuerRegistry};
 use ls_control_plane::db::{PoolSettings, sql};
 use ls_control_plane::readiness::ReadyFlag;
-use ls_control_plane::workload::encode_handle;
+use ls_control_plane::workload::{CLAUDE_TAG_ISSUER, encode_handle};
 use p256::pkcs8::EncodePrivateKey as _;
 use serde_json::{Value, json};
 use sqlx_core::connection::Connection;
@@ -184,15 +184,12 @@ async fn present(app: &Router, assertion: &str) -> Reply {
     .await
 }
 
-fn state(db: ls_control_plane::db::Database) -> AppState {
+fn state(db: ls_control_plane::db::Database, issuers: IssuerRegistry) -> AppState {
     AppState::new(true, Arc::new(ReadyFlag::new(true)), db)
         .with_workload_limits(AbuseLimits::default())
         .with_agent_signer(AgentTokenSigner::from_seed(Zeroizing::new([0x5a; 32])).unwrap())
         .with_agent_oauth(AgentOAuth::new("https://console.example", Some(ISSUER)))
-        .with_workload_verifier(ExternalVerifier::new(
-            IssuerRegistry::new(DEV).unwrap(),
-            DEFAULT_MAX_LIFETIME,
-        ))
+        .with_workload_verifier(ExternalVerifier::new(issuers, DEFAULT_MAX_LIFETIME))
 }
 
 struct World {
@@ -205,15 +202,35 @@ struct World {
 impl World {
     async fn start() -> Self {
         let pg = common::Pg::migrated().await;
-        let app = app::build(state(pg.app_db(PoolSettings::default())));
         let key = TestKey::new("k1", 9);
         let issuer = stub_issuer(&key).await;
+        let app = Self::instance(&pg, &issuer);
         Self {
             pg,
             app,
             key,
             issuer,
         }
+    }
+
+    /// One instance of the API on this database. It reads Claude Tag's keys from the stub.
+    fn instance(pg: &common::Pg, issuer: &MockServer) -> Router {
+        let issuers = IssuerRegistry::new(DEV)
+            .unwrap()
+            .with_keys_at(CLAUDE_TAG_ISSUER, format!("{}/jwks", issuer.uri()));
+        app::build(state(pg.app_db(PoolSettings::default()), issuers))
+    }
+
+    /// The verified claims of an access token.
+    async fn access(&self, r: &Reply) -> AgentClaims {
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        let jwks = call(&self.app, "GET", "/v1/oauth/jwks.json", None, None).await;
+        let set: JwkSet = serde_json::from_value(jwks.body).unwrap();
+        verify(
+            r.body["access_token"].as_str().unwrap(),
+            &set.keys[0].verifying_key().unwrap(),
+        )
+        .unwrap()
     }
 
     fn iss(&self) -> String {
@@ -252,6 +269,17 @@ impl World {
     /// A `wag` registration of the stub issuer (plain http on loopback, so inserted as the
     /// superuser: the table stores https issuers only). It names no agent.
     async fn register(&self, org: Uuid, name: &str, conditions: Value) -> Uuid {
+        self.register_issuer(org, name, &self.iss(), conditions)
+            .await
+    }
+
+    async fn register_issuer(
+        &self,
+        org: Uuid,
+        name: &str,
+        issuer: &str,
+        conditions: Value,
+    ) -> Uuid {
         let policy = Uuid::now_v7();
         let mut c = self.pg.admin().await;
         sql::query("ALTER TABLE workload_identities DROP CONSTRAINT IF EXISTS workload_identities_issuer_check")
@@ -266,7 +294,7 @@ impl World {
         .bind(policy)
         .bind(org)
         .bind(name)
-        .bind(self.iss())
+        .bind(issuer)
         .bind(ISSUER)
         .bind(conditions.to_string())
         .execute(&mut c)
@@ -511,10 +539,8 @@ async fn wag_grant_rules_are_enforced() {
         "an untrusted issuer is never fetched"
     );
 
-    // resource: required, and only the gateway's MCP endpoint.
+    // resource: only the gateway's MCP endpoint.
     let good = w.key.wag(&grant_claims(&iss, "agent_1"));
-    let r = token(&w.app, &[("grant_type", GRANT), ("assertion", &good)]).await;
-    refused(&r, "invalid_request");
     for resource in ["https://evil.example/mcp", "https://gw.example/v1/secrets"] {
         let r = token(
             &w.app,
@@ -527,9 +553,27 @@ async fn wag_grant_rules_are_enforced() {
         .await;
         refused(&r, "invalid_target");
     }
-    // The grant refused for its resource was not spent.
+    // The grant refused for its resource was not spent. Its token is for the server asked for.
     let r = present(&w.app, &good).await;
-    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(w.access(&r).await.resource.as_deref(), Some("/mcp"));
+    let one = w.key.wag(&grant_claims(&iss, "agent_1"));
+    let r = token(
+        &w.app,
+        &[
+            ("grant_type", GRANT),
+            ("assertion", &one),
+            ("resource", "https://gw.example/mcp/upstream/tickets/"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        w.access(&r).await.resource.as_deref(),
+        Some("/mcp/upstream/tickets")
+    );
+    // Without a resource it is for the whole gateway.
+    let any = w.key.wag(&grant_claims(&iss, "agent_1"));
+    let r = token(&w.app, &[("grant_type", GRANT), ("assertion", &any)]).await;
+    assert_eq!(w.access(&r).await.resource, None);
 }
 
 #[tokio::test]
@@ -604,6 +648,150 @@ async fn wag_two_workspaces_need_aud_tenant() {
     c["aud_tenant"] = json!("org_AAAAAAAAAAAAAA");
     let r = present(&w.app, &w.key.wag(&c)).await;
     assert_eq!(r.body["error"], "invalid_grant", "{}", r.raw);
+}
+
+/// A grant spent on one instance of the API is spent on every other.
+#[tokio::test]
+async fn wag_grant_is_single_use_on_every_instance() {
+    let w = World::start().await;
+    let (org, _, _) = w.workspace("acme").await;
+    w.register(org, "claude", json!([])).await;
+    let other = World::instance(&w.pg, &w.issuer);
+
+    let grant = w.key.wag(&grant_claims(&w.iss(), "agent_1"));
+    let (a, b) = tokio::join!(present(&w.app, &grant), present(&other, &grant));
+    let ok = [&a, &b]
+        .iter()
+        .filter(|r| r.status == StatusCode::OK)
+        .count();
+    assert_eq!(ok, 1, "{} {}", a.raw, b.raw);
+    let again = present(&other, &grant).await;
+    assert_eq!(again.body["error"], "invalid_grant", "{}", again.raw);
+    assert!(again.raw.contains("already used"), "{}", again.raw);
+}
+
+/// What Claude Tag signs for one agent of the organization `org`, for the workspace issuer `aud`.
+fn claude_tag_claims(org: &str, aud: &str) -> Value {
+    let t = now();
+    json!({
+        "iss": CLAUDE_TAG_ISSUER,
+        "sub": format!("wimse://identity.anthropic.com/org/{org}/agent/cagt_1"),
+        "aud": [aud],
+        "iat": t, "nbf": t - 15, "exp": t + 600,
+        "jti": Uuid::new_v4().to_string(),
+        "tenant": org, "agent_id": "cagt_1", "profile_id": "capp_1", "platform": "slack",
+        "slack_workspace_id": "T1", "slack_channel_id": "C1",
+    })
+}
+
+/// Every Claude Tag customer has the same issuer, so only the customer a workspace named gets in, and only to the
+/// workspace its admin entered.
+#[tokio::test]
+async fn wag_claude_tag_signs_in_only_the_customer_the_workspace_named() {
+    let w = World::start().await;
+    let (org, public, _) = w.workspace("acme").await;
+    let (other, other_public, _) = w.workspace("bravo").await;
+    let tenant = |id: &str| json!([{"claim": "tenant", "op": "eq", "value": id}]);
+    w.register_issuer(org, "Claude Tag", CLAUDE_TAG_ISSUER, tenant("org_acme"))
+        .await;
+    let ours = format!("{ISSUER}/{public}");
+    let refused = |r: &Reply, why: &str| {
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+        assert_eq!(r.body["error"], "invalid_grant", "{}", r.raw);
+        assert!(r.raw.contains(why), "{why}: {}", r.raw);
+    };
+
+    // An agent of another Claude customer, whatever audience it was given.
+    let stranger = w.key.wag(&claude_tag_claims("org_evil", &ours));
+    refused(&present(&w.app, &stranger).await, "admits this agent");
+    // The issuer without a workspace says nothing about whose workspace is meant.
+    let nobodys = w.key.wag(&claude_tag_claims("org_acme", ISSUER));
+    refused(&present(&w.app, &nobodys).await, "issuer URL");
+    // A workspace that does not trust it, and one that does not exist.
+    for id in [other_public.as_str(), "org_AAAAAAAAAAAAAA"] {
+        let lost = w
+            .key
+            .wag(&claude_tag_claims("org_acme", &format!("{ISSUER}/{id}")));
+        refused(&present(&w.app, &lost).await, "not trusted");
+    }
+    // An `aud_tenant` that disagrees with the audience.
+    let mut both = claude_tag_claims("org_acme", &ours);
+    both["aud_tenant"] = json!(other_public);
+    refused(&present(&w.app, &w.key.wag(&both)).await, "aud_tenant");
+
+    // Its own agent signs in, with either `typ` and a 10-minute grant.
+    let r = present(&w.app, &w.key.wag(&claude_tag_claims("org_acme", &ours))).await;
+    let first = w.access(&r).await;
+    assert_eq!(first.org, org);
+    let plain = w
+        .key
+        .sign(Some("JWT"), &claude_tag_claims("org_acme", &ours));
+    let again = w.access(&present(&w.app, &plain).await).await;
+    assert_eq!(again.sub, first.sub, "the same platform agent");
+
+    // Another workspace that names the same customer takes nothing: the audience says which one is meant.
+    w.register_issuer(other, "Claude Tag", CLAUDE_TAG_ISSUER, tenant("org_acme"))
+        .await;
+    let r = present(&w.app, &w.key.wag(&claude_tag_claims("org_acme", &ours))).await;
+    assert_eq!(w.access(&r).await.org, org);
+
+    // A registration with no such condition, stored before the rule, lets nobody in.
+    let (old, old_public, _) = w.workspace("old").await;
+    w.register_issuer(old, "Claude Tag", CLAUDE_TAG_ISSUER, json!([]))
+        .await;
+    let grant = w.key.wag(&claude_tag_claims(
+        "org_acme",
+        &format!("{ISSUER}/{old_public}"),
+    ));
+    refused(&present(&w.app, &grant).await, "admits this agent");
+}
+
+#[tokio::test]
+async fn wag_shared_issuer_is_trusted_only_with_the_customer_named() {
+    let w = World::start().await;
+    let (org, public, _) = w.workspace("acme").await;
+    let create = async |name: &str, conditions: Value| {
+        call(
+            &w.app,
+            "POST",
+            "/v1/workload-identities",
+            Some(org),
+            Some(json!({
+                "name": name, "issuer_kind": "wag", "issuer": CLAUDE_TAG_ISSUER,
+                "conditions": conditions,
+            })),
+        )
+        .await
+    };
+    for conditions in [
+        json!([]),
+        json!([{"claim": "agent_id", "pattern": "cagt_1"}]),
+        json!([{"claim": "tenant", "pattern": "org_*"}]),
+    ] {
+        let r = create("Claude Tag", conditions).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.raw);
+        assert!(r.raw.contains("your organization"), "{}", r.raw);
+    }
+    let r = create(
+        "Claude Tag",
+        json!([{"claim": "tenant", "pattern": "org_acme"}]),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    // The issuer URL its admin enters at the platform.
+    assert_eq!(r.body["audience"], format!("{ISSUER}/{public}"));
+
+    // A platform added before its issuer needed one shows it too.
+    let conditions = json!([{"claim": "tenant", "op": "eq", "value": "org_acme"}]);
+    w.register_issuer(org, "Older", CLAUDE_TAG_ISSUER, conditions)
+        .await;
+    let r = call(&w.app, "GET", "/v1/workload-identities", Some(org), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let listed = r.body["items"].as_array().unwrap();
+    assert_eq!(listed.len(), 2, "{}", r.raw);
+    for platform in listed {
+        assert_eq!(platform["audience"], format!("{ISSUER}/{public}"));
+    }
 }
 
 /// A new project and environment of `org`: their public ids.

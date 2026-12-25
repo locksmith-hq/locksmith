@@ -22,11 +22,17 @@ import { Picked, TargetRow, describe, everyWord, targetFrom } from "./Grants";
 import { Head, Icon, ago, warn } from "./kit";
 import { agentPlatforms, isLive, platformAccessNames, send, workloadIdentities } from "./live";
 
+/** The console on sample data has no API to name the workspace. */
+const SAMPLE_AUDIENCE = "https://gateway.example.com/v1/oauth/org_sample";
+
 /** A trusted agent platform as the page shows it. `access` items are "project" or "project/environment". */
 export interface Platform {
   name: string;
   issuer: string;
+  /** Its workspace, or your organization there, that the agents must belong to. */
   workspace: string | null;
+  /** The issuer URL to enter on a platform whose customers share one issuer: this workspace's own. */
+  audience: string | null;
   access: string[];
   last: number | null;
 }
@@ -35,7 +41,8 @@ const fromApi = (): Platform[] =>
   agentPlatforms().map((w) => ({
     name: w.name,
     issuer: w.issuer ?? "",
-    workspace: w.conditions.find((c) => c.claim === "workspace")?.pattern ?? null,
+    workspace: w.conditions.find((c) => c.claim === "workspace" || c.claim === "tenant")?.pattern ?? null,
+    audience: sharedIssuer(w.issuer ?? "") ? w.audience : null,
     access: platformAccessNames(w),
     last: w.last_used_at ? Math.floor(Date.parse(w.last_used_at) / 1000) : null,
   }));
@@ -62,11 +69,32 @@ export function platformLogo(issuer: string): string | null {
   return ISSUER_LOGOS.find(([d]) => host === d || host.endsWith(`.${d}`))?.[1] ?? null;
 }
 
+/**
+ * Whether all customers of an agent platform share this issuer, so that one organization there must be named. The API
+ * decides (`shared_wag_issuer`); the form only asks for what it will want.
+ */
+export function sharedIssuer(issuer: string): boolean {
+  try {
+    const url = new URL(issuer.trim());
+    return url.hostname === "identity.anthropic.com" && !/^\/issuers\/./.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** What the admin enters on such a platform, from the audience the API gave it (`<token endpoint's folder>/org_…`). */
+export const signInValues = (audience: string) => ({
+  tokenEndpoint: `${audience.slice(0, audience.lastIndexOf("/"))}/token`,
+  issuer: audience,
+});
+
+type PlatformField = "name" | "issuer" | "organization";
+
 /** Checks the add form. Answers the field to fix and why, or null when it can be sent. */
 export function checkPlatform(
-  f: { name: string; issuer: string },
+  f: { name: string; issuer: string; organization?: string },
   taken: readonly string[],
-): { field: "name" | "issuer"; message: string } | null {
+): { field: PlatformField; message: string } | null {
   if (!f.name.trim()) return { field: "name", message: "Give the platform a name" };
   if (taken.includes(f.name.trim()))
     return { field: "name", message: `${f.name.trim()} is taken by a platform or a machine. Pick another name` };
@@ -77,6 +105,8 @@ export function checkPlatform(
     return { field: "issuer", message: "Paste the platform's issuer URL, starting with https://" };
   }
   if (url.protocol !== "https:") return { field: "issuer", message: "The issuer URL must start with https://" };
+  if (sharedIssuer(f.issuer) && !/^[\w-]+$/.test(f.organization?.trim() ?? ""))
+    return { field: "organization", message: "Paste your organization ID from the platform" };
   return null;
 }
 
@@ -127,7 +157,7 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
     workspace: p.workspace ? (
       <span className="mono small">{p.workspace}</span>
     ) : (
-      <span className="text-muted-foreground">Any</span>
+      <span className="text-muted-foreground">{sharedIssuer(p.issuer) ? "Not set" : "Any"}</span>
     ),
     last: <span className="text-muted-foreground">{p.last === null ? "Not yet" : ago(p.last)}</span>,
     actions: <RowActions name={p.name} actions={[{ label: "Remove", run: () => setRemoving(p), danger: true }]} />,
@@ -161,7 +191,7 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
             columns={[
               { key: "platform", label: "Platform" },
               { key: "access", label: "Default access" },
-              { key: "workspace", label: "Platform workspace" },
+              { key: "workspace", label: "Organization or workspace" },
               { key: "last", label: "Last sign-in" },
               { key: "actions", label: "", num: true },
             ]}
@@ -169,7 +199,7 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
           />
         </div>
       )}
-      {list.length > 0 && <Connect />}
+      {list.length > 0 && <Connect audience={list.find((p) => p.audience)?.audience ?? null} />}
       {adding && (
         <AddPlatform
           // Platforms and machines share one list of names on the control plane.
@@ -197,9 +227,20 @@ export function AgentPlatforms({ say }: { say: (m: string) => void }) {
   );
 }
 
-/** What to set on the platform's side: the MCP server address of this gateway. */
-function Connect() {
+function Address({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="small min-w-32 text-muted-foreground">{label}</span>
+      <code className="mono rounded border px-2 py-1 break-all">{value}</code>
+      <CopyButton value={value} label={label} />
+    </div>
+  );
+}
+
+/** What to set on the platform's side: this gateway's MCP server, and where to sign in when the platform asks. */
+function Connect({ audience }: { audience: string | null }) {
   const address = mcpAddress();
+  const signIn = audience && signInValues(audience);
   return (
     <div className="mt-6 grid gap-2">
       <h2 className="text-base font-semibold">Connect from the platform</h2>
@@ -208,16 +249,22 @@ function Connect() {
           <p className="small text-muted-foreground">
             On the platform, add this MCP server with its workload identity credential. Nothing else is needed.
           </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <code className="mono rounded border px-2 py-1">{address}</code>
-            <CopyButton value={address} label="MCP server address" />
-          </div>
+          <Address label="MCP server address" value={address} />
         </>
       ) : (
         <p className="small text-muted-foreground">
           This console does not know the gateway's address, so it cannot show the MCP server to add on the platform. Ask
           whoever runs this install for the gateway address, and add /mcp to it.
         </p>
+      )}
+      {signIn && (
+        <>
+          <p className="small mt-2 text-muted-foreground">
+            In Claude Tag, connect an authorization server with these. The issuer URL is this workspace's own.
+          </p>
+          <Address label="Token endpoint" value={signIn.tokenEndpoint} />
+          <Address label="Issuer URL" value={signIn.issuer} />
+        </>
       )}
     </div>
   );
@@ -235,8 +282,10 @@ function AddPlatform({
   const [name, setName] = useState("");
   const [issuer, setIssuer] = useState("");
   const [workspace, setWorkspace] = useState("");
+  const [organization, setOrganization] = useState("");
+  const shared = sharedIssuer(issuer);
   const [access, setAccess] = useState<string[]>([]);
-  const [error, setError] = useState<{ field: "name" | "issuer"; message: string } | null>(null);
+  const [error, setError] = useState<{ field: PlatformField; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const envs = projects.flatMap((p) => p.envs.map((e) => `${p.id}/${e}`));
   // A whole project covers its environments, so picking it drops them.
@@ -258,14 +307,16 @@ function AddPlatform({
     const p: Platform = {
       name: name.trim(),
       issuer: issuer.trim(),
-      workspace: workspace.trim() || null,
+      workspace: (shared ? organization : workspace).trim() || null,
+      audience: shared && !isLive() ? SAMPLE_AUDIENCE : null,
       access,
       last: null,
     };
     setBusy(true);
-    send((r) => r.addPlatform({ ...p, workspace: p.workspace ?? undefined }))
+    const pinned = p.workspace ?? undefined;
+    send((r) => r.addPlatform({ ...p, workspace: undefined, [shared ? "organization" : "workspace"]: pinned }))
       .then(
-        () => onAdded(p),
+        (made) => onAdded({ ...p, audience: shared && made ? made.audience : p.audience }),
         (err: Error) => warn(err.message),
       )
       .finally(() => setBusy(false));
@@ -290,7 +341,7 @@ function AddPlatform({
           {
             name: "Platform",
             check: () => {
-              const bad = checkPlatform({ name, issuer }, taken);
+              const bad = checkPlatform({ name, issuer, organization }, taken);
               setError(bad);
               return !bad;
             },
@@ -334,18 +385,45 @@ function AddPlatform({
                     <FieldDescription>Copy it from the platform's workload identity settings.</FieldDescription>
                   )}
                 </Field>
-                <Field>
-                  <FieldLabel htmlFor="platform-workspace">Platform workspace</FieldLabel>
-                  <Input
-                    id="platform-workspace"
-                    value={workspace}
-                    onChange={(e) => setWorkspace(e.target.value)}
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="mono"
-                  />
-                  <FieldDescription>Only agents of this workspace on the platform may sign in.</FieldDescription>
-                </Field>
+                {shared ? (
+                  <Field data-invalid={error?.field === "organization" || undefined}>
+                    <FieldLabel required htmlFor="platform-organization">
+                      Organization ID
+                    </FieldLabel>
+                    <Input
+                      aria-required
+                      id="platform-organization"
+                      aria-invalid={error?.field === "organization" || undefined}
+                      value={organization}
+                      onChange={(e) => setOrganization(e.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="mono"
+                      placeholder="org_…"
+                    />
+                    {error?.field === "organization" ? (
+                      <FieldError>{error.message}</FieldError>
+                    ) : (
+                      <FieldDescription>
+                        Every customer of this platform has the same issuer. Only agents of your organization may sign
+                        in.
+                      </FieldDescription>
+                    )}
+                  </Field>
+                ) : (
+                  <Field>
+                    <FieldLabel htmlFor="platform-workspace">Platform workspace</FieldLabel>
+                    <Input
+                      id="platform-workspace"
+                      value={workspace}
+                      onChange={(e) => setWorkspace(e.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="mono"
+                    />
+                    <FieldDescription>Only agents of this workspace on the platform may sign in.</FieldDescription>
+                  </Field>
+                )}
               </>
             ),
           },

@@ -1336,3 +1336,148 @@ async fn an_environment_passed_on_ends_for_mcp_rules_too_and_never_replaces_one_
     assert_eq!(t.gateway_sees(ci).await, sorted(vec![t.api_key, t.db_url]));
     assert_eq!(mcp_access().await, (1, true));
 }
+
+impl Team {
+    async fn mark(&self, who: &str, env: Uuid, body: Value) -> common::people::Reply {
+        self.w
+            .as_(who)
+            .org(self.org)
+            .patch(
+                &format!(
+                    "/v1/projects/{}/environments/{env}/comparison",
+                    self.project
+                ),
+                body,
+            )
+            .await
+    }
+
+    async fn comparison(&self, who: &str) -> common::people::Reply {
+        self.w
+            .as_(who)
+            .org(self.org)
+            .get(&format!("/v1/projects/{}/comparison", self.project))
+            .await
+    }
+
+    /// What the comparison says of one environment: whether it is compared, and what it does without.
+    async fn compared(&self, env: Uuid) -> (bool, Value) {
+        let r = self.comparison("olga").await.expect(StatusCode::OK);
+        let env = env.to_string();
+        let mut all = r.body["environments"].as_array().unwrap().iter();
+        let e = all.find(|e| e["environment_id"] == env.as_str()).unwrap();
+        (e["compared"].as_bool().unwrap(), e["not_needed"].clone())
+    }
+}
+
+#[tokio::test]
+async fn an_environment_keeps_what_it_does_without_on_purpose() {
+    let t = Team::new(false).await;
+    assert_eq!(t.compared(t.prod_env).await, (true, json!([])));
+
+    // A name no secret of the project has is not kept, and marking twice keeps one.
+    let names = json!({ "not_needed": ["DB_URL", "API_KEY", "NOBODY"] });
+    let r = t.mark("olga", t.prod_env, names).await;
+    assert_eq!(
+        r.expect(StatusCode::OK).body["not_needed"],
+        json!(["API_KEY", "DB_URL"])
+    );
+    t.mark("olga", t.prod_env, json!({ "not_needed": ["DB_URL"] }))
+        .await
+        .expect(StatusCode::OK);
+    t.mark("olga", t.prod_env, json!({ "needed": ["API_KEY"] }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(t.compared(t.prod_env).await, (true, json!(["DB_URL"])));
+    assert_eq!(t.compared(t.dev_env).await, (true, json!([])));
+
+    // Leaving the environment out keeps its names for when it is compared again.
+    t.mark("olga", t.prod_env, json!({ "compared": false }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(t.compared(t.prod_env).await, (false, json!(["DB_URL"])));
+
+    // A name goes with the last secret that had it, at the next change.
+    t.rename("olga", t.dev_env, t.db_url, "DATABASE_URL")
+        .await
+        .expect(StatusCode::OK);
+    let r = t
+        .mark("olga", t.prod_env, json!({ "not_needed": ["API_KEY"] }))
+        .await;
+    assert_eq!(
+        r.expect(StatusCode::OK).body["not_needed"],
+        json!(["API_KEY"])
+    );
+
+    // The audit log says which environment changed, never a name.
+    let row =
+        t.w.row(
+            "SELECT string_agg(attrs::text, ' ') AS said, count(*) AS n FROM audit_events \
+             WHERE kind = 'environment.changed' AND org_id = $1::text::uuid",
+            &t.org.to_string(),
+        )
+        .await;
+    assert_eq!(sql::Row::get::<i64, _>(&row, "n"), 5);
+    let said: String = sql::Row::get(&row, "said");
+    assert!(said.contains("comparison") && !said.contains("API_KEY"));
+
+    for bad in [
+        json!({}),
+        json!({ "needed": [] }),
+        json!({ "needed": ["A"], "not_needed": ["A"] }),
+        json!({ "needed": vec!["A"; 1001] }),
+    ] {
+        t.mark("olga", t.prod_env, bad)
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+    }
+    let elsewhere = Uuid::now_v7();
+    for body in [
+        json!({ "compared": true }),
+        json!({ "not_needed": ["API_KEY"] }),
+    ] {
+        t.mark("olga", elsewhere, body)
+            .await
+            .expect(StatusCode::NOT_FOUND);
+    }
+}
+
+#[tokio::test]
+async fn who_may_add_a_secret_says_it_is_not_needed_and_grants_open_no_comparison() {
+    let t = Team::new(true).await;
+    let mark = || json!({ "not_needed": ["API_KEY"] });
+
+    // Bob has no role here, only one secret: the comparison would tell him the names of the others.
+    t.comparison("bob").await.expect(StatusCode::NOT_FOUND);
+    t.give(
+        "olga",
+        json!({ "project_id": t.project, "environment_id": t.dev_env, "user_id": t.bob_p, "can_write": true }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    t.names("bob", t.dev_env).await.expect(StatusCode::OK);
+    t.comparison("bob").await.expect(StatusCode::NOT_FOUND);
+    t.mark("bob", t.dev_env, mark())
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    t.project_role(t.bob, "viewer").await;
+    t.comparison("bob").await.expect(StatusCode::OK);
+    t.mark("bob", t.dev_env, mark())
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    // A developer decides where they may add a secret: not in production, and never whether to compare.
+    let t = Team::new(true).await;
+    t.project_role(t.bob, "developer").await;
+    t.mark("bob", t.dev_env, json!({ "not_needed": ["PROD_KEY"] }))
+        .await
+        .expect(StatusCode::OK);
+    t.mark("bob", t.prod_env, mark())
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    t.mark("bob", t.dev_env, json!({ "compared": false }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    assert_eq!(t.compared(t.dev_env).await, (true, json!(["PROD_KEY"])));
+}

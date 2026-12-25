@@ -24,7 +24,7 @@ use crate::auth::human::HumanIdentity;
 use crate::console_sessions::{CodeRules, RedisSessions};
 use crate::db::Database;
 use crate::db::sql::{self, PgConnection};
-use crate::notify::email::{self, Content, Tone};
+use crate::notify::email::Message;
 use crate::notify::mailer::OutboundMail;
 use crate::problem::ApiError;
 
@@ -690,66 +690,40 @@ const PASS_FOOTER: &str = "Locksmith sent this because an owner or admin of your
                            If you did not ask for one, tell your workspace owner.";
 
 /// The email that tells a member they were given a sign-in pass.
-pub fn pass_mail(to: &str, member: Uuid) -> OutboundMail {
+pub(crate) fn pass_mail() -> Message {
     let hours = PASS_LIFE.whole_hours();
-    let title = "You can sign in without a code".to_owned();
-    let body = format!(
-        "An owner or admin of your Locksmith workspace let you sign in to it without an email code for the next \
-         {hours} hours."
-    );
-    let html = email::html(&Content {
-        workspace: "Locksmith".to_owned(),
-        product: "Sign-in pass".to_owned(),
-        icon: None,
-        tone: Tone::Brand,
-        title: title.clone(),
-        body: body.clone(),
-        rows: Vec::new(),
-        href: None,
-        footer: PASS_FOOTER.to_owned(),
-    });
-    let text = format!("Locksmith · Sign-in pass\n\n{title}\n\n{body}\n\n--\n{PASS_FOOTER}\n");
-    OutboundMail {
-        to: to.to_owned(),
-        subject: title,
-        html,
-        text,
-        idempotency_key: format!("sign-in-pass-{member}-{}", Uuid::now_v7()),
-        inline: email::inline_images(),
-    }
+    Message::account(
+        "Sign-in pass",
+        "You can sign in without a code",
+        &format!(
+            "An owner or admin of your Locksmith workspace let you sign in to it without an email code for the next \
+             {hours} hours."
+        ),
+        PASS_FOOTER,
+    )
 }
 
 const FOOTER: &str = "Locksmith sent this because someone signed in with your account or changed a setting \
                       that needs a code. If it was not you, change your password and tell your workspace admin.";
 
 /// The email with the code, in the branded template.
-fn mail(to: &str, code: &str, id: Uuid) -> OutboundMail {
+pub(crate) fn code_mail(code: &str) -> Message {
     let minutes = CODE_LIFE.whole_minutes();
     // The same code finishes a sign-in and confirms a change that needs one (turning codes on): the
     // words fit both.
-    let title = "Your Locksmith code".to_owned();
-    let body =
-        format!("Enter {code} in Locksmith to confirm it is you. It works for {minutes} minutes.");
-    let html = email::html(&Content {
-        workspace: "Locksmith".to_owned(),
-        product: "Security code".to_owned(),
-        icon: None,
-        tone: Tone::Brand,
-        title: title.clone(),
-        body: body.clone(),
-        rows: vec![("Code".to_owned(), code.to_owned())],
-        href: None,
-        footer: FOOTER.to_owned(),
-    });
-    let text = format!("Locksmith · Security code\n\n{title}\n\n{body}\n\n--\n{FOOTER}\n");
-    OutboundMail {
-        to: to.to_owned(),
-        subject: "Your Locksmith code".to_owned(),
-        html,
-        text,
-        idempotency_key: format!("email-code-{id}"),
-        inline: email::inline_images(),
-    }
+    Message::account(
+        "Security code",
+        "Your Locksmith code",
+        &format!(
+            "Enter this code in Locksmith to confirm it is you. It works for {minutes} minutes."
+        ),
+        FOOTER,
+    )
+    .with_code(code)
+}
+
+fn mail(to: &str, code: &str, id: Uuid) -> OutboundMail {
+    code_mail(code).to(to, format!("email-code-{id}"))
 }
 
 #[cfg(test)]

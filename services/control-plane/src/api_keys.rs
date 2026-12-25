@@ -32,8 +32,7 @@ use crate::authz::key_access::{Access, Rule};
 use crate::authz::roles::KeyInUse;
 use crate::caller::Caller;
 use crate::db::sql::{self, PgConnection, Row as _};
-use crate::notify::email::{self, Content, Tone};
-use crate::notify::mailer::OutboundMail;
+use crate::notify::email::{self, Message, Tone};
 use crate::problem::{ApiError, Kind};
 
 /// What a user's key starts with.
@@ -351,7 +350,8 @@ pub(crate) async fn tell(
     let now = crate::notify::iso_millis(time::OffsetDateTime::now_utc());
     let when = email::when(&now, time_zone.as_deref());
     let href = email::console_link(state.emailed_console_url(), "account");
-    let mail = mail(&to, news, (name, last4), &when, from, href);
+    let mail = key_mail(news, (name, last4), &when, from, href)
+        .to(&to, format!("api-key-{}", Uuid::now_v7()));
     if !matches!(
         tokio::time::timeout(MAIL_TIMEOUT, mailer.send(&mail)).await,
         Ok(Ok(()))
@@ -360,14 +360,13 @@ pub(crate) async fn tell(
     }
 }
 
-fn mail(
-    to: &str,
+pub(crate) fn key_mail(
     news: News,
     (name, last4): (&str, &str),
     when: &str,
     from: &Caller,
     href: Option<String>,
-) -> OutboundMail {
+) -> Message {
     let mut rows = vec![
         ("API key".to_owned(), name.to_owned()),
         ("Ends in".to_owned(), last4.to_owned()),
@@ -393,21 +392,11 @@ fn mail(
             Tone::Warning,
         ),
     };
-    email::to_account(
-        to,
-        Content {
-            workspace: "Locksmith".to_owned(),
-            product: "API keys".to_owned(),
-            icon: None,
-            tone,
-            title: title.to_owned(),
-            body: body.to_owned(),
-            rows,
-            href,
-            footer: FOOTER.to_owned(),
-        },
-        "api-key",
-    )
+    let mut mail = Message::account("API keys", title, body, FOOTER)
+        .with_rows(rows)
+        .with_button("Review your API keys", href);
+    mail.content.tone = tone;
+    mail
 }
 
 /// Whether a request carries a key that works. The edge asks before it looks up any id the request names.

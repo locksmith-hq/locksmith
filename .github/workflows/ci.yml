@@ -268,11 +268,12 @@ jobs:
       - run: just test-web ${DESKTOP_FILTER:+"$DESKTOP_FILTER"}
         env:
           DESKTOP_FILTER: ${{ vars.DESKTOP_CI != 'true' && '--filter=!@locksmith/desktop' || '' }}
-      - name: Docs site and form modals in a browser
+      - name: Docs site, form modals and emails in a browser
         working-directory: tests/playwright
         run: npx playwright install --with-deps chromium
       - run: just e2e-docs --trace off
       - run: just e2e-forms --trace off
+      - run: just e2e-emails --trace off
 
   # The desktop app is paused until the repository variable DESKTOP_CI is true; the api-types check still runs
   # (packages/sdk reads them). The job name stays, because it is a required check.

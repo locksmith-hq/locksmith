@@ -297,6 +297,7 @@ export function labelOf(e: { kind: string; attrs?: unknown }): string {
   const attrs = e.attrs as Record<string, { code?: unknown } | undefined> | null;
   if (attrs?.change?.code === "approvers") return "environment.approvers_set";
   if (attrs?.change?.code === "agent_limits") return "environment.agent_limits_set";
+  if (attrs?.change?.code === "comparison") return "environment.comparison_set";
   const approval = attrs?.require_approval?.code;
   if (approval) return approval === "on" ? "environment.approval_on" : "environment.approval_off";
   const tag = attrs?.production?.code;
@@ -659,6 +660,19 @@ export const remote = {
       agent_limits: { limits, agent_identities: agentIdentities },
     });
     return toEnv(now).limits;
+  },
+  /** Which differences between a project's environments are on purpose, by environment name. */
+  async comparison(project: string): Promise<seed.Comparison> {
+    const { environments } = await api!.getEnvironmentComparison(id("project", project));
+    const named = environments.map((e) => ({ ...e, env: envName(project, e.environment_id)! }));
+    return {
+      leftOut: named.filter((e) => !e.compared).map((e) => e.env),
+      notNeeded: Object.fromEntries(named.map((e) => [e.env, e.not_needed])),
+    };
+  },
+  /** Leaves an environment out of the comparison, or says which secrets it does without on purpose. */
+  async setComparison(project: string, env: string, change: Parameters<Client["updateEnvironmentComparison"]>[2]) {
+    await api!.updateEnvironmentComparison(id("project", project), id("env", `${project}/${env}`), change);
   },
   /** The workspace's list for new projects (owners and admins). Existing projects keep their environments. */
   async setDefaultEnvs(envs: seed.DefaultEnv[]) {
@@ -2047,6 +2061,7 @@ const toSecret = (
   // Only owners and admins are told a secret is a decoy; to everyone else it reads like any other.
   decoy: s.decoy === true || undefined,
   cloudRole: s.cloud_role || undefined,
+  dynamic: s.dynamic || undefined,
   grants: grants.map((g) => ({
     agent: agentName.get(g.agent_id) ?? g.agent_id,
     expires: g.expires_at ? secs(g.expires_at) : null,

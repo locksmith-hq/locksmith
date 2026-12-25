@@ -547,6 +547,25 @@ async fn a_replaced_key_ends_now_or_a_little_later() {
     let ledger = w.ledger(alice.org).await;
     let event = ledger.iter().find(|e| e.0 == "api_key.replaced").unwrap();
     assert!(event.3.contains(&id.to_string()) && event.3.contains("new_api_key_id"));
+
+    // The new key may have an expiration of its own.
+    let last = Key::of(&last);
+    let ending = async |days: i64| {
+        w.as_("alice")
+            .org(alice.org)
+            .post(
+                &format!("{KEYS}/{}/replace", last.id),
+                json!({ "expires_in_days": days }),
+            )
+            .await
+    };
+    for refused in [0, 366] {
+        ending(refused).await.expect(StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(last.works(&w).await, StatusCode::OK);
+    ending(12).await.expect(StatusCode::CREATED);
+    let own = "expires_at = created_at + interval '12 days'";
+    assert_eq!(w.count("api_keys", alice.org, own).await, 1);
 }
 
 #[derive(Default)]

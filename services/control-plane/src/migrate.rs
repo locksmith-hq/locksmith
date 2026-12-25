@@ -864,8 +864,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         173,
+        "compare_environments",
+        include_str!("../migrations/0173_compare_environments.sql"),
+    ),
+    (
+        174,
         "api_keys",
-        include_str!("../migrations/0173_api_keys.sql"),
+        include_str!("../migrations/0174_api_keys.sql"),
     ),
 ];
 

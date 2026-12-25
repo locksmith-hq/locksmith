@@ -1522,7 +1522,7 @@ export interface paths {
         put?: never;
         /**
          * Replace an API key
-         * @description Makes a key with the same name, access and length of life as one of yours. The old one ends now, or after `overlap_hours` so that you can change it where it is used. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). `409` for a key that was revoked or replaced.
+         * @description Makes a key with the same name and access as one of yours, for `expires_in_days` or as long as the old one lasted. The old one ends now, or after `overlap_hours` so that you can change it where it is used. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). `409` for a key that was revoked or replaced.
          */
         post: operations["replace_api_key"];
         delete?: never;
@@ -4134,6 +4134,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/comparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which differences between a project's environments are on purpose
+         * @description For whoever has a role on the project. Which secrets each environment has is in the list of secrets.
+         */
+        get: operations["get_environment_comparison"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/connections": {
         parameters: {
             query?: never;
@@ -4186,6 +4206,26 @@ export interface paths {
         head?: never;
         /** Update an environment */
         patch: operations["update_environment"];
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/environments/{environment_id}/comparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Say which differences of an environment are on purpose
+         * @description Names are for whoever may add a secret to the environment; `compared` is for the project's admins.
+         */
+        patch: operations["update_environment_comparison"];
         trace?: never;
     };
     "/v1/projects/{project_id}/environments/{environment_id}/restricted": {
@@ -6004,6 +6044,17 @@ export interface components {
             /** @description The cluster key's X-Wing public half, base64. */
             public_key: string;
         };
+        Comparison: {
+            environments: components["schemas"]["EnvironmentComparison"][];
+        };
+        ComparisonPatch: {
+            /** @description Project admins only. */
+            compared?: boolean | null;
+            /** @description Secrets it should have after all. */
+            needed?: string[];
+            /** @description Secrets this environment does without on purpose. A name no secret of the project has is left out. */
+            not_needed?: string[];
+        };
         /** @description One claim test as shown to callers: `pattern` ends in `*` for a prefix match. */
         ConditionView: {
             claim: string;
@@ -6306,6 +6357,14 @@ export interface components {
             /** @description They hold for agent identities too, not only for users' agents. */
             agent_identities: boolean;
             limits: components["schemas"]["AgentLimits"] | null;
+        };
+        /** @description How one environment takes part in the comparison. */
+        EnvironmentComparison: {
+            /** @description `false`: left out, because its secrets are its own. */
+            compared: boolean;
+            environment_id: string;
+            /** @description Names of the project's secrets it does without on purpose, sorted. One it has all the same is simply there. */
+            not_needed: string[];
         };
         /** @description `PATCH` body of an environment: name, description and the production tag. */
         EnvironmentPatch: {
@@ -9926,6 +9985,11 @@ export interface components {
             approval_id: string;
         };
         ReplaceApiKey: {
+            /**
+             * Format: int32
+             * @description Days until the new key ends, 1 to the workspace's `max_days`. Left out, it lasts as long as the old one did.
+             */
+            expires_in_days?: number | null;
             /**
              * Format: int64
              * @description Hours the old key goes on working: 0, 24 or 168.
@@ -30296,6 +30360,65 @@ export interface operations {
             };
         };
     };
+    get_environment_comparison: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comparison"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_connections: {
         parameters: {
             query?: never;
@@ -30698,6 +30821,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Environment"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_environment_comparison: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+                /** @description Environment id */
+                environment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComparisonPatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentComparison"];
                 };
             };
             /** @description Invalid request */

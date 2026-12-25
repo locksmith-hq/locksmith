@@ -133,6 +133,9 @@ pub struct ReplaceApiKey {
     /// Hours the old key goes on working: 0, 24 or 168.
     #[serde(default)]
     pub overlap_hours: i64,
+    /// Days until the new key ends, 1 to the workspace's `max_days`. Left out, it lasts as long as the old one did.
+    #[serde(default)]
+    pub expires_in_days: Option<i32>,
 }
 
 /// A key somebody found. No `Debug`.
@@ -463,13 +466,10 @@ pub async fn create(
                 if !rules.enabled {
                     return Err(ApiError::new(Kind::Forbidden, OFF));
                 }
-                let days = days.unwrap_or(DEFAULT_DAYS.min(rules.max_days));
-                if days < 1 || days > rules.max_days {
-                    return Err(ApiError::validation(format!(
-                        "`expires_in_days` must be 1 to {}",
-                        rules.max_days
-                    )));
-                }
+                let lasts = lasting(
+                    days.unwrap_or(DEFAULT_DAYS.min(rules.max_days)),
+                    rules.max_days,
+                )?;
                 for project in &projects {
                     projects_of.require_open(c, *project).await?;
                 }
@@ -479,7 +479,7 @@ pub async fn create(
                     access,
                     project_ids: projects.into_iter().collect(),
                     cidrs,
-                    lasts: Duration::days(i64::from(days)),
+                    lasts,
                 };
                 let made = insert(c, org, user, stored, making).await?;
                 let event = audit::api_key_created(user, org.org_id, made.id, made.expires_at);
@@ -504,6 +504,16 @@ pub async fn create(
     )))
 }
 
+/// How long a key of `days` days lasts, in a workspace that allows `max`.
+fn lasting(days: i32, max: i32) -> Result<Duration, ApiError> {
+    if days < 1 || days > max {
+        return Err(ApiError::validation(format!(
+            "`expires_in_days` must be 1 to {max}"
+        )));
+    }
+    Ok(Duration::days(i64::from(days)))
+}
+
 /// `POST /v1/api-keys/{api_key_id}/replace`: a new key in place of an old one.
 #[utoipa::path(
     post,
@@ -511,7 +521,7 @@ pub async fn create(
     operation_id = "replace_api_key",
     tag = "api-keys",
     summary = "Replace an API key",
-    description = "Makes a key with the same name, access and length of life as one of yours. The old one ends now, or after `overlap_hours` so that you can change it where it is used. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). `409` for a key that was revoked or replaced.",
+    description = "Makes a key with the same name and access as one of yours, for `expires_in_days` or as long as the old one lasted. The old one ends now, or after `overlap_hours` so that you can change it where it is used. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). `409` for a key that was revoked or replaced.",
     params(("api_key_id" = Uuid, Path, description = "API key id")),
     request_body = ReplaceApiKey,
     responses(
@@ -558,6 +568,11 @@ pub async fn replace(
                         "This API key was revoked or replaced. Create a new one.",
                     ));
                 }
+                let lasts = match input.expires_in_days {
+                    Some(days) => lasting(days, rules.max_days)?,
+                    None => (before.expires_at - before.created_at)
+                        .min(Duration::days(i64::from(rules.max_days))),
+                };
                 let id = Uuid::now_v7();
                 // First, so that the old key's place is free for the new one.
                 sql::query(
@@ -579,8 +594,7 @@ pub async fn replace(
                     },
                     project_ids: before.project_ids,
                     cidrs: (!before.allowed_cidrs.is_empty()).then_some(before.allowed_cidrs),
-                    lasts: (before.expires_at - before.created_at)
-                        .min(Duration::days(i64::from(rules.max_days))),
+                    lasts,
                 };
                 let made = insert(c, org, user, stored, making).await?;
                 let event = audit::api_key_replaced(user, org.org_id, old, made.id);

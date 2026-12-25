@@ -27,8 +27,7 @@ use crate::caller::Caller;
 use crate::console_sessions::web::{SignInRef, cookie_named, random_token};
 use crate::db::Database;
 use crate::db::sql::{self, PgConnection};
-use crate::notify::email::{self, Content, Tone};
-use crate::notify::mailer::OutboundMail;
+use crate::notify::email::{self, Message};
 use crate::problem::{ApiError, Kind};
 use crate::second_step::SignInKey;
 
@@ -380,12 +379,12 @@ pub(crate) async fn tell(
     let time_zone = time_zone.unwrap_or(None);
     let now = OffsetDateTime::now_utc();
     let mail = new_device_mail(
-        to,
         facts,
         caller,
         &email::when(&crate::notify::iso_millis(now), time_zone.as_deref()),
         email::console_link(state.emailed_console_url(), "account"),
-    );
+    )
+    .to(to, format!("new-device-{}", Uuid::now_v7()));
     if !matches!(
         tokio::time::timeout(MAIL_TIMEOUT, mailer.send(&mail)).await,
         Ok(Ok(()))
@@ -394,22 +393,14 @@ pub(crate) async fn tell(
     }
 }
 
-fn new_device_mail(
-    to: &str,
+pub(crate) fn new_device_mail(
     facts: &Facts,
     caller: &Caller,
     when: &str,
     href: Option<String>,
-) -> OutboundMail {
-    let device = facts.read().name();
-    let title = "New sign-in to your Locksmith account".to_owned();
-    let product = "New device".to_owned();
-    let body = "Your account was signed in to from a browser we have not seen before. If it was you, there is nothing \
-                to do. If it was not, sign that device out under Devices in your user settings, then change the \
-                password of your sign-in service."
-        .to_owned();
+) -> Message {
     let mut rows = vec![
-        ("Device".to_owned(), device),
+        ("Device".to_owned(), facts.read().name()),
         ("When".to_owned(), when.to_owned()),
     ];
     if let Some(ip) = &caller.ip {
@@ -418,21 +409,16 @@ fn new_device_mail(
     if let Some(place) = &caller.location {
         rows.push(("Location".to_owned(), place.clone()));
     }
-    email::to_account(
-        to,
-        Content {
-            workspace: "Locksmith".to_owned(),
-            product,
-            icon: None,
-            tone: Tone::Brand,
-            title,
-            body,
-            rows,
-            href,
-            footer: FOOTER.to_owned(),
-        },
-        "new-device",
+    Message::account(
+        "New device",
+        "New sign-in to your Locksmith account",
+        "Your account was signed in to from a browser we have not seen before. If it was you, there is nothing to do. \
+         If it was not, sign that device out under Devices in your user settings, then change the password of your \
+         sign-in service.",
+        FOOTER,
     )
+    .with_rows(rows)
+    .with_button("Review your devices", href)
 }
 
 #[cfg(test)]
@@ -571,7 +557,7 @@ mod tests {
             ..Caller::default()
         };
         let link = email::console_link(Some("https://console.example.test"), "account");
-        let m = new_device_mail("a@acme.test", &Facts::default(), &caller, "today", link);
+        let m = new_device_mail(&Facts::default(), &caller, "today", link).rendered();
         for part in [
             "Device: An unknown browser",
             "When: today",

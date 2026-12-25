@@ -39,6 +39,7 @@ use crate::auth::OrgBinding;
 use crate::auth::external::{ExternalToken, TrustAnchor};
 use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
+use crate::live::{self, Topic};
 use crate::problem::{ApiError, Kind};
 use crate::scan;
 use crate::workload::{GITHUB_ISSUER, encode_ids, parse_ids};
@@ -46,9 +47,9 @@ use crate::workload::{GITHUB_ISSUER, encode_ids, parse_ids};
 /// The start of a source's handle: what a job names its source by. Not a secret.
 pub const HANDLE_PREFIX: &str = "lscan_";
 const MAX_SOURCES: i64 = 1000;
-/// Findings one report may carry; a longer scan sends several.
-pub const MAX_REPORT: usize = 500;
-/// Findings kept for one source.
+/// Findings one report may carry; a longer scan sends several. With ordinary paths this many fit in a request's body.
+pub const MAX_REPORT: usize = 250;
+/// Open findings kept for one source. Closed ones do not count: a user closes each by hand.
 pub const MAX_FINDINGS: i64 = 10_000;
 const MAX_RULES_OFF: usize = 500;
 const MAX_PATHS: usize = 100;
@@ -147,6 +148,28 @@ impl FindingReason {
     }
 }
 
+/// How sure `smith scan` is that it found a live secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingConfidence {
+    /// A format only that kind of key has.
+    High,
+    /// It looks like a secret beside a name that says so.
+    Medium,
+    /// Likely a sample.
+    Low,
+}
+
+impl FindingConfidence {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+        }
+    }
+}
+
 /// One key found in one repository. Never the key.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ScanFinding {
@@ -166,6 +189,8 @@ pub struct ScanFinding {
     pub commit: Option<String>,
     /// How many places of the repository the last report found it in.
     pub places: i32,
+    /// How sure the scan was: `high`, `medium` or `low`.
+    pub confidence: String,
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -256,6 +281,7 @@ pub struct ReportedFinding {
     pub commit: Option<String>,
     /// How many places it is in.
     pub places: i32,
+    pub confidence: FindingConfidence,
 }
 
 /// What a scan found. No `Debug`.
@@ -267,8 +293,8 @@ pub struct ScanReport {
     /// As in `POST /v1/scan/jobs`.
     #[schema(value_type = String, format = Password, write_only)]
     pub token: ExternalToken,
-    /// Up to 500, each key once. Empty when the scan found nothing.
-    #[schema(max_items = 500)]
+    /// Up to 250, each key once, in a request of at most 100 KB. Empty when the scan found nothing.
+    #[schema(max_items = 250)]
     pub findings: Vec<ReportedFinding>,
 }
 
@@ -472,7 +498,7 @@ pub async fn delete_source(
 
 macro_rules! finding_cols {
     () => {
-        "f.id, f.source_id, s.name AS source, f.rule, f.path, f.line, f.commit, f.places, f.state, f.reason, \
+        "f.id, f.source_id, s.name AS source, f.rule, f.path, f.line, f.commit, f.places, f.confidence, f.state, f.reason, \
          f.decided_by, f.decided_at, f.first_seen_at, f.last_seen_at"
     };
 }
@@ -487,6 +513,7 @@ fn finding_of(r: &PgRow) -> sql::Result<ScanFinding> {
         line: r.try_get("line")?,
         commit: r.try_get("commit")?,
         places: r.try_get("places")?,
+        confidence: r.try_get("confidence")?,
         state: r.try_get("state")?,
         reason: r.try_get("reason")?,
         decided_by: r.try_get("decided_by")?,
@@ -700,7 +727,7 @@ pub async fn set_settings(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                scan::ensure_key(c, &signer, org_id).await?;
+                scan::ensure_settings(c, &signer, org_id).await?;
                 sql::query(
                     "UPDATE scan_settings SET rules_off = $2, ignore_paths = $3, updated_at = now() WHERE org_id = $1",
                 )
@@ -743,15 +770,29 @@ async fn job(
     handle: &str,
     token: &ExternalToken,
 ) -> Result<Job, ApiError> {
+    // The caller learns little; the log says why, so a GitHub outage is told from a badly written workflow.
+    let refused = |ids: Option<(Uuid, Uuid)>, reason: &'static str| {
+        tracing::info!(
+            org_id = ids.map(|(org, _)| tracing::field::display(org)),
+            scan_source_id = ids.map(|(_, source)| tracing::field::display(source)),
+            reason,
+            "scan job refused"
+        );
+    };
     let verifier = state.workload_verifier().ok_or_else(not_configured)?;
     let abuse = state.workload_abuse();
     if peer.is_some_and(|ip| !abuse.allow_source(ip)) {
+        refused(None, "rate_limit_source");
         return Err(ApiError::bare(Kind::TooManyRequests));
     }
     let handle = handle.trim();
-    let (org_id, source_id) =
-        parse_ids(HANDLE_PREFIX, handle).ok_or_else(ApiError::unauthenticated)?;
+    let (org_id, source_id) = parse_ids(HANDLE_PREFIX, handle).ok_or_else(|| {
+        refused(None, "malformed");
+        ApiError::unauthenticated()
+    })?;
+    let ids = Some((org_id, source_id));
     if !abuse.allow_policy(source_id) {
+        refused(ids, "rate_limit_policy");
         return Err(ApiError::bare(Kind::TooManyRequests));
     }
     let (name, issuer, bound): (String, String, Option<String>) = state
@@ -769,7 +810,10 @@ async fn job(
             })
         })
         .await?
-        .ok_or_else(ApiError::unauthenticated)?;
+        .ok_or_else(|| {
+            refused(ids, "unknown_source");
+            ApiError::unauthenticated()
+        })?;
     let claims = verifier
         .verify_external(
             token,
@@ -779,10 +823,14 @@ async fn job(
             },
         )
         .await
-        .map_err(|_| ApiError::unauthenticated())?;
+        .map_err(|r| {
+            refused(ids, r.0);
+            ApiError::unauthenticated()
+        })?;
     let claim = |name: &str| text(&claims.0, name);
     let (Some(repository), Some(repository_id)) = (claim("repository"), claim("repository_id"))
     else {
+        refused(ids, "claims");
         return Err(ApiError::unauthenticated());
     };
     let same = match &bound {
@@ -790,6 +838,7 @@ async fn job(
         None => name.eq_ignore_ascii_case(&repository),
     };
     if !same {
+        refused(ids, "other_repository");
         return Err(ApiError::new(
             Kind::Forbidden,
             "this source is for another repository",
@@ -834,12 +883,9 @@ pub async fn start_job(
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                let key = scan::key(c, &signer, org_id).await?.ok_or_else(|| {
-                    ApiError::new(
-                        Kind::Unavailable,
-                        "this workspace's scanning has to be set up again: add a repository in the console",
-                    )
-                })?;
+                let key = scan::key(c, &signer, org_id)
+                    .await?
+                    .ok_or_else(scan::not_readable)?;
                 let ScanSettings {
                     rules_off,
                     ignore_paths,
@@ -864,12 +910,13 @@ struct Columns {
     lines: Vec<i32>,
     commits: Vec<Option<String>>,
     places: Vec<i32>,
+    confidences: Vec<&'static str>,
 }
 
 fn columns(findings: Vec<ReportedFinding>) -> Result<Columns, ApiError> {
     if findings.len() > MAX_REPORT {
         return Err(ApiError::validation(
-            "`findings` must hold at most 500: send the rest in another report",
+            "`findings` must hold at most 250: send the rest in another report",
         ));
     }
     let mut seen = HashSet::new();
@@ -904,6 +951,7 @@ fn columns(findings: Vec<ReportedFinding>) -> Result<Columns, ApiError> {
         out.lines.push(f.line);
         out.commits.push(f.commit);
         out.places.push(f.places);
+        out.confidences.push(f.confidence.as_str());
     }
     Ok(out)
 }
@@ -960,10 +1008,11 @@ async fn store(c: &mut PgConnection, job: &Job, found: &Columns) -> Result<ScanR
     }
     let new: i64 = sql::query_scalar(
         "WITH kept AS ( \
-             INSERT INTO scan_findings AS f (org_id, source_id, fingerprint, rule, path, line, commit, places) \
-             SELECT $1, $2, x.* FROM unnest($3::bytea[], $4::text[], $5::text[], $6::int[], $7::text[], $8::int[]) x \
+             INSERT INTO scan_findings AS f (org_id, source_id, fingerprint, rule, path, line, commit, places, confidence) \
+             SELECT $1, $2, x.* \
+             FROM unnest($3::bytea[], $4::text[], $5::text[], $6::int[], $7::text[], $8::int[], $9::text[]) x \
              ON CONFLICT (org_id, source_id, fingerprint) \
-             DO UPDATE SET places = excluded.places, last_seen_at = now() \
+             DO UPDATE SET places = excluded.places, confidence = excluded.confidence, last_seen_at = now() \
              RETURNING f.xmax = 0 AS new) \
          SELECT count(*) FROM kept WHERE new",
     )
@@ -975,18 +1024,20 @@ async fn store(c: &mut PgConnection, job: &Job, found: &Columns) -> Result<ScanR
     .bind(&found.lines)
     .bind(&found.commits)
     .bind(&found.places)
+    .bind(&found.confidences)
     .fetch_one(&mut *c)
     .await?;
-    let (total, open): (i64, i64) = sql::query_as(
-        "SELECT count(*), count(*) FILTER (WHERE state = 'open') FROM scan_findings WHERE source_id = $1",
+    let open: i64 = sql::query_scalar(
+        "SELECT count(*) FROM scan_findings WHERE source_id = $1 AND state = 'open'",
     )
     .bind(job.source_id)
     .fetch_one(&mut *c)
     .await?;
-    if new > 0 && total > MAX_FINDINGS {
+    live::note(job.org_id, Topic::Syncs);
+    if new > 0 && open > MAX_FINDINGS {
         return Err(ApiError::conflict(
-            "this repository has more than 10000 findings: leave paths out in the scanning settings, or turn off the \
-             rule that finds them",
+            "this repository has more than 10000 open findings: close some, or leave paths out in the scanning \
+             settings, or turn off the rule that finds them",
         ));
     }
     let closed: Vec<Vec<u8>> = sql::query_scalar(

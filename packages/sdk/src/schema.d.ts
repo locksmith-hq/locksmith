@@ -6249,6 +6249,11 @@ export interface components {
              */
             require_approval?: boolean | null;
         };
+        /**
+         * @description How sure `smith scan` is that it found a live secret.
+         * @enum {string}
+         */
+        FindingConfidence: "high" | "medium" | "low";
         /** @description What a user makes of a finding. */
         FindingDecision: {
             reason?: components["schemas"]["FindingReason"] | null;
@@ -9196,6 +9201,8 @@ export interface components {
             items: {
                 /** @description The oldest commit that holds it, when it was found in history. */
                 commit?: string | null;
+                /** @description How sure the scan was: `high`, `medium` or `low`. */
+                confidence: string;
                 /** Format: date-time */
                 decided_at?: string | null;
                 decided_by?: string | null;
@@ -9815,6 +9822,7 @@ export interface components {
         };
         ReportedFinding: {
             commit?: string | null;
+            confidence: components["schemas"]["FindingConfidence"];
             /** @description HMAC-SHA-256 of the key found, 64 hex characters. */
             fingerprint: string;
             /** Format: int32 */
@@ -9945,6 +9953,8 @@ export interface components {
         ScanFinding: {
             /** @description The oldest commit that holds it, when it was found in history. */
             commit?: string | null;
+            /** @description How sure the scan was: `high`, `medium` or `low`. */
+            confidence: string;
             /** Format: date-time */
             decided_at?: string | null;
             decided_by?: string | null;
@@ -9991,7 +10001,7 @@ export interface components {
         };
         /** @description What a scan found. No `Debug`. */
         ScanReport: {
-            /** @description Up to 500, each key once. Empty when the scan found nothing. */
+            /** @description Up to 250, each key once, in a request of at most 100 KB. Empty when the scan found nothing. */
             findings: components["schemas"]["ReportedFinding"][];
             /** @description The source's handle (`lscan_...`). */
             source: string;

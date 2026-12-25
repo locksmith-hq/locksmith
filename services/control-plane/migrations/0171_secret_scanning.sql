@@ -47,6 +47,8 @@ CREATE TABLE scan_findings (
     line          integer     NOT NULL CHECK (line >= 0),
     commit        text        CHECK (commit ~ '^[0-9a-f]{40,64}$'),
     places        integer     NOT NULL DEFAULT 1 CHECK (places > 0),
+    -- How sure the scan was that it is a live secret.
+    confidence    text        NOT NULL CHECK (confidence IN ('high', 'medium', 'low')),
     state         text        NOT NULL DEFAULT 'open',
     reason        text,
     decided_by    uuid        REFERENCES users (id),
@@ -79,7 +81,7 @@ GRANT SELECT, INSERT ON scan_settings, scan_findings TO locksmith_app;
 GRANT SELECT, INSERT, DELETE ON scan_sources TO locksmith_app;
 GRANT UPDATE (sealed_key, rules_off, ignore_paths, updated_at) ON scan_settings TO locksmith_app;
 GRANT UPDATE (name, repository_id, last_report_at, last_commit) ON scan_sources TO locksmith_app;
-GRANT UPDATE (places, state, reason, decided_by, decided_at, last_seen_at) ON scan_findings TO locksmith_app;
+GRANT UPDATE (places, confidence, state, reason, decided_by, decided_at, last_seen_at) ON scan_findings TO locksmith_app;
 
 -- The workspaces with a fingerprint key, a page at a time and by id only: replacing the server's account key seals each
 -- one again (as `authenticator_owners` in 0164).

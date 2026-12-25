@@ -15,6 +15,7 @@ use ls_control_plane::auth::external::{DEFAULT_MAX_LIFETIME, ExternalVerifier};
 use ls_control_plane::auth::issuers::{IssuerAccess, IssuerRegistry};
 use ls_control_plane::authenticator::reseal_all;
 use ls_control_plane::db::{PoolSettings, sql};
+use ls_control_plane::live::{LiveBus, Topic};
 use p256::pkcs8::EncodePrivateKey as _;
 use serde_json::{Value, json};
 use sqlx_core::connection::Connection as _;
@@ -37,6 +38,7 @@ struct Ci {
     org: Uuid,
     issuer: MockServer,
     key: p256::ecdsa::SigningKey,
+    live: LiveBus,
 }
 
 impl Ci {
@@ -64,17 +66,22 @@ impl Ci {
                 .mount(&issuer)
                 .await;
         }
-        let w = World::start_with(|state| {
-            state
-                .with_agent_signer(signer(&[0x5a]))
-                .with_workload_verifier(ExternalVerifier::new(
-                    IssuerRegistry::new(IssuerAccess {
-                        allow_private_hosts: true,
-                    })
-                    .unwrap(),
-                    DEFAULT_MAX_LIFETIME,
-                ))
-        })
+        let live = LiveBus::default();
+        let bus = live.clone();
+        let w = World::start_on(
+            |state| {
+                state
+                    .with_agent_signer(signer(&[0x5a]))
+                    .with_workload_verifier(ExternalVerifier::new(
+                        IssuerRegistry::new(IssuerAccess {
+                            allow_private_hosts: true,
+                        })
+                        .unwrap(),
+                        DEFAULT_MAX_LIFETIME,
+                    ))
+            },
+            move |pg| pg.app_db(PoolSettings::default()).with_live(bus),
+        )
         .await;
         let made = w
             .as_("alice")
@@ -87,6 +94,7 @@ impl Ci {
             org,
             issuer,
             key,
+            live,
         }
     }
 
@@ -174,7 +182,7 @@ impl Ci {
 fn found(fingerprint: &str) -> Value {
     json!({
         "fingerprint": fingerprint, "rule": "aws-access-token", "path": "src/main.rs", "line": 12,
-        "commit": COMMIT, "places": 2,
+        "commit": COMMIT, "places": 2, "confidence": "medium",
     })
 }
 
@@ -190,10 +198,15 @@ async fn a_job_reports_what_it_found_and_a_user_closes_it() {
     assert_eq!(B64.decode(key).unwrap().len(), 32);
     assert_eq!(job.body["rules_off"], json!([]));
 
+    let mut live = ci.live.subscribe();
     let first = ci
         .report(&handle, &token, json!([found(PRINT), found(OTHER)]))
         .await
         .expect(StatusCode::OK);
+    // Open consoles hear of it.
+    let told = live.try_recv().unwrap();
+    assert_eq!(told.org_id, ci.org);
+    assert!(told.topics.contains(&Topic::Syncs));
     assert_eq!(first.body, json!({ "new": 2, "open": 2, "closed": [] }));
     // The same scan again adds nothing.
     let again = ci
@@ -217,6 +230,7 @@ async fn a_job_reports_what_it_found_and_a_user_closes_it() {
             &json!(2)
         )
     );
+    assert_eq!(one["confidence"], "medium");
     assert!(one.get("fingerprint").is_none());
 
     let source = &ci.sources().await[0];
@@ -394,6 +408,7 @@ async fn a_report_is_checked_before_anything_is_kept() {
         with("path", json!("a\nb")),
         with("line", json!(-1)),
         with("places", json!(0)),
+        with("confidence", json!("certain")),
         with("commit", json!("main")),
         // There is no field for the key itself.
         with("secret", json!("x")),
@@ -402,10 +417,63 @@ async fn a_report_is_checked_before_anything_is_kept() {
             .await
             .expect(StatusCode::BAD_REQUEST);
     }
-    let many: Vec<Value> = (0..501).map(|n| found(&format!("{n:064x}"))).collect();
-    let r = ci.report(&handle, &token, json!(many)).await;
-    assert!(r.status.is_client_error(), "{}", r.status);
+    let many = |n: usize| -> Value {
+        (0..n)
+            .map(|n| {
+                let mut f = found(&format!("{n:064x}"));
+                f["path"] = json!(format!(
+                    "services/billing/{}/settings.production.yaml",
+                    "x".repeat(60)
+                ));
+                f
+            })
+            .collect()
+    };
+    ci.report(&handle, &token, many(251))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
     assert!(ci.findings("").await.is_empty());
+    let r = ci
+        .report(&handle, &token, many(250))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["new"], 250);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_repository_takes_new_findings_once_some_are_closed() {
+    let ci = Ci::start().await;
+    let (_, handle) = ci.source("acme/api").await;
+    let token = ci.token(&handle, "acme/api", "42");
+    let sql = |text: &'static str| {
+        let pg = &ci.w.pg;
+        async move {
+            let mut c = pg.admin().await;
+            sql::query(text).execute(&mut c).await.unwrap();
+            c.close().await.unwrap();
+        }
+    };
+    sql(
+        "INSERT INTO scan_findings (org_id, source_id, fingerprint, rule, path, line, confidence) \
+         SELECT s.org_id, s.id, sha256(n::text::bytea), 'aws-access-token', 'a', 1, 'high' \
+         FROM scan_sources s, generate_series(1, 10000) n",
+    )
+    .await;
+    let r = ci
+        .report(&handle, &token, json!([found(PRINT)]))
+        .await
+        .expect(StatusCode::CONFLICT);
+    assert!(r.text.contains("close some"), "{}", r.text);
+    sql(
+        "UPDATE scan_findings SET state = 'not_a_secret', reason = 'example' \
+         WHERE fingerprint = sha256('1'::bytea)",
+    )
+    .await;
+    let r = ci
+        .report(&handle, &token, json!([found(PRINT)]))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(r.body["new"], 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -508,7 +576,22 @@ async fn replacing_the_signing_key_keeps_the_fingerprints() {
         .job(&handle, &token)
         .await
         .expect(StatusCode::SERVICE_UNAVAILABLE);
-    assert!(r.text.contains("add a repository"), "{}", r.text);
+    assert!(r.text.contains("try again"), "{}", r.text);
+    // Nor does it make a new one while a repository's findings hang on it.
+    let alice = || ci.w.as_("alice").org(ci.org);
+    let moved = sealed().await;
+    alice()
+        .post("/v1/scan/sources", json!({ "name": "acme/web" }))
+        .await
+        .expect(StatusCode::SERVICE_UNAVAILABLE);
+    alice()
+        .put(
+            "/v1/scan/settings",
+            json!({ "rules_off": [], "ignore_paths": [] }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(sealed().await, moved);
 
     // Back under the first key, the job gets the same fingerprints as before.
     let back = Arc::new(signer(&[0x5a, 0x11]));
@@ -519,4 +602,18 @@ async fn replacing_the_signing_key_keeps_the_fingerprints() {
         ci.job(&handle, &token).await.expect(StatusCode::OK).body,
         before
     );
+
+    // A key that is lost for good is made anew once no repository is left.
+    let lost = Arc::new(signer(&[0x22, 0x5a]));
+    reseal_all(&ci.w.pg.app_db(PoolSettings::default()), lost)
+        .await
+        .unwrap();
+    let source = ci.sources().await[0]["id"].as_str().unwrap().to_owned();
+    alice()
+        .delete(&format!("/v1/scan/sources/{source}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let (_, handle) = ci.source("acme/api").await;
+    let token = ci.token(&handle, "acme/api", "42");
+    ci.job(&handle, &token).await.expect(StatusCode::OK);
 }

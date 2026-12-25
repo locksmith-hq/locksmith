@@ -81,34 +81,57 @@ pub(crate) async fn key(
     Ok(None)
 }
 
-/// Gives the workspace a key unless it has one that opens. A key nothing opens any more is replaced: its fingerprints
-/// can never be made again, so the next report lists what it finds anew.
+/// Gives the workspace its row of settings, with a key, unless it has one.
+pub(crate) async fn ensure_settings(
+    c: &mut PgConnection,
+    signer: &AgentTokenSigner,
+    org_id: Uuid,
+) -> Result<(), ApiError> {
+    let new = SecretKey32::random().map_err(|_| ApiError::bare(Kind::Internal))?;
+    sql::query(
+        "INSERT INTO scan_settings (org_id, sealed_key) VALUES ($1, $2) ON CONFLICT (org_id) DO NOTHING",
+    )
+    .bind(org_id)
+    .bind(seal(signer.account_key(), org_id, &new)?)
+    .execute(&mut *c)
+    .await?;
+    Ok(())
+}
+
+/// Gives the workspace a key that opens, or refuses. A key this server cannot open may still be good: another server
+/// can already have the new account key while the old one is being replaced. So it is made anew only when no source is
+/// left whose findings it would orphan.
 pub(crate) async fn ensure_key(
     c: &mut PgConnection,
     signer: &AgentTokenSigner,
     org_id: Uuid,
 ) -> Result<(), ApiError> {
+    ensure_settings(c, signer, org_id).await?;
     if key(c, signer, org_id).await?.is_some() {
         return Ok(());
     }
     let new = SecretKey32::random().map_err(|_| ApiError::bare(Kind::Internal))?;
-    // Two first sources at once: the second waits for the first one's row, then must not replace its key.
-    let made = sql::query(
-        "INSERT INTO scan_settings (org_id, sealed_key) VALUES ($1, $2) ON CONFLICT (org_id) DO NOTHING",
+    let replaced = sql::query(
+        "UPDATE scan_settings SET sealed_key = $2 WHERE org_id = $1 AND NOT EXISTS (SELECT 1 FROM scan_sources)",
     )
     .bind(org_id)
     .bind(seal(signer.account_key(), org_id, &new)?)
     .execute(&mut *c)
     .await?
     .rows_affected();
-    if made == 0 && key(c, signer, org_id).await?.is_none() {
-        sql::query("UPDATE scan_settings SET sealed_key = $2 WHERE org_id = $1")
-            .bind(org_id)
-            .bind(seal(signer.account_key(), org_id, &new)?)
-            .execute(&mut *c)
-            .await?;
+    if replaced == 0 {
+        return Err(not_readable());
     }
     Ok(())
+}
+
+/// The workspace has a key and this server cannot open it.
+pub(crate) fn not_readable() -> ApiError {
+    ApiError::new(
+        Kind::Unavailable,
+        "this server cannot read the workspace's scanning key: try again in a few minutes, and if that does not help, \
+         remove every repository under Security > Sources and add them again",
+    )
 }
 
 /// The key a job of `source_id` makes its fingerprints with.

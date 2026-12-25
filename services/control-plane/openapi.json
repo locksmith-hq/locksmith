@@ -3967,6 +3967,15 @@
         },
         "type": "object"
       },
+      "FindingConfidence": {
+        "description": "How sure `smith scan` is that it found a live secret.",
+        "enum": [
+          "high",
+          "medium",
+          "low"
+        ],
+        "type": "string"
+      },
       "FindingDecision": {
         "additionalProperties": false,
         "description": "What a user makes of a finding.",
@@ -12101,6 +12110,10 @@
                     "null"
                   ]
                 },
+                "confidence": {
+                  "description": "How sure the scan was: `high`, `medium` or `low`.",
+                  "type": "string"
+                },
                 "decided_at": {
                   "format": "date-time",
                   "type": [
@@ -12169,6 +12182,7 @@
                 "path",
                 "line",
                 "places",
+                "confidence",
                 "state",
                 "first_seen_at",
                 "last_seen_at"
@@ -13959,6 +13973,9 @@
               "null"
             ]
           },
+          "confidence": {
+            "$ref": "#/components/schemas/FindingConfidence"
+          },
           "fingerprint": {
             "description": "HMAC-SHA-256 of the key found, 64 hex characters.",
             "type": "string"
@@ -13984,7 +14001,8 @@
           "rule",
           "path",
           "line",
-          "places"
+          "places",
+          "confidence"
         ],
         "type": "object"
       },
@@ -14271,6 +14289,10 @@
               "null"
             ]
           },
+          "confidence": {
+            "description": "How sure the scan was: `high`, `medium` or `low`.",
+            "type": "string"
+          },
           "decided_at": {
             "format": "date-time",
             "type": [
@@ -14339,6 +14361,7 @@
           "path",
           "line",
           "places",
+          "confidence",
           "state",
           "first_seen_at",
           "last_seen_at"
@@ -14399,11 +14422,11 @@
         "description": "What a scan found. No `Debug`.",
         "properties": {
           "findings": {
-            "description": "Up to 500, each key once. Empty when the scan found nothing.",
+            "description": "Up to 250, each key once, in a request of at most 100 KB. Empty when the scan found nothing.",
             "items": {
               "$ref": "#/components/schemas/ReportedFinding"
             },
-            "maxItems": 500,
+            "maxItems": 250,
             "type": "array"
           },
           "source": {

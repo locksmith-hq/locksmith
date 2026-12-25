@@ -339,15 +339,15 @@ pub mod kind {
     pub const SHARE_REVOKED: Code = Code::new("share.revoked");
     /// A Kubernetes cluster that pulls an environment's secrets was added or removed: `project_id`, `environment_id`
     /// and `cluster_id`. Never its name or token.
+    pub const KUBERNETES_CLUSTER_ADDED: Code = Code::new("kubernetes.cluster_added");
+    pub const KUBERNETES_CLUSTER_REMOVED: Code = Code::new("kubernetes.cluster_removed");
+    /// A cluster got a secret version for the first time: the ids above, `secret_id` and `version`. Never the value.
+    pub const KUBERNETES_DELIVERED: Code = Code::new("kubernetes.delivered");
     /// Secret scanning: a repository was added or removed, a user closed or reopened a finding, the settings changed.
     pub const SCAN_SOURCE_ADDED: Code = Code::new("scan.source_added");
     pub const SCAN_SOURCE_REMOVED: Code = Code::new("scan.source_removed");
     pub const SCAN_FINDING_DECIDED: Code = Code::new("scan.finding_decided");
     pub const SCAN_SETTINGS_CHANGED: Code = Code::new("scan.settings_changed");
-    pub const KUBERNETES_CLUSTER_ADDED: Code = Code::new("kubernetes.cluster_added");
-    pub const KUBERNETES_CLUSTER_REMOVED: Code = Code::new("kubernetes.cluster_removed");
-    /// A cluster got a secret version for the first time: the ids above, `secret_id` and `version`. Never the value.
-    pub const KUBERNETES_DELIVERED: Code = Code::new("kubernetes.delivered");
     /// A connection to another system (secrets-provider integrations) was added, changed or removed. Targets the
     /// org and records `project_id`, `connection_id` and `provider`; never a sign-in value or the secrets it names.
     pub const INTEGRATION_CONNECTION_CREATED: Code = Code::new("integration.connection_created");

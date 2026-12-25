@@ -10,11 +10,11 @@ export type { AccountAccess, GiveAccountAccess, ServiceAccount, ServiceAccountTr
 export const PLATFORMS = [
   ["github", "GitHub Actions"],
   ["gitlab", "GitLab CI/CD"],
+  ["hcp_terraform", "HCP Terraform"],
   ["oidc", "Other OIDC issuer"],
 ] as const;
 export type Platform = (typeof PLATFORMS)[number][0];
-export const platformName = (p: Trusted["platform"]) =>
-  p === "hcp_terraform" ? "HCP Terraform" : PLATFORMS.find(([id]) => id === p)![1];
+export const platformName = (p: Trusted["platform"]) => PLATFORMS.find(([id]) => id === p)![1];
 
 /** What the trust form holds, by field. */
 export interface TrustFields {
@@ -27,6 +27,10 @@ export interface TrustFields {
   branch: string;
   issuer: string;
   subject: string;
+  organizationId: string;
+  workspaceId: string;
+  /** `plan` or `apply`: a trust is for one of them. */
+  runPhase: string;
 }
 export const NO_TRUST: TrustFields = {
   platform: "",
@@ -37,6 +41,9 @@ export const NO_TRUST: TrustFields = {
   branch: "",
   issuer: "",
   subject: "",
+  organizationId: "",
+  workspaceId: "",
+  runPhase: "",
 };
 
 const NUMBER = /^\d{1,20}$/;
@@ -59,6 +66,13 @@ export function trustProblems(f: TrustFields): Partial<Record<keyof TrustFields,
     if (!https(f.issuer.trim())) out.issuer = "Enter the issuer's https:// address.";
     if (!f.subject.trim()) out.subject = "Enter the exact sub claim of the token.";
     exact("subject");
+    return out;
+  }
+  if (f.platform === "hcp_terraform") {
+    if (!/^org-[A-Za-z0-9]+$/.test(f.organizationId.trim())) out.organizationId = "Enter the ID that starts with org-.";
+    if (!/^ws-[A-Za-z0-9]+$/.test(f.workspaceId.trim())) out.workspaceId = "Enter the ID that starts with ws-.";
+    if (!f.runPhase) out.runPhase = "Choose plan or apply.";
+    if (f.issuer.trim() && !https(f.issuer.trim())) out.issuer = "Enter an https:// address.";
     return out;
   }
   if (f.platform === "github") {
@@ -85,6 +99,14 @@ export function trustedOf(f: TrustFields): Trusted {
     return { platform: "github", repository: v("repository"), repository_id: v("repositoryId"), ...place };
   if (f.platform === "gitlab")
     return { platform: "gitlab", project_id: v("projectId"), issuer: v("issuer") || null, ...place };
+  if (f.platform === "hcp_terraform")
+    return {
+      platform: "hcp_terraform",
+      organization_id: v("organizationId"),
+      workspace_id: v("workspaceId"),
+      run_phase: f.runPhase === "apply" ? "apply" : "plan",
+      issuer: v("issuer") || null,
+    };
   return { platform: "oidc", issuer: v("issuer"), subject: v("subject") };
 }
 
@@ -118,7 +140,7 @@ const yaml = (s: string) =>
 export function setupLines(
   trust: Pick<ServiceAccountTrust, "handle" | "audience" | "trusted">,
   where: { project: string; env: string } | undefined,
-): { language: "yaml" | "bash"; text: string } {
+): { language: "yaml" | "bash" | "hcl"; text: string } {
   const run = `smith run --server --project ${word(where?.project ?? "PROJECT")} --env ${word(where?.env ?? "ENVIRONMENT")} -- ./deploy.sh`;
   // The job must call the address its token is made for.
   const url = trust.audience.replace(/\/v1\/oauth$/, "");
@@ -160,6 +182,17 @@ export function setupLines(
         "  script:",
         "    - |",
         `      ${run}`,
+      ].join("\n"),
+    };
+  if (t.platform === "hcp_terraform")
+    return {
+      language: "hcl",
+      text: [
+        'provider "locksmith" {',
+        `  address     = ${JSON.stringify(url)}`,
+        `  ${t.run_phase === "plan" ? "plan_trust " : "apply_trust"} = "${trust.handle}"`,
+        `  # ${t.run_phase === "plan" ? "apply_trust = the trust you add for apply" : "plan_trust  = the trust you add for plan"}`,
+        "}",
       ].join("\n"),
     };
   return {

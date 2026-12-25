@@ -13,9 +13,10 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  # A newer push cancels a pull request's run. Outside pull requests the group is the commit: GitHub cancels a
-  # queued run when another joins its group, so a group per branch would drop merges that land close together.
+  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.sha }}
+  # A newer push cancels a pull request's run. On main a run that started finishes, and of the merges that wait
+  # behind it only the newest runs: it holds the others. One run for each merge left main hours behind on a busy day
+  # and pull requests waiting for the same runners. A failure is then in one of the merges since the last run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

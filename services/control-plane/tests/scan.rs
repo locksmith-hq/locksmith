@@ -430,6 +430,29 @@ async fn only_the_repositorys_own_job_is_believed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_token_that_cannot_be_checked_now_is_not_called_wrong() {
+    // GitHub gives nothing, or gives everything but its keys.
+    for discovered in [false, true] {
+        let ci = Ci::start().await;
+        let (_, handle) = ci.source("acme/api").await;
+        let token = ci.token(&handle, "acme/api", "42");
+        ci.issuer.reset().await;
+        if discovered {
+            let url = ci.issuer.uri();
+            let body = json!({ "issuer": url, "jwks_uri": format!("{url}/jwks") });
+            Mock::given(method("GET"))
+                .and(path("/.well-known/openid-configuration"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&ci.issuer)
+                .await;
+        }
+        ci.job(&handle, &token)
+            .await
+            .expect(StatusCode::SERVICE_UNAVAILABLE);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_report_is_checked_before_anything_is_kept() {
     let ci = Ci::start().await;
     let (_, handle) = ci.source("acme/api").await;

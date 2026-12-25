@@ -620,3 +620,63 @@ async fn versions_sealed_by_the_gateway_are_stored_for_all_the_secrets_or_for_no
         .count();
     assert_eq!(saved, 2, "{ledger:?}");
 }
+
+#[tokio::test]
+async fn a_value_a_private_build_keeps_itself_is_checked_and_opened_with_the_workspaces_key() {
+    use ls_control_plane::api::sealed_versions::{Checked, SealedVersion, check, material};
+    use ls_control_plane::problem::{ApiError, Kind};
+
+    let s = setup("sealed-elsewhere").await;
+    let (org, id) = (s.org, Uuid::new_v4());
+    let (status, key) =
+        s.gw.call(
+            org,
+            Method::GET,
+            &format!("/internal/v1/environments/{org}/reseal-key"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{key}");
+    let key: Uuid = key["key_id"].as_str().unwrap().parse().unwrap();
+    let sealed = |key: Uuid, alg: u8| SealedVersion {
+        secret_id: id,
+        version: 1,
+        key_id: key,
+        ciphertext: blob(1, "0198c0de-0000-7000-8000-00000000d0d0", 72),
+        wrapped_dek: blob(alg, &key.to_string(), 1188),
+    };
+    let db = s.w.pg.app_db(Default::default());
+    let checked = async |v: SealedVersion| {
+        db.with_org(org, move |c| {
+            Box::pin(async move { check(c, org, v).await })
+        })
+        .await
+        .map_err(|e: ApiError| e.kind)
+    };
+    let refused = checked(sealed(Uuid::now_v7(), 4)).await.err();
+    assert!(matches!(refused, Some(Kind::Conflict)));
+    let refused = checked(sealed(key, 3)).await.err();
+    assert!(matches!(refused, Some(Kind::Validation)));
+
+    let kept = checked(sealed(key, 4)).await.unwrap();
+    assert_eq!(kept.key_id, format!("seal:{key}"));
+    let opened = async |org: Uuid, kept: Checked| {
+        db.with_org(org, move |c| {
+            Box::pin(async move { material(c, id, 1, &kept).await })
+        })
+        .await
+        .map(|m| serde_json::to_value(m).unwrap())
+        .map_err(|e: ApiError| e.kind)
+    };
+    let answer = opened(org, checked(sealed(key, 4)).await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(answer["secret_id"], id.to_string());
+    assert_eq!(answer["key_id"], format!("seal:{key}"));
+    assert_eq!(answer["seal_key"]["environment_id"], org.to_string());
+    assert_eq!(answer["seal_key"]["wrap_key_id"], "gateway:v1");
+    assert!(
+        matches!(opened(Uuid::now_v7(), kept).await, Err(Kind::NotFound)),
+        "another workspace has no such key"
+    );
+}

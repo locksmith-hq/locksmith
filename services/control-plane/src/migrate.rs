@@ -877,6 +877,16 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "secret_scanning",
         include_str!("../migrations/0175_secret_scanning.sql"),
     ),
+    (
+        177,
+        "notification_channel_failing",
+        include_str!("../migrations/0177_notification_channel_failing.sql"),
+    ),
+    (
+        182,
+        "scan_secret_marks",
+        include_str!("../migrations/0182_scan_secret_marks.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

@@ -1,23 +1,27 @@
-use tauri_build::{AppManifest, Attributes};
+use tauri_build::{AppManifest, Attributes, DefaultPermissionRule, InlinedPlugin};
 
-/// Every command the webview may invoke. Each gets an `allow-<name>` permission, and
-/// `capabilities/default.json` lists exactly these (design D1).
-const COMMANDS: &[&str] = &[
-    "status",
-    "lock",
-    "unlock_secure",
-    "revoke",
-    "audit_list",
-    "audit_verify",
-    "key_names",
-    "put_secret_secure",
-    "token_list",
-    "token_revoke",
-    "relay_info",
-    "sign_in",
-    "sign_out",
-    "auth_status",
-];
+/// Every command of the shell the webview may call. Each gets an `allow-<name>` permission, and
+/// `capabilities/default.json` lists exactly these.
+const COMMANDS: &[&str] = &["sign_in", "sign_out", "session", "choose_workspace", "api"];
+
+/// The parts of the app that own a folder in `src/`. Each is a Tauri plugin whose commands are listed in its own
+/// `commands.txt`, one per line, so adding a command changes nothing outside that folder.
+const PARTS: &[&str] = &["agents", "findings", "presence", "settings"];
+
+fn part(name: &'static str) -> InlinedPlugin {
+    let file = format!("src/{name}/commands.txt");
+    println!("cargo:rerun-if-changed={file}");
+    let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("read {file}: {e}"));
+    let commands: Vec<&'static str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| &*l.to_owned().leak())
+        .collect();
+    InlinedPlugin::new()
+        .commands(commands.leak())
+        .default_permission(DefaultPermissionRule::AllowAllCommands)
+}
 
 fn main() {
     // `generate_context!` embeds `../dist`. Rust-only builds (cargo test/clippy in CI) run
@@ -32,6 +36,9 @@ fn main() {
         )
         .expect("write ../dist/index.html");
     }
-    tauri_build::try_build(Attributes::new().app_manifest(AppManifest::new().commands(COMMANDS)))
-        .expect("tauri build script");
+    let mut attributes = Attributes::new().app_manifest(AppManifest::new().commands(COMMANDS));
+    for name in PARTS {
+        attributes = attributes.plugin(name, part(name));
+    }
+    tauri_build::try_build(attributes).expect("tauri build script");
 }

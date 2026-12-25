@@ -3,7 +3,7 @@
 // line; when a section is ready to grow (pricing, docs, customers), add its words here and its file to App.tsx.
 //
 // The names, ids and times inside the product pictures (the hero's pieces, the app window, the secrets table)
-// are made up for the picture. They follow the desktop app's own demo data in apps/desktop/src/mock.ts.
+// are made up for the picture.
 
 export const REPO = "https://github.com/locksmith-hq/locksmith";
 export const DOCS = "https://docs.withlocksmith.com/";

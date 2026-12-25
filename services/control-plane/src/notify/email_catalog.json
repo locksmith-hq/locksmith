@@ -12,7 +12,7 @@
         "action": "Join the workspace",
         "workspace": "Acme",
         "product": "Invite",
-        "icon": null,
+        "icon": "invite",
         "tone": "brand",
         "title": "Join Acme on Locksmith",
         "body": "Olivia Owner invited you to the Acme workspace on Locksmith. Open this link and create your account with this email address to join the workspace. It works once, for 7 days.",
@@ -26,7 +26,7 @@
         "action": "Join the workspace",
         "workspace": "Locksmith",
         "product": "Invite",
-        "icon": null,
+        "icon": "invite",
         "tone": "brand",
         "title": "You are invited to Locksmith",
         "body": "Open this link and create your account with this email address to join the workspace. It works once, for 7 days.",
@@ -50,7 +50,7 @@
         "code": "042917",
         "workspace": "Your account",
         "product": "Security code",
-        "icon": null,
+        "icon": "shield",
         "tone": "brand",
         "title": "Your Locksmith code",
         "body": "Enter this code in Locksmith to confirm it is you. It works for 10 minutes.",
@@ -73,7 +73,7 @@
         "action": "Choose a new password",
         "workspace": "Your account",
         "product": "Password reset",
-        "icon": null,
+        "icon": "lock",
         "tone": "brand",
         "title": "Reset your Locksmith password",
         "body": "Open this link to choose a new password. It works once, for 60 minutes.",
@@ -96,7 +96,7 @@
         "action": "Open in Locksmith",
         "workspace": "Your account",
         "product": "Password changed",
-        "icon": null,
+        "icon": "lock",
         "tone": "brand",
         "title": "Your Locksmith password was changed",
         "body": "The password of your Locksmith account was just changed with a reset link, and you were signed out everywhere.",
@@ -119,7 +119,7 @@
         "action": "Review your devices",
         "workspace": "Your account",
         "product": "New device",
-        "icon": null,
+        "icon": "monitor",
         "tone": "brand",
         "title": "New sign-in to your Locksmith account",
         "body": "Your account was signed in to from a browser we have not seen before. If it was you, there is nothing to do. If it was not, sign that device out under Devices in your user settings, then change the password of your sign-in service.",
@@ -159,7 +159,7 @@
         "action": "Open in Locksmith",
         "workspace": "Your account",
         "product": "Sign-in method added",
-        "icon": null,
+        "icon": "sign-in",
         "tone": "brand",
         "title": "You can now sign in to Locksmith with Google",
         "body": "Someone signed in with Google using this email address, so it was added as a way into your Locksmith account. Your workspaces, settings and two-factor authentication (2FA) stay as they are.",
@@ -173,7 +173,7 @@
         "action": "Open in Locksmith",
         "workspace": "Your account",
         "product": "Sign-in method added",
-        "icon": null,
+        "icon": "sign-in",
         "tone": "brand",
         "title": "You can now sign in to Locksmith with email and password",
         "body": "Someone signed in with email and password using this email address, so it was added as a way into your Locksmith account. Your workspaces, settings and two-factor authentication (2FA) stay as they are.",
@@ -196,7 +196,7 @@
         "action": "Open in Locksmith",
         "workspace": "Your account",
         "product": "Sign-in pass",
-        "icon": null,
+        "icon": "sign-in",
         "tone": "brand",
         "title": "You can sign in without a code",
         "body": "An owner or admin of your Locksmith workspace let you sign in to it without an email code for the next 24 hours.",
@@ -219,7 +219,7 @@
         "action": "Open in Locksmith",
         "workspace": "Your account",
         "product": "Authenticator app added",
-        "icon": null,
+        "icon": "phone",
         "tone": "brand",
         "title": "An authenticator app was added to your Locksmith account",
         "body": "Signing in now asks for a code from that app, and codes are no longer sent by email.",
@@ -242,7 +242,7 @@
         "action": "Open in Locksmith",
         "workspace": "Your account",
         "product": "Authenticator app removed",
-        "icon": null,
+        "icon": "phone",
         "tone": "brand",
         "title": "The authenticator app was removed from your Locksmith account",
         "body": "Its codes and your recovery codes no longer work.",
@@ -265,7 +265,7 @@
         "action": "Open in Locksmith",
         "workspace": "Your account",
         "product": "Recovery code used",
-        "icon": null,
+        "icon": "shield",
         "tone": "brand",
         "title": "Someone signed in to your Locksmith account with a recovery code",
         "body": "That code no longer works; you have 7 left. If you lost your phone, remove the authenticator app in your account settings and add it again.",
@@ -288,7 +288,7 @@
         "action": "Open in Locksmith",
         "workspace": "Your account",
         "product": "Wrong codes entered",
-        "icon": null,
+        "icon": "shield",
         "tone": "brand",
         "title": "Someone entered 5 wrong codes for your Locksmith account",
         "body": "They had already signed in with your sign-in service. If it was not you, change your password there now.",
@@ -347,7 +347,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
         "body": "The URL's host is not the one this secret is bound to, or the secret has no binding. No secret left Locksmith.",
@@ -382,7 +382,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
         "body": "The agent has no grant for this secret. No secret left Locksmith.",
@@ -417,7 +417,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
         "body": "The host is on a private or internal address, which only a binding to one of this install's internal hosts may reach. No secret left Locksmith.",
@@ -452,7 +452,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
         "body": "The gateway could not read the agent's grants. No secret left Locksmith.",
@@ -487,7 +487,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
         "body": "The limits set for this agent do not allow the request. No secret left Locksmith.",
@@ -522,7 +522,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
         "body": "The agent used up the number of requests its limits allow for now. No secret left Locksmith.",
@@ -557,7 +557,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
         "body": "Its limits ask for a person's approval first. No secret left Locksmith.",
@@ -592,7 +592,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
         "body": "A person denied this request. No secret left Locksmith.",
@@ -627,7 +627,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
         "body": "It needs approval, and too many of its requests are waiting for one already. No secret left Locksmith.",
@@ -662,7 +662,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
         "body": "The secret is in a production environment and has no binding yet. An owner or admin binds it to a host first. No secret left Locksmith.",
@@ -697,7 +697,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
         "body": "The secret's first binding could not be saved. The agent can try again. No secret left Locksmith.",
@@ -732,7 +732,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
         "body": "The gateway refused it. Check the agent's grants if it should have worked. No secret left Locksmith.",
@@ -776,7 +776,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "A git request from deploy-bot was blocked",
         "body": "The gateway refused it, so no credential left Locksmith. Check the agent's grants if it should have worked.",
@@ -812,7 +812,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "A grant of deploy-bot was revoked",
         "body": "dana@acme.test revoked one of its grants. Requests that relied on it are refused from now on.",
@@ -852,7 +852,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "deploy-bot was deleted",
         "body": "dana@acme.test deleted the agent. Its tokens and grants no longer work.",
@@ -959,7 +959,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "urgent",
         "title": "All agents are paused",
         "body": "dana@acme.test paused every agent in this workspace. Locksmith refuses all of their requests until someone resumes them.",
@@ -995,7 +995,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "Agents are running again",
         "body": "dana@acme.test resumed the agents in this workspace. Their grants apply again.",
@@ -1031,7 +1031,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "A session of deploy-bot was revoked",
         "body": "dana@acme.test ended one live session of deploy-bot. Its token is refused from now on; the agent keeps its grants.",
@@ -1062,7 +1062,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "Every live agent session was revoked",
         "body": "dana@acme.test ended 7 live sessions. Agents keep their grants and can start new sessions.",
@@ -1138,7 +1138,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "staging / STRIPE_KEY was bound to api.stripe.com on first use",
         "body": "deploy-bot sent it there first, so Locksmith now sends this secret only to that host. If that is not the secret's real service, delete the binding and bind it to the right one.",
@@ -1192,10 +1192,6 @@
             "Acme"
           ],
           [
-            "By",
-            "Locksmith"
-          ],
-          [
             "Agent",
             "deploy-bot"
           ],
@@ -1225,10 +1221,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "User",
@@ -1262,10 +1254,6 @@
             "Acme"
           ],
           [
-            "By",
-            "Locksmith"
-          ],
-          [
             "Agent",
             "deploy-bot"
           ],
@@ -1292,7 +1280,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Organization",
-        "icon": null,
+        "icon": "building",
         "tone": "urgent",
         "title": "Activity is paused in this workspace",
         "body": "Billing paused activity in this workspace: nothing in it can be changed, its agents are stopped and the gateway relays no requests. Everything can still be read and exported, and nothing is deleted. It resumes when the reason is solved.",
@@ -1300,10 +1288,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "When",
@@ -1319,7 +1303,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Organization",
-        "icon": null,
+        "icon": "building",
         "tone": "warning",
         "title": "Activity is paused in this workspace",
         "body": "Billing paused activity in this workspace: the gateway relays no requests. Everything can still be read and exported, and nothing is deleted. It resumes when the reason is solved.",
@@ -1327,10 +1311,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "When",
@@ -1346,7 +1326,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Organization",
-        "icon": null,
+        "icon": "building",
         "tone": "urgent",
         "title": "Activity is paused in this workspace",
         "body": "Security paused activity in this workspace: its agents are stopped. Everything can still be read and exported, and nothing is deleted. It resumes when the reason is solved.",
@@ -1354,10 +1334,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "When",
@@ -1373,7 +1349,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Organization",
-        "icon": null,
+        "icon": "building",
         "tone": "urgent",
         "title": "Activity is paused in this workspace",
         "body": "dana@acme.test paused activity in this workspace: nothing in it can be changed. Everything can still be read and exported, and nothing is deleted. It resumes when the reason is solved.",
@@ -1409,7 +1385,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Organization",
-        "icon": null,
+        "icon": "building",
         "tone": "brand",
         "title": "Activity resumed in this workspace",
         "body": "Billing ended the pause, so what it stopped works again.",
@@ -1417,10 +1393,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "When",
@@ -1443,20 +1415,17 @@
         "when": "Failing for an hour",
         "subject": "Audit streaming to siem.acme.test is failing",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Organization",
-        "icon": null,
-        "tone": "warning",
+        "icon": "building",
+        "tone": "urgent",
         "title": "Audit streaming to siem.acme.test is failing",
         "body": "For an hour, every batch of audit events sent to this destination was refused or got no answer. Locksmith keeps retrying from where it stopped, so nothing is lost; after a week of failures the destination is paused. Check its address and its credential in Settings > Audit.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Host",
@@ -1469,6 +1438,108 @@
         ],
         "href": "https://console.acme.test/#/settings/audit",
         "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "notification_channel.failing",
+    "group": "Workspace",
+    "name": "Alert channel failing",
+    "to": "Owners and admins",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Channel or app removed",
+        "subject": "Alerts no longer reach Slack",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": null,
+        "tone": "warning",
+        "title": "Alerts no longer reach Slack",
+        "body": "The channel, or the Locksmith app in it, was removed. Connect it again to get alerts there. The inbox and email alerts still work. Notifications > Channels shows which channel it is.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "App",
+            "Slack"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/notifications/channels",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Messages refused",
+        "subject": "Alerts no longer reach Slack",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": null,
+        "tone": "warning",
+        "title": "Alerts no longer reach Slack",
+        "body": "It refuses messages from Locksmith. The channel may be archived, or an admin may have limited who can post in it. The inbox and email alerts still work. Notifications > Channels shows which channel it is.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "App",
+            "Slack"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/notifications/channels",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Failing for an hour",
+        "subject": "Alerts no longer reach Slack",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": null,
+        "tone": "warning",
+        "title": "Alerts no longer reach Slack",
+        "body": "For an hour, no message got through. Locksmith keeps trying, and pauses the channel after a week. The inbox and email alerts still work. Notifications > Channels shows which channel it is.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "App",
+            "Slack"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/notifications/channels",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
       }
     ]
   },
@@ -1493,10 +1564,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Agent",
@@ -1526,10 +1593,6 @@
             "Acme"
           ],
           [
-            "By",
-            "Locksmith"
-          ],
-          [
             "Agent",
             "deploy-bot"
           ],
@@ -1556,7 +1619,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Certificates",
-        "icon": null,
+        "icon": "certificate",
         "tone": "warning",
         "title": "The certificate api.acme.test expires in 30 days",
         "body": "Issue a new certificate before it expires, so whatever uses it keeps working. Locksmith does not renew it on its own.",
@@ -1564,10 +1627,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Certificate",
@@ -1587,7 +1646,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Certificates",
-        "icon": null,
+        "icon": "certificate",
         "tone": "urgent",
         "title": "The certificate api.acme.test expires tomorrow",
         "body": "Issue a new certificate before it expires, so whatever uses it keeps working. Locksmith does not renew it on its own.",
@@ -1595,10 +1654,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Certificate",
@@ -1618,7 +1673,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Certificates",
-        "icon": null,
+        "icon": "certificate",
         "tone": "urgent",
         "title": "The certificate authority Acme internal CA expires in 7 days",
         "body": "Certificates it signed stop being trusted once it expires. Set up a new authority and move issuing to it before then.",
@@ -1626,10 +1681,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Certificate authority",
@@ -1656,9 +1707,10 @@
         "when": "Credential refused",
         "subject": "Action needed: Linear refused its credential",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "urgent",
         "title": "Linear refused its credential",
         "body": "The server keeps refusing the token Locksmith holds for it, so its sign-in probably expired or was revoked at the vendor. That is the server's own sign-in, separate from your agents' sign-in to Smith MCP, and no agent can fix it. Put a new token in its secret in the server's settings and agents get its tools again.",
@@ -1666,10 +1718,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "MCP server",
@@ -1687,9 +1735,10 @@
         "when": "Disconnected",
         "subject": "Action needed: Linear is disconnected",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "urgent",
         "title": "Linear is disconnected",
         "body": "Agents that have access kept failing to reach it for over a minute: no connection, no answer in time, or an error status. Its page says what failed; it is connected again once a call or Check now works.",
@@ -1697,10 +1746,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "MCP server",
@@ -1718,9 +1763,10 @@
         "when": "Its secret was deleted",
         "subject": "Action needed: Linear needs a new secret",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "urgent",
         "title": "Linear needs a new secret",
         "body": "The secret it signed in with was deleted, so agents get none of its tools. Pick another secret in its settings and it is active again.",
@@ -1728,10 +1774,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "MCP server",
@@ -1749,9 +1791,10 @@
         "when": "A skill holds its credential",
         "subject": "Action needed: A skill on Linear holds its credential",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "urgent",
         "title": "A skill on Linear holds its credential",
         "body": "One of the server's skill files contains the token Locksmith holds for it, so the gateway withholds that file from every agent. Remove the token from the skill at the server, and rotate it, since anyone who can read the server's skills has seen it.",
@@ -1759,10 +1802,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "MCP server",
@@ -1791,7 +1830,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "Linear is connected again",
         "body": "A check got an answer again, so agents get its tools as before.",
@@ -1799,10 +1838,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "MCP server",
@@ -1831,7 +1866,7 @@
         "action": "Review the request",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "dana@acme.test asked to connect Linear",
         "body": "Nothing is connected until an owner or admin approves it and picks how it signs in.",
@@ -1862,7 +1897,7 @@
         "action": "Review the request",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "dana@acme.test asked for access to Linear",
         "body": "Nobody gets access until it is approved. Approve or deny it on the request.",
@@ -1893,7 +1928,7 @@
         "action": "Review the request",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "dana@acme.test wants to run a tool on Linear",
         "body": "The tool needs approval, so the call waits. Approve it once or for a while, or deny it, on the request; the agent then tries again.",
@@ -1933,7 +1968,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "Your request for Linear was approved",
         "body": "dana@acme.test approved it. Your agents can use what you asked for now; a held call goes through when the agent tries it again.",
@@ -1964,7 +1999,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "Your request for Linear is connected",
         "body": "dana@acme.test connected the server you asked for. Your agents get its tools as the access rules allow.",
@@ -1995,7 +2030,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "Your request for Linear was denied",
         "body": "dana@acme.test denied it. The request says why when they left a note; ask again if something changed.",
@@ -2026,7 +2061,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "Your request for Linear expired",
         "body": "Nobody decided it in time, so it closed. Ask again if you still need it.",
@@ -2034,10 +2069,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "MCP server",
@@ -2057,7 +2088,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "Your request for Linear was withdrawn",
         "body": "dana@acme.test withdrew it, so nobody needs to decide it.",
@@ -2097,7 +2128,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "The sign-in of Claude Code ends in 7 days",
         "body": "Its MCP client then stops getting tokens. Sign the agent in again from that client before then, and it keeps working; its access and rules stay as they are.",
@@ -2105,10 +2136,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Agent",
@@ -2128,7 +2155,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "The sign-in of Claude Code ends tomorrow",
         "body": "Its MCP client then stops getting tokens. Sign the agent in again from that client before then, and it keeps working; its access and rules stay as they are.",
@@ -2136,10 +2163,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Agent",
@@ -2168,7 +2191,7 @@
         "action": "Review the request",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "deploy-bot is waiting for your yes to use production / STRIPE_KEY",
         "body": "One of its limits asks a person before this call. Approve it once or for a while, or deny it; the agent then tries again. Nobody answering in a day closes it.",
@@ -2212,7 +2235,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "dana@acme.test let a call of deploy-bot through",
         "body": "The held call goes through when the agent tries it again.",
@@ -2243,7 +2266,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "warning",
         "title": "dana@acme.test refused a call of deploy-bot",
         "body": "The same call is refused for an hour. The approval says why when they left a note.",
@@ -2274,7 +2297,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Agent Gateway",
-        "icon": null,
+        "icon": "relay",
         "tone": "brand",
         "title": "A call of deploy-bot was not approved in time",
         "body": "Nobody decided it within a day, so it closed. The agent asks again when it tries the call again.",
@@ -2282,10 +2305,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Agent",
@@ -2314,7 +2333,7 @@
         "action": "Review the change",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "dana@acme.test wants to change the value of production / STRIPE_KEY",
         "body": "Changes there need approval. Nothing changes until someone approves it; it closes after a week.",
@@ -2345,7 +2364,7 @@
         "action": "Review the change",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "dana@acme.test wants to restore an older version of production / STRIPE_KEY",
         "body": "Changes there need approval. Nothing changes until someone approves it; it closes after a week.",
@@ -2376,7 +2395,7 @@
         "action": "Review the change",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "dana@acme.test wants to rename production / STRIPE_KEY",
         "body": "Changes there need approval. Nothing changes until someone approves it; it closes after a week.",
@@ -2407,7 +2426,7 @@
         "action": "Review the change",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "dana@acme.test wants to delete production / STRIPE_KEY",
         "body": "Changes there need approval. Nothing changes until someone approves it; it closes after a week.",
@@ -2447,7 +2466,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "brand",
         "title": "dana@acme.test approved your change to production / STRIPE_KEY",
         "body": "It is in effect now.",
@@ -2478,7 +2497,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "dana@acme.test denied your change to production / STRIPE_KEY",
         "body": "Nothing changed. The change says why when they left a note.",
@@ -2509,7 +2528,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "Your change to production / STRIPE_KEY is out of date",
         "body": "The secret changed or was deleted before yours was approved, so yours was not applied. Save it again if you still need it.",
@@ -2540,7 +2559,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "Your change to production / STRIPE_KEY was not approved in time",
         "body": "Nobody decided it within a week, so it closed and nothing changed. Save it again if you still need it.",
@@ -2548,10 +2567,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -2580,7 +2595,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "Payments was restored to an earlier moment",
         "body": "dana@acme.test restored 14 changes in Payments. Any access that came back is listed in the restore's Activity entry; a restore can be undone from the project's History.",
@@ -2618,20 +2633,17 @@
         "when": "Sign-in refused",
         "subject": "A sync to Vercel is failing",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A sync to Vercel is failing",
         "body": "The other system refused the connection's sign-in, so it probably expired or was revoked. Sign in again on the connection. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Connection",
@@ -2649,20 +2661,17 @@
         "when": "Destination gone",
         "subject": "A sync to Vercel is failing",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A sync to Vercel is failing",
         "body": "The place it writes to is gone or was renamed. Pick it again in the sync's settings. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Connection",
@@ -2680,20 +2689,17 @@
         "when": "Address not allowed",
         "subject": "A sync to Vercel is failing",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A sync to Vercel is failing",
         "body": "The gateway is not allowed to reach that system's address. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Connection",
@@ -2711,20 +2717,17 @@
         "when": "Too many entries",
         "subject": "A sync to Vercel is failing",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A sync to Vercel is failing",
         "body": "The place it writes to holds more entries than one sync can check, so nothing was written. Point it at a narrower path or prefix. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Connection",
@@ -2742,20 +2745,17 @@
         "when": "Some keys failed",
         "subject": "A sync to Vercel is failing",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A sync to Vercel is failing",
         "body": "Some keys were not written. The sync's last run lists which ones and why. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Connection",
@@ -2773,20 +2773,17 @@
         "when": "Not set up",
         "subject": "A sync to Vercel is failing",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A sync to Vercel is failing",
         "body": "This server is not set up to sign in to that system. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Connection",
@@ -2804,20 +2801,17 @@
         "when": "Any other reason",
         "subject": "A sync to Vercel is failing",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A sync to Vercel is failing",
         "body": "Its last run lists what went wrong. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Connection",
@@ -2844,20 +2838,17 @@
         "when": "Target unreachable",
         "subject": "A login of production / ORDERS_DB could not be removed",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A login of production / ORDERS_DB could not be removed",
         "body": "It was made for an agent whose use of it is over. The gateway cannot connect to the target. Check that it is up and that its address and firewall did not change. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -2875,20 +2866,17 @@
         "when": "Admin login refused",
         "subject": "A login of production / ORDERS_DB could not be removed",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A login of production / ORDERS_DB could not be removed",
         "body": "It was made for an agent whose use of it is over. The target refused the admin login. Check its name and the secret that holds its password. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -2906,20 +2894,17 @@
         "when": "Not allowed",
         "subject": "A login of production / ORDERS_DB could not be removed",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A login of production / ORDERS_DB could not be removed",
         "body": "It was made for an agent whose use of it is over. The admin login is no longer allowed to remove logins. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -2937,20 +2922,17 @@
         "when": "Something is gone",
         "subject": "A login of production / ORDERS_DB could not be removed",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A login of production / ORDERS_DB could not be removed",
         "body": "It was made for an agent whose use of it is over. Something the settings name is gone from the target. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -2968,20 +2950,17 @@
         "when": "In use",
         "subject": "A login of production / ORDERS_DB could not be removed",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A login of production / ORDERS_DB could not be removed",
         "body": "It was made for an agent whose use of it is over. Something at the target still depends on the login. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -2999,20 +2978,17 @@
         "when": "Password could not be opened",
         "subject": "A login of production / ORDERS_DB could not be removed",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A login of production / ORDERS_DB could not be removed",
         "body": "It was made for an agent whose use of it is over. The admin password could not be opened. Check that its secret has a value. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3030,20 +3006,17 @@
         "when": "Any other reason",
         "subject": "A login of production / ORDERS_DB could not be removed",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "A login of production / ORDERS_DB could not be removed",
         "body": "It was made for an agent whose use of it is over. The target refused it. Its own log says why. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3070,20 +3043,17 @@
         "when": "Sign-in refused",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "The provider refused the sign-in Locksmith uses to make new values. Check that the role still trusts Locksmith, or that the password is still right. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3101,20 +3071,17 @@
         "when": "Not set up",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "This server is not set up to sign in to that provider. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3132,20 +3099,17 @@
         "when": "Not allowed",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "The sign-in may not make or remove this credential. Check its permissions. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3163,20 +3127,17 @@
         "when": "Account gone",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "The user or account it belongs to is gone at the provider. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3194,20 +3155,17 @@
         "when": "Provider limit reached",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "The provider holds as many of these credentials as it allows. Remove the one nobody uses, then rotate again. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3225,20 +3183,17 @@
         "when": "Changed outside Locksmith",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "The stored value is not one the provider knows, so it was probably replaced outside Locksmith. Save the value in use, then rotate again. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3256,20 +3211,17 @@
         "when": "Changed while it ran",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "Someone saved a new value while it ran, and that value was kept. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3287,20 +3239,17 @@
         "when": "New value did not work",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "The new value did not work when it was tested, so it was removed. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3318,20 +3267,17 @@
         "when": "Secret deleted",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "A secret it writes was deleted. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3349,20 +3295,17 @@
         "when": "Provider unreachable",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "The provider did not answer after several tries. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3380,20 +3323,17 @@
         "when": "Address not allowed",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "The gateway may not connect to that address. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3411,20 +3351,17 @@
         "when": "Login in use",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "Something is signed in with the login that waits for its turn. Stop it, then rotate again. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3442,20 +3379,17 @@
         "when": "Logins differ",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "The two logins do not act as the same role, so your apps would lose access. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3473,20 +3407,17 @@
         "when": "Any password works",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "The server lets the login in with any password, so a new one protects nothing. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3504,20 +3435,17 @@
         "when": "Any other reason",
         "subject": "production / ORDERS_DB_PASSWORD was not rotated",
         "action": "Open in Locksmith",
+        "failed": true,
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
-        "tone": "warning",
+        "icon": "key",
+        "tone": "urgent",
         "title": "production / ORDERS_DB_PASSWORD was not rotated",
         "body": "The project's Rotation page shows the last run. The value the secret has now was not changed.",
         "rows": [
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3546,7 +3474,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "The old value of production / ORDERS_DB_PASSWORD still works",
         "body": "It was replaced and was due to end. Something still uses it. Move it to the new value: later the old one ends even if it is still used.",
@@ -3554,10 +3482,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3577,7 +3501,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "The old value of production / ORDERS_DB_PASSWORD still works",
         "body": "It was replaced and was due to end. A sync has not delivered the new value yet. Fix the sync, or end the old value yourself.",
@@ -3585,10 +3509,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3608,7 +3528,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "The old value of production / ORDERS_DB_PASSWORD still works",
         "body": "It was replaced and was due to end. The secret was given another value meanwhile, so Locksmith did not end anything. End the old value at the provider if nobody uses it.",
@@ -3616,10 +3536,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3639,7 +3555,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "The old value of production / ORDERS_DB_PASSWORD still works",
         "body": "It was replaced and was due to end. The provider did not end it. Locksmith tries again.",
@@ -3647,10 +3563,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -3679,7 +3591,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Secret Management",
-        "icon": null,
+        "icon": "key",
         "tone": "warning",
         "title": "production / SMTP_PASSWORD is due to be replaced",
         "body": "Make a new value where it comes from and save it in Locksmith. The next reminder counts from that day.",
@@ -3687,10 +3599,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "Secret",
@@ -4102,7 +4010,7 @@
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Organization",
-        "icon": null,
+        "icon": "building",
         "tone": "brand",
         "title": "Email alerts work",
         "body": "This is the test you asked for. Security alerts for this workspace will reach this address.",
@@ -4110,10 +4018,6 @@
           [
             "Workspace",
             "Acme"
-          ],
-          [
-            "By",
-            "Locksmith"
           ],
           [
             "When",

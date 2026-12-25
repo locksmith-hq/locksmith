@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Secret scanning: where a key is, never the key</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code> (0175, 0182). Every row carries <code>org_id</code> under forced row-level security. A repository's own CI job reports the place of each key and a fingerprint of it, made with a key of the workspace that is stored sealed under the server's account key. A stored secret and a found key get the same mark from the gateway when they are the same value; the marks are made with a key only the gateway can open.</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code> (0175, 0185). Every row carries <code>org_id</code> under forced row-level security. A repository's own CI job reports the place of each key and a fingerprint of it, made with a key of the workspace that is stored sealed under the server's account key. A stored secret and a found key get the same mark from the gateway when they are the same value; the marks are made with a key only the gateway can open.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>

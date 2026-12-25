@@ -898,9 +898,9 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/0180_service_account_trusts.sql"),
     ),
     (
-        182,
+        185,
         "scan_secret_marks",
-        include_str!("../migrations/0182_scan_secret_marks.sql"),
+        include_str!("../migrations/0185_scan_secret_marks.sql"),
     ),
 ];
 

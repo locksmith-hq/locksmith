@@ -282,23 +282,29 @@ fn secret_value(s: &str) -> bool {
     false
 }
 
+/// Draws nothing, or changes the order of what is around it. Newlines and tabs are not hidden.
+fn hidden(c: char) -> bool {
+    (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        || matches!(c,
+            '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}'
+            | '\u{e0100}'..='\u{e01ef}')
+}
+
 /// `text` with every character that hides or reorders others written out (`\u{202e}`), so what a person reads is what
-/// the text holds. Newlines and tabs stay.
+/// the text holds. Newlines and tabs stay, and so does the one selector that gives a symbol its colour.
 pub fn visible(text: &str) -> String {
-    let hidden = |c: char| {
-        (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-            || matches!(c,
-                '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
-                | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
-    };
     let mut out = String::with_capacity(text.len());
+    let mut before = None;
     for c in text.chars() {
-        if hidden(c) {
+        let colours = c == '\u{fe0f}' && before.is_some_and(|b: char| !b.is_ascii() && !hidden(b));
+        if hidden(c) && !colours {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);
         }
+        before = Some(c);
     }
     out
 }
@@ -318,13 +324,17 @@ pub fn args_preview(
     for (name, value) in args.iter().take(PREVIEW_KEYS) {
         let plain: String = name.chars().filter(|c| !c.is_control()).collect();
         let name: String = visible(&plain).chars().take(PREVIEW_VALUE).collect();
-        let shown = if secret_name(&plain) || secret_name(&name) {
+        // A hidden character inside a word does not keep a credential from being seen as one.
+        let bare = |s: &str| s.chars().filter(|c| !hidden(*c)).collect::<String>();
+        let shown = if secret_name(&bare(&plain)) {
             Value::String("••••".to_owned())
         } else {
             match value {
                 Value::Object(_) => Value::String("{…}".to_owned()),
                 Value::Array(a) => Value::String(format!("[{} items]", a.len())),
-                Value::String(s) if secret_value(s) => Value::String("••••".to_owned()),
+                Value::String(s) if secret_value(s) || secret_value(&bare(s)) => {
+                    Value::String("••••".to_owned())
+                }
                 Value::String(s) => {
                     let start: String = s
                         .chars()
@@ -499,6 +509,13 @@ mod tests {
         .unwrap();
         let p = args_preview(Some(&args));
         assert_eq!(p[r"to\u{202e}"], r"a\u{200b}b");
+        assert_eq!(p[r"pass\u{200b}word"], "••••");
+        assert_eq!(visible("a\u{fe01}\u{e0101}"), r"a\u{fe01}\u{e0101}");
+        // One selector after a symbol is ordinary; more of them, or one after a letter, are not.
+        assert_eq!(
+            visible("\u{2764}\u{fe0f}\u{fe0f} a\u{fe0f}"),
+            "\u{2764}\u{fe0f}\\u{fe0f} a\\u{fe0f}"
+        );
         let long = p["long"].as_str().unwrap();
         assert!(long.ends_with('…') && long.chars().count() == PREVIEW_VALUE + 1);
         // Ordinary text in any script stays as it is.

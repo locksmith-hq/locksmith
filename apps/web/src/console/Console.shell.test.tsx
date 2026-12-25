@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import * as seed from "./data";
+import { paid } from "./paid";
 import { goTo, openConsole, page, pickAction } from "./test-console";
 
 test.each([
@@ -31,6 +32,24 @@ test.each(["#/nope", "#/projects/acme-api/nope", "#/app/nope"])("%s says the pag
   expect(await page().findByText("Page not found")).toBeInTheDocument();
   await user.click(page().getByRole("link", { name: "Back to home" }));
   expect(location.hash).toBe("#/home");
+});
+
+test.each([
+  ["secrets", "secrets-lobby/made", "#/sm/made", "#/sm/overview"],
+  ["access", "access/made", "#/access/made", "#/access/sessions"],
+  ["scan", "scan/made", "#/app/scan/made", "#/app/scan/overview"],
+])("a page a paid build adds to %s opens from its menu", async (product, key, href, from) => {
+  paid.pages[key] = () => <p>The made page</p>;
+  paid.menu = [{ product, id: "made", label: "Made", icon: "doc", tabs: [["made", "All made"]] }];
+  try {
+    const { user } = await openConsole(from);
+    const link = screen.getAllByRole("link", { name: "Made" }).find((l) => l.getAttribute("href") === href);
+    await user.click(link!);
+    expect(await page().findByText("The made page")).toBeInTheDocument();
+  } finally {
+    delete paid.pages[key];
+    delete paid.menu;
+  }
 });
 
 test("the folded sidebar is remembered", async () => {

@@ -874,8 +874,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         175,
+        "secret_scanning",
+        include_str!("../migrations/0175_secret_scanning.sql"),
+    ),
+    (
+        176,
         "notification_channel_failing",
-        include_str!("../migrations/0175_notification_channel_failing.sql"),
+        include_str!("../migrations/0176_notification_channel_failing.sql"),
     ),
 ];
 

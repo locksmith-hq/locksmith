@@ -349,6 +349,11 @@ pub mod kind {
     pub const KUBERNETES_CLUSTER_REMOVED: Code = Code::new("kubernetes.cluster_removed");
     /// A cluster got a secret version for the first time: the ids above, `secret_id` and `version`. Never the value.
     pub const KUBERNETES_DELIVERED: Code = Code::new("kubernetes.delivered");
+    /// Secret scanning: a repository was added or removed, a user closed or reopened a finding, the settings changed.
+    pub const SCAN_SOURCE_ADDED: Code = Code::new("scan.source_added");
+    pub const SCAN_SOURCE_REMOVED: Code = Code::new("scan.source_removed");
+    pub const SCAN_FINDING_DECIDED: Code = Code::new("scan.finding_decided");
+    pub const SCAN_SETTINGS_CHANGED: Code = Code::new("scan.settings_changed");
     /// A connection to another system (secrets-provider integrations) was added, changed or removed. Targets the
     /// org and records `project_id`, `connection_id` and `provider`; never a sign-in value or the secrets it names.
     pub const INTEGRATION_CONNECTION_CREATED: Code = Code::new("integration.connection_created");
@@ -682,6 +687,10 @@ pub mod kind {
         KUBERNETES_CLUSTER_ADDED,
         KUBERNETES_CLUSTER_REMOVED,
         KUBERNETES_DELIVERED,
+        SCAN_SOURCE_ADDED,
+        SCAN_SOURCE_REMOVED,
+        SCAN_FINDING_DECIDED,
+        SCAN_SETTINGS_CHANGED,
         INTEGRATION_CONNECTION_CREATED,
         INTEGRATION_CONNECTION_CHANGED,
         INTEGRATION_CONNECTION_DELETED,
@@ -899,6 +908,9 @@ pub mod attr {
     pub const SHARE_ID: Code = Code::new("share_id");
     /// A Kubernetes cluster that pulls an environment's secrets.
     pub const CLUSTER_ID: Code = Code::new("cluster_id");
+    /// Secret scanning: a repository, and one key found in it.
+    pub const SCAN_SOURCE_ID: Code = Code::new("scan_source_id");
+    pub const FINDING_ID: Code = Code::new("finding_id");
     /// A certificate authority, its parent, and a certificate it issued.
     pub const CA_ID: Code = Code::new("ca_id");
     pub const PARENT_ID: Code = Code::new("parent_id");
@@ -1053,6 +1065,8 @@ pub mod attr {
         ENVIRONMENT_ID,
         SHARE_ID,
         CLUSTER_ID,
+        SCAN_SOURCE_ID,
+        FINDING_ID,
         CA_ID,
         PARENT_ID,
         CERTIFICATE_ID,

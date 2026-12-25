@@ -260,16 +260,26 @@ pub fn matches(conditions: &[Condition], claims: &Value) -> bool {
 
 /// The `lsw_` handle for a policy.
 pub fn encode_handle(org_id: Uuid, policy_id: Uuid) -> String {
-    let mut raw = [0u8; 32];
-    raw[..16].copy_from_slice(org_id.as_bytes());
-    raw[16..].copy_from_slice(policy_id.as_bytes());
-    format!("{HANDLE_PREFIX}{}", URL_SAFE_NO_PAD.encode(raw))
+    encode_ids(HANDLE_PREFIX, org_id, policy_id)
 }
 
 /// Parse a handle into `(org_id, policy_id)`; `None` for anything malformed.
 pub fn parse_handle(text: &str) -> Option<(Uuid, Uuid)> {
+    parse_ids(HANDLE_PREFIX, text)
+}
+
+/// A handle for the row `id` of `org_id` that a caller with no sign-in names it by: `prefix`, then both ids.
+pub fn encode_ids(prefix: &str, org_id: Uuid, id: Uuid) -> String {
+    let mut raw = [0u8; 32];
+    raw[..16].copy_from_slice(org_id.as_bytes());
+    raw[16..].copy_from_slice(id.as_bytes());
+    format!("{prefix}{}", URL_SAFE_NO_PAD.encode(raw))
+}
+
+/// The `(org_id, id)` of a handle [`encode_ids`] made with `prefix`.
+pub fn parse_ids(prefix: &str, text: &str) -> Option<(Uuid, Uuid)> {
     let raw = URL_SAFE_NO_PAD
-        .decode(text.trim().strip_prefix(HANDLE_PREFIX)?)
+        .decode(text.trim().strip_prefix(prefix)?)
         .ok()?;
     if raw.len() != 32 {
         return None;

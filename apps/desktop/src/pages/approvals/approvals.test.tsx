@@ -257,3 +257,18 @@ test("the words for each kind of request", () => {
   expect(push("create", 2)).toBe("And 2 more that only add");
   expect(push("create", 0)).toBeUndefined();
 });
+
+test("an SSH login names the server and the user, and is approved for a while", async () => {
+  const action = { kind: "ssh", user: "deploy", port: 2222 } as const;
+  const preview = { method: "CONNECT", host: "web-1.acme.example", path: "/", action };
+  const login: Approval = { ...HTTP, kind: "ssh", can_approve_once: false, preview };
+  expect(title(login)).toBe("Log in to web-1.acme.example as deploy");
+  await change([login]);
+  render(<Page />);
+  expect(await screen.findByText("web-1.acme.example", { selector: "dd *, dd" })).toBeVisible();
+  expect(screen.getByText("2222")).toBeVisible();
+  expect(screen.getByText(/won't see the commands/)).toBeVisible();
+  await userEvent.click(button("Approve"));
+  await screen.findByRole("status");
+  expect(calls[0]![1]).toEqual({ id: "apv_1", pass: { scope: "rule", minutes: 15 } });
+});

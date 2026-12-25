@@ -88,7 +88,10 @@ fn a_key_known_by_the_name_beside_it_is_found() {
         "GITEA_TOKEN=your-token-1234567890abcdef1234567890\n",
     );
     let o = scan(&h, &r, &[]);
-    assert_eq!(s(&o.stdout).trim(), ".env:2: gitea-access-token");
+    assert_eq!(
+        s(&o.stdout),
+        ".env:2: gitea-access-token\nreal.md:1: dockerhub-personal-access-token\n"
+    );
     assert!(!s(&o.stdout).contains(&key) && !s(&o.stderr).contains(&key));
 }
 

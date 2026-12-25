@@ -150,15 +150,49 @@ fn scannable(data: &[u8]) -> bool {
     data.len() <= MAX_FILE && !data[..data.len().min(8192)].contains(&0)
 }
 
+/// The part of a hit that is the secret: some formats are a whole connection string (`scheme://user:password@host`,
+/// `Endpoint=...;SharedAccessKey=...`) or `user:password`, and the rest of it names a host or an account.
+fn credential(text: &[u8], at: Range<usize>) -> Range<usize> {
+    let value = &text[at.clone()];
+    let find = |b: u8, from: usize| value[from..].iter().position(|c| *c == b).map(|i| from + i);
+    let part = if let Some(scheme) = value.windows(3).position(|w| w == b"://")
+        && let Some(end) = value.iter().rposition(|c| *c == b'@')
+        && let Some(colon) = find(b':', scheme + 3).filter(|c| *c < end)
+    {
+        colon + 1..end
+    } else if value.contains(&b';') {
+        // The longest field of the string.
+        let mut from = 0;
+        let mut longest = 0..0;
+        for field in value.split(|c| *c == b';') {
+            let start = field.iter().position(|c| *c == b'=').map_or(0, |i| i + 1);
+            let is_address = field.windows(3).any(|w| w == b"://");
+            if !is_address && field.len() - start > longest.len() {
+                longest = from + start..from + field.len();
+            }
+            from += field.len() + 1;
+        }
+        longest
+    } else {
+        find(b':', 0).map_or(0, |i| i + 1)..value.len()
+    };
+    at.start + part.start..at.start + part.end
+}
+
 /// Documentation-style tokens (`AKIAXXXX...`, `xoxb-your-token`) in `.env.example` and READMEs.
 /// shortcut: a word list on the matched token, so a real key containing one is missed
 /// (random keys essentially never do); tighten the rules in ls-hooks if this proves too loose.
 fn placeholder(text: &[u8], at: &Range<usize>) -> bool {
-    let word = text[at.end..]
-        .iter()
-        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        .count();
-    let tok = String::from_utf8_lossy(&text[at.start..at.end + word]).to_ascii_lowercase();
+    let key = credential(text, at.clone());
+    let word = if key.end < at.end {
+        0
+    } else {
+        text[key.end..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            .count()
+    };
+    let tok = String::from_utf8_lossy(&text[key.start..key.end + word]).to_ascii_lowercase();
     [
         "xxxx",
         "example",
@@ -304,4 +338,36 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
     } else {
         ExitCode::Failure
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::placeholder;
+
+    #[test]
+    fn a_placeholder_is_looked_for_in_the_secret_not_around_it() {
+        for (hit, sample) in [
+            (
+                "mongodb+srv://admin:Zt7-kQ2mLw9@yourshop.example.net/app",
+                false,
+            ),
+            ("mongodb+srv://admin:your-password@shop.net/app", true),
+            (
+                "Endpoint=sb://example.net/;SharedAccessKeyName=yours;SharedAccessKey=Zt7kQ2mLw9Zt7kQ2mLw9=",
+                false,
+            ),
+            (
+                "Endpoint=sb://shop.net/;SharedAccessKeyName=a;SharedAccessKey=placeholder-key-here",
+                true,
+            ),
+            ("example-user:Zt7kQ2mLw9", false),
+            ("dckr_pat_example7Kq2mLw9", true),
+        ] {
+            assert_eq!(
+                placeholder(hit.as_bytes(), &(0..hit.len())),
+                sample,
+                "{hit}"
+            );
+        }
+    }
 }

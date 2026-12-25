@@ -22,7 +22,7 @@ export const newStoreKey = () => randomBytes(32).toString("hex");
 
 const logs = new URL("../../../target/e2e-dev/", import.meta.url).pathname;
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   const s = createServer();
   await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok));
   const { port } = s.address() as AddressInfo;

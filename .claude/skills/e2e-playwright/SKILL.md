@@ -19,6 +19,7 @@ faked, inside the test worker:
 | --- | --- | --- |
 | A third-party API the gateway relays to | An HTTPS echo service that records each request (`upstream`) | `fixtures/mocks.ts` |
 | A third-party MCP server a workspace connects | The MCP SDK's server with a read tool and a destructive one (`mcpUpstream`) | `fixtures/mocks.ts` |
+| A server agents log in to over SSH | A real OpenSSH server on this machine (`startSshd`), reached with the real `smith` (`smithAs`) | `fixtures/sshd.ts` |
 | An agent framework (Claude Code, an SDK app) | The official MCP SDK client on the gateway's `/mcp` (`AgentClient`) | `fixtures/agent-client.ts` |
 | An agent framework, for real | The code the console shows, with the framework's newest release (project `frameworks`, nightly) | `backend/frameworks/program.ts` |
 | The hosted shared gateway | `locksmith-gateway` in token mode on the stack's Valkey (`gateways`) | `fixtures/gateways.ts` |

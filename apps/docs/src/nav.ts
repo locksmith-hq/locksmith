@@ -75,6 +75,7 @@ export const SECTIONS: NavSection[] = [
           { route: "/agent-gateway/http-relay/" },
           { route: "/agent-gateway/mcp-servers/" },
           { route: "/agent-gateway/git-databases-and-aws/" },
+          { route: "/agent-gateway/ssh/" },
         ],
       },
       {

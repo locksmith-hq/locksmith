@@ -53,8 +53,8 @@ pub const BATCH: usize = 100;
 /// How many versions are opened at once.
 const AT_ONCE: usize = 8;
 /// A version not done after this long is left for the next call, so that this one stores the marks it made and answers
-/// while its caller still waits.
-const TIME: Duration = Duration::from_secs(6);
+/// while its caller still waits. The control plane gives a call 3.5 s (`BATCH_TIME` in its `scan_marks.rs`).
+const TIME: Duration = Duration::from_secs(3);
 /// Largest answer read from the control plane.
 const MAX_RESPONSE: usize = 64 * 1024;
 /// Largest report of found keys: the most that is sealed in one, with the fingerprints, as base64, and room for the rest.

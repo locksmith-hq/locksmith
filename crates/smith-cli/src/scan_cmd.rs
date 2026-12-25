@@ -420,24 +420,23 @@ fn annotation(f: &Finding, fails: bool) -> String {
     let commit = f.commit.as_deref().map_or(String::new(), |c| {
         format!(" (commit {})", &c[..c.len().min(12)])
     });
-    let (level, what) = if fails {
-        (
-            "error",
-            "This is a key. Create a new one where it was issued and turn this one off: deleting the line leaves it in \
-             the history.",
-        )
+    let level = if fails { "error" } else { "warning" };
+    let what = if f.confidence == Confidence::High {
+        "This is a key. Create a new one where it was issued and turn this one off: deleting the line leaves it in the \
+         history."
     } else {
-        (
-            "warning",
-            "This looks like a secret. If it is one, replace it.",
-        )
+        "This looks like a secret. If it is one, replace it."
     };
     format!(
         "::{level} file={},line={},title={}::{}",
         property(&f.path),
         f.line.max(1),
         property(&format!("Secret scan: {}", f.name)),
-        text(&format!("{}:{}{commit}: {what}", f.path, f.line)),
+        // The job's log shows only this part, so it names the rule too.
+        text(&format!(
+            "{}:{}: {}{commit}. {what}",
+            f.path, f.line, f.name
+        )),
     )
 }
 
@@ -569,7 +568,11 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
         }
     }
     let all = found.len();
-    found.retain(|f| a.confidence.shows(f.finding.confidence));
+    // What can fail the scan is always shown.
+    found.retain(|f| {
+        let sure = f.finding.confidence;
+        a.confidence.shows(sure) || a.fail_on.is_some_and(|least| least.shows(sure))
+    });
     let hidden = all - found.len();
     // A scan of new commits that finds nothing changes nothing the workspace knows.
     let new_commits = a.since.is_some();

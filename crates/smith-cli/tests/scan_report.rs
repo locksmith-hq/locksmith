@@ -273,3 +273,23 @@ async fn only_a_sure_find_stops_the_merge_and_each_is_noted_on_its_line() {
     );
     assert!(!out.contains(&key('A')) && !out.contains(&value));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guess_can_fail_the_scan_and_is_still_called_a_guess() {
+    let ci = Ci::new(json!({}), ok(json!({ "new": 1, "open": 1 }))).await;
+    let value = format!("{}{}", "Vb7Qp2xLzT", "9dKe3MwR5s");
+    ci.commit("tests/a.py", &format!("billing_api_key = \"{value}\"\n"));
+    // Low, so shown only because it is asked to fail the scan.
+    let o = ci.scan(&["--history"], true).await;
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let o = ci.scan(&["--history", "--fail-on", "low"], true).await;
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert_eq!(o.status.code(), Some(1), "{out}{}", err(&o));
+    let (place, said) = out.trim_end().split_once("::tests/a.py:1: ").unwrap();
+    assert!(place.starts_with("::error file=tests/a.py,line=1,title="));
+    let rule = place.rsplit("%3A ").next().unwrap();
+    assert!(
+        said.starts_with(&format!("{rule} (commit ")) && said.contains("This looks like a secret"),
+        "{out}"
+    );
+}

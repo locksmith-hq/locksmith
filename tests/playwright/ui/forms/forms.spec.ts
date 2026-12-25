@@ -323,6 +323,18 @@ const FORMS: Form[] = [
     at: "#/service-accounts/svc_shop",
     open: ["Give access"],
   },
+  {
+    file: "ServiceAccountApi.tsx",
+    name: "Change API access",
+    at: "#/service-accounts/svc_shop",
+    open: ["Change access"],
+  },
+  {
+    file: "ServiceAccountApi.tsx",
+    name: "New service account API key",
+    at: "#/service-accounts/svc_shop",
+    open: ["New API key"],
+  },
 ];
 
 /**

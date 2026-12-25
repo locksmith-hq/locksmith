@@ -686,6 +686,21 @@ async fn a_shorter_limit_reaches_old_keys_only_when_asked_and_never_at_once() {
         .expect(StatusCode::OK);
     let own = told(&owner().get("/v1/notifications").await.body);
     assert_eq!(own.len(), 1, "{own:?}");
+
+    // That mail stands for the reminder of the days left: only the key nobody shortened gets one, until the last day.
+    assert_eq!(reminders(&w, "bob", alice.org).await.len(), 1);
+    let mut c = w.pg.admin().await;
+    sql::query("UPDATE api_keys SET expires_at = now() + interval '12 hours' WHERE id = $1")
+        .bind(old_id)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let all = reminders(&w, "bob", alice.org).await;
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(
+        all.iter().any(|n| n.contains("ends within a day")),
+        "{all:?}"
+    );
 }
 
 #[derive(Default)]

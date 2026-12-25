@@ -1,7 +1,8 @@
 /**
  * API keys of users: a user's own on User settings (`MyApiKeys`), and everyone's with the workspace's rules on
  * Administration > API keys (`WorkspaceApiKeys`). A key's text is in the answer that makes it and nowhere else, so it is
- * shown once, in a window that only "I have copied it" closes.
+ * shown once, in a window that only "I have copied it" closes. The keys of a service account are in
+ * `ServiceAccountApi.tsx`, from the same parts.
  */
 import { Button } from "@locksmith-hq/ui/button";
 import { Calendar } from "@locksmith-hq/ui/calendar";
@@ -72,7 +73,7 @@ const AREAS: { area: string; title: string; icon: LucideIcon; levels: Record<str
       title: "Projects",
       icon: FolderKey,
       levels: {
-        none: "Not visible to this key",
+        none: "Not visible",
         view: "See projects and environments",
         change: "Create, rename and delete them too",
       },
@@ -82,7 +83,7 @@ const AREAS: { area: string; title: string; icon: LucideIcon; levels: Record<str
       title: "Secrets",
       icon: KeyRound,
       levels: {
-        none: "Not visible to this key",
+        none: "Not visible",
         view: "See names, versions and dates",
         change: "See them and save new values",
         change_only: "Save new values, see nothing",
@@ -93,7 +94,7 @@ const AREAS: { area: string; title: string; icon: LucideIcon; levels: Record<str
       title: "Agent access",
       icon: Bot,
       levels: {
-        none: "Not visible to this key",
+        none: "Not visible",
         view: "See what agents may use",
         change: "Block agents and end sessions too",
       },
@@ -103,21 +104,21 @@ const AREAS: { area: string; title: string; icon: LucideIcon; levels: Record<str
       area: "agent_setup",
       title: "Agent setup",
       icon: Settings2,
-      levels: { none: "Not visible to this key", view: "See bindings, limits and servers" },
+      levels: { none: "Not visible", view: "See bindings, limits and servers" },
       workspace: true,
     },
     {
       area: "users",
       title: "Users",
       icon: Users,
-      levels: { none: "Not visible to this key", view: "See users, roles and groups" },
+      levels: { none: "Not visible", view: "See users, roles and groups" },
       workspace: true,
     },
     {
       area: "audit_log",
       title: "Audit log",
       icon: ScrollText,
-      levels: { none: "Not visible to this key", view: "Read the audit log" },
+      levels: { none: "Not visible", view: "Read the audit log" },
       workspace: true,
     },
   ];
@@ -130,7 +131,7 @@ const OVERLAP: [hours: number, label: string][] = [
   [168, "7 days"],
 ];
 const lasts = (days: number) => (days === 365 ? "1 year" : `${days} days`);
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const ago = (days: number) => new Date((NOW - days * DAY) * 1000).toISOString();
 const sample = (n: number, more: Partial<ApiKeyView>): ApiKeyView => ({
@@ -185,11 +186,11 @@ const SAMPLE_RULES: ApiKeyRules = {
 };
 
 /** The levels of a key in one line: "Secrets: change". */
-const accessText = (k: ApiKeyView) =>
+export const accessText = (k: Pick<ApiKeyView, "access">) =>
   AREAS.filter((a) => (k.access[a.area] ?? "none") !== "none")
     .map((a) => `${a.title}: ${(LEVEL[k.access[a.area]!] ?? k.access[a.area]!).toLowerCase()}`)
     .join(", ") || "No access";
-const placesText = (k: ApiKeyView) =>
+export const placesText = (k: Pick<ApiKeyView, "all_projects" | "project_ids">) =>
   k.all_projects
     ? "All projects"
     : k.project_ids.map((id) => projectNameOf(id) ?? "A project you cannot open").join(", ") || "No project left";
@@ -203,10 +204,10 @@ function State({ k }: { k: ApiKeyView }) {
 type Asking = { key: ApiKeyView; what: "revoke" | "replace" } | null;
 
 /** The keys as a table, with what can be done to each one. */
-function KeyTable({
+export function KeyTable({
   items,
   rules = null,
-  everyone = false,
+  whose = "mine",
   empty,
   onRevoked,
   onReplaced,
@@ -215,8 +216,11 @@ function KeyTable({
   items: ApiKeyView[] | null;
   /** What a replacement may be given; without it nothing is replaced here. */
   rules?: ApiKeyRules | null;
-  /** Whose key it is gets a column, and only revoking is offered: a key's text belongs to whoever uses it. */
-  everyone?: boolean;
+  /**
+   * `users`: whose key it is gets a column, and only revoking is offered, because a key's text belongs to whoever uses it.
+   * `account`: a service account's keys, which all have the account's access, so only the addresses differ.
+   */
+  whose?: "mine" | "users" | "account";
   empty: React.ReactNode;
   onRevoked: (id: string) => void;
   onReplaced?: () => void;
@@ -255,6 +259,7 @@ function KeyTable({
         </span>
       </span>
     ),
+    from: k.allowed_cidrs.join(", ") || "Any address",
     used: (
       <span className="flex flex-col">
         <span>{k.last_used_at ? <When at={Date.parse(k.last_used_at) / 1000} /> : "Never"}</span>
@@ -268,7 +273,7 @@ function KeyTable({
         <RowActions
           name={k.name}
           actions={[
-            ...(everyone || k.replaced_by || rules?.enabled === false
+            ...(whose === "users" || k.replaced_by || rules?.enabled === false
               ? []
               : [{ label: "Replace", run: () => setAsking({ key: k, what: "replace" }) }]),
             { label: "Revoke", danger: true, run: () => setAsking({ key: k, what: "revoke" }) },
@@ -281,8 +286,8 @@ function KeyTable({
       <DataTable
         columns={[
           { key: "name", label: "Name" },
-          ...(everyone ? [{ key: "owner", label: "Belongs to" }] : []),
-          { key: "access", label: "Access" },
+          ...(whose === "users" ? [{ key: "owner", label: "Belongs to" }] : []),
+          whose === "account" ? { key: "from", label: "Allowed addresses" } : { key: "access", label: "Access" },
           { key: "used", label: "Last used" },
           { key: "ends", label: "Expires" },
           { key: "state", label: "Status" },
@@ -317,7 +322,7 @@ function KeyTable({
 }
 
 /** The key, once: only "I have copied it" closes this. */
-function KeyMade({ name, secret, onClose }: { name: string; secret: string; onClose: () => void }) {
+export function KeyMade({ name, secret, onClose }: { name: string; secret: string; onClose: () => void }) {
   const real = isLive();
   const address = apiAddress();
   const line = address && `curl -H "Authorization: Bearer $LOCKSMITH_API_KEY" \\\n  ${address}/v1/api-keys/current`;
@@ -361,7 +366,15 @@ function KeyMade({ name, secret, onClose }: { name: string; secret: string; onCl
 }
 
 /** The day a key ends, one of its own for every key: up to the longest the workspace allows. */
-function Expires({ days, onChange, rules }: { days: number; onChange: (days: number) => void; rules: ApiKeyRules }) {
+export function Expires({
+  days,
+  onChange,
+  rules,
+}: {
+  days: number;
+  onChange: (days: number) => void;
+  rules: ApiKeyRules;
+}) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const now = new Date();
@@ -486,6 +499,142 @@ function ReplaceKey({
   );
 }
 
+/** Which projects: all of them, or the ones ticked. */
+export function Places({
+  everywhere,
+  setEverywhere,
+  chosen,
+  setChosen,
+  missing,
+  all: [all, allHelp],
+}: {
+  everywhere: boolean;
+  setEverywhere: (all: boolean) => void;
+  chosen: string[];
+  setChosen: React.Dispatch<React.SetStateAction<string[]>>;
+  /** Nothing is chosen, and the form was sent. */
+  missing: boolean;
+  all: [label: string, help: string];
+}) {
+  const id = useId();
+  return (
+    <Field data-invalid={missing}>
+      <FieldLabel id={id}>Works in</FieldLabel>
+      <ToggleGroup
+        type="single"
+        value={everywhere ? "all" : "some"}
+        onValueChange={(v) => v && setEverywhere(v === "all")}
+        aria-labelledby={id}
+        className="w-full"
+      >
+        <ToggleGroupItem value="all" className="flex-1">
+          {all}
+        </ToggleGroupItem>
+        <ToggleGroupItem value="some" className="flex-1">
+          Chosen projects
+        </ToggleGroupItem>
+      </ToggleGroup>
+      {everywhere ? (
+        <FieldDescription>{allHelp}</FieldDescription>
+      ) : (
+        <div className="grid max-h-64 gap-2 overflow-y-auto" role="group" aria-label="Projects">
+          {projects.map((p) => (
+            <label key={p.id} className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={chosen.includes(p.id)}
+                onCheckedChange={() =>
+                  setChosen((had) => (had.includes(p.id) ? had.filter((x) => x !== p.id) : [...had, p.id]))
+                }
+              />
+              {p.id}
+            </label>
+          ))}
+        </div>
+      )}
+      {missing && <FieldError>Choose at least one project.</FieldError>}
+    </Field>
+  );
+}
+
+/** The levels to send: no closed area, and no area of the whole workspace for chosen projects. */
+export const accessOf = (levels: Record<string, string>, everywhere: boolean): Record<string, string> =>
+  Object.fromEntries(
+    AREAS.filter((a) => everywhere || !a.workspace)
+      .map((a) => [a.area, levels[a.area] ?? "none"] as const)
+      .filter(([, l]) => l !== "none"),
+  );
+
+/** A level for each area, as a row of toggles. */
+export function Levels({
+  label,
+  everywhere,
+  levels,
+  setLevels,
+  missing = false,
+}: {
+  label: string;
+  everywhere: boolean;
+  levels: Record<string, string>;
+  setLevels: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  /** Everything is closed, and the form was sent. */
+  missing?: boolean;
+}) {
+  return (
+    <Field data-invalid={missing}>
+      <ul aria-label={label} className="m-0 list-none divide-y divide-border rounded-lg border border-border p-0">
+        {AREAS.filter((a) => everywhere || !a.workspace).map((a) => {
+          const level = levels[a.area] ?? "none";
+          return (
+            <li key={a.area} className="flex items-center justify-between gap-4 px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <a.icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                <div className="min-w-0">
+                  <div className="text-sm font-medium">{a.title}</div>
+                  <div className="text-xs text-muted-foreground">{a.levels[level]}</div>
+                </div>
+              </div>
+              <ToggleGroup
+                type="single"
+                size="sm"
+                value={level}
+                onValueChange={(v) => v && setLevels((had) => ({ ...had, [a.area]: v }))}
+                aria-label={a.title}
+                // One width on every row, however many levels it has. The chosen level says its name.
+                className="w-38 shrink-0 sm:w-58"
+              >
+                {Object.keys(a.levels).map((l) => {
+                  const Icon = LEVEL_ICON[l]!;
+                  return (
+                    <ToggleGroupItem
+                      key={l}
+                      value={l}
+                      aria-label={LEVEL[l]}
+                      title={LEVEL[l]}
+                      className="min-w-0 flex-1 px-1 sm:data-[state=on]:flex-none sm:data-[state=on]:px-2.5"
+                    >
+                      <Icon aria-hidden />
+                      {l === level && <span className="max-sm:hidden">{LEVEL[l]}</span>}
+                    </ToggleGroupItem>
+                  );
+                })}
+              </ToggleGroup>
+            </li>
+          );
+        })}
+      </ul>
+      {missing ? (
+        <FieldError>Choose what it may do in at least one area.</FieldError>
+      ) : (
+        !everywhere && (
+          <FieldDescription>
+            The other areas (agents, users and the audit log) cover the whole workspace, so they need all projects.
+          </FieldDescription>
+        )
+      )}
+    </Field>
+  );
+}
+
 function NewApiKey({ rules, onClose }: { rules: ApiKeyRules; onClose: (made: boolean) => void }) {
   const [name, setName] = useState("");
   const [days, setDays] = useState(Math.min(90, rules.max_days));
@@ -499,10 +648,7 @@ function NewApiKey({ rules, onClose }: { rules: ApiKeyRules; onClose: (made: boo
   const trimmed = name.trim();
   if (secret !== null) return <KeyMade name={trimmed} secret={secret} onClose={() => onClose(true)} />;
 
-  const areas = AREAS.filter((a) => everywhere || !a.workspace);
-  const access = Object.fromEntries(
-    areas.map((a) => [a.area, levels[a.area] ?? "none"] as const).filter(([, l]) => l !== "none"),
-  );
+  const access = accessOf(levels, everywhere);
   const someAccess = Object.keys(access).length > 0;
   const somewhere = everywhere || chosen.length > 0;
   const create = async () => {
@@ -585,103 +731,27 @@ function NewApiKey({ rules, onClose }: { rules: ApiKeyRules; onClose: (made: boo
             name: "Projects",
             check: () => somewhere,
             body: (tried) => (
-              <Field data-invalid={tried && !somewhere}>
-                <FieldLabel id="api-key-places">Works in</FieldLabel>
-                <ToggleGroup
-                  type="single"
-                  value={everywhere ? "all" : "some"}
-                  onValueChange={(v) => v && setEverywhere(v === "all")}
-                  aria-labelledby="api-key-places"
-                  className="w-full"
-                >
-                  <ToggleGroupItem value="all" className="flex-1">
-                    All my projects
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="some" className="flex-1">
-                    Chosen projects
-                  </ToggleGroupItem>
-                </ToggleGroup>
-                {everywhere ? (
-                  <FieldDescription>Every project you can open, new ones included.</FieldDescription>
-                ) : (
-                  <div className="grid max-h-64 gap-2 overflow-y-auto" role="group" aria-label="Projects">
-                    {projects.map((p) => (
-                      <label key={p.id} className="flex items-center gap-2 text-sm">
-                        <Checkbox
-                          checked={chosen.includes(p.id)}
-                          onCheckedChange={() =>
-                            setChosen((had) => (had.includes(p.id) ? had.filter((x) => x !== p.id) : [...had, p.id]))
-                          }
-                        />
-                        {p.id}
-                      </label>
-                    ))}
-                  </div>
-                )}
-                {tried && !somewhere && <FieldError>Choose at least one project.</FieldError>}
-              </Field>
+              <Places
+                everywhere={everywhere}
+                setEverywhere={setEverywhere}
+                chosen={chosen}
+                setChosen={setChosen}
+                missing={tried && !somewhere}
+                all={["All my projects", "Every project you can open, new ones included."]}
+              />
             ),
           },
           {
             name: "Access",
             check: () => someAccess,
             body: (tried) => (
-              <Field data-invalid={tried && !someAccess}>
-                <ul
-                  aria-label="What the key may do"
-                  className="m-0 list-none divide-y divide-border rounded-lg border border-border p-0"
-                >
-                  {areas.map((a) => {
-                    const level = levels[a.area] ?? "none";
-                    return (
-                      <li key={a.area} className="flex items-center justify-between gap-4 px-3 py-2">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <a.icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium">{a.title}</div>
-                            <div className="text-xs text-muted-foreground">{a.levels[level]}</div>
-                          </div>
-                        </div>
-                        <ToggleGroup
-                          type="single"
-                          size="sm"
-                          value={level}
-                          onValueChange={(v) => v && setLevels((had) => ({ ...had, [a.area]: v }))}
-                          aria-label={a.title}
-                          // One width on every row, however many levels it has. The chosen level says its name.
-                          className="w-38 shrink-0 sm:w-58"
-                        >
-                          {Object.keys(a.levels).map((l) => {
-                            const Icon = LEVEL_ICON[l]!;
-                            return (
-                              <ToggleGroupItem
-                                key={l}
-                                value={l}
-                                aria-label={LEVEL[l]}
-                                title={LEVEL[l]}
-                                className="min-w-0 flex-1 px-1 sm:data-[state=on]:flex-none sm:data-[state=on]:px-2.5"
-                              >
-                                <Icon aria-hidden />
-                                {l === level && <span className="max-sm:hidden">{LEVEL[l]}</span>}
-                              </ToggleGroupItem>
-                            );
-                          })}
-                        </ToggleGroup>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {tried && !someAccess ? (
-                  <FieldError>Give the key access to at least one area.</FieldError>
-                ) : (
-                  !everywhere && (
-                    <FieldDescription>
-                      The other areas (agents, users and the audit log) cover the whole workspace, so they need a key
-                      for all your projects.
-                    </FieldDescription>
-                  )
-                )}
-              </Field>
+              <Levels
+                label="What the key may do"
+                everywhere={everywhere}
+                levels={levels}
+                setLevels={setLevels}
+                missing={tried && !someAccess}
+              />
             ),
           },
         ]}
@@ -729,11 +799,11 @@ function useKeys(all: boolean) {
   return { items, rules, setRules, next, more, failed, absent, load, revoked };
 }
 
-const Failed = ({ why, retry }: { why: string; retry: () => void }) => (
+export const Failed = ({ what = "API keys", why, retry }: { what?: string; why: string; retry: () => void }) => (
   <EmptyState
     kind="error"
     size="compact"
-    title="The API keys did not load"
+    title={`The ${what} did not load`}
     action={
       <Button variant="outline" type="button" onClick={retry}>
         Try again
@@ -743,7 +813,7 @@ const Failed = ({ why, retry }: { why: string; retry: () => void }) => (
     {why}
   </EmptyState>
 );
-const More = ({ next, more }: { next: string | null; more: () => void }) =>
+export const More = ({ next, more }: { next: string | null; more: () => void }) =>
   next !== null && (
     <Button variant="outline" size="sm" type="button" className="mt-3" onClick={more}>
       Show more
@@ -943,7 +1013,7 @@ export function WorkspaceApiKeys({ say }: { say: (note: string) => void }) {
             </SettingRow>
           </Card>
           <KeyTable
-            everyone
+            whose="users"
             items={items}
             onRevoked={revoked}
             say={say}

@@ -106,8 +106,17 @@ pub fn open_share(
     wrapped_dek: &[u8],
 ) -> Result<SecretBytes, EnvelopeError> {
     let private = SealPrivateKey::from_secret(SealKeyKind::XWing, link_key);
-    let key = open_dek_hpke(&private, &binding.binding(Purpose::DekWrap), wrapped_dek)?;
-    drop(private);
+    open_with(&private, binding, ciphertext, wrapped_dek)
+}
+
+/// [`open_share`] with the private key itself.
+pub(crate) fn open_with(
+    private: &SealPrivateKey,
+    binding: &ShareBinding,
+    ciphertext: &[u8],
+    wrapped_dek: &[u8],
+) -> Result<SecretBytes, EnvelopeError> {
+    let key = open_dek_hpke(private, &binding.binding(Purpose::DekWrap), wrapped_dek)?;
     let header = Header::parse(ciphertext)?;
     let dek = DataKey::from_parts(header.key_id, key);
     open_version(&dek, &binding.binding(Purpose::SecretPayload), ciphertext)

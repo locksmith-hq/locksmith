@@ -157,7 +157,7 @@ impl Case {
                 .hold
                 .map(|(_, stops)| stops.iter().map(|s| (*s).to_owned()).collect()),
             occurred_at: AT.to_owned(),
-            link: kind.link_for(self.reason).to_owned(),
+            link: super::fanout::payload_link(kind, self.reason),
         }
     }
 }
@@ -311,6 +311,14 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
                     .reason("permission_refusals")
                     .object("mia@acme.test")
                     .count(12),
+                case("A key found by a scan")
+                    .reason("leaked_key")
+                    .object("acme/billing")
+                    .count(1),
+                case("Several keys found by a scan")
+                    .reason("leaked_key")
+                    .object("acme/billing")
+                    .count(3),
                 case("Any other rule").object("deploy-bot"),
             ],
         ),

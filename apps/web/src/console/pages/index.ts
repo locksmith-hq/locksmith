@@ -19,7 +19,7 @@ export const LAZY_PAGES = {
   kms: ["keys/keys", "keys/clients", "keys/activity", "keys/settings"],
   platform: ["hub/notifications", "hub/mcp"],
   broker: ["broker/resources", "broker/accounts", "broker/sessions", "broker/recordings", "broker/settings"],
-  security: ["scan/findings", "scan/sources", "scan/rules", "scan/settings"],
+  security: ["scan/findings", "scan/sources", "scan/rules"],
 } as const;
 const lazyPages = (keys: readonly string[], load: () => Promise<{ pages: Pages }>): Pages =>
   Object.fromEntries(keys.map((k) => [k, whenShown(() => load().then((m) => m.pages[k]!))]));
@@ -59,6 +59,7 @@ const LIVE: ReadonlySet<string> = new Set([
   ...LAZY_PAGES.mcpAccess,
   ...LAZY_PAGES.certs,
   ...LAZY_PAGES.lobby,
+  ...LAZY_PAGES.security,
   "hub/notifications",
   "secrets/syncs",
 ]);

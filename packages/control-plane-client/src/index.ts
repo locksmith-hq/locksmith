@@ -245,6 +245,13 @@ export type McpCatalogEntry = components["schemas"]["McpCatalogEntry"];
 export type McpRegistryServer = components["schemas"]["McpRegistryServer"];
 export type McpRegistryList = components["schemas"]["McpRegistryList"];
 export type McpProbe = components["schemas"]["McpProbe"];
+/** A repository whose CI job scans it for keys. */
+export type ScanSource = components["schemas"]["ScanSource"];
+/** Where a scan found a key. Never the key: Locksmith does not have it. */
+export type ScanFinding = components["schemas"]["ScanFinding"];
+export type ScanSettings = components["schemas"]["ScanSettings"];
+export type FindingDecision = components["schemas"]["FindingDecision"];
+export type FindingFilter = NonNullable<paths["/v1/scan/findings"]["get"]["parameters"]["query"]>;
 /** An upstream MCP server the org connected. Its credential names a secret, never a value. */
 export type McpServer = components["schemas"]["McpServer"];
 export type NewMcpServer = components["schemas"]["NewMcpServer"];
@@ -724,6 +731,19 @@ export interface Client {
   listMcpCatalog(): Promise<McpCatalogEntry[]>;
   /** Remote servers from the MCP Registry the API mirrors, matching `search`. */
   listMcpRegistry(search?: string, cursor?: string): Promise<McpRegistryList>;
+  /** The repositories that are scanned, by name. */
+  listScanSources(): Promise<ScanSource[]>;
+  /** `owner/name` on GitHub. Nothing is read from it: its own workflow scans it. */
+  createScanSource(name: string): Promise<ScanSource>;
+  /** Its findings go with it. */
+  deleteScanSource(sourceId: string): Promise<void>;
+  /** One page of what scans found, newest first. */
+  listScanFindings(filter: FindingFilter): Promise<{ items: ScanFinding[]; next?: string | null }>;
+  getScanFinding(findingId: string): Promise<ScanFinding>;
+  /** Closes a finding, or opens it again. */
+  decideScanFinding(findingId: string, body: FindingDecision): Promise<ScanFinding>;
+  getScanSettings(): Promise<ScanSettings>;
+  setScanSettings(body: ScanSettings): Promise<ScanSettings>;
   /** The org's MCP servers. */
   listMcpServers(): Promise<McpServer[]>;
   getMcpServer(serverId: string): Promise<McpServer>;
@@ -1648,6 +1668,17 @@ export function createClient(
           params: { query: { ...(search ? { search } : {}), ...(cursor ? { cursor } : {}) } },
         }),
       ),
+    listScanSources: async () => (await run(c.GET("/v1/scan/sources"))).items,
+    createScanSource: (name) => run(c.POST("/v1/scan/sources", { body: { name } })),
+    deleteScanSource: async (source_id) => {
+      await run(c.DELETE("/v1/scan/sources/{source_id}", { params: { path: { source_id } } }));
+    },
+    listScanFindings: (query) => run(c.GET("/v1/scan/findings", { params: { query } })),
+    getScanFinding: (finding_id) => run(c.GET("/v1/scan/findings/{finding_id}", { params: { path: { finding_id } } })),
+    decideScanFinding: (finding_id, body) =>
+      run(c.PATCH("/v1/scan/findings/{finding_id}", { params: { path: { finding_id } }, body })),
+    getScanSettings: () => run(c.GET("/v1/scan/settings")),
+    setScanSettings: (body) => run(c.PUT("/v1/scan/settings", { body })),
     listMcpServers: async () => (await run(c.GET("/v1/mcp-servers"))).items,
     getMcpServer: (server_id) =>
       run(

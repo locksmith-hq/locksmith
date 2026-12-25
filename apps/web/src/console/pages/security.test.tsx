@@ -1,8 +1,46 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import type { ScanFinding } from "@locksmith/control-plane-client";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, test, vi } from "vitest";
-import { pages } from "./security";
-import { useWorld } from "./securityStore";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setPermissions } from "../permissions";
+
+const finding = (n: number, more: Partial<ScanFinding> = {}): ScanFinding => ({
+  id: `fnd_${n}`,
+  source_id: "scs_9",
+  source: "acme/pay",
+  rule: "github-token",
+  path: "deploy/run me.sh",
+  line: n,
+  places: 1,
+  confidence: "high",
+  matches: [],
+  state: "open",
+  first_seen_at: "2026-12-20T08:00:00Z",
+  last_seen_at: "2026-12-24T08:00:00Z",
+  ...more,
+});
+const pay = {
+  id: "scs_9",
+  name: "acme/pay",
+  handle: "lscan_abc",
+  open_findings: 2,
+  created_at: "2026-12-20T08:00:00Z",
+};
+const failed = (status: number, text: string) => Promise.reject(Object.assign(new Error(text), { status }));
+
+/** The API, when a test turns it on; the sample data answers otherwise. */
+let api: Record<string, (...a: never[]) => Promise<unknown>> | undefined;
+vi.mock("../live", async (original) => ({
+  ...(await original<typeof import("../live")>()),
+  isLive: () => !!api,
+  send: (f: (r: unknown) => Promise<unknown>) => f(api),
+  emailOfUser: (id: string) => (id === "usr_ada" ? "ada@example.com" : undefined),
+}));
+
+const { pages } = await import("./security");
+const { lineUrl, repositoryIn, ruleName, useShown, workflowFor } = await import("./security-data");
+const { changed } = await import("../live-updates");
 
 const open = (page: string, sub?: string) => {
   const Page = pages[`scan/${page}`]!;
@@ -10,140 +48,326 @@ const open = (page: string, sub?: string) => {
   const view = render(<Page sub={sub} say={say} />);
   return { ...view, say, user: userEvent.setup({ pointerEventsCheck: 0 }) };
 };
-const finding = (id: string) => useWorld.get().findings.find((f) => f.id === id);
-const rows = () => screen.getAllByRole("row").slice(1);
+const rows = () => screen.findAllByRole("row").then((r) => r.slice(1));
+const row = async (name: string) => (await screen.findByText(name)).closest("tr")!;
+const pick = async (user: ReturnType<typeof userEvent.setup>, name: string, action: string) => {
+  await user.click(await screen.findByRole("button", { name: `Actions for ${name}` }));
+  await user.click(await screen.findByRole("menuitem", { name: action }));
+};
 
-const start = useWorld.get();
-beforeEach(() => useWorld.set(start));
-
-test("open findings come first, the worst ones on top", () => {
-  open("findings");
-  expect(screen.getByRole("status")).toHaveTextContent("6 open findings, 2 critical.");
-  const text = rows().map((r) => r.textContent!);
-  expect(text[0]).toContain("Critical: still valid");
-  expect(text[1]).toContain("Critical: still valid");
-  expect(text.at(-1)).not.toContain("Open");
+beforeEach(() => useShown.set({ state: "open", search: "" }));
+afterEach(() => {
+  api = undefined;
+  setPermissions(null);
 });
 
-test("findings are found by secret, file or source, and by status", async () => {
+test("a rule's id reads as a name, and a repository is known by its name or its address", () => {
+  expect(ruleName("aws-access-token")).toBe("AWS access token");
+  expect(ruleName("hard-coded-password")).toBe("Hard coded password");
+  expect(ruleName("openai-api-key")).toBe("OpenAI API key");
+  for (const t of [
+    "acme/api",
+    " https://github.com/acme/api.git ",
+    "git@github.com:acme/api",
+    "https://github.com/acme/api/",
+  ])
+    expect(repositoryIn(t)).toBe("acme/api");
+  for (const t of ["acme", "https://example.com/acme/api", "acme/api/tree/main", ""])
+    expect(repositoryIn(t)).toBeUndefined();
+  expect(lineUrl(finding(3))).toBe("https://github.com/acme/pay/blob/HEAD/deploy/run%20me.sh#L3");
+  expect(lineUrl(finding(3, { commit: "abc" }))).toContain("/blob/abc/");
+});
+
+test("findings are listed with where they are, and found by status, file and confidence", async () => {
   const { user } = open("findings");
-  const search = screen.getByRole("searchbox", { name: "Search findings" });
-  await user.type(search, "BOOTSTRAP.sh");
-  expect(rows()).toHaveLength(1);
-  expect(rows()[0]).toHaveTextContent("Private key");
+  expect(await rows()).toHaveLength(6);
+  expect(await row("Stripe live key")).toHaveTextContent("acme/billingsrc/charge.ts:42");
+  expect(await row("Stripe live key")).toHaveTextContent("In 3 places");
+  await user.type(screen.getByRole("searchbox", { name: "Search findings" }), "BOOTSTRAP");
+  await waitFor(async () => expect(await rows()).toHaveLength(1));
+  expect((await rows())[0]).toHaveTextContent("Private key");
+  // By the name of the rule as it is shown.
+  await user.clear(screen.getByRole("searchbox", { name: "Search findings" }));
+  await user.type(screen.getByRole("searchbox", { name: "Search findings" }), "Stripe live");
+  await waitFor(async () => expect((await rows())[0]).toHaveTextContent("Stripe live key"));
+  expect(await rows()).toHaveLength(1);
   await user.click(screen.getByRole("radio", { name: /Resolved/ }));
-  expect(screen.getByText("No findings match.")).toBeInTheDocument();
-  await user.clear(search);
-  expect(rows()).toHaveLength(2);
+  expect(await screen.findByText("No findings match")).toBeInTheDocument();
+  await user.clear(screen.getByRole("searchbox", { name: "Search findings" }));
+  expect(await screen.findByText("Rotated")).toBeInTheDocument();
 });
 
-test("a finding shows the line without its value and leads to the secret's rotation", () => {
-  const { container } = open("findings", "f1");
-  const code = screen.getByLabelText("Code around the finding, with the value hidden");
-  expect(code).toHaveTextContent("sk_live_••••••••");
-  expect(container.textContent).not.toMatch(/sk_live_[A-Za-z0-9]/);
-  expect(screen.getByRole("link", { name: "Open rotation for billing" })).toHaveAttribute(
+test("a repository's open findings are one click away from it", async () => {
+  const sources = open("sources");
+  await sources.user.click(await screen.findByRole("link", { name: "2 open findings in acme/infra" }));
+  sources.unmount();
+  open("findings");
+  const text = (await rows()).map((r) => r.textContent);
+  expect(text).toHaveLength(2);
+  for (const t of text) expect(t).toContain("acme/infra");
+});
+
+test("a finding is resolved with a reason, and reopened", async () => {
+  const { user, say } = open("findings", "fnd_3");
+  expect(await screen.findByRole("link", { name: "terraform/prod/main.tf:18" })).toHaveAttribute(
     "href",
-    "#/secrets/billing/rotation",
+    expect.stringMatching(/^https:\/\/github\.com\/acme\/infra\/blob\/[0-9a-f]{40}\/terraform\/prod\/main\.tf#L18$/),
   );
+  expect(screen.getByRole("region", { name: "What to do" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Mark as resolved" }));
+  const form = await screen.findByRole("form", { name: "Mark as resolved" });
+  await user.click(within(form).getByRole("radio", { name: /Revoked/ }));
+  await user.click(within(form).getByRole("button", { name: "Mark as resolved" }));
+  expect(await screen.findByText(/Resolved \(revoked\)/)).toBeInTheDocument();
+  expect(say).toHaveBeenLastCalledWith("Marked as resolved");
+  expect(screen.queryByRole("region", { name: "What to do" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Reopen" }));
+  expect(await screen.findByRole("button", { name: "Not a secret" })).toBeInTheDocument();
 });
 
-test("a finding is resolved and reopened", async () => {
-  const { user, say } = open("findings", "f2");
-  expect(screen.getByText(/No Locksmith secret matches this value/)).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Mark resolved" }));
-  expect(say).toHaveBeenLastCalledWith("Marked resolved");
-  expect(finding("f2")!.status).toBe("Resolved");
-  await user.click(screen.getByRole("button", { name: "Reopen finding" }));
-  expect(finding("f2")!.status).toBe("Open");
+test("a finding that is gone, or cannot be read, says so", async () => {
+  const gone = open("findings", "fnd_none");
+  expect(await screen.findByText("No such finding")).toBeInTheDocument();
+  gone.unmount();
+  let up = false;
+  api = { getScanFinding: () => (up ? Promise.resolve(finding(1)) : failed(500, "Down")) };
+  const { user } = open("findings", "fnd_1");
+  expect(await screen.findByText("The finding could not be read")).toBeInTheDocument();
+  up = true;
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("region", { name: "Where it is" })).toBeInTheDocument();
 });
 
-test("a finding is dismissed only with a reason, which stays on it", async () => {
-  const { user } = open("findings", "f9");
-  await user.click(screen.getByRole("button", { name: "Not a secret" }));
-  const form = await screen.findByRole("form", { name: "Mark as not a secret" });
-  expect(within(form).getByLabelText("Reason")).toBeRequired();
-  await user.type(within(form).getByLabelText("Reason"), " A namespace id ");
-  await user.click(within(form).getByRole("button", { name: "Mark as not a secret" }));
-  expect(finding("f9")).toMatchObject({ status: "Not a secret", reason: "A namespace id" });
-  expect(screen.getByText("(A namespace id)")).toBeInTheDocument();
-});
-
-test("an address of no finding says so", () => {
-  open("findings", "f404");
-  expect(screen.getByText("No such finding.")).toBeInTheDocument();
-});
-
-test("the first scan of a source reports what it found, the next one finds nothing new", async () => {
+test("a repository is added by its address, then shows the workflow to commit, with no secret in it", async () => {
   const { user, say } = open("sources");
-  const scan = screen.getByRole("button", { name: "Scan acme/acme-api now" });
-  await user.click(scan);
-  expect(say).toHaveBeenLastCalledWith("acme/acme-api: Scanned 1 source. 1 new finding.");
-  await user.click(scan);
-  expect(say).toHaveBeenLastCalledWith("acme/acme-api: Scanned 1 source. No new findings.");
-  expect(finding("f11")!.sev).toBe("Critical");
+  expect(await row("acme/mobile")).toHaveTextContent("Set up its workflow");
+  await user.click(screen.getByRole("button", { name: "Add repository" }));
+  const form = await screen.findByRole("form", { name: "Add a repository" });
+  const name = within(form).getByRole("textbox", { name: /GitHub repository/ });
+  await user.type(name, "acme{Enter}");
+  expect(within(form).getByText(/Write it as owner\/name/)).toBeInTheDocument();
+  await user.clear(name);
+  await user.type(name, "acme/infra{Enter}");
+  expect(await within(form).findByText("This repository is already scanned")).toBeInTheDocument();
+  await user.clear(name);
+  await user.type(name, "https://github.com/acme/docs{Enter}");
+  const setup = await screen.findByRole("dialog", { name: "Scan acme/docs" });
+  const file = setup.textContent!;
+  expect(file).toContain("source: lscan_sample6");
+  expect(file).toContain("id-token: write");
+  expect(file).toContain("control-plane-url: http://localhost:3000");
+  await user.click(within(setup).getByRole("button", { name: "Done" }));
+  expect(await row("acme/docs")).toBeInTheDocument();
+
+  await pick(user, "acme/docs", "Remove");
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Removed acme/docs"));
+  expect(screen.queryByText("acme/docs")).toBeNull();
 });
 
-test("a source that is switched off is left out of a scan", async () => {
-  const { user, say } = open("sources");
-  await user.click(screen.getByRole("switch", { name: "Scan acme/acme-api" }));
-  expect(screen.getByRole("button", { name: "Scan acme/acme-api now" })).toBeDisabled();
-  await user.click(screen.getByRole("button", { name: "Scan all sources" }));
-  // Off: acme-api now, and the two that start off.
-  expect(say).toHaveBeenLastCalledWith(
-    expect.stringMatching(new RegExp(`^Scanned ${useWorld.get().sources.length - 3} sources\\.`)),
-  );
-  expect(finding("f11")).toBeUndefined();
+test("the workflow gives the action in this repository every input it needs, and none it lacks", () => {
+  const file = workflowFor("lscan_abc");
+  const folder = /uses: locksmith-hq\/locksmith\/(\S+)@v\d+\.\d+\.\d+/.exec(file)![1]!;
+  const action = readFileSync(`../../${folder}/action.yml`, "utf8");
+  const inputs = action
+    .slice(action.indexOf("\ninputs:\n") + 8, action.indexOf("\nruns:\n"))
+    .split(/\n(?= {2}\S)/)
+    .slice(1);
+  const known = new Map(inputs.map((i) => [i.trim().split(":")[0]!, i.includes("required: true")]));
+  const given = [...file.slice(file.indexOf(folder)).matchAll(/^ {10}([a-z-]+): \S/gm)].map((m) => m[1]!);
+  expect(given.filter((i) => !known.has(i))).toEqual([]);
+  expect([...known].filter(([i, needed]) => needed && !given.includes(i))).toEqual([]);
+  expect(known.size).toBeGreaterThan(2);
 });
 
-test("a repository's build logs are added as a source, and a source is removed after a question", async () => {
-  const { user, say } = open("sources");
-  await user.click(screen.getByRole("button", { name: "Add a source" }));
-  const form = await screen.findByRole("form", { name: "Add a source" });
-  await user.click(within(form).getAllByRole("combobox")[1]!);
-  await user.click(await screen.findByRole("option", { name: "Its build logs" }));
-  await user.click(within(form).getByRole("button", { name: "Add source" }));
-  expect(say).toHaveBeenLastCalledWith("Added acme/docs. Press Scan now to run the first scan.");
-  expect(useWorld.get().sources.at(-1)).toMatchObject({ name: "GitHub Actions: docs", group: "CI logs", last: null });
-
-  await user.click(screen.getByRole("button", { name: /acme\/infra$/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
-  const ask = await screen.findByRole("alertdialog", { name: "Remove acme/infra?" });
-  await user.click(within(ask).getByRole("button", { name: "Remove" }));
-  await waitFor(() => expect(say).toHaveBeenLastCalledWith("Removed acme/infra"));
-  expect(useWorld.get().sources.some((s) => s.name === "acme/infra")).toBe(false);
-});
-
-test("ignoring a path sets its open findings aside, and no longer ignoring it brings them back", async () => {
+test("a rule is found and turned off, and a path is ignored and scanned again", async () => {
   const { user, say } = open("rules");
-  await user.type(screen.getByLabelText("Path to ignore"), "scripts/**");
-  await user.click(screen.getByRole("button", { name: "Ignore path" }));
-  expect(say).toHaveBeenLastCalledWith("Ignoring scripts/**. Moved 1 finding to Not a secret.");
-  expect(finding("f5")).toMatchObject({ status: "Not a secret", reason: "Ignored path" });
-  await user.click(screen.getByRole("button", { name: /scripts\/\*\*$/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "Stop ignoring" }));
-  expect(say).toHaveBeenLastCalledWith("Stopped ignoring scripts/**. Reopened 1 finding.");
-  expect(finding("f5")!.status).toBe("Open");
+  await user.type(await screen.findByRole("searchbox", { name: "Search rules" }), "github token");
+  await user.click(screen.getByRole("switch", { name: "Look for GitHub token" }));
+  await waitFor(() => expect(say).toHaveBeenLastCalledWith("GitHub token is off from the next scan"));
+  await user.clear(screen.getByRole("searchbox", { name: "Search rules" }));
+  await user.click(screen.getByRole("radio", { name: /^Off/ }));
+  expect((await rows()).map((r) => r.textContent)).toEqual([
+    expect.stringContaining("github-token"),
+    expect.stringContaining("ipstack-api-key"),
+  ]);
+  await user.click(screen.getByRole("switch", { name: "Look for GitHub token" }));
+  await waitFor(() => expect(say).toHaveBeenLastCalledWith("GitHub token is on from the next scan"));
+
+  await user.type(screen.getByRole("textbox", { name: "Path to ignore" }), " vendor/** {Enter}");
+  const paths = screen.getByRole("list", { name: "Ignored paths" });
+  expect(await within(paths).findByText("vendor/**")).toBeInTheDocument();
+  await pick(user, "vendor/**", "Stop ignoring");
+  await waitFor(() => expect(within(paths).queryByText("vendor/**")).toBeNull());
 });
 
-test("a detector is switched on", async () => {
-  const { user, say } = open("rules");
-  await user.click(screen.getByRole("switch", { name: "Detect High-entropy string" }));
-  expect(say).toHaveBeenLastCalledWith("High-entropy string is on");
-  expect(useWorld.get().det.find((d) => d.id === "ent")!.on).toBe(true);
-});
-
-test("settings are kept only once saved, and turning transcripts off stops their sources", async () => {
-  const { user, say, unmount } = open("settings");
-  await user.click(screen.getByRole("switch", { name: "Scan on every push" }));
-  await user.click(screen.getByRole("button", { name: "Discard" }));
-  expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
-  if (useWorld.get().settings.transcripts)
-    await user.click(screen.getByRole("switch", { name: "Scan agent transcripts" }));
-  await user.click(screen.getByRole("button", { name: "Save changes" }));
-  expect(say).toHaveBeenLastCalledWith("Security settings saved");
-  unmount();
+test("a workspace that scans nothing yet starts at adding a repository", async () => {
+  api = { listScanSources: async () => [], listScanFindings: async () => ({ items: [] }) };
+  const findings = open("findings");
+  expect(await screen.findByRole("link", { name: "Add a repository" })).toHaveAttribute("href", "#/app/scan/sources");
+  findings.unmount();
   open("sources");
-  expect(screen.getByRole("switch", { name: "Scan claude-laptop" })).toBeDisabled();
-  expect(screen.getAllByText("Off because Scan agent transcripts is off in Settings.").length).toBeGreaterThan(1);
+  expect(await screen.findByText("No repository is scanned yet")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Add repository" })).toHaveLength(1);
+});
+
+test("older findings come a page at a time, and a new report is read by itself", async () => {
+  const asked = vi.fn();
+  let down = false;
+  let items = [finding(1), finding(2)];
+  api = {
+    listScanSources: async () => [pay],
+    listScanFindings: async (q: { cursor?: string }) => {
+      asked(q);
+      if (down) throw new Error("Try again later");
+      return q.cursor ? { items: [finding(3)], next: null } : { items, next: "more" };
+    },
+  };
+  const { user, say } = open("findings");
+  expect(await rows()).toHaveLength(2);
+  down = true;
+  await user.click(screen.getByRole("button", { name: "Show older findings" }));
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Try again later"));
+  expect(await rows()).toHaveLength(2);
+  down = false;
+  await user.click(screen.getByRole("button", { name: "Show older findings" }));
+  await waitFor(async () => expect(await rows()).toHaveLength(3));
+  expect(asked).toHaveBeenLastCalledWith({ state: "open", limit: 50, cursor: "more" });
+  expect(screen.queryByRole("button", { name: "Show older findings" })).toBeNull();
+  // The older page is read again too.
+  items = [finding(4)];
+  act(() => changed("syncs"));
+  await waitFor(async () => expect(await rows()).toHaveLength(2), { timeout: 5000 });
+}, 20_000);
+
+test("findings on screen stay when they cannot be read again", async () => {
+  let down = false;
+  const asked = vi.fn();
+  api = {
+    listScanSources: async () => [pay],
+    listScanFindings: async () => {
+      asked();
+      if (down) throw new Error("Try again later");
+      return { items: [finding(1), finding(2)], next: null };
+    },
+  };
+  const { say } = open("findings");
+  expect(await rows()).toHaveLength(2);
+  down = true;
+  asked.mockClear();
+  act(() => changed("syncs"));
+  await waitFor(() => expect(asked).toHaveBeenCalled(), { timeout: 5000 });
+  expect(await rows()).toHaveLength(2);
+  expect(say).not.toHaveBeenCalled();
+}, 20_000);
+
+test("a change to the rules keeps what someone else changed meanwhile", async () => {
+  let kept = { rules_off: [] as string[], ignore_paths: ["vendor/**"] };
+  api = { getScanSettings: async () => kept, setScanSettings: async (next: typeof kept) => (kept = next) };
+  const { user, say } = open("rules");
+  await user.type(await screen.findByRole("searchbox", { name: "Search rules" }), "stripe-live-key");
+  kept = { rules_off: ["a-rule-of-tomorrow"], ignore_paths: ["vendor/**", "docs/**"] };
+  await user.click(screen.getByRole("switch", { name: "Look for Stripe live key" }));
+  await waitFor(() => expect(say).toHaveBeenCalled());
+  expect(kept).toEqual({
+    rules_off: ["a-rule-of-tomorrow", "stripe-live-key"],
+    ignore_paths: ["vendor/**", "docs/**"],
+  });
+});
+
+test("a finding names who closed it, also after they left", async () => {
+  const closed = { state: "resolved", reason: "rotated", decided_at: "2026-12-21T08:00:00Z" };
+  api = {
+    getScanFinding: async (id: string) =>
+      finding(1, { ...closed, decided_by: id === "fnd_1" ? "usr_ada" : "usr_gone" } as Parameters<typeof finding>[1]),
+  };
+  const one = open("findings", "fnd_1");
+  expect(await screen.findByText(/ada@example\.com/)).toBeInTheDocument();
+  one.unmount();
+  open("findings", "fnd_2");
+  expect(await screen.findByText(/Former user/)).toBeInTheDocument();
+  expect(screen.queryByText(/usr_gone/)).toBeNull();
+});
+
+test("a refused change says why and changes nothing", async () => {
+  api = {
+    getScanFinding: async () => finding(1),
+    decideScanFinding: () => failed(409, "Changes are paused"),
+    listScanSources: async () => [pay],
+    deleteScanSource: () => failed(409, "Changes are paused"),
+    getScanSettings: async () => ({ rules_off: ["a-rule-of-tomorrow"], ignore_paths: [] }),
+    setScanSettings: () => failed(409, "Changes are paused"),
+  };
+  const one = open("findings", "fnd_1");
+  await one.user.click(await screen.findByRole("button", { name: "Not a secret" }));
+  const form = await screen.findByRole("form", { name: "Mark as not a secret" });
+  await one.user.click(within(form).getByRole("button", { name: "Mark as not a secret" }));
+  expect(await within(form).findByText("Changes are paused")).toBeInTheDocument();
+  one.unmount();
+
+  const sources = open("sources");
+  await pick(sources.user, "acme/pay", "Remove");
+  await sources.user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+  await waitFor(() => expect(sources.say).toHaveBeenCalledWith("Changes are paused"));
+  expect(screen.getByText("acme/pay")).toBeInTheDocument();
+  sources.unmount();
+
+  const rules = open("rules");
+  expect(await screen.findByText(/Every file is scanned/)).toBeInTheDocument();
+  await rules.user.click(screen.getByRole("radio", { name: /^Off/ }));
+  const rule = screen.getByRole("switch", { name: "Look for A rule of tomorrow" });
+  await rules.user.click(rule);
+  await waitFor(() => expect(rules.say).toHaveBeenCalledWith("Changes are paused"));
+  expect(rule).not.toBeChecked();
+});
+
+test("what cannot be read can be asked again", async () => {
+  let up = false;
+  const or = (v: unknown) => () => (up ? Promise.resolve(v) : failed(500, "Down"));
+  api = {
+    listScanSources: or([pay]),
+    listScanFindings: or({ items: [finding(1)] }),
+    getScanSettings: or({ rules_off: [], ignore_paths: [] }),
+  };
+  for (const [page, what] of [
+    ["findings", "findings"],
+    ["sources", "repositories"],
+    ["rules", "rules"],
+  ] as const) {
+    up = false;
+    const view = open(page);
+    expect(await screen.findByText(`The ${what} could not be read`)).toBeInTheDocument();
+    up = true;
+    await view.user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await rows()).not.toHaveLength(0);
+    view.unmount();
+  }
+});
+
+test("a user who only views changes nothing, and one without the permission sees nothing", async () => {
+  setPermissions(["scanning.view"]);
+  api = {
+    listScanSources: async () => [pay],
+    getScanFinding: async () =>
+      finding(1, { state: "resolved", reason: "rotated", decided_by: "usr_ada", decided_at: "2026-12-24T08:00:00Z" }),
+    getScanSettings: async () => ({ rules_off: [], ignore_paths: ["dist/"] }),
+  };
+  const sources = open("sources");
+  expect(await row("acme/pay")).toHaveTextContent("Never");
+  expect(screen.queryByRole("button", { name: "Add repository" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
+  sources.unmount();
+  const one = open("findings", "fnd_1");
+  expect(await screen.findByText(/ada@example\.com/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
+  one.unmount();
+  const rules = open("rules");
+  expect(await screen.findByText("dist/")).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Path to ignore" })).toBeNull();
+  for (const s of screen.getAllByRole("switch")) expect(s).toBeDisabled();
+  rules.unmount();
+
+  setPermissions([]);
+  open("findings");
+  expect(screen.getByText("You do not have access to this page")).toBeInTheDocument();
 });

@@ -51,6 +51,9 @@ import {
   type Sync,
   type GatewayBinding,
   type GatewayBindingUpdate,
+  type FindingDecision,
+  type FindingFilter,
+  type ScanSettings,
   type McpAccessScope,
   type McpRule,
   type McpServerPatch,
@@ -793,6 +796,30 @@ export const remote = {
   },
   listMcpRegistry(search?: string, cursor?: string) {
     return api!.listMcpRegistry(search, cursor);
+  },
+  listScanSources() {
+    return api!.listScanSources();
+  },
+  createScanSource(name: string) {
+    return api!.createScanSource(name);
+  },
+  deleteScanSource(sourceId: string) {
+    return api!.deleteScanSource(sourceId);
+  },
+  listScanFindings(filter: FindingFilter) {
+    return api!.listScanFindings(filter);
+  },
+  getScanFinding(findingId: string) {
+    return api!.getScanFinding(findingId);
+  },
+  decideScanFinding(findingId: string, body: FindingDecision) {
+    return api!.decideScanFinding(findingId, body);
+  },
+  getScanSettings() {
+    return api!.getScanSettings();
+  },
+  setScanSettings(body: ScanSettings) {
+    return api!.setScanSettings(body);
   },
   listMcpServers() {
     return api!.listMcpServers();

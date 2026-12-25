@@ -1,99 +1,198 @@
-// Security product: findings, sources, rules and settings. Sample data only; nothing is scanned or saved.
-// All four pages (and the finding view in securityDetail.tsx) read one shared store in securityStore.ts.
-import { Label, RequiredMark } from "@locksmith-hq/ui/label";
-import { Card } from "@locksmith-hq/ui/card";
-import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
+// Security > Scanning: what scans found, the repositories they run in, and what they leave out. The scan runs in the
+// repository's own CI job and reports places, never keys (./security-data.ts). One finding's page is ./securityFinding.
+import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
+import { Card } from "@locksmith-hq/ui/card";
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockTitle,
+} from "@locksmith-hq/ui/code-block";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
-import { RowActions } from "@locksmith-hq/ui/row-actions";
-import { SettingRow } from "@locksmith-hq/ui/setting-row";
+import { EmptyState } from "@locksmith-hq/ui/empty-state";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/ui/field";
+import { FilterBar } from "@locksmith-hq/ui/filter-bar";
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
-import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
-import { Dropdown, Option } from "../../Dropdown";
-import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
+import { PagerBar } from "@locksmith-hq/ui/pager-bar";
+import { RowActions } from "@locksmith-hq/ui/row-actions";
+import { Skeleton } from "@locksmith-hq/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { Fragment, useState } from "react";
+import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
+import type { ScanFinding, ScanSettings, ScanSource } from "@locksmith/control-plane-client";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Empty, Head, Icon, Switch, When, plural, type PageProps, type Pages } from "../kit";
+import { useLive } from "../live-updates";
+import { Modal, ModalBody, ModalClose, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
+import { can } from "../permissions";
+import RULES from "./scan-rules.json";
 import {
-  Empty,
-  Head,
-  Icon,
-  SettingsBar,
-  Switch,
-  When,
-  ago,
-  changedIn,
-  plural,
-  type Pages,
-  type PageProps,
-} from "../kit";
-import { FindingView, Path } from "./securityDetail";
-import {
-  href,
-  ignored,
-  offReason,
-  openCount,
-  rank,
-  reconcile,
-  scan,
-  sevLabel,
-  unid,
-  useWorld,
-  type Group,
-  type Settings,
-  type Status,
-} from "./securityStore";
-import "../settings.css";
+  CONFIDENCE,
+  STATES,
+  call,
+  reasonLabel,
+  repositoryIn,
+  ruleName,
+  secs,
+  stateLabel,
+  useShown,
+  workflowFor,
+  type FindingState,
+  type Shown,
+} from "./security-data";
+import { FINDINGS, FindingView, Path, Sure, findingHref } from "./securityFinding";
 import "./security.css";
 
+const SOURCES = "#/app/scan/sources";
+const manages = () => can("scanning.manage");
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+const Loading = () => (
+  <div className="grid gap-2" role="status" aria-label="Loading">
+    {[0, 1, 2, 3].map((i) => (
+      <Skeleton key={i} className="h-12 w-full" />
+    ))}
+  </div>
+);
+const NotRead = ({ what, again }: { what: string; again: () => void }) => (
+  <EmptyState
+    kind="error"
+    title={`The ${what} could not be read`}
+    action={
+      <Button variant="outline" onClick={again}>
+        Try again
+      </Button>
+    }
+  />
+);
+
+/** What `ask` answers, read again when a scan reports. `undefined` while it loads, `null` when it could not be read. */
+function useAsked<T>(ask: () => Promise<T>) {
+  const [got, setGot] = useState<T | null>();
+  const latest = useRef(ask);
+  const read = useCallback(() => {
+    latest.current().then(setGot, () => setGot((had) => had ?? null));
+  }, []);
+  useEffect(read, [read]);
+  useLive("syncs", read);
+  return [got, setGot, read] as const;
+}
+
 /* ---------- Findings ---------- */
-const STATUSES: (Status | "All")[] = ["All", "Open", "Resolved", "Not a secret"];
+const PAGE = 50;
 
-const SEVS = ["Critical", "High", "Low"];
-const SRCS = ["Repository", "CI log", "Agent transcript"];
+function FindingList({ say }: Pick<PageProps, "say">) {
+  const [shown, setShown] = useShown();
+  const [sources] = useAsked(() => call((r) => r.listScanSources()));
+  const [rows, setRows] = useState<ScanFinding[] | null>();
+  const [next, setNext] = useState<string | null>(null);
+  const [text, setText] = useState(shown.search);
+  const [more, setMore] = useState(false);
+  // Only the last question's answer is drawn.
+  const asked = useRef(0);
+  const list = useRef({ rows: [] as ScanFinding[], next: null as string | null, pages: 1, more: false });
+  const tell = useRef(say);
 
-// What was found, where, and what to do about it. Open a finding to rotate, resolve or dismiss it.
-function FindingList() {
-  const [w] = useWorld();
-  const [status, setStatus] = useState<Status | "All">("All");
-  const [q, setQ] = useState("");
-  const [picks, setPicks] = useState<FilterValue>({});
-  const rows = w.findings;
-  const open = rows.filter((f) => f.status === "Open");
-  const crit = open.filter((f) => f.sev === "Critical").length;
-  const needle = q.trim().toLowerCase();
-  const shown = rows
-    .filter((f) => status === "All" || f.status === status)
-    .filter((f) => !picks.sev?.length || picks.sev.includes(f.sev))
-    .filter((f) => !picks.src?.length || picks.src.includes(f.src))
-    .filter(
-      (f) =>
-        !needle ||
-        (f.secret ?? "").toLowerCase().includes(needle) ||
-        f.spot.toLowerCase().includes(needle) ||
-        f.srcName.toLowerCase().includes(needle) ||
-        f.kind.toLowerCase().includes(needle),
-    )
-    .sort(
-      (a, b) =>
-        Number(b.status === "Open") - Number(a.status === "Open") || rank[a.sev] - rank[b.sev] || b.first - a.first,
+  // `more` adds the next page. `again` reads the pages on screen once more, and one still on its way with them.
+  const read = useCallback(
+    async (how: "start" | "more" | "again" = "start") => {
+      const mine = ++asked.current;
+      const { state, source, confidence, search } = shown;
+      const had = list.current;
+      had.more = how === "more" || (how === "again" && had.more);
+      setMore(had.more);
+      const got = how === "more" ? [...had.rows] : [];
+      let cursor = how === "more" ? had.next : null;
+      let left = how === "again" ? had.pages + (had.more ? 1 : 0) : 1;
+      try {
+        do {
+          const page = await call((r) =>
+            r.listScanFindings({
+              state,
+              limit: PAGE,
+              ...(source ? { source_id: source } : {}),
+              ...(confidence ? { confidence } : {}),
+              ...(search ? { search } : {}),
+              ...(cursor ? { cursor } : {}),
+            }),
+          );
+          if (mine !== asked.current) return;
+          got.push(...page.items);
+          cursor = page.next ?? null;
+        } while (--left > 0 && cursor);
+        const pages = how === "start" ? 1 : had.pages + (had.more ? 1 : 0);
+        list.current = { rows: got, next: cursor, pages, more: false };
+        setRows(got);
+        setNext(cursor);
+      } catch (e) {
+        if (mine !== asked.current) return;
+        // What is on screen stays when it could not be read again.
+        if (how === "start") setRows(null);
+        else if (had.more) tell.current(message(e));
+        had.more = false;
+      }
+      setMore(false);
+    },
+    [shown],
+  );
+  useEffect(() => {
+    void read();
+  }, [read]);
+  useLive("syncs", () => void read(rows ? "again" : "start"));
+  useEffect(() => {
+    if (text === shown.search) return;
+    const t = setTimeout(() => setShown((s) => ({ ...s, search: text })), 250);
+    return () => clearTimeout(t);
+  }, [text, shown.search, setShown]);
+
+  const names = sources?.map((s) => s.name) ?? [];
+  const open = sources?.reduce((n, s) => n + s.open_findings, 0) ?? 0;
+  const filtered = !!(shown.source || shown.confidence || shown.search);
+  const levels = Object.entries(CONFIDENCE) as [NonNullable<Shown["confidence"]>, { label: string }][];
+  const picked = {
+    ...(shown.source ? { source: names.filter((n) => sources?.find((s) => s.name === n)?.id === shown.source) } : {}),
+    ...(shown.confidence ? { confidence: [CONFIDENCE[shown.confidence].label] } : {}),
+  };
+
+  if (sources?.length === 0)
+    return (
+      <section>
+        <Head title="Findings" />
+        <EmptyState
+          title="No repository is scanned yet"
+          action={
+            <Button asChild>
+              <a href={SOURCES}>Add a repository</a>
+            </Button>
+          }
+        >
+          A scan runs in the repository&apos;s own CI job. Locksmith learns where a key is, never the key or the code.
+        </EmptyState>
+      </section>
     );
-  const where = (f: (typeof rows)[number]) =>
-    f.src === "Repository" ? f.srcName : f.src === "CI log" ? `CI log, ${f.srcName}` : `Transcript of ${f.srcName}`;
-
   return (
     <section>
       <Head title="Findings" />
-      <p className="sec-status" role="status">
-        {open.length === 0 ? "No open findings." : `${plural(open.length, "open finding")}, ${crit} critical.`}
-      </p>
       <div className="sc-filters">
+        {/* Drawn once the repositories are known: its starting picks name them. */}
         <FilterBar
+          key={sources ? "ready" : "waiting"}
+          defaultValue={picked}
           filters={[
-            { key: "sev", label: "Severity", options: SEVS },
-            { key: "src", label: "Source", options: SRCS },
+            { key: "source", label: "Repository", options: names, single: true },
+            { key: "confidence", label: "Confidence", options: levels.map(([, l]) => l.label), single: true },
           ]}
-          onChange={setPicks}
+          onChange={(v) =>
+            setShown((s) => ({
+              state: s.state,
+              search: s.search,
+              source: sources?.find((x) => x.name === v["source"]?.[0])?.id,
+              confidence: levels.find(([, l]) => l.label === v["confidence"]?.[0])?.[0],
+            }))
+          }
         >
           <InputGroup className="h-8 w-full sm:w-64">
             <InputGroupAddon>
@@ -102,477 +201,577 @@ function FindingList() {
             <InputGroupInput
               type="search"
               aria-label="Search findings"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Secret, file or source"
+              value={text}
+              maxLength={200}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="File or rule"
               autoComplete="off"
               spellCheck={false}
             />
           </InputGroup>
         </FilterBar>
-        <ToggleGroup type="single" value={String(status)} aria-label="Status" className="sc-status">
-          {STATUSES.map((s) => (
-            <ToggleGroupItem key={s} size="sm" value={String(s)} onClick={() => setStatus(s)}>
-              {s}
-              {s !== "All" && <span className="n">{rows.filter((f) => f.status === s).length}</span>}
+        <ToggleGroup
+          type="single"
+          value={shown.state}
+          aria-label="Status"
+          className="sc-status"
+          onValueChange={(v) => v && setShown((s) => ({ ...s, state: v as FindingState }))}
+        >
+          {STATES.map(([id, label]) => (
+            <ToggleGroupItem key={id} size="sm" value={id}>
+              {label}
+              {id === "open" && open > 0 && <span className="n">{open}</span>}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
       </div>
-      {shown.length === 0 ? (
+      {rows === undefined ? (
+        <Loading />
+      ) : rows === null ? (
+        <NotRead what="findings" again={() => void read()} />
+      ) : rows.length === 0 ? (
         <Card variant="panel" className="panel block">
-          <Empty icon={rows.length === 0 ? "shield" : "search"}>
-            <b>{rows.length === 0 ? "Nothing found." : "No findings match."}</b>{" "}
-            {rows.length === 0
-              ? "Add a source and scan it."
-              : "Change the search, the filters or the status to see the rest."}
-          </Empty>
+          <EmptyState
+            size="compact"
+            kind={filtered ? "no-results" : "first-use"}
+            icon={<Icon name={filtered ? "search" : "shield"} />}
+            title={
+              filtered
+                ? "No findings match"
+                : shown.state === "open"
+                  ? "No open findings"
+                  : `No findings marked ${stateLabel(shown.state).toLowerCase()}`
+            }
+          >
+            {filtered && "Change the search or the filters to see the rest."}
+          </EmptyState>
         </Card>
       ) : (
+        <>
+          <div className="table-wrap">
+            <Table className="fnd">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Found</TableHead>
+                  <TableHead>Where</TableHead>
+                  <TableHead>First seen</TableHead>
+                  <TableHead>Confidence</TableHead>
+                  {shown.state !== "open" && <TableHead>Reason</TableHead>}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((f) => (
+                  <TableRow key={f.id}>
+                    <TableCell>
+                      <a className="strong" href={findingHref(f.id)}>
+                        {ruleName(f.rule)}
+                      </a>
+                      {f.places > 1 && (
+                        <div className="small text-muted-foreground">In {plural(f.places, "place")}</div>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {f.source}
+                      <div className="mono small text-muted-foreground">
+                        <Path p={`${f.path}:${f.line}`} />
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      <When at={secs(f.first_seen_at)} />
+                    </TableCell>
+                    <TableCell>
+                      <Sure level={f.confidence} />
+                    </TableCell>
+                    {shown.state !== "open" && <TableCell>{f.reason && reasonLabel(f.reason)}</TableCell>}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          {next && (
+            <div className="mt-3 flex justify-center">
+              <Button variant="outline" size="sm" disabled={more} onClick={() => void read("more")}>
+                Show older findings
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+const Findings = (p: PageProps) =>
+  p.sub ? <FindingView key={p.sub} id={p.sub} say={p.say} /> : <FindingList say={p.say} />;
+
+/* ---------- Sources ---------- */
+
+/** How a repository's scan is set up: one file to commit. */
+function Workflow({ source, onClose }: { source: ScanSource; onClose: () => void }) {
+  const file = workflowFor(source.handle);
+  return (
+    <Modal wide onClose={onClose}>
+      <ModalHeader icon={<Icon name="git" />}>
+        <ModalTitle>Scan {source.name}</ModalTitle>
+        <ModalDescription>
+          Commit this file to the default branch, then run it once from the Actions tab. The first run reads every
+          commit; after that each push and pull request is scanned.
+        </ModalDescription>
+      </ModalHeader>
+      <ModalBody className="grid content-start gap-3">
+        <CodeBlock size="sm">
+          <CodeBlockHeader>
+            <CodeBlockTitle>.github/workflows/secret-scan.yml</CodeBlockTitle>
+            <CodeBlockActions>
+              <CodeBlockCopyButton value={file} />
+            </CodeBlockActions>
+          </CodeBlockHeader>
+          <CodeBlockContent className="max-h-72 overflow-auto" language="yaml">
+            {file}
+          </CodeBlockContent>
+        </CodeBlock>
+        <p className="m-0 text-[13px] text-muted-foreground">
+          There is no secret in it: the job proves which repository it runs in with the identity GitHub gives it. Make{" "}
+          <span className="mono">secret-scan</span> a required check to stop a merge that brings a key.
+        </p>
+      </ModalBody>
+      <ModalFooter>
+        <Button type="button" onClick={onClose}>
+          Done
+        </Button>
+      </ModalFooter>
+    </Modal>
+  );
+}
+
+function AddSource({ onClose, onAdded }: { onClose: () => void; onAdded: (s: ScanSource) => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const save = async () => {
+    const name = repositoryIn(text);
+    if (!name) return setError("Write it as owner/name, or paste its address on GitHub.");
+    setBusy(true);
+    try {
+      onAdded(await call((r) => r.createScanSource(name)));
+    } catch (e) {
+      setError(message(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal onClose={onClose} unsaved={text !== ""}>
+      <form
+        className="contents"
+        aria-label="Add a repository"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <ModalHeader>
+          <ModalTitle>Add a repository</ModalTitle>
+          <ModalDescription>
+            Its own CI job scans it. Locksmith gets no access to the code, and learns where a key is, never the key.
+          </ModalDescription>
+        </ModalHeader>
+        <ModalBody>
+          <Field data-invalid={!!error}>
+            <FieldLabel htmlFor="scan-repo" required>
+              GitHub repository
+            </FieldLabel>
+            <Input
+              id="scan-repo"
+              className="mono"
+              placeholder="owner/name"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setError("");
+              }}
+              aria-invalid={!!error}
+              required
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+            />
+            {error ? (
+              <FieldError>{error}</FieldError>
+            ) : (
+              <FieldDescription>Next you get the workflow file to commit there.</FieldDescription>
+            )}
+          </Field>
+        </ModalBody>
+        <ModalFooter>
+          <ModalClose asChild>
+            <Button variant="outline" type="button">
+              Cancel
+            </Button>
+          </ModalClose>
+          <Button type="submit" disabled={busy}>
+            Add repository
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
+  );
+}
+
+function Sources({ say }: PageProps) {
+  const [rows, setRows, read] = useAsked(() => call((r) => r.listScanSources()));
+  const [, setShown] = useShown();
+  const [adding, setAdding] = useState(false);
+  const [setup, setSetup] = useState<ScanSource | null>(null);
+  const [removing, setRemoving] = useState<ScanSource | null>(null);
+  const add = manages() && (
+    <Button type="button" aria-haspopup="dialog" onClick={() => setAdding(true)}>
+      <Icon name="plus" />
+      Add repository
+    </Button>
+  );
+  const remove = (s: ScanSource) =>
+    call((r) => r.deleteScanSource(s.id)).then(
+      () => {
+        setRows((had) => had?.filter((x) => x.id !== s.id));
+        setShown((f) => (f.source === s.id ? { ...f, source: undefined } : f));
+        say(`Removed ${s.name}`);
+      },
+      (e: unknown) => say(message(e)),
+    );
+  return (
+    <section>
+      <Head title="Sources">{!!rows?.length && add}</Head>
+      {rows === undefined ? (
+        <Loading />
+      ) : rows === null ? (
+        <NotRead what="repositories" again={read} />
+      ) : rows.length === 0 ? (
+        <EmptyState title="No repository is scanned yet" action={add || undefined}>
+          Add one, then commit the workflow file you get. The scan runs in the repository&apos;s own CI job.
+        </EmptyState>
+      ) : (
         <div className="table-wrap">
-          <Table className="fnd">
+          <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Found</TableHead>
-                <TableHead>Where</TableHead>
-                <TableHead>First seen</TableHead>
-                <TableHead>Severity</TableHead>
-                <TableHead>Status</TableHead>
+                <TableHead>Repository</TableHead>
+                <TableHead>Last report</TableHead>
+                <TableHead>Open findings</TableHead>
+                {manages() && (
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {shown.map((f) => (
-                <TableRow key={f.id}>
-                  <TableCell>
-                    <a className="strong" href={href("findings", f.id)}>
-                      {f.kind}
-                    </a>
-                    {f.secret && (
-                      <div className="text-muted-foreground small">
-                        Matches{" "}
-                        <span className="mono">
-                          <Path p={f.secret} />
-                        </span>
-                      </div>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {where(f)}
-                    <div className="mono small text-muted-foreground">
-                      <Path p={f.spot} />
-                    </div>
-                  </TableCell>
+              {rows.map((s) => (
+                <TableRow key={s.id}>
+                  <TableCell className="strong">{s.name}</TableCell>
                   <TableCell className="text-muted-foreground">
-                    <When at={f.first} />
-                  </TableCell>
-                  <TableCell>
-                    <span className="sev" data-sev={f.sev.toLowerCase()}>
-                      {sevLabel(f)}
-                    </span>
-                  </TableCell>
-                  <TableCell className={f.status === "Open" ? "st-open" : "st-done"}>
-                    {f.status}
-                    {f.status === "Open" && f.rotationOpened && <div className="small">Rotation opened</div>}
-                    {f.reason && f.status === "Not a secret" && (
-                      <div className="small text-muted-foreground">{f.reason}</div>
+                    {s.last_report_at ? (
+                      <>
+                        <When at={secs(s.last_report_at)} />
+                        {s.last_commit && <span className="mono small"> at {s.last_commit.slice(0, 7)}</span>}
+                      </>
+                    ) : manages() ? (
+                      <Button
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0"
+                        aria-haspopup="dialog"
+                        onClick={() => setSetup(s)}
+                      >
+                        Set up its workflow
+                      </Button>
+                    ) : (
+                      "Never"
                     )}
                   </TableCell>
+                  <TableCell>
+                    {s.open_findings > 0 ? (
+                      <a
+                        className="strong"
+                        href={FINDINGS}
+                        aria-label={`${plural(s.open_findings, "open finding")} in ${s.name}`}
+                        onClick={() => setShown({ state: "open", source: s.id, search: "" })}
+                      >
+                        {s.open_findings}
+                      </a>
+                    ) : (
+                      <span className="text-muted-foreground">{s.last_report_at ? "None" : ""}</span>
+                    )}
+                  </TableCell>
+                  {manages() && (
+                    <TableCell className="text-right">
+                      <RowActions
+                        name={s.name}
+                        actions={[
+                          { label: "Workflow file", run: () => setSetup(s) },
+                          { label: "Remove", run: () => setRemoving(s), danger: true },
+                        ]}
+                      />
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
           </Table>
         </div>
       )}
-    </section>
-  );
-}
-function Findings(p: PageProps) {
-  return p.sub ? <FindingView id={unid(p.sub)} say={p.say} /> : <FindingList />;
-}
-
-/* ---------- Sources ---------- */
-const GROUPS: Group[] = ["Repositories", "CI logs", "Agent transcripts"];
-const MORE_REPOS = ["acme/docs", "acme/mobile", "acme/data-tools"];
-
-// What is being scanned, grouped by kind, with a switch and a scan button for each.
-function Sources({ say }: PageProps) {
-  const [w, setW] = useWorld();
-  const [adding, setAdding] = useState(false);
-  const [removing, setRemoving] = useState<(typeof w.sources)[number] | null>(null);
-  const rows = w.sources;
-  const free = MORE_REPOS.filter((r) => !rows.some((s) => s.name === r));
-  const add = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const repo = String(f.get("repo"));
-    const ci = f.get("what") === "ci";
-    setW({
-      ...w,
-      seq: w.seq + 1,
-      sources: [
-        ...rows,
-        {
-          id: `n${w.seq}`,
-          name: ci ? `GitHub Actions: ${repo.split("/")[1]}` : repo,
-          group: ci ? "CI logs" : "Repositories",
-          last: null,
-          on: true,
-        },
-      ],
-    });
-    setAdding(false);
-    say(`Added ${repo}. Press Scan now to run the first scan.`);
-  };
-  return (
-    <section>
-      <Head title="Sources">
-        <Button
-          variant="outline"
-          type="button"
-          onClick={() => {
-            const r = scan(
-              w,
-              rows.map((s) => s.id),
-            );
-            setW(r.world);
-            say(r.msg);
-          }}
-        >
-          <Icon name="search" />
-          Scan all sources
-        </Button>
-        <Button
-          type="button"
-          aria-haspopup="dialog"
-          title={free.length === 0 ? "Every repository from your GitHub connection is already a source." : undefined}
-          onClick={() => setAdding(true)}
-          disabled={free.length === 0}
-        >
-          <Icon name="plus" />
-          Add a source
-        </Button>
-      </Head>
       {adding && (
-        <Modal onClose={() => setAdding(false)} label="Add a source">
-          <form className="contents" onSubmit={add} aria-label="Add a source">
-            <ModalHeader>
-              <ModalTitle>Add a source</ModalTitle>
-              <ModalDescription>
-                Repositories come from your GitHub connection in Integrations. Locksmith reads them and never changes
-                them.
-              </ModalDescription>
-            </ModalHeader>
-            <ModalBody className="grid content-start gap-4">
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                <span>
-                  Repository
-                  <RequiredMark />
-                </span>
-                <Dropdown aria-required name="repo" autoFocus>
-                  {free.map((r) => (
-                    <Option key={r}>{r}</Option>
-                  ))}
-                </Dropdown>
-              </Label>
-              <Label className="field flex flex-col items-stretch gap-1.5 text-[13px] leading-5 font-semibold text-foreground [&_[data-slot=select-trigger]]:w-full">
-                <span>
-                  Scan
-                  <RequiredMark />
-                </span>
-                <Dropdown aria-required name="what">
-                  <Option value="code">The code</Option>
-                  <Option value="ci">Its build logs</Option>
-                </Dropdown>
-              </Label>
-            </ModalBody>
-            <ModalFooter>
-              <Button variant="outline" type="button" onClick={() => setAdding(false)}>
-                Cancel
-              </Button>
-              <Button type="submit">Add source</Button>
-            </ModalFooter>
-          </form>
-        </Modal>
+        <AddSource
+          onClose={() => setAdding(false)}
+          onAdded={(s) => {
+            setAdding(false);
+            setSetup(s);
+            read();
+          }}
+        />
       )}
-      <p className="sc-note">
-        <Icon name="shield" />
-        Agent transcripts are scanned for secret patterns only. They are not stored.
-      </p>
-      {rows.length === 0 ? (
-        <Empty icon="git">
-          <b>Nothing is being scanned.</b> Add a repository from your GitHub connection to start.
-        </Empty>
-      ) : (
-        GROUPS.map((g) => {
-          const list = rows.filter((s) => s.group === g);
-          return list.length === 0 ? null : (
-            <Fragment key={g}>
-              <h2 className="group-h">
-                {g}
-                <span className="n">{list.length}</span>
-              </h2>
-              <ul className="list m-0 list-none rounded-[14px] border border-border bg-card p-0 shadow-xs">
-                {list.map((s) => {
-                  const reason = offReason(s, w.settings);
-                  const n = openCount(w, s.id);
-                  return (
-                    <li
-                      key={s.id}
-                      className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border sec-row"
-                    >
-                      <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
-                        <Icon name={g === "Repositories" ? "git" : g === "CI logs" ? "run" : "s_terminal"} />
-                      </span>
-                      <div>
-                        <span className="strong mono">{s.name}</span>
-                        <p>{reason ?? `Last scan ${ago(s.last)}`}</p>
-                      </div>
-                      <span className="sec-meta">
-                        <span className="cnt" data-open={n > 0}>
-                          {n} open
-                        </span>
-                        <Switch
-                          label={`Scan ${s.name}`}
-                          checked={s.on && !(g === "Agent transcripts" && !w.settings.transcripts)}
-                          disabled={g === "Agent transcripts" && !w.settings.transcripts}
-                          onChange={(on) =>
-                            setW({
-                              ...w,
-                              sources: rows.map((x) => (x.id === s.id ? { ...x, on: on } : x)),
-                            })
-                          }
-                        />
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          type="button"
-                          disabled={!!reason}
-                          aria-label={`Scan ${s.name} now`}
-                          onClick={() => {
-                            const r = scan(w, [s.id]);
-                            setW(r.world);
-                            say(`${s.name}: ${r.msg}`);
-                          }}
-                        >
-                          Scan now
-                        </Button>
-                        <RowActions
-                          name={s.name}
-                          actions={[{ label: "Remove", run: () => setRemoving(s), danger: true }]}
-                        />
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </Fragment>
-          );
-        })
-      )}
+      {setup && <Workflow source={setup} onClose={() => setSetup(null)} />}
       <ConfirmDialog
         danger
         open={removing !== null}
         onClose={() => setRemoving(null)}
         onConfirm={() => {
-          if (!removing) return;
-          setW({ ...w, sources: rows.filter((x) => x.id !== removing.id) });
-          say(`Removed ${removing.name}`);
+          if (removing) void remove(removing);
         }}
         title={removing ? `Remove ${removing.name}?` : ""}
         confirmLabel="Remove"
       >
-        Locksmith stops scanning it. You can add it again later.
+        Its findings go with it, and reports from its workflow are refused. Delete the workflow file from the repository
+        too.
       </ConfirmDialog>
     </section>
   );
 }
 
 /* ---------- Rules ---------- */
-// What counts as a secret: the built-in detectors, and paths to skip.
+
 function Rules({ say }: PageProps) {
-  const [w, setW] = useWorld();
+  const [saved, setSaved, read] = useAsked<ScanSettings>(() => call((r) => r.getScanSettings()));
+  const [q, setQ] = useState("");
+  const [offOnly, setOffOnly] = useState(false);
+  const [at, setAt] = useState({ page: 1, size: 25 });
   const [path, setPath] = useState("");
-  const count = (id: string) => w.findings.filter((f) => f.rule === id).length;
-  const setPaths = (paths: string[], msg: (moved: number) => string) => {
-    const r = reconcile(w, paths);
-    setW(r.world);
-    say(msg(r.moved));
-  };
+  const [busy, setBusy] = useState(false);
+
+  let body: ReactNode;
+  if (saved === undefined) body = <Loading />;
+  else if (saved === null) body = <NotRead what="rules" again={read} />;
+  else {
+    const off = new Set(saved.rules_off);
+    // The settings are saved whole, so one change is made to what they are now, not to what this page last read.
+    const save = (change: (now: ScanSettings) => ScanSettings, done: string) => {
+      setBusy(true);
+      return call(async (r) => r.setScanSettings(change(await r.getScanSettings())))
+        .then(
+          (now) => {
+            setSaved(now);
+            say(done);
+            return true;
+          },
+          (e: unknown) => {
+            say(message(e));
+            return false;
+          },
+        )
+        .finally(() => setBusy(false));
+    };
+    const needle = q.trim().toLowerCase();
+    // A rule that is off stays on the list when this console no longer knows it, so it can be turned on again.
+    const found = [...new Set([...RULES, ...saved.rules_off])]
+      .map((id) => ({ id, name: ruleName(id) }))
+      .filter((r) => (!offOnly || off.has(r.id)) && (r.id.includes(needle) || r.name.toLowerCase().includes(needle)))
+      .sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+    const page = Math.min(at.page, Math.max(1, Math.ceil(found.length / at.size)));
+    const locked = !manages() || busy;
+    body = (
+      <>
+        <div className="sc-filters">
+          <InputGroup className="h-8 w-full sm:w-64">
+            <InputGroupAddon>
+              <Icon name="search" />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              aria-label="Search rules"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setAt((a) => ({ ...a, page: 1 }));
+              }}
+              placeholder="Service or kind of key"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </InputGroup>
+          <ToggleGroup
+            type="single"
+            value={offOnly ? "off" : "all"}
+            aria-label="Rules shown"
+            className="sc-status"
+            onValueChange={(v) => {
+              if (!v) return;
+              setOffOnly(v === "off");
+              setAt((a) => ({ ...a, page: 1 }));
+            }}
+          >
+            <ToggleGroupItem size="sm" value="all">
+              All<span className="n">{RULES.length}</span>
+            </ToggleGroupItem>
+            <ToggleGroupItem size="sm" value="off">
+              Off<span className="n">{off.size}</span>
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+        {found.length === 0 ? (
+          <Card variant="panel" className="panel block">
+            <EmptyState size="compact" kind="no-results" title={needle ? "No rules match" : "Every rule is on"} />
+          </Card>
+        ) : (
+          <div className="table-wrap">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Rule</TableHead>
+                  <TableHead>ID</TableHead>
+                  <TableHead>On</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {found.slice((page - 1) * at.size, page * at.size).map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="strong">{r.name}</TableCell>
+                    <TableCell className="mono small text-muted-foreground">{r.id}</TableCell>
+                    <TableCell>
+                      <Switch
+                        label={`Look for ${r.name}`}
+                        checked={!off.has(r.id)}
+                        disabled={locked}
+                        onChange={(on) =>
+                          void save(
+                            (now) => ({
+                              ...now,
+                              rules_off: on
+                                ? now.rules_off.filter((x) => x !== r.id)
+                                : [...now.rules_off.filter((x) => x !== r.id), r.id],
+                            }),
+                            `${r.name} is ${on ? "on" : "off"} from the next scan`,
+                          )
+                        }
+                      />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            <PagerBar
+              total={found.length}
+              noun="rules"
+              page={page}
+              size={at.size}
+              onPageChange={(p, size) => setAt({ page: p, size })}
+            />
+          </div>
+        )}
+        <h2 className="group-h">
+          Ignored paths<span className="n">{saved.ignore_paths.length}</span>
+        </h2>
+        <div className="sc-paths rounded-[14px] border border-border bg-card shadow-xs">
+          {manages() && (
+            <form
+              className="sc-pathbar"
+              aria-label="Ignore a path"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const p = path.trim();
+                if (!p || saved.ignore_paths.includes(p)) return setPath("");
+                void save(
+                  (now) => ({ ...now, ignore_paths: [...now.ignore_paths.filter((x) => x !== p), p] }),
+                  `Ignoring ${p} from the next scan`,
+                ).then((ok) => ok && setPath(""));
+              }}
+            >
+              <Input
+                aria-label="Path to ignore"
+                placeholder="vendor/**"
+                value={path}
+                maxLength={1024}
+                onChange={(e) => setPath(e.target.value)}
+                spellCheck={false}
+                autoComplete="off"
+              />
+              <Button variant="outline" type="submit" disabled={!path.trim() || busy}>
+                Ignore path
+              </Button>
+            </form>
+          )}
+          {saved.ignore_paths.length === 0 ? (
+            <Empty icon="doc">
+              <b>Every file is scanned.</b> Paths are written as in .gitignore, such as{" "}
+              <span className="mono">tests/fixtures/</span>.
+            </Empty>
+          ) : (
+            <ul className="list m-0 list-none p-0" aria-label="Ignored paths">
+              {saved.ignore_paths.map((p) => (
+                <li
+                  key={p}
+                  className="row flex items-center justify-between gap-3.5 px-4 py-3 not-first:border-t not-first:border-border"
+                >
+                  <span className="mono min-w-0 break-all">{p}</span>
+                  {/* Adding the path again undoes it, so it asks nothing first and is not shown in red. */}
+                  {manages() && (
+                    <RowActions
+                      name={p}
+                      actions={[
+                        {
+                          label: "Stop ignoring",
+                          run: () => {
+                            if (!busy)
+                              void save(
+                                (now) => ({ ...now, ignore_paths: now.ignore_paths.filter((x) => x !== p) }),
+                                `${p} is scanned from the next scan`,
+                              );
+                          },
+                        },
+                      ]}
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </>
+    );
+  }
   return (
     <section>
       <Head title="Rules" />
-      <h2 className="group-h">Built-in detectors</h2>
-      <div className="table-wrap">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Detector</TableHead>
-              <TableHead>What it looks for</TableHead>
-              <TableHead className="num">Findings</TableHead>
-              <TableHead>On</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {w.det.map((d) => (
-              <TableRow key={d.id}>
-                <TableCell className="strong">{d.name}</TableCell>
-                <TableCell className="text-muted-foreground">{d.about}</TableCell>
-                <TableCell className="num mono">{count(d.id)}</TableCell>
-                <TableCell>
-                  <Switch
-                    label={`Detect ${d.name}`}
-                    checked={d.on}
-                    onChange={(on) => {
-                      setW({ ...w, det: w.det.map((y) => (y.id === d.id ? { ...y, on } : y)) });
-                      say(`${d.name} is ${on ? "on" : "off"}`);
-                    }}
-                  />
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-      <h2 className="group-h">
-        Ignored paths<span className="n">{w.paths.length}</span>
-      </h2>
-      <div className="sc-paths rounded-[14px] border border-border bg-card shadow-xs">
-        <form
-          className="sc-pathbar"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const p = path.trim();
-            if (p && !w.paths.includes(p))
-              setPaths([...w.paths, p], (n) =>
-                n
-                  ? `Ignoring ${p}. Moved ${plural(n, "finding")} to Not a secret.`
-                  : `Ignoring ${p}. No open finding is in those files.`,
-              );
-            setPath("");
-          }}
-        >
-          <Input
-            aria-label="Path to ignore"
-            placeholder="vendor/**"
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-            spellCheck={false}
-            autoComplete="off"
-          />
-          <Button variant="outline" type="submit" disabled={!path.trim()}>
-            Ignore path
-          </Button>
-        </form>
-        {w.paths.length === 0 ? (
-          <Empty icon="doc">
-            <b>Every file is scanned.</b> Add a path such as <span className="mono">tests/fixtures/**</span> to skip
-            sample data.
-          </Empty>
-        ) : (
-          <ul className="list m-0 list-none p-0" aria-label="Ignored paths">
-            {w.paths.map((p) => {
-              const n = w.findings.filter((f) => ignored([p], f)).length;
-              return (
-                <li
-                  key={p}
-                  className="row grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3.5 px-4 py-3 not-first:border-t not-first:border-border sc-prow"
-                >
-                  <span className="grid size-8 place-items-center rounded-[9px] bg-muted text-[13px] text-muted-foreground">
-                    <Icon name="doc" />
-                  </span>
-                  <div>
-                    <span className="strong mono">{p}</span>
-                    <p>{n === 0 ? "No findings in these files" : `${plural(n, "finding")} in these files`}</p>
-                  </div>
-                  {/* Undoes itself by adding the path again, so it needs no confirmation and is not shown in red. */}
-                  <RowActions
-                    name={p}
-                    actions={[
-                      {
-                        label: "Stop ignoring",
-                        run: () =>
-                          setPaths(
-                            w.paths.filter((y) => y !== p),
-                            (m) =>
-                              m ? `Stopped ignoring ${p}. Reopened ${plural(m, "finding")}.` : `Stopped ignoring ${p}`,
-                          ),
-                      },
-                    ]}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+      {saved && !manages() && (
+        <Alert className="mb-4">
+          <AlertDescription>Only users who manage secret scanning can change these.</AlertDescription>
+        </Alert>
+      )}
+      {body}
     </section>
   );
 }
 
-/* ---------- Settings ---------- */
-
-const SETTING_LABELS: Record<keyof Settings, string> = {
-  onPush: "scan on push",
-  blockMerge: "block a merge",
-  transcripts: "agent transcripts",
-  autoRotate: "automatic rotation",
-};
-
-// When scans run and what Locksmith does on its own.
-function SecuritySettings({ say }: PageProps) {
-  const [w, setW] = useWorld();
-  const saved = w.settings;
-  const [s, setS] = useState<Settings>(saved);
-  const sw = (k: keyof Settings, label: string) => (
-    <Switch label={label} checked={s[k]} onChange={(on) => setS((x) => ({ ...x, [k]: on }))} />
+/** Behind the permission the API asks for, so a user without it is told so and nothing is asked. */
+const viewing = (Page: (p: PageProps) => ReactNode) => (p: PageProps) =>
+  can("scanning.view") ? (
+    <Page {...p} />
+  ) : (
+    <EmptyState kind="no-access" title="You do not have access to this page">
+      Ask a workspace owner or admin for a role that opens it.
+    </EmptyState>
   );
-  const save = async () => {
-    setW({ ...w, settings: s });
-    say("Security settings saved");
-  };
-  const tCount = w.sources.filter((x) => x.group === "Agent transcripts").length;
-  return (
-    <form className="settings" onSubmit={(e) => e.preventDefault()}>
-      <Head title="Settings" />
-      <Card variant="panel" className="panel block" role="region" aria-labelledby="sec-when">
-        <h2 id="sec-when">When to scan</h2>
-        <SettingRow title="Scan on every push" about="Checks the new commits on every branch as soon as they arrive.">
-          {sw("onPush", "Scan on every push")}
-        </SettingRow>
-        <SettingRow
-          title="Block a merge on a critical finding"
-          about="A pull request cannot be merged while a secret that still works is in it."
-        >
-          {sw("blockMerge", "Block a merge on a critical finding")}
-        </SettingRow>
-        <SettingRow
-          title="Scan agent transcripts"
-          about={
-            s.transcripts
-              ? "Looks for secret patterns in what users paste to agents. Transcripts are not stored."
-              : `Off. The ${plural(tCount, "transcript source")} on the Sources page ${tCount === 1 ? "is" : "are"} switched off until you turn this back on.`
-          }
-        >
-          {sw("transcripts", "Scan agent transcripts")}
-        </SettingRow>
-      </Card>
-      <Card variant="panel" className="panel block" role="region" aria-labelledby="sec-after">
-        <h2 id="sec-after">After a finding</h2>
-        <SettingRow
-          title="Open a rotation automatically"
-          about="When a new finding matches a Locksmith secret, it arrives with a rotation already opened. You still approve the new value."
-        >
-          {sw("autoRotate", "Open a rotation automatically")}
-        </SettingRow>
-      </Card>
-      <SettingsBar changed={changedIn(SETTING_LABELS, s, saved)} onSave={save} onDiscard={() => setS(saved)} />
-    </form>
-  );
-}
 
 export const pages: Pages = {
-  "scan/findings": Findings,
-  "scan/sources": Sources,
-  "scan/rules": Rules,
-  "scan/settings": SecuritySettings,
+  "scan/findings": viewing(Findings),
+  "scan/sources": viewing(Sources),
+  "scan/rules": viewing(Rules),
 };

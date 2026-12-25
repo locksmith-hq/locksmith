@@ -689,8 +689,10 @@ const hostOf = (url: string) => {
 /** A product stops being "Planned" once its first page exists, either built in or in ./pages. */
 const built = (p: seed.Product) => {
   if (p.href) return true;
-  const first = `${p.id}/${seed.spaces[p.id]?.[0]?.[0]}`;
-  return !!pageFor(first) && (!seed.live.on || liveReady(first));
+  return !!seed.spaces[p.id]?.some(([t]) => {
+    const key = `${p.id}/${t}`;
+    return !!pageFor(key) && (!seed.live.on || liveReady(key));
+  });
 };
 /** The wordmark: the product's own typeface in spaced capitals. */
 const Word = () => <Wordmark size={18} />;

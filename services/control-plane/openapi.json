@@ -6790,6 +6790,14 @@
               "null"
             ]
           },
+          "scan_repositories": {
+            "description": "Repositories scanned for secrets.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "service_accounts": {
             "description": "Identities of CI jobs and servers.",
             "format": "int64",
@@ -6834,7 +6842,8 @@
           "kms_keys",
           "kms_operations_per_month",
           "sso_connections",
-          "restore_days"
+          "restore_days",
+          "scan_repositories"
         ],
         "type": "object"
       },
@@ -17665,6 +17674,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "scan_repositories": {
+            "description": "Repositories scanned for secrets.",
+            "format": "int64",
+            "type": "integer"
+          },
           "service_accounts": {
             "format": "int64",
             "type": "integer"
@@ -17686,7 +17700,8 @@
           "workload_identities",
           "service_accounts",
           "kms_keys",
-          "kms_operations_this_month"
+          "kms_operations_this_month",
+          "scan_repositories"
         ],
         "type": "object"
       },

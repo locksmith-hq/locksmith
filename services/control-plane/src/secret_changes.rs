@@ -49,6 +49,7 @@ pub(crate) enum Ask {
         wrapped_dek: Vec<u8>,
         key_id: String,
         service: Option<&'static str>,
+        client_ref: Option<String>,
     },
     Restore {
         from: i32,
@@ -324,7 +325,7 @@ pub(crate) async fn hold(
     let next = next_version(c, at.secret_id).await?;
     let (mut version, mut from, mut service) = (None, None, None);
     let (mut ciphertext, mut wrapped_dek, mut key_id) = (None, None, None);
-    let (mut new_name, mut new_description) = (None, None);
+    let (mut new_name, mut new_description, mut client_ref) = (None, None, None);
     match ask {
         Ask::Value {
             version: v,
@@ -332,12 +333,14 @@ pub(crate) async fn hold(
             wrapped_dek: dek,
             key_id: key,
             service: s,
+            client_ref: r,
         } => {
             version = Some(v);
             ciphertext = Some(ct);
             wrapped_dek = Some(dek);
             key_id = Some(key);
             service = s;
+            client_ref = r;
         }
         Ask::Restore { from: f, to } => {
             version = Some(to);
@@ -352,8 +355,8 @@ pub(crate) async fn hold(
     let (id, public_id): (Uuid, String) = sql::query_as(
         "INSERT INTO secret_changes (org_id, project_id, environment_id, secret_id, secret_name, kind, version, \
              from_version, ciphertext, wrapped_dek, key_id, service, new_name, new_description, requested_by, \
-             next_version) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id, public_id",
+             next_version, client_ref) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id, public_id",
     )
     .bind(org.org_id)
     .bind(at.project_id)
@@ -371,6 +374,7 @@ pub(crate) async fn hold(
     .bind(new_description)
     .bind(org.user)
     .bind(next)
+    .bind(client_ref)
     .fetch_one(&mut *c)
     .await?;
     let event =
@@ -378,6 +382,49 @@ pub(crate) async fn hold(
     audit::append(c, org.org_id, &event).await?;
     tracing::info!(secret_id = %at.secret_id, change = kind.as_str(), "secret change waits for approval");
     Ok(public_id)
+}
+
+/// The public id of the caller's own open value change that a client named `client_ref`, while it can still be approved
+/// and the environment still asks for that: once approval is turned off, a repeat is saved like any other write.
+/// The caller holds the secret's lock.
+pub(crate) async fn waiting(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    secret_id: Uuid,
+    client_ref: &str,
+) -> Result<Option<String>, ApiError> {
+    let next = next_version(c, secret_id).await?;
+    Ok(sql::query_scalar(
+        "SELECT public_id FROM secret_changes WHERE secret_id = $1 AND client_ref = $2 AND state = 'open' \
+         AND expires_at > now() AND next_version = $3 AND requested_by IS NOT DISTINCT FROM $4 \
+         AND (SELECT e.require_approval FROM environments e WHERE e.id = environment_id)",
+    )
+    .bind(secret_id)
+    .bind(client_ref)
+    .bind(next)
+    .bind(org.user)
+    .fetch_optional(c)
+    .await?)
+}
+
+/// The newest value change a client named `client_ref`, by its public id, and whether a repeat would find it waiting
+/// ([`waiting`]) instead of being saved.
+pub(crate) async fn last_named(
+    c: &mut PgConnection,
+    secret_id: Uuid,
+    client_ref: &str,
+) -> Result<Option<(String, bool)>, ApiError> {
+    let next = next_version(c, secret_id).await?;
+    Ok(sql::query_as(
+        "SELECT public_id, state = 'open' AND expires_at > now() AND next_version = $3 \
+             AND (SELECT e.require_approval FROM environments e WHERE e.id = environment_id) FROM secret_changes \
+         WHERE secret_id = $1 AND client_ref = $2 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(secret_id)
+    .bind(client_ref)
+    .bind(next)
+    .fetch_optional(c)
+    .await?)
 }
 
 /// Closes the bound org's changes nobody decided in time, so the user who asked hears it. Run by the fan-out.
@@ -485,7 +532,7 @@ async fn lock_open(
     let row = sql::query(
         "SELECT project_id, environment_id, secret_id, secret_name, next_version, kind, version, from_version, \
              ciphertext, wrapped_dek, key_id, \
-             service, new_name, new_description, requested_by FROM secret_changes \
+             service, new_name, new_description, requested_by, client_ref FROM secret_changes \
          WHERE id = $1 AND state = 'open' AND expires_at > now() FOR UPDATE",
     )
     .bind(change_id)
@@ -664,6 +711,7 @@ async fn apply(
                     ciphertext: row.try_get("ciphertext")?,
                     wrapped_dek: row.try_get("wrapped_dek")?,
                     key_id: row.try_get("key_id")?,
+                    client_ref: row.try_get("client_ref")?,
                 },
             )
             .await?;

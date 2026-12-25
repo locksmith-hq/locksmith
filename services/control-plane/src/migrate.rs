@@ -854,8 +854,18 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         171,
+        "secret_write_refs",
+        include_str!("../migrations/0171_secret_write_refs.sql"),
+    ),
+    (
+        172,
+        "secret_write_ref_indexes",
+        include_str!("../migrations/0172_secret_write_ref_indexes.sql"),
+    ),
+    (
+        173,
         "service accounts",
-        include_str!("../migrations/0171_service_accounts.sql"),
+        include_str!("../migrations/0173_service_accounts.sql"),
     ),
 ];
 

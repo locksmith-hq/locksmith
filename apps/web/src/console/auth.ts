@@ -52,6 +52,8 @@ interface SignedInUser {
   accessToken: string;
   email?: string;
   name?: string;
+  /** They deleted their account, and it is not erased yet: the API lets them undo that and nothing else. */
+  leaving?: boolean;
 }
 
 export interface AuthService {
@@ -145,6 +147,16 @@ export const WAKE_WAIT_MS = 90_000;
 /** What the sign-in page says when the API did not start in time. */
 export const NOT_STARTED = "Locksmith is taking longer than usual to start. Sign in again in a minute.";
 
+/** Refused because the user deleted their account: they are let in as far as the page that undoes it. */
+async function isLeaving(r: Response): Promise<boolean> {
+  if (r.status !== 403) return false;
+  const p = (await r
+    .clone()
+    .json()
+    .catch(() => null)) as { type?: string } | null;
+  return p?.type === "urn:locksmith:problem:account-deletion-pending";
+}
+
 /** What the sign-in page says when the API refuses a sign-in. */
 async function rejectedNotice(r: Response): Promise<string> {
   if (r.status !== 403) return "Sign-in was rejected. Try again.";
@@ -190,6 +202,20 @@ const store = (s: Storage, k: string, v: string | null) => {
     /* storage blocked: a reload shows the sign-in page, as before */
   }
 };
+
+/** `24 January 2027`, in the browser's language. */
+export const longDay = (at: string) => new Date(at).toLocaleDateString(undefined, { dateStyle: "long" });
+
+/** When the account this browser just deleted is erased, for the sign-in page it lands on. Storage may be blocked;
+ * the email about the deletion says the same. */
+const DELETED_KEY = "locksmith.console.account-deleted";
+export const noteDeleted = (eraseAfter: string) => store(sessionStorage, DELETED_KEY, eraseAfter);
+/** What the sign-in page says after the account was deleted here, once. */
+export function takeDeletedNotice(): string | undefined {
+  const at = stored(sessionStorage, DELETED_KEY);
+  store(sessionStorage, DELETED_KEY, null);
+  return at ? `Your account is deleted. To undo it, sign in before ${longDay(at)}.` : undefined;
+}
 
 const IDP_HINTS: Partial<Record<Provider, string>> = { github: "github", google: "google" };
 const COGNITO_IDPS: Partial<Record<Provider, string>> = { github: "GitHub", google: "Google" };
@@ -267,9 +293,10 @@ export function createAuth(cfg: AuthConfig): AuthService {
     void mgr.removeUser();
     set({ status: "signed-out", notice });
   };
-  const adopt = (u: User) => {
+  const adopt = (u: User, leaving = false) => {
     user = u;
-    set({ status: "signed-in", user: { accessToken: u.access_token, email: u.profile.email, name: u.profile.name } });
+    const { email, name } = u.profile;
+    set({ status: "signed-in", user: { accessToken: u.access_token, email, name, ...(leaving ? { leaving } : {}) } });
   };
 
   mgr.events.addUserLoaded((u) => {
@@ -355,7 +382,8 @@ export function createAuth(cfg: AuthConfig): AuthService {
         // records the sign-in after it has used the link.
         const skip = reused || isAdmissionLink(returnTo);
         const r = skip ? undefined : await recordSignIn(u.access_token);
-        if (!skip && (!r || !r.ok)) {
+        const leaving = r !== undefined && (await isLeaving(r));
+        if (!skip && !leaving && (!r || !r.ok)) {
           forget();
           user = null;
           await mgr.removeUser();
@@ -364,7 +392,7 @@ export function createAuth(cfg: AuthConfig): AuthService {
         }
         store(sessionStorage, RESUMING_KEY, null);
         if (back?.provider && RESUMES.includes(back.provider)) store(localStorage, RESUME_KEY, back.provider);
-        adopt(u);
+        adopt(u, leaving);
       } catch {
         forget();
         user = null;
@@ -551,6 +579,7 @@ export function createCookieAuth(cfg: CookieAuthConfig): AuthService {
         const me = await patiently(() => call(`${api}/v1/me`, { cache: "no-store" }));
         if (!me) return set({ status: "signed-out", notice: NOT_STARTED });
         if (me.status === 401) return set({ status: "signed-out", notice: fresh ? REFUSALS.failed : undefined });
+        if (await isLeaving(me)) return set({ status: "signed-in", user: { accessToken: "", leaving: true } });
         // Back to a setup or invite link the install does not admit this person without: the link lets them in.
         if (me.status === 403 && isAdmissionLink(here()))
           return set({ status: "signed-in", user: { accessToken: "" } });

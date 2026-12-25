@@ -163,6 +163,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "email_codes",
             "environment_seal_keys",
             "environments",
+            "erasure_rules",
             "gateway_audit",
             "gateway_binding_defs",
             "gateway_bindings",

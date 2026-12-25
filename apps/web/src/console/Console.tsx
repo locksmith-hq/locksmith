@@ -202,6 +202,8 @@ import { type Agent, type Secret, type Session } from "./data";
 
 // Pages and dialogs whose code loads when they first show (./lazy.tsx). What the shell itself draws stays above.
 const AccountActivity = whenShown(() => import("./AccountActivity").then((m) => m.AccountActivity));
+const DeleteAccount = whenShown(() => import("./AccountDeletion").then((m) => m.DeleteAccount));
+const DeletedWorkspaces = whenShown(() => import("./AccountDeletion").then((m) => m.DeletedWorkspaces));
 const Devices = whenShown(() => import("./Devices").then((m) => m.Devices));
 const ImportSecrets = whenShown(() => import("./ImportSecrets").then((m) => m.ImportSecrets), null);
 const AddConnection = whenShown(() => import("./AddConnection").then((m) => m.AddConnection), null);
@@ -634,6 +636,7 @@ function Account({
       <Devices say={say} />
       <MyApiKeys say={say} />
       <AccountActivity />
+      <DeletedWorkspaces />
       <EmailCodeDialog
         api={signInCodes()}
         open={codeRetry !== null}
@@ -674,6 +677,7 @@ function Account({
           Sign out
         </Button>
       </Card>
+      <DeleteAccount say={say} />
     </section>
   );
 }

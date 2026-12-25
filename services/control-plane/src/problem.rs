@@ -51,6 +51,8 @@ pub enum Kind {
     NetworkNotAllowed,
     /// The request names no workspace and the user belongs to none (decision WA-2): they create one first.
     NoWorkspace,
+    /// The user asked to delete their account: nothing is open to them until they undo it.
+    AccountDeletionPending,
     NotFound,
     Conflict,
     PayloadTooLarge,
@@ -77,7 +79,8 @@ impl Kind {
             | Kind::SecondStepRequired
             | Kind::StepUpRequired
             | Kind::SignInMethodNotAllowed
-            | Kind::NetworkNotAllowed => StatusCode::FORBIDDEN,
+            | Kind::NetworkNotAllowed
+            | Kind::AccountDeletionPending => StatusCode::FORBIDDEN,
             Kind::WorkspaceHeld => StatusCode::LOCKED,
             Kind::NotFound => StatusCode::NOT_FOUND,
             Kind::Conflict | Kind::NoWorkspace => StatusCode::CONFLICT,
@@ -109,6 +112,7 @@ impl Kind {
             Kind::SignInMethodNotAllowed => "sign-in-method-not-allowed",
             Kind::NetworkNotAllowed => "network-not-allowed",
             Kind::NoWorkspace => "no-workspace",
+            Kind::AccountDeletionPending => "account-deletion-pending",
             Kind::NotFound => "not-found",
             Kind::Conflict => "conflict",
             Kind::PayloadTooLarge => "payload-too-large",
@@ -138,6 +142,7 @@ impl Kind {
             Kind::SignInMethodNotAllowed => "Sign-in method not allowed",
             Kind::NetworkNotAllowed => "Network not allowed",
             Kind::NoWorkspace => "No workspace",
+            Kind::AccountDeletionPending => "Account waiting to be deleted",
             Kind::NotFound => "Resource not found",
             Kind::Conflict => "Conflict",
             Kind::PayloadTooLarge => "Request body too large",
@@ -293,6 +298,15 @@ impl ApiError {
         Self::new(
             Kind::NoWorkspace,
             "You are not in a workspace yet. Create one, or accept an invite to join one.",
+        )
+    }
+
+    /// `403` account-deletion-pending: the user undoes it with `DELETE /v1/me/deletion`.
+    #[track_caller]
+    pub fn account_deletion_pending() -> Self {
+        Self::new(
+            Kind::AccountDeletionPending,
+            "This account is waiting to be deleted. To keep it, sign in to Locksmith in your browser and undo the deletion.",
         )
     }
 

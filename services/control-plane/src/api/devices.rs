@@ -427,6 +427,17 @@ pub(super) async fn sign_out_everywhere(
     owners(state, user_id).await
 }
 
+/// Ends every console session of the user, this one included.
+pub(super) async fn end_every_session(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
+    let Some(sessions) = state.console_sessions() else {
+        return Ok(());
+    };
+    for owner in owners(state, user_id).await? {
+        sessions.store().end_all(owner).await.map_err(down)?;
+    }
+    Ok(())
+}
+
 async fn revoke_all(
     state: &AppState,
     user_id: Uuid,

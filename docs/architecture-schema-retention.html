@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Deleted and changed rows, public ids and version restores: what is kept after a delete or an update</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. A row deleted from a product table is copied into <code>deleted_rows</code> by a trigger and kept until the retention purge; the old row of an update to a table a restore brings back is copied into <code>changed_rows</code> the same way (migration 0105), so a project can be rebuilt as it was at a past moment. <code>public_ids</code> maps every public id the API has shown to its internal id; the API edge swaps one for the other (migration 0057). <code>version_restores</code> records each restore of an older secret version (migration 0106). <code>purged_ids</code> keeps the public id of a row the purge removed (migration 0151).</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code>. Every table carries <code>org_id</code> under forced row-level security. A row deleted from a product table is copied into <code>deleted_rows</code> by a trigger and kept until the retention purge; the old row of an update to a table a restore brings back is copied into <code>changed_rows</code> the same way (migration 0105), so a project can be rebuilt as it was at a past moment. <code>public_ids</code> maps every public id the API has shown to its internal id; the API edge swaps one for the other (migration 0057). <code>version_restores</code> records each restore of an older secret version (migration 0106). <code>purged_ids</code> keeps the public id of a row the purge removed (migration 0151). <code>erasure_rules</code> names every table with an <code>org_id</code> and whether erasing a deleted workspace empties it (migration 0190).</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>
@@ -108,7 +108,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 820" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-schema-retention-title architecture-schema-retention-desc">
         <title id="architecture-schema-retention-title">Locksmith schema: deleted and changed rows, and public ids</title>
-        <desc id="architecture-schema-retention-desc">Database schema diagram of the deleted_rows, changed_rows, public_ids, version_restores and purged_ids tables with their column types and constraints.</desc>
+        <desc id="architecture-schema-retention-desc">Database schema diagram of the deleted_rows, changed_rows, public_ids, version_restores, purged_ids and erasure_rules tables with their column types and constraints.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -311,6 +311,32 @@
         <text x="838" y="629" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
         <text x="988" y="628" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
         <text x="680" y="656" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">What the retention purge (migration 0151) leaves of a row: audit events still name it.</text>
+        <!-- Table: public.erasure_rules -->
+        <rect x="1020" y="72" width="240" height="100" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="1020" y="72" width="240" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="1020" y="92" width="240" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="1020" y1="100" x2="1260" y2="100" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="1032" y="90" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">public.erasure_rules</text>
+        <rect x="1208" y="80" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="1228" y="89" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+        <rect x="1020" y="100" width="240" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="1032" y="116" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">table_name</text>
+        <rect x="1128" y="108" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1138" y="117" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">PK</text>
+        <text x="1248" y="116" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <text x="1032" y="140" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">erase</text>
+        <rect x="1128" y="132" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1138" y="141" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1248" y="140" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">boolean</text>
+        <rect x="1020" y="148" width="240" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="1032" y="164" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">why</text>
+        <rect x="1128" y="156" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="1138" y="165" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">NN</text>
+        <text x="1248" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">text</text>
+        <text x="1020" y="192" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">Whether erasing a deleted workspace</text>
+        <text x="1020" y="208" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">empties this table (migration 0190).</text>
+        <text x="1020" y="224" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">No row for a table with org_id: nothing</text>
+        <text x="1020" y="240" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">is erased, and the job says so.</text>
         <!-- Legend strip -->
         <line x1="40" y1="748" x2="1240" y2="748" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
         <text x="40" y="768" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>

@@ -281,3 +281,52 @@ test("a console that is open says so when the user's access changed, and keeps w
   expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
   expect(field).toBeInTheDocument();
 });
+
+const PENDING = "urn:locksmith:problem:account-deletion-pending";
+const waiting = {
+  erase_after: "2027-01-24T12:00:00Z",
+  email: "ada@example.com",
+  managed: false,
+  undo_days: 30,
+  workspaces: [],
+};
+
+test("a user who deleted their account gets the page that undoes it, and nothing of a workspace", async () => {
+  const api = fakeApi({
+    "GET /v1/me": () => new Refused(403, PENDING),
+    "GET /v1/me/deletion": waiting,
+    "DELETE /v1/me/deletion": () => new Refused(409, "about:blank", "The 30 days have passed."),
+  });
+  await boot("#/home");
+  expect(await screen.findByRole("heading", { name: "Your account is deleted" })).toBeInTheDocument();
+  expect(api.asked.map((a) => a.path)).not.toContain("/v1/orgs");
+  await userEvent.click(screen.getByRole("button", { name: "Keep my account" }));
+  expect(await screen.findByText("The 30 days have passed.")).toBeInTheDocument();
+});
+
+test("a deletion the workspace list finds out about opens the same page", async () => {
+  fakeApi({ "GET /v1/orgs": () => new Refused(403, PENDING), "GET /v1/me/deletion": waiting });
+  await boot("#/home");
+  expect(await screen.findByRole("button", { name: "Keep my account" })).toBeInTheDocument();
+});
+
+test("the sign-in page says how to undo the account deletion made in this browser", async () => {
+  fakeApi(signedOut);
+  sessionStorage.setItem("locksmith.console.account-deleted", waiting.erase_after);
+  await boot("#/home");
+  expect(await screen.findByText(/Your account is deleted. To undo it, sign in before/)).toBeInTheDocument();
+});
+
+test("a user who deleted their only workspace can restore it instead of creating one", async () => {
+  const api = fakeApi({
+    "GET /v1/orgs": page(),
+    "GET /v1/me/deleted-orgs": {
+      items: [{ id: "org_5", name: "Old", deleted_at: "2026-12-25T12:00:00Z", erase_after: waiting.erase_after }],
+    },
+    "POST /v1/orgs/org_5/restore": () => new Refused(404, "about:blank", "It has been erased."),
+  });
+  await boot("#/home");
+  await userEvent.click(await screen.findByRole("button", { name: "Restore Old" }));
+  expect(await screen.findByText("It has been erased.")).toBeInTheDocument();
+  expect(api.to("POST", "/v1/orgs/org_5/restore")).toHaveLength(1);
+});

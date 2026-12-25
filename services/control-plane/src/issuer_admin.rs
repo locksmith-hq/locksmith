@@ -42,6 +42,8 @@ pub enum IssuerAdminError {
     Delete,
     /// The issuer refused the new password (its password policy): `400`.
     PasswordRefused,
+    /// Deleting the user failed (network or an unexpected status).
+    DeleteUser,
     /// Setting the password failed (network, the user is gone, or another status).
     Password,
 }
@@ -54,6 +56,7 @@ impl IssuerAdminError {
             Self::ForeignPrincipal => "issuer_admin_foreign_principal",
             Self::Token => "issuer_admin_token",
             Self::Delete => "issuer_admin_delete",
+            Self::DeleteUser => "issuer_admin_delete_user",
             Self::PasswordRefused => "issuer_admin_password_refused",
             Self::Password => "issuer_admin_password",
         }
@@ -161,6 +164,25 @@ impl IssuerAdmin {
         match resp.status() {
             StatusCode::NO_CONTENT | StatusCode::OK | StatusCode::NOT_FOUND => Ok(()),
             _ => Err(IssuerAdminError::Delete),
+        }
+    }
+
+    /// Delete the person's user at the issuer, with their password and sessions. One that is already gone (`404`) counts
+    /// as done.
+    pub async fn delete_user(&self, principal: &str) -> Result<(), IssuerAdminError> {
+        let sub = self.subject(principal)?;
+        let url = self.url(&["admin", "realms", &self.realm, "users", sub])?;
+        let token = self.token().await?;
+        let resp = self
+            .client
+            .delete(url)
+            .bearer_auth(token.expose_secret())
+            .send()
+            .await
+            .map_err(|_| IssuerAdminError::DeleteUser)?;
+        match resp.status() {
+            StatusCode::NO_CONTENT | StatusCode::OK | StatusCode::NOT_FOUND => Ok(()),
+            _ => Err(IssuerAdminError::DeleteUser),
         }
     }
 

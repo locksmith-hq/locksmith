@@ -136,6 +136,7 @@ export const SECTIONS: NavSection[] = [
         items: [
           { route: "/sign-in/providers/" },
           { route: "/sign-in/account-linking/" },
+          { route: "/sign-in/delete-your-account/" },
           { route: "/sign-in/single-sign-on/" },
           { route: "/sign-in/two-factor-authentication/" },
           { route: "/sign-in/ip-allowlist/" },

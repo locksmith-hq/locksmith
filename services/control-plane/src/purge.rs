@@ -8,7 +8,7 @@
 //! goes, whichever is longer. The database functions it calls (migration 0151) refuse to remove anything kept in the last 30 days.
 //!
 //! It removes no live row, no audit event and no organization: a deleted organization's own rows are still in their
-//! tables, marked, and are not purged here.
+//! tables, marked, until [`crate::erasure`] removes them.
 
 use std::time::Duration;
 

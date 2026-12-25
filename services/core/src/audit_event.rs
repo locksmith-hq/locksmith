@@ -234,6 +234,7 @@ mod tests {
             ("org.created", kind::ORG_CREATED),
             ("org.renamed", kind::ORG_RENAMED),
             ("org.deleted", kind::ORG_DELETED),
+            ("org.restored", kind::ORG_RESTORED),
         ] {
             let mut v = base();
             v["kind"] = json!(kind_in);

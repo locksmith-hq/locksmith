@@ -927,6 +927,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "api_key_reads_production",
         include_str!("../migrations/0187_api_key_reads_production.sql"),
     ),
+    (
+        188,
+        "workspace_exports",
+        include_str!("../migrations/0188_workspace_exports.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

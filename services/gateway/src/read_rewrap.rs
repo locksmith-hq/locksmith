@@ -8,10 +8,15 @@
 //! must be for this org, for the first use of an identity token, and made for the very public key in the request. Then
 //! the control plane has to confirm that this account may read every one of the versions
 //! (`POST /internal/v1/service-account-reads/confirm`). One version that cannot be sealed fails the whole call.
+//!
+//! `POST /internal/v1/workspace-exports/{export_id}/rewrap` does the same for a user's export of their workspace. The
+//! request names no key: the gateway asks the control plane for it
+//! (`POST /internal/v1/workspace-exports/{export_id}/confirm`), which answers only for an export its user approved in the
+//! console, so a caller that holds the service token cannot have anything sealed to a key of its own.
 
 use std::sync::Arc;
 
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -30,10 +35,12 @@ use crate::decrypt::{ControlPlane, Unwrapper};
 /// The route, relative to the gateway's root.
 pub const PATH: &str = "/internal/v1/service-account-reads/rewrap";
 const CONFIRM: &str = "internal/v1/service-account-reads/confirm";
+/// The same for a user's export of their workspace.
+pub const EXPORT_PATH: &str = "/internal/v1/workspace-exports/{export_id}/rewrap";
 const MAX_ITEMS: usize = 100;
 /// A token, a public key and 100 ids.
 const MAX_BODY: usize = 32 * 1024;
-/// A confirmation has no body, and a refusal's is not read.
+/// A confirmation is empty or one public key, and a refusal's body is not read.
 const MAX_CONFIRMATION: usize = 4 * 1024;
 
 /// What the route needs. No `Debug`: the control-plane client holds the token.
@@ -63,6 +70,22 @@ struct Confirm<'a> {
     items: &'a [Version],
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportAsk {
+    items: Vec<Version>,
+}
+
+#[derive(Serialize)]
+struct ConfirmExport<'a> {
+    items: &'a [Version],
+}
+
+#[derive(Deserialize)]
+struct ExportKey {
+    public_key: String,
+}
+
 #[derive(Serialize)]
 struct Rewrapped {
     keys: Vec<Key>,
@@ -71,6 +94,7 @@ struct Rewrapped {
 pub fn router(state: ReadRewrapState) -> Router {
     Router::new()
         .route(PATH, post(rewrap))
+        .route(EXPORT_PATH, post(rewrap_export))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(state)
 }
@@ -103,6 +127,67 @@ async fn rewrap(
     }
 }
 
+async fn rewrap_export(
+    State(state): State<ReadRewrapState>,
+    Path(export_id): Path<Uuid>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let org = match state
+        .control_plane
+        .admit_internal(state.fixed_org, &headers)
+    {
+        Ok(org) => org,
+        Err(status) => return status.into_response(),
+    };
+    let Ok(ask) = serde_json::from_slice::<ExportAsk>(&body) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    match seal_export(&state, org, export_id, ask.items).await {
+        Ok(keys) => {
+            tracing::info!(org_id = %org, export_id = %export_id, count = keys.len(), "data keys sealed to a workspace export");
+            Json(Rewrapped { keys }).into_response()
+        }
+        Err(status) => {
+            tracing::warn!(org_id = %org, export_id = %export_id, status = status.as_u16(), "export rewrap refused");
+            status.into_response()
+        }
+    }
+}
+
+async fn seal_export(
+    state: &ReadRewrapState,
+    org: Uuid,
+    export_id: Uuid,
+    items: Vec<Version>,
+) -> Result<Vec<Key>, StatusCode> {
+    if items.is_empty() || items.len() > MAX_ITEMS {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let cp = state.control_plane.for_org(org);
+    let ask = serde_json::to_vec(&ConfirmExport { items: &items })
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let path = format!("internal/v1/workspace-exports/{export_id}/confirm");
+    let answer = match cp.internal_post_json(&path, ask, MAX_CONFIRMATION).await {
+        Ok((200, body)) => body,
+        Ok((404, _)) => return Err(StatusCode::FORBIDDEN),
+        _ => return Err(StatusCode::BAD_GATEWAY),
+    };
+    let public = serde_json::from_slice::<ExportKey>(&answer)
+        .ok()
+        .and_then(|k| B64.decode(k.public_key.as_bytes()).ok())
+        .and_then(|k| x_wing(&k))
+        .ok_or(StatusCode::BAD_GATEWAY)?;
+    seal_versions(&state.unwrapper, cp, org, public, items).await
+}
+
+/// Only an X-Wing key, which is post-quantum like every new seal key.
+fn x_wing(key: &[u8]) -> Option<SealPublicKey> {
+    SealPublicKey::from_bytes(key)
+        .ok()
+        .filter(|k| k.kind() == SealKeyKind::XWing)
+}
+
 async fn seal(state: &ReadRewrapState, org: Uuid, ask: Ask) -> Result<Vec<Key>, StatusCode> {
     let claims = state
         .tokens
@@ -118,10 +203,7 @@ async fn seal(state: &ReadRewrapState, org: Uuid, ask: Ask) -> Result<Vec<Key>, 
     if claims.org != org || !claims.first || claims.key != Some(key_fingerprint(&public)) {
         return Err(StatusCode::FORBIDDEN);
     }
-    let public = SealPublicKey::from_bytes(&public)
-        .ok()
-        .filter(|k| k.kind() == SealKeyKind::XWing)
-        .ok_or(StatusCode::BAD_REQUEST)?;
+    let public = x_wing(&public).ok_or(StatusCode::BAD_REQUEST)?;
     if ask.items.is_empty() || ask.items.len() > MAX_ITEMS {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -358,5 +440,74 @@ mod tests {
         let (app, _) = app(&server, Some(Uuid::from_u128(9))).await;
         let (status, _) = call(&app, TOKEN, ORG, ask(&token(|_| ()), KEY, &[3])).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    const EXPORT: Uuid = Uuid::from_u128(0x0198c0de_0000_7000_8000_0000000000e5);
+
+    async fn export(app: &Router, bearer: &str, id: Uuid, body: Value) -> (StatusCode, String) {
+        let req = Request::post(EXPORT_PATH.replace("{export_id}", &id.to_string()))
+            .header("x-locksmith-org", ORG.to_string())
+            .header("authorization", format!("Bearer {bearer}"))
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn an_export_is_sealed_only_to_the_key_its_user_approved() {
+        let server = MockServer::start().await;
+        let (app, sealed) = app(&server, None).await;
+        let items = json!([{ "secret_id": SECRET, "version": 3 }]);
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/internal/v1/workspace-exports/{EXPORT}/confirm"
+            )))
+            .and(header("x-locksmith-org", ORG.to_string().as_str()))
+            .and(body_json(json!({ "items": items })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "public_key": B64.encode(public(KEY)) })),
+            )
+            .mount(&server)
+            .await;
+        let (status, text) = export(&app, TOKEN, EXPORT, json!({ "items": items })).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let v: Value = serde_json::from_str(&text).unwrap();
+        let wrapped = B64
+            .decode(v["keys"][0]["wrapped_dek"].as_str().unwrap())
+            .unwrap();
+        let binding = ShareBinding {
+            org_id: *ORG.as_bytes(),
+            bind_id: *SECRET.as_bytes(),
+            version: 3,
+        };
+        let opened = open_share(
+            SecretKey32::from_bytes(KEY),
+            &binding,
+            &sealed.ciphertext,
+            &wrapped,
+        );
+        assert_eq!(opened.unwrap().expose(), b"canary-read-value");
+
+        // Not approved: the control plane does not know it.
+        let other = export(&app, TOKEN, ORG, json!({ "items": items })).await;
+        assert_eq!(other, (StatusCode::FORBIDDEN, String::new()));
+        // A caller cannot name a key, or ask for nothing or too much.
+        let many: Vec<_> = (0..101).map(|_| items[0].clone()).collect();
+        for body in [
+            json!({ "items": items, "public_key": B64.encode(public([44; 32])) }),
+            json!({ "items": [] }),
+            json!({ "items": many }),
+        ] {
+            let got = export(&app, TOKEN, EXPORT, body).await.0;
+            assert_eq!(got, StatusCode::BAD_REQUEST);
+        }
+        let wrong = export(&app, "wrong", EXPORT, json!({ "items": items })).await;
+        assert_eq!(wrong.0, StatusCode::UNAUTHORIZED);
     }
 }

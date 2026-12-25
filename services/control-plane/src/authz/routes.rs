@@ -86,6 +86,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "append_kms_use",
             "append_mcp_upstream_call",
             "confirm_service_account_read",
+            "confirm_workspace_export",
             "decide_mcp_tools",
             "end_mcp_account_sign_in",
             "exchange_oauth_flow",
@@ -346,6 +347,16 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "update_secret",
             "update_sync",
             "verify_kms_signature",
+        ],
+    ),
+    (
+        Need::Permission(Permission::WorkspaceExport),
+        &[
+            "approve_workspace_export",
+            "deny_workspace_export",
+            "get_workspace_export",
+            "read_workspace_export",
+            "start_workspace_export",
         ],
     ),
     (

@@ -4,10 +4,10 @@
 //!
 //! An agent platform signs a short-lived JWT (`typ: oauth-wag+jwt`) saying "this is my agent
 //! `sub`"; the agent posts it with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, the
-//! `assertion` and the `resource` (RFC 8707) it wants: the token then works only at that MCP server. No client registration, no stored secret, no
-//! refresh token. A workspace trusts a platform with a `wag` workload identity: the platform's
-//! issuer and conditions, which are optional unless all the platform's customers share that issuer. It is not an agent and names none: each platform agent is an
-//! agent of its own in the workspace, created on its first grant (slice W3). Grants stay the only
+//! `assertion` and the `resource` (RFC 8707) it wants: the token then works only at that
+//! MCP server. No client registration, no stored secret, no refresh token. A workspace trusts a platform with a `wag` workload identity: the platform's
+//! issuer and conditions, which are optional unless all the platform's customers share that issuer. It is
+//! not an agent and names none: each platform agent is an agent of its own in the workspace, created on its first grant (slice W3). Grants stay the only
 //! thing deciding what that agent may do.
 //!
 //! Order: resource, registrations by the grant's issuer (only stored issuers are ever fetched),

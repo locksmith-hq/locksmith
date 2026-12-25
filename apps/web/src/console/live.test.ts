@@ -9,6 +9,8 @@ import {
   refName,
   targetName,
   chooseOrg,
+  linkedOrg,
+  openWorkspace,
   openableOrgs,
   hasOlderEvents,
   labelOf,
@@ -816,6 +818,14 @@ test("write calls the API with the API's ids and changes the page only when the 
     ["revokeInvite", "i1"],
   ]);
   expect(said.at(-1)).toMatch(/no role named Superuser/);
+});
+
+test("a link to an export names its workspace, and no other address does", () => {
+  expect(linkedOrg("#/export/org_1/wex_1")).toBe("org_1");
+  for (const hash of ["", "#/home", "#/export", "#/export/org_1", "#/secrets/export/x"])
+    expect(linkedOrg(hash)).toBeUndefined();
+  // On one workspace alone (sample data, the dev org header) there is no other to open.
+  expect(openWorkspace("org_1")).toBe("open");
 });
 
 test("the console opens the organization this browser last chose, if the person is still in it", async () => {

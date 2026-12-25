@@ -239,6 +239,14 @@ api_keys.manage (Reserved)
   route set_api_key_settings
   check api/api_keys.rs 4
 
+workspace.export (Reserved)
+  route approve_workspace_export
+  route deny_workspace_export
+  route get_workspace_export
+  route read_workspace_export
+  route start_workspace_export
+  check api/workspace_exports.rs 5
+
 # What an API key may call, by what the key must have. `Agents` is a service account's with `manage_agents`; `SendOut` is given to no key yet.
 
 Any

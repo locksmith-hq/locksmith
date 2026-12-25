@@ -88,6 +88,7 @@ pub(crate) mod versions;
 pub use versions::seal_and_wrap;
 mod workload_identities;
 mod workload_tokens;
+mod workspace_exports;
 
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -338,6 +339,12 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(service_account_grants::remove))
         .routes(routes!(service_account_reads::read))
         .routes(routes!(service_account_reads::confirm))
+        .routes(routes!(workspace_exports::start))
+        .routes(routes!(workspace_exports::get))
+        .routes(routes!(workspace_exports::approve))
+        .routes(routes!(workspace_exports::deny))
+        .routes(routes!(workspace_exports::read))
+        .routes(routes!(workspace_exports::confirm))
         .routes(routes!(service_account_tokens::exchange))
         .routes(routes!(service_account_tokens::exchange_key))
         .routes(routes!(

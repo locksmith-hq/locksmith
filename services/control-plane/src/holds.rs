@@ -408,6 +408,8 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         "/v1/service-account-tokens",
         // Reading, which no hold stops.
         "/v1/service-account-reads",
+        // Export, which no hold stops.
+        "/v1/workspace-exports",
     ];
     const SHAPED: &[(Method, &str)] = &[
         (Method::POST, "/v1/orgs"),
@@ -467,6 +469,7 @@ fn changes_internal_exempt(path: &str) -> bool {
         "/internal/v1/mcp/agent-clients",
         "/internal/v1/secrets",
         "/internal/v1/service-account-reads",
+        "/internal/v1/workspace-exports",
     ]
     .iter()
     .any(|p| under(path, p))

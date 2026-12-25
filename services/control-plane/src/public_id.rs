@@ -69,6 +69,7 @@ pub enum Kind {
     ScanFinding,
     ApiKey,
     ServiceAccountGrant,
+    WorkspaceExport,
 }
 
 /// The kinds the API already names by public id. Each later slice adds its kinds; the audit log translates the ids
@@ -85,7 +86,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -131,6 +132,7 @@ impl Kind {
         Self::ScanFinding,
         Self::ApiKey,
         Self::ServiceAccountGrant,
+        Self::WorkspaceExport,
     ];
 
     /// The prefix before the underscore.
@@ -181,6 +183,7 @@ impl Kind {
             Self::ScanFinding => "fnd",
             Self::ApiKey => "key",
             Self::ServiceAccountGrant => "sag",
+            Self::WorkspaceExport => "wex",
         }
     }
 
@@ -233,6 +236,7 @@ impl Kind {
             Self::ScanFinding => "scan_findings",
             Self::ApiKey => "api_keys",
             Self::ServiceAccountGrant => "service_account_grants",
+            Self::WorkspaceExport => "workspace_exports",
         }
     }
 
@@ -355,6 +359,7 @@ impl Kind {
             "cluster_id" => Self::KubernetesCluster,
             "scan_source_id" => Self::ScanSource,
             "finding_id" => Self::ScanFinding,
+            "export_id" => Self::WorkspaceExport,
             "ca_id" | "parent_id" => Self::CertificateAuthority,
             "certificate_id" => Self::Certificate,
             _ => return None,
@@ -474,6 +479,7 @@ mod tests {
             include_str!("../migrations/0175_secret_scanning.sql"),
             include_str!("../migrations/0176_api_keys.sql"),
             include_str!("../migrations/0182_service_account_grants.sql"),
+            include_str!("../migrations/0188_workspace_exports.sql"),
         ];
         for k in Kind::ALL {
             // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).

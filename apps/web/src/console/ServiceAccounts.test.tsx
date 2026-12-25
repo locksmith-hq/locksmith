@@ -124,6 +124,26 @@ test("an account's page adds and removes trusts and access", async () => {
   await waitFor(() => expect(page().queryByText("Included")).toBeNull());
 });
 
+test("a Terraform workspace signs in for one phase, and its setup names the provider's setting", async () => {
+  const { user } = await openConsole("#/service-accounts/svc_shop");
+  await user.click(await page().findByRole("button", { name: "Add OIDC trust" }));
+  const form = await screen.findByRole("dialog");
+  await choose(user, form, "Platform", "HCP Terraform");
+  await user.type(within(form).getByLabelText(/^Organization ID/), "acme");
+  await user.type(within(form).getByLabelText(/^Workspace ID/), "ws-b2");
+  await user.click(within(form).getByRole("button", { name: "Add trust" }));
+  expect(within(form).getByText("Enter the ID that starts with org-.")).toBeTruthy();
+  expect(within(form).getByText("Choose plan or apply.")).toBeTruthy();
+  await user.clear(within(form).getByLabelText(/^Organization ID/));
+  await user.type(within(form).getByLabelText(/^Organization ID/), "org-a1");
+  await choose(user, form, "Run phase", "Apply");
+  await user.click(within(form).getByRole("button", { name: "Add trust" }));
+  const setup = await screen.findByRole("dialog", { name: "Set up ws-b2 (apply)" });
+  expect(setup.textContent).toMatch(/apply_trust = "lst_/);
+  expect(setup.textContent).toContain("TFC_WORKLOAD_IDENTITY_AUDIENCE");
+  expect(within(setup).getByLabelText("Audience of the token")).toBeTruthy();
+});
+
 test("a repository and its environment are picked from a GitHub connection, and can still be typed", async () => {
   const { repositories, environments } = github;
   github.repositories = async () => [

@@ -11,6 +11,7 @@ import { paid } from "./paid";
 export type PermissionKey =
   | "workspace.settings"
   | "workspace.delete"
+  | "workspace.export"
   | "diagnostics.export"
   | "notifications.manage"
   | "holds.manage"

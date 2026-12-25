@@ -317,7 +317,7 @@ const FORMS: Form[] = [
       // Every field with its message under it, for each platform.
       await button(form, "Add trust").click();
       await measure();
-      for (const platform of ["GitHub Actions", "GitLab CI/CD", "Other OIDC issuer"]) {
+      for (const platform of ["GitHub Actions", "GitLab CI/CD", "HCP Terraform", "Other OIDC issuer"]) {
         await pick(form, page, "Platform", platform);
         await measure();
       }

@@ -1,8 +1,8 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { emit } from "@tauri-apps/api/event";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { mockApp, tell } from "../../app-mock";
 import { Page, useCount } from ".";
 import { actionsOf } from "./actions";
 import sample from "./sample";
@@ -23,18 +23,15 @@ beforeEach(() => {
   };
   refused = new Set();
   asked = [];
-  mockIPC(
-    (_, args) => {
-      const { method, path } = args as { method: string; path: string };
-      const key = `${method} ${path.split("?")[0]}`;
-      asked.push(`${method} ${path}`);
-      if (refused.has(key)) return { status: 403, body: JSON.stringify({ detail: `Refused: ${key}` }) };
-      const next = answers[`${method} ${path}`];
-      if (next) return { status: 200, body: JSON.stringify(next) };
-      return key in answers ? { status: 200, body: JSON.stringify(answers[key]) } : { status: 204, body: "" };
-    },
-    { shouldMockEvents: true },
-  );
+  mockApp((_, args) => {
+    const { method, path } = args as { method: string; path: string };
+    const key = `${method} ${path.split("?")[0]}`;
+    asked.push(`${method} ${path}`);
+    if (refused.has(key)) return { status: 403, body: JSON.stringify({ detail: `Refused: ${key}` }) };
+    const next = answers[`${method} ${path}`];
+    if (next) return { status: 200, body: JSON.stringify(next) };
+    return key in answers ? { status: 200, body: JSON.stringify(answers[key]) } : { status: 204, body: "" };
+  });
 });
 afterEach(async () => {
   cleanup();
@@ -88,7 +85,7 @@ test("revokes the session the user chose, also when another one becomes the firs
   const sessions = structuredClone(sample["GET /v1/agent-sessions"].items);
   sessions[1]!.last_seen_at = new Date().toISOString();
   answers["GET /v1/agent-sessions"] = { items: sessions };
-  await emit("live", ["sessions"]);
+  await tell("live", ["sessions"]);
   await screen.findByRole("region", { name: "Codex", hidden: true });
   const dialog = screen.getByRole("alertdialog", { name: "Revoke this session of Claude Code?" });
   await userEvent.click(within(dialog).getByRole("button", { name: "Revoke session" }));

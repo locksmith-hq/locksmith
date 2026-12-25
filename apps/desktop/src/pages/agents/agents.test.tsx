@@ -1,8 +1,8 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { emit } from "@tauri-apps/api/event";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { mockApp, tell } from "../../app-mock";
 import * as home from "../home";
 import type { Agent } from "./computer";
 import * as page from ".";
@@ -28,14 +28,11 @@ beforeEach(() => {
   agents = [];
   failed = "";
   approvals = { status: 200, body: { items: [] } };
-  mockIPC(
-    (command) => {
-      if (command === "api") return { status: approvals.status, body: JSON.stringify(approvals.body) };
-      if (failed) throw { kind: "unavailable", message: failed };
-      return agents;
-    },
-    { shouldMockEvents: true },
-  );
+  mockApp((command) => {
+    if (command === "api") return { status: approvals.status, body: JSON.stringify(approvals.body) };
+    if (failed) throw { kind: "unavailable", message: failed };
+    return agents;
+  });
 });
 afterEach(async () => {
   cleanup();
@@ -51,14 +48,14 @@ test("an agent shows by itself, with where it works and whether it is protected"
   render(<page.Page />);
   expect(await screen.findByText("Looking for agents")).toBeVisible();
   agents = [];
-  await act(() => emit("agents"));
+  await tell("agents");
   expect(await screen.findByText("No agents yet")).toBeVisible();
   agents = [
     agent("claude-code", "Claude Code", { since: now() - 300, folders: ["api", "web"] }),
     agent("codex", "Codex", { seen: now() - 7200, folders: ["a", "b", "c", "d"] }),
     agent("cursor", "Cursor"),
   ];
-  await act(() => emit("agents"));
+  await tell("agents");
   const working = await screen.findByRole("region", { name: "Working now" });
   expect(within(working).getAllByRole("listitem")).toHaveLength(1);
   expect(await row("Claude Code")).toHaveTextContent("In api and web, started 5m agoProtected");

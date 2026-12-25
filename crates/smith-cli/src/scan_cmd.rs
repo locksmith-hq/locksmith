@@ -71,6 +71,9 @@ pub struct ScanArgs {
     /// How sure a finding must be. A vault value is always shown.
     #[arg(long, value_enum, default_value = "medium", value_name = "LEVEL")]
     pub confidence: Least,
+    /// Fail only on findings this sure; less sure ones are shown all the same (default: fail on everything shown).
+    #[arg(long, value_enum, value_name = "LEVEL")]
+    pub fail_on: Option<Least>,
     /// In a GitHub Actions job of a repository added under Security > Sources: tell the workspace where keys were found,
     /// never the keys (the source's handle, `lscan_...`). The vault is not opened. A scan of new commits that finds
     /// nothing sends nothing.
@@ -405,6 +408,38 @@ fn walk(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// A finding as a note on its line in GitHub (a workflow command). A path can hold any character, so what could end the
+/// command or start another one is escaped.
+fn annotation(f: &Finding, fails: bool) -> String {
+    let text = |s: &str| {
+        s.replace('%', "%25")
+            .replace('\r', "%0D")
+            .replace('\n', "%0A")
+    };
+    let property = |s: &str| text(s).replace(':', "%3A").replace(',', "%2C");
+    let commit = f.commit.as_deref().map_or(String::new(), |c| {
+        format!(" (commit {})", &c[..c.len().min(12)])
+    });
+    let level = if fails { "error" } else { "warning" };
+    let what = if f.confidence == Confidence::High {
+        "This is a key. Create a new one where it was issued and turn this one off: deleting the line leaves it in the \
+         history."
+    } else {
+        "This looks like a secret. If it is one, replace it."
+    };
+    format!(
+        "::{level} file={},line={},title={}::{}",
+        property(&f.path),
+        f.line.max(1),
+        property(&format!("Secret scan: {}", f.name)),
+        // The job's log shows only this part, so it names the rule too.
+        text(&format!(
+            "{}:{}: {}{commit}. {what}",
+            f.path, f.line, f.name
+        )),
+    )
+}
+
 /// Reports `found` to the workspace and takes out what it leaves out or a user closed there. The outer error is one the
 /// owner of the workflow has to fix; the inner one says why nothing was reported, and the scan stands without it.
 fn report(
@@ -533,7 +568,11 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
         }
     }
     let all = found.len();
-    found.retain(|f| a.confidence.shows(f.finding.confidence));
+    // What can fail the scan is always shown.
+    found.retain(|f| {
+        let sure = f.finding.confidence;
+        a.confidence.shows(sure) || a.fail_on.is_some_and(|least| least.shows(sure))
+    });
     let hidden = all - found.len();
     // A scan of new commits that finds nothing changes nothing the workspace knows.
     let new_commits = a.since.is_some();
@@ -551,6 +590,10 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
     let mut found: Vec<Finding> = found.into_iter().map(|f| f.finding).collect();
     found.sort();
     found.dedup();
+    let fails = |f: &Finding| a.fail_on.is_none_or(|least| least.shows(f.confidence));
+    let failing = found.iter().filter(|f| fails(f)).count();
+    let on_github =
+        a.report.is_some() && std::env::var("GITHUB_ACTIONS").is_ok_and(|v| v == "true");
     if o.json {
         let rows: Vec<_> = found
             .iter()
@@ -577,6 +620,10 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
         println!("{answer}");
     } else {
         for f in &found {
+            if on_github {
+                println!("{}", annotation(f, fails(f)));
+                continue;
+            }
             let commit = f
                 .commit
                 .as_deref()
@@ -595,6 +642,12 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
                 found.len()
             );
         }
+        if failing < found.len() {
+            eprintln!(
+                "smith: {} of them not sure enough to fail the scan.",
+                found.len() - failing
+            );
+        }
         if hidden > 0 {
             eprintln!(
                 "smith: {hidden} less sure finding(s) not shown. See them with --confidence low."
@@ -610,7 +663,7 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
     if let Some(e) = refused {
         return Err(e);
     }
-    Ok(if found.is_empty() {
+    Ok(if failing == 0 {
         ExitCode::Ok
     } else {
         ExitCode::Failure
@@ -619,7 +672,25 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
 
 #[cfg(test)]
 mod tests {
-    use super::{placeholder, value};
+    use super::{Confidence, Finding, annotation, placeholder, value};
+
+    #[test]
+    fn a_path_cannot_end_a_note_or_start_another_command() {
+        let f = Finding {
+            path: "a%\r\n::add-mask::b,c".into(),
+            line: 0,
+            name: "github-token".into(),
+            vault: false,
+            confidence: Confidence::High,
+            commit: None,
+        };
+        let note = annotation(&f, true);
+        assert_eq!(note.lines().count(), 1, "{note}");
+        assert!(
+            note.starts_with("::error file=a%25%0D%0A%3A%3Aadd-mask%3A%3Ab%2Cc,line=1,title="),
+            "{note}"
+        );
+    }
 
     #[test]
     fn a_private_key_is_the_whole_of_it_however_it_is_written() {

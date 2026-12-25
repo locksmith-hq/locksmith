@@ -4,7 +4,8 @@ Scans a repository for keys inside its own job. Locksmith gets no access to the 
 the line, the commit and a fingerprint for each key it finds, never the key or the code around it. There is no stored
 secret either: the job proves which repository it is with its GitHub OIDC identity.
 
-The job fails when it finds a key that nobody closed in the console, so with a required check it stops the merge.
+The job fails when it is sure of a key that nobody closed in the console, so with a required check it stops the merge.
+What only looks like a secret does not fail it. In a pull request, GitHub shows each finding on its line.
 
 ## Set up
 
@@ -38,7 +39,9 @@ jobs:
           control-plane-url: https://api.locksmith.example.com
 ```
 
-3. To stop merges, make `secret-scan` a required check in the repository's rules on GitHub.
+3. To stop merges, make `secret-scan` a required check: in the repository on GitHub, open Settings > Rules > Rulesets,
+   add a branch ruleset for the default branch, turn on "Require status checks to pass", add `secret-scan` and pick
+   GitHub Actions as its source, so nothing else can report that check.
 
 ## What each run does
 
@@ -60,5 +63,6 @@ jobs:
 | `source` | yes | The repository's handle, `lscan_...`. |
 | `control-plane-url` | yes | Control plane base URL (https). |
 | `smith-version` | yes | Release to install; pin it. |
+| `fail-on` | no | The least sure finding that fails the job: `high` (the default, a known key format), `medium` or `low`. |
 
 Runners: Linux and macOS (x86_64 and arm64).

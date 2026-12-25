@@ -1,7 +1,7 @@
 name: Locksmith secret scan
 description: >-
   Scan the repository for keys inside the job, and tell a Locksmith workspace where they are, never the keys. Fails when
-  it finds one. Requires `permissions: id-token: write` and a checkout with `fetch-depth: 0`.
+  it finds one it is sure of. Requires `permissions: id-token: write` and a checkout with `fetch-depth: 0`.
 author: Locksmith
 branding:
   icon: search
@@ -17,6 +17,11 @@ inputs:
   smith-version:
     description: Release of smith to install, for example 0.1.0 (pin it; there is no default).
     required: true
+  fail-on:
+    description: >-
+      The least sure finding that fails the job: high (a known key format), medium (also passwords and keys without a
+      known format) or low. The others are noted on their lines and reported.
+    default: high
 
 runs:
   using: composite
@@ -52,6 +57,7 @@ runs:
       shell: bash
       env:
         SOURCE: ${{ inputs.source }}
+        FAIL_ON: ${{ inputs.fail-on }}
         LOCKSMITH_CONTROL_PLANE_URL: ${{ inputs.control-plane-url }}
         EVENT: ${{ github.event_name }}
         BASE: ${{ github.event.pull_request.base.sha }}
@@ -73,4 +79,4 @@ runs:
         how=(--history)
         # After a force push the commit before is gone: everything is read then.
         if [ -n "$since" ] && git cat-file -e "$since^{commit}" 2>/dev/null; then how=(--since "$since"); fi
-        "${RUNNER_TEMP:?}/locksmith-smith/smith" scan --report "$SOURCE" "${how[@]}"
+        "${RUNNER_TEMP:?}/locksmith-smith/smith" scan --report "$SOURCE" --fail-on "$FAIL_ON" "${how[@]}"

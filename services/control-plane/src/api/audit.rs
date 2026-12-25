@@ -870,6 +870,7 @@ mod tests {
             ("integration.sync_ran", "secrets"),
             ("kubernetes.delivered", "secrets"),
             ("scan.finding_decided", "secrets"),
+            ("scan.stored_secret_found", "secrets"),
             ("kms.used", "secrets"),
             ("kms.key_created", "secrets"),
             ("relay.attempt", "gateway"),

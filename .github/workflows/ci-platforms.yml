@@ -50,8 +50,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.platform == 'true'
     runs-on: macos-latest
-    # Clippy, 1,258 tests, doc tests and the app bundle take ~25 min on a warm cache.
-    timeout-minutes: 45
+    # Clippy, the tests, doc tests and the app bundle take 20 to 37 min on a warm cache, and once took over 45 on a slow
+    # runner. One job on purpose: macOS runners are scarce, so a second job would wait longer than it saves.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

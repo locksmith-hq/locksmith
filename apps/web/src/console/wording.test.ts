@@ -75,11 +75,14 @@ function visibleStrings(file: string, text: string): { line: number; text: strin
 }
 
 const hits = (word: RegExp) =>
-  sources(root).flatMap((file) =>
-    visibleStrings(file, readFileSync(file, "utf8"))
+  sources(root).flatMap((file) => {
+    const text = readFileSync(file, "utf8");
+    // Parsing is slow: only a file that holds the word somewhere is worth it.
+    if (!word.test(text)) return [];
+    return visibleStrings(file, text)
       .filter((s) => word.test(s.text))
-      .map((s) => `${relative(root, file)}:${s.line}: ${s.text.trim().slice(0, 120)}`),
-  );
+      .map((s) => `${relative(root, file)}:${s.line}: ${s.text.trim().slice(0, 120)}`);
+  });
 
 test("the words it reads are what is on screen, not comments, keys or comparisons", () => {
   const found = visibleStrings(

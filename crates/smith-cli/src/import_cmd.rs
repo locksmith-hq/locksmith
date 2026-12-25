@@ -1,12 +1,14 @@
 //! `smith import dotenv` and the `.env` step of `smith init`: a file's values go to a workspace, each encrypted here
 //! for its environment. The file is deleted only when the workspace has every one of them.
 
-use std::io::IsTerminal as _;
+use std::collections::BTreeMap;
+use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use clap::Args;
 use ls_core::ExitCode;
 use ls_crypto::SecretBytes;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -43,9 +45,55 @@ pub struct DotenvArgs {
     keep: bool,
 }
 
+/// A file as it was read.
+pub struct Source {
+    path: PathBuf,
+    text: Zeroizing<String>,
+    stamp: Option<String>,
+    pub entries: Vec<(String, SecretBytes)>,
+}
+
+/// Which file this is and when it last changed: another one after any edit. Nothing in it comes from the contents but
+/// their length.
+fn stamp(f: &std::fs::File) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let m = f.metadata().ok()?;
+        Some(format!(
+            "{}:{}:{}:{}.{}",
+            m.dev(),
+            m.ino(),
+            m.size(),
+            m.ctime(),
+            m.ctime_nsec()
+        ))
+    }
+    // Without one an interrupted import starts over.
+    #[cfg(not(unix))]
+    {
+        let _ = f;
+        None
+    }
+}
+
+/// The names this computer gave its writes of one file to one environment, kept until the file is deleted: an import
+/// that was interrupted, or that waits for an approval, goes on where it was. They count only while the file is
+/// unchanged, so what was saved before an edit never stands for the new value.
+#[derive(Serialize, Deserialize)]
+struct Started {
+    stamp: String,
+    /// By the key in the file. No value, and nothing made from one.
+    writes: BTreeMap<String, String>,
+}
+
 /// A file's entries on their way to one environment.
 pub struct Import {
     file: PathBuf,
+    text: Zeroizing<String>,
+    stamp: Option<String>,
+    /// Where `Started` is kept, once the workspace is known.
+    started: Option<PathBuf>,
     values: Vec<Option<SecretBytes>>,
     places: Vec<Place>,
     items: Vec<Item>,
@@ -60,24 +108,37 @@ pub fn project_of(dir: &Path) -> String {
     }
 }
 
-pub fn read(file: &Path) -> Result<Vec<(String, SecretBytes)>, Fail> {
-    let src = Zeroizing::new(std::fs::read_to_string(file).map_err(|e| {
+pub fn read(file: &Path) -> Result<Source, Fail> {
+    let io = |e: std::io::Error| {
         Fail(
             ExitCode::Failure,
             format!("cannot read {}: {e}", file.display()),
         )
-    })?);
-    dotenv::parse(&src).map_err(|m| Fail(ExitCode::Usage, format!("{}: {m}", file.display())))
+    };
+    let mut f = std::fs::File::open(file).map_err(io)?;
+    // Before the text: an edit in between makes the stamp an old one, which counts for nothing.
+    let stamp = stamp(&f);
+    let mut text = Zeroizing::new(String::new());
+    f.read_to_string(&mut text).map_err(io)?;
+    let entries = dotenv::parse(&text)
+        .map_err(|m| Fail(ExitCode::Usage, format!("{}: {m}", file.display())))?;
+    Ok(Source {
+        path: file.to_owned(),
+        text,
+        stamp,
+        entries,
+    })
 }
 
 impl Import {
     /// Names every write at random: the file has no versions, and a name made from a value would say something of it.
-    pub fn new(
-        file: PathBuf,
-        entries: Vec<(String, SecretBytes)>,
-        project: &str,
-        env: &str,
-    ) -> Self {
+    pub fn new(source: Source, project: &str, env: &str) -> Self {
+        let Source {
+            path: file,
+            text,
+            stamp,
+            entries,
+        } = source;
         let from = file.file_name().unwrap_or_default().to_string_lossy();
         let (mut values, mut items) = (Vec::new(), Vec::new());
         for (name, value) in entries {
@@ -92,6 +153,9 @@ impl Import {
         drop(from);
         Self {
             file,
+            text,
+            stamp,
+            started: None,
             values,
             places: vec![Place::new(project.to_owned(), env.to_owned())],
             items,
@@ -119,8 +183,59 @@ impl Import {
 
     /// Asks the workspace what it has already.
     pub fn plan(&mut self, api: &mut Api, new_version: bool) -> Result<(), Fail> {
+        self.go_on(api);
         locate(api, &mut self.places)?;
         compare(api, &self.places, &mut self.items, new_version)
+    }
+
+    /// Takes over the names of an earlier import of the same, unchanged file to the same place.
+    fn go_on(&mut self, api: &Api) {
+        let (project, env) = self.target();
+        let file = self
+            .file
+            .canonicalize()
+            .unwrap_or_else(|_| self.file.clone());
+        let place = json!([api.server(), api.org, project, env, file.to_string_lossy()]);
+        let id = ls_connector::body_sha256(place.to_string().as_bytes());
+        let path = ls_core::config_dir().join(format!("import-{}.json", &id[..16]));
+        let before: Option<Started> =
+            (std::fs::read(&path).ok()).and_then(|b| serde_json::from_slice(&b).ok());
+        if let Some(b) = before.filter(|b| Some(&b.stamp) == self.stamp.as_ref()) {
+            for i in &mut self.items {
+                if let Some(name) = b.writes.get(&i.label) {
+                    i.client_ref.clone_from(name);
+                }
+            }
+        }
+        self.started = Some(path);
+    }
+
+    /// Keeps the names of the writes, before the first of them is sent.
+    fn remember(&self) -> Result<(), Fail> {
+        let (Some(path), Some(stamp)) = (&self.started, &self.stamp) else {
+            return Ok(());
+        };
+        let writes = (self.items.iter())
+            .map(|i| (i.label.clone(), i.client_ref.clone()))
+            .collect();
+        let doc = serde_json::to_vec(&Started {
+            stamp: stamp.clone(),
+            writes,
+        })
+        .expect("names are JSON");
+        ls_platform::fs::ensure_private_dir(&ls_core::config_dir())
+            .and_then(|()| {
+                ls_platform::fs::PrivateFile::new()
+                    .truncate(true)
+                    .open(path)
+            })
+            .and_then(|mut f| f.write_all(&doc))
+            .map_err(|e| {
+                Fail(
+                    ExitCode::Failure,
+                    format!("cannot write {}: {e}", path.display()),
+                )
+            })
     }
 
     pub fn lines(&self, done: bool) -> Vec<String> {
@@ -128,6 +243,7 @@ impl Import {
     }
 
     pub fn send(&mut self, api: &mut Api) -> Result<(), Fail> {
+        self.remember()?;
         let values = &mut self.values;
         let (places, items) = (&mut self.places, &mut self.items);
         let sent = make_places(api, places, items).and_then(|()| {
@@ -159,15 +275,29 @@ impl Import {
         self.saved() == self.len()
     }
 
-    /// Deletes the file, once the server has confirmed each of its values.
+    /// Deletes the file, once the server has confirmed each of its values and if it is still the file that was read.
     pub fn delete_file(&mut self, api: &mut Api) -> Result<(), Fail> {
         verify(api, &self.places, &mut self.items)?;
+        let now = std::fs::read(&self.file).map(Zeroizing::new);
+        if !now.is_ok_and(|now| *now == self.text.as_bytes()) {
+            return Err(Fail(
+                ExitCode::Failure,
+                format!(
+                    "{} changed during the import, so it was not deleted: run the command again",
+                    self.file.display()
+                ),
+            ));
+        }
         std::fs::remove_file(&self.file).map_err(|e| {
             Fail(
                 ExitCode::Failure,
                 format!("imported, but cannot delete {}: {e}", self.file.display()),
             )
-        })
+        })?;
+        if let Some(path) = &self.started {
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(())
     }
 
     fn report(&self, deleted: bool) -> Value {
@@ -206,8 +336,8 @@ fn target(a: &DotenvArgs) -> Result<(String, String), Fail> {
 }
 
 pub fn run(o: &Opts, a: DotenvArgs) -> Result<(), Fail> {
-    let entries = read(&a.file)?;
-    if entries.is_empty() {
+    let source = read(&a.file)?;
+    if source.entries.is_empty() {
         return Err(Fail(
             ExitCode::Usage,
             format!("{} contains no entries", a.file.display()),
@@ -215,7 +345,7 @@ pub fn run(o: &Opts, a: DotenvArgs) -> Result<(), Fail> {
     }
     let (project, env) = target(&a)?;
     let mut api = server_cmd::as_user(a.org.as_deref(), "")?;
-    let mut import = Import::new(a.file.clone(), entries, &project, &env);
+    let mut import = Import::new(source, &project, &env);
     import.plan(&mut api, a.new_version)?;
     if a.dry_run {
         let mut text = import.lines(false);

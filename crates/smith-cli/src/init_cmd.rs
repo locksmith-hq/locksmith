@@ -45,7 +45,12 @@ fn read(p: &Path) -> Option<String> {
     std::fs::read_to_string(p).ok()
 }
 
-fn build(root: &Path, hub: Option<&str>, gateway: Option<&[String]>) -> Result<Plan, Fail> {
+fn build(
+    root: &Path,
+    org: Option<&str>,
+    hub: Option<&str>,
+    gateway: Option<&[String]>,
+) -> Result<Plan, Fail> {
     let hub_url = hub
         .map(|h| agents::hub_mcp_url(h).map_err(usage))
         .transpose()?;
@@ -70,14 +75,14 @@ fn build(root: &Path, hub: Option<&str>, gateway: Option<&[String]>) -> Result<P
     let mut names = vec![];
     let mut home = "default".to_owned();
     match entries {
-        Some(Ok(items)) if !items.is_empty() => {
+        Some(Ok(source)) if !source.entries.is_empty() => {
             let (project, name) = bound.map_or((None, None), |b| (b.project, b.env));
             let project = project.unwrap_or_else(|| import_cmd::project_of(root));
             let name = name.unwrap_or_else(|| "development".into());
-            let mut import = Import::new(env, items, &project, &name);
+            let mut import = Import::new(source, &project, &name);
             names = import.names();
             home = project;
-            let planned = server_cmd::as_user(None, "")
+            let planned = server_cmd::as_user(org, "")
                 .and_then(|mut api| import.plan(&mut api, false).map(|()| api));
             match planned {
                 Ok(api) => p.import = Some((api, import)),
@@ -341,6 +346,7 @@ pub fn run(
     o: &Opts,
     binding_only: bool,
     yes: bool,
+    org: Option<&str>,
     hub: Option<&str>,
     mcp_gateway: bool,
     dry_run: bool,
@@ -364,7 +370,7 @@ pub fn run(
     } else {
         None
     };
-    let mut plan = build(&root, hub, upstreams.as_deref())?;
+    let mut plan = build(&root, org, hub, upstreams.as_deref())?;
     let done = |plan: &Plan, status: &str, text: &str| {
         let changed: Vec<&Path> = plan.changes.iter().map(|c| c.path.as_path()).collect();
         let import = plan.import.as_ref().map(|(_, i)| {

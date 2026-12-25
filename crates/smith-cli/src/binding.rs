@@ -38,12 +38,17 @@ pub fn bound() -> Result<Option<(Binding, Vec<u8>)>, Fail> {
     find(&cwd).map(|p| load(&p)).transpose()
 }
 
-/// A new binding for `project`, whose name is a workspace's (letters, digits and dashes), that lets `smith run`
-/// use `keys`.
+/// A new binding for `project`, whose name is a workspace's (letters, digits and dashes). `keys` are secrets of the
+/// workspace, which only `smith run --server` reaches.
 pub fn body(project: &str, keys: &[String]) -> String {
+    let run = if keys.is_empty() {
+        "`smith run` injects these keys."
+    } else {
+        "`smith run --server` gives a command access to these keys."
+    };
     let new = format!(
         "# Names only. Never put secret values in this file.\n\
-         # `smith run` injects these keys.\n\
+         # {run}\n\
          project = \"{project}\"\nenv = \"development\"\nkeys = []\n"
     );
     with_keys(&new, keys).unwrap_or(new)

@@ -113,6 +113,9 @@ enum Cmd {
         /// Apply every change without asking (CI).
         #[arg(long)]
         yes: bool,
+        /// The workspace a `.env` goes to (`org_…`), when you are in more than one.
+        #[arg(long, value_name = "ID")]
+        org: Option<String>,
         /// Also add the remote Hub MCP server (`<URL>/mcp`, OAuth) for agents that support it.
         #[arg(long, value_name = "URL")]
         hub: Option<String>,
@@ -322,10 +325,19 @@ fn run(cli: Cli) -> Result<ExitCode, Fail> {
         Some(Cmd::Init {
             binding_only,
             yes,
+            org,
             hub,
             mcp_gateway,
             dry_run,
-        }) => init_cmd::run(&ro, binding_only, yes, hub.as_deref(), mcp_gateway, dry_run),
+        }) => init_cmd::run(
+            &ro,
+            binding_only,
+            yes,
+            org.as_deref(),
+            hub.as_deref(),
+            mcp_gateway,
+            dry_run,
+        ),
         Some(Cmd::Login(a)) => connector::login(cli.json, a),
         Some(Cmd::Logout(a)) => whoami::logout(cli.json, &a),
         Some(Cmd::Whoami) => whoami::whoami(cli.json),

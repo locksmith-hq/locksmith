@@ -28,6 +28,8 @@ pub struct Kept {
 #[derive(Default)]
 pub struct Workspace {
     pub projects: Vec<String>,
+    /// The user is in a second workspace too.
+    pub two_workspaces: bool,
     /// `project name`, by its id's number.
     pub environments: Vec<(usize, String, bool)>,
     pub secrets: Vec<Kept>,
@@ -147,7 +149,13 @@ impl Server {
         let project = |(n, p): (usize, &String)| json!({ "id": format!("prj_{n}"), "name": p });
         let list = |items: Vec<Value>| answer(200, json!({ "items": items, "next": null }));
         match (method, path) {
-            ("GET", ["orgs"]) => list(vec![json!({ "id": "org_a", "name": "Acme" })]),
+            ("GET", ["orgs"]) => {
+                let mut all = vec![json!({ "id": "org_a", "name": "Acme" })];
+                if w.two_workspaces {
+                    all.push(json!({ "id": "org_b", "name": "Side" }));
+                }
+                list(all)
+            }
             ("GET", ["projects"]) => list(w.projects.iter().enumerate().map(project).collect()),
             ("POST", ["projects"]) => {
                 w.projects.push(name());

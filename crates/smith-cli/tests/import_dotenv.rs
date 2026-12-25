@@ -5,6 +5,8 @@
 mod common;
 #[path = "common/desktop.rs"]
 mod desktop;
+#[path = "common/terminal.rs"]
+mod terminal;
 #[path = "common/workspace.rs"]
 mod workspace;
 
@@ -13,6 +15,7 @@ use std::sync::Arc;
 use common::{Home, Repo};
 use desktop::{Desktop, desktop};
 use serde_json::Value;
+use terminal::Terminal;
 use wiremock::MockServer;
 use workspace::{Kept, Server};
 
@@ -54,6 +57,15 @@ impl Scene {
         self.repo.write(".env", body);
         self.go(&[&["import", "dotenv", ".env"], args].concat())
             .await
+    }
+
+    /// What is kept about imports that are not over.
+    fn started(&self) -> Vec<String> {
+        let files = std::fs::read_dir(&self.home.0).unwrap().flatten();
+        files
+            .filter(|f| f.file_name().to_string_lossy().starts_with("import-"))
+            .map(|f| std::fs::read_to_string(f.path()).unwrap())
+            .collect()
     }
 
     fn env_is_there(&self) -> bool {
@@ -253,4 +265,105 @@ async fn the_binding_says_where_a_file_goes() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(s.server.holds(), ["store/live/OLD=CANARY1"]);
     assert!(s.env_is_there());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interrupted_import_goes_on_where_it_was() {
+    let Some(s) = Scene::new().await else { return };
+    let args = [&["import", "dotenv", ".env", "--yes"], PLACE].concat();
+    s.server.state().writes_left = Some(1);
+    s.repo.write(".env", "A=CANARY1\nB=CANARY2\n");
+    let (code, _, err) = s.go(&args).await;
+    assert!(code != 0 && err.contains("1 of 2"), "{err}");
+    let kept = s.started();
+    assert!(kept.len() == 1 && !kept[0].contains("CANARY"), "{kept:?}");
+    s.server.state().writes_left = None;
+
+    let (code, out, err) = s.go(&args).await;
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(
+        s.server.holds(),
+        ["shop/staging/A=CANARY1", "shop/staging/B=CANARY2"]
+    );
+    assert!(!s.env_is_there() && s.started().is_empty());
+
+    // After an edit, what was saved before does not stand for the new value.
+    s.server.state().writes_left = Some(1);
+    let (code, _, _) = s.import("C=CANARY1\nD=CANARY2\n", &args[3..]).await;
+    assert!(code != 0);
+    s.server.state().writes_left = None;
+    let (code, out, _) = s.import("C=CANARY9\nD=CANARY2\n", &args[3..]).await;
+    assert!(code != 0 && out.contains("already has C"), "{out}");
+    assert!(s.env_is_there());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_that_waits_for_approval_is_asked_for_once() {
+    let Some(s) = Scene::new().await else { return };
+    let args = [&["import", "dotenv", ".env", "--yes"], PLACE].concat();
+    s.server.state().approvals = true;
+    s.repo.write(".env", "A=CANARY1\n");
+    for _ in 0..2 {
+        let (code, out, _) = s.go(&args).await;
+        assert!(code != 0 && out.contains("waits for another"), "{out}");
+        assert!(s.env_is_there());
+        assert_eq!(s.server.state().waiting.len(), 1);
+    }
+    {
+        let mut w = s.server.state();
+        let write = w.waiting.pop().unwrap();
+        w.secrets[0].versions.push((1, write, "CANARY1".into()));
+    }
+    let (code, out, err) = s.go(&args).await;
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!s.env_is_there());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_file_goes_only_after_a_yes_and_only_unchanged() {
+    let Some(s) = Scene::new().await else { return };
+    let bus = [("DBUS_SESSION_BUS_ADDRESS", s.desktop.address.as_str())];
+    let args = [&["import", "dotenv", ".env"], PLACE].concat();
+    let ask = || {
+        let mut t = Terminal::new(&s.home, &s.repo.0, &args, &bus);
+        t.sees("Delete .env? [y/N] ");
+        t
+    };
+    s.repo.write(".env", "A=CANARY1\n");
+    let mut t = ask();
+    t.types("n");
+    assert_eq!(t.ends().0, 0);
+    assert!(s.env_is_there());
+
+    // A key saved while the question is open.
+    let mut t = ask();
+    s.repo.write(".env", "A=CANARY1\nNEW=CANARY2\n");
+    t.types("y");
+    let (code, screen) = t.ends();
+    assert!(
+        code != 0 && screen.contains("changed during the import"),
+        "{screen}"
+    );
+    assert!(s.env_is_there());
+
+    s.repo.write(".env", "B=CANARY1\n");
+    let mut t = ask();
+    t.types("y");
+    assert_eq!(t.ends().0, 0);
+    assert!(!s.env_is_there());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn init_takes_the_workspace_when_there_is_more_than_one() {
+    let Some(s) = Scene::new().await else { return };
+    s.server.state().two_workspaces = true;
+    s.repo.write(".env", "API_TOKEN=CANARY1\n");
+    let (code, out, err) = s.go(&["init", "--yes"]).await;
+    assert!(code == 0 && out.contains("--org: org_a"), "{out}{err}");
+    assert!(s.env_is_there());
+    let binding = std::fs::read_to_string(s.repo.0.join(".locksmith.toml")).unwrap();
+    assert!(binding.contains("smith run --server"), "{binding}");
+    let (code, out, err) = s.go(&["init", "--yes", "--org", "org_b"]).await;
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!s.env_is_there());
 }

@@ -117,7 +117,7 @@ impl Item {
 /// A desktop session's bus with a keystore on it.
 pub struct Desktop {
     bus: Child,
-    address: String,
+    pub address: String,
     pub items: Items,
     _serving: zbus::Connection,
 }

@@ -737,6 +737,7 @@ async fn owners_and_admins_hear_before_an_accounts_key_ends() {
         let all = told(who).await;
         assert_eq!(all.len(), 1, "{who}: {all:?}");
         assert!(all[0].contains("deploy / ci ends in 7 days"), "{all:?}");
+        assert!(all[0].contains(r#""link":"/api-keys""#), "{all:?}");
     }
     assert!(told("bob").await.is_empty());
 }

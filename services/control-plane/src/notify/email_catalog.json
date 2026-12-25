@@ -4810,7 +4810,7 @@
         "icon": "key",
         "tone": "warning",
         "title": "deploy / ci ends in 7 days",
-        "body": "This API key of a service account stops working then. Replace it before that, and put the new key where this one is used.",
+        "body": "This API key of a service account stops working then. Make a new key for the account before that, and put it where this one is used.",
         "rows": [
           [
             "Workspace",
@@ -4825,7 +4825,7 @@
             "Thu, 03 Dec 2026 10:30:00 EST"
           ]
         ],
-        "href": "https://console.acme.test/#/account",
+        "href": "https://console.acme.test/#/api-keys",
         "footer": "You get this email because you are an owner or admin of this workspace in Locksmith, and it cannot be turned off."
       }
     ]

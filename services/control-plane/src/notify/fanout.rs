@@ -1041,6 +1041,7 @@ pub(super) async fn payload(
                 Some(project) => format!("{}/{project}/history", kind.link()),
                 None => kind.link().to_owned(),
             },
+            Kind::ApiKeyEnding => kind.link_for(reason.as_deref()).to_owned(),
             // The approval itself, by its public id: the link is a web address.
             Kind::AgentApprovalRequested | Kind::AgentApprovalDecided => {
                 let approval: Option<String> =

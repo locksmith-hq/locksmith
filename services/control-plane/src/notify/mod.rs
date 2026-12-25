@@ -336,6 +336,14 @@ impl Kind {
         )
     }
 
+    /// [`Self::link`], or for a service account's key the page where owners and admins see every key.
+    pub(crate) fn link_for(self, reason: Option<&str>) -> &'static str {
+        match (self, reason) {
+            (Self::ApiKeyEnding, Some("service_account")) => "/api-keys",
+            _ => self.link(),
+        }
+    }
+
     /// Where the console shows this kind (a route without the `#`).
     pub fn link(self) -> &'static str {
         match self {
@@ -999,7 +1007,7 @@ pub fn describe(p: &Payload) -> Described {
                     None => format!("{key} ends soon"),
                 },
                 if p.reason.as_deref() == Some("service_account") {
-                    "This API key of a service account stops working then. Replace it before that, and put the new key where this one is used.".into()
+                    "This API key of a service account stops working then. Make a new key for the account before that, and put it where this one is used.".into()
                 } else {
                     "Your API key stops working then. Replace it in your user settings before that, and put the new key where this one is used.".into()
                 },

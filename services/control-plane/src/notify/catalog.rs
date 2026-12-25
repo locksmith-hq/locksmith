@@ -157,7 +157,7 @@ impl Case {
                 .hold
                 .map(|(_, stops)| stops.iter().map(|s| (*s).to_owned()).collect()),
             occurred_at: AT.to_owned(),
-            link: kind.link().to_owned(),
+            link: kind.link_for(self.reason).to_owned(),
         }
     }
 }

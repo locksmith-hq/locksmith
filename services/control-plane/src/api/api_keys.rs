@@ -341,7 +341,7 @@ async fn shorten(c: &mut PgConnection, org: OrgBinding, max_days: i32) -> Result
     operation_id = "list_api_keys",
     tag = "api-keys",
     summary = "List API keys",
-    description = "Your own keys in this workspace, oldest first, or with `all=true` every user's (owners and admins). One that ended stays for 90 days. The keys themselves are never shown again.",
+    description = "Your own keys in this workspace, oldest first, or with `all=true` those of every user and service account (owners and admins). One that ended stays for 90 days. The keys themselves are never shown again.",
     params(ApiKeyParams),
     responses((status = 200, description = "A page of keys", body = Paged<ApiKey>), ListErrors),
     security(("bearer" = []), ("dev_org" = []))
@@ -362,7 +362,7 @@ pub async fn list(
     Ok(Json(keys))
 }
 
-/// The keys of `owner`, or of every user.
+/// The keys of `owner`, or all of the workspace's.
 pub(super) async fn page_of(
     state: &AppState,
     org: OrgBinding,
@@ -379,7 +379,7 @@ pub(super) async fn page_of(
                     key_cols!(),
                     " WHERE ($1::uuid IS NULL OR k.id > $1) \
                        AND CASE WHEN $4 THEN k.service_account_id = $3 \
-                                WHEN $3 IS NULL THEN k.user_id IS NOT NULL ELSE k.user_id = $3 END \
+                                ELSE $3 IS NULL OR k.user_id = $3 END \
                        AND least(k.revoked_at, k.expires_at) > now() - interval '90 days' ORDER BY k.id LIMIT $2"
                 ))
                 .bind(page.after)

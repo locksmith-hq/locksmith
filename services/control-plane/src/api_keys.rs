@@ -647,12 +647,30 @@ fn refused(rule: Rule, owner: KeyOwner) -> ApiError {
     }
 }
 
-/// `account` as a caller, with what its access gives it now. `None` when it is paused or gone.
-pub(crate) async fn account_caller(
+/// `account` as a caller, with what its access gives it now. `None` when it is paused or gone, or may no longer change
+/// secrets.
+pub(crate) async fn account_changing_secrets(
     c: &mut PgConnection,
     org_id: Uuid,
     account: Uuid,
 ) -> Result<Option<crate::project_access::Caller>, ApiError> {
+    let caller = account_caller(c, org_id, account).await?;
+    Ok(caller
+        .filter(|(access, _)| {
+            access.allows(crate::authz::key_access::Rule::Area(
+                ls_mcp_server::access::Area::Secrets,
+                ls_mcp_server::access::Need::Change,
+            ))
+        })
+        .map(|(_, caller)| caller))
+}
+
+/// `account` as a caller, with what its access gives it now, and that access. `None` when it is paused or gone.
+pub(crate) async fn account_caller(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    account: Uuid,
+) -> Result<Option<(Access, crate::project_access::Caller)>, ApiError> {
     let row = sql::query(
         "SELECT access::text AS access, all_projects, production, manage_agents FROM service_accounts \
          WHERE id = $1 AND paused_at IS NULL",
@@ -669,13 +687,7 @@ pub(crate) async fn account_caller(
         all_projects: row.try_get("all_projects")?,
         agents: row.try_get("manage_agents")?,
     };
-    if !access.allows(crate::authz::key_access::Rule::Area(
-        ls_mcp_server::access::Area::Secrets,
-        ls_mcp_server::access::Need::Change,
-    )) {
-        return Ok(None);
-    }
-    Ok(Some(crate::project_access::Caller {
+    let caller = crate::project_access::Caller {
         org_id,
         user: None,
         org_role: None,
@@ -688,7 +700,8 @@ pub(crate) async fn account_caller(
                 all_projects: access.all_projects,
                 service_account: Some(account),
             }),
-    }))
+    };
+    Ok(Some((access, caller)))
 }
 
 /// The projects a key for chosen projects works in.

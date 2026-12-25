@@ -1415,7 +1415,7 @@ export interface paths {
         };
         /**
          * List API keys
-         * @description Your own keys in this workspace, oldest first, or with `all=true` every user's (owners and admins). One that ended stays for 90 days. The keys themselves are never shown again.
+         * @description Your own keys in this workspace, oldest first, or with `all=true` those of every user and service account (owners and admins). One that ended stays for 90 days. The keys themselves are never shown again.
          */
         get: operations["list_api_keys"];
         put?: never;

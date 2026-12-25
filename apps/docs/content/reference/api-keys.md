@@ -66,6 +66,8 @@ table above, for all projects or for chosen ones. Changing the access counts fro
 - **Manage agents and give access** is off until you turn it on. The account can then make and remove agent identities
   and their workload identities, give and end access, and restrict secrets. It needs all projects and **Change** on
   agent access. It never touches the agents your users connected.
+- The workspace's [IP allowlist](../sign-in/ip-allowlist.md) does not cover these keys, because a pipeline rarely has an
+  office address. A key works from anywhere unless you give it allowed addresses of its own, so set them when you can.
 - Pausing the account stops its keys until you resume it. Deleting it ends them.
 - Its keys last a year unless you choose less, and it can have 10. Setting a limit for users' keys, or turning them off,
   does not change them.

@@ -293,9 +293,14 @@ async fn an_account_works_by_itself_and_the_log_names_it() {
     let alice = s.w.person("alice").await.id.to_string();
     assert!(!done.1.contains(&alice));
 
-    // Its keys are not among the users' keys, and theirs not among its.
+    // Alice finds it among the workspace's keys, where the email sends her, and not among her own.
     let all = s.as_("alice").get("/v1/api-keys?all=true").await;
-    assert_eq!(all.expect(StatusCode::OK).body["items"], json!([]));
+    let listed = &all.expect(StatusCode::OK).body["items"][0];
+    assert_eq!(listed["id"], key.id);
+    assert_eq!(listed["service_account_id"], s.account);
+    assert!(listed["user_id"].is_null());
+    let own = s.as_("alice").get("/v1/api-keys").await;
+    assert_eq!(own.expect(StatusCode::OK).body["items"], json!([]));
     let its = s.as_("alice").get(&s.at("/api-keys")).await;
     let shown = &its.expect(StatusCode::OK).body["items"][0];
     assert_eq!(shown["prefix"], "lssk_");
@@ -465,6 +470,84 @@ async fn an_account_manages_agent_identities_only_once_an_admin_lets_it() {
     let ledger = s.w.ledger(s.org).await;
     let made = ledger.iter().find(|e| e.0 == "agent.created").unwrap();
     assert!(made.1.contains(&account), "{}", made.1);
+}
+
+/// What an account gave outside production ends when the environment becomes production, unless the account may change
+/// production now, as a user's grant does.
+#[tokio::test]
+async fn what_an_account_gave_ends_when_the_environment_becomes_production() {
+    let s = Shop::open().await;
+    let mut m = s.w.pg.make(s.org).await;
+    let shop = m.place("shop", "one").await;
+    let mut envs = vec![shop.env];
+    for name in ["two", "three", "four"] {
+        envs.push(m.environment(shop.project, name).await);
+    }
+    let mut keys = Vec::new();
+    for env in &envs {
+        keys.push(m.secret(*env, "PAY_KEY").await);
+    }
+    let agent = m.agent("ci").await;
+    let with = |production: bool, manage: bool| {
+        json!({
+            "access": everything(), "all_projects": true, "production": production, "manage_agents": manage,
+        })
+    };
+    let whole = |env: Uuid| json!({ "agents": [agent], "targets": [{ "project_id": shop.project, "environment_id": env }] });
+    let one = |env: Uuid, secret: Uuid| json!({ "agents": [agent], "targets": [{ "project_id": shop.project, "environment_id": env, "secret_id": secret }] });
+    let s = &s;
+    let tag = |env: Uuid, on: bool| async move {
+        s.as_("alice")
+            .patch(
+                &format!("/v1/projects/{}/environments/{env}", shop.project),
+                json!({ "production": on }),
+            )
+            .await
+            .expect(StatusCode::OK);
+    };
+    let left = |env: Uuid| async move {
+        let these = format!("environment_id = '{env}'");
+        s.w.count("agent_grants", s.org, &these).await
+    };
+    s.give(with(false, true)).await.expect(StatusCode::OK);
+    let key = s.key().await;
+    let give = |body: Value| async {
+        key.on(s)
+            .post("/v1/grants", body)
+            .await
+            .expect(StatusCode::CREATED);
+    };
+
+    // Each way an account gives: one key, a key among many, a whole environment.
+    key.on(s)
+        .post(
+            &format!("/v1/agents/{agent}/grants"),
+            json!({ "secret_id": keys[0], "mode": "relay" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    give(one(envs[1], keys[1])).await;
+    // The account gives again what Alice gave, so it is the account's.
+    s.as_("alice")
+        .post("/v1/grants", whole(envs[2]))
+        .await
+        .expect(StatusCode::CREATED);
+    give(whole(envs[2])).await;
+    for env in &envs[..3] {
+        assert_eq!(left(*env).await, 1);
+        tag(*env, true).await;
+        assert_eq!(left(*env).await, 0);
+    }
+
+    // With the right for production it stays, until the account may no longer manage agents.
+    s.give(with(true, true)).await.expect(StatusCode::OK);
+    give(whole(envs[3])).await;
+    tag(envs[3], true).await;
+    assert_eq!(left(envs[3]).await, 1);
+    tag(envs[3], false).await;
+    s.give(with(true, false)).await.expect(StatusCode::OK);
+    tag(envs[3], true).await;
+    assert_eq!(left(envs[3]).await, 0);
 }
 
 #[tokio::test]

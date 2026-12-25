@@ -729,7 +729,7 @@ async fn asker_still_may(
     let caller = match asker {
         Asker::User(user) => policy::person_caller(c, org_id, user).await?,
         Asker::ServiceAccount(account) => {
-            crate::api_keys::account_caller(c, org_id, account).await?
+            crate::api_keys::account_changing_secrets(c, org_id, account).await?
         }
         Asker::Dev => return Ok(()),
     }

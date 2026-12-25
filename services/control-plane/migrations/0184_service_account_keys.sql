@@ -53,4 +53,11 @@ ALTER TABLE version_restores
     ADD COLUMN requested_by_account uuid,
     ADD CONSTRAINT version_restores_one_asker CHECK (num_nonnulls(requested_by, requested_by_account) <= 1);
 
+-- A grant an account gave is judged like a user's when its environment becomes production. No foreign key: a deleted
+-- account manages nothing, so its grants there end.
+ALTER TABLE agent_grants
+    ADD COLUMN created_by_account uuid,
+    ADD CONSTRAINT agent_grants_one_giver CHECK (num_nonnulls(created_by, created_by_account) <= 1);
+GRANT UPDATE (created_by_account) ON agent_grants TO locksmith_app;
+
 RESET ROLE;

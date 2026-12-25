@@ -469,9 +469,9 @@ async fn give_agent_key(
     } = giver;
     let row = sql::query(concat!(
         "WITH g AS (INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, \
-           expires_at, created_by, ends_with_giver) \
+           expires_at, created_by, ends_with_giver, created_by_account) \
          SELECT $1, $2, k.project_id, k.environment_id, k.id, 'relay', \
-           COALESCE($4, CASE WHEN $5 THEN now() + $6::interval END), $7, $8 FROM secrets k WHERE k.id = $3 \
+           COALESCE($4, CASE WHEN $5 THEN now() + $6::interval END), $7, $8, $9 FROM secrets k WHERE k.id = $3 \
          ON CONFLICT ON CONSTRAINT agent_grants_target_key DO NOTHING RETURNING *) \
          SELECT ",
         agents::grant_cols!(),
@@ -485,23 +485,25 @@ async fn give_agent_key(
     .bind(policy::SERVICE_GRANT_LIFETIME)
     .bind(org.user)
     .bind(ends_with_giver)
+    .bind(org.held.service_account())
     .fetch_optional(&mut *c)
     .await?;
     let Some(row) = row else {
         // Already held. A manager giving it again takes it over, so a later production tag does not end a grant
         // a manager gave (`policy::revoke_unmanaged_production_grants`). So does anyone who gives it by their role
         // when it would have ended with the access of whoever gave it before.
-        if org.user.is_some() && !ends_with_giver {
+        if (org.user.is_some() || org.held.service_account().is_some()) && !ends_with_giver {
             sql::query(
-                "UPDATE agent_grants SET created_by = $4, ends_with_giver = false \
+                "UPDATE agent_grants SET created_by = $4, created_by_account = $6, ends_with_giver = false \
                  WHERE org_id = $1 AND agent_id = $2 AND secret_id = $3 AND mode = 'relay' \
-                 AND (ends_with_giver OR ($5 AND created_by IS DISTINCT FROM $4))",
+                 AND (ends_with_giver OR ($5 AND (created_by, created_by_account) IS DISTINCT FROM ($4, $6)))",
             )
             .bind(org.org_id)
             .bind(agent_id)
             .bind(secret_id)
             .bind(org.user)
             .bind(giver_manages)
+            .bind(org.held.service_account())
             .execute(&mut *c)
             .await?;
         }
@@ -536,13 +538,13 @@ async fn give_agent_scope(
 ) -> Result<Option<AgentScopeGrant>, ApiError> {
     let row = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
         "INSERT INTO agent_grants (public_id, org_id, agent_id, project_id, environment_id, mode, \
-           includes_restricted, expires_at, reason, created_by, ends_with_giver) \
+           includes_restricted, expires_at, reason, created_by, ends_with_giver, created_by_account) \
          VALUES (new_public_id('sgr'), $1, $2, $3, $4, 'relay', $5, \
-           COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9, $10, $11) \
+           COALESCE($6, CASE WHEN $7 THEN now() + $8::interval END), $9, $10, $11, $12) \
          ON CONFLICT ON CONSTRAINT agent_grants_target_key \
          DO UPDATE SET includes_restricted = EXCLUDED.includes_restricted, \
            expires_at = EXCLUDED.expires_at, reason = EXCLUDED.reason, \
-           created_by = EXCLUDED.created_by, created_at = now(), \
+           created_by = EXCLUDED.created_by, created_by_account = EXCLUDED.created_by_account, created_at = now(), \
            ends_with_giver = EXCLUDED.ends_with_giver \
          WHERE agent_grants.ends_with_giver OR NOT EXCLUDED.ends_with_giver \
            OR agent_grants.expires_at <= now() \
@@ -559,6 +561,7 @@ async fn give_agent_scope(
     .bind(reason)
     .bind(org.user)
     .bind(ends_with_giver)
+    .bind(org.held.service_account())
     .fetch_optional(&mut *c)
     .await?;
     let Some(row) = row else {

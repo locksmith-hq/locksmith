@@ -518,7 +518,6 @@ async fn a_change_of_a_user_who_lost_access_is_not_applied() {
     assert_eq!(s.stored(change).await.0, "denied");
 }
 
-/// Approval may be turned off while a change waits, and then the secret changes directly.
 /// A service account's change waits like a user's, is made in the account's name, and only while it may still make it.
 #[tokio::test]
 async fn a_service_accounts_change_waits_for_a_user_and_is_made_in_its_name() {
@@ -602,6 +601,7 @@ async fn a_service_accounts_change_waits_for_a_user_and_is_made_in_its_name() {
     }
 }
 
+/// Approval may be turned off while a change waits, and then the secret changes directly.
 #[tokio::test]
 async fn an_old_delete_or_rename_does_not_undo_what_came_after() {
     let s = setup().await;

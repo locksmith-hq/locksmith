@@ -19,7 +19,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: e2e-${{ github.event.pull_request.number || github.sha }}
+  group: e2e-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.sha }}
+  # On main only the newest merge waits behind the run in progress (ci.yml says why).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

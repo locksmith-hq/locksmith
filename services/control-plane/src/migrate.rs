@@ -862,6 +862,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "secret_write_ref_indexes",
         include_str!("../migrations/0172_secret_write_ref_indexes.sql"),
     ),
+    (
+        173,
+        "compare_environments",
+        include_str!("../migrations/0173_compare_environments.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

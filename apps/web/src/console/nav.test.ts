@@ -47,7 +47,7 @@ test("Agent Gateway: Sessions holds Sessions and Activity, Agents holds Agent pl
 
 test("a project in scope: its pages and their tabs keep today's addresses", () => {
   const p = (t: string) => `#/secrets/acme-api/${t}`;
-  expect(tabs("secrets", "Secrets")).toEqual([p("secrets"), p("history"), p("activity")]);
+  expect(tabs("secrets", "Secrets")).toEqual([p("secrets"), p("compare"), p("history"), p("activity")]);
   expect(tabs("secrets", "Lifecycle")).toEqual([p("rotation"), p("dynamic")]);
   expect(tabs("secrets", "Secret sharing")).toEqual([p("sharing")]);
   expect(tabs("secrets", "Access")).toEqual([

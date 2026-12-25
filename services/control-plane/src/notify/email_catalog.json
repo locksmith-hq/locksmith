@@ -1283,14 +1283,14 @@
       },
       {
         "when": "Several keys found by a scan",
-        "subject": "Action needed: 3 keys were found in acme/billing",
+        "subject": "Action needed: New keys were found in acme/billing",
         "action": "Open in Locksmith",
         "workspace": "Acme",
         "product": "Security",
         "icon": "shield",
         "tone": "urgent",
-        "title": "3 keys were found in acme/billing",
-        "body": "A scan found 3 keys that it had not seen there before. Everyone who can read the repository can read them, in its history too. Create a new key where each was issued, turn the old one off, then mark the finding as resolved.",
+        "title": "New keys were found in acme/billing",
+        "body": "A scan found keys that it had not seen there before. Everyone who can read the repository can read them, in its history too. Create a new key where each was issued, turn the old one off, then mark the finding as resolved.",
         "rows": [
           [
             "Workspace",

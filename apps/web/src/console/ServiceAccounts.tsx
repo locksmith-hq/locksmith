@@ -1,6 +1,6 @@
 // Administration > Service accounts: the identities of CI jobs and servers. An account belongs to no platform: it has
-// secret access (whose values it may read with `smith run --server`) and any number of ways to sign in, today OIDC
-// trusts (which job may sign in as it). The page shows names only: a value goes from the gateway to the job, sealed to
+// secret access (whose values it may read with `smith run --server`), API access, and any number of ways to sign in: OIDC
+// trusts (which job may sign in as it) and API keys. The page shows names only: a value goes from the gateway to the job, sealed to
 // the job's own key.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
@@ -22,6 +22,7 @@ import { Crumbs, Empty, Head, Icon, Switch, ago, inTime } from "./kit";
 import { useLive } from "./live-updates";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { part } from "./page-key";
+import { ServiceAccountAccess, ServiceAccountKeys } from "./ServiceAccountApi";
 import { envsOf } from "./pages/lifecycleStore";
 import {
   NO_TRUST,
@@ -183,7 +184,7 @@ function useAccountActions(say: Say, changed: () => void, deleted: () => void = 
             void act(`Paused ${a.name}`, () => accounts.pause(a.id, true));
           }}
         >
-          Its jobs cannot sign in or read a secret until you resume it. Its trusts and access stay.
+          Its jobs cannot sign in or read a secret until you resume it. Its trusts, API keys and access stay.
         </ConfirmDialog>
       )}
       {a && asking.what === "delete" && (
@@ -198,7 +199,7 @@ function useAccountActions(say: Say, changed: () => void, deleted: () => void = 
             void act(`Deleted ${a.name}`, () => accounts.remove(a.id), deleted);
           }}
         >
-          Its trusts and secret access go with it, and jobs that use it fail from now on.
+          Its trusts, API keys and secret access go with it, and whatever uses it fails from now on.
         </ConfirmDialog>
       )}
     </>
@@ -815,8 +816,8 @@ function AccountPage({ id, secrets, say }: { id: string; secrets: seed.Secret[];
       </div>
       {trusts.length === 0 ? (
         <Empty icon="relay">
-          <b>No way to sign in yet.</b> Add an OIDC trust for each job that uses this account, on GitHub, GitLab or any
-          other platform.
+          <b>No OIDC trusts.</b> Add an OIDC trust for each job that uses this account, on GitHub, GitLab or any other
+          platform.
         </Empty>
       ) : (
         <Table aria-label="OIDC trusts">
@@ -869,6 +870,7 @@ function AccountPage({ id, secrets, say }: { id: string; secrets: seed.Secret[];
           </TableBody>
         </Table>
       )}
+      <ServiceAccountKeys account={account} say={say} />
       <div className="mt-8 mb-3 flex items-center justify-between gap-3">
         <h2 className="m-0 text-base font-semibold">Secret access</h2>
         <Button type="button" variant="outline" size="sm" onClick={() => setOpen("access")}>
@@ -926,6 +928,7 @@ function AccountPage({ id, secrets, say }: { id: string; secrets: seed.Secret[];
           </TableBody>
         </Table>
       )}
+      <ServiceAccountAccess account={account} say={say} />
       {open === "trust" && (
         <AddTrust
           account={account}

@@ -669,7 +669,11 @@ pub(crate) async fn admit(
         .extensions()
         .get::<axum::extract::OriginalUri>()
         .map_or_else(|| request.uri().path().to_owned(), |u| u.path().to_owned());
-    match endpoint.auth.authenticate_mcp(request.headers()).await {
+    match endpoint
+        .auth
+        .authenticate_mcp(request.headers(), &path)
+        .await
+    {
         Ok((identity, blocked)) => {
             // A revoked agent is refused like a bad token, on calls and on a fresh initialize.
             match agent_revoked(endpoint, relay, &identity).await {
@@ -813,6 +817,7 @@ mod tests {
                 iat: now,
                 exp: now + exp_in,
                 jti: None,
+                resource: None,
             })
             .unwrap()
     }

@@ -411,6 +411,7 @@ pub(crate) mod tests {
             iat: now,
             exp: now + 600,
             jti: None,
+            resource: None,
         })
         .unwrap()
     }

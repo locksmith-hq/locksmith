@@ -20,14 +20,17 @@ use utoipa::IntoParams;
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{DeleteErrors, DevCreateErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{PageParams, Paged, created, one, utc, validate_name};
+use crate::account_deletion;
 use crate::app::AppState;
 use crate::audit;
-use crate::auth::{OrgBinding, OrgRole, Person};
+use crate::auth::{HumanSession, OrgBinding, OrgRole, Person};
 use crate::authz::Permission;
+use crate::db::bind_org;
 use crate::db::sql::{self, Row};
 use crate::notify::told;
 use crate::problem::ApiError;
 use crate::public_id::Kind;
+use crate::second_step;
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Org {
@@ -419,35 +422,40 @@ pub async fn rename(
     Ok(Json(renamed))
 }
 
-/// `DELETE /v1/orgs/{org_id}`: an owner deletes the bound workspace, refused while it holds a secret. Any workspace
-/// may be deleted, the first one included (one kind of workspace, decision WA-2): a request that names none then acts
-/// in another of the user's, or gets `409` no-workspace.
+/// `DELETE /v1/orgs/{org_id}`: an owner deletes the bound workspace, with whatever it holds. Any workspace may be
+/// deleted, the first one included (one kind of workspace, decision WA-2): a request that names none then acts in
+/// another of the user's, or gets `409` no-workspace.
 ///
-/// It is a soft delete: the org is marked `deleted_at` and from then on no request can act in it
-/// ([`crate::db::Database::with_org`] refuses to bind it), so it is on nobody's list and cannot
-/// be selected. Its rows and its ledger stay until the retention purge that regulations require.
-/// Open invites and MCP clients are revoked, because they are accepted or used without binding
-/// the org first.
+/// From then on no request can act in it ([`crate::db::Database::with_org`] refuses to bind it). For 30 days any owner
+/// can bring it back ([`restore`]); then [`crate::erasure`] erases it, but for its audit ledger.
 #[utoipa::path(
     delete,
     path = "/v1/orgs/{org_id}",
     operation_id = "delete_org",
     tag = "orgs",
     summary = "Delete the bound org",
+    description = "Owners only. It stops at once and is erased 30 days later; until then any owner can restore it (`POST /v1/orgs/{org_id}/restore`). `403` for a token that is not the console's. Needs a code entered in the last 10 minutes (`403` step-up-required).",
     params(OrgPath),
     responses(
         (status = 204, description = "Deleted"),
         DeleteErrors,
     ),
-    security(("bearer" = []), ("dev_org" = []))
+    security(("bearer" = []))
 )]
 pub async fn delete(
     State(state): State<AppState>,
     org: OrgBinding,
+    session: HumanSession,
     ApiPath(path): ApiPath<OrgPath>,
 ) -> Result<StatusCode, ApiError> {
     let org_id = bound(&state, org, &path.org_id).await?;
     let me = org.require_user(Permission::WorkspaceDelete)?;
+    second_step::from_console(
+        &state,
+        &session,
+        "Delete the workspace in the console, in your browser.",
+    )?;
+    second_step::require_step_up(&state, &session).await?;
     let single = state.single_workspace().is_some();
     let change = state
         .db()
@@ -460,13 +468,6 @@ pub async fn delete(
                         "this install's workspace cannot be deleted",
                     ));
                 }
-                let has = |query: &'static str| sql::query_scalar::<_, bool>(query).bind(org_id);
-                if has("SELECT EXISTS (SELECT 1 FROM secrets WHERE org_id = $1)")
-                    .fetch_one(&mut *c)
-                    .await?
-                {
-                    return Err(ApiError::conflict("the organization still has secrets"));
-                }
                 // Read while the workspace can still be: every owner is told, the one who deletes it included.
                 let owners: Vec<Uuid> = sql::query_scalar(
                     "SELECT user_id FROM memberships WHERE org_id = $1 AND role = 'owner'",
@@ -475,21 +476,150 @@ pub async fn delete(
                 .fetch_all(&mut *c)
                 .await?;
                 let change = told::change(c, org_id, me, &owners).await?;
-                for statement in [
-                    "UPDATE invites SET revoked_at = now() \
-                     WHERE org_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL",
-                    "UPDATE mcp_clients SET revoked_at = now() \
-                     WHERE org_id = $1 AND revoked_at IS NULL",
-                    "UPDATE orgs SET deleted_at = now() WHERE id = $1",
-                ] {
-                    sql::query(statement).bind(org_id).execute(&mut *c).await?;
-                }
-                audit::append(c, org_id, &audit::org_deleted(me, org_id)).await?;
+                account_deletion::delete_workspace(c, org_id, me, None).await?;
                 Ok::<_, ApiError>(change)
             })
         })
         .await?;
-    told::tell(&state, &change, "workspace-deleted", told::deleted_mail).await;
+    let until = crate::notify::iso_millis(
+        OffsetDateTime::now_utc() + time::Duration::days(account_deletion::UNDO_DAYS.into()),
+    );
+    let console = state.emailed_console_url();
+    told::tell(&state, &change, "workspace-deleted", |c, r, now| {
+        told::deleted_mail(c, now, &told::at(&until, r), console)
+    })
+    .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A workspace the user owned that can still be brought back.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeletedOrg {
+    /// The workspace's public id.
+    pub id: String,
+    pub name: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub deleted_at: OffsetDateTime,
+    /// When it is erased for good.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub erase_after: OffsetDateTime,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeletedOrgList {
+    /// The one erased first, first.
+    pub items: Vec<DeletedOrg>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/me/deleted-orgs",
+    operation_id = "list_deleted_orgs",
+    tag = "orgs",
+    summary = "List the deleted orgs you can restore",
+    responses((status = 200, description = "OK", body = DeletedOrgList), ReadErrors),
+    security(("bearer" = [])),
+)]
+pub async fn list_deleted(
+    State(state): State<AppState>,
+    session: HumanSession,
+) -> Result<Json<DeletedOrgList>, ApiError> {
+    let user = session.user_id;
+    let rows = state
+        .db()
+        .without_org(move |c| {
+            Box::pin(async move {
+                sql::query("SELECT set_config('app.login_user', $1, true)")
+                    .bind(user.to_string())
+                    .execute(&mut *c)
+                    .await?;
+                Ok::<_, ApiError>(
+                    sql::query(
+                        "SELECT o.public_id, o.name, o.deleted_at, o.erase_after \
+                           FROM memberships m JOIN orgs o ON o.id = m.org_id \
+                          WHERE m.user_id = $1 AND m.role = 'owner' AND o.deleted_at IS NOT NULL \
+                            AND o.erased_at IS NULL AND o.erase_after > now() \
+                          ORDER BY o.erase_after, o.id",
+                    )
+                    .bind(user)
+                    .fetch_all(c)
+                    .await?,
+                )
+            })
+        })
+        .await?;
+    let items = super::all(&rows, |r| {
+        Ok(DeletedOrg {
+            id: r.try_get("public_id")?,
+            name: r.try_get("name")?,
+            deleted_at: utc(r, "deleted_at")?,
+            erase_after: utc(r, "erase_after")?,
+        })
+    })?;
+    Ok(Json(DeletedOrgList { items }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/orgs/{org_id}/restore",
+    operation_id = "restore_org",
+    tag = "orgs",
+    summary = "Restore an org you deleted",
+    description = "For its owners, until it is erased. Its secrets, members and agents come back as they were; invites and apps that were revoked with it stay revoked. `404` when it is not deleted or not yours. Needs a code entered in the last 10 minutes (`403` step-up-required).",
+    params(OrgPath),
+    responses((status = 204, description = "Restored"), WriteErrors),
+    security(("bearer" = [])),
+)]
+pub async fn restore(
+    State(state): State<AppState>,
+    session: HumanSession,
+    ApiPath(path): ApiPath<OrgPath>,
+) -> Result<StatusCode, ApiError> {
+    second_step::from_console(
+        &state,
+        &session,
+        "Restore the workspace in the console, in your browser.",
+    )?;
+    let (user, max_owned) = (session.user_id, state.max_owned_workspaces());
+    let public_id = path.org_id;
+    let (org_id, created_by): (Uuid, Option<Uuid>) = state
+        .db()
+        .without_org(move |c| {
+            Box::pin(async move {
+                sql::query("SELECT set_config('app.login_user', $1, true)")
+                    .bind(user.to_string())
+                    .execute(&mut *c)
+                    .await?;
+                sql::query_as(
+                    "SELECT o.id, o.created_by FROM memberships m JOIN orgs o ON o.id = m.org_id \
+                      WHERE m.user_id = $1 AND m.role = 'owner' AND o.public_id = $2 \
+                        AND o.deleted_at IS NOT NULL AND o.erased_at IS NULL",
+                )
+                .bind(user)
+                .bind(public_id)
+                .fetch_optional(c)
+                .await?
+                .ok_or_else(ApiError::not_found)
+            })
+        })
+        .await?;
+    second_step::require_step_up(&state, &session).await?;
+    state
+        .db()
+        .without_org(move |c| {
+            Box::pin(async move {
+                // Not Database::with_org, which refuses a deleted workspace.
+                bind_org(c, org_id).await?;
+                if let Some(max) = max_owned.filter(|_| created_by == Some(user)) {
+                    refuse_past_owned_cap(c, user, max).await?;
+                }
+                account_deletion::restore_workspace(c, org_id, user).await
+            })
+        })
+        .await?;
+    tracing::info!(org_id = %org_id, user_id = %user, "workspace restored");
     Ok(StatusCode::NO_CONTENT)
 }
 

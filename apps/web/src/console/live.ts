@@ -948,7 +948,7 @@ export const remote = {
   async setIcon(icon: string | null) {
     await api!.setOrgIcon(icon);
   },
-  /** Deletes the workspace the console is showing (the control plane refuses while it holds secrets), then opens another. */
+  /** Deletes the workspace the console is showing, then opens another. An owner can restore it for 30 days. */
   async deleteOrg() {
     await api!.deleteOrg(currentOrg);
     try {
@@ -1013,12 +1013,13 @@ export const remote = {
    * A trusted agent platform. Each `access` item is a project name, or "project/environment" for one environment.
    * Its agents become agents of their own when they first sign in, starting with that access.
    */
-  async addPlatform(f: { name: string; issuer: string; workspace?: string; access: string[] }) {
+  async addPlatform(f: { name: string; issuer: string; workspace?: string; organization?: string; access: string[] }) {
     const made = await api!.createWorkloadIdentity(
       buildAgentPlatform({
         name: f.name,
         issuer: f.issuer,
         workspace: f.workspace,
+        organization: f.organization,
         access: f.access.map((a) => {
           const [project, ...env] = a.split("/");
           return env.length
@@ -2186,6 +2187,49 @@ export async function accountEvents(
     `/v1/me/activity${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
   );
   return { items: page.items, next: page.next ?? null };
+}
+
+/** What deleting the account does to one workspace. */
+export interface DeletionWorkspace {
+  id: string;
+  name: string;
+  /** `needs_owner` and `install` stop the deletion until someone else is an owner. */
+  outcome: "left" | "deleted" | "needs_owner" | "install";
+  other_members: number;
+  secret_count: number;
+}
+/** What deleting the account does, or when it is erased once the user asked (`GET /v1/me/deletion`). */
+export interface AccountDeletionView {
+  erase_after?: string;
+  email?: string;
+  managed: boolean;
+  undo_days: number;
+  workspaces: DeletionWorkspace[];
+}
+export const myDeletion = () => api!.send<AccountDeletionView>("GET", "/v1/me/deletion");
+export const deleteMyAccount = (confirm: string) =>
+  api!.send<{ erase_after: string }>("POST", "/v1/me/deletion", { confirm });
+
+/** A deleted workspace its owner can still bring back (`GET /v1/me/deleted-orgs`). */
+export interface DeletedWorkspace {
+  id: string;
+  name: string;
+  deleted_at: string;
+  erase_after: string;
+}
+export const myDeletedWorkspaces = async () =>
+  (await api!.send<{ items: DeletedWorkspace[] }>("GET", "/v1/me/deleted-orgs")).items;
+export const restoreWorkspace = (id: string) =>
+  api!.send<unknown>("POST", `/v1/orgs/${encodeURIComponent(id)}/restore`, {});
+/** The number of secrets in the workspace the console is showing, as its owner deletes it. */
+export const currentSecretCount = async () =>
+  (await myDeletion()).workspaces.find((w) => w.id === currentOrg)?.secret_count;
+/** Opens one page of one of the user's workspaces; another workspace than the one shown needs a reload. */
+export function openWorkspaceAt(orgId: string, hash: string) {
+  location.hash = hash;
+  if (!api || orgId === currentOrg) return;
+  rememberOrg(orgId);
+  location.reload();
 }
 
 /** A browser the user signed in to the console from (`GET /v1/me/devices`), as the API names it. */

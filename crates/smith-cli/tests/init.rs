@@ -202,7 +202,7 @@ fn tree(root: &Path) -> BTreeMap<String, (Vec<u8>, bool)> {
 }
 
 #[test]
-fn init_yes_twice_changes_nothing_and_imports_env() {
+fn init_yes_twice_changes_nothing() {
     let (h, r) = setup();
     r.write(".husky/pre-commit", "echo hi\n");
     r.write(
@@ -210,15 +210,7 @@ fn init_yes_twice_changes_nothing_and_imports_env() {
         "{\"permissions\": {\"allow\": [\"Bash(ls)\"]}}\n",
     );
     r.write(".gitignore", "node_modules/\n");
-    r.write(
-        ".env",
-        "API_TOKEN=fake_api_token_5588aa11\nOTHER=fake_other_value_9911bb22\n",
-    );
-    let first = init_yes(&h, &r);
-    assert!(s(&first.stdout).contains("import .env (2 entries)"));
-    assert!(!r.0.join(".env").exists(), ".env deleted after import");
-    let ls = h.run(&["ls"], "");
-    assert!(s(&ls.stdout).contains("API_TOKEN"), "{}", s(&ls.stdout));
+    init_yes(&h, &r);
     let gi = std::fs::read_to_string(r.0.join(".gitignore")).unwrap();
     for e in [
         ".env*",
@@ -494,31 +486,9 @@ fn init_hub_writes_remote_mcp_idempotently() {
     assert!(!o.status.success(), "plain http hub must be refused");
 }
 
-/// The keys of an imported `.env` reach the command at once: the file is gone, so a binding that
-/// lists none of them would leave the project with nothing.
+/// Without a sign-in `.env` stays, and its names still go into the binding.
 #[test]
-fn imported_keys_are_the_ones_run_injects() {
-    let h = Home::new();
-    h.ready();
-    let r = Repo::new();
-    r.write(".env", "FIRST=one-value\nSECOND=two-value\n");
-    let o = h.smith_in(&r.0, &["--json", "init", "--yes"]);
-    let v: serde_json::Value = serde_json::from_slice(&o.stdout)
-        .unwrap_or_else(|e| panic!("{e}: {} {}", s(&o.stdout), s(&o.stderr)));
-    assert_eq!(v["import"]["entries"], 2);
-    assert!(!r.0.join(".env").exists());
-    let t = h.smith_in(&r.0, &["env-template"]);
-    assert_eq!(s(&t.stdout), "FIRST=\nSECOND=\n");
-    let o = h.smith_in(
-        &r.0,
-        &["run", "--", "sh", "-c", "echo ${#FIRST} ${#SECOND}"],
-    );
-    assert_eq!(s(&o.stdout), "9 9\n", "{}", s(&o.stderr));
-}
-
-/// `smith init` before `smith vault init`: the second run adds the names to the binding it wrote.
-#[test]
-fn a_later_import_adds_its_keys_to_the_binding() {
+fn a_file_that_is_not_imported_has_its_keys_listed() {
     let h = Home::new();
     let r = Repo::new();
     r.write(".locksmith.toml", "# mine\nkeys = [\"OLD\"]\n");

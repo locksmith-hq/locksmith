@@ -87,14 +87,19 @@ pub async fn tell(
     state: &AppState,
     change: &Change,
     what: &str,
-    mail: impl Fn(&Change, &str) -> Message,
+    mail: impl Fn(&Change, &Reader, &str) -> Message,
 ) {
     let (now, id) = (iso_millis(time::OffsetDateTime::now_utc()), Uuid::now_v7());
     futures_util::future::join_all(change.readers.iter().enumerate().map(|(i, r)| {
-        let mail = mail(change, &when(&now, r.time_zone.as_deref()));
+        let mail = mail(change, r, &when(&now, r.time_zone.as_deref()));
         send(state, mail.to(&r.email, format!("{what}-{id}-{i}")))
     }))
     .await;
+}
+
+/// The time `iso` as `r` reads it.
+pub fn at(iso: &str, r: &Reader) -> String {
+    when(iso, r.time_zone.as_deref())
 }
 
 fn rows(c: &Change, when: &str) -> Vec<(String, String)> {
@@ -151,14 +156,14 @@ pub fn removed_mail(c: &Change, when: &str) -> Message {
     .with_rows(rows(c, when))
 }
 
-/// To every owner of a deleted workspace.
-pub fn deleted_mail(c: &Change, when: &str) -> Message {
+/// To every owner of a deleted workspace. `until` is the last moment to bring it back.
+pub fn deleted_mail(c: &Change, when: &str, until: &str, console: Option<&str>) -> Message {
     Message::account(
         "Workspace",
         &format!("The {} workspace was deleted", c.workspace),
         &format!(
-            "{} deleted it. Its agents are stopped and nobody can open it. If this was a mistake, write to \
-             support@withlocksmith.com now, while its data is still kept.",
+            "{} deleted it. Its agents are stopped and nobody can open it. Any owner can restore it in User settings \
+             until {until}. After that, its data is erased for good.",
             c.by
         ),
         DELETED_FOOTER,
@@ -166,6 +171,78 @@ pub fn deleted_mail(c: &Change, when: &str) -> Message {
     .in_workspace(&c.workspace)
     .with_tone(Tone::Urgent)
     .with_rows(rows(c, when))
+    .with_button("Open User settings", console_link(console, "/account"))
+}
+
+/// Where to email the user of the open account; `None` when they have no verified address.
+pub async fn account_reader(
+    c: &mut PgConnection,
+    user: Uuid,
+) -> Result<Option<Reader>, sql::Error> {
+    let row: Option<(String, Option<String>)> = sql::query_as(
+        "SELECT email, time_zone FROM users WHERE id = $1 AND email_verified AND email IS NOT NULL",
+    )
+    .bind(user)
+    .fetch_optional(c)
+    .await?;
+    Ok(row.map(|(email, time_zone)| Reader { email, time_zone }))
+}
+
+fn erased_on(r: &Reader, at: time::OffsetDateTime) -> Vec<(String, String)> {
+    vec![
+        ("Account".to_owned(), r.email.clone()),
+        (
+            "Erased on".to_owned(),
+            when(&iso_millis(at), r.time_zone.as_deref()),
+        ),
+    ]
+}
+
+/// To a user who deleted their account, which is erased `at`.
+pub fn account_deleted_mail(
+    r: &Reader,
+    at: time::OffsetDateTime,
+    console: Option<&str>,
+) -> Message {
+    Message::account(
+        "Your account",
+        "Your Locksmith account is deleted",
+        "You are signed out everywhere, and your agents are stopped. If this was not you, or you change your mind, sign \
+         in before the date below and undo it. After that, your data is erased for good.",
+        ACCOUNT_FOOTER,
+    )
+    .with_tone(Tone::Urgent)
+    .with_rows(erased_on(r, at))
+    .with_button("Undo", console_link(console, "/"))
+}
+
+/// To a user whose deleted account is erased within a week, `at`.
+pub fn account_reminder_mail(
+    r: &Reader,
+    at: time::OffsetDateTime,
+    console: Option<&str>,
+) -> Message {
+    Message::account(
+        "Your account",
+        "Your Locksmith account is erased in a week",
+        "You deleted it, and this is the last week to change your mind: sign in and undo it. After the date below, your \
+         data is erased for good.",
+        ACCOUNT_FOOTER,
+    )
+    .with_tone(Tone::Warning)
+    .with_rows(erased_on(r, at))
+    .with_button("Undo", console_link(console, "/"))
+}
+
+/// To the last address of an account that is gone.
+pub fn account_erased_mail() -> Message {
+    Message::account(
+        "Your account",
+        "Your Locksmith account is erased",
+        "Your data is gone for good, and this is the last email about it. What you did in workspaces that still exist \
+         stays in their audit log, without your name or address.",
+        ACCOUNT_FOOTER,
+    )
 }
 
 /// To a user who just signed up.

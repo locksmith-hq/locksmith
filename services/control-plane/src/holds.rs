@@ -22,7 +22,7 @@
 //! Any other name is checked by the feature that owns it, with [`Holds::stopping`].
 //!
 //! A hold never stops signing in, reading, export or unlock: nothing in a held workspace is lost or
-//! hidden. One check, [`gate`], runs in the org extractors ([`crate::auth::OrgBinding`],
+//! hidden. Nor does it stop an owner from deleting the workspace; its audit log outlives the erasure. One check, [`gate`], runs in the org extractors ([`crate::auth::OrgBinding`],
 //! [`crate::auth::ServiceOrgBinding`]), so every route that acts in a workspace is covered by
 //! default; a lookup that fails refuses the request.
 
@@ -385,7 +385,7 @@ fn shaped(path: &str, pattern: &str) -> bool {
 /// Writes that stay open while `changes` is stopped: signing in and out, getting a locked-out
 /// member signed in, the person's own settings, reading notices, and every write that makes a
 /// workspace safer or lifts a hold (revoking, rotating a leaked secret, blocking, pausing,
-/// removing access). Deleting the workspace itself stays refused: a hold keeps every row.
+/// removing access). Deleting the workspace is one: its rows are kept for 30 days, and no agent acts in it.
 pub fn changes_exempt(method: &Method, path: &str) -> bool {
     const ANY: &[&str] = &[
         "/v1/auth",
@@ -413,6 +413,7 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
     ];
     const SHAPED: &[(Method, &str)] = &[
         (Method::POST, "/v1/orgs"),
+        (Method::DELETE, "/v1/orgs/*"),
         // Reading an invite and joining with it: the org bound is the caller's current one, not the
         // invite's, so a hold there must not stop them joining another workspace.
         (Method::POST, "/v1/invites/preview"),
@@ -580,8 +581,8 @@ mod tests {
         assert!(!open(Method::PATCH, "/v1/orgs/current/members/u1"));
         assert!(!open(Method::PATCH, "/v1/orgs/o1"));
         assert!(
-            !open(Method::DELETE, "/v1/orgs/o1"),
-            "deleting the workspace stays refused"
+            open(Method::DELETE, "/v1/orgs/o1"),
+            "a hold never keeps an owner from deleting their workspace"
         );
         for (m, p) in [
             (Method::DELETE, "/v1/agents/a1"),

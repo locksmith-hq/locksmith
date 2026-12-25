@@ -77,8 +77,14 @@ async fn team() -> (World, Arc<Outbox>, [Person; 3]) {
     w.plant(bob.org, alice.id, "owner").await;
     w.plant(bob.org, carol.id, "member").await;
     // Making someone an admin takes a fresh code, which Bob reads in their email.
+    fresh_code(&w, &outbox, "bob").await;
+    (w, outbox, [bob, alice, carol])
+}
+
+/// `who` enters a code from their email, for a change that wants a fresh one.
+async fn fresh_code(w: &World, outbox: &Outbox, who: &str) {
     outbox.take();
-    w.as_("bob")
+    w.as_(who)
         .post("/v1/me/sign-in-code/step-up", json!({}))
         .await
         .expect(StatusCode::OK);
@@ -87,12 +93,11 @@ async fn team() -> (World, Arc<Outbox>, [Person; 3]) {
         .split(|c: char| !c.is_ascii_digit())
         .find(|part| part.len() == 6)
         .unwrap();
-    w.as_("bob")
+    w.as_(who)
         .post("/v1/me/sign-in-code/verify", json!({ "code": code }))
         .await
         .expect(StatusCode::OK);
     outbox.take();
-    (w, outbox, [bob, alice, carol])
 }
 
 async fn address(w: &World, subject: &str) -> String {
@@ -217,6 +222,7 @@ async fn every_owner_is_told_that_a_workspace_was_deleted() {
     assert_ne!(refused.status, StatusCode::NO_CONTENT);
     assert_eq!(outbox.take(), []);
 
+    fresh_code(&w, &outbox, "alice").await;
     w.as_("alice")
         .org(bob.org)
         .delete(&format!("/v1/orgs/{org}"))
@@ -227,7 +233,7 @@ async fn every_owner_is_told_that_a_workspace_was_deleted() {
     owners.sort();
     assert_eq!(sent.iter().map(|m| m.0.clone()).collect::<Vec<_>>(), owners);
     assert!(sent[0].1.contains("was deleted"), "{}", sent[0].1);
-    assert!(sent[0].2.contains("support@withlocksmith.com"));
+    assert!(sent[0].2.contains("Any owner can restore it"));
 }
 
 #[tokio::test]

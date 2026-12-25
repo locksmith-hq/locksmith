@@ -1,249 +1,20 @@
 //! `smith vault move` through the real binary: the vault's secrets go to a workspace, encrypted on the way, and the
-//! vault is deleted only when the workspace has all of them. The server is a stand-in that keeps what it is sent and
-//! opens it with the environment's private key, as the gateway does.
+//! vault is deleted only when the workspace has all of them. The server is `common/workspace.rs`.
 #![cfg(target_os = "linux")]
 
 mod common;
 #[path = "common/desktop.rs"]
 mod desktop;
+#[path = "common/workspace.rs"]
+mod workspace;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use common::{Home, PW};
 use desktop::{Desktop, desktop};
-use ls_envelope::{
-    Binding, DataKey, Header, KeyId, Purpose, SealKeySigner, SealPrivateKey, SecretKey32,
-    open_dek_hpke, open_version, seal_key_message,
-};
-use serde_json::{Value, json};
-use wiremock::matchers::any;
-use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
-
-const ORG: [u8; 16] = [1; 16];
-
-/// A version: its number, the write's name, the value the gateway would open.
-type Version = (u64, String, String);
-
-struct Kept {
-    environment: String,
-    name: String,
-    versions: Vec<Version>,
-}
-
-#[derive(Default)]
-struct Workspace {
-    projects: Vec<String>,
-    /// `project name`, by its id's number.
-    environments: Vec<(usize, String, bool)>,
-    secrets: Vec<Kept>,
-    /// Answers 503 to every write after this many.
-    writes_left: Option<usize>,
-    /// Environments whose changes wait for approval.
-    approvals: bool,
-    waiting: Vec<String>,
-    /// Says a write was never made, whatever was sent.
-    forgets: bool,
-    /// A key that no signer the server names has signed.
-    forged: bool,
-}
-
-struct Server {
-    uri: String,
-    signer: SealKeySigner,
-    key: SealPrivateKey,
-    state: Arc<Mutex<Workspace>>,
-}
-
-fn answer(status: u16, v: Value) -> ResponseTemplate {
-    ResponseTemplate::new(status).set_body_json(v)
-}
-
-fn problem(status: u16, slug: &str) -> ResponseTemplate {
-    answer(
-        status,
-        json!({ "type": format!("urn:locksmith:problem:{slug}"), "detail": "not to be shown" }),
-    )
-}
-
-fn place(n: usize) -> [u8; 16] {
-    [10 + u8::try_from(n).unwrap(); 16]
-}
-
-fn secret_ref(n: usize) -> [u8; 16] {
-    [100 + u8::try_from(n).unwrap(); 16]
-}
-
-fn number(id: &str) -> usize {
-    id.split_once('_').unwrap().1.parse().unwrap()
-}
-
-impl Server {
-    fn seal_key(&self, env: usize, forged: bool) -> Value {
-        let key_id = KeyId([9; 16]);
-        let public = self.key.public_key();
-        let message = seal_key_message(&ORG, &place(env), &key_id, &public);
-        let other = SealKeySigner::from_seed(SecretKey32::from_bytes([8; 32]));
-        let signer = if forged { &other } else { &self.signer };
-        json!({
-            "key_ref": URL_SAFE_NO_PAD.encode(key_id.0), "org_ref": URL_SAFE_NO_PAD.encode(ORG),
-            "environment_id": format!("env_{env}"), "environment_ref": URL_SAFE_NO_PAD.encode(place(env)),
-            "public_key": STANDARD.encode(public.to_bytes()), "signature": STANDARD.encode(signer.sign(&message)),
-            "signing_key_id": "k",
-        })
-    }
-
-    /// As the gateway opens a stored version.
-    fn open(&self, secret: usize, version: u64, body: &Value) -> String {
-        let blob = |k: &str| STANDARD.decode(body[k].as_str().unwrap()).unwrap();
-        let (ciphertext, wrapped) = (blob("ciphertext"), blob("wrapped_dek"));
-        let wrap = Binding {
-            org_id: ORG,
-            secret_id: secret_ref(secret),
-            version: u32::try_from(version).unwrap(),
-            purpose: Purpose::DekWrap,
-        };
-        let dek = open_dek_hpke(&self.key, &wrap, &wrapped).unwrap();
-        let dek = DataKey::from_parts(Header::parse(&ciphertext).unwrap().key_id, dek);
-        let payload = Binding {
-            purpose: Purpose::SecretPayload,
-            ..wrap
-        };
-        let value = open_version(&dek, &payload, &ciphertext).unwrap();
-        String::from_utf8(value.expose().to_vec()).unwrap()
-    }
-
-    fn api(&self, method: &str, path: &[&str], body: &Value) -> ResponseTemplate {
-        let mut w = self.state.lock().unwrap();
-        let name = || body["name"].as_str().unwrap().to_owned();
-        let project = |(n, p): (usize, &String)| json!({ "id": format!("prj_{n}"), "name": p });
-        let list = |items: Vec<Value>| answer(200, json!({ "items": items, "next": null }));
-        match (method, path) {
-            ("GET", ["orgs"]) => list(vec![json!({ "id": "org_a", "name": "Acme" })]),
-            ("GET", ["projects"]) => list(w.projects.iter().enumerate().map(project).collect()),
-            ("POST", ["projects"]) => {
-                w.projects.push(name());
-                let n = w.projects.len() - 1;
-                w.environments.push((n, "development".into(), false));
-                answer(201, json!({ "id": format!("prj_{n}"), "name": name() }))
-            }
-            ("GET", ["projects", p, "environments"]) => {
-                let of = number(p);
-                let all = w.environments.iter().enumerate();
-                let its = all.filter(|(_, (p, ..))| *p == of);
-                list(
-                    its.map(|(n, (_, name, _))| json!({ "id": format!("env_{n}"), "name": name }))
-                        .collect(),
-                )
-            }
-            ("POST", ["projects", p, "environments"]) => {
-                let production = body["production"].as_bool().unwrap();
-                w.environments.push((number(p), name(), production));
-                answer(
-                    201,
-                    json!({ "id": format!("env_{}", w.environments.len() - 1) }),
-                )
-            }
-            ("GET", ["projects", _, "environments", e, "seal-key"]) => {
-                answer(200, self.seal_key(number(e), w.forged))
-            }
-            ("GET", ["projects", _, "environments", e, "secrets"]) => {
-                let all = w.secrets.iter().enumerate();
-                let its = all.filter(|(_, s)| s.environment == *e);
-                list(
-                    its.map(|(n, s)| {
-                        json!({ "id": format!("sec_{n}"), "name": s.name, "version_count": s.versions.len(),
-                                "seal_ref": URL_SAFE_NO_PAD.encode(secret_ref(n)) })
-                    })
-                    .collect(),
-                )
-            }
-            ("POST", ["projects", _, "environments", e, "secrets"]) => {
-                w.secrets.push(Kept {
-                    environment: (*e).to_owned(),
-                    name: name(),
-                    versions: vec![],
-                });
-                let n = w.secrets.len() - 1;
-                answer(
-                    201,
-                    json!({ "id": format!("sec_{n}"), "seal_ref": URL_SAFE_NO_PAD.encode(secret_ref(n)) }),
-                )
-            }
-            ("POST", [.., "secrets", s, "sealed-versions"]) => {
-                if w.writes_left == Some(0) {
-                    return problem(503, "unavailable");
-                }
-                w.writes_left = w.writes_left.map(|n| n - 1);
-                let client_ref = body["client_ref"].as_str().unwrap().to_owned();
-                if w.approvals {
-                    w.waiting.push(client_ref);
-                    return problem(403, "approval-required");
-                }
-                let n = number(s);
-                let version = body["version"].as_u64().unwrap();
-                assert_eq!(version, w.secrets[n].versions.len() as u64 + 1);
-                let value = self.open(n, version, body);
-                w.secrets[n].versions.push((version, client_ref, value));
-                answer(201, json!({ "version": version }))
-            }
-            ("GET", [.., "secrets", s, "writes", client_ref]) => {
-                let client_ref = client_ref.replace("%3A", ":");
-                let kept = &w.secrets[number(s)].versions;
-                let saved = kept.iter().find(|(_, r, _)| *r == client_ref);
-                match saved {
-                    Some((v, ..)) if !w.forgets => {
-                        answer(200, json!({ "state": "saved", "version": v }))
-                    }
-                    _ if w.waiting.contains(&client_ref) => {
-                        answer(200, json!({ "state": "waiting_for_approval" }))
-                    }
-                    _ => problem(404, "not-found"),
-                }
-            }
-            _ => panic!("nobody asked for {method} {path:?}"),
-        }
-    }
-}
-
-struct Handle(Arc<Server>);
-
-impl Respond for Handle {
-    fn respond(&self, r: &Request) -> ResponseTemplate {
-        let s = &self.0;
-        let at = |p: &str| format!("{}{p}", s.uri);
-        let path = r.url.path();
-        match path {
-            "/config.json" => answer(
-                200,
-                json!({ "oidcIssuer": at("/realm"), "sealVerifyingKey": STANDARD.encode(s.signer.verifying_key()) }),
-            ),
-            "/realm/.well-known/openid-configuration" => answer(
-                200,
-                json!({ "issuer": at("/realm"), "token_endpoint": at("/token"),
-                        "device_authorization_endpoint": at("/device") }),
-            ),
-            "/device" => answer(
-                200,
-                json!({ "device_code": "dev", "user_code": "WDJB-MJHT", "verification_uri": at("/activate"),
-                        "expires_in": 60, "interval": 1 }),
-            ),
-            // Each token is near its end when it comes, so long work has to renew it.
-            "/token" => answer(
-                200,
-                json!({ "access_token": "CANARY-TOKEN", "token_type": "Bearer", "expires_in": 40,
-                        "refresh_token": "CANARY-R" }),
-            ),
-            _ => {
-                let parts: Vec<&str> = path.strip_prefix("/v1/").unwrap().split('/').collect();
-                assert_eq!(r.headers["authorization"], "Bearer CANARY-TOKEN");
-                let body = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
-                s.api(r.method.as_str(), &parts, &body)
-            }
-        }
-    }
-}
+use serde_json::Value;
+use wiremock::MockServer;
+use workspace::{Kept, Server, Workspace};
 
 /// A desktop signed in to a workspace, and a vault.
 struct Scene {
@@ -256,17 +27,7 @@ struct Scene {
 impl Scene {
     async fn new(secrets: &[(&str, &str, &str, &str)]) -> Option<Self> {
         let desktop = desktop().await?;
-        let mock = MockServer::start().await;
-        let server = Arc::new(Server {
-            uri: mock.uri(),
-            signer: SealKeySigner::from_seed(SecretKey32::from_bytes([7; 32])),
-            key: SealPrivateKey::generate().unwrap(),
-            state: Arc::default(),
-        });
-        Mock::given(any())
-            .respond_with(Handle(server.clone()))
-            .mount(&mock)
-            .await;
+        let (server, mock) = Server::start().await;
         let home = Home::new();
         home.ready();
         for (project, env, name, value) in secrets {
@@ -296,21 +57,11 @@ impl Scene {
     }
 
     fn server(&self) -> std::sync::MutexGuard<'_, Workspace> {
-        self.server.state.lock().unwrap()
+        self.server.state()
     }
 
-    /// `project/environment/NAME=value`, a line for each version the workspace holds.
     fn holds(&self) -> Vec<String> {
-        let w = self.server();
-        let mut all = Vec::new();
-        for s in &w.secrets {
-            let (p, env, _) = &w.environments[number(&s.environment)];
-            for (_, _, value) in &s.versions {
-                all.push(format!("{}/{env}/{}={value}", w.projects[*p], s.name));
-            }
-        }
-        all.sort();
-        all
+        self.server.holds()
     }
 
     fn vault_is_there(&self) -> bool {

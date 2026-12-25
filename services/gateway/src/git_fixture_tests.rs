@@ -406,6 +406,7 @@ async fn start_gateway_with(
             iat: now,
             exp: now + 600,
             jti: None,
+            resource: None,
         })
         .unwrap();
     let grants = Arc::new(StubGrants::default());

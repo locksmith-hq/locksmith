@@ -229,6 +229,7 @@ pub struct AppState {
     project_access: Arc<dyn ProjectAccessSource>,
     roles: crate::authz::roles::Roles,
     sign_in_policy: Arc<dyn crate::sign_in_policy::SignInPolicy>,
+    sign_in_remover: Option<Arc<dyn crate::erasure::SignInRemover>>,
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
     scan_marks: Option<Arc<dyn crate::scan_marks::ScanMarks>>,
@@ -283,6 +284,7 @@ impl AppState {
             project_access: Arc::new(OpenAccess),
             roles: crate::authz::roles::Roles::default(),
             sign_in_policy: Arc::new(crate::sign_in_policy::OpenSignIn),
+            sign_in_remover: None,
             seal_keys: None,
             share_rewrap: None,
             scan_marks: None,
@@ -385,6 +387,20 @@ impl AppState {
     /// The issuer admin client, if one is configured.
     pub fn issuer_admin(&self) -> Option<&IssuerAdmin> {
         self.issuer_admin.as_deref()
+    }
+
+    /// Remove the sign-in of an erased account with `remover` ([`crate::erasure`]) instead of the issuer admin client.
+    pub fn with_sign_in_remover(mut self, remover: Arc<dyn crate::erasure::SignInRemover>) -> Self {
+        self.sign_in_remover = Some(remover);
+        self
+    }
+
+    /// What removes an erased account's sign-in, if this server can: the issuer admin client unless a build has its own.
+    pub fn sign_in_remover(&self) -> Option<Arc<dyn crate::erasure::SignInRemover>> {
+        self.sign_in_remover.clone().or_else(|| {
+            let admin = self.issuer_admin.clone()?;
+            Some(admin as Arc<dyn crate::erasure::SignInRemover>)
+        })
     }
 
     /// Mint agent tokens with `signer` and publish its public key in the JWKS (S4). Without

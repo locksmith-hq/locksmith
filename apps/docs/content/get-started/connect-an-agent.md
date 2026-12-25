@@ -21,8 +21,8 @@ smith init --dry-run # only print what it would change
 smith doctor         # shows each agent's protection
 ```
 
-`smith init` also writes `.locksmith.toml` (which project and environment this repository uses), imports a `.env`
-file into the vault and lists its keys for `smith run`, adds `.env` to `.gitignore` and installs a pre-commit scanner.
+`smith init` also writes `.locksmith.toml` (which project and environment this repository uses), moves a `.env`
+file to the workspace you are signed in to and lists its keys for `smith run --server`, adds `.env` to `.gitignore` and installs a pre-commit scanner.
 
 ## Claude Code plugin
 

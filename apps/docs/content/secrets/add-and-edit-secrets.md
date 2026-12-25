@@ -8,7 +8,8 @@ nav: Add and edit secrets
 ## Add a secret
 
 Open a project, pick the environment and choose **Add secret**. Give it a name, such as `STRIPE_KEY`, and paste the
-value. You can also import a `.env` file into a project from the command line with `smith init`.
+value. You can also import a `.env` file into a project from the command line with
+`smith import dotenv .env` after `smith login --user`: each value is encrypted on your computer before it is sent.
 
 ## Sealed in your browser
 

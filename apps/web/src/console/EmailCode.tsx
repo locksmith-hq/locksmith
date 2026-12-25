@@ -20,6 +20,9 @@ export const METHOD_NOT_ALLOWED = "urn:locksmith:problem:sign-in-method-not-allo
 /** The workspace has an IP allowlist and this computer's address is not on it. */
 export const NETWORK_NOT_ALLOWED = "urn:locksmith:problem:network-not-allowed";
 
+/** The user deleted their account and it is not erased yet: only undoing that is open to them. */
+export const DELETION_PENDING = "urn:locksmith:problem:account-deletion-pending";
+
 /** The problem type of an API error, if it has one. */
 export const problemType = (e: unknown) => (e as { problem?: { type?: string } } | null)?.problem?.type;
 

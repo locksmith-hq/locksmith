@@ -18,6 +18,8 @@ pub const HANDLE_PREFIX: &str = "lsw_";
 pub const TRUST_HANDLE_PREFIX: &str = "lst_";
 /// The only issuer a `github` policy can name.
 pub const GITHUB_ISSUER: &str = "https://token.actions.githubusercontent.com";
+/// The issuer of Claude Tag's agents. Every organization that uses Claude Tag gets its tokens from this one issuer.
+pub const CLAUDE_TAG_ISSUER: &str = "https://identity.anthropic.com/agents";
 const MAX_CONDITIONS: usize = 16;
 const MAX_VALUE_LEN: usize = 512;
 
@@ -88,6 +90,7 @@ pub enum PolicyError {
     BadCondition,
     BareWildcard,
     NoSubjectPin,
+    NoCustomerPin,
 }
 
 impl PolicyError {
@@ -107,6 +110,9 @@ impl PolicyError {
             Self::BareWildcard => "a bare * is not allowed; pin the claim to a value",
             Self::NoSubjectPin => {
                 "a condition must pin the subject (repository or sub), and a pattern must hold the whole owner name (`acme/*`, not `acme*`)"
+            }
+            Self::NoCustomerPin => {
+                "every customer of this agent platform shares this issuer, so a condition must name your organization there: `tenant` set to its organization ID, or `sub` up to and including `/agent/`"
             }
         }
     }
@@ -150,18 +156,9 @@ pub fn validate(
     if audience.trim().is_empty() {
         return Err(PolicyError::Audience);
     }
-    // A WAG issuer names one platform account (one customer), so conditions only narrow it:
-    // which of that account's agents (`agent_id`, `workspace`, `sub`) map to this agent. None
-    // means every agent of that account.
-    if kind == IssuerKind::Wag && inputs.is_empty() {
-        return Ok(ValidatedPolicy {
-            issuer_kind: kind,
-            issuer,
-            audience: audience.trim().to_owned(),
-            conditions: Vec::new(),
-        });
-    }
-    if inputs.is_empty() {
+    // Most WAG issuers name one platform account (one customer), so conditions only narrow which of that account's
+    // agents sign in, and none means every one. A shared issuer needs the one that names the customer (below).
+    if inputs.is_empty() && kind != IssuerKind::Wag {
         return Err(PolicyError::NoConditions);
     }
     if inputs.len() > MAX_CONDITIONS {
@@ -172,7 +169,11 @@ pub fn validate(
         conditions.push(parse_condition(i)?);
     }
     if !names_one_owner(kind, &issuer, &conditions) {
-        return Err(PolicyError::NoSubjectPin);
+        return Err(if kind == IssuerKind::Wag {
+            PolicyError::NoCustomerPin
+        } else {
+            PolicyError::NoSubjectPin
+        });
     }
     Ok(ValidatedPolicy {
         issuer_kind: kind,
@@ -220,15 +221,57 @@ fn pins_subject(issuer: &str, c: &Condition) -> bool {
 /// Whether the conditions hold the caller to one owner. Asked when a policy is made and at every exchange, so a policy
 /// stored before this rule cannot let another owner in.
 fn names_one_owner(kind: IssuerKind, issuer: &str, conditions: &[Condition]) -> bool {
-    kind == IssuerKind::Wag
-        || conditions
-            .iter()
-            .any(|c| kind.subject_claims().contains(&c.claim.as_str()) && pins_subject(issuer, c))
+    if kind == IssuerKind::Wag {
+        return !shared_wag_issuer(issuer) || conditions.iter().any(names_platform_customer);
+    }
+    conditions
+        .iter()
+        .any(|c| kind.subject_claims().contains(&c.claim.as_str()) && pins_subject(issuer, c))
+}
+
+/// The host that signs for Anthropic's agent platforms, and the path under which each customer has an issuer of its own.
+const ANTHROPIC_HOST: &str = "identity.anthropic.com";
+const ANTHROPIC_OWN_ISSUERS: &str = "issuers/";
+/// What comes before the organization in the subject of a token from [`ANTHROPIC_HOST`]'s shared issuer.
+pub const CLAUDE_TAG_SUBJECT: &str = "wimse://identity.anthropic.com/org/";
+
+/// Whether several customers of an agent platform share this issuer, so that a token's issuer does not say whose agent
+/// it is. On a host known to have one, every issuer counts as shared unless its path says it is one customer's own.
+pub fn shared_wag_issuer(issuer: &str) -> bool {
+    let Some(rest) = issuer.strip_prefix("https://") else {
+        return false;
+    };
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = authority.split(':').next().unwrap_or_default();
+    host.eq_ignore_ascii_case(ANTHROPIC_HOST)
+        && path
+            .strip_prefix(ANTHROPIC_OWN_ISSUERS)
+            .is_none_or(str::is_empty)
+}
+
+/// Whether a condition holds a token of a shared WAG issuer to one customer: its exact `tenant`, or a `sub` that is
+/// exact or fixes the whole organization id (`.../org/acme*` would let `acme-evil` in).
+fn names_platform_customer(c: &Condition) -> bool {
+    match (c.claim.as_str(), c.op) {
+        ("tenant" | "sub", Op::Eq) => true,
+        ("sub", Op::Prefix) => matches!(
+            c.value.strip_prefix(CLAUDE_TAG_SUBJECT).and_then(|r| r.split_once('/')),
+            Some((org, _)) if !org.is_empty()
+        ),
+        _ => false,
+    }
 }
 
 /// Whether a stored policy lets a caller with these verified `claims` in.
 pub fn admits(kind: IssuerKind, issuer: &str, conditions: &[Condition], claims: &Value) -> bool {
     names_one_owner(kind, issuer, conditions) && matches(conditions, claims)
+}
+
+/// Whether a stored `wag` registration lets the agent of a grant with these verified `claims` in. With no conditions it
+/// lets every agent of its issuer in, unless customers share that issuer.
+pub fn admits_grant(issuer: &str, conditions: &[Condition], claims: &Value) -> bool {
+    names_one_owner(IssuerKind::Wag, issuer, conditions)
+        && (conditions.is_empty() || matches(conditions, claims))
 }
 
 /// `raw` without a trailing slash, when it is a plain https URL.
@@ -417,6 +460,80 @@ mod tests {
         );
         assert_eq!(IssuerKind::parse("wag"), Some(IssuerKind::Wag));
         assert_eq!(IssuerKind::Wag.as_str(), "wag");
+    }
+
+    #[test]
+    fn a_shared_platform_issuer_needs_a_condition_that_names_the_customer() {
+        let make = |issuer: &str, c: &[ConditionInput]| {
+            validate(
+                "tag",
+                IssuerKind::Wag,
+                Some(issuer),
+                "https://as.example",
+                c,
+            )
+        };
+        let org = "wimse://identity.anthropic.com/org/org_acme/agent/";
+        for loose in [
+            vec![],
+            vec![ci("agent_id", "cagt_1")],
+            vec![ci("tenant", "org_acme*")],
+            vec![ci("sub", "wimse://identity.anthropic.com/org/*")],
+            vec![ci("sub", "wimse://identity.anthropic.com/org/org_acme*")],
+            vec![ci("sub", "wimse://identity.anthropic.com/org//*")],
+            vec![ci("sub", "wimse://other.example/org/org_acme/agent/*")],
+        ] {
+            assert_eq!(
+                make(CLAUDE_TAG_ISSUER, &loose).unwrap_err(),
+                PolicyError::NoCustomerPin,
+                "{loose:?}"
+            );
+        }
+        for exact in [
+            ci("tenant", "org_acme"),
+            ci("sub", &format!("{org}*")),
+            ci("sub", &format!("{org}cagt_1")),
+        ] {
+            assert!(make(CLAUDE_TAG_ISSUER, &[exact]).is_ok());
+        }
+        // Every spelling of that host's shared issuers, and none of a customer's own.
+        for shared in [
+            "https://identity.anthropic.com",
+            "https://identity.anthropic.com/agents/",
+            "https://IDENTITY.anthropic.com:443/agents",
+            "https://identity.anthropic.com/issuers",
+            "https://identity.anthropic.com/issuers/",
+            "https://identity.anthropic.com/new",
+        ] {
+            assert_eq!(
+                make(shared, &[]).unwrap_err(),
+                PolicyError::NoCustomerPin,
+                "{shared}"
+            );
+        }
+        assert!(make("https://identity.anthropic.com/issuers/iss_1", &[]).is_ok());
+        assert!(!shared_wag_issuer("http://127.0.0.1:9"));
+        assert!(PolicyError::NoCustomerPin.detail().contains("tenant"));
+    }
+
+    #[test]
+    fn a_registration_stored_before_the_customer_rule_lets_nobody_in() {
+        let ours = json!({
+            "sub": "wimse://identity.anthropic.com/org/org_acme/agent/cagt_1", "tenant": "org_acme",
+        });
+        let theirs = json!({
+            "sub": "wimse://identity.anthropic.com/org/org_other/agent/cagt_1", "tenant": "org_other",
+        });
+        assert!(!admits_grant(CLAUDE_TAG_ISSUER, &[], &ours));
+        let pinned = [Condition {
+            claim: "tenant".into(),
+            op: Op::Eq,
+            value: "org_acme".into(),
+        }];
+        assert!(admits_grant(CLAUDE_TAG_ISSUER, &pinned, &ours));
+        assert!(!admits_grant(CLAUDE_TAG_ISSUER, &pinned, &theirs));
+        // An issuer of one customer may have no condition.
+        assert!(admits_grant("https://identity.example/a", &[], &theirs));
     }
 
     fn gh(inputs: &[ConditionInput]) -> Result<ValidatedPolicy, PolicyError> {

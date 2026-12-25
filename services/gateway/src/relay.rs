@@ -2183,6 +2183,7 @@ mod tests {
             iat: now,
             exp: now + exp_in,
             jti: None,
+            resource: None,
         }
     }
 

@@ -939,8 +939,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         190,
+        "account_deletion",
+        include_str!("../migrations/0190_account_deletion.sql"),
+    ),
+    (
+        191,
         "agent_call_approvers",
-        include_str!("../migrations/0190_agent_call_approvers.sql"),
+        include_str!("../migrations/0191_agent_call_approvers.sql"),
     ),
 ];
 

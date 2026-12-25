@@ -3,14 +3,15 @@
 // email, locksmith-roadmap docs/design/email-codes-and-sign-in-rules.md) and the audit export are real.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Card } from "@locksmith-hq/ui/card";
-import { Head, SettingsBar, Switch, changedIn, warn } from "./kit";
+import { Head, SettingsBar, Switch, changedIn, plural, warn } from "./kit";
 import { Button } from "@locksmith-hq/ui/button";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { Input } from "@locksmith-hq/ui/input";
 import { useEffect, useState } from "react";
 import * as seed from "./data";
-import { send, signInCodes, write } from "./live";
+import { currentSecretCount, isLive, send, signInCodes, write } from "./live";
+import { withFreshCode } from "./stepUp";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { parseProviders } from "./auth";
@@ -140,6 +141,22 @@ export function Settings({
   const [saved, setSaved] = useState(first);
   const [s, setS] = useState(first);
   const [deleting, setDeleting] = useState(false);
+  // How many secrets go with the workspace, said before it is deleted. Read when asked, and left out if it fails.
+  const [secrets, setSecrets] = useState<number>();
+  const askDelete = () => {
+    setDeleting(true);
+    if (isLive())
+      currentSecretCount().then(
+        (n) => setSecrets(n),
+        () => undefined,
+      );
+  };
+  const remove = () => {
+    setDeleting(false); // the code is asked for in a dialog of its own
+    void withFreshCode(() => send((r) => r.deleteOrg())).catch((e: unknown) =>
+      warn(e instanceof Error ? e.message : String(e)),
+    );
+  };
   const [iconProblem, setIconProblem] = useState("");
   // The icon is kept as a data URL on the workspace; saying so redraws the console, so the selector shows it at once.
   const upload = (file: File | undefined) => {
@@ -295,12 +312,11 @@ export function Settings({
             <Card variant="panel" className="panel danger-zone block" role="region" aria-labelledby="set-danger">
               <h2 id="set-danger">Delete this workspace</h2>
               <p className="text-muted-foreground">
-                {seed.live.on
-                  ? `Deleting closes ${name} at once: nobody can open it and its agents stop. Its data is kept, then removed for good after the retention period that regulations require. It can be deleted once it holds no secrets.`
-                  : `Deletes every project, secret, grant and connection in ${name}. Agents lose access at once. This cannot be undone, so export what you need first.`}
+                Nobody can open {name} and its agents stop at once. For 30 days any owner can restore it from User
+                settings. Then everything in it is erased for good, except the audit log.
               </p>
               <div style={{ marginTop: 12 }}>
-                <Button variant="destructive" type="button" onClick={() => setDeleting(true)}>
+                <Button variant="destructive" type="button" onClick={askDelete}>
                   Delete {name}
                 </Button>
               </div>
@@ -312,17 +328,12 @@ export function Settings({
                 confirmLabel={`Delete ${name}`}
                 confirmText={name}
                 danger
-                onConfirm={() =>
-                  write(
-                    (r) => r.deleteOrg(),
-                    () => {}, // on sample data there is nothing to delete
-                    warn,
-                  )
-                }
+                onConfirm={remove}
               >
-                {seed.live.on
-                  ? "Nobody can open it and its agents stop at once. Its data is kept for the retention period, then removed for good."
-                  : "Every project, secret, grant and connection in it goes, and agents lose access at once. This cannot be undone."}
+                {secrets
+                  ? `It holds ${plural(secrets, "secret")}. Export the ones you still need first, with smith export --workspace. Agents and apps that use them stop at once.`
+                  : "Agents and apps that use it stop at once."}{" "}
+                Any owner can restore it for 30 days.
               </ConfirmDialog>
             </Card>
           )}

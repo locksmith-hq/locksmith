@@ -190,28 +190,17 @@ fn export_writes_0600_and_refuses_piped_stdout() {
     let body = std::fs::read_to_string(&out).unwrap();
     assert!(body.contains(&format!("A_KEY={VALUE}")), "{body}");
     assert!(!contains(&o.stdout, VALUE) && !contains(&o.stderr, VALUE));
-    // Round-trips through import.
-    let h2 = Home::new();
-    h2.ready();
-    let o = h2.run(&["import", "dotenv", out.to_str().unwrap(), "--keep"], "");
-    assert!(o.status.success(), "{}", s(&o.stderr));
     let jo = h.0.join("backup.json");
-    assert!(
-        h2.run(
-            &[
-                "export",
-                "--format",
-                "json",
-                "--env",
-                "development",
-                "--out",
-                jo.to_str().unwrap()
-            ],
-            ""
-        )
-        .status
-        .success()
-    );
+    let args = [
+        "export",
+        "--format",
+        "json",
+        "--env",
+        "development",
+        "--out",
+    ];
+    let o = h.run(&[&args[..], &[jo.to_str().unwrap()]].concat(), "");
+    assert!(o.status.success(), "{}", s(&o.stderr));
     let j: serde_json::Value = serde_json::from_slice(&std::fs::read(&jo).unwrap()).unwrap();
     assert_eq!(j["A_KEY"], VALUE);
     assert_eq!(j["MULTI"], "line1\nline \"2\" $x");
@@ -250,53 +239,6 @@ fn header_tamper_is_refused() {
     let o = h.run(&["ls"], "");
     assert_eq!(o.status.code(), Some(1));
     assert!(s(&o.stderr).contains("integrity"), "{}", s(&o.stderr));
-}
-
-#[test]
-fn dotenv_import_with_quotes_multiline_and_export_prefix() {
-    let h = Home::new();
-    h.ready();
-    let f = h.0.join(".env");
-    std::fs::write(
-        &f,
-        "# comment\nPLAIN=abc\nexport EXPORTED=\"quoted # kept\" # trailing\nSINGLE='lit $x \\n'\nMULTI=\"line1\nline2 \\\"q\\\"\"\nEMPTY=\nBARE=v # c\n",
-    )
-    .unwrap();
-    let o = h.run(&["import", "dotenv", f.to_str().unwrap(), "--yes"], "");
-    assert!(o.status.success(), "{}", s(&o.stderr));
-    assert!(!f.exists(), "--yes deletes the file");
-    let out = h.0.join("o.json");
-    assert!(
-        h.run(
-            &[
-                "export",
-                "--format",
-                "json",
-                "--env",
-                "development",
-                "--out",
-                out.to_str().unwrap()
-            ],
-            ""
-        )
-        .status
-        .success()
-    );
-    let j: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
-    assert_eq!(j["PLAIN"], "abc");
-    assert_eq!(j["EXPORTED"], "quoted # kept");
-    assert_eq!(j["SINGLE"], "lit $x \\n");
-    assert_eq!(j["MULTI"], "line1\nline2 \"q\"");
-    assert_eq!(j["EMPTY"], "");
-    assert_eq!(j["BARE"], "v");
-    // --keep keeps.
-    std::fs::write(&f, "K2=v\n").unwrap();
-    assert!(
-        h.run(&["import", "dotenv", f.to_str().unwrap(), "--keep"], "")
-            .status
-            .success()
-    );
-    assert!(f.exists());
 }
 
 #[test]

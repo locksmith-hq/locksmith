@@ -1424,6 +1424,7 @@ async fn expired_wrong_audience_and_forged_tokens_fail_verification() {
         iat: exp - 900,
         exp,
         jti: None,
+        resource: None,
     };
 
     // Signed with the control plane's own key, but expired (beyond the 30 s leeway).

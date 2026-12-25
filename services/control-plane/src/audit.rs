@@ -1725,6 +1725,36 @@ pub fn auth_device_added(user: Uuid) -> Event {
     }
 }
 
+/// `org.restored`: the org's deletion was undone.
+pub fn org_restored(user: Uuid, org_id: Uuid) -> Event {
+    org(kind::ORG_RESTORED, user, org_id)
+}
+
+/// `org.erased`: the org's data is gone for good. The last event of its ledger.
+pub fn org_erased(org_id: Uuid) -> Event {
+    admin(
+        kind::ORG_ERASED,
+        Actor::Service(Code::new("erasure")),
+        Target::Org(org_id),
+        Attrs::new(),
+    )
+}
+
+/// `account.deletion_requested` or `account.deletion_cancelled`, in the user's own account log.
+pub fn account_deletion(user: Uuid, requested: bool) -> Event {
+    Event {
+        kind: if requested {
+            kind::ACCOUNT_DELETION_REQUESTED
+        } else {
+            kind::ACCOUNT_DELETION_CANCELLED
+        },
+        actor: Actor::User(user),
+        target: None,
+        outcome: outcome::OK,
+        attrs: Attrs::new(),
+    }
+}
+
 /// `auth.device.signed_out`: the user ended `sessions` console sessions on other devices.
 pub fn auth_device_signed_out(user: Uuid, sessions: usize) -> Event {
     Event {

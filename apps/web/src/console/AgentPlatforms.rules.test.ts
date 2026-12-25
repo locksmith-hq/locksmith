@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { checkPlatform, mcpAddress, platformLogo } from "./AgentPlatforms";
+import { checkPlatform, mcpAddress, platformLogo, sharedIssuer, signInValues } from "./AgentPlatforms";
 import { GATEWAY_PLACEHOLDER } from "./agentLogin";
 
 test("the add form wants a free name and an https issuer", () => {
@@ -13,6 +13,24 @@ test("the add form wants a free name and an https issuer", () => {
   expect(checkPlatform({ ...ok, issuer: "http://identity.example.com" }, [])?.message).toBe(
     "The issuer URL must start with https://",
   );
+});
+
+test("an issuer that all of a platform's customers share needs the organization", () => {
+  const tag = { name: "Claude Tag", issuer: "https://identity.anthropic.com/agents" };
+  for (const organization of [undefined, "", "  ", "org_*", "two words"])
+    expect(checkPlatform({ ...tag, organization }, [])?.field).toBe("organization");
+  expect(checkPlatform({ ...tag, organization: " org_01Hx-a " }, [])).toBeNull();
+  expect(sharedIssuer("https://identity.anthropic.com/issuers/")).toBe(true);
+  expect(sharedIssuer("https://identity.anthropic.com/issuers/iss_1")).toBe(false);
+  expect(sharedIssuer("https://identity.example.com/agents")).toBe(false);
+  expect(sharedIssuer("not a url")).toBe(false);
+});
+
+test("the token endpoint is next to the workspace's own issuer URL", () => {
+  expect(signInValues("https://gw.example.com/v1/oauth/org_1")).toEqual({
+    tokenEndpoint: "https://gw.example.com/v1/oauth/token",
+    issuer: "https://gw.example.com/v1/oauth/org_1",
+  });
 });
 
 test("agents connect to the gateway's MCP endpoint", () => {

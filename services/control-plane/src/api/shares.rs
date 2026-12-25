@@ -41,10 +41,7 @@ use crate::app::AppState;
 use crate::audit::{self, ShareFacts};
 use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::authz::Permission;
-use crate::db::{
-    bind_org,
-    sql::{self, PgRow, Row},
-};
+use crate::db::sql::{self, PgRow, Row};
 use crate::policy;
 use crate::problem::{ApiError, Kind};
 use crate::project_access::Access;
@@ -757,7 +754,7 @@ pub async fn open(
                     views_left: row.try_get("views_left")?,
                 };
                 // The ledger event belongs to the share's org: its chain is only writable from inside that org.
-                bind_org(c, org_id).await?;
+                super::bind_open_org(c, org_id).await?;
                 audit::append(c, org_id, &audit::share_opened(&facts)).await?;
                 Ok::<_, ApiError>(opened)
             })
@@ -793,14 +790,15 @@ pub async fn check_link(
                     .await?;
                 // It says only yes or no, never the label or the views left: a link preview or a mail scanner that
                 // loads the page learns nothing about the secret, and uses no view.
-                sql::query_scalar::<_, i32>(concat!(
-                    "SELECT 1 FROM secret_shares WHERE ",
+                let org_id: Uuid = sql::query_scalar(concat!(
+                    "SELECT org_id FROM secret_shares WHERE ",
                     openable!()
                 ))
                 .bind(hash.as_slice())
                 .fetch_optional(&mut *c)
                 .await?
-                .ok_or_else(ApiError::not_found)
+                .ok_or_else(ApiError::not_found)?;
+                super::bind_open_org(c, org_id).await
             })
         })
         .await?;

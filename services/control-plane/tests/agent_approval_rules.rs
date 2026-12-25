@@ -1149,7 +1149,7 @@ async fn a_new_projects_production_asks_before_changes_for_users_agents() {
 }
 
 /// Chooses who approves agents' calls in an environment, as a build with that feature does: it replaces the two functions
-/// of migration 0190. `None`: nobody was chosen.
+/// of migration 0191. `None`: nobody was chosen.
 async fn choose(w: &World, environments: &[(Uuid, &[Uuid])]) {
     let quoted = |ids: Vec<String>| {
         if ids.is_empty() {

@@ -64,6 +64,7 @@ pub mod secret_changes;
 pub mod security;
 pub mod server;
 pub mod service_catalog;
+pub mod service_trust;
 pub mod share_rewrap;
 pub mod sign_in_policy;
 pub mod sign_in_reset;

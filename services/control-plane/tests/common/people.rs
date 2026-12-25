@@ -29,7 +29,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const ISSUER: &str = "https://id.example.test/realms/acme";
 const AUDIENCE: &str = "locksmith-api";
-const KID: &str = "people";
+pub const KID: &str = "people";
 pub const ORG: &str = "x-locksmith-org";
 pub const DEV_ORG: &str = "x-locksmith-dev-org";
 /// A test-only marker: [`Call::org`] names the org by uuid, and the call sends its public id as [`ORG`].

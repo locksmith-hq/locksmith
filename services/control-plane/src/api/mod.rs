@@ -67,6 +67,8 @@ mod responses;
 mod sealed;
 pub mod sealed_versions;
 pub(crate) mod secrets;
+mod service_account_tokens;
+mod service_account_trusts;
 mod service_accounts;
 mod session;
 mod setup;
@@ -315,6 +317,12 @@ fn router_part_3() -> OpenApiRouter<AppState> {
             service_accounts::delete
         ))
         .routes(routes!(service_accounts::pause, service_accounts::resume))
+        .routes(routes!(
+            service_account_trusts::create,
+            service_account_trusts::list
+        ))
+        .routes(routes!(service_account_trusts::delete))
+        .routes(routes!(service_account_tokens::exchange))
         .routes(routes!(workload_tokens::exchange))
         .routes(routes!(session::sign_in))
         .routes(routes!(console_auth::login))

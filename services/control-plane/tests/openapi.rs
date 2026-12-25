@@ -275,9 +275,11 @@ fn no_secret_field_in_any_response_schema() {
         );
     }
 
-    const ALLOWED: [(&str, &str); 6] = [
+    const ALLOWED: [(&str, &str); 7] = [
         ("AgentEnrollment", "enrollment_secret"),
         ("AgentToken", "access_token"),
+        // The 15-minute token a CI job gets for its platform's identity token.
+        ("ServiceAccountToken", "access_token"),
         // The agent sign-in's token response (RFC 6749): the agent token and its refresh token.
         ("OAuthToken", "access_token"),
         ("OAuthToken", "refresh_token"),
@@ -288,11 +290,12 @@ fn no_secret_field_in_any_response_schema() {
     ];
     // Names that match the patterns below but carry no credential.
     // A workspace hold's `key` names who owns the hold (`billing.suspension`), never a secret.
-    const BENIGN: [(&str, &str); 13] = [
+    const BENIGN: [(&str, &str); 14] = [
         ("Hold", "key"),
         ("AccessHold", "key"),
         ("OAuthMetadata", "id_token_signing_alg_values_supported"),
         ("AgentToken", "token_type"),
+        ("ServiceAccountToken", "token_type"),
         ("OAuthToken", "token_type"),
         ("OAuthMetadata", "token_endpoint"),
         ("OAuthMetadata", "token_endpoint_auth_methods_supported"),
@@ -476,6 +479,7 @@ const NO_TOKEN: &[&str] = &[
     "create_oauth_token",
     "create_agent_token",
     "create_workload_token",
+    "create_service_account_token",
     "preview_invite",
     "check_share",
     "open_share",

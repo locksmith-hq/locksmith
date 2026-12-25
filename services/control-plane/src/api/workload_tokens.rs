@@ -44,6 +44,12 @@ const LAST_USED_THROTTLE_SECS: i64 = 300;
 /// reverse proxy this is the proxy's address; forwarded headers are deliberately not trusted.
 pub struct Peer(Option<IpAddr>);
 
+impl Peer {
+    pub fn address(&self) -> Option<IpAddr> {
+        self.0
+    }
+}
+
 impl<S: Send + Sync> FromRequestParts<S> for Peer {
     type Rejection = std::convert::Infallible;
 

@@ -4497,6 +4497,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/service-account-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in as a service account with a CI platform's identity token
+         * @description Verifies the identity token against the trust's issuer and this server's own address, checks the claims the trust pins, and returns a 15-minute token. An unknown trust, a token that is invalid or does not match, a paused account and an unreachable issuer are all the same `401`.
+         */
+        post: operations["create_service_account_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/service-accounts": {
         parameters: {
             query?: never;
@@ -4550,6 +4570,44 @@ export interface paths {
         post?: never;
         /** Let a paused service account work again */
         delete: operations["resume_service_account"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-accounts/{service_account_id}/trusts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List who may sign in as a service account */
+        get: operations["list_service_account_trusts"];
+        put?: never;
+        /**
+         * Let a CI job, run or workload sign in as a service account
+         * @description Every value is exact: a pattern is refused. A trust for a CI platform names an environment or one branch, never a repository alone.
+         */
+        post: operations["create_service_account_trust"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-accounts/{service_account_id}/trusts/{trust_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop a CI job, run or workload signing in as a service account */
+        delete: operations["delete_service_account_trust"];
         options?: never;
         head?: never;
         patch?: never;
@@ -9915,6 +9973,8 @@ export interface components {
         RuleEffect: "allow" | "approve" | "deny";
         /** @enum {string} */
         RuleRisk: "read" | "write" | "destructive";
+        /** @enum {string} */
+        RunPhase: "plan" | "apply";
         /**
          * @description An environment's seal key: the public half and the core's hybrid signature over
          *     (org, environment, key id, public key). Public data only: the wrapped private key is never
@@ -10151,6 +10211,64 @@ export interface components {
         ServiceAccountName: {
             /** @description Unique in the workspace, at most 200 characters. */
             name: string;
+        };
+        /** @description A 15-minute token of a service account. */
+        ServiceAccountToken: {
+            access_token: string;
+            /** Format: date-time */
+            expires_at: string;
+            /**
+             * Format: int64
+             * @description Seconds until it ends.
+             */
+            expires_in: number;
+            /**
+             * @description Whether this was the first use of the identity token. A token given on a repeat can never read a secret's value
+             *     or send one out.
+             */
+            first_use: boolean;
+            /** @description Always `Bearer`. */
+            token_type: string;
+        };
+        /** @description What a job sends to sign in. No `Debug`. */
+        ServiceAccountTokenRequest: {
+            /**
+             * @description The X-Wing public key, in base64, of a key pair the job made and keeps in memory. Values are sealed only to it.
+             *     Without one the token can read no value.
+             */
+            public_key?: string | null;
+            /**
+             * Format: password
+             * @description The platform's identity token, made for this server's own address. Never stored or logged.
+             */
+            token: string;
+            /** @description The trust's handle (`lst_...`). Not a secret. */
+            trust: string;
+        };
+        /** @description One way for a service account to sign in. */
+        ServiceAccountTrust: {
+            /** @description The audience the job must ask its platform to put in the identity token: this server's own address. */
+            audience: string;
+            /** Format: date-time */
+            created_at: string;
+            created_by?: string | null;
+            /** @description `lst_...`: what the job sends to say which trust it signs in through. Not a secret. */
+            handle: string;
+            /** @example sat_4Hq2Lm8Xw1Zt9B */
+            id: string;
+            /** @description The address whose keys sign the identity tokens. */
+            issuer: string;
+            /**
+             * Format: date-time
+             * @description When it was last signed in through; null until it first is.
+             */
+            last_used_at: string | null;
+            /** @description Who may sign in. */
+            trusted: components["schemas"]["Trusted"];
+        };
+        /** @description Every trust of a service account. */
+        ServiceAccountTrusts: {
+            items: components["schemas"]["ServiceAccountTrust"][];
         };
         /**
          * @description Why a relayed Postgres session ended (`db.session.closed`).
@@ -10534,6 +10652,49 @@ export interface components {
         };
         /** @enum {string} */
         ToolsKind: "all" | "risk" | "named";
+        /** @description The job, run or workload that may sign in, in the words of its platform. */
+        Trusted: {
+            /** @description The one branch the run must be on, by its name. */
+            branch?: string | null;
+            /** @description The GitHub environment the job must name. */
+            environment?: string | null;
+            /** @enum {string} */
+            platform: "github";
+            /** @description `owner/name`. */
+            repository: string;
+            /** @description The repository's number, because a name can be taken over by another owner. */
+            repository_id: string;
+        } | {
+            branch?: string | null;
+            environment?: string | null;
+            /** @description Your own GitLab's address. Without one it is `https://gitlab.com`. */
+            issuer?: string | null;
+            /** @enum {string} */
+            platform: "gitlab";
+            /** @description The project's number. */
+            project_id: string;
+        } | {
+            /** @description Your Terraform Enterprise's address. Without one it is `https://app.terraform.io`. */
+            issuer?: string | null;
+            /** @description `org-...`. */
+            organization_id: string;
+            /** @enum {string} */
+            platform: "hcp_terraform";
+            /** @description `plan` or `apply`: one trust for each. */
+            run_phase: components["schemas"]["RunPhase"];
+            /** @description `ws-...`. */
+            workspace_id: string;
+        } | {
+            /** @description Other claims that must have exactly these values. */
+            claims?: {
+                [key: string]: string;
+            };
+            issuer: string;
+            /** @enum {string} */
+            platform: "oidc";
+            /** @description The exact `sub`. */
+            subject: string;
+        };
         /** @description How many the workspace has now, for the limits the API counts. */
         Usage: {
             /** Format: int64 */
@@ -32390,6 +32551,86 @@ export interface operations {
             };
         };
     };
+    create_service_account_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceAccountTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description A token */
+            200: {
+                headers: {
+                    /** @description `no-store` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountToken"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid, unknown or replaced enrollment secret */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable or token signing not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_service_accounts: {
         parameters: {
             query?: {
@@ -32879,6 +33120,232 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_service_account_trusts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Service account id */
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountTrusts"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_service_account_trust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Service account id */
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Trusted"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountTrust"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Refused: it would let in more than one place, or the issuer is at a private address */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_service_account_trust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Service account id */
+                service_account_id: string;
+                /** @description Trust id */
+                trust_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Missing or invalid org binding */
             401: {

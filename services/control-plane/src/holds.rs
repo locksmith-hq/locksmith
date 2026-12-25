@@ -403,6 +403,7 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         // Access, not a change: governed by `agents`.
         "/v1/agent-tokens",
         "/v1/workload-tokens",
+        "/v1/service-account-tokens",
     ];
     const SHAPED: &[(Method, &str)] = &[
         (Method::POST, "/v1/orgs"),
@@ -426,6 +427,7 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         (Method::POST, "/v1/agents/*/enrollment-secret"),
         (Method::DELETE, "/v1/workload-identities/*"),
         (Method::DELETE, "/v1/service-accounts/*"),
+        (Method::DELETE, "/v1/service-accounts/*/trusts/*"),
         (Method::PUT, "/v1/service-accounts/*/pause"),
         (Method::DELETE, "/v1/gateway-bindings/*"),
         (Method::DELETE, "/v1/connections/*"),

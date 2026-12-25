@@ -20,6 +20,8 @@ ls-update = { path = "../ls-update" }
 ls-crypto = { path = "../ls-crypto" }
 ls-platform = { path = "../ls-platform" }
 ls-vault = { path = "../ls-vault" }
+# Seals the values that move to a workspace. No KMS clients and no signer, as in the browser.
+ls-envelope = { path = "../ls-envelope", default-features = false }
 ls-ipc = { path = "../ls-ipc" }
 ls-broker = { path = "../ls-broker" }
 ls-agents = { path = "../ls-agents" }
@@ -71,8 +73,8 @@ signal-hook = "0.4.6"
 ls-ssh = { path = "../ls-ssh", features = ["verify"] }
 sha2 = "0.11"
 # Opens what `smith scan --report` sealed, as the gateway does, and seals the values a stand-in server gives
-# (`tests/run_server.rs`).
-ls-envelope = { path = "../ls-envelope", default-features = false }
+# (`tests/run_server.rs`). `sign`: stands in for the gateway's signer (`tests/vault_move.rs`).
+ls-envelope = { path = "../ls-envelope", default-features = false, features = ["sign"] }
 wiremock = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

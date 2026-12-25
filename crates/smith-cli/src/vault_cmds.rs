@@ -2,6 +2,7 @@
 //! Secret values appear only in `reveal --print` output and in files the user asks `export` to write.
 
 use crate::input::{self, Opts};
+use crate::vault_move::MoveArgs;
 use crate::{Fail, audit_cmds, dotenv, util};
 use clap::{Args, Subcommand};
 use ls_core::ExitCode;
@@ -63,6 +64,11 @@ pub enum VaultCmd {
         #[command(subcommand)]
         cmd: RecoveryCmd,
     },
+    /// Move the vault's secrets to a workspace on a Locksmith server.
+    ///
+    /// Works as the user signed in with `smith login --user`. Each value is encrypted here for its new environment: the
+    /// server never sees it. Shows the plan first, and can be run again after it was interrupted.
+    Move(MoveArgs),
 }
 
 #[derive(Subcommand)]
@@ -244,6 +250,7 @@ pub fn run(cmd: VaultCmds, o: &Opts) -> Result<ExitCode, Fail> {
             VaultCmd::Recovery {
                 cmd: RecoveryCmd::Rotate,
             } => rotate(o)?,
+            VaultCmd::Move(a) => crate::vault_move::run(o, a)?,
         },
         VaultCmds::Project { cmd } => project(o, cmd)?,
         VaultCmds::Env { cmd } => env(o, cmd)?,

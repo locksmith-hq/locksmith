@@ -10,7 +10,7 @@ use clap::{Args, Subcommand};
 use ls_core::ExitCode;
 use reqwest::Method;
 use reqwest::blocking::{Client, Response};
-use reqwest::header::{AUTHORIZATION, HeaderValue};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use std::io::Read;
@@ -87,6 +87,8 @@ pub struct Api {
     auth: HeaderValue,
     /// What to say when the server does not accept the credential.
     refused: &'static str,
+    /// Unix time the user's sign-in ends unless it is renewed; none for an API key.
+    ends: Option<i64>,
     /// The workspace, once known.
     pub org: Option<String>,
 }
@@ -95,9 +97,6 @@ impl Api {
     /// The caller has checked that `token` is for the server at `base`.
     pub fn new(base: &str, token: &SecretString, timeout: Duration) -> Result<Self, Fail> {
         let setup = || fail("could not set up a secure connection");
-        let mut auth = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
-            .map_err(|_| fail("the stored sign-in is not usable: run smith login --user again"))?;
-        auth.set_sensitive(true);
         Ok(Self {
             client: ls_http::blocking_builder()
                 .map_err(|_| setup())?
@@ -105,8 +104,9 @@ impl Api {
                 .build()
                 .map_err(|_| setup())?,
             base: base.trim_end_matches('/').to_owned(),
-            auth,
+            auth: bearer(token)?,
             refused: SIGN_IN_AGAIN,
+            ends: None,
             org: None,
         })
     }
@@ -134,7 +134,32 @@ impl Api {
         let server = t.about.server.as_deref().ok_or_else(|| {
             fail("the stored sign-in does not say which Locksmith server it is for: run smith login --user --control-plane-url <url>")
         })?;
-        Self::new(server, &t.access, Duration::from_secs(30))
+        let mut api = Self::new(server, &t.access, Duration::from_secs(30))?;
+        api.ends = Some(t.about.expires_at);
+        Ok(api)
+    }
+
+    /// The server's address.
+    pub fn server(&self) -> &str {
+        &self.base
+    }
+
+    /// Before each step of long work: a user's sign-in lasts minutes, so one about to end is renewed. An error when
+    /// somebody signed in elsewhere meanwhile.
+    pub fn keep_signed_in(&mut self) -> Result<(), Fail> {
+        let soon = OffsetDateTime::now_utc().unix_timestamp() + 60;
+        if self.ends.is_none_or(|ends| ends > soon) {
+            return Ok(());
+        }
+        let t = user_login::session()?.ok_or_else(|| fail(SIGN_IN_AGAIN))?;
+        if t.about.server.as_deref().map(|s| s.trim_end_matches('/')) != Some(&self.base) {
+            return Err(fail(
+                "smith was signed in to another server meanwhile: sign in to this one and run the command again",
+            ));
+        }
+        self.auth = bearer(&t.access)?;
+        self.ends = Some(t.about.expires_at);
+        Ok(())
     }
 
     pub fn unreachable(&self) -> Fail {
@@ -146,12 +171,27 @@ impl Api {
 
     /// Any answer, whatever its status.
     pub fn send(&self, method: Method, path: &str) -> Result<Response, Fail> {
+        self.send_body(method, path, None)
+    }
+
+    fn send_body(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Response, Fail> {
         let post = method == Method::POST;
         let mut req = self
             .client
             .request(method, format!("{}{path}", self.base))
             .header(AUTHORIZATION, self.auth.clone());
-        if post {
+        if let Some(b) = body {
+            let b = b.to_string().into_bytes();
+            req = req
+                .header(CONTENT_TYPE, "application/json")
+                .header("x-amz-content-sha256", ls_connector::body_sha256(&b))
+                .body(b);
+        } else if post {
             req = req.header("x-amz-content-sha256", EMPTY_SHA256).body("");
         }
         if let Some(o) = &self.org {
@@ -160,24 +200,41 @@ impl Api {
         req.send().map_err(|_| self.unreachable())
     }
 
-    /// The JSON of a successful answer (null when it has no body); `what` names the request in
-    /// an error. Only the error's fixed slug is shown, never other text of the server.
-    pub fn json(&self, method: Method, path: &str, what: &str) -> Result<Value, Fail> {
-        let resp = self.send(method, path)?;
-        let status = resp.status();
-        let mut body = Vec::new();
+    /// Any answer, read: its status and its body.
+    pub fn ask(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Vec<u8>), Fail> {
+        let resp = self.send_body(method, path, body)?;
+        let status = resp.status().as_u16();
+        let mut read = Vec::new();
         resp.take(MAX_PAGE)
-            .read_to_end(&mut body)
+            .read_to_end(&mut read)
             .map_err(|_| self.unreachable())?;
-        if status.is_success() {
+        Ok((status, read))
+    }
+
+    /// The JSON of a successful answer (null when it has no body); `what` names the request in
+    /// an error.
+    pub fn json(&self, method: Method, path: &str, what: &str) -> Result<Value, Fail> {
+        let (status, body) = self.ask(method, path, None)?;
+        self.read(status, &body, what)
+    }
+
+    /// The JSON of an answer when it is a success. Of an error only the fixed slug is shown, never other text of the
+    /// server.
+    pub fn read(&self, status: u16, body: &[u8], what: &str) -> Result<Value, Fail> {
+        if (200..300).contains(&status) {
             if body.is_empty() {
                 return Ok(Value::Null);
             }
-            return serde_json::from_slice(&body)
+            return serde_json::from_slice(body)
                 .map_err(|_| fail(format!("the server's answer to {what} could not be read")));
         }
-        let slug = ls_connector::error_slug(&body);
-        Err(match status.as_u16() {
+        let slug = ls_connector::error_slug(body);
+        Err(match status {
             401 => fail(self.refused),
             403 => Fail(
                 ExitCode::Blocked,
@@ -234,11 +291,18 @@ impl Api {
     }
 }
 
-fn encoded(s: &str) -> String {
+fn bearer(token: &SecretString) -> Result<HeaderValue, Fail> {
+    let mut auth = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
+        .map_err(|_| fail("the stored sign-in is not usable: run smith login --user again"))?;
+    auth.set_sensitive(true);
+    Ok(auth)
+}
+
+pub fn encoded(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
-fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+pub fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
 
@@ -290,18 +354,25 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
+/// The server as the signed-in user, in the workspace `org` names or their only one.
+pub fn as_user(org: Option<&str>, or: &str) -> Result<Api, Fail> {
+    let session = user_login::session()?.ok_or_else(|| {
+        fail(format!(
+            "sign in first with smith login --user --control-plane-url <url>{or}"
+        ))
+    })?;
+    let mut api = Api::signed_in(&session)?;
+    api.choose_workspace(org)?;
+    Ok(api)
+}
+
 pub fn run(json: bool, a: ServerArgs) -> Result<ExitCode, Fail> {
     let key = env("LOCKSMITH_API_KEY").map(SecretString::from);
     let api = if let Some(key) = key {
         let server = env("LOCKSMITH_CONTROL_PLANE_URL");
         Api::with_key(&key, server.as_deref(), a.org.as_deref())?
     } else {
-        let session = user_login::session()?.ok_or_else(|| {
-            fail("sign in first with smith login --user --control-plane-url <url>, or set LOCKSMITH_API_KEY")
-        })?;
-        let mut api = Api::signed_in(&session)?;
-        api.choose_workspace(a.org.as_deref())?;
-        api
+        as_user(a.org.as_deref(), ", or set LOCKSMITH_API_KEY")?
     };
     if let ServerCmd::Revoke {
         all: true,

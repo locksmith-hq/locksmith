@@ -98,6 +98,8 @@ pub struct SecretMeta {
     pub version: u32,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The current version's own id: random, and never used again, not even for the same name.
+    pub version_id: [u8; 16],
 }
 
 #[derive(Debug, Clone)]
@@ -655,7 +657,7 @@ impl Vault {
         env: Option<&str>,
     ) -> Result<Vec<SecretMeta>> {
         let mut st = self.conn.prepare(
-            "SELECT p.name, e.name, s.name, v.version, s.created_at, v.created_at
+            "SELECT p.name, e.name, s.name, v.version, s.created_at, v.created_at, v.id
              FROM secrets s JOIN environments e ON e.id=s.environment_id
              JOIN projects p ON p.id=e.project_id
              JOIN secret_versions v ON v.secret_id=s.id
@@ -671,6 +673,7 @@ impl Vault {
                 version: r.get(3)?,
                 created_at: r.get(4)?,
                 updated_at: r.get(5)?,
+                version_id: id16(r.get(6)?)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

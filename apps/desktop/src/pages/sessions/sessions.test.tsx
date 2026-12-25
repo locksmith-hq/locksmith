@@ -12,7 +12,15 @@ let refused: Set<string>;
 let asked: string[];
 
 beforeEach(() => {
-  answers = structuredClone(sample);
+  answers = {
+    ...structuredClone(sample),
+    "GET /v1/secrets": {
+      items: [
+        { id: "sec_1", name: "STRIPE_SECRET_KEY" },
+        { id: "sec_2", name: "GITHUB_TOKEN" },
+      ],
+    },
+  };
   refused = new Set();
   asked = [];
   mockIPC(

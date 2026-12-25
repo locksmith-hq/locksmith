@@ -1,0 +1,78 @@
+// The last scan of this computer. The page and the number beside its name read the same one.
+import { useEffect, useSyncExternalStore } from "react";
+import { call, messageOf } from "../../lib/bridge";
+
+/** What moving a key does to its file (`src-tauri/src/findings/mod.rs`). The key itself is masked. */
+export interface Change {
+  name: string;
+  before: string;
+  /** What is left of the line; null when all of it goes. */
+  after: string | null;
+}
+
+export interface Finding {
+  id: number;
+  file: string;
+  line: number;
+  rule: string;
+  repository: string | null;
+  /** Null when the user has to take the key out by hand. */
+  change: Change | null;
+}
+
+export interface Report {
+  at: number;
+  files: number;
+  left_out: string[];
+  findings: Finding[];
+}
+
+export type Outcome = "moved" | "waits_for_approval" | "still_in_file";
+
+interface State {
+  report?: Report;
+  error?: string;
+  scanning: boolean;
+}
+
+let state: State = { scanning: false };
+const listeners = new Set<() => void>();
+
+function put(next: State) {
+  state = next;
+  for (const l of listeners) l();
+}
+
+/** Reads the last scan; Rust makes a new one when there is none, it is old, or `again`. */
+export async function scan(again: boolean) {
+  if (state.scanning) return;
+  put({ ...state, scanning: true });
+  try {
+    put({ report: await call<Report>("plugin:findings|found", { again }), scanning: false });
+  } catch (e) {
+    put({ ...state, error: messageOf(e), scanning: false });
+  }
+}
+
+/** Moves a key to a new secret. The list changes only when the window that shows the outcome closes. */
+export const moveKey = (id: number, project: string, environment: string, name: string) =>
+  call<{ outcome: Outcome; report: Report }>("plugin:findings|move_key", { id, project, environment, name });
+
+export const show = (report: Report) => put({ ...state, report, error: undefined });
+
+const onFocus = () => void scan(false);
+
+function subscribe(l: () => void) {
+  if (!listeners.size) window.addEventListener("focus", onFocus);
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+    if (!listeners.size) window.removeEventListener("focus", onFocus);
+  };
+}
+
+export function useFindings(): State {
+  const now = useSyncExternalStore(subscribe, () => state);
+  useEffect(() => void scan(false), []);
+  return now;
+}

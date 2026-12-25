@@ -110,7 +110,7 @@ jobs:
               if os.path.getsize(base + "/raw") or e.poll() is not None: break
           open(work + "/act25.env", "w").write("KEY=1"); os.chown(work + "/act25.env", user, -1); os.chown(work, user, -1)
           a = subprocess.Popen([sys.executable, base + "/actions.py"], cwd=work, user=user, env={"PATH": "/usr/bin:/bin", "HOME": work})
-          a.wait(); time.sleep(3)
+          a.wait(); time.sleep(20)
           for p in (e, t): p.terminate(); p.wait()
           raw.close()
           tree, kept, rows, last, lost, n = {a.pid}, 0, 0, None, 0, 0

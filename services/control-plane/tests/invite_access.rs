@@ -34,6 +34,7 @@ impl ProjectAccessSource for JoiningAccess {
             Ok(ProjectScope {
                 everywhere: Some(ProjectRole::Admin),
                 projects: Default::default(),
+                only: None,
             })
         })
     }

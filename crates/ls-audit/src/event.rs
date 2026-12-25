@@ -131,6 +131,12 @@ pub mod kind {
     pub const SERVICE_ACCOUNT_PAUSED: Code = Code::new("service_account.paused");
     pub const SERVICE_ACCOUNT_RESUMED: Code = Code::new("service_account.resumed");
     pub const SERVICE_ACCOUNT_DELETED: Code = Code::new("service_account.deleted");
+    /// A way for a service account to sign in was added or removed.
+    pub const SERVICE_ACCOUNT_TRUST_ADDED: Code = Code::new("service_account.trust_added");
+    pub const SERVICE_ACCOUNT_TRUST_REMOVED: Code = Code::new("service_account.trust_removed");
+    /// A CI job or a server signed in as a service account, or was refused.
+    pub const SERVICE_ACCOUNT_SIGNED_IN: Code = Code::new("service_account.signed_in");
+    pub const SERVICE_ACCOUNT_SIGN_IN_REFUSED: Code = Code::new("service_account.sign_in_refused");
     /// A human signed in (T1 task 5.1). Actor `user:<id>`.
     pub const AUTH_SIGN_IN: Code = Code::new("auth.sign_in");
     pub const AUTH_SIGN_OUT: Code = Code::new("auth.sign_out");
@@ -251,6 +257,9 @@ pub mod kind {
     /// A secret was created (its name and description only; a value is a version). Targets the secret and records
     /// `project_id` and `environment_id`; never its name.
     pub const SECRET_CREATED: Code = Code::new("secret.created");
+    /// A secret got another name, which breaks whatever reads the old one. Targets the secret and records `project_id`
+    /// and `environment_id`; never the old or the new name.
+    pub const SECRET_RENAMED: Code = Code::new("secret.renamed");
     /// A new version of a secret's value was saved: sealed in the person's browser from the console (T7), or sent to
     /// the API and encrypted there. Targets the secret and records the version number; never the value or its
     /// ciphertext.
@@ -481,6 +490,16 @@ pub mod kind {
     pub const ORG_AGENT_SIGN_IN_CHANGED: Code = Code::new("org.agent_sign_in_changed");
     /// An owner or admin changed after how many idle days an MCP client's agent sign-in ends (`days`, 0: off).
     pub const ORG_AGENT_IDLE_CHANGED: Code = Code::new("org.agent_idle_changed");
+    /// A user made an API key (`api_key_id`, `expires_at`).
+    pub const API_KEY_CREATED: Code = Code::new("api_key.created");
+    /// A user replaced their API key (`api_key_id`) with a new one (`new_api_key_id`).
+    pub const API_KEY_REPLACED: Code = Code::new("api_key.replaced");
+    /// A user's (`member_id`) API key was revoked by them, or by whoever manages keys.
+    pub const API_KEY_REVOKED: Code = Code::new("api_key.revoked");
+    /// Somebody who found a user's (`member_id`) API key ended it.
+    pub const API_KEY_REPORTED: Code = Code::new("api_key.reported");
+    /// Whether users may have API keys (`enabled`) and the longest a new one lasts (`days`) changed.
+    pub const API_KEY_SETTINGS_CHANGED: Code = Code::new("api_key.settings_changed");
     /// An owner or admin changed how long an agent identity's enrollment secret lasts (`days`).
     pub const ORG_CREDENTIAL_DAYS_CHANGED: Code = Code::new("org.credential_days_changed");
 
@@ -646,6 +665,7 @@ pub mod kind {
         SECRET_CREATED,
         SECRET_VERSION_CREATED,
         SECRET_DELETED,
+        SECRET_RENAMED,
         SECRET_CHANGE_REQUESTED,
         SECRET_CHANGE_DECIDED,
         AGENT_REFUSED,
@@ -690,6 +710,10 @@ pub mod kind {
         SERVICE_ACCOUNT_PAUSED,
         SERVICE_ACCOUNT_RESUMED,
         SERVICE_ACCOUNT_DELETED,
+        SERVICE_ACCOUNT_TRUST_ADDED,
+        SERVICE_ACCOUNT_TRUST_REMOVED,
+        SERVICE_ACCOUNT_SIGNED_IN,
+        SERVICE_ACCOUNT_SIGN_IN_REFUSED,
         KUBERNETES_CLUSTER_ADDED,
         KUBERNETES_CLUSTER_REMOVED,
         KUBERNETES_DELIVERED,
@@ -752,6 +776,11 @@ pub mod kind {
         AGENT_SIGN_IN_ENDING,
         ORG_AGENT_SIGN_IN_CHANGED,
         ORG_AGENT_IDLE_CHANGED,
+        API_KEY_CREATED,
+        API_KEY_REPLACED,
+        API_KEY_REVOKED,
+        API_KEY_REPORTED,
+        API_KEY_SETTINGS_CHANGED,
         ORG_CREDENTIAL_DAYS_CHANGED,
         CERTIFICATE_AUTHORITY_CREATED,
         CERTIFICATE_AUTHORITY_ACTIVATED,
@@ -884,8 +913,16 @@ pub mod attr {
     pub const PERMISSION: Code = Code::new("permission");
     /// A member role (`owner`, `admin`, `member`).
     pub const ROLE: Code = Code::new("role");
+    /// The trust a service account signs in through.
+    pub const TRUST_ID: Code = Code::new("trust_id");
     /// The id of an agent session (T8), never its token or `jti`.
     pub const SESSION_ID: Code = Code::new("session_id");
+    /// The API key an event is about.
+    pub const API_KEY_ID: Code = Code::new("api_key_id");
+    /// The API key that takes the place of `api_key_id`.
+    pub const NEW_API_KEY_ID: Code = Code::new("new_api_key_id");
+    /// The API key the actor did it with.
+    pub const VIA_KEY_ID: Code = Code::new("via_key_id");
     /// How many live sessions a revoke-all ended (T8).
     pub const SESSIONS_REVOKED: Code = Code::new("sessions_revoked");
     /// The key of a workspace hold, such as `billing.suspension` (a [`Text`](super::Text)).
@@ -1057,7 +1094,11 @@ pub mod attr {
         ROLE_ID,
         PERMISSION,
         ROLE,
+        TRUST_ID,
         SESSION_ID,
+        API_KEY_ID,
+        NEW_API_KEY_ID,
+        VIA_KEY_ID,
         SESSIONS_REVOKED,
         HOLD,
         STOPS,

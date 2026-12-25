@@ -1,0 +1,210 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { kindOf } from "./kind";
+import { Page, useCount } from "./index";
+import { show, type Finding, type Outcome, type Report } from "./store";
+
+const KEY: Finding = {
+  id: 7,
+  file: "~/code/acme-api/.env.staging",
+  line: 4,
+  rule: "stripe-live-key",
+  repository: "acme_api",
+  change: { name: "STRIPE_KEY", before: "STRIPE_KEY=••••••••", after: null },
+};
+const PEM: Finding = { ...KEY, id: 8, file: "~/dev.pem", line: 1, rule: "private-key", change: null };
+const report = (...findings: Finding[]): Report => ({ at: Date.now(), files: 3, left_out: [], findings });
+
+let found: Report;
+let outcome: Outcome;
+let refuse: Record<string, string>;
+let answers: Record<string, unknown>;
+let calls: [string, unknown][];
+
+const environment = (id: string, name: string, production = false) => ({ id, name, production });
+
+beforeEach(() => {
+  found = report(KEY, PEM);
+  outcome = "moved";
+  refuse = {};
+  calls = [];
+  answers = {
+    "/v1/projects": {
+      items: [
+        { id: "prj_web", name: "acme-web" },
+        { id: "prj_api", name: "acme-api" },
+      ],
+    },
+    "/v1/projects/prj_api/environments": {
+      items: [
+        environment("env_prod", "production", true),
+        environment("env_dev", "development"),
+        environment("env_stg", "staging"),
+      ],
+    },
+    "/v1/projects/prj_web/environments": {
+      items: [environment("env_wp", "production", true), environment("env_wd", "development")],
+    },
+    "/v1/secrets": { items: [{ id: "sec_1", name: "TAKEN", environment_id: "env_stg", project_id: "prj_api" }] },
+  };
+  mockIPC(
+    (command, args) => {
+      calls.push([command, args]);
+      if (refuse[command]) throw { kind: "unavailable", message: refuse[command] };
+      if (command === "plugin:findings|found") return found;
+      if (command === "plugin:findings|move_key") return { outcome, report: report(PEM) };
+      const path = (args as { path: string }).path.split("?")[0]!;
+      const body = answers[path];
+      return body
+        ? { status: 200, body: JSON.stringify(body) }
+        : { status: 503, body: JSON.stringify({ title: "Locksmith is starting" }) };
+    },
+    { shouldMockEvents: true },
+  );
+});
+afterEach(async () => {
+  cleanup();
+  await new Promise((r) => setTimeout(r)); // listeners are taken off a moment after unmount
+  clearMocks();
+});
+
+const Count = () => <output>{useCount() ?? "none"}</output>;
+
+async function openMove() {
+  // The list may be the one an earlier test left, until this scan is read.
+  act(() => show(found));
+  render(<Page />);
+  await userEvent.click(await screen.findByRole("button", { name: "Move to workspace" }));
+  const dialog = await screen.findByRole("dialog", { name: "Move key to workspace" });
+  await within(dialog).findByRole("combobox", { name: /Environment/ });
+  return within(dialog);
+}
+
+test("a first scan that fails says why, and scanning again shows what is there", async () => {
+  refuse["plugin:findings|found"] = "Your home folder could not be read.";
+  render(
+    <>
+      <Count />
+      <Page />
+    </>,
+  );
+  expect(await screen.findByText("Your home folder could not be read.")).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("none");
+  refuse = {};
+  await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
+  const rows = within(await screen.findByRole("list", { name: "Findings" })).getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent("~/code/acme-api/.env.staging, line 4Stripe live key");
+  expect(rows[1]).toHaveTextContent("~/dev.pem, line 1Private keyRemove it by hand");
+  expect(screen.getByRole("status")).toHaveTextContent("2");
+  expect(screen.queryByText("Your home folder could not be read.")).toBeNull();
+  expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: true }]);
+});
+
+test("a clean computer has no findings, and folders left out are named", async () => {
+  found = { ...report(), files: 1, left_out: ["Desktop", "Documents"] };
+  act(() => show(found));
+  render(<Page />);
+  expect(await screen.findByText("No findings")).toBeVisible();
+  expect(screen.getByText(/1 file read\. Desktop and Documents are not scanned\./)).toBeVisible();
+});
+
+test("the scan is read again when the user comes back to the window", async () => {
+  act(() => show(report()));
+  render(<Page />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Scan again" })).toBeEnabled());
+  found = report(PEM);
+  act(() => void window.dispatchEvent(new Event("focus")));
+  expect(await screen.findByText("~/dev.pem, line 1")).toBeVisible();
+  expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: false }]);
+});
+
+test("a key moves to the project and environment its file names, and its line leaves the list", async () => {
+  const dialog = await openMove();
+  expect(dialog.getByRole("combobox", { name: /Project/ })).toHaveTextContent("acme-api");
+  await waitFor(() => expect(dialog.getByRole("combobox", { name: /Environment/ })).toHaveTextContent("staging"));
+  expect(dialog.getByText("- STRIPE_KEY=••••••••")).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: "Move key" }));
+
+  const done = within(await screen.findByRole("dialog", { name: "Key moved" }));
+  expect(done.getByText(/STRIPE_KEY is in acme-api \/ staging and no longer in/)).toBeVisible();
+  expect(done.getByText(/replace the key at its provider/)).toBeVisible();
+  expect(calls).toContainEqual([
+    "plugin:findings|move_key",
+    { id: 7, project: "prj_api", environment: "env_stg", name: "STRIPE_KEY" },
+  ]);
+  found = report(PEM);
+  await userEvent.click(done.getByRole("button", { name: "Done" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText(/\.env\.staging/)).toBeNull();
+});
+
+test("another project starts on an environment that is not production", async () => {
+  const dialog = await openMove();
+  await userEvent.click(dialog.getByRole("combobox", { name: /Project/ }));
+  await userEvent.click(await screen.findByRole("option", { name: "acme-web" }));
+  await waitFor(() => expect(dialog.getByRole("combobox", { name: /Environment/ })).toHaveTextContent("development"));
+  await userEvent.click(dialog.getByRole("combobox", { name: /Environment/ }));
+  await userEvent.click(await screen.findByRole("option", { name: "production" }));
+  await userEvent.click(dialog.getByRole("button", { name: "Move key" }));
+  await screen.findByRole("dialog", { name: "Key moved" });
+  expect(calls).toContainEqual([
+    "plugin:findings|move_key",
+    { id: 7, project: "prj_web", environment: "env_wp", name: "STRIPE_KEY" },
+  ]);
+});
+
+test("a name that is taken, empty or starts with a digit cannot be saved", async () => {
+  const dialog = await openMove();
+  await waitFor(() => expect(dialog.getByRole("button", { name: "Move key" })).toBeEnabled());
+  const name = dialog.getByRole("textbox", { name: /Name/ });
+  for (const bad of ["taken", " ", "1key"]) {
+    await userEvent.clear(name);
+    await userEvent.type(name, bad);
+    expect(dialog.getByRole("button", { name: "Move key" })).toBeDisabled();
+  }
+  await userEvent.clear(name);
+  await userEvent.type(name, "stripe live{Enter}");
+  await screen.findByRole("dialog", { name: "Key moved" });
+  expect(calls).toContainEqual(["plugin:findings|move_key", expect.objectContaining({ name: "STRIPE_LIVE" })]);
+});
+
+test("a refused move says why and keeps the form", async () => {
+  refuse["plugin:findings|move_key"] = "You may not add secrets to this environment.";
+  const dialog = await openMove();
+  await waitFor(() => expect(dialog.getByRole("button", { name: "Move key" })).toBeEnabled());
+  await userEvent.click(dialog.getByRole("button", { name: "Move key" }));
+  expect(await dialog.findByText("You may not add secrets to this environment.")).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Move key" })).toBeEnabled();
+});
+
+test.each([
+  ["waits_for_approval", "Waiting for approval", /is unchanged: remove the key from it once/],
+  ["still_in_file", "Remove the key from the file", /could not be changed\. Remove the key from it yourself/],
+] as const)("%s never reads as done", async (what, title, says) => {
+  outcome = what;
+  const dialog = await openMove();
+  await waitFor(() => expect(dialog.getByRole("button", { name: "Move key" })).toBeEnabled());
+  await userEvent.click(dialog.getByRole("button", { name: "Move key" }));
+  expect(within(await screen.findByRole("dialog", { name: title })).getByText(says)).toBeVisible();
+});
+
+test("projects that cannot be read say why", async () => {
+  delete answers["/v1/projects"];
+  act(() => show(found));
+  render(<Page />);
+  await userEvent.click(await screen.findByRole("button", { name: "Move to workspace" }));
+  expect(await screen.findByText("Locksmith is starting")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Move key" })).toBeNull();
+});
+
+test("a rule's name reads as words", () => {
+  expect(["github-token", "npm-token", "aws-access-key-id", "password-in-url", "private-key"].map(kindOf)).toEqual([
+    "GitHub token",
+    "npm token",
+    "AWS access key ID",
+    "Password in a connection string",
+    "Private key",
+  ]);
+});

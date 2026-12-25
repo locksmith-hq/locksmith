@@ -16,7 +16,7 @@
 //! where it was, so a test that reaches it fails; a release build logs where it was and sends it.
 //!
 //! Left alone: `/internal` (service calls name rows by uuid), the OAuth flows and the token endpoints machines call
-//! (`/v1/oauth`, `/v1/agent-tokens`, `/v1/workload-tokens`), the `/mcp` endpoint, the ledger copy
+//! (`/v1/oauth`, `/v1/agent-tokens`, `/v1/workload-tokens`, `/v1/service-account-tokens`), the `/mcp` endpoint, the ledger copy
 //! (`/v1/audit/ledger`, owners and admins only), whose chain digests cover the ids the ledger holds, and the
 //! diagnostics logs (`/v1/admin/diagnostics/`, owners and admins of a self-hosted install), which are operational text. The uuids sealing binds a value
 //! to travel as base64 (`*_ref` fields), which this layer neither reads nor changes.
@@ -44,6 +44,7 @@ pub fn applies(path: &str) -> bool {
         && !path.starts_with("/v1/oauth")
         && path != "/v1/agent-tokens"
         && path != "/v1/workload-tokens"
+        && path != "/v1/service-account-tokens"
         && path != "/v1/scan/jobs"
         && path != "/v1/scan/reports"
         // The ledger copy: its digests cover the ledger's own ids, so they stay as they are.
@@ -54,15 +55,17 @@ pub fn applies(path: &str) -> bool {
 }
 
 /// Whether a request carries a credential that holds: a human bearer token that verifies against the issuer's keys,
-/// the gateway's service token, or the dev-only org header where dev auth is on. None of these checks reads the
-/// database, so a stranger's request, with or without a made-up token, never reaches it here. The `/v1` routes that
-/// take no credential (an invite preview, a share link, a password reset, the setup claim) name nothing by public id.
+/// the gateway's service token, a live API key, or the dev-only org header where dev auth is on. Only a well-formed API
+/// key is looked up in the database, by its hash; none of the other checks reads it, so a stranger's request, with or
+/// without a made-up token, does not reach it here. The `/v1` routes that take no credential (an invite preview, a share
+/// link, a password reset, the setup claim) name nothing by public id.
 async fn credentialed(state: &AppState, headers: &axum::http::HeaderMap) -> bool {
     if let Some(value) = headers.get(header::AUTHORIZATION) {
         let service = state.service_token().is_some_and(|expected| {
             ls_service::auth::bearer(value.as_bytes()).is_some_and(|t| expected.matches(t))
         });
         return service
+            || crate::api_keys::holds(state, headers).await
             || crate::auth::human_identity(state, value.as_bytes())
                 .await
                 .is_ok();

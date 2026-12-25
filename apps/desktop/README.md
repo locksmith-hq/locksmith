@@ -6,7 +6,7 @@ webview built from the design system.
 Two rules hold everywhere:
 
 - **Nothing secret is stored on the computer** but the sign-in, in the OS keystore (`src-tauri/src/session.rs`). No
-  secret value is ever read, shown or kept.
+  secret value is ever shown or kept. `findings` reads a key left in a file only to seal it for the workspace.
 - **The window is not trusted.** It has no token. It asks Rust for one of a few commands, and
   `src-tauri/src/api.rs` lists the API paths it may use. It cannot approve a request: approving asks the user through the
   system first, in Rust (`presence`).

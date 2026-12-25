@@ -193,6 +193,29 @@ impl OrgBinding {
         // A bearer token is a human credential: it is verified, and a bad one is never
         // downgraded to the dev header. Without human auth configured it is refused too.
         if let Some(value) = parts.headers.get(header::AUTHORIZATION) {
+            // An API key names its workspace, so a header may only name the same one.
+            if let Some(key) = crate::api_keys::sent(value.as_bytes()) {
+                let org = crate::api_keys::bind(state, parts, key).await?;
+                if let Some(named) = selected_org(parts)? {
+                    let id = org.org_id;
+                    let own: Option<String> = state
+                        .db()
+                        .with_org(org, move |c| {
+                            Box::pin(async move {
+                                sql::query_scalar("SELECT public_id FROM orgs WHERE id = $1")
+                                    .bind(id)
+                                    .fetch_optional(c)
+                                    .await
+                            })
+                        })
+                        .await
+                        .map_err(|e: sql::Error| ApiError::from(e))?;
+                    if own != Some(named) {
+                        return Err(ApiError::not_found());
+                    }
+                }
+                return Ok(org);
+            }
             let (identity, user) = human_login(state, value.as_bytes()).await?;
             let selected = selected_org(parts)?;
             let org = bind_human(state, &identity, &user, selected).await?;
@@ -457,6 +480,10 @@ pub(crate) async fn human_identity(
     let token = bearer(authorization)
         .and_then(|t| std::str::from_utf8(t).ok())
         .ok_or_else(ApiError::unauthenticated)?;
+    // Not a way to sign in: an account's own settings, and everything that asks who is there, refuse a key.
+    if crate::api_keys::sent(authorization).is_some() {
+        return Err(ApiError::not_with_api_key());
+    }
     auth.verify(token)
         .await
         .map_err(|_| ApiError::unauthenticated())
@@ -502,6 +529,8 @@ pub struct HumanSession {
     pub sign_in: crate::second_step::SignInKey,
     /// The user asks for an email code on every sign-in.
     pub email_code_on: bool,
+    /// The OAuth client the token was issued to, when the issuer says.
+    pub client_id: Option<String>,
 }
 
 impl FromRequestParts<AppState> for HumanSession {
@@ -525,6 +554,7 @@ impl FromRequestParts<AppState> for HumanSession {
             email: identity.email,
             sign_in,
             email_code_on: user.email_code_on,
+            client_id: identity.client_id,
         })
     }
 }

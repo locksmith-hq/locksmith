@@ -601,6 +601,7 @@ impl ProjectAccessSource for Reach {
                 Ok(ProjectScope {
                     everywhere: None,
                     projects: projects.into_iter().collect(),
+                    only: None,
                 })
             }),
         }

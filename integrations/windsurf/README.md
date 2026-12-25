@@ -2,7 +2,7 @@
 
 Windsurf is now Devin Desktop (Devin Local), which uses the Devin CLI's hooks and config.
 `hooks.v1.json` is its `PreToolUse` and `UserPromptSubmit` command hook and `mcp_config.json` the
-MCP entry (both generated from `crates/smith-cli/src/agents.rs`). `smith init` writes
+MCP entry (both generated from `crates/ls-agents/src/lib.rs`). `smith init` writes
 `.devin/hooks.v1.json` (the file is the hooks object itself, with no `hooks` key; other hooks are
 kept) and merges the `locksmith` server into `.devin/mcp_config.json`. The old
 `.windsurf/hooks.json` and its `pre_*` events are not read by Devin Desktop.

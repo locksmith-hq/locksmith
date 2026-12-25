@@ -1,0 +1,405 @@
+//! `POST /v1/service-account-tokens`: a CI job, a server or Terraform trades its platform's identity token for a
+//! 15-minute service account token (ci-and-terminal-secrets.md, "How a value is read").
+//!
+//! The body names a trust by its handle, which is not a secret. The identity token is verified against that trust's
+//! issuer and this server's own address, and its claims must be exactly those the trust pins. The handle opens the
+//! workspace under row-level security before anything else is read.
+//!
+//! **One identity token gives one full token.** Its first use is remembered in the database, so on every instance. A
+//! repeat still signs in, because Terraform starts more than once with the same token, but the token it gets says so
+//! (`first: false`) and can never read a value or send one out. A token without a `jti` cannot be remembered, so it
+//! counts as a repeat.
+//!
+//! Every refusal after the body parses is the same `401`; the reason is on the span and in the audit log. The identity
+//! token itself reaches neither.
+
+use axum::Json;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::net::IpAddr;
+use time::OffsetDateTime;
+use tracing::Instrument;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::agents::no_store;
+use super::extract::SecretJson;
+use super::responses::TokenErrors;
+use super::service_account_trusts::{audience, spec};
+use super::workload_tokens::Peer;
+use crate::agent_token::{MintedToken, ServiceGrant};
+use crate::app::AppState;
+use crate::audit;
+use crate::auth::external::{ExternalToken, LEEWAY_SECS, TrustAnchor};
+use crate::db::sql::{self, PgConnection, Row};
+use crate::problem::{ApiError, Kind};
+use crate::service_trust::Trusted;
+use crate::share_rewrap::LINK_PUBLIC_KEY_LEN;
+use crate::workload;
+
+/// What a job sends to sign in. No `Debug`.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceAccountTokenRequest {
+    /// The trust's handle (`lst_...`). Not a secret.
+    pub trust: String,
+    /// The platform's identity token, made for this server's own address. Never stored or logged.
+    #[schema(value_type = String, format = Password, write_only)]
+    pub token: ExternalToken,
+    /// The X-Wing public key, in base64, of a key pair the job made and keeps in memory. Values are sealed only to it.
+    /// Without one the token can read no value.
+    #[serde(default)]
+    pub public_key: Option<String>,
+}
+
+/// A 15-minute token of a service account.
+#[derive(Serialize, ToSchema)]
+pub struct ServiceAccountToken {
+    pub access_token: String,
+    /// Always `Bearer`.
+    pub token_type: &'static str,
+    /// Seconds until it ends.
+    pub expires_in: u64,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub expires_at: OffsetDateTime,
+    /// Whether this was the first use of the identity token. A token given on a repeat can never read a secret's value
+    /// or send one out.
+    pub first_use: bool,
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/service-account-tokens",
+    operation_id = "create_service_account_token",
+    tag = "service-accounts",
+    summary = "Sign in as a service account with a CI platform's identity token",
+    description = "Verifies the identity token against the trust's issuer and this server's own address, checks the claims the trust pins, and returns a 15-minute token. An unknown trust, a token that is invalid or does not match, a paused account and an unreachable issuer are all the same `401`.",
+    request_body = ServiceAccountTokenRequest,
+    responses(
+        (status = 200, description = "A token", body = ServiceAccountToken,
+            headers(("Cache-Control" = String, description = "`no-store`"))),
+        TokenErrors,
+    ),
+)]
+pub async fn exchange(
+    State(state): State<AppState>,
+    peer: Peer,
+    SecretJson(input): SecretJson<ServiceAccountTokenRequest>,
+) -> Result<Response, ApiError> {
+    let key = input.public_key.as_deref().map(fingerprint).transpose()?;
+    let span = tracing::info_span!(
+        "exchange_service_account_token",
+        trust_id = tracing::field::Empty,
+        org_id = tracing::field::Empty,
+        outcome = tracing::field::Empty,
+        reason = tracing::field::Empty,
+    );
+    let (minted, first_use) = run(&state, peer.address(), input, key)
+        .instrument(span.clone())
+        .await
+        .inspect_err(|r| {
+            span.record("outcome", "denied")
+                .record("reason", r.reason());
+            tracing::info!(parent: &span, reason = r.reason(), "service account sign-in refused");
+        })
+        .map_err(Refusal::into_error)?;
+    span.record("outcome", "ok");
+    tracing::info!(parent: &span, "service account signed in");
+    Ok(no_store(
+        Json(ServiceAccountToken {
+            access_token: minted.token,
+            token_type: "Bearer",
+            expires_in: minted.ttl.as_secs(),
+            expires_at: minted.expires_at,
+            first_use,
+        })
+        .into_response(),
+    ))
+}
+
+/// The base64url SHA-256 of a public key values can be sealed to.
+fn fingerprint(public_key: &str) -> Result<String, ApiError> {
+    let key = STANDARD
+        .decode(public_key)
+        .ok()
+        .filter(|k| k.len() == LINK_PUBLIC_KEY_LEN)
+        .ok_or_else(|| ApiError::validation("`public_key` is not an X-Wing public key"))?;
+    Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(&key)))
+}
+
+/// Why a sign-in failed: on the span and in the audit log, never in the answer.
+enum Refusal {
+    NotConfigured,
+    /// The handle did not parse.
+    Malformed,
+    UnknownTrust,
+    /// The verifier refused the identity token (its static label).
+    Token(&'static str),
+    /// The token verified but is not the job the trust names.
+    Claims,
+    /// `rate_limit_source` or `rate_limit_policy`.
+    RateLimited(&'static str),
+    Paused,
+    Database(Kind),
+    Internal,
+}
+
+impl Refusal {
+    fn reason(&self) -> &'static str {
+        match self {
+            Self::NotConfigured => "not_configured",
+            Self::Malformed => "malformed",
+            Self::UnknownTrust => "unknown_trust",
+            Self::Token(label) | Self::RateLimited(label) => label,
+            Self::Claims => "claims",
+            Self::Paused => "paused",
+            Self::Database(_) => "database_error",
+            Self::Internal => "internal_error",
+        }
+    }
+
+    fn into_error(self) -> ApiError {
+        match self {
+            Self::NotConfigured => ApiError::new(
+                Kind::Unavailable,
+                "service account sign-in is not configured",
+            ),
+            Self::Database(kind) => ApiError::bare(kind),
+            Self::Internal => ApiError::bare(Kind::Internal),
+            _ => ApiError::unauthenticated(),
+        }
+    }
+}
+
+/// The stored trust, as a sign-in needs it.
+struct Trust {
+    id: Uuid,
+    account: Uuid,
+    issuer: String,
+    trusted: Trusted,
+    paused: bool,
+}
+
+async fn run(
+    state: &AppState,
+    source: Option<IpAddr>,
+    input: ServiceAccountTokenRequest,
+    key: Option<String>,
+) -> Result<(MintedToken, bool), Refusal> {
+    let (Some(signer), Some(verifier), Some(audience)) = (
+        state.agent_signer(),
+        state.workload_verifier(),
+        audience(state),
+    ) else {
+        return Err(Refusal::NotConfigured);
+    };
+    // Limits run before any database or issuer work, and are not written to the audit log: a flood must not become
+    // ledger writes.
+    let limits = state.workload_abuse();
+    if source.is_some_and(|ip| !limits.allow_source(ip)) {
+        return Err(Refusal::RateLimited("rate_limit_source"));
+    }
+    let (org_id, id) = workload::parse_trust_handle(&input.trust).ok_or(Refusal::Malformed)?;
+    if !limits.allow_policy(id) {
+        return Err(Refusal::RateLimited("rate_limit_policy"));
+    }
+    let span = tracing::Span::current();
+    span.record("trust_id", tracing::field::display(id));
+    span.record("org_id", tracing::field::display(org_id));
+
+    let trust = load(state, org_id, id).await?;
+    let anchor = TrustAnchor {
+        issuer: &trust.issuer,
+        audience,
+    };
+    let verified = verifier.verify_external(&input.token, anchor).await;
+    drop(input);
+    // Nothing from a token that did not verify is recorded.
+    let mut named = Vec::new();
+    let refused = match &verified {
+        Err(r) => Some(Refusal::Token(r.0)),
+        Ok(claims) => {
+            named = trust.trusted.named(&claims.0);
+            if !trust.trusted.accepts(&claims.0) {
+                Some(Refusal::Claims)
+            } else if trust.paused {
+                Some(Refusal::Paused)
+            } else {
+                None
+            }
+        }
+    };
+    if let Some(refusal) = refused {
+        record_refused(state, org_id, &trust, refusal.reason(), &named).await;
+        return Err(refusal);
+    }
+    let used = verified
+        .ok()
+        .and_then(|c| identity_use(&trust.issuer, &c.0));
+    let first = remember(state, org_id, &trust, used, &named).await?;
+    let grant = ServiceGrant {
+        service_account: trust.account,
+        org: org_id,
+        trust: trust.id,
+        first,
+        key,
+    };
+    let minted = signer
+        .mint_service(grant, OffsetDateTime::now_utc())
+        .map_err(|_| Refusal::Internal)?;
+    Ok((minted, first))
+}
+
+async fn load(state: &AppState, org_id: Uuid, id: Uuid) -> Result<Trust, Refusal> {
+    let row = state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                sql::query(
+                    "SELECT t.service_account_id, t.issuer, t.spec::text AS spec, \
+                            a.paused_at IS NOT NULL AS paused \
+                     FROM service_account_trusts t \
+                     JOIN service_accounts a ON a.id = t.service_account_id WHERE t.id = $1",
+                )
+                .bind(id)
+                .fetch_optional(c)
+                .await
+            })
+        })
+        .await
+        .map_err(|e| Refusal::Database(ApiError::from(e).kind))?
+        .ok_or(Refusal::UnknownTrust)?;
+    let read = || -> sql::Result<Trust> {
+        Ok(Trust {
+            id,
+            account: row.try_get("service_account_id")?,
+            issuer: row.try_get("issuer")?,
+            trusted: spec(&row)?,
+            paused: row.try_get("paused")?,
+        })
+    };
+    read().map_err(|_| Refusal::Internal)
+}
+
+/// What to remember of a verified identity token: a digest of its issuer and `jti`, and when it stops verifying.
+/// `None` without a `jti`.
+fn identity_use(issuer: &str, claims: &Map<String, Value>) -> Option<([u8; 32], i64)> {
+    let jti = claims.get("jti")?.as_str().filter(|j| !j.is_empty())?;
+    let exp = claims.get("exp")?.as_i64()?;
+    let mut h = Sha256::new();
+    h.update(issuer.as_bytes());
+    h.update([0]);
+    h.update(jti.as_bytes());
+    let ends = exp.saturating_add(i64::try_from(LEEWAY_SECS).ok()?);
+    Some((h.finalize().into(), ends))
+}
+
+/// Records the sign-in, and says whether the identity token was new. The token is returned only once this is stored.
+async fn remember(
+    state: &AppState,
+    org_id: Uuid,
+    trust: &Trust,
+    used: Option<([u8; 32], i64)>,
+    named: &[(String, String)],
+) -> Result<bool, Refusal> {
+    let event = audit::service_account_signed_in(trust.account, trust.id, &trust.issuer, named);
+    let (id, account) = (trust.id, trust.account);
+    state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                // The account may have been paused, or the trust removed, while the token was verified.
+                let live: Option<i32> = sql::query_scalar(
+                    "SELECT 1 FROM service_account_trusts t JOIN service_accounts a ON a.id = t.service_account_id \
+                     WHERE t.id = $1 AND a.paused_at IS NULL",
+                )
+                .bind(id)
+                .fetch_optional(&mut *c)
+                .await?;
+                if live.is_none() {
+                    return Err(ApiError::unauthenticated());
+                }
+                let first = match used {
+                    Some((digest, ends)) => first_use(c, org_id, digest, ends).await?,
+                    None => false,
+                };
+                for statement in [
+                    "UPDATE service_account_trusts SET last_used_at = now() WHERE id = $1",
+                    "UPDATE service_accounts SET last_used_at = now() WHERE id = $1",
+                ]
+                .into_iter()
+                .zip([id, account])
+                {
+                    sql::query(statement.0)
+                        .bind(statement.1)
+                        .execute(&mut *c)
+                        .await?;
+                }
+                audit::append(c, org_id, &event).await?;
+                Ok::<_, ApiError>(first)
+            })
+        })
+        .await
+        .map_err(|e| match e.kind {
+            Kind::Unauthenticated => Refusal::Paused,
+            kind => Refusal::Database(kind),
+        })
+}
+
+/// Whether nobody used this identity token before. Two sign-ins at once wait for each other on the primary key.
+async fn first_use(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    digest: [u8; 32],
+    ends: i64,
+) -> Result<bool, ApiError> {
+    sql::query("DELETE FROM identity_token_uses WHERE expires_at < now()")
+        .execute(&mut *c)
+        .await?;
+    let added = sql::query(
+        "INSERT INTO identity_token_uses (org_id, digest, expires_at) \
+         VALUES ($1, $2, to_timestamp($3)) ON CONFLICT DO NOTHING",
+    )
+    .bind(org_id)
+    .bind(&digest[..])
+    .bind(ends as f64)
+    .execute(&mut *c)
+    .await?;
+    Ok(added.rows_affected() == 1)
+}
+
+/// Best effort: a refusal stays a `401` when it cannot be recorded.
+async fn record_refused(
+    state: &AppState,
+    org_id: Uuid,
+    trust: &Trust,
+    reason: &'static str,
+    named: &[(String, String)],
+) {
+    let reason = ls_audit::Code::try_new(reason).unwrap_or(ls_audit::Code::new("refused"));
+    let event = audit::service_account_sign_in_refused(
+        trust.account,
+        trust.id,
+        &trust.issuer,
+        reason,
+        named,
+    );
+    let result = state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                audit::append(c, org_id, &event).await?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await;
+    if let Err(e) = result {
+        tracing::warn!(org_id = %org_id, error.type = e.error_type(), error.source = e.source_line(), "service account sign-in refusal could not be recorded");
+    }
+}

@@ -860,6 +860,7 @@ mod tests {
     fn every_code_is_in_one_area() {
         for (kind, area) in [
             ("secret.version_created", "secrets"),
+            ("secret.renamed", "secrets"),
             ("access_grant.given", "secrets"),
             ("restriction.changed", "secrets"),
             ("share.opened", "secrets"),

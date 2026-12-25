@@ -13,10 +13,11 @@ export const REDACTED = "[REDACTED]";
 /**
  * Locksmith's own token prefixes: enrollment secrets (`lse_`, services/control-plane/src/enrollment.rs), workload
  * handles (`lsw_`, ls-oidc-verify), proxy tokens (`lsk_`, ls-proxy), OAuth authorization codes (`lsac_`,
- * oauth_clients.rs), short-lived gateway credentials (`lsst_`, gateway short_lived.rs), machine tokens (`lsm_`) and
- * Kubernetes cluster tokens (`lskc_`, services/server/src/kubernetes_operator.rs).
+ * oauth_clients.rs), short-lived gateway credentials (`lsst_`, gateway short_lived.rs), machine tokens (`lsm_`),
+ * Kubernetes cluster tokens (`lskc_`, services/server/src/kubernetes_operator.rs) and API keys of users (`lsuk_`) and
+ * service accounts (`lssk_`, services/control-plane/src/api_keys.rs).
  */
-const LOCKSMITH_PREFIXES = ["lse_", "lsw_", "lsk_", "lsac_", "lsst_", "lsm_", "lskc_"] as const;
+const LOCKSMITH_PREFIXES = ["lse_", "lsw_", "lsk_", "lsac_", "lsst_", "lsm_", "lskc_", "lsuk_", "lssk_"] as const;
 
 /** Prefixes from well-known providers that are not (yet) in the service catalog. */
 const PROVIDER_PREFIXES = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xoxa-", "xoxb-", "xoxp-"];

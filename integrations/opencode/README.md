@@ -1,7 +1,7 @@
 # OpenCode
 
 `plugins/locksmith.js` is the guardrail plugin and `opencode.json` the MCP entry (both generated
-from `crates/smith-cli/src/agents.rs`; `smith init` writes `.opencode/plugins/locksmith.js` and merges
+from `crates/ls-agents/src/lib.rs`; `smith init` writes `.opencode/plugins/locksmith.js` and merges
 the `locksmith` server into `opencode.json` (or into `opencode.jsonc` when that is the project's only
 config), and never overwrites a plugin file someone else wrote).
 

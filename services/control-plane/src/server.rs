@@ -308,6 +308,14 @@ where
                 return ExitCode::FAILURE;
             }
         }
+        // Secret scanning: the gateway tells which stored secret a found key is.
+        match crate::scan_marks::GatewayScanMarks::new(url, token) {
+            Ok(g) => state = state.with_scan_marks(Arc::new(g)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                return ExitCode::FAILURE;
+            }
+        }
         // Kubernetes clusters: the gateway seals the data keys of an environment's secrets to a cluster.
         match crate::cluster_rewrap::GatewayClusterRewrap::new(url, token) {
             Ok(g) => state = state.with_cluster_rewrap(Arc::new(g)),

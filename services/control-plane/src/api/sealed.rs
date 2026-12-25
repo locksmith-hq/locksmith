@@ -271,7 +271,7 @@ pub async fn workspace_key(
     org: OrgBinding,
 ) -> Result<Json<SealKey>, ApiError> {
     org.require(Permission::ConnectionsManage)?;
-    Ok(Json(workspace_seal_key(&state, org).await?))
+    Ok(Json(workspace_seal_key(&state, org.org_id).await?))
 }
 
 /// The same key, for those who may connect a system for one project but not for the workspace.
@@ -303,14 +303,16 @@ pub async fn project_integration_key(
             )
         })
         .await?;
-    Ok(Json(workspace_seal_key(&state, org).await?))
+    Ok(Json(workspace_seal_key(&state, org.org_id).await?))
 }
 
-async fn workspace_seal_key(state: &AppState, org: OrgBinding) -> Result<SealKey, ApiError> {
-    let org_id = org.org_id;
+pub(super) async fn workspace_seal_key(
+    state: &AppState,
+    org_id: Uuid,
+) -> Result<SealKey, ApiError> {
     let existing = state
         .db()
-        .with_org(org, move |c| {
+        .with_org(org_id, move |c| {
             Box::pin(async move { active(c, org_id).await })
         })
         .await?;
@@ -321,7 +323,7 @@ async fn workspace_seal_key(state: &AppState, org: OrgBinding) -> Result<SealKey
     let made = provision(state, org_id, org_id).await?;
     let key = state
         .db()
-        .with_org(org, move |c| {
+        .with_org(org_id, move |c| {
             Box::pin(async move {
                 store_provisioned(c, org_id, None, made, trusted).await?;
                 active(c, org_id)

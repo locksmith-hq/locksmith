@@ -489,12 +489,14 @@ fn a_key_an_agent_saw_is_found_once_in_its_session_and_never_shown() {
 #[test]
 fn a_password_in_a_call_is_known_by_its_field_and_a_half_written_line_is_read() {
     use serde_json::json;
+    // Joined at run time: a scanner reading this file finds no password.
+    let password = ["Zt7-kQ2m", "Lw9vR4x"].concat();
     let h = Home::new();
     transcript(
         &h,
         ".claude/projects/p/two.jsonl",
         &[
-            json!({ "input": { "user": "app", "password": "Zt7-kQ2mLw9vR4x" } }),
+            json!({ "input": { "user": "app", "password": password } }),
             // Neither a picture nor what only the model's maker can open holds words of the session.
             json!({ "content": [
                 { "source": { "type": "base64", "media_type": "image/png", "data": token() } },

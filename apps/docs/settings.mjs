@@ -60,7 +60,8 @@ export const settings = [
     name: "LOCKSMITH_VERSION",
     group: "compose",
     default: "the release the compose file came from",
-    meaning: "The image tag of `locksmith` and `locksmith-keycloak`. Set it to move to another release (see Upgrade).",
+    meaning:
+      "The image tag of `locksmith` and `locksmith-keycloak`. To move to another release, download its `compose.yaml` too (see Upgrade).",
   },
   {
     name: "LOCKSMITH_URL",

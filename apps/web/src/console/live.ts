@@ -231,7 +231,6 @@ export const projectNameOf = (id: string): string | undefined => {
   for (const [name, v] of ids.project) if (v === id) return name;
   return undefined;
 };
-/** A Kubernetes cluster that pulls an environment, with the environment's name. */
 /** Secrets a service account may read: one, or every secret of an environment (`secretId` null). */
 export interface AccountAccess {
   id: string;
@@ -246,6 +245,7 @@ export type GiveAccountAccess = Pick<AccountAccess, "project" | "env" | "secretI
   /** Null for the longest the API allows. */
   expiresAt: string | null;
 };
+/** A Kubernetes cluster that pulls an environment, with the environment's name. */
 export type LiveCluster = KubernetesCluster & { env: string };
 
 // Each grant's mode and scope, by "<secret id>|<agent>", so changing its expiry (revoke, then grant) keeps them.

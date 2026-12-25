@@ -1,5 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
+import { changed } from "./live-updates";
 import { accounts, github } from "./service-accounts-data";
 import { goTo, openConsole, page, pickAction, rowOf } from "./test-console";
 
@@ -156,6 +157,51 @@ test("a repository and its environment are picked from a GitHub connection, and 
     expect(screen.getByLabelText(/^Repository ID/)).toBeTruthy();
   } finally {
     Object.assign(github, { repositories, environments });
+  }
+});
+
+test("a list that comes late never hides what was typed", async () => {
+  const { repositories, environments } = github;
+  let repos!: (all: Awaited<ReturnType<typeof repositories>>) => void;
+  let envs!: (all: string[]) => void;
+  github.repositories = () => new Promise((r) => (repos = r));
+  github.environments = () => new Promise((r) => (envs = r));
+  const shop = { id: "7", name: "acme/shop", connectionId: "con_1" };
+  try {
+    const { user } = await openConsole("#/service-accounts/svc_shop");
+    await user.click(await page().findByRole("button", { name: "Add OIDC trust" }));
+    const form = await screen.findByRole("dialog");
+    await choose(user, form, "Platform", "GitHub Actions");
+    await user.type(within(form).getByLabelText(/^Repository ID/), "99");
+    await act(async () => repos([shop]));
+    expect(within(form).getByLabelText<HTMLInputElement>(/^Repository ID/).value).toBe("99");
+    // Another platform and back starts again, with the list.
+    await choose(user, form, "Platform", "GitLab CI/CD");
+    await choose(user, form, "Platform", "GitHub Actions");
+    await choose(user, form, "Repository", "acme/shop");
+    await user.type(within(form).getByLabelText(/^GitHub environment/), "live");
+    await act(async () => envs(["production"]));
+    expect(within(form).getByLabelText<HTMLInputElement>(/^GitHub environment/).value).toBe("live");
+  } finally {
+    Object.assign(github, { repositories, environments });
+  }
+});
+
+test("what another admin changes shows on the open list and page", async () => {
+  await openConsole("#/service-accounts");
+  await page().findByText("acme-api deploy");
+  const late = { timeout: 3_000 };
+  try {
+    await accounts.pause("svc_shop", true);
+    changed("access");
+    await waitFor(() => expect(rowOf("acme-api deploy").textContent).toContain("Paused"), late);
+    await goTo("#/service-accounts/svc_shop");
+    await page().findByText("Paused");
+    await accounts.pause("svc_shop", false);
+    changed("access");
+    await waitFor(() => expect(page().queryByText("Paused")).toBeNull(), late);
+  } finally {
+    await accounts.pause("svc_shop", false);
   }
 });
 

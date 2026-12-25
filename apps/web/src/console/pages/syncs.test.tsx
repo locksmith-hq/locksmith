@@ -83,6 +83,14 @@ test("a project's syncs show their state, and Run now reports a failure in words
   expect(fake.runSync).toHaveBeenCalledWith(expect.anything(), "y1");
 });
 
+test("a sync shows when it last ran", async () => {
+  const last_run_at = new Date(Date.now() - 2 * 3600_000 - 60_000).toISOString();
+  const [sync] = await fake.listSyncs();
+  fake.listSyncs.mockResolvedValueOnce([{ ...sync, last_run_at } as never]);
+  render(<LiveSyncs project="billing" say={vi.fn()} />);
+  expect(await screen.findByText(/2h ago/)).toBeTruthy();
+});
+
 test("a sync says what it will do by itself after a change or a failure", () => {
   const base = { auto_sync: true, stale: false, state: "ok", attempts: 0, next_run_at: null };
   expect(autoLine(base)).toBe("");

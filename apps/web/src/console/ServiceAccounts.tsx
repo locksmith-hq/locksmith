@@ -19,6 +19,7 @@ import * as seed from "./data";
 import { DocsLink } from "./docs";
 import { FormSteps, type FormStep } from "./FormSteps";
 import { Crumbs, Empty, Head, Icon, Switch, ago, inTime } from "./kit";
+import { useLive } from "./live-updates";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { part } from "./page-key";
 import { envsOf } from "./pages/lifecycleStore";
@@ -83,6 +84,8 @@ function AccountList({ secrets, say }: { secrets: seed.Secret[]; say: Say }) {
     [],
   );
   useEffect(() => void load(), [load]);
+  // Another admin may change these while the page is open.
+  useLive("access", () => void load());
   const { menu, dialogs } = useAccountActions(say, () => void load());
   return (
     <section>
@@ -283,9 +286,10 @@ function TrustForm({
   const [repos, setRepos] = useState<Repository[]>([]);
   const [repo, setRepo] = useState<Repository>();
   const [environments, setEnvironments] = useState<string[]>([]);
-  // Typed when no connection lists the repository, or none can be asked: a missing list never stops the form.
-  const [typed, setTyped] = useState(false);
-  const picking = !typed && repos.length > 0;
+  // Typed when no connection lists the repository, or none can be asked: a missing list never stops the form. A list
+  // that comes while the user types never takes the place of what is typed, so the form always shows what it sends.
+  const [typed, setTyped] = useState({ repository: false, environment: false });
+  const picking = !typed.repository && repos.length > 0;
   useEffect(() => {
     let open = true;
     github.repositories().then(
@@ -322,7 +326,11 @@ function TrustForm({
         autoComplete="off"
         spellCheck={false}
         value={fields[key]}
-        onChange={(e) => onChange({ ...fields, [key]: e.target.value })}
+        onChange={(e) => {
+          if (key === "repository" || key === "repositoryId") setTyped((t) => ({ ...t, repository: true }));
+          if (key === "environment") setTyped((t) => ({ ...t, environment: true }));
+          onChange({ ...fields, [key]: e.target.value });
+        }}
       />
       {problems[key] ? (
         <FieldError>{problems[key]}</FieldError>
@@ -343,6 +351,7 @@ function TrustForm({
           {...(p ? { value: p } : {})}
           onChange={(v) => {
             setRepo(undefined);
+            setTyped({ repository: false, environment: false });
             onChange({ ...NO_TRUST, platform: v as Platform });
           }}
         >
@@ -365,6 +374,7 @@ function TrustForm({
             onChange={(id) => {
               const chosen = repos.find((r) => r.id === id)!;
               setRepo(chosen);
+              setTyped({ repository: false, environment: false });
               onChange({ ...fields, repository: chosen.name, repositoryId: chosen.id, environment: "" });
             }}
           >
@@ -377,7 +387,12 @@ function TrustForm({
           {problems.repository && <FieldError>Choose a repository.</FieldError>}
           <FieldDescription>
             From your GitHub connections. Not listed?{" "}
-            <Button type="button" variant="link" className="h-auto p-0" onClick={() => setTyped(true)}>
+            <Button
+              type="button"
+              variant="link"
+              className="h-auto p-0"
+              onClick={() => setTyped((t) => ({ ...t, repository: true }))}
+            >
               Type it
             </Button>
           </FieldDescription>
@@ -408,7 +423,7 @@ function TrustForm({
       )}
       {(p === "github" || p === "gitlab") && (
         <div className="grid grid-cols-2 items-start gap-4">
-          {p === "github" && picking && environments.length > 0 ? (
+          {p === "github" && picking && !typed.environment && environments.length > 0 ? (
             <Field data-invalid={problems.environment ? true : undefined}>
               <FieldLabel>GitHub environment</FieldLabel>
               <Dropdown
@@ -757,6 +772,8 @@ function AccountPage({ id, secrets, say }: { id: string; secrets: seed.Secret[];
     }
   }, [id]);
   useEffect(() => void load(), [load]);
+  // Another admin may change these while the page is open.
+  useLive("access", () => void load());
   const { menu, dialogs } = useAccountActions(
     say,
     () => void load(),

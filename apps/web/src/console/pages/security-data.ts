@@ -1,6 +1,6 @@
 // Secret scanning (locksmith-roadmap docs/design/secret-scanning.md): the repositories whose CI jobs run `smith scan`,
 // what the jobs reported, and what scans leave out. A report has the rule, the file and the line, never the key or the
-// code, so there is nothing here to hide. With no control plane the sample rows below answer the same calls.
+// code, and which stored secret it is, so there is nothing here to hide. With no control plane the sample rows below answer the same calls.
 import type { ScanFinding, ScanSettings, ScanSource } from "@locksmith/control-plane-client";
 import { version } from "../../../package.json";
 import { DAY, HOUR, NOW, createStore } from "../kit";
@@ -10,6 +10,7 @@ import { setting } from "../runtimeSettings";
 export type FindingState = "open" | "resolved" | "not_a_secret";
 export type Reason = "rotated" | "revoked" | "test_data" | "example" | "wrong_match";
 type Confidence = "high" | "medium" | "low";
+export type Match = ScanFinding["matches"][number];
 
 export const STATES: [FindingState, string][] = [
   ["open", "Open"],
@@ -62,6 +63,20 @@ export function ruleName(id: string): string {
     .map((w) => SPELLED[w] ?? w)
     .join(" ");
   return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** Where a stored secret is in the console: the list of its environment. */
+export const secretHref = (s: Pick<Match, "project" | "environment">) =>
+  `#/secrets/${encodeURIComponent(s.project)}/secrets/${encodeURIComponent(s.environment)}`;
+
+/** Which stored secret a finding is, in a few words. Unset when it is none. */
+export function storedAs(f: ScanFinding): { inUse: boolean; text: string } | undefined {
+  if (!f.stored) return undefined;
+  const inUse = f.stored === "current";
+  const [first, ...rest] = f.matches.filter((m) => m.current === inUse);
+  // The names of secrets this user may not open are left out by the API.
+  const name = first ? `${first.name}${rest.length > 0 ? ` and ${rest.length} more` : ""}` : "a stored secret";
+  return { inUse, text: inUse ? `In use: ${name}` : `Old value of ${name}` };
 }
 
 export const secs = (iso: string) => Math.floor(Date.parse(iso) / 1000);
@@ -170,6 +185,16 @@ const finding = (
   last_seen_at: iso(NOW - 2 * HOUR),
   ...more,
 });
+const stored = (name: string, project: string, environment: string, current: boolean, version: number): Match => ({
+  secret_id: `sec_${name}`,
+  name,
+  project_id: `prj_${project}`,
+  project,
+  environment_id: `env_${environment}`,
+  environment,
+  current,
+  version,
+});
 
 const rows = {
   sources: [
@@ -181,8 +206,17 @@ const rows = {
   ],
   findings: [
     finding(1, 1, "postgres-connection-string", "scripts/seed.ts:14", "medium", 3 * HOUR),
-    finding(2, 3, "stripe-live-key", "src/charge.ts:42", "high", 2 * DAY, { commit: COMMIT, places: 3 }),
-    finding(3, 4, "aws-access-key-id", "terraform/prod/main.tf:18", "high", 5 * DAY, { commit: COMMIT }),
+    finding(2, 3, "stripe-live-key", "src/charge.ts:42", "high", 2 * DAY, {
+      commit: COMMIT,
+      places: 3,
+      stored: "current",
+      matches: [stored("STRIPE_SECRET_KEY", "billing", "production", true, 4)],
+    }),
+    finding(3, 4, "aws-access-key-id", "terraform/prod/main.tf:18", "high", 5 * DAY, {
+      commit: COMMIT,
+      stored: "old",
+      matches: [stored("AWS_ACCESS_KEY_ID", "infra", "production", false, 2)],
+    }),
     finding(4, 1, "hard-coded-secret", "src/lib/webhooks.ts:9", "medium", 6 * DAY),
     finding(5, 4, "private-key", "scripts/bootstrap.sh:7", "high", 9 * DAY, { places: 2 }),
     finding(6, 2, "hard-coded-password", "tests/login.test.ts:31", "low", 12 * DAY),
@@ -199,7 +233,11 @@ const rows = {
       decided_at: iso(NOW - 24 * DAY),
     }),
   ],
-  settings: { rules_off: ["ipstack-api-key"], ignore_paths: ["tests/fixtures/**", "*.snap"] } as ScanSettings,
+  settings: {
+    rules_off: ["ipstack-api-key"],
+    ignore_paths: ["tests/fixtures/**", "*.snap"],
+    match_stored: true,
+  } as ScanSettings,
 };
 let made = rows.sources.length;
 

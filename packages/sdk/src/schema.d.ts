@@ -775,6 +775,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/scan-marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Keep the marks of stored versions (gateway only)
+         * @description `409` when the key is not the workspace's active seal key. A version deleted meanwhile is left out.
+         */
+        put: operations["put_scan_marks"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/scan-marks/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List stored versions that secret scanning cannot compare yet (gateway only) */
+        get: operations["list_scan_marks_pending"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/secrets/{secret_id}/versions/{version}/material": {
         parameters: {
             query?: never;
@@ -6826,6 +6863,23 @@ export interface components {
              */
             key: string;
         };
+        /** @description A stored secret whose value was found. Never the value. */
+        FoundSecret: {
+            /** @description Whether that is the secret's current version. */
+            current: boolean;
+            environment: string;
+            environment_id: string;
+            name: string;
+            project: string;
+            project_id: string;
+            /** @example sec_4Hq2Lm8Xw1Zt9B */
+            secret_id: string;
+            /**
+             * Format: int32
+             * @description The newest version with this value.
+             */
+            version: number;
+        };
         GatewayBinding: {
             /** Format: date-time */
             created_at: string;
@@ -9850,6 +9904,8 @@ export interface components {
                 last_seen_at: string;
                 /** Format: int32 */
                 line: number;
+                /** @description The stored secrets that have it, at most 20, current ones first. Those the caller may not open are left out. */
+                matches: components["schemas"]["FoundSecret"][];
                 /** @description Where it was first reported. */
                 path: string;
                 /**
@@ -9865,6 +9921,7 @@ export interface components {
                 /** @example scs_4Hq2Lm8Xw1Zt9B */
                 source_id: string;
                 state: string;
+                stored?: components["schemas"]["StoredMatch"] | null;
             }[];
             next?: string | null;
         };
@@ -10664,6 +10721,8 @@ export interface components {
             last_seen_at: string;
             /** Format: int32 */
             line: number;
+            /** @description The stored secrets that have it, at most 20, current ones first. Those the caller may not open are left out. */
+            matches: components["schemas"]["FoundSecret"][];
             /** @description Where it was first reported. */
             path: string;
             /**
@@ -10679,6 +10738,7 @@ export interface components {
             /** @example scs_4Hq2Lm8Xw1Zt9B */
             source_id: string;
             state: string;
+            stored?: components["schemas"]["StoredMatch"] | null;
         };
         /** @description What a job scans with. No `Debug`. */
         ScanJob: {
@@ -10686,6 +10746,7 @@ export interface components {
             fingerprint_key: string;
             ignore_paths: string[];
             rules_off: string[];
+            seal_key?: components["schemas"]["SealKey"] | null;
         };
         /** @description A job's proof of the repository it runs in. No `Debug`. */
         ScanJobRequest: {
@@ -10697,10 +10758,15 @@ export interface components {
              */
             token: string;
         };
+        /** @description Versions with no mark of the key yet: the newest version of each secret first. */
+        ScanMarksPending: {
+            items: components["schemas"]["VersionRef"][];
+        };
         /** @description What a scan found. No `Debug`. */
         ScanReport: {
             /** @description Up to 250, each key once, in a request of at most 100 KB. Empty when the scan found nothing. */
             findings: components["schemas"]["ReportedFinding"][];
+            sealed?: components["schemas"]["SealedFindings"] | null;
             /** @description The source's handle (`lscan_...`). */
             source: string;
             /**
@@ -10726,6 +10792,11 @@ export interface components {
         ScanSettings: {
             /** @description Path patterns no scan reports, written as in `.gitignore`. */
             ignore_paths: string[];
+            /**
+             * @description Whether a scan sends what it finds, sealed so that only the gateway opens it, to tell which stored secret it is.
+             *     On unless turned off. A `PUT` without it leaves it as it is.
+             */
+            match_stored?: boolean | null;
             /** @description Ids of the rules that are off, such as `generic-api-key`. */
             rules_off: string[];
         };
@@ -10786,6 +10857,16 @@ export interface components {
             wrap_key_id: string;
             /** @description A0-7 `dek-wrap` blob of the private half (KMS-wrapped), standard base64 with padding. */
             wrapped_key: string;
+        };
+        /**
+         * @description Found keys, sealed to the workspace's seal key and bound to the source (`ls_envelope::seal_found`). This API can
+         *     open neither blob.
+         */
+        SealedFindings: {
+            /** @description A0-7 `secret-payload` blob, base64. */
+            ciphertext: string;
+            /** @description A0-7 `dek-wrap` blob with alg_id 4 (HPKE with X-Wing), base64. */
+            wrapped_dek: string;
         };
         /**
          * @description A token set the gateway sealed: the A0-7 payload under a fresh data key bound to `credential_id` and version 1,
@@ -11308,6 +11389,11 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /**
+         * @description Whether a found key is a stored secret.
+         * @enum {string}
+         */
+        StoredMatch: "current" | "old";
         /** @enum {string} */
         SubjectKind: "everyone" | "user_agents" | "agent_identities" | "user" | "group" | "project" | "agent";
         Sync: {
@@ -11561,6 +11647,24 @@ export interface components {
             link_domains: string[];
             /** @description Pass the server's links on, to the hosts in `link_domains` only. */
             links: boolean;
+        };
+        VersionMark: {
+            /** @description HMAC-SHA-256 of the value under a key only the gateway has, base64. Null for a value that is not compared. */
+            mark?: string | null;
+            /** @description The version could not be opened now: list it again in an hour. */
+            retry?: boolean;
+            /** Format: uuid */
+            secret_id: string;
+            /** Format: int32 */
+            version: number;
+        };
+        VersionMarks: {
+            items: components["schemas"]["VersionMark"][];
+            /**
+             * Format: uuid
+             * @description The workspace's active seal key.
+             */
+            key_id: string;
         };
         /** @description One secret version, by id. */
         VersionRef: {
@@ -14674,6 +14778,165 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResealPending"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found (including another org's secret) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_scan_marks: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionMarks"];
+            };
+        };
+        responses: {
+            /** @description Kept */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not the workspace's active seal key */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_scan_marks_pending: {
+        parameters: {
+            query: {
+                /** @description The workspace's seal key the marks are made with. */
+                key_id: string;
+            };
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Up to 100 versions, current ones first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanMarksPending"];
                 };
             };
             /** @description Missing or invalid service token or org header */

@@ -67,6 +67,7 @@ pub(crate) mod projects;
 mod reseal;
 mod responses;
 pub(crate) mod scan;
+pub(crate) mod scan_marks;
 mod sealed;
 pub mod sealed_versions;
 pub(crate) mod secrets;
@@ -472,6 +473,8 @@ fn router_part_4() -> OpenApiRouter<AppState> {
         .routes(routes!(kms::internal_use))
         .routes(routes!(internal::material))
         .routes(routes!(pki::issuance))
+        .routes(routes!(scan_marks::pending))
+        .routes(routes!(scan_marks::store))
         .routes(routes!(reseal::pending))
         .routes(routes!(reseal::key))
         .routes(routes!(reseal::store))

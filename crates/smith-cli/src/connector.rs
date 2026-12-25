@@ -498,7 +498,7 @@ pub fn relay(json: bool, a: RelayArgs) -> Result<ExitCode, Fail> {
         &st,
         RelayRequest {
             secret_id,
-            version,
+            version: Some(version),
             method: a.method,
             url: a.url,
             headers,

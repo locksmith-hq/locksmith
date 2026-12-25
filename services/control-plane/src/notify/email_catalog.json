@@ -4741,6 +4741,96 @@
     ]
   },
   {
+    "id": "api_key.ending",
+    "group": "Workspace",
+    "name": "API key ends soon",
+    "to": "The key's user; owners and admins for a service account's key",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "In 30 days",
+        "subject": "Backup script ends in 30 days",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "API keys",
+        "icon": "key",
+        "tone": "warning",
+        "title": "Backup script ends in 30 days",
+        "body": "Your API key stops working then. Replace it in your user settings before that, and put the new key where this one is used.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "API key",
+            "Backup script"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/account",
+        "footer": "You get this email because this API key is yours, and it cannot be turned off."
+      },
+      {
+        "when": "Within a day",
+        "subject": "Backup script ends within a day",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "API keys",
+        "icon": "key",
+        "tone": "warning",
+        "title": "Backup script ends within a day",
+        "body": "Your API key stops working then. Replace it in your user settings before that, and put the new key where this one is used.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "API key",
+            "Backup script"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/account",
+        "footer": "You get this email because this API key is yours, and it cannot be turned off."
+      },
+      {
+        "when": "Service account",
+        "subject": "deploy / ci ends in 7 days",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "API keys",
+        "icon": "key",
+        "tone": "warning",
+        "title": "deploy / ci ends in 7 days",
+        "body": "This API key of a service account stops working then. Make a new key for the account before that, and put it where this one is used.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "API key",
+            "deploy / ci"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/api-keys",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith, and it cannot be turned off."
+      }
+    ]
+  },
+  {
     "id": "notification.test",
     "group": "Workspace",
     "name": "Test email",

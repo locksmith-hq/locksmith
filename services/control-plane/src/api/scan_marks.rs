@@ -1,5 +1,5 @@
 //! The marks of stored versions (gateway only, `/internal/v1`): which versions have none yet, and keeping those the
-//! gateway made. What a mark is: migration 0185 and `services/gateway/src/scan_match.rs`.
+//! gateway made. What a mark is: migration 0186 and `services/gateway/src/scan_match.rs`.
 
 use axum::Json;
 use axum::extract::State;

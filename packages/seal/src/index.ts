@@ -8,6 +8,8 @@ import init, {
   share_open as shareOpenWasm,
   share_public_key as sharePublicKeyWasm,
   share_seal as shareSealWasm,
+  ssh_key_new as sshKeyNewWasm,
+  ssh_key_read as sshKeyReadWasm,
 } from "../wasm/ls_seal_wasm.js";
 
 /** An environment seal key as the API returns it (`GET .../seal-key`). Public data only. */
@@ -205,4 +207,34 @@ export async function openShare(key: string, m: OpenedShareMaterial): Promise<st
     fromB64(m.wrapped_dek),
   );
   return new TextDecoder().decode(bytes);
+}
+
+// ---- SSH keys ----
+
+/** The key agents log in to a server with. */
+export interface SshKey {
+  /** The private key file. Only ever passed to `sealValue`. */
+  file: string;
+  /** `ssh-ed25519 AAAA…`: what the server's `authorized_keys` gets. Not secret. */
+  publicKey: string;
+}
+
+function takeSshKey(made: ReturnType<typeof sshKeyReadWasm>): SshKey {
+  try {
+    return { file: made.file, publicKey: made.public };
+  } finally {
+    made.free();
+  }
+}
+
+/** Makes a new Ed25519 key in this browser. */
+export async function newSshKey(): Promise<SshKey> {
+  await initSeal();
+  return takeSshKey(sshKeyNewWasm(crypto.getRandomValues(new Uint8Array(36))));
+}
+
+/** Reads a pasted private key. Throws "the private key has a passphrase" and the like, never with the key in it. */
+export async function readSshKey(file: string): Promise<SshKey> {
+  await initSeal();
+  return takeSshKey(sshKeyReadWasm(file));
 }

@@ -3234,6 +3234,7 @@ dependencies = [
  "base64 0.23.1",
  "hmac 0.13.0",
  "ls-core",
+ "ls-envelope",
  "ls-http",
  "ls-platform",
  "ls-redact",
@@ -3753,7 +3754,9 @@ version = "0.1.1"
 dependencies = [
  "getrandom 0.4.4",
  "ls-envelope",
+ "ls-ssh",
  "wasm-bindgen",
+ "zeroize",
 ]
 
 [[package]]
@@ -6070,6 +6073,7 @@ dependencies = [
  "ls-core",
  "ls-crypto",
  "ls-diag",
+ "ls-envelope",
  "ls-hooks",
  "ls-http",
  "ls-ipc",

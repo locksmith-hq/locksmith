@@ -10,10 +10,15 @@
 //! - A report is a record of what is so, like the ledger, so no workspace hold stops it.
 //! - A finding leaves the open ones only when a user closes it: history keeps a key that was deleted from the code.
 //!
+//! - A job may also send what it found, sealed to the workspace's key, which only the gateway opens. The gateway answers
+//!   a mark of each ([`crate::scan_marks`]), and a finding whose mark a stored version has too is that secret. A
+//!   workspace turns this off with `match_stored`. A gateway that does not answer never fails a report.
+//!
 //! The ledger gets `scan.source_added`, `scan.source_removed`, `scan.finding_decided` and `scan.settings_changed`, with
 //! ids only.
 
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::State;
@@ -31,6 +36,7 @@ use uuid::Uuid;
 use super::agents::no_store;
 use super::extract::{ApiJson, ApiPath, ApiQuery, SecretJson};
 use super::responses::{CreateErrors, DeleteErrors, ListErrors, ReadErrors, WriteErrors};
+use super::sealed::{SealKey, workspace_seal_key};
 use super::workload_tokens::Peer;
 use super::{Page, PageParams, Paged, all, created, deleted_or_404, one, utc, utc_opt};
 use crate::app::AppState;
@@ -43,7 +49,9 @@ use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::live::{self, Topic};
 use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind};
+use crate::project_access::Reach;
 use crate::scan;
+use crate::scan_marks::{self, FoundMarks, MarkError, SealedFound};
 use crate::workload::{GITHUB_ISSUER, encode_ids, parse_ids};
 
 /// The start of a source's handle: what a job names its source by. Not a secret.
@@ -172,6 +180,34 @@ impl FindingConfidence {
     }
 }
 
+/// Whether a found key is a stored secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StoredMatch {
+    /// It is the current value of one.
+    Current,
+    /// It is only an older value: the secret was changed since.
+    Old,
+}
+
+/// A stored secret whose value was found. Never the value.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct FoundSecret {
+    #[schema(value_type = String, example = "sec_4Hq2Lm8Xw1Zt9B")]
+    pub secret_id: Uuid,
+    pub name: String,
+    #[schema(value_type = String)]
+    pub project_id: Uuid,
+    pub project: String,
+    #[schema(value_type = String)]
+    pub environment_id: Uuid,
+    pub environment: String,
+    /// The newest version with this value.
+    pub version: i32,
+    /// Whether that is the secret's current version.
+    pub current: bool,
+}
+
 /// One key found in one repository. Never the key.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ScanFinding {
@@ -193,6 +229,11 @@ pub struct ScanFinding {
     pub places: i32,
     /// How sure the scan was: `high`, `medium` or `low`.
     pub confidence: String,
+    /// Absent when no stored secret has this value, or none was compared yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stored: Option<StoredMatch>,
+    /// The stored secrets that have it, at most 20, current ones first. Those the caller may not open are left out.
+    pub matches: Vec<FoundSecret>,
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -254,6 +295,10 @@ pub struct ScanSettings {
     pub rules_off: Vec<String>,
     /// Path patterns no scan reports, written as in `.gitignore`.
     pub ignore_paths: Vec<String>,
+    /// Whether a scan sends what it finds, sealed so that only the gateway opens it, to tell which stored secret it is.
+    /// On unless turned off. A `PUT` without it leaves it as it is.
+    #[serde(default)]
+    pub match_stored: Option<bool>,
 }
 
 /// A job's proof of the repository it runs in. No `Debug`.
@@ -275,6 +320,22 @@ pub struct ScanJob {
     pub fingerprint_key: String,
     pub rules_off: Vec<String>,
     pub ignore_paths: Vec<String>,
+    /// The key to seal what is found to. Absent when found keys are not compared with stored secrets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seal_key: Option<SealKey>,
+}
+
+/// Found keys, sealed to the workspace's seal key and bound to the source (`ls_envelope::seal_found`). This API can
+/// open neither blob.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SealedFindings {
+    /// A0-7 `secret-payload` blob, base64.
+    #[schema(content_encoding = "base64")]
+    pub ciphertext: String,
+    /// A0-7 `dek-wrap` blob with alg_id 4 (HPKE with X-Wing), base64.
+    #[schema(content_encoding = "base64")]
+    pub wrapped_dek: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -304,6 +365,9 @@ pub struct ScanReport {
     /// Up to 250, each key once, in a request of at most 100 KB. Empty when the scan found nothing.
     #[schema(max_items = 250)]
     pub findings: Vec<ReportedFinding>,
+    /// The keys themselves, sealed, when the job was given a `seal_key`. What is not 16 bytes to 16 KB long stays out.
+    #[serde(default)]
+    pub sealed: Option<SealedFindings>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -508,12 +572,43 @@ pub async fn delete_source(
 macro_rules! finding_cols {
     () => {
         "f.id, f.source_id, s.name AS source, f.rule, f.path, f.line, f.commit, f.places, f.confidence, f.state, f.reason, \
-         f.decided_by, f.decided_at, f.first_seen_at, f.last_seen_at"
+         f.decided_by, f.decided_at, f.first_seen_at, f.last_seen_at, \
+         (SELECT json_agg(m) FROM ( \
+             SELECT * FROM ( \
+                 SELECT DISTINCT ON (k.id) k.id AS secret_id, k.name, k.project_id, p.name AS project, k.environment_id, \
+                        e.name AS environment, m.version, NOT EXISTS (SELECT 1 FROM secret_versions n \
+                            WHERE n.org_id = m.org_id AND n.secret_id = m.secret_id AND n.version > m.version) AS current \
+                 FROM secret_marks m \
+                 JOIN secrets k ON k.org_id = m.org_id AND k.id = m.secret_id \
+                 JOIN environments e ON e.org_id = k.org_id AND e.id = k.environment_id \
+                 JOIN projects p ON p.org_id = k.org_id AND p.id = k.project_id \
+                 WHERE m.org_id = f.org_id AND m.mark = f.mark AND m.key_id = f.mark_key_id \
+                   AND EXISTS (SELECT 1 FROM scan_settings WHERE match_secrets) \
+                 ORDER BY k.id, m.version DESC) every \
+             ORDER BY current DESC, project, environment, name) m)::text AS matches"
     };
 }
 
-fn finding_of(r: &PgRow) -> sql::Result<ScanFinding> {
+/// The most stored secrets named for one finding.
+const MAX_MATCHES: usize = 20;
+
+fn finding_of(r: &PgRow, reach: &Reach) -> sql::Result<ScanFinding> {
+    let mut matches: Vec<FoundSecret> = r
+        .try_get::<Option<String>, _>("matches")?
+        .map(|s| serde_json::from_str(&s))
+        .transpose()
+        .map_err(|e| sql::Error::Decode(Box::new(e)))?
+        .unwrap_or_default();
+    // That the key is in use is said to everyone who sees findings; which secret it is, to those who may open it.
+    let stored = matches.first().map(|s| match s.current {
+        true => StoredMatch::Current,
+        false => StoredMatch::Old,
+    });
+    matches.retain(|s| reach.sees(s.project_id, s.environment_id, s.secret_id));
+    matches.truncate(MAX_MATCHES);
     Ok(ScanFinding {
+        stored,
+        matches,
         id: r.try_get("id")?,
         source_id: r.try_get("source_id")?,
         source: r.try_get("source")?,
@@ -552,6 +647,7 @@ pub async fn list_findings(
     ApiQuery(filter): ApiQuery<FindingFilter>,
 ) -> Result<Json<Paged<ScanFinding>>, ApiError> {
     org.require(Permission::ScanningView)?;
+    let access = state.access(org);
     let page: Page = PageParams::of(filter.limit, filter.cursor).resolve()?;
     let search = filter
         .search
@@ -582,9 +678,10 @@ pub async fn list_findings(
                 .bind(filter.confidence.map(FindingConfidence::as_str))
                 .bind(search)
                 .bind(page.fetch())
-                .fetch_all(c)
+                .fetch_all(&mut *c)
                 .await?;
-                all(&rows, finding_of)
+                let reach = access.reach(c).await?;
+                all(&rows, |r| finding_of(r, &reach))
             })
         })
         .await?;
@@ -610,6 +707,7 @@ pub async fn get_finding(
     ApiPath(finding_id): ApiPath<Uuid>,
 ) -> Result<Json<ScanFinding>, ApiError> {
     org.require(Permission::ScanningView)?;
+    let access = state.access(org);
     let found = state
         .db()
         .with_org(org, move |c| {
@@ -621,9 +719,10 @@ pub async fn get_finding(
                      WHERE f.id = $1"
                 ))
                 .bind(finding_id)
-                .fetch_optional(c)
+                .fetch_optional(&mut *c)
                 .await?;
-                one(row, finding_of)
+                let reach = access.reach(c).await?;
+                one(row, |r| finding_of(r, &reach))
             })
         })
         .await?;
@@ -651,6 +750,7 @@ pub async fn decide(
     ApiJson(input): ApiJson<FindingDecision>,
 ) -> Result<Json<ScanFinding>, ApiError> {
     org.require(Permission::ScanningManage)?;
+    let access = state.access(org);
     if input
         .reason
         .map_or(FindingState::Open, FindingReason::state)
@@ -679,7 +779,8 @@ pub async fn decide(
                 .bind(me)
                 .fetch_optional(&mut *c)
                 .await?;
-                let finding = one(row, finding_of)?;
+                let reach = access.reach(c).await?;
+                let finding = one(row, |r| finding_of(r, &reach))?;
                 audit::append(
                     c,
                     org_id,
@@ -703,14 +804,15 @@ pub async fn decide(
 // ---- settings ----
 
 async fn settings(c: &mut PgConnection) -> Result<ScanSettings, ApiError> {
-    let row: Option<(Vec<String>, Vec<String>)> =
-        sql::query_as("SELECT rules_off, ignore_paths FROM scan_settings")
+    let row: Option<(Vec<String>, Vec<String>, bool)> =
+        sql::query_as("SELECT rules_off, ignore_paths, match_secrets FROM scan_settings")
             .fetch_optional(c)
             .await?;
-    let (rules_off, ignore_paths) = row.unwrap_or_default();
+    let (rules_off, ignore_paths, match_secrets) = row.unwrap_or((Vec::new(), Vec::new(), true));
     Ok(ScanSettings {
         rules_off,
         ignore_paths,
+        match_stored: Some(match_secrets),
     })
 }
 
@@ -791,16 +893,18 @@ pub async fn set_settings(
             Box::pin(async move {
                 scan::ensure_settings(c, &signer, org_id).await?;
                 sql::query(
-                    "UPDATE scan_settings SET rules_off = $2, ignore_paths = $3, updated_at = now() WHERE org_id = $1",
+                    "UPDATE scan_settings SET rules_off = $2, ignore_paths = $3, \
+                            match_secrets = coalesce($4, match_secrets), updated_at = now() WHERE org_id = $1",
                 )
                 .bind(org_id)
                 .bind(&input.rules_off)
                 .bind(&input.ignore_paths)
+                .bind(input.match_stored)
                 .execute(&mut *c)
                 .await?;
                 audit::append(c, org_id, &audit::scan_settings_changed(actor, org_id)).await?;
                 live::note(org_id, Topic::Syncs);
-                Ok::<_, ApiError>(input)
+                settings(c).await
             })
         })
         .await?;
@@ -949,7 +1053,7 @@ pub async fn start_job(
     let signer = state.agent_signer_arc().ok_or_else(not_configured)?;
     let job = job(&state, peer, &input.source, &input.token).await?;
     let (org_id, source_id) = (job.org_id, job.source_id);
-    let answer = state
+    let (mut answer, matching) = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
@@ -959,15 +1063,22 @@ pub async fn start_job(
                 let ScanSettings {
                     rules_off,
                     ignore_paths,
+                    match_stored: match_secrets,
                 } = settings(c).await?;
-                Ok::<_, ApiError>(ScanJob {
+                let job = ScanJob {
                     fingerprint_key: B64.encode(scan::source_key(&key, source_id).expose()),
                     rules_off,
                     ignore_paths,
-                })
+                    seal_key: None,
+                };
+                Ok::<_, ApiError>((job, match_secrets == Some(true)))
             })
         })
         .await?;
+    if matching && state.scan_marks().is_some() {
+        // Without the key the scan still says where each find is. Why there is none is logged where it is made.
+        answer.seal_key = workspace_seal_key(&state, org_id).await.ok();
+    }
     Ok(no_store(Json(answer).into_response()))
 }
 
@@ -1046,13 +1157,109 @@ pub async fn report(
 ) -> Result<Json<ScanReported>, ApiError> {
     let job = job(&state, peer, &input.source, &input.token).await?;
     let found = columns(input.findings)?;
-    let answer = state
+    let (org_id, source_id) = (job.org_id, job.source_id);
+    let (answer, matching) = state
         .db()
-        .with_org(job.org_id, move |c| {
-            Box::pin(async move { store(c, &job, &found).await })
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                let answer = store(c, &job, &found).await?;
+                Ok::<_, ApiError>((answer, settings(c).await?.match_stored == Some(true)))
+            })
         })
         .await?;
+    if let Some(sealed) = input.sealed.filter(|_| matching) {
+        compare(&state, org_id, source_id, input.source.trim(), sealed).await;
+    }
     Ok(Json(answer))
+}
+
+/// How long a report waits for the comparison. The request itself has 10 s, or 5 s after the longest wait for a paused
+/// database.
+const COMPARING: Duration = Duration::from_millis(4500);
+
+/// Has the gateway mark what was found, and what is stored and has no mark yet. Whatever goes wrong or takes too long
+/// here is tried again with the next report, and the report itself is already kept.
+async fn compare(
+    state: &AppState,
+    org_id: Uuid,
+    source_id: Uuid,
+    handle: &str,
+    sealed: SealedFindings,
+) {
+    let Some(marks) = state.scan_marks() else {
+        return;
+    };
+    let failed = |reason: &'static str| {
+        tracing::warn!(org_id = %org_id, scan_source_id = %source_id, reason, "scan findings not compared with stored secrets");
+    };
+    let sealed = SealedFound {
+        source: handle.to_owned(),
+        ciphertext: sealed.ciphertext,
+        wrapped_dek: sealed.wrapped_dek,
+    };
+    let until = Instant::now() + COMPARING;
+    let found = async {
+        let found = marks
+            .found(org_id, sealed)
+            .await
+            .map_err(MarkError::reason)?;
+        state
+            .db()
+            .with_org(org_id, move |c| {
+                Box::pin(async move { keep_marks(c, source_id, found).await })
+            })
+            .await
+            .map_err(|_| "not_kept")
+    };
+    let stored = async {
+        scan_marks::mark_secrets(marks.as_ref(), org_id, until)
+            .await
+            .map_err(MarkError::reason)
+    };
+    // At the same time, so a slow answer to one does not leave the other undone at every report.
+    let (found, stored) = tokio::join!(
+        tokio::time::timeout_at(until.into(), found),
+        tokio::time::timeout_at(until.into(), stored),
+    );
+    for done in [found, stored] {
+        if let Err(reason) = done.unwrap_or(Err("too_slow")) {
+            failed(reason);
+        }
+    }
+    // The comparison is made when findings are read, so an open console reads them again.
+    let _ = state
+        .db()
+        .with_org(org_id, move |_| {
+            Box::pin(async move {
+                live::note(org_id, Topic::Syncs);
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await;
+}
+
+async fn keep_marks(
+    c: &mut PgConnection,
+    source_id: Uuid,
+    found: FoundMarks,
+) -> Result<(), ApiError> {
+    let (fingerprints, marks): (Vec<_>, Vec<_>) = found
+        .items
+        .into_iter()
+        .filter_map(|(fingerprint, mark)| Some((fingerprint, mark?)))
+        .unzip();
+    sql::query(
+        "UPDATE scan_findings f SET mark = x.mark, mark_key_id = $2 \
+         FROM unnest($3::bytea[], $4::bytea[]) x (fingerprint, mark) \
+         WHERE f.source_id = $1 AND f.fingerprint = x.fingerprint",
+    )
+    .bind(source_id)
+    .bind(found.key_id)
+    .bind(fingerprints)
+    .bind(marks)
+    .execute(c)
+    .await?;
+    Ok(())
 }
 
 async fn store(c: &mut PgConnection, job: &Job, found: &Columns) -> Result<ScanReported, ApiError> {

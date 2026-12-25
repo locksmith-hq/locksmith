@@ -14,6 +14,7 @@ const finding = (n: number, more: Partial<ScanFinding> = {}): ScanFinding => ({
   line: n,
   places: 1,
   confidence: "high",
+  matches: [],
   state: "open",
   first_seen_at: "2026-12-20T08:00:00Z",
   last_seen_at: "2026-12-24T08:00:00Z",

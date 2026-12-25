@@ -61,6 +61,7 @@ pub mod purge;
 pub mod read_rewrap;
 pub mod reset_link;
 pub mod scan;
+pub mod scan_marks;
 pub mod seal_keys;
 pub mod second_step;
 pub mod secret_changes;

@@ -917,6 +917,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "api_key_reminders",
         include_str!("../migrations/0185_api_key_reminders.sql"),
     ),
+    (
+        186,
+        "scan_secret_marks",
+        include_str!("../migrations/0186_scan_secret_marks.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

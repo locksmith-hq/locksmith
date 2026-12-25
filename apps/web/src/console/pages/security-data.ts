@@ -164,6 +164,7 @@ const finding = (
   line: Number(at.split(":")[1]),
   places: 1,
   confidence,
+  matches: [],
   state: "open",
   first_seen_at: iso(NOW - ago),
   last_seen_at: iso(NOW - 2 * HOUR),

@@ -231,6 +231,7 @@ pub struct AppState {
     sign_in_policy: Arc<dyn crate::sign_in_policy::SignInPolicy>,
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
+    scan_marks: Option<Arc<dyn crate::scan_marks::ScanMarks>>,
     cluster_rewrap: Option<Arc<dyn ClusterRewrap>>,
     read_rewrap: Option<Arc<dyn crate::read_rewrap::ReadRewrap>>,
     version_reseal: Option<Arc<dyn crate::version_restore::VersionReseal>>,
@@ -284,6 +285,7 @@ impl AppState {
             sign_in_policy: Arc::new(crate::sign_in_policy::OpenSignIn),
             seal_keys: None,
             share_rewrap: None,
+            scan_marks: None,
             cluster_rewrap: None,
             read_rewrap: None,
             version_reseal: None,
@@ -558,6 +560,17 @@ impl AppState {
 
     pub fn share_rewrap(&self) -> Option<&Arc<dyn ShareRewrap>> {
         self.share_rewrap.as_ref()
+    }
+
+    /// Where secret scanning finds out which stored secret a found key is (the gateway). Without one, a finding says
+    /// only where the key is.
+    pub fn with_scan_marks(mut self, source: Arc<dyn crate::scan_marks::ScanMarks>) -> Self {
+        self.scan_marks = Some(source);
+        self
+    }
+
+    pub fn scan_marks(&self) -> Option<&Arc<dyn crate::scan_marks::ScanMarks>> {
+        self.scan_marks.as_ref()
     }
 
     /// Where data keys are sealed to a Kubernetes cluster (the gateway). Without one, adding a cluster answers `503`.

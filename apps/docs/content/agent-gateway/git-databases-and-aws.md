@@ -168,7 +168,7 @@ call has a choice for each kind:
 | Access | Choices |
 |---|---|
 | Git | Allow, ask before deletes and force pushes, ask before every push, or deny (cloning included) |
-| Databases | Allow, ask before it connects, or deny |
+| Databases and [SSH servers](./ssh.md) | Allow, ask before it connects, or deny |
 | Cloud credentials | Allow, ask before they are issued, or deny |
 | MCP servers | Follow each server's access rules, or deny |
 
@@ -193,6 +193,7 @@ so. Once someone approves it, run the same command again.
 | Held | What the approver sees | How long an approval lasts |
 |---|---|---|
 | A push | Each branch and tag it creates, updates or deletes, and whether it may drop commits | Once, within an hour, for exactly those commits |
+| An SSH login | The server and the user the agent logs in as | From 15 minutes to 24 hours. Open sessions stay open |
 | A database connection | The database, its host and the user the agent connects as | From 15 minutes to 24 hours. Open connections end with it |
 | Cloud credentials | The role, what the credentials allow and how long they last | Once, or from 15 minutes to 24 hours. In production, once only |
 

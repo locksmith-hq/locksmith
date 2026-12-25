@@ -48,6 +48,11 @@ export const GATEWAY_ENV = {
   OPENBAO_GATEWAY_TOKEN: "dev-only-gateway",
 } as const;
 
+/** The `smith` command that scripts/e2e-dev.sh builds beside the gateway. */
+export const SMITH_BIN =
+  process.env.LOCKSMITH_SMITH_BIN ??
+  `${process.env.CARGO_TARGET_DIR ?? new URL("../../../target", import.meta.url).pathname}/debug/smith`;
+
 /**
  * The local certificate authority the HTTPS mocks use (stacks/mock-tls.sh makes it; it may sign only 127.0.0.1). The
  * gateway checks upstream certificates against the system's trust store, so the CA is trusted there once.

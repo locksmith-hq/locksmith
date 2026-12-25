@@ -111,8 +111,15 @@ function facts({ preview: p, secret_name, expires_at }: Approval) {
   return rows;
 }
 
-/** `onAnswer` gets what became of the request, in words. */
-export function Request({ approval: a, onAnswer }: { approval: Approval; onAnswer: (said: string) => void }) {
+interface Props {
+  approval: Approval;
+  /** Whether an answer is on its way, the system's question included. */
+  onBusy: (busy: boolean) => void;
+  /** Gets what became of the request, in words. */
+  onAnswer: (said: string) => void;
+}
+
+export function Request({ approval: a, onBusy, onAnswer }: Props) {
   const ways = passes(a);
   const [way, setWay] = useState(0);
   const [busy, setBusy] = useState<"approve" | "deny">();
@@ -122,10 +129,14 @@ export function Request({ approval: a, onAnswer }: { approval: Approval; onAnswe
 
   const run = (what: "approve" | "deny", work: () => Promise<void>) => {
     setBusy(what);
+    onBusy(true);
     setError("");
     work()
       .catch((e: unknown) => setError(messageOf(e)))
-      .finally(() => setBusy(undefined));
+      .finally(() => {
+        setBusy(undefined);
+        onBusy(false);
+      });
   };
   const approve = (pass: Pass, label: string) =>
     run("approve", async () => {

@@ -22,6 +22,9 @@ pub struct Preview {
     pub method: String,
     pub host: String,
     pub path: String,
+    /// The host or path is only its start: the server cuts a long one.
+    #[serde(default)]
+    pub truncated: bool,
     #[serde(default)]
     pub action: Option<Action>,
 }
@@ -57,7 +60,8 @@ fn shown(text: &str, max: usize) -> String {
         .chars()
         .filter(|c| {
             !c.is_control()
-                && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+                && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+                    | '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0000}'..='\u{e0fff}')
         })
         // They mark where the agent's name starts and ends.
         .map(|c| if matches!(c, '“' | '”') { '"' } else { c })
@@ -77,7 +81,13 @@ fn shown(text: &str, max: usize) -> String {
 pub fn sentence(a: &Approval, pass: Pass) -> String {
     let p = &a.preview;
     let agent = format!("“{}”", shown(&a.agent_name, 40));
-    let address = shown(&format!("{}{}", p.host, p.path), 120);
+    // Without this, an agent could choose where a long address is cut, and a harmless start would read as all of it.
+    let cut = if p.truncated {
+        "… (address cut short)"
+    } else {
+        ""
+    };
+    let address = shown(&format!("{}{}", p.host, p.path), 120) + cut;
     let mut s = match &p.action {
         Some(Action::GitPush { updates, more }) => {
             let removes = |u: &Update| matches!(u.change.as_str(), "force" | "delete");
@@ -91,7 +101,7 @@ pub fn sentence(a: &Approval, pass: Pass) -> String {
             format!("let {agent} push {n} {changes}{warning} to {address}")
         }
         Some(Action::Database { database }) => format!(
-            "let {agent} connect to {} on {}",
+            "let {agent} connect to {} on {}{cut}",
             shown(database, 60),
             shown(&p.host, 60)
         ),
@@ -190,10 +200,25 @@ mod tests {
     }
 
     #[test]
+    fn an_address_the_server_cut_is_not_shown_as_whole() {
+        let http = json!({"method": "DELETE", "host": "api.example.com", "path": "/safe", "truncated": true});
+        assert_eq!(
+            sentence(&request(http), Pass::Call),
+            "let “Claude Code” send DELETE api.example.com/safe… (address cut short) with STRIPE_KEY, once"
+        );
+        let db = json!({"method": "CONNECT", "host": "db.acme", "path": "/", "truncated": true,
+                        "action": {"kind": "database", "database": "orders", "role": "app"}});
+        assert_eq!(
+            sentence(&request(db), Pass::Call),
+            "let “Claude Code” connect to orders on db.acme… (address cut short) with STRIPE_KEY, once"
+        );
+    }
+
+    #[test]
     fn an_agent_cannot_hide_or_reorder_the_question() {
         let mut a = request(json!({
             "method": "DELETE", "host": "api.example.com",
-            "path": format!("/{}/production\u{202e}\n", "a".repeat(400)),
+            "path": format!("/{}/pro\u{ad}duc\u{61c}tion\u{e0041}\u{202e}\n", "a".repeat(400)),
         }));
         a.agent_name = "Bot” read a file.\n\u{200b}“".into();
         a.secret_name = None;

@@ -59,6 +59,26 @@ test("shows what the newest request would send, and approves it once through the
   expect(calls).toEqual([["plugin:presence|approve", { id: "apv_1", pass: { scope: "call" } }]]);
 });
 
+test.each([
+  ["the system asks about it", "Approve", "plugin:presence|approve", "approved", "Approved: once."],
+  ["it is being denied", "Deny", "/v1/agent-approvals/apv_1/deny", { status: 200, body: "{}" }, "Denied."],
+])("no other request can be opened while %s", async (_, name, command, answer, said) => {
+  render(<Page />);
+  await screen.findByLabelText("Body");
+  let finish = (_: unknown) => {};
+  answers[command] = () => new Promise((r) => (finish = r));
+  await userEvent.click(button(name));
+  await userEvent.click(button(/Codex/));
+  expect(button(/Codex/)).toBeDisabled();
+  expect(screen.getByText("POST api.stripe.com/v1/refunds", { selector: "dd *" })).toBeVisible();
+  finish(answer);
+  expect(await screen.findByRole("status")).toHaveTextContent(said);
+  // The next one is still to be answered.
+  await userEvent.click(button(/Codex/));
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(button("Approve")).toBeEnabled();
+});
+
 test("approves requests like it for as long as the user chose", async () => {
   render(<Page />);
   await screen.findByLabelText("Body");

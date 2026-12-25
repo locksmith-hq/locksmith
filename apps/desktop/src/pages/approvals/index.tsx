@@ -20,8 +20,10 @@ export const useCount = (): number | undefined => useRead(read, ["approvals"]).d
 export function Page() {
   const { data, error, again } = useRead(read, ["approvals"]);
   const [picked, setPicked] = useState<Approval>();
-  /** What became of the open request, once the user answered it. */
-  const [answer, setAnswer] = useState("");
+  /** What became of a request the user answered, by its id: it is never shown on another one. */
+  const [answer, setAnswer] = useState<{ id: string; text: string }>();
+  /** An answer is on its way, or the system is asking about the open request: no other can take its place until then. */
+  const [busy, setBusy] = useState(false);
   if (!data) {
     return error ? (
       <EmptyState
@@ -47,7 +49,8 @@ export function Page() {
       </EmptyState>
     );
   }
-  const said = answer || (data.some((a) => a.id === picked.id) ? "" : "This request is no longer waiting.");
+  const answered = answer?.id === picked.id ? answer.text : "";
+  const said = answered || (data.some((a) => a.id === picked.id) ? "" : "This request is no longer waiting.");
   return (
     <div className="grid grid-cols-[minmax(0,280px)_minmax(0,1fr)] items-start gap-5">
       <ul aria-label="Waiting" className="grid gap-1.5">
@@ -56,10 +59,11 @@ export function Page() {
             <button
               type="button"
               aria-current={a.id === picked.id ? "true" : undefined}
-              className="grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 rounded-lg border border-border bg-card px-3 py-2.5 text-left aria-[current=true]:border-primary"
+              disabled={busy}
+              className="grid w-full cursor-pointer disabled:cursor-default disabled:opacity-60 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 rounded-lg border border-border bg-card px-3 py-2.5 text-left aria-[current=true]:border-primary"
               onClick={() => {
                 setPicked(a);
-                setAnswer("");
+                setAnswer(undefined);
               }}
             >
               <AgentLogo name={a.agent_name} type={a.requested_by ? "person" : "agent_identity"} size={28} />
@@ -84,8 +88,9 @@ export function Page() {
           <Request
             key={picked.id}
             approval={picked}
+            onBusy={setBusy}
             onAnswer={(text) => {
-              setAnswer(text);
+              setAnswer({ id: picked.id, text });
               again();
             }}
           />

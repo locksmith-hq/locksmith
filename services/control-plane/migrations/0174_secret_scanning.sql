@@ -31,6 +31,9 @@ CREATE TABLE scan_sources (
     created_at     timestamptz NOT NULL DEFAULT now(),
     last_report_at timestamptz,
     last_commit    text        CHECK (last_commit ~ '^[0-9a-f]{40,64}$'),
+    -- When owners were last told of new keys, and the commit that scan ran on: the parts of one long report tell once.
+    alerted_at     timestamptz,
+    alerted_commit text        CHECK (alerted_commit ~ '^[0-9a-f]{40,64}$'),
     UNIQUE (org_id, id),
     UNIQUE (org_id, name_key)
 );
@@ -80,7 +83,7 @@ CREATE POLICY tenant_isolation ON scan_findings
 GRANT SELECT, INSERT ON scan_settings, scan_findings TO locksmith_app;
 GRANT SELECT, INSERT, DELETE ON scan_sources TO locksmith_app;
 GRANT UPDATE (sealed_key, rules_off, ignore_paths, updated_at) ON scan_settings TO locksmith_app;
-GRANT UPDATE (name, repository_id, last_report_at, last_commit) ON scan_sources TO locksmith_app;
+GRANT UPDATE (name, repository_id, last_report_at, last_commit, alerted_at, alerted_commit) ON scan_sources TO locksmith_app;
 GRANT UPDATE (places, confidence, state, reason, decided_by, decided_at, last_seen_at) ON scan_findings TO locksmith_app;
 
 -- The workspaces with a fingerprint key, a page at a time and by id only: replacing the server's account key seals each

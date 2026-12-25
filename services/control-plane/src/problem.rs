@@ -361,6 +361,15 @@ impl ApiError {
         Self::bare(Kind::Forbidden)
     }
 
+    /// `403` for something no API key may do.
+    #[track_caller]
+    pub fn not_with_api_key() -> Self {
+        Self::new(
+            Kind::Forbidden,
+            "This cannot be done with an API key. Use the console.",
+        )
+    }
+
     /// `403` for a change only a workspace owner or admin may make, saying so (self-host trial 8: a member who filled
     /// a whole form got a bare "Forbidden").
     #[track_caller]

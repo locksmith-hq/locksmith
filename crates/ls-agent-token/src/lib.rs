@@ -41,6 +41,8 @@ pub use composite::ALG;
 
 /// The only audience agent tokens are minted for.
 pub const AUDIENCE: &str = "gateway";
+/// The only audience service account tokens are minted for. An agent token never has it, so neither passes as the other.
+pub const SERVICE_AUDIENCE: &str = "service-account";
 /// Lifetime of a minted token (S4 design decision 1).
 pub const DEFAULT_TTL: Duration = Duration::from_secs(15 * 60);
 /// Clock skew a verifier tolerates on `exp`.
@@ -73,6 +75,29 @@ pub struct AgentClaims {
     /// before T8 has none and can only be stopped by pausing agents or by its expiry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jti: Option<Uuid>,
+}
+
+/// The claims of a service account token: what a CI job or a server holds after it signed in. Ids, times and the
+/// fingerprint of a public key, never a secret or a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceClaims {
+    /// The service account's id.
+    pub sub: Uuid,
+    pub org: Uuid,
+    /// Always [`SERVICE_AUDIENCE`].
+    pub aud: String,
+    pub iat: i64,
+    pub exp: i64,
+    pub jti: Uuid,
+    /// The trust it signed in through.
+    pub trust: Uuid,
+    /// Whether this was the first use of the platform's identity token. A token given on a repeat never reads a value
+    /// or sends one out, whatever the account may do.
+    pub first: bool,
+    /// The base64url SHA-256 of the public key values may be sealed to. Without one no value can be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 /// The JWS header. Nothing else is accepted (no `crit`, `jku` or embedded key).
@@ -133,24 +158,48 @@ fn verify_at(
     key: &composite::VerifyingKey,
     now: i64,
 ) -> Result<AgentClaims, VerifyError> {
+    let claims: AgentClaims = signed(token, key)?;
+    current(&claims.aud, AUDIENCE, claims.exp, now)?;
+    Ok(claims)
+}
+
+/// Verify a service account token: as [`verify`], for [`SERVICE_AUDIENCE`]. An agent token is refused.
+pub fn verify_service(
+    token: &str,
+    key: &composite::VerifyingKey,
+) -> Result<ServiceClaims, VerifyError> {
+    let claims: ServiceClaims = signed(token, key)?;
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    current(&claims.aud, SERVICE_AUDIENCE, claims.exp, now)?;
+    Ok(claims)
+}
+
+/// The payload of `token`, once both signatures hold.
+fn signed<T: serde::de::DeserializeOwned>(
+    token: &str,
+    key: &composite::VerifyingKey,
+) -> Result<T, VerifyError> {
     let (header, input, signature) = split(token)?;
     if header.alg != ALG || !key.verify(input.as_bytes(), &signature) {
         return Err(VerifyError::BadSignature);
     }
     let payload = &input[input.find('.').ok_or(VerifyError::Malformed)? + 1..];
-    let claims: AgentClaims = URL_SAFE_NO_PAD
+    URL_SAFE_NO_PAD
         .decode(payload)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .ok_or(VerifyError::Malformed)?;
-    if claims.aud != AUDIENCE {
+        .ok_or(VerifyError::Malformed)
+}
+
+fn current(aud: &str, expected: &str, exp: i64, now: i64) -> Result<(), VerifyError> {
+    if aud != expected {
         return Err(VerifyError::WrongAudience);
     }
     let leeway = i64::try_from(LEEWAY_SECS).unwrap_or(0);
-    if claims.exp.saturating_add(leeway) <= now {
+    if exp.saturating_add(leeway) <= now {
         return Err(VerifyError::Expired);
     }
-    Ok(claims)
+    Ok(())
 }
 
 /// One public key in the JWKS: a composite `AKP` key (draft-ietf-jose-pq-composite-sigs).
@@ -312,6 +361,10 @@ impl AgentTokenSigner {
 
     /// Sign `claims` as-is (tests use this to build expired or wrong-audience tokens).
     pub fn sign(&self, claims: &AgentClaims) -> Result<String, SignerError> {
+        self.sign_claims(claims)
+    }
+
+    fn sign_claims<T: Serialize>(&self, claims: &T) -> Result<String, SignerError> {
         let header = TokenHeader {
             alg: ALG.to_owned(),
             typ: Some("JWT".to_owned()),
@@ -335,18 +388,49 @@ impl AgentTokenSigner {
         org_id: Uuid,
         now: OffsetDateTime,
     ) -> Result<MintedToken, SignerError> {
+        self.minted(now, |iat, exp, jti| {
+            self.sign(&AgentClaims {
+                sub: agent_id,
+                org: org_id,
+                aud: AUDIENCE.to_owned(),
+                iat,
+                exp,
+                jti: Some(jti),
+            })
+        })
+    }
+
+    /// Mint a token for a service account that signed in through `grant.trust`, with the same lifetime.
+    pub fn mint_service(
+        &self,
+        grant: ServiceGrant,
+        now: OffsetDateTime,
+    ) -> Result<MintedToken, SignerError> {
+        self.minted(now, |iat, exp, jti| {
+            self.sign_claims(&ServiceClaims {
+                sub: grant.service_account,
+                org: grant.org,
+                aud: SERVICE_AUDIENCE.to_owned(),
+                iat,
+                exp,
+                jti,
+                trust: grant.trust,
+                first: grant.first,
+                key: grant.key,
+            })
+        })
+    }
+
+    fn minted(
+        &self,
+        now: OffsetDateTime,
+        sign: impl FnOnce(i64, i64, Uuid) -> Result<String, SignerError>,
+    ) -> Result<MintedToken, SignerError> {
         let iat = now.unix_timestamp();
         let ttl_secs = i64::try_from(self.ttl.as_secs()).map_err(|_| SignerError::Key)?;
         let exp = iat + ttl_secs;
         let jti = Uuid::now_v7();
-        let token = self.sign(&AgentClaims {
-            sub: agent_id,
-            org: org_id,
-            aud: AUDIENCE.to_owned(),
-            iat,
-            exp,
-            jti: Some(jti),
-        })?;
+        let token = sign(iat, exp, jti)?;
         let expires_at = OffsetDateTime::from_unix_timestamp(exp).map_err(|_| SignerError::Key)?;
         Ok(MintedToken {
             token,
@@ -355,6 +439,15 @@ impl AgentTokenSigner {
             ttl: self.ttl,
         })
     }
+}
+
+/// Who a service account token is for ([`AgentTokenSigner::mint_service`]); the fields are those of [`ServiceClaims`].
+pub struct ServiceGrant {
+    pub service_account: Uuid,
+    pub org: Uuid,
+    pub trust: Uuid,
+    pub first: bool,
+    pub key: Option<String>,
 }
 
 /// RFC 7638 thumbprint of an `AKP` JWK: SHA-256 over the required members (`alg`, `kty`, `pub`)
@@ -407,6 +500,56 @@ mod tests {
         let mut names: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         names.sort();
         assert_eq!(names, ["alg", "kid", "kty", "pub", "use"]);
+    }
+
+    #[test]
+    fn an_agent_token_and_a_service_account_token_never_pass_as_each_other() {
+        let s = signer();
+        let (id, org, trust) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let grant = |key: Option<&str>| ServiceGrant {
+            service_account: id,
+            org,
+            trust,
+            first: true,
+            key: key.map(str::to_owned),
+        };
+        let now = OffsetDateTime::now_utc();
+        let minted = s.mint_service(grant(Some("abc")), now).unwrap();
+        let claims = verify_service(&minted.token, &key(&s)).unwrap();
+        assert_eq!((claims.sub, claims.org, claims.trust), (id, org, trust));
+        assert_eq!(
+            (claims.jti, claims.key.as_deref()),
+            (minted.jti, Some("abc"))
+        );
+        assert!(claims.first);
+        assert_eq!(claims.exp - claims.iat, 900);
+        assert_eq!(verify(&minted.token, &key(&s)), Err(VerifyError::Malformed));
+
+        let agent = s.mint(id, org, now).unwrap();
+        assert_eq!(
+            verify_service(&agent.token, &key(&s)),
+            Err(VerifyError::Malformed)
+        );
+        // The same claims under the agents' audience are refused too.
+        let mut other = claims.clone();
+        other.aud = AUDIENCE.to_owned();
+        let token = s.sign_claims(&other).unwrap();
+        assert_eq!(
+            verify_service(&token, &key(&s)),
+            Err(VerifyError::WrongAudience)
+        );
+        let old = s
+            .mint_service(grant(None), now - time::Duration::hours(1))
+            .unwrap();
+        assert_eq!(
+            verify_service(&old.token, &key(&s)),
+            Err(VerifyError::Expired)
+        );
+        let stranger = AgentTokenSigner::from_seed(Zeroizing::new([8u8; 32])).unwrap();
+        assert_eq!(
+            verify_service(&minted.token, &key(&stranger)),
+            Err(VerifyError::BadSignature)
+        );
     }
 
     #[test]

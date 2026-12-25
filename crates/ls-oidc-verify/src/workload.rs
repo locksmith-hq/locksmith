@@ -14,6 +14,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 pub const HANDLE_PREFIX: &str = "lsw_";
+/// The prefix of the handle of a service account's trust.
+pub const TRUST_HANDLE_PREFIX: &str = "lst_";
 /// The only issuer a `github` policy can name.
 pub const GITHUB_ISSUER: &str = "https://token.actions.githubusercontent.com";
 const MAX_CONDITIONS: usize = 16;
@@ -103,7 +105,9 @@ impl PolicyError {
                 "a condition needs a claim name and a value (a trailing * is the only wildcard)"
             }
             Self::BareWildcard => "a bare * is not allowed; pin the claim to a value",
-            Self::NoSubjectPin => "a condition must pin the subject (repository or sub)",
+            Self::NoSubjectPin => {
+                "a condition must pin the subject (repository or sub), and a pattern must hold the whole owner name (`acme/*`, not `acme*`)"
+            }
         }
     }
 }
@@ -163,17 +167,11 @@ pub fn validate(
     if inputs.len() > MAX_CONDITIONS {
         return Err(PolicyError::TooManyConditions);
     }
-    // The GitHub issuer is shared by all of github.com, whichever kind names it.
-    let shared = kind == IssuerKind::Github || issuer == GITHUB_ISSUER;
     let mut conditions = Vec::with_capacity(inputs.len());
     for i in inputs {
         conditions.push(parse_condition(i)?);
     }
-    let pinned = kind == IssuerKind::Wag
-        || conditions
-            .iter()
-            .any(|c| kind.subject_claims().contains(&c.claim.as_str()) && pins_subject(shared, c));
-    if !pinned {
+    if !names_one_owner(kind, &issuer, &conditions) {
         return Err(PolicyError::NoSubjectPin);
     }
     Ok(ValidatedPolicy {
@@ -184,25 +182,57 @@ pub fn validate(
     })
 }
 
-/// A subject pin must narrow the caller to one owner. An exact value always does. A prefix
-/// on a shared issuer (GitHub) must fix the owner: `repo:*`, `a*` or `acme*` would let any
-/// outside workflow match, so the owner segment must be closed by a `/`.
-fn pins_subject(shared_issuer: bool, c: &Condition) -> bool {
-    if c.op == Op::Eq || !shared_issuer {
+/// How the subject names its owner on an issuer that all customers of a platform share: what comes before the owner,
+/// and the character that ends it. `None` for an issuer of one customer, such as a cluster of their own.
+fn owner_in_subject(issuer: &str) -> Option<(&'static str, char)> {
+    let host = issuer.strip_prefix("https://")?.split(['/', ':']).next()?;
+    match host.to_ascii_lowercase().as_str() {
+        "token.actions.githubusercontent.com" => Some(("repo:", '/')),
+        "gitlab.com" => Some(("project_path:", '/')),
+        "app.terraform.io" | "app.eu.terraform.io" | "agent.buildkite.com" => {
+            Some(("organization:", ':'))
+        }
+        _ => None,
+    }
+}
+
+/// A subject pin must narrow the caller to one owner. An exact value always does. A prefix on a shared issuer must fix
+/// the owner: `repo:*`, `project_path:acme*` or `organization:acme*` would let `acme-evil` in, so the character that
+/// ends the owner's name must be in the prefix.
+fn pins_subject(issuer: &str, c: &Condition) -> bool {
+    if c.op == Op::Eq {
         return true;
     }
+    let Some((before, end)) = owner_in_subject(issuer) else {
+        return true;
+    };
     let owner_and_rest = if c.claim == "sub" {
-        match c.value.strip_prefix("repo:") {
+        match c.value.strip_prefix(before) {
             Some(r) => r,
             None => return false,
         }
     } else {
         c.value.as_str()
     };
-    matches!(owner_and_rest.split_once('/'), Some((owner, _)) if !owner.is_empty())
+    matches!(owner_and_rest.split_once(end), Some((owner, _)) if !owner.is_empty())
 }
 
-fn normalise_issuer(raw: &str) -> Result<String, PolicyError> {
+/// Whether the conditions hold the caller to one owner. Asked when a policy is made and at every exchange, so a policy
+/// stored before this rule cannot let another owner in.
+fn names_one_owner(kind: IssuerKind, issuer: &str, conditions: &[Condition]) -> bool {
+    kind == IssuerKind::Wag
+        || conditions
+            .iter()
+            .any(|c| kind.subject_claims().contains(&c.claim.as_str()) && pins_subject(issuer, c))
+}
+
+/// Whether a stored policy lets a caller with these verified `claims` in.
+pub fn admits(kind: IssuerKind, issuer: &str, conditions: &[Condition], claims: &Value) -> bool {
+    names_one_owner(kind, issuer, conditions) && matches(conditions, claims)
+}
+
+/// `raw` without a trailing slash, when it is a plain https URL.
+pub fn normalise_issuer(raw: &str) -> Result<String, PolicyError> {
     let rest = raw
         .strip_prefix("https://")
         .ok_or(PolicyError::IssuerNotHttps)?;
@@ -268,6 +298,16 @@ pub fn parse_handle(text: &str) -> Option<(Uuid, Uuid)> {
     parse_ids(HANDLE_PREFIX, text)
 }
 
+/// The `lst_` handle of a service account's trust: the same routing value under a prefix of its own.
+pub fn encode_trust_handle(org_id: Uuid, trust_id: Uuid) -> String {
+    encode_ids(TRUST_HANDLE_PREFIX, org_id, trust_id)
+}
+
+/// Parse a trust's handle into `(org_id, trust_id)`; `None` for anything malformed.
+pub fn parse_trust_handle(text: &str) -> Option<(Uuid, Uuid)> {
+    parse_ids(TRUST_HANDLE_PREFIX, text)
+}
+
 /// A handle for the row `id` of `org_id` that a caller with no sign-in names it by: `prefix`, then both ids.
 pub fn encode_ids(prefix: &str, org_id: Uuid, id: Uuid) -> String {
     let mut raw = [0u8; 32];
@@ -290,6 +330,11 @@ pub fn parse_ids(prefix: &str, text: &str) -> Option<(Uuid, Uuid)> {
     ))
 }
 
+/// Whether every customer of a platform shares this issuer, so that a subject alone does not say whose it is.
+pub fn shared_issuer(issuer: &str) -> bool {
+    owner_in_subject(issuer).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,6 +345,37 @@ mod tests {
             claim: claim.into(),
             value: value.into(),
         }
+    }
+
+    #[test]
+    fn a_policy_stored_before_the_owner_rule_lets_nobody_in() {
+        let prefix = |claim: &str, value: &str| Condition {
+            claim: claim.into(),
+            op: Op::Prefix,
+            value: value.into(),
+        };
+        let gitlab = "https://gitlab.com";
+        let evil = json!({ "sub": "project_path:acme-evil/shop:ref_type:branch:ref:main" });
+        let ours = json!({ "sub": "project_path:acme/shop:ref_type:branch:ref:main" });
+        let loose = [prefix("sub", "project_path:acme")];
+        assert!(
+            matches(&loose, &evil),
+            "the conditions alone would let it in"
+        );
+        assert!(!admits(IssuerKind::Oidc, gitlab, &loose, &evil));
+        assert!(!admits(IssuerKind::Oidc, gitlab, &loose, &ours));
+        let whole = [prefix("sub", "project_path:acme/")];
+        assert!(admits(IssuerKind::Oidc, gitlab, &whole, &ours));
+        assert!(!admits(IssuerKind::Oidc, gitlab, &whole, &evil));
+        // A cluster of their own has one owner, so its older policies stay good.
+        let cluster = [prefix("sub", "system:serviceaccount:ci")];
+        let pod = json!({ "sub": "system:serviceaccount:ci:runner" });
+        assert!(admits(
+            IssuerKind::Oidc,
+            "https://oidc.example.com",
+            &cluster,
+            &pod
+        ));
     }
 
     #[test]
@@ -454,6 +530,55 @@ mod tests {
         assert!(v("repo:acme*").is_err());
         assert!(v("repo:*").is_err());
         assert!(v("repo:acme/api:*").is_ok());
+    }
+
+    #[test]
+    fn a_prefix_on_any_shared_issuer_must_fix_the_owner() {
+        let v = |issuer: &str, val: &str| {
+            validate("k", IssuerKind::Oidc, Some(issuer), "a", &[ci("sub", val)])
+        };
+        for (issuer, loose, closed) in [
+            (
+                "https://gitlab.com",
+                "project_path:acme*",
+                "project_path:acme/*",
+            ),
+            (
+                "https://GitLab.com/",
+                "project_path:*",
+                "project_path:acme/app:*",
+            ),
+            (
+                "https://gitlab.com:443",
+                "project_path:/*",
+                "project_path:acme/app:ref_type:branch:*",
+            ),
+            (
+                "https://app.terraform.io",
+                "organization:acme*",
+                "organization:acme:*",
+            ),
+            (
+                "https://app.eu.terraform.io",
+                "organization::*",
+                "organization:acme:project:x:*",
+            ),
+            (
+                "https://agent.buildkite.com",
+                "org*",
+                "organization:acme:pipeline:*",
+            ),
+        ] {
+            assert_eq!(
+                v(issuer, loose).unwrap_err(),
+                PolicyError::NoSubjectPin,
+                "{issuer} {loose}"
+            );
+            assert!(v(issuer, closed).is_ok(), "{issuer} {closed}");
+        }
+        // An issuer of one customer has no other owner to let in.
+        assert!(v("https://k8s.example", "system:serviceaccount:ci:*").is_ok());
+        assert!(v("https://gitlab.acme.example", "project_path:acme*").is_ok());
     }
 
     #[test]

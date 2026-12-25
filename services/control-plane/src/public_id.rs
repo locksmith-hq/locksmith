@@ -64,6 +64,7 @@ pub enum Kind {
     OAuthFlow,
     Device,
     ServiceAccount,
+    ServiceAccountTrust,
     ScanSource,
     ScanFinding,
     ApiKey,
@@ -83,7 +84,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -124,6 +125,7 @@ impl Kind {
         Self::OAuthFlow,
         Self::Device,
         Self::ServiceAccount,
+        Self::ServiceAccountTrust,
         Self::ScanSource,
         Self::ScanFinding,
         Self::ApiKey,
@@ -172,6 +174,7 @@ impl Kind {
             Self::OAuthFlow => "oaf",
             Self::Device => "dev",
             Self::ServiceAccount => "svc",
+            Self::ServiceAccountTrust => "sat",
             Self::ScanSource => "scs",
             Self::ScanFinding => "fnd",
             Self::ApiKey => "key",
@@ -222,6 +225,7 @@ impl Kind {
             Self::OAuthFlow => "integration_oauth_flows",
             Self::Device => "user_devices",
             Self::ServiceAccount => "service_accounts",
+            Self::ServiceAccountTrust => "service_account_trusts",
             Self::ScanSource => "scan_sources",
             Self::ScanFinding => "scan_findings",
             Self::ApiKey => "api_keys",
@@ -334,6 +338,7 @@ impl Kind {
             "member_id" | "user_id" => Self::User,
             "org_id" => Self::Org,
             "session_id" => Self::Session,
+            "trust_id" => Self::ServiceAccountTrust,
             "api_key_id" | "new_api_key_id" | "via_key_id" => Self::ApiKey,
             "invite_id" => Self::Invite,
             "agent_id" => Self::Agent,
@@ -461,6 +466,7 @@ mod tests {
             include_str!("../migrations/0157_mcp_oauth.sql"),
             include_str!("../migrations/0170_user_devices.sql"),
             include_str!("../migrations/0174_service_accounts.sql"),
+            include_str!("../migrations/0180_service_account_trusts.sql"),
             include_str!("../migrations/0175_secret_scanning.sql"),
             include_str!("../migrations/0176_api_keys.sql"),
         ];

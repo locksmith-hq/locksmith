@@ -6,8 +6,8 @@ use serde::Deserialize;
 use std::sync::Mutex;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{TrayIcon, TrayIconBuilder};
-use tauri::{AppHandle, Manager, Wry};
+use tauri::tray::{TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, WebviewWindow, Wry};
 
 /// What the icon and its menu show.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -77,13 +77,25 @@ fn model(state: &State) -> Vec<Item> {
     m
 }
 
-/// Black on transparent, 36 px (drawn at 18 pt): macOS tints it for the menu bar.
+/// Seen on a dark bar as well as on a light one.
+const TEAL: [u8; 3] = [20, 152, 140];
+
+/// Black on transparent, 36 px (drawn at 18 pt): macOS tints it for the menu bar. Other systems draw it as it is, often on
+/// a black bar, so there it is teal.
 fn icon(state: &State) -> tauri::Result<Image<'static>> {
-    Image::from_bytes(match state {
+    let black = Image::from_bytes(match state {
         State::Online(w) if w.is_empty() => include_bytes!("../icons/tray/idle.png"),
         State::Online(_) => include_bytes!("../icons/tray/waiting.png"),
         State::Offline | State::SignedOut => include_bytes!("../icons/tray/offline.png"),
-    })
+    })?;
+    if cfg!(target_os = "macos") {
+        return Ok(black);
+    }
+    let mut rgba = black.rgba().to_vec();
+    for px in rgba.as_chunks_mut::<4>().0 {
+        px[..3].copy_from_slice(&TEAL);
+    }
+    Ok(Image::new_owned(rgba, black.width(), black.height()))
 }
 
 fn menu(app: &AppHandle, state: &State) -> tauri::Result<Menu<Wry>> {
@@ -100,6 +112,22 @@ fn menu(app: &AppHandle, state: &State) -> tauri::Result<Menu<Wry>> {
     Ok(menu)
 }
 
+/// Gives `window` the keyboard each time it comes on screen. On Linux Tauri drops a `set_focus` that arrives before the
+/// window is there, so one right after `show` does nothing.
+pub fn focus_when_shown(window: &WebviewWindow) -> tauri::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::{GtkWindowExt, WidgetExtManual};
+        window.gtk_window()?.connect_map_event(|w, _| {
+            w.present();
+            gtk::glib::Propagation::Proceed
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
+    Ok(())
+}
+
 pub fn show_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -114,14 +142,20 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// `open_page` shows the window on a page, by its name.
-    pub fn new(app: &AppHandle, open_page: fn(&AppHandle, &str)) -> tauri::Result<Self> {
+    /// `open_page` shows the window on a page, by its name. `on_click` hears the clicks on the icon; its menu opens with
+    /// the other button.
+    pub fn new(
+        app: &AppHandle,
+        open_page: fn(&AppHandle, &str),
+        on_click: fn(&AppHandle, &TrayIconEvent),
+    ) -> tauri::Result<Self> {
         let state = State::default();
         let icon = TrayIconBuilder::with_id("main")
             .tooltip("Locksmith")
             .icon_templated(icon(&state)?)
             .menu(&menu(app, &state)?)
-            .show_menu_on_left_click(true)
+            .show_menu_on_left_click(false)
+            .on_tray_icon_event(move |icon, e| on_click(icon.app_handle(), &e))
             .on_menu_event(move |app, e| match e.id().as_ref() {
                 "open" => show_window(app),
                 "quit" => app.exit(0),

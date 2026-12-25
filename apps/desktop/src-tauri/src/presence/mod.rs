@@ -56,6 +56,11 @@ pub enum Outcome {
 /// One question at a time, so the one on screen is the one the user reads.
 static ASKING: Mutex<()> = Mutex::new(());
 
+/// Whether a request is being approved right now, the system's question included.
+pub fn is_asking() -> bool {
+    matches!(ASKING.try_lock(), Err(TryLockError::WouldBlock))
+}
+
 fn approve_with(session: &Session, asker: &dyn Ask, id: &str, pass: Pass) -> Result<Outcome> {
     let _one = match ASKING.try_lock() {
         Ok(guard) => guard,
@@ -194,10 +199,12 @@ async fn approve(
     id: String,
     pass: Pass,
 ) -> Result<Outcome> {
-    run(app, session, move |s| {
+    let outcome = run(app.clone(), session, move |s| {
         approve_with(s, &system::System, &id, pass)
     })
-    .await
+    .await;
+    crate::panel::take_back_focus(&app);
+    outcome
 }
 
 #[tauri::command]

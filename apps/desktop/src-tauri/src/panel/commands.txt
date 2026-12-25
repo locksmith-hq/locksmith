@@ -1,0 +1,3 @@
+# Commands of `panel`, called from the panel and nowhere else.
+close
+open_window

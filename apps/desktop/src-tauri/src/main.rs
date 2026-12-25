@@ -1,7 +1,7 @@
 //! The Locksmith desktop app: what agents do on this computer, and the user's answer when one asks.
 //!
 //! The window is a webview that holds no token and no secret. Everything it may do is a command below or in one of the
-//! parts (`agents`, `findings`, `presence`, `settings`), each a Tauri plugin in its own folder. Nothing secret is
+//! parts (`agents`, `findings`, `panel`, `presence`, `settings`), each a Tauri plugin in its own folder. Nothing secret is
 //! stored on this computer but the sign-in, in the OS keystore ([`session`]).
 
 // No console window on Windows release builds.
@@ -13,6 +13,7 @@ mod error;
 mod findings;
 mod http;
 mod live;
+mod panel;
 mod presence;
 mod session;
 mod settings;
@@ -143,6 +144,7 @@ fn main() {
         }))
         .plugin(agents::init())
         .plugin(findings::init())
+        .plugin(panel::init(open_page))
         .plugin(presence::init())
         .plugin(settings::init())
         .plugin(settings::login_item())
@@ -157,7 +159,11 @@ fn main() {
         ])
         .setup(|app| {
             let handle = app.handle();
-            app.manage(tray::Tray::new(handle, open_page)?);
+            app.manage(tray::Tray::new(handle, open_page, panel::on_tray_event)?);
+            panel::create(handle)?;
+            if let Some(window) = app.get_webview_window("main") {
+                tray::focus_when_shown(&window)?;
+            }
             settings::first_run(handle);
             if !std::env::args().any(|a| a == settings::IN_MENU_BAR) {
                 tray::show_window(handle);
@@ -167,6 +173,7 @@ fn main() {
         })
         // Closing the window leaves the app in the menu bar; "Quit Locksmith" is in its menu.
         .on_window_event(|w, e| {
+            panel::on_window_event(w, e);
             if let WindowEvent::CloseRequested { api, .. } = e {
                 let _ = w.hide();
                 api.prevent_close();

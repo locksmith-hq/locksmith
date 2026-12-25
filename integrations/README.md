@@ -53,8 +53,17 @@ and puts back what was removed. Three things differ from `smith init`:
   never write the approval.
 - Cline runs one script per event. A script that is there already is kept and still answers.
 
+Known gaps:
+
+- `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, `COPILOT_HOME`, `CLINE_DIR` and `XDG_CONFIG_HOME` are
+  followed when the process that does the set-up has them. An app started from the desktop often does
+  not get variables that are set only for the terminal. The agent then reads a folder we did not write
+  to, and has no hook.
+- The MCP server is started with `--agent <id>`. `locksmith-mcp` does not use it yet.
+
 Tried on 2026-12-25 with Claude Code 2.1.358, Codex 0.180.0 (its approval step skipped with its own flag), Gemini CLI 0.74.1,
-Copilot CLI 1.0.129, OpenCode 1.19.6 and Cline 3.0.77 on Linux: each one refused to show a `.env` file.
+Copilot CLI 1.0.129, OpenCode 1.19.6 and Cline 3.0.77 on Linux:
+none sent the value in a `.env` file to the model.
 
 ## Supported agents
 

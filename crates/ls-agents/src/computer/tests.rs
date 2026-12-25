@@ -208,6 +208,54 @@ fn an_old_or_doubled_entry_becomes_one_current_entry() {
 }
 
 #[test]
+fn an_old_entry_is_replaced_where_it_is() {
+    let lab = Lab::new();
+    let theirs = json!({"hooks": [{"type": "command", "command": "mine"}]});
+    let old =
+        json!({"hooks": [{"type": "command", "command": "'/old/'smith hook codex PreToolUse"}]});
+    lab.write(
+        ".codex/hooks.json",
+        &json!({"hooks": {"PreToolUse": [old, theirs]}}).to_string(),
+    );
+    lab.set_up(Agent::Codex);
+    let v = lab.json(".codex/hooks.json");
+    let groups = v["hooks"]["PreToolUse"].as_array().unwrap();
+    assert_eq!(groups.len(), 2, "{v:#}");
+    assert!(groups[0].to_string().contains("Tom"));
+    // Codex keeps the user's approval of this one under its position.
+    assert_eq!(groups[1], theirs);
+}
+
+#[test]
+fn a_moved_settings_folder_is_used() {
+    let lab = Lab::new();
+    let root = lab.home.dir.clone();
+    let home = Home::with(root.clone(), |name| match name {
+        "CLINE_DIR" => Some("not/a/full/path".into()),
+        _ => Some(root.join(name).into()),
+    });
+    for a in ALL {
+        assert_eq!(set_up(&home, a, &lab.programs).failed, [], "{a:?}");
+    }
+    for path in [
+        "CLAUDE_CONFIG_DIR/settings.json",
+        "CLAUDE_CONFIG_DIR/.claude.json",
+        "CODEX_HOME/hooks.json",
+        "CODEX_HOME/config.toml",
+        "GEMINI_CLI_HOME/.gemini/settings.json",
+        "COPILOT_HOME/hooks/locksmith.json",
+        "COPILOT_HOME/mcp-config.json",
+        ".cline/hooks/PreToolUse",
+        "XDG_CONFIG_HOME/opencode/opencode.json",
+    ] {
+        assert!(lab.text(path).contains("smith"), "{path}");
+    }
+    for path in [".claude", ".claude.json", ".codex", ".gemini", ".copilot"] {
+        assert!(!root.join(path).exists(), "{path}");
+    }
+}
+
+#[test]
 fn a_removed_hook_and_server_come_back() {
     let lab = Lab::new();
     lab.set_up(Agent::Cursor);
@@ -279,6 +327,19 @@ fn the_hook_runs_smith_and_steps_aside_when_it_is_gone() {
     let gone = |a: Agent| sh(&lab.programs.hook(a, a.events()[0]), "a secret");
     assert_eq!(gone(Agent::ClaudeCode), (0, String::new()));
     assert_eq!(gone(Agent::Cursor), (0, "{}".to_owned()));
+
+    // More than a pipe holds: the write fails if nothing reads it, and OpenCode's plugin blocks
+    // on that.
+    for a in ALL {
+        let mut c = Command::new("sh")
+            .args(["-c", &lab.programs.hook(a, a.events()[0])])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let wrote = c.stdin.take().unwrap().write_all(&[b'x'; 1 << 20]);
+        assert!(wrote.is_ok() && c.wait().unwrap().success(), "{a:?}");
+    }
 }
 
 #[test]

@@ -17,9 +17,12 @@
 
 use crate::{Agent, json_entry, kiro_file, opencode_plugin_with, versioned};
 use jsonc_parser::ParseOptions;
-use jsonc_parser::cst::{CstArray, CstInputValue, CstNode, CstObject, CstRootNode};
+use jsonc_parser::cst::{
+    CstArray, CstContainerNode, CstInputValue, CstNode, CstObject, CstRootNode,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::ffi::OsString;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -37,25 +40,42 @@ const BEFORE: &str = ".before-locksmith";
 pub struct Home {
     dir: PathBuf,
     config: PathBuf,
+    claude: PathBuf,
+    /// Beside Claude Code's folder, or in it when the folder was moved.
+    claude_json: PathBuf,
+    codex: PathBuf,
+    gemini: PathBuf,
+    copilot: PathBuf,
+    cline: PathBuf,
 }
 
 impl Home {
-    /// The home folder of the user who runs this process.
+    /// The home folder of the user who runs this process, and the agents' folders where this
+    /// process's environment moves them. An app started from the desktop often does not get the
+    /// variables a user sets for the terminal.
     pub fn of_user() -> Option<Home> {
         let dir = std::env::home_dir().filter(|d| d.is_absolute())?;
-        let mut home = Home::at(dir);
-        if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from)
-            && x.is_absolute()
-        {
-            home.config = x;
-        }
-        Some(home)
+        Some(Home::with(dir, |name| std::env::var_os(name)))
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> Home {
-        let dir = dir.into();
+        Home::with(dir.into(), |_| None)
+    }
+
+    fn with(dir: PathBuf, var: impl Fn(&str) -> Option<OsString>) -> Home {
+        let moved = |name| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
+        let or = |name, usual: &str| moved(name).unwrap_or_else(|| dir.join(usual));
         Home {
-            config: dir.join(".config"),
+            config: or("XDG_CONFIG_HOME", ".config"),
+            claude: or("CLAUDE_CONFIG_DIR", ".claude"),
+            claude_json: moved("CLAUDE_CONFIG_DIR")
+                .unwrap_or_else(|| dir.clone())
+                .join(".claude.json"),
+            codex: or("CODEX_HOME", ".codex"),
+            // This one names the folder that holds `.gemini`.
+            gemini: or("GEMINI_CLI_HOME", "").join(".gemini"),
+            copilot: or("COPILOT_HOME", ".copilot"),
+            cline: or("CLINE_DIR", ".cline"),
             dir,
         }
     }
@@ -76,13 +96,13 @@ impl Home {
     /// The file our hook goes into.
     fn hooks(&self, a: Agent) -> PathBuf {
         match a {
-            Agent::ClaudeCode => self.dir.join(".claude/settings.json"),
+            Agent::ClaudeCode => self.claude.join("settings.json"),
             Agent::Cursor => self.dir.join(".cursor/hooks.json"),
-            Agent::Codex => self.dir.join(".codex/hooks.json"),
-            Agent::GeminiCli => self.dir.join(".gemini/settings.json"),
-            Agent::Copilot => self.dir.join(".copilot/hooks/locksmith.json"),
+            Agent::Codex => self.codex.join("hooks.json"),
+            Agent::GeminiCli => self.gemini.join("settings.json"),
+            Agent::Copilot => self.copilot.join("hooks/locksmith.json"),
             Agent::Windsurf => self.config.join("devin/config.json"),
-            Agent::Cline => self.dir.join(".cline/hooks/PreToolUse"),
+            Agent::Cline => self.cline.join("hooks/PreToolUse"),
             Agent::OpenCode => self.config.join("opencode/plugins/locksmith.js"),
             Agent::Kiro => self.dir.join(".kiro/hooks/locksmith.json"),
         }
@@ -92,12 +112,12 @@ impl Home {
     fn mcp(&self, a: Agent) -> Vec<(PathBuf, Servers)> {
         let one = |p: PathBuf| vec![(p, Servers::Plain)];
         match a {
-            Agent::ClaudeCode => vec![(self.dir.join(".claude.json"), Servers::Typed)],
+            Agent::ClaudeCode => vec![(self.claude_json.clone(), Servers::Typed)],
             Agent::Cursor => one(self.dir.join(".cursor/mcp.json")),
-            Agent::Codex => vec![(self.dir.join(".codex/config.toml"), Servers::Toml)],
-            Agent::GeminiCli => one(self.dir.join(".gemini/settings.json")),
+            Agent::Codex => vec![(self.codex.join("config.toml"), Servers::Toml)],
+            Agent::GeminiCli => one(self.gemini.join("settings.json")),
             Agent::Copilot => {
-                let mut files = vec![(self.dir.join(".copilot/mcp-config.json"), Servers::Copilot)];
+                let mut files = vec![(self.copilot.join("mcp-config.json"), Servers::Copilot)];
                 let code = self.vscode();
                 if code.is_dir() {
                     files.push((code.join("mcp.json"), Servers::VsCode));
@@ -105,9 +125,7 @@ impl Home {
                 files
             }
             Agent::Windsurf => one(self.config.join("devin/mcp_config.json")),
-            Agent::Cline => one(self
-                .dir
-                .join(".cline/data/settings/cline_mcp_settings.json")),
+            Agent::Cline => one(self.cline.join("data/settings/cline_mcp_settings.json")),
             Agent::OpenCode => {
                 let dir = self.config.join("opencode");
                 let jsonc = dir.join("opencode.jsonc");
@@ -168,13 +186,15 @@ impl Programs {
             Agent::Cursor | Agent::Cline => "echo '{}'; ",
             _ => "",
         };
+        // Without `smith` the input is still read: an agent may take a closed pipe for a failure.
         format!(
-            "[ -x {smith} ] || {{ {answer}exit 0; }}; {smith} hook {} {event}",
+            "[ -x {smith} ] || {{ cat >/dev/null; {answer}exit 0; }}; {smith} hook {} {event}",
             a.id()
         )
     }
 
-    /// The arguments of `locksmith-mcp`: the agent it speaks for.
+    /// The arguments of `locksmith-mcp`: the agent it speaks for. A version that does not know
+    /// `--agent` ignores it.
     fn args(a: Agent) -> [&'static str; 2] {
         ["--agent", a.id()]
     }
@@ -347,6 +367,14 @@ fn edit_hooks(a: Agent, old: &str, programs: Option<&Programs>) -> Result<String
                 if ours.len() == 1 && ours[0].to_serde_value().as_ref() == Some(&want) {
                     continue;
                 }
+                // In its place when it can be: Codex knows the user's approvals of the hooks
+                // after ours by their position.
+                if let [CstNode::Container(CstContainerNode::Object(o))] = &ours[..]
+                    && alone(o)
+                {
+                    o.clone().replace_with(input(&want));
+                    continue;
+                }
                 take_out(&list, &mark(a));
                 list.append(input(&want));
             }
@@ -366,6 +394,13 @@ fn edit_hooks(a: Agent, old: &str, programs: Option<&Programs>) -> Result<String
         prop.remove();
     }
     Ok(root.to_string())
+}
+
+/// Whether an entry with our handler holds no other one.
+fn alone(entry: &CstObject) -> bool {
+    entry
+        .array_value("hooks")
+        .is_none_or(|h| h.elements().len() == 1)
 }
 
 /// Remove our handlers from an event's list. A group that also holds somebody else's stays.
@@ -474,7 +509,7 @@ fn hooks_off(home: &Home, a: Agent) -> bool {
     };
     match a {
         Agent::ClaudeCode => json(home.hooks(a))["disableAllHooks"] == true,
-        Agent::Copilot => json(home.dir.join(".copilot/settings.json"))["disableAllHooks"] == true,
+        Agent::Copilot => json(home.copilot.join("settings.json"))["disableAllHooks"] == true,
         Agent::GeminiCli => {
             let v = json(home.hooks(a));
             v["hooksConfig"]["enabled"] == false
@@ -490,7 +525,7 @@ fn hooks_off(home: &Home, a: Agent) -> bool {
 }
 
 fn codex_config(home: &Home) -> Option<toml::Table> {
-    toml::from_str(&read(&home.dir.join(".codex/config.toml")).ok()??).ok()
+    toml::from_str(&read(&home.codex.join("config.toml")).ok()??).ok()
 }
 
 /// Whether Codex has the user's approval of our hooks, as they are now, on record. Only the user

@@ -152,6 +152,7 @@ export const SECTIONS: NavSection[] = [
         items: [
           { route: "/reference/cli/" },
           { route: "/reference/http-api/" },
+          { route: "/reference/api-keys/" },
           { route: "/reference/integrations/" },
           { route: "/reference/docs-for-agents/" },
           { route: "/reference/releases/" },

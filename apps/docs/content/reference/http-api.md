@@ -33,9 +33,11 @@ Send a bearer token in the `Authorization` header:
 
 ```bash
 curl -s https://locksmith.example.com/v1/projects \
-  -H "Authorization: Bearer $TOKEN"
+  -H "Authorization: Bearer $LOCKSMITH_API_KEY"
 ```
 
+- **Your own script or tool** uses an [API key](api-keys.md). It acts as you, in one workspace, with the access you gave
+  it.
 - **A person** uses an access token from the install's sign-in issuer (OIDC). A request acts in the workspace it names in the
   `X-Locksmith-Org` header (its public id, `org_...`). A request that names none acts in the person's default workspace
   (the one they last switched to in the console, or set with `PUT /v1/me/workspace`), or another they belong to. A person in no workspace gets `409` with the problem type `no-workspace`.

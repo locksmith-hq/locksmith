@@ -49,7 +49,7 @@ import { localDate } from "./time";
 const AREAS: { area: string; title: string; levels: string[]; workspace?: boolean }[] = [
   { area: "projects", title: "Projects and environments", levels: ["none", "view", "change"] },
   { area: "secrets", title: "Secrets", levels: ["none", "view", "change_only", "change"] },
-  { area: "agent_access", title: "Agent access", levels: ["none", "view", "change"] },
+  { area: "agent_access", title: "Agent access", levels: ["none", "view", "change"], workspace: true },
   { area: "agent_setup", title: "Agent setup", levels: ["none", "view"], workspace: true },
   { area: "users", title: "Users", levels: ["none", "view"], workspace: true },
   { area: "audit_log", title: "Audit log", levels: ["none", "view"], workspace: true },
@@ -538,8 +538,8 @@ function NewApiKey({ rules, onClose }: { rules: ApiKeyRules; onClose: (made: boo
                 ) : (
                   !everywhere && (
                     <FieldDescription>
-                      Agent setup, users and the audit log cover the whole workspace, so they need a key for all your
-                      projects.
+                      The other areas (agents, users and the audit log) cover the whole workspace, so they need a key
+                      for all your projects.
                     </FieldDescription>
                   )
                 )}

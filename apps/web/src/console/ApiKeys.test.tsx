@@ -108,7 +108,10 @@ test("a new key is made from the three steps and shown once", async () => {
   await press("Next");
   // Areas of the whole workspace are not offered to a key for chosen projects.
   expect(await screen.findByRole("combobox", { name: "Secrets access" })).toBeVisible();
-  expect(screen.queryByRole("combobox", { name: "Users access" })).toBeNull();
+  expect(screen.getAllByRole("combobox").map((c) => c.getAttribute("aria-label"))).toEqual([
+    "Projects and environments access",
+    "Secrets access",
+  ]);
   await press("Create key");
   expect(await screen.findByLabelText("API key for nightly")).toHaveValue("lsuk_made_once");
   const input = api.createApiKey.mock.calls[0]![0];

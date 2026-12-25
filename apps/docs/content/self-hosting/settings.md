@@ -32,7 +32,7 @@ Set these in `.env` next to `compose.yaml`. The compose file passes them to the 
 | Setting | Default | Meaning |
 |---|---|---|
 | `POSTGRES_PASSWORD` *secret* | none: required | The database password. Letters and digits only, because it goes into a URL. Make one with `openssl rand -hex 24`. Keep it with your backups: a restored database expects it. |
-| `LOCKSMITH_VERSION` | the release the compose file came from | The image tag of `locksmith` and `locksmith-keycloak`. Set it to move to another release (see Upgrade). |
+| `LOCKSMITH_VERSION` | the release the compose file came from | The image tag of `locksmith` and `locksmith-keycloak`. To move to another release, download its `compose.yaml` too (see Upgrade). |
 | `LOCKSMITH_URL` | `http://localhost:8080` | The address users open: the web console and the API, on one origin. Becomes the server's `LOCKSMITH_CONSOLE_URL`, starts the setup link, and is written into the sign-in realm on the first start. |
 | `LOCKSMITH_AUTH_URL` | `http://localhost:8180` | The address of the sign-in service as the browser reaches it. Becomes Keycloak's hostname and the issuer the server checks tokens against. |
 | `LOCKSMITH_GATEWAY_URL` | `http://localhost:8081` | The gateway's address as agents and MCP clients reach it. The console shows it in the command that connects an agent. The server calls the gateway at `LOCKSMITH_GATEWAY_INTERNAL_URL` instead when that is set (compose sets it to `http://gateway:8081`). |

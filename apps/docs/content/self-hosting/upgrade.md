@@ -12,9 +12,9 @@ it starts, so an upgrade is a pull and a restart.
 
 1. [Back up](backup.md) the database and the `data` volume.
 2. Read the release notes of every release between yours and the new one.
-3. Point the install at the new release, in one of two ways:
-   - set `LOCKSMITH_VERSION` in `.env` to the new version (for example `LOCKSMITH_VERSION=0.1.1`), or
-   - download `compose.yaml` from the new release over the old one, and leave `LOCKSMITH_VERSION` unset.
+3. Download `compose.yaml` from the new release over the old one. It names the release's images and adds the services
+   a new release needs. Keep your own changes in `.env` and `compose.override.yaml`. If `.env` sets
+   `LOCKSMITH_VERSION`, change it to the new version (for example `LOCKSMITH_VERSION=0.1.1`) or remove it.
 4. Pull and restart:
 
    ```sh
@@ -36,6 +36,10 @@ migration fails, the server does not become healthy and its log repeats why (`do
 ## Notes for some upgrades
 
 ### From 0.1.x
+
+Download the new `compose.yaml` too, not only the new version number: releases after 0.1.1 add Valkey, which keeps
+agents' short-lived credentials across restarts. With the old file everything else works, but an agent that asks for a
+short-lived credential gets `short_lived_unavailable`, until you replace the file and run `docker compose up -d`.
 
 The first start takes away the database logins that earlier releases left with development passwords from
 Locksmith's source (`locksmith_owner`, `audit_verifier`). The compose bundle and the Helm chart do this by themselves.

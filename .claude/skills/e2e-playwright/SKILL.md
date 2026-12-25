@@ -48,7 +48,7 @@ Name each part by one question (the README has the details):
 | Tier | when it runs | a tag, picked by the CI trigger | untagged (fast), `@slow` |
 
 `just e2e [stack] [playwright args]`: `just e2e`, `just e2e dev --project=gateway`, `just e2e selfhost`. In CI the `e2e`
-workflow runs everything on the dev stack after every merge to main and nightly; a pull request with the `e2e` label
+workflow runs everything on the dev stack on the newest merge to main and nightly; a pull request with the `e2e` label
 runs the fast tier (`web`, `mobile`, `api`, no `@slow`). A new test that needs the gateway, or takes a minute, is
 main-only by its project or its `@slow` tag; never add a workflow per suite.
 

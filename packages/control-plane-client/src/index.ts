@@ -128,10 +128,10 @@ export type ProjectRole = ProjectRoles["projects"][number]["role"];
 /** A built-in policy and whether the workspace enforces it (GP-1 to GP-7). */
 export type Policy = components["schemas"]["Policy"];
 export type PolicyKey = components["schemas"]["PolicyKey"];
-/** Production access on one project, for one member or one group. */
 export type Comparison = components["schemas"]["Comparison"];
 export type ComparisonPatch = components["schemas"]["ComparisonPatch"];
 export type EnvironmentComparison = components["schemas"]["EnvironmentComparison"];
+/** Production access on one project, for one member or one group. */
 export type ProductionAccess = components["schemas"]["ProductionAccess"];
 export type ProductionAccessList = components["schemas"]["ProductionAccessList"];
 export type NewProductionAccess = components["schemas"]["NewProductionAccess"];

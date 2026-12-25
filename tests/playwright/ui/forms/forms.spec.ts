@@ -82,6 +82,27 @@ const FORMS: Form[] = [
       await measure();
     },
   },
+  {
+    file: "ApiKeys.tsx",
+    name: "New API key",
+    at: "#/account",
+    open: ["New API key"],
+    fill: async (form, _page, measure) => {
+      await form.getByLabel("Name").fill("nightly");
+      await next(form);
+      await form.getByRole("radio", { name: "Chosen projects" }).click();
+      await measure();
+      await form.getByRole("radio", { name: "All my projects" }).click();
+      await next(form);
+      await measure();
+    },
+  },
+  {
+    file: "ApiKeys.tsx",
+    name: "Replace an API key",
+    at: "#/account",
+    open: ["Actions for laptop scripts", "Replace"],
+  },
   { file: "AgentPlatforms.tsx", name: "Add platform", at: "#/access/platforms", open: ["Add platform"] },
   {
     file: "AgentLimits.tsx",

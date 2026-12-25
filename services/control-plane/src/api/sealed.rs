@@ -483,6 +483,10 @@ pub async fn create(
     ApiPath((project_id, environment_id, secret_id)): ApiPath<(Uuid, Uuid, Uuid)>,
     ApiJson(input): ApiJson<NewSealedVersion>,
 ) -> Result<Response, ApiError> {
+    // A service binds the secret to its host, and where a value is sent is never an API key's to decide.
+    if org.held.key().is_some() && input.service.is_some() {
+        return Err(ApiError::not_with_api_key());
+    }
     let input = check(input)?;
     let org_id = org.org_id;
     let access = state.access(org);

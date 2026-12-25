@@ -536,19 +536,22 @@ pub struct AgentBlock {
 }
 
 /// Whether a block in force stays when another is placed over it: one that somebody else (`$by` is not `$me`) set,
-/// for a caller without `holds.manage` (`$lifts`). It then only gets longer, and stays theirs to lift.
+/// for a caller without `holds.manage` (`$lifts`). It then only gets longer, and stays theirs to lift. An API key
+/// (`$key`) keeps every block, its own user's too: an agent that got hold of the key must not end its own block.
 macro_rules! kept_block {
-    ($until:literal, $by:literal, $me:literal, $lifts:literal) => {
+    ($until:literal, $by:literal, $me:literal, $lifts:literal, $key:literal) => {
         concat!(
             "(NOT ",
             $lifts,
             "::boolean AND ",
             $until,
-            " > now() AND ",
+            " > now() AND (",
+            $key,
+            "::boolean OR ",
             $by,
             " IS DISTINCT FROM ",
             $me,
-            "::uuid)"
+            "::uuid))"
         )
     };
 }
@@ -610,6 +613,7 @@ pub async fn block(
     // The body is checked after who may block: a member who may not gets 403, never 400.
     let now = OffsetDateTime::now_utc();
     let roles = state.roles().clone();
+    let by_key = org.held.key().is_some();
     let until = state
         .db()
         .with_org(org, move |c| {
@@ -626,8 +630,8 @@ pub async fn block(
                 let (at, interval) = block_end(input, now)?;
                 let row = sql::query(concat!(
                     "UPDATE agents a SET \
-                       blocked_until = CASE WHEN ", kept_block!("a.blocked_until", "a.blocked_by", "$4", "$5"), " THEN GREATEST(a.blocked_until, n.until) ELSE n.until END, \
-                       blocked_by = CASE WHEN ", kept_block!("a.blocked_until", "a.blocked_by", "$4", "$5"), " THEN a.blocked_by ELSE $4 END \
+                       blocked_until = CASE WHEN ", kept_block!("a.blocked_until", "a.blocked_by", "$4", "$5", "$6"), " THEN GREATEST(a.blocked_until, n.until) ELSE n.until END, \
+                       blocked_by = CASE WHEN ", kept_block!("a.blocked_until", "a.blocked_by", "$4", "$5", "$6"), " THEN a.blocked_by ELSE $4 END \
                      FROM (SELECT CASE WHEN $2::timestamptz IS NOT NULL THEN $2 \
                        WHEN $3::text IS NOT NULL THEN now() + $3::interval \
                        ELSE 'infinity'::timestamptz END AS until) n \
@@ -639,6 +643,7 @@ pub async fn block(
                 .bind(interval)
                 .bind(org.user)
                 .bind(org.has(Permission::HoldsManage))
+                .bind(by_key)
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;
@@ -787,6 +792,7 @@ pub async fn block_member(
     // The body is checked after who may block: a member who may not gets 403, never 400.
     let now = OffsetDateTime::now_utc();
     let roles = state.roles().clone();
+    let by_key = org.held.key().is_some();
     let until = state
         .db()
         .with_org(org, move |c| {
@@ -796,10 +802,22 @@ pub async fn block_member(
                 let (at, interval) = block_end(input, now)?;
                 let row = sql::query(concat!(
                     "UPDATE memberships m SET agents_blocked_until = CASE WHEN ",
-                    kept_block!("m.agents_blocked_until", "m.agents_blocked_by", "$5", "$6"),
+                    kept_block!(
+                        "m.agents_blocked_until",
+                        "m.agents_blocked_by",
+                        "$5",
+                        "$6",
+                        "$7"
+                    ),
                     " THEN GREATEST(m.agents_blocked_until, n.until) ELSE n.until END, \
                      agents_blocked_by = CASE WHEN ",
-                    kept_block!("m.agents_blocked_until", "m.agents_blocked_by", "$5", "$6"),
+                    kept_block!(
+                        "m.agents_blocked_until",
+                        "m.agents_blocked_by",
+                        "$5",
+                        "$6",
+                        "$7"
+                    ),
                     " THEN m.agents_blocked_by ELSE $5 END \
                      FROM (SELECT CASE WHEN $3::timestamptz IS NOT NULL THEN $3 \
                        WHEN $4::text IS NOT NULL THEN now() + $4::interval \
@@ -814,6 +832,7 @@ pub async fn block_member(
                 .bind(interval)
                 .bind(org.user)
                 .bind(org.has(Permission::HoldsManage))
+                .bind(by_key)
                 .fetch_optional(&mut *c)
                 .await?
                 .ok_or_else(ApiError::not_found)?;

@@ -192,7 +192,7 @@ if n != 1:
 ' "$ARTIFACT_DIR/status.json" || { echo "session check failed" >&2; exit 1; }
 
 # Audit ledger: each client that ran must have a BLOCKED / DENY / attestation row naming its exe.
-printf '%s\n' "$pw" | "$smith" --passphrase-stdin audit ls --json --limit 100 >"$ARTIFACT_DIR/audit.json"
+"$smith" --passphrase-stdin audit ls --json --limit 100 >"$ARTIFACT_DIR/audit.json" <<<"$pw"
 python3 -I -c '
 import json, sys
 events = json.load(open(sys.argv[1]))["events"]

@@ -35,6 +35,7 @@ beforeEach(() => {
         void emit("signed-out");
       }
       if (command === "choose_workspace") session = { ...session, workspace: a.id! };
+      if (command === "plugin:findings|found") return { at: 0, files: 0, left_out: [], findings: [] };
       if (command === "api" && a.path!.startsWith("/v1/orgs"))
         return { status: orgs.status, body: JSON.stringify(orgs.body) };
       if (command === "api") return { status: 200, body: JSON.stringify({ items: [], email: "dana@acme.example" }) };

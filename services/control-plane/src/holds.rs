@@ -419,6 +419,8 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         (Method::DELETE, "/v1/orgs/current/members/*/agent-block"),
         (Method::DELETE, "/v1/orgs/current/members/*"),
         (Method::DELETE, "/v1/orgs/current/invites/*"),
+        (Method::DELETE, "/v1/api-keys/*"),
+        (Method::POST, "/v1/api-keys/revoke"),
         (Method::DELETE, "/v1/shares/*"),
         (Method::DELETE, "/v1/agents/*/grants/*"),
         (Method::DELETE, "/v1/access-grants/*"),

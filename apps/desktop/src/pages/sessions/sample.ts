@@ -52,12 +52,6 @@ export default {
       session("se_3", "agt_claude", "Claude Code", "expired", 190, 31),
     ],
   },
-  "GET /v1/secrets": {
-    items: [
-      { id: "sec_1", name: "STRIPE_SECRET_KEY" },
-      { id: "sec_2", name: "GITHUB_TOKEN" },
-    ],
-  },
   "GET /v1/audit/events": {
     items: [
       event(

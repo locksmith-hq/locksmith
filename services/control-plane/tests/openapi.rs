@@ -275,7 +275,9 @@ fn no_secret_field_in_any_response_schema() {
         );
     }
 
-    const ALLOWED: [(&str, &str); 8] = [
+    const ALLOWED: [(&str, &str); 9] = [
+        // An API key, once: when its user makes or replaces it.
+        ("CreatedApiKey", "key"),
         ("AgentEnrollment", "enrollment_secret"),
         ("AgentToken", "access_token"),
         // The 15-minute token a CI job gets for its platform's identity token.
@@ -488,6 +490,8 @@ const NO_TOKEN: &[&str] = &[
     "preview_invite",
     "check_share",
     "open_share",
+    // The key in the body is what it is about, and whoever found it has nothing else.
+    "revoke_found_api_key",
     // The operator in a cluster: its token stays there, and only a hash of it comes with the request.
     "pull_kubernetes_secrets",
     "reset_password",

@@ -136,8 +136,6 @@ export const LOGO_IMAGES: readonly InlineImage[] = [
 export interface LayoutProps {
   /** The line an inbox shows next to the subject. */
   preview: string;
-  /** A short tag beside the logo, for example a workspace name or "SaaS Management". */
-  tag?: string | undefined;
   /** Why the person gets this email, and where to change it. */
   footer: ReactNode;
   children?: ReactNode;
@@ -146,7 +144,7 @@ export interface LayoutProps {
 /** A long name with no spaces (a host, a secret) breaks instead of widening the email past a phone's screen. */
 const wrap: CSSProperties = { overflowWrap: "anywhere", wordBreak: "break-word" };
 
-export function Layout({ preview, tag, footer, children }: LayoutProps) {
+export function Layout({ preview, footer, children }: LayoutProps) {
   return h(
     Html,
     { lang: "en" },
@@ -179,25 +177,6 @@ export function Layout({ preview, tag, footer, children }: LayoutProps) {
             alt: "Locksmith",
             style: { display: "block", border: 0 },
           }),
-          tag
-            ? h(
-                Text,
-                {
-                  className: "ls-muted",
-                  style: {
-                    margin: "10px 0 0",
-                    fontFamily: mono,
-                    fontSize: 11,
-                    lineHeight: "16px",
-                    letterSpacing: "0.08em",
-                    textTransform: "uppercase",
-                    color: c.mutedForeground,
-                    ...wrap,
-                  },
-                },
-                tag,
-              )
-            : null,
         ),
         h(
           Section,
@@ -346,6 +325,37 @@ export function linkStyle(strong = false): { className: string; style: CSSProper
 }
 
 /** The one button of an email: the console's primary button. */
+/** A code to type in or copy: large, on its own, and selected whole by one click. Its spacing is not part of the text. */
+export function Code({ children }: { children: string }) {
+  return h(
+    Section,
+    {
+      className: "ls-well",
+      style: { marginTop: 20, backgroundColor: c.muted, borderRadius: 6, padding: "20px 12px", textAlign: "center" },
+    },
+    h(
+      Text,
+      {
+        className: "ls-fg",
+        style: {
+          margin: 0,
+          // The space after the last digit, so the code stays centred.
+          paddingLeft: "0.22em",
+          fontFamily: mono,
+          fontSize: 36,
+          lineHeight: "44px",
+          fontWeight: 500,
+          letterSpacing: "0.22em",
+          whiteSpace: "nowrap",
+          userSelect: "all",
+          color: c.foreground,
+        },
+      },
+      children,
+    ),
+  );
+}
+
 export function Action({ href, children }: { href: string; children?: ReactNode }) {
   return h(
     Section,

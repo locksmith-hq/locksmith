@@ -17,7 +17,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::mailer::{InlineImage, OutboundMail};
-use super::{ActorType, Described, Kind, Level, Payload, describe};
+use super::{Described, Kind, Level, Payload, describe};
 
 const TEMPLATE: &str = include_str!("email_template.json");
 /// What the button says when nothing more exact fits.
@@ -54,6 +54,7 @@ struct Tones {
 #[derive(Deserialize)]
 struct Parts {
     head: String,
+    code: String,
     row: String,
     middle: String,
     action: String,
@@ -138,6 +139,7 @@ impl From<Level> for Tone {
 /// What the template shows. The same fields as `NotificationEmailProps` in `packages/emails`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Content {
+    /// Only the plain-text form starts with it; the HTML names a workspace in a row.
     pub workspace: String,
     pub product: String,
     #[serde(default)]
@@ -215,18 +217,29 @@ fn preview(body: &str, p: &Preview) -> (String, String) {
 
 /// The HTML of one email, with the button "Open in Locksmith".
 pub fn html(c: &Content) -> String {
-    html_with(c, OPEN)
+    html_with(c, OPEN, None)
 }
 
-/// The HTML of one email whose button says `button`.
-fn html_with(c: &Content, button: &str) -> String {
+/// The HTML of one email whose button says `button`, with a one-time code shown large when it has one.
+fn html_with(c: &Content, button: &str, code: Option<&str>) -> String {
     let t = template();
     let parts = match c.tone {
         Tone::Brand => &t.tones.brand,
         Tone::Warning => &t.tones.warning,
         Tone::Urgent => &t.tones.urgent,
     };
-    let (line, pad) = preview(&c.body, &t.preview);
+    let mut code_block = String::new();
+    let (line, pad) = match code {
+        Some(code) => {
+            fill(
+                &mut code_block,
+                &parts.code,
+                &[("@@LS_CODE_VALUE@@", &escape(code))],
+            );
+            preview(&format!("{code} is your code. {}", c.body), &t.preview)
+        }
+        None => preview(&c.body, &t.preview),
+    };
     let (icon_preload, icon) = match c.icon {
         Some(Icon::Shield) => (
             parts.icons.shield.preload.as_str(),
@@ -242,11 +255,11 @@ fn html_with(c: &Content, button: &str) -> String {
             ("@@LS_PREVIEW_PAD@@", &pad),
             ("@@LS_PREVIEW@@", &line),
             ("@@LS_ICON_PRELOAD@@", icon_preload),
-            ("@@LS_WORKSPACE@@", &escape(&c.workspace)),
             ("@@LS_ICON@@", icon),
             ("@@LS_PRODUCT@@", &escape(&c.product)),
             ("@@LS_TITLE@@", &escape(&c.title)),
             ("@@LS_BODY@@", &escape(&c.body)),
+            ("@@LS_CODE@@", &code_block),
         ],
     );
     for (label, value) in &c.rows {
@@ -285,6 +298,8 @@ pub struct Message {
     pub subject: String,
     pub content: Content,
     pub button: &'static str,
+    /// A one-time code, shown large under the body.
+    pub code: Option<String>,
 }
 
 impl Message {
@@ -294,6 +309,7 @@ impl Message {
             subject: one_line(&content.title).chars().take(SUBJECT_MAX).collect(),
             content,
             button,
+            code: None,
         }
     }
 
@@ -315,6 +331,13 @@ impl Message {
         )
     }
 
+    /// The same email with a one-time code under its body. The body calls it "this code"; the plain-text form, which
+    /// has nothing under it, says the code itself there.
+    pub fn with_code(mut self, code: &str) -> Self {
+        self.code = Some(code.to_owned());
+        self
+    }
+
     pub fn with_rows(mut self, rows: Vec<(String, String)>) -> Self {
         self.content.rows = rows;
         self
@@ -330,9 +353,13 @@ impl Message {
     /// The plain-text form: everything the HTML says, the details included.
     pub(super) fn text(&self) -> String {
         let c = &self.content;
+        let body = match &self.code {
+            Some(code) => c.body.replacen("this code", code, 1),
+            None => c.body.clone(),
+        };
         let mut text = format!(
             "{} · {}\n\n{}\n\n{}\n",
-            c.workspace, c.product, c.title, c.body
+            c.workspace, c.product, c.title, body
         );
         if !c.rows.is_empty() {
             text.push('\n');
@@ -350,7 +377,7 @@ impl Message {
 
     pub fn rendered(self) -> Rendered {
         Rendered {
-            html: html_with(&self.content, self.button),
+            html: html_with(&self.content, self.button, self.code.as_deref()),
             text: self.text(),
             inline: inline_images_for(&self.content),
             subject: self.subject,
@@ -449,8 +476,8 @@ pub(super) fn message(
     message_for(p, workspace, Some(workspace), time_zone, console_url)
 }
 
-/// An email about the user's own account, in no workspace (decision WA-2): the header says "Your account" and there
-/// is no Workspace row.
+/// An email about the user's own account, in no workspace (decision WA-2): its text starts with "Your account" and
+/// there is no Workspace row.
 pub fn render_account(p: &Payload, time_zone: Option<&str>, console_url: Option<&str>) -> Rendered {
     account_message(p, time_zone, console_url).rendered()
 }
@@ -575,10 +602,7 @@ fn message_for(
     } = describe(p);
     let href = console_link(console_url, &p.link);
     let when = when(&p.occurred_at, time_zone);
-    let by = p.actor.as_ref().map(|a| match a.kind {
-        ActorType::Service => "Locksmith",
-        _ => a.name.as_str(),
-    });
+    let by = p.actor.as_ref().map(|a| a.name.as_str());
     let mut rows: Vec<(String, String)> = workspace_row
         .map(|w| ("Workspace".to_owned(), w.to_owned()))
         .into_iter()
@@ -634,13 +658,14 @@ fn message_for(
         subject,
         content,
         button: button(p.kind),
+        code: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notify::PayloadActor;
+    use crate::notify::{ActorType, PayloadActor};
 
     #[derive(Deserialize)]
     struct Input {
@@ -648,6 +673,8 @@ mod tests {
         content: Content,
         #[serde(default)]
         action: Option<String>,
+        #[serde(default)]
+        code: Option<String>,
     }
 
     #[derive(Deserialize)]
@@ -662,10 +689,8 @@ mod tests {
             serde_json::from_str(include_str!("email_samples.json")).unwrap();
         assert!(samples.len() >= 4);
         for s in samples {
-            let ours = match &s.input.action {
-                Some(button) => html_with(&s.input.content, button),
-                None => html(&s.input.content),
-            };
+            let button = s.input.action.as_deref().unwrap_or(OPEN);
+            let ours = html_with(&s.input.content, button, s.input.code.as_deref());
             assert!(
                 ours == s.html,
                 "the filled template differs from react-email's render of {:?}",

@@ -33,6 +33,7 @@ mod mcp_bridge;
 mod precommit;
 mod run_cmd;
 mod scan_cmd;
+mod scan_history;
 mod server_cmd;
 mod session;
 mod support_bundle;

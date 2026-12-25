@@ -1023,6 +1023,11 @@ pub fn workload_identity_deleted(actor: Actor, policy_id: Uuid, agent_id: Option
     )
 }
 
+/// `service_account.*`: a user made, renamed, paused, resumed or deleted an account. Its name never goes to the ledger.
+pub fn service_account_changed(kind: Code, actor: Actor, id: Uuid) -> Event {
+    admin(kind, actor, Target::ServiceAccount(id), Attrs::new())
+}
+
 /// `name=value` pairs joined by single spaces, for the ledger's bounded text attribute. A pair is
 /// kept only when its name is `[A-Za-z0-9_.:-]+` and its value is non-empty printable ASCII
 /// without spaces (so the encoding is unambiguous); pairs that do not fit in

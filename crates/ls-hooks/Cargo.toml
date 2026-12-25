@@ -9,7 +9,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+aho-corasick = "1"
 regex = "1.13.1"
+serde = { workspace = true }
 serde_json = { workspace = true }
 tree-sitter = "0.27.2"
 tree-sitter-bash = "0.25.1"

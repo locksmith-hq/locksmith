@@ -406,6 +406,7 @@ export function refName(ref: string): string {
     return `${agent} on ${secret}`;
   }
   if (type === "workload") return [...ids.machine].find(([, v]) => v === id)?.[0] ?? "A machine";
+  if (type === "serviceaccount") return "A service account";
   // Workspace events (a rename, a policy, an environment) target the workspace itself.
   if (type === "org") return id === currentOrg ? "This workspace" : "Another workspace";
   return ref;

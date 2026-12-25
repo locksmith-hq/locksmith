@@ -6,17 +6,24 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// The requests a server got, headers included.
+type Seen = Arc<Mutex<Vec<String>>>;
 
 /// Serves `files`; for paths in `truncate`, advertises the full length but sends half and closes.
-fn serve(files: HashMap<String, Vec<u8>>, truncate: Vec<String>) -> String {
+fn serve(files: HashMap<String, Vec<u8>>, truncate: Vec<String>) -> (String, Seen) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
+    let seen = Seen::default();
+    let log = seen.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut s = stream.unwrap();
             let mut req = [0u8; 2048];
             let n = s.read(&mut req).unwrap_or(0);
             let line = String::from_utf8_lossy(&req[..n]);
+            log.lock().unwrap().push(line.to_string());
             let path = line
                 .split_whitespace()
                 .nth(1)
@@ -45,11 +52,12 @@ fn serve(files: HashMap<String, Vec<u8>>, truncate: Vec<String>) -> String {
             }
         }
     });
-    format!("http://{addr}")
+    (format!("http://{addr}"), seen)
 }
 
 struct Fixture {
     base: String,
+    seen: Seen,
     pubkey: String,
     exe: PathBuf,
     _dir: PathBuf,
@@ -126,7 +134,7 @@ fn full_fixture(
     files.insert("smith-test".into(), NEW_BIN.to_vec());
     files.insert("locksmithd-test-target".into(), NEW_DAEMON.to_vec());
     files.insert("locksmith-mcp-test-target".into(), NEW_MCP.to_vec());
-    let base = serve(
+    let (base, seen) = serve(
         files,
         if truncate {
             vec!["smith-test".into()]
@@ -147,6 +155,7 @@ fn full_fixture(
     }
     Fixture {
         base,
+        seen,
         pubkey: kp.pk.to_base64(),
         exe,
         _dir: dir,
@@ -282,4 +291,86 @@ fn a_release_without_companions_updates_smith_alone() {
     let dir = f.exe.parent().unwrap();
     assert_eq!(std::fs::read(&f.exe).unwrap(), NEW_BIN);
     assert_eq!(std::fs::read(dir.join("locksmithd")).unwrap(), OLD_DAEMON);
+}
+
+/// A stand-in for the GitHub API with one release, `tag`. Its assets redirect to `storage`, as GitHub's do.
+fn github(status: &'static str, tag: &str, storage: &str) -> (String, Seen) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    let asset =
+        |name: &str| serde_json::json!({ "name": name, "url": format!("{api}/assets/{name}") });
+    let releases = serde_json::json!([{
+        "tag_name": tag, "draft": false,
+        "assets": [asset("manifest.json"), asset("manifest.json.minisig"), asset("smith-test")],
+    }])
+    .to_string();
+    let seen = Seen::default();
+    let (log, storage) = (seen.clone(), storage.to_string());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut s = stream.unwrap();
+            let mut req = [0u8; 2048];
+            let n = s.read(&mut req).unwrap_or(0);
+            let req = String::from_utf8_lossy(&req[..n]).to_string();
+            let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
+            log.lock().unwrap().push(req);
+            let (status, location, body) = match path.strip_prefix("/assets/") {
+                Some(name) => ("302 Found", format!("Location: {storage}/{name}\r\n"), ""),
+                None if path == "/repos/acme/app/releases?per_page=100" => {
+                    (status, String::new(), releases.as_str())
+                }
+                None => ("404 Not Found", String::new(), ""),
+            };
+            let _ = write!(
+                s,
+                "HTTP/1.1 {status}\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (api, seen)
+}
+
+fn from_github(f: &Fixture, api: &str, token: Option<&str>) -> Updater {
+    Updater {
+        source: Source::GitHub {
+            api: api.into(),
+            repo: "acme/app".into(),
+            token: token.map(Into::into),
+        },
+        ..updater(f)
+    }
+}
+
+#[test]
+fn a_github_release_installs_and_its_token_stays_with_github() {
+    let f = fixture("github", false, false, false);
+    let (api, asked) = github("200 OK", "v9.9.9", &f.base);
+    from_github(&f, &api, Some("tok-1"))
+        .install(&f.exe)
+        .unwrap();
+    assert_eq!(std::fs::read(&f.exe).unwrap(), NEW_BIN);
+
+    let sends = |r: &String| r.to_lowercase().contains("authorization: bearer tok-1");
+    assert!(asked.lock().unwrap().iter().all(sends));
+    let stored = f.seen.lock().unwrap();
+    assert_eq!(stored.len(), 3);
+    assert!(!stored.iter().any(sends));
+}
+
+#[test]
+fn a_github_release_that_cannot_be_read_keeps_the_old_binary() {
+    let f = fixture("github-refused", false, false, false);
+    let error = |status, tag, channel| {
+        let (api, _) = github(status, tag, &f.base);
+        let mut u = from_github(&f, &api, None);
+        u.channel = channel;
+        u.install(&f.exe).unwrap_err().to_string()
+    };
+    let e = error("403 Forbidden", "v9.9.9", Channel::Stable);
+    assert!(e.contains("export GH_TOKEN"), "{e}");
+    // Only a beta is out, and this install takes none.
+    let e = error("200 OK", "v9.9.9-beta.1", Channel::Stable);
+    assert!(e.contains("no published release"), "{e}");
+    assert_eq!(std::fs::read(&f.exe).unwrap(), OLD_BIN);
 }

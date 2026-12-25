@@ -46,6 +46,8 @@ const unreadable = async (page: Page) => {
 async function check(page: Page, v: CatalogEntry["variants"][number]) {
   await open(page, await renderVariant(v));
   await expect(page.getByText(v.title, { exact: true })).toBeVisible();
+  if ("code" in v && v.code)
+    await expect.soft(page.getByText(v.code, { exact: true }), `${v.when}: the code`).toBeVisible();
   const broken = await page.evaluate(() => [...document.images].filter((i) => !i.naturalWidth).map((i) => i.src));
   expect.soft(broken, `${v.when}: a picture is missing`).toEqual([]);
   const links = page.getByRole("link");

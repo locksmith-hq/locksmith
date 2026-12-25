@@ -353,6 +353,8 @@ async fn a_finding_is_found_by_its_file_its_rule_and_how_sure_it_is() {
     // No character of it is a pattern.
     assert_eq!(count("?search=prod%25100").await, 0);
     assert_eq!(count("?search=aws-access").await, 2);
+    // The name of the rule as the console writes it.
+    assert_eq!(count("?search=AWS%20access").await, 2);
     assert_eq!(count("?search=%20").await, 2);
     assert_eq!(count("?search=main.rs&confidence=medium").await, 1);
     let alice = || ci.w.as_("alice").org(ci.org);

@@ -570,7 +570,8 @@ pub async fn list_findings(
                     " FROM scan_findings f JOIN scan_sources s ON s.org_id = f.org_id AND s.id = f.source_id \
                      WHERE ($1::uuid IS NULL OR f.id < $1) AND ($2::text IS NULL OR f.state = $2) \
                        AND ($3::uuid IS NULL OR f.source_id = $3) AND ($4::text IS NULL OR f.confidence = $4) \
-                       AND ($5::text IS NULL OR strpos(lower(f.path), $5) > 0 OR strpos(f.rule, $5) > 0) \
+                       AND ($5::text IS NULL OR strpos(lower(f.path), $5) > 0 OR strpos(f.rule, $5) > 0 \
+                            OR strpos(replace(f.rule, '-', ' '), $5) > 0) \
                      ORDER BY f.id DESC LIMIT $6"
                 ))
                 .bind(page.after)
@@ -796,6 +797,7 @@ pub async fn set_settings(
                 .execute(&mut *c)
                 .await?;
                 audit::append(c, org_id, &audit::scan_settings_changed(actor, org_id)).await?;
+                live::note(org_id, Topic::Syncs);
                 Ok::<_, ApiError>(input)
             })
         })

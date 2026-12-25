@@ -17,6 +17,7 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 const IDENTITY: &str = "eyJhbGciOiJSUzI1NiJ9.IDENTITY_CANARY_0123456789.SIG";
 const TOKEN: &str = "eyJhbGciOiJNTC1EU0EifQ.JOB_CANARY_0123456789.SIG";
 const TRUST: &str = "lst_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const KEY: &str = "lssk_KEYCANARY0123456789";
 const VALUE: &str = "sk_live_canary_value_0123456789";
 
 /// The read route: gives `secrets` sealed to the key the request sends, those named or all of them.
@@ -85,6 +86,16 @@ async fn server(reads: impl Respond + 'static) -> MockServer {
         .mount(&s)
         .await;
     Mock::given(method("POST"))
+        .and(path("/v1/service-account-tokens/api-key"))
+        .respond_with(|req: &Request| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            assert_eq!(body["api_key"], json!(KEY));
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "access_token": TOKEN, "first_use": true }))
+        })
+        .mount(&s)
+        .await;
+    Mock::given(method("POST"))
         .and(path("/v1/service-account-reads"))
         .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
         .respond_with(reads)
@@ -141,7 +152,7 @@ async fn smith(
     })
     .await
     .unwrap();
-    for canary in [VALUE, "IDENTITY_CANARY", "JOB_CANARY"] {
+    for canary in [VALUE, "IDENTITY_CANARY", "JOB_CANARY", "KEYCANARY"] {
         assert!(!text(&o).contains(canary), "{}", text(&o));
     }
     o
@@ -324,4 +335,46 @@ async fn other_platforms_give_the_identity_token_in_a_variable_or_a_file() {
         assert!(o.status.success(), "{}", text(&o));
         assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "got:");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_an_identity_token_uses_an_api_key_and_the_command_does_not_get_it() {
+    let s = server(values()).await;
+    let h = Home::new();
+    let dir = repo(&h, None);
+    let mut args = SHOP.to_vec();
+    let check = format!("[ \"$API_KEY\" = {VALUE} ] && echo \"got:$LOCKSMITH_API_KEY\"");
+    args.extend(["--only", "API_KEY", "--", "sh", "-c", &check]);
+    let key = ("LOCKSMITH_API_KEY", KEY);
+    let o = smith(&s, &h, &dir, &args, &[("LOCKSMITH_TRUST", ""), key]).await;
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "got:");
+    let routes = async || -> Vec<String> {
+        let asked = s.received_requests().await.unwrap();
+        asked.iter().map(|r| r.url.path().to_owned()).collect()
+    };
+    assert_eq!(
+        routes().await,
+        [
+            "/v1/service-account-tokens/api-key",
+            "/v1/service-account-reads"
+        ]
+    );
+    // With a trust too, the trust is used and the key stays here.
+    let o = smith(&s, &h, &dir, &args, &[key]).await;
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(routes().await[3], "/v1/service-account-tokens");
+    // An agent gets nothing with it, and a user's key reads nothing.
+    let asked = routes().await.len();
+    for env in [
+        vec![("LOCKSMITH_TRUST", ""), key, ("CLAUDECODE", "1")],
+        vec![
+            ("LOCKSMITH_TRUST", ""),
+            ("LOCKSMITH_API_KEY", "lsuk_KEYCANARY"),
+        ],
+    ] {
+        let o = smith(&s, &h, &dir, &args, &env).await;
+        assert!(!o.status.success(), "{}", text(&o));
+    }
+    assert_eq!(routes().await.len(), asked);
 }

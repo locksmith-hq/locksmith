@@ -1665,6 +1665,10 @@
             },
             "type": "array"
           },
+          "reads_production": {
+            "description": "A service account's key may read, in production environments too, the secrets its account was given. Always\n`false` for a user's key, which reads no secret anywhere.",
+            "type": "boolean"
+          },
           "replaced_by": {
             "description": "The key that takes its place, when it was replaced.",
             "type": [
@@ -1700,6 +1704,7 @@
           "all_projects",
           "project_ids",
           "allowed_cidrs",
+          "reads_production",
           "state",
           "created_at",
           "expires_at"
@@ -11041,6 +11046,10 @@
           "name": {
             "description": "Where the key is used, such as `deploy pipeline`.",
             "type": "string"
+          },
+          "reads_production": {
+            "description": "It may read secrets of production environments too, where the account was given them. Without it the key reads\nonly outside production, because a copied key works anywhere.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -12365,6 +12374,10 @@
                   },
                   "type": "array"
                 },
+                "reads_production": {
+                  "description": "A service account's key may read, in production environments too, the secrets its account was given. Always\n`false` for a user's key, which reads no secret anywhere.",
+                  "type": "boolean"
+                },
                 "replaced_by": {
                   "description": "The key that takes its place, when it was replaced.",
                   "type": [
@@ -12400,6 +12413,7 @@
                 "all_projects",
                 "project_ids",
                 "allowed_cidrs",
+                "reads_production",
                 "state",
                 "created_at",
                 "expires_at"
@@ -14550,6 +14564,7 @@
             "type": "string"
           },
           "trust_id": {
+            "description": "What it signed in with, as its token says: a trust, or an API key.",
             "format": "uuid",
             "type": "string"
           }
@@ -16239,6 +16254,27 @@
         ],
         "type": "object"
       },
+      "ServiceAccountKeyTokenRequest": {
+        "additionalProperties": false,
+        "description": "What a server without an identity token sends to sign in. No `Debug`.",
+        "properties": {
+          "api_key": {
+            "description": "The service account's API key (`lssk_...`). Never stored or logged.",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "public_key": {
+            "description": "The X-Wing public key, in base64, of a key pair the caller made and keeps in memory. Values are sealed only to it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_key",
+          "public_key"
+        ],
+        "type": "object"
+      },
       "ServiceAccountName": {
         "additionalProperties": false,
         "description": "The one thing a caller chooses about the account itself.",
@@ -16330,7 +16366,7 @@
             "type": "integer"
           },
           "first_use": {
-            "description": "Whether this was the first use of the identity token. A token given on a repeat can never read a secret's value\nor send one out.",
+            "description": "Whether this was the first use of the identity token; always `true` for an API key. A token given on a repeat can never read a secret's value\nor send one out.",
             "type": "boolean"
           },
           "token_type": {
@@ -49019,7 +49055,7 @@
     },
     "/v1/service-account-reads": {
       "post": {
-        "description": "Takes a service account token from `POST /v1/service-account-tokens`: one for the first use of the identity token, made with the same `public_key`. All or nothing. Each value is as it is stored, with its data key sealed to that key, so only the job can open it. Every secret read is in the audit log.",
+        "description": "Takes a service account token from `POST /v1/service-account-tokens`: one for the first use of the identity token, or for an API key, made with the same `public_key`. All or nothing. Each value is as it is stored, with its data key sealed to that key, so only the job can open it. Every secret read is in the audit log.",
         "operationId": "read_service_account_secrets",
         "requestBody": {
           "content": {
@@ -49068,7 +49104,7 @@
                 }
               }
             },
-            "description": "No valid token, or the account is paused or its trust was removed"
+            "description": "No valid token, or the account is paused or its trust or API key is gone"
           },
           "403": {
             "content": {
@@ -49207,6 +49243,106 @@
           }
         },
         "summary": "Sign in as a service account with a CI platform's identity token",
+        "tags": [
+          "service-accounts"
+        ]
+      }
+    },
+    "/v1/service-account-tokens/api-key": {
+      "post": {
+        "description": "For a server whose platform gives it no identity token. Returns a 15-minute token for `POST /v1/service-account-reads` and nothing else: on the other routes send the key itself. It reads production environments only if the key was made for that. An unknown, ended or revoked key, a user's key, an address the key may not be used from and a paused account are all the same `401`.",
+        "operationId": "create_service_account_token_from_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceAccountKeyTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountToken"
+                }
+              }
+            },
+            "description": "A token",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid, unknown or replaced enrollment secret"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable or token signing not configured"
+          }
+        },
+        "summary": "Sign in as a service account with its API key, to read secrets",
         "tags": [
           "service-accounts"
         ]
@@ -49788,7 +49924,7 @@
         ]
       },
       "put": {
-        "description": "Replaces the account's access in this API. All its API keys have it from their next request. It never lets the account read a secret's value, manage users or approve anything; it gives access only with `manage_agents`. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required).",
+        "description": "Replaces the account's access in this API. All its API keys have it from their next request. It never lets the account read a secret's value (grants do), manage users or approve anything; it gives access only with `manage_agents`. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required).",
         "operationId": "set_service_account_access",
         "parameters": [
           {
@@ -50005,7 +50141,7 @@
         ]
       },
       "post": {
-        "description": "The key calls this API as the service account, with the account's access. It goes on working when whoever made it leaves the workspace. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). You are emailed. `409` when the account has 10.",
+        "description": "The key calls this API as the service account, with the account's access, and trades itself at `POST /v1/service-account-tokens/api-key` for a token that reads the secrets the account was given. It goes on working when whoever made it leaves the workspace. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). You are emailed. `409` when the account has 10.",
         "operationId": "create_service_account_api_key",
         "parameters": [
           {

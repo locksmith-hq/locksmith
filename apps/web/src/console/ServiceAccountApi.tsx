@@ -210,8 +210,8 @@ function ChangeAccess({
           <>
             <ModalTitle>API access of {account.name}</ModalTitle>
             <ModalDescription>
-              Its API keys and signed-in jobs have this access from their next request. It never includes a secret's
-              value.
+              Its API keys and signed-in jobs have this access from their next request. To let it read a secret's value,
+              give it secrets on its page.
             </ModalDescription>
           </>
         }
@@ -352,13 +352,14 @@ function NewKey({ account, onClose }: { account: Account; onClose: (made: boolea
   const [name, setName] = useState("");
   const [days, setDays] = useState(RULES.max_days);
   const [cidrs, setCidrs] = useState<string[]>([]);
+  const [production, setProduction] = useState(false);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const id = useId();
   const trimmed = name.trim();
-  if (secret !== null) return <KeyMade name={trimmed} secret={secret} onClose={() => onClose(true)} />;
+  if (secret !== null) return <KeyMade name={trimmed} secret={secret} reads onClose={() => onClose(true)} />;
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -366,7 +367,7 @@ function NewKey({ account, onClose }: { account: Account; onClose: (made: boolea
     if (!trimmed) return;
     setBusy(true);
     setError(null);
-    const input = { name: trimmed, allowed_cidrs: cidrs, expires_in_days: days };
+    const input = { name: trimmed, allowed_cidrs: cidrs, expires_in_days: days, reads_production: production };
     try {
       setSecret(
         isLive()
@@ -384,7 +385,9 @@ function NewKey({ account, onClose }: { account: Account; onClose: (made: boolea
       <form className="contents" aria-label="New service account API key" noValidate onSubmit={(e) => void submit(e)}>
         <ModalHeader>
           <ModalTitle>New API key for {account.name}</ModalTitle>
-          <ModalDescription>It has the access of the service account and works whoever leaves.</ModalDescription>
+          <ModalDescription>
+            It has the API access of the service account and reads the secrets given to it.
+          </ModalDescription>
         </ModalHeader>
         <ModalBody className="grid content-start gap-4">
           <Field data-invalid={nameless}>
@@ -414,6 +417,16 @@ function NewKey({ account, onClose }: { account: Account; onClose: (made: boolea
             validate={(v) => (cidrs.length >= 20 ? "At most 20 addresses or ranges." : cidrProblem(v))}
             help="The key works only from these addresses or ranges. Leave empty to allow any."
           />
+          <Field>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={production} onCheckedChange={(on) => setProduction(on === true)} />
+              Read production secrets
+            </label>
+            <FieldDescription>
+              A copied key works anywhere, so set the IP allow-list too. An OIDC trust is safer where the platform has
+              one.
+            </FieldDescription>
+          </Field>
           {error && <FieldError>{error}</FieldError>}
         </ModalBody>
         <ModalFooter>

@@ -338,6 +338,7 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(service_account_reads::read))
         .routes(routes!(service_account_reads::confirm))
         .routes(routes!(service_account_tokens::exchange))
+        .routes(routes!(service_account_tokens::exchange_key))
         .routes(routes!(
             service_account_keys::get_access,
             service_account_keys::set_access

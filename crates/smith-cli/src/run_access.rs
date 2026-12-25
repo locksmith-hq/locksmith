@@ -199,7 +199,7 @@ struct Access {
 impl Access {
     fn sign_in(org: Option<&str>) -> Result<State, Fail> {
         let hint = "to use the server's secrets, sign in with smith login --user; in a CI job or on a server, name a service account's trust \
-                    with --trust or $LOCKSMITH_TRUST";
+                    with --trust or $LOCKSMITH_TRUST, or set $LOCKSMITH_API_KEY to the account's API key";
         let me = user_login::session()
             .map_err(|e| Fail(e.0, format!("{}; {hint}", e.1)))?
             .ok_or_else(|| fail(hint))?;

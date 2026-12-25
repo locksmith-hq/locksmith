@@ -218,7 +218,7 @@ export function KeyTable({
   rules?: ApiKeyRules | null;
   /**
    * `users`: whose key it is gets a column, and only revoking is offered, because a key's text belongs to whoever uses it.
-   * `account`: a service account's keys, which all have the account's access, so only the addresses differ.
+   * `account`: a service account's keys, which all have the account's access, so only the addresses and production differ.
    */
   whose?: "mine" | "users" | "account";
   empty: React.ReactNode;
@@ -260,6 +260,7 @@ export function KeyTable({
       </span>
     ),
     from: k.allowed_cidrs.join(", ") || "Any address",
+    production: k.reads_production ? "Can read" : "No access",
     used: (
       <span className="flex flex-col">
         <span>{k.last_used_at ? <When at={Date.parse(k.last_used_at) / 1000} /> : "Never"}</span>
@@ -287,7 +288,12 @@ export function KeyTable({
         columns={[
           { key: "name", label: "Name" },
           ...(whose === "users" ? [{ key: "owner", label: "Belongs to" }] : []),
-          whose === "account" ? { key: "from", label: "Allowed addresses" } : { key: "access", label: "Access" },
+          ...(whose === "account"
+            ? [
+                { key: "from", label: "Allowed addresses" },
+                { key: "production", label: "Production secrets" },
+              ]
+            : [{ key: "access", label: "Access" }]),
           { key: "used", label: "Last used" },
           { key: "ends", label: "Expires" },
           { key: "state", label: "Status" },
@@ -322,9 +328,24 @@ export function KeyTable({
 }
 
 /** The key, once: only "I have copied it" closes this. */
-export function KeyMade({ name, secret, onClose }: { name: string; secret: string; onClose: () => void }) {
+export function KeyMade({
+  name,
+  secret,
+  reads = false,
+  onClose,
+}: {
+  name: string;
+  secret: string;
+  /** A service account's key, which also reads secrets for a command. */
+  reads?: boolean;
+  onClose: () => void;
+}) {
   const real = isLive();
   const address = apiAddress();
+  const run =
+    reads &&
+    address &&
+    `export LOCKSMITH_CONTROL_PLANE_URL=${address}\nsmith run --server --project PROJECT --env ENVIRONMENT -- ./start.sh`;
   const line = address && `curl -H "Authorization: Bearer $LOCKSMITH_API_KEY" \\\n  ${address}/v1/api-keys/current`;
   return (
     <Modal onClose={onClose} wide locked>
@@ -351,6 +372,17 @@ export function KeyMade({ name, secret, onClose }: { name: string; secret: strin
               <CodeBlockContent language="bash">{line}</CodeBlockContent>
               <CodeBlockActions>
                 <CodeBlockCopyButton value={line} />
+              </CodeBlockActions>
+            </CodeBlock>
+          </>
+        )}
+        {run && (
+          <>
+            <p className="m-0">To start a command with the secrets the service account can read:</p>
+            <CodeBlock size="sm">
+              <CodeBlockContent language="bash">{run}</CodeBlockContent>
+              <CodeBlockActions>
+                <CodeBlockCopyButton value={run} />
               </CodeBlockActions>
             </CodeBlock>
           </>

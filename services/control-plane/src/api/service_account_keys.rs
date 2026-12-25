@@ -75,6 +75,10 @@ pub struct NewServiceAccountApiKey {
     /// Days until it ends, 1 to 365. 365 when left out.
     #[serde(default)]
     pub expires_in_days: Option<i32>,
+    /// It may read secrets of production environments too, where the account was given them. Without it the key reads
+    /// only outside production, because a copied key works anywhere.
+    #[serde(default)]
+    pub reads_production: bool,
 }
 
 /// `404` unless the account is in the workspace.
@@ -143,7 +147,7 @@ pub async fn get_access(
     operation_id = "set_service_account_access",
     tag = "service-accounts",
     summary = "Set what a service account may do",
-    description = "Replaces the account's access in this API. All its API keys have it from their next request. It never lets the account read a secret's value, manage users or approve anything; it gives access only with `manage_agents`. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required).",
+    description = "Replaces the account's access in this API. All its API keys have it from their next request. It never lets the account read a secret's value (grants do), manage users or approve anything; it gives access only with `manage_agents`. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required).",
     params(("service_account_id" = Uuid, Path, description = "Service account id")),
     request_body = ServiceAccountAccess,
     responses((status = 200, description = "Set", body = ServiceAccountAccess), WriteErrors),
@@ -269,7 +273,7 @@ pub async fn list_keys(
     operation_id = "create_service_account_api_key",
     tag = "service-accounts",
     summary = "Create an API key for a service account",
-    description = "The key calls this API as the service account, with the account's access. It goes on working when whoever made it leaves the workspace. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). You are emailed. `409` when the account has 10.",
+    description = "The key calls this API as the service account, with the account's access, and trades itself at `POST /v1/service-account-tokens/api-key` for a token that reads the secrets the account was given. It goes on working when whoever made it leaves the workspace. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). You are emailed. `409` when the account has 10.",
     params(("service_account_id" = Uuid, Path, description = "Service account id")),
     request_body = NewServiceAccountApiKey,
     responses(
@@ -297,6 +301,7 @@ pub async fn create_key(
         access: None,
         project_ids: Vec::new(),
         cidrs: allowed_cidrs(&input.allowed_cidrs)?,
+        reads_production: input.reads_production,
         lasts: lasting(
             input.expires_in_days.unwrap_or(SERVICE_MAX_DAYS),
             SERVICE_MAX_DAYS,
@@ -317,6 +322,7 @@ pub async fn create_key(
                     owner,
                     made.id,
                     made.expires_at,
+                    made.reads_production,
                 );
                 audit::append(c, org.org_id, &event).await?;
                 Ok::<_, ApiError>(made)

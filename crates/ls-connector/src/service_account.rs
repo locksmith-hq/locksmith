@@ -1,7 +1,8 @@
 //! Secrets of a Locksmith server for a CI job or a server (`smith run --server`).
 //!
 //! The job signs in with its platform's identity token at `POST /v1/service-account-tokens`, then reads what its
-//! service account was given at `POST /v1/service-account-reads`. The values come sealed to a key pair made here for
+//! service account was given at `POST /v1/service-account-reads`. A server whose platform gives it no identity token
+//! signs in with one of the account's API keys instead, at `POST /v1/service-account-tokens/api-key`. The values come sealed to a key pair made here for
 //! this one read: its private half never leaves this process's memory, so neither the server's API nor anything
 //! between can open them.
 //!
@@ -22,13 +23,23 @@ pub const TRUST_ENV: &str = "LOCKSMITH_TRUST";
 pub const IDENTITY_TOKEN_ENV: &str = "LOCKSMITH_IDENTITY_TOKEN";
 /// Environment variable with the path of a file holding the identity token (Kubernetes, CircleCI).
 pub const IDENTITY_TOKEN_FILE_ENV: &str = "LOCKSMITH_IDENTITY_TOKEN_FILE";
+/// Environment variable with an API key. Only a service account's reads secrets.
+pub const API_KEY_ENV: &str = "LOCKSMITH_API_KEY";
+/// What a service account's API key starts with.
+const KEY_PREFIX: &str = "lssk_";
 /// Longest server sentence passed on.
 const MAX_DETAIL: usize = 600;
 
-/// Where the job signs in, and as what.
+/// Where the job signs in, and as what. No `Debug`: it may hold a key.
 pub struct ServiceSignIn {
     control_plane: String,
-    trust: String,
+    with: With,
+}
+
+enum With {
+    /// A trust's handle, beside an identity token.
+    Trust(String),
+    Key(SecretString),
 }
 
 /// What to read, by name.
@@ -89,6 +100,14 @@ fn valid_trust_handle(h: &str) -> bool {
         })
 }
 
+/// Whether `key` is a service account's API key, by its shape.
+pub fn is_service_key(key: &str) -> bool {
+    key.len() <= 256
+        && key
+            .strip_prefix(KEY_PREFIX)
+            .is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
 impl ServiceSignIn {
     /// Checks both before any token is asked for.
     pub fn new(control_plane: &str, trust: &str) -> Result<Self> {
@@ -100,7 +119,20 @@ impl ServiceSignIn {
         }
         Ok(Self {
             control_plane: parse_endpoint(control_plane)?,
-            trust: trust.to_owned(),
+            with: With::Trust(trust.to_owned()),
+        })
+    }
+
+    /// With a service account's API key, for a server whose platform gives it no identity token.
+    pub fn with_key(control_plane: &str, key: SecretString) -> Result<Self> {
+        if !is_service_key(key.expose_secret()) {
+            return Err(usage(
+                "LOCKSMITH_API_KEY is not a service account's API key (expected lssk_...)",
+            ));
+        }
+        Ok(Self {
+            control_plane: parse_endpoint(control_plane)?,
+            with: With::Key(key),
         })
     }
 
@@ -109,8 +141,12 @@ impl ServiceSignIn {
         format!("{}/v1/oauth", self.control_plane)
     }
 
-    /// The platform's identity token: the variable, else the file, else the GitHub Actions runner.
+    /// What proves who the job is: its API key, or the platform's identity token from the variable, else the file, else
+    /// the GitHub Actions runner.
     pub fn identity(&self) -> Result<SecretString> {
+        if let With::Key(key) = &self.with {
+            return Ok(SecretString::from(key.expose_secret()));
+        }
         let var = |name: &str| {
             std::env::var(name)
                 .ok()
@@ -170,13 +206,27 @@ impl ServiceSignIn {
     }
 
     fn sign_in(&self, identity: &SecretString, public_key: &str) -> Result<Zeroizing<String>> {
+        let identity = identity.expose_secret();
+        let (route, body) = match &self.with {
+            With::Trust(trust) => (
+                "tokens",
+                json!({ "trust": trust, "token": identity, "public_key": public_key }),
+            ),
+            With::Key(_) => (
+                "tokens/api-key",
+                json!({ "api_key": identity, "public_key": public_key }),
+            ),
+        };
         let body = Zeroizing::new(
-            serde_json::to_vec(&json!({
-                "trust": self.trust, "token": identity.expose_secret(), "public_key": public_key,
-            }))
-            .map_err(|_| fail("cannot encode the request"))?,
+            serde_json::to_vec(&body).map_err(|_| fail("cannot encode the request"))?,
         );
-        let (status, answer) = self.post("service_account_token", "tokens", body, None)?;
+        let (status, answer) = self.post("service_account_token", route, body, None)?;
+        if status == 401 && matches!(self.with, With::Key(_)) {
+            return Err(fail(
+                "the server did not accept the API key (401): it ended or was revoked, it may not be used from this \
+                 address, or its service account is paused",
+            ));
+        }
         if status == 401 {
             return Err(fail(&format!(
                 "the server refused this job's identity (401). Check that the trust matches this repository, \
@@ -332,6 +382,24 @@ mod tests {
                 .iter()
                 .all(|r| r.starts_with("POST /v1/service-account-tokens "))
         );
+    }
+
+    #[test]
+    fn an_api_key_signs_in_at_its_own_route_and_a_users_key_is_not_sent() {
+        let user = SecretString::from("lsuk_CANARY");
+        assert!(ServiceSignIn::with_key("https://ls.example", user).is_err());
+        let s = Server::json(vec![(401, json!({"detail": "CANARY"}))]);
+        let sign_in = ServiceSignIn::with_key(&s.url, SecretString::from("lssk_CANARY")).unwrap();
+        let ask = SecretsAsk {
+            project: "shop",
+            environment: "staging",
+            names: None,
+        };
+        let m = message(sign_in.read(&sign_in.identity().unwrap(), &ask));
+        assert!(m.contains("API key (401)") && !m.contains("CANARY"), "{m}");
+        let sent = &s.requests()[0];
+        assert!(sent.starts_with("POST /v1/service-account-tokens/api-key "));
+        assert!(sent.contains(r#""api_key":"lssk_CANARY""#), "{sent}");
     }
 
     #[test]

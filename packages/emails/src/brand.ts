@@ -143,6 +143,9 @@ export interface LayoutProps {
   children?: ReactNode;
 }
 
+/** A long name with no spaces (a host, a secret) breaks instead of widening the email past a phone's screen. */
+const wrap: CSSProperties = { overflowWrap: "anywhere", wordBreak: "break-word" };
+
 export function Layout({ preview, tag, footer, children }: LayoutProps) {
   return h(
     Html,
@@ -189,6 +192,7 @@ export function Layout({ preview, tag, footer, children }: LayoutProps) {
                     letterSpacing: "0.08em",
                     textTransform: "uppercase",
                     color: c.mutedForeground,
+                    ...wrap,
                   },
                 },
                 tag,
@@ -204,6 +208,7 @@ export function Layout({ preview, tag, footer, children }: LayoutProps) {
               border: `1px solid ${c.border}`,
               borderRadius: 6,
               padding: "24px 24px 26px",
+              ...wrap,
             },
           },
           children,

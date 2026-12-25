@@ -693,6 +693,27 @@ test("write calls the API with the API's ids and changes the page only when the 
   expect(set).toEqual({ limits, agentIdentities: false });
   env.updateEnvironment = updateEnvironment;
 
+  // Which differences between environments are on purpose, by the names the page knows them by.
+  const comparison = [
+    { environment_id: "e1", compared: false, not_needed: [] },
+    { environment_id: "e2", compared: true, not_needed: ["KEY"] },
+  ];
+  env.getEnvironmentComparison = async () => ({ environments: comparison });
+  env.updateEnvironmentComparison = async (...a: unknown[]) => void calls.push(["updateEnvironmentComparison", ...a]);
+  calls.length = 0;
+  let marks: unknown;
+  write(
+    async (r) => {
+      await r.setComparison("shop", "dev", { not_needed: ["KEY"] });
+      return r.comparison("shop");
+    },
+    (now) => (marks = now),
+    (m) => said.push(m),
+  );
+  await settle();
+  expect(calls).toEqual([["updateEnvironmentComparison", "p1", "e2", { not_needed: ["KEY"] }]]);
+  expect(marks).toMatchObject({ leftOut: [expect.any(String)], notNeeded: { dev: ["KEY"] } });
+
   // A refused call and an action with no endpoint leave the page as it was and say why.
   write(
     (r) => r.deleteAgent("ci"),
@@ -1380,6 +1401,7 @@ test("an environment change is named after what it changed", () => {
   expect(label({ change: { code: "approvers" } })).toBe("environment.approvers_set");
   expect(label({ require_approval: { code: "on" } })).toBe("environment.approval_on");
   expect(label({ change: { code: "agent_limits" } })).toBe("environment.agent_limits_set");
+  expect(label({ change: { code: "comparison" } })).toBe("environment.comparison_set");
   expect(label({ require_approval: { code: "off" } })).toBe("environment.approval_off");
   expect(label({ production: { code: "on" } })).toBe("environment.tagged_production");
   expect(label({ production: { code: "off" } })).toBe("environment.untagged_production");

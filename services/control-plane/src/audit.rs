@@ -280,6 +280,24 @@ pub fn environment_approvers_set(
     )
 }
 
+/// `environment.changed`: which of its differences from the project's other environments are on purpose. Never a name.
+pub fn environment_comparison_set(
+    actor: Actor,
+    org_id: Uuid,
+    project_id: Uuid,
+    environment_id: Uuid,
+) -> Event {
+    admin(
+        kind::ENVIRONMENT_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::ENVIRONMENT_ID, environment_id)
+            .code(attr::CHANGE, Code::new("comparison")),
+    )
+}
+
 /// `environment.changed`: what agents may do without asking with its secrets was set or taken off, and what it says now.
 pub fn environment_agent_limits_set(
     actor: Actor,

@@ -1408,3 +1408,37 @@ async fn a_rotation_tells_the_owners_the_admins_and_the_projects_admins() {
     }
     assert!(!has_kind(&inbox_in("dave").await, "rotation.failed"));
 }
+
+/// The catalog the owner reviews (`src/notify/catalog.rs`) says which emails a new workspace gets.
+#[tokio::test]
+async fn a_new_workspace_gets_the_emails_the_catalog_says() {
+    let Setup { w, .. } = setup().await;
+    let rules = w
+        .as_("bob")
+        .get("/v1/notification-rules")
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    let catalog: Value =
+        serde_json::from_str(include_str!("../src/notify/email_catalog.json")).unwrap();
+    for email in catalog.as_array().unwrap() {
+        let (id, sent) = (
+            email["id"].as_str().unwrap(),
+            email["sent"].as_str().unwrap(),
+        );
+        // No rule governs an email about the user's own account, one every owner gets, or the test.
+        if sent == "always" || id == "notification.test" {
+            continue;
+        }
+        let rule = rules["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["kind"] == id && r["channel"] == "email");
+        assert_eq!(
+            rule.map(|r| r["enabled"].clone()),
+            Some(json!(sent == "on")),
+            "{id}"
+        );
+    }
+}

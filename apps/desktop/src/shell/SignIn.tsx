@@ -26,7 +26,7 @@ export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
   return (
     <main className="grid h-svh place-items-center p-6">
       <form className="flex w-full max-w-sm flex-col gap-5" onSubmit={submit}>
-        <Wordmark />
+        <Wordmark mark="top" size={22} className="self-center pb-2" />
         <h1 className="text-xl font-semibold tracking-tight">Sign in</h1>
         {error && (
           <Alert variant="destructive">

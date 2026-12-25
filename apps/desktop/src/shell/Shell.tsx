@@ -59,7 +59,7 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
     <SidebarProvider className="h-svh" key={session.workspace}>
       <Sidebar collapsible="none" className="h-svh border-r">
         <SidebarHeader className="gap-3">
-          <Wordmark className="px-2 pt-2" />
+          <Wordmark mark="left" size={18} className="px-2 pt-2" />
           <WorkspaceSwitcher session={session} onDone={onSession} />
         </SidebarHeader>
         <SidebarContent>

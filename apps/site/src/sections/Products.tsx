@@ -28,8 +28,8 @@ const PICTURES: Record<Id, ReactNode> = {
   desktop: (
     <div className="prod-console">
       {[
-        ["Claude Code", "stripe-live", "live"],
-        ["Codex", "aws-dev", undefined],
+        ["Claude Code", "5 calls", "live"],
+        ["Codex", "31 calls", undefined],
       ].map(([agent, key, tone]) => (
         <p key={agent} className="prod-row">
           <span>
@@ -39,7 +39,7 @@ const PICTURES: Record<Id, ReactNode> = {
             </strong>{" "}
             <span className="tier-dim">{key}</span>
           </span>
-          <Pill tone={tone as "live" | undefined}>{tone ? "Active" : "Ended"}</Pill>
+          <Pill tone={tone as "live" | undefined}>{tone ? "Live" : "Expired"}</Pill>
         </p>
       ))}
     </div>

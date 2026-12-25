@@ -337,6 +337,20 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
             On,
             vec![case("Failing for an hour").host("siem.acme.test")],
         ),
+        Kind::NotificationChannelFailing => (
+            WORKSPACE,
+            "Alert channel failing",
+            MANAGERS,
+            On,
+            each(
+                &[
+                    ("removed", "Channel or app removed"),
+                    ("refused", "Messages refused"),
+                    ("failing", "Failing for an hour"),
+                ],
+                &|c| c.object("Slack"),
+            ),
+        ),
         Kind::AgentQuarantined => (
             SECURITY,
             "Agent quarantined",

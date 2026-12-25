@@ -1,5 +1,6 @@
 // An OAuth sign-in in a popup, through the gateway: a connection's (TokenField.tsx) and an account at an MCP server
-// (pages/McpSignIn.tsx). The gateway gets the token and seals it; this window learns only how the sign-in went.
+// (pages/McpSignIn.tsx), and a private build's own sign-ins, which it reads its own way. The gateway gets the token and
+// seals it; this window learns only how the sign-in went.
 import type { OAuthFlow, OAuthFlowStarted } from "@locksmith/control-plane-client";
 import { useEffect, useRef, useState } from "react";
 import { send } from "./live";
@@ -29,15 +30,27 @@ type Failed = {
   /** Where the provider sends the browser back to, once a sign-in was started. */
   redirectUri?: string;
 };
-export type OAuthState = { at: "idle" } | { at: "waiting" } | { at: "done"; flow: OAuthFlow } | Failed;
+export type OAuthState<F = OAuthFlow> = { at: "idle" } | { at: "waiting" } | { at: "done"; flow: F } | Failed;
+
+/** What a sign-in looks like while it is read: a flow of ours, or a private build's. */
+type SignIn = { status: string; reason?: string | null };
+/** What starting one answers. */
+type Started = Pick<OAuthFlowStarted, "id" | "start_url" | "binding">;
+const readFlow = (id: string) => send((r) => r.oauthSignIn(id));
 
 /** What went wrong, in words. `more` are the words of reasons only the caller's sign-in has. */
 export const oauthProblem = (s: Failed, more: Record<string, string> = {}): string =>
   (s.reason !== undefined ? (more[s.reason] ?? REASONS[s.reason]) : undefined) ?? s.why;
 
-/** Runs a sign-in in a popup. `begin` must be called in a click, or the browser blocks the popup. */
-export function useOAuthPopup(onDone?: (flow: OAuthFlow) => void) {
-  const [state, setState] = useState<OAuthState>({ at: "idle" });
+/**
+ * Runs a sign-in in a popup. `begin` must be called in a click, or the browser blocks the popup. `readSignIn` answers how
+ * a sign-in stands, by its id.
+ */
+export function useOAuthPopup<F extends SignIn = OAuthFlow>(
+  onDone?: (flow: F) => void,
+  readSignIn: (id: string) => Promise<F | undefined> = readFlow as unknown as (id: string) => Promise<F | undefined>,
+) {
+  const [state, setState] = useState<OAuthState<F>>({ at: "idle" });
   const stop = useRef<() => void>(() => {});
   const mounted = useRef(true);
   const done = useRef(onDone);
@@ -54,7 +67,7 @@ export function useOAuthPopup(onDone?: (flow: OAuthFlow) => void) {
    * Waits for the sign-in in `popup`. The gateway's start page asks this window for the flow's binding before it
    * sends the popup on to the provider, so a start link opened anywhere else starts nothing.
    */
-  const watch = (flow: OAuthFlowStarted, popup: Window) => {
+  const watch = (flow: Started, popup: Window) => {
     const start = new URL(flow.start_url);
     const origin = start.origin;
     const redirectUri = origin + start.pathname.replace(/start$/, "callback");
@@ -63,7 +76,7 @@ export function useOAuthPopup(onDone?: (flow: OAuthFlow) => void) {
     let over = false;
     let closedReads = 0;
     let bound = false;
-    const finish = (next: OAuthState) => {
+    const finish = (next: OAuthState<F>) => {
       over = true;
       stop.current();
       setState(next);
@@ -79,7 +92,7 @@ export function useOAuthPopup(onDone?: (flow: OAuthFlow) => void) {
     const read = () => {
       if (over) return;
       clearTimeout(timer);
-      send((r) => r.oauthSignIn(flow.id))
+      readSignIn(flow.id)
         .then((now) => {
           if (over) return;
           if (now?.status === "done") return finish({ at: "done", flow: now });
@@ -121,7 +134,7 @@ export function useOAuthPopup(onDone?: (flow: OAuthFlow) => void) {
     later();
   };
 
-  const begin = (start: () => Promise<OAuthFlowStarted | undefined>) => {
+  const begin = (start: () => Promise<Started | undefined>) => {
     stop.current();
     // Opened now, in the click, so the browser lets it through; it goes to the gateway once the flow exists.
     const popup = window.open("", "locksmith-oauth", "popup,width=600,height=720");

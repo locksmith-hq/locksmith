@@ -275,6 +275,21 @@ async fn only_who_manages_the_project_gives_a_read_and_it_always_ends() {
             .post(&url, whole.clone())
             .await;
     own.expect(StatusCode::UNAUTHORIZED);
+    // The token `smith login` keeps sits where an agent can use it: it makes no reader, and lets nobody in as one.
+    let trust =
+        json!({ "platform": "oidc", "issuer": "https://idp.example.test", "subject": "me" });
+    for (url, body) in [
+        (url.clone(), whole.clone()),
+        (format!("{URL}/{}/trusts", s.account), trust),
+    ] {
+        let r =
+            s.w.as_with("alice", json!({ "azp": "smith-cli" }))
+                .org(s.org)
+                .post(&url, body)
+                .await
+                .expect(StatusCode::FORBIDDEN);
+        assert!(r.text.contains("in the console"), "{}", r.text);
+    }
     // Another workspace finds nothing.
     let bob = s.w.person("bob").await.org;
     s.w.as_("bob")

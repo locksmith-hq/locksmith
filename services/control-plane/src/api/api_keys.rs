@@ -320,22 +320,7 @@ pub async fn current(
     Ok(Json(key))
 }
 
-/// `403` for a session that is not the console's: a token `smith login` got sits where an agent can use it. One whose
-/// issuer does not say who it was made for passes, and still needs the code.
-fn from_console(state: &AppState, s: &HumanSession) -> Result<(), ApiError> {
-    let other = match (s.client_id.as_deref(), state.console_sessions()) {
-        (Some(id), Some(console)) => id != console.client_id(),
-        (Some(id), None) => id == "smith-cli",
-        (None, _) => false,
-    };
-    if other {
-        return Err(ApiError::new(
-            Kind::Forbidden,
-            "API keys are made in the console. Sign in there to make one.",
-        ));
-    }
-    Ok(())
-}
+const MAKE_IN_CONSOLE: &str = "API keys are made in the console. Sign in there to make one.";
 
 /// What a new key is made with.
 struct Making {
@@ -435,7 +420,7 @@ pub async fn create(
     from: Caller,
     ApiJson(input): ApiJson<NewApiKey>,
 ) -> Result<Response, ApiError> {
-    from_console(&state, &s)?;
+    second_step::from_console(&state, &s, MAKE_IN_CONSOLE)?;
     validate_name(&input.name)?;
     let levels = hub_limits::from_json(&serde_json::json!(input.access), true)?;
     let access = Access {
@@ -540,7 +525,7 @@ pub async fn replace(
     ApiPath(old): ApiPath<Uuid>,
     ApiJson(input): ApiJson<ReplaceApiKey>,
 ) -> Result<Response, ApiError> {
-    from_console(&state, &s)?;
+    second_step::from_console(&state, &s, MAKE_IN_CONSOLE)?;
     if !OVERLAPS.contains(&input.overlap_hours) {
         return Err(ApiError::validation("`overlap_hours` must be 0, 24 or 168"));
     }

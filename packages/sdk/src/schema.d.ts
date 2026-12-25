@@ -4891,7 +4891,7 @@ export interface paths {
         put?: never;
         /**
          * Let a service account read one secret or a whole environment (workspace owners and admins, project admins)
-         * @description Takes a signed-in user with a recent second step. Giving the same secret or environment again renews it and replaces what it allows.
+         * @description Takes a user signed in to the console, with a recent second step. Giving the same secret or environment again renews it and replaces what it allows.
          */
         post: operations["give_service_account_grant"];
         delete?: never;
@@ -4947,7 +4947,7 @@ export interface paths {
         put?: never;
         /**
          * Let a CI job, run or workload sign in as a service account
-         * @description Every value is exact: a pattern is refused. A trust for a CI platform names an environment or one branch, never a repository alone.
+         * @description Takes a user signed in to the console, with a recent second step. Every value is exact: a pattern is refused. A trust for a CI platform names an environment or one branch, never a repository alone.
          */
         post: operations["create_service_account_trust"];
         delete?: never;

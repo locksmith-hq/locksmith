@@ -28,6 +28,8 @@ use crate::second_step;
 
 /// Most grants of one account. A list is never cut short.
 const MAX_GRANTS: i64 = 200;
+const GIVE_IN_CONSOLE: &str =
+    "What a service account may read is given in the console. Sign in there to give it.";
 
 /// The values of one secret, or of every secret of one environment, which a service account may read.
 #[derive(Debug, Serialize, ToSchema)]
@@ -102,7 +104,7 @@ fn view(r: &PgRow) -> sql::Result<ServiceAccountGrant> {
     operation_id = "give_service_account_grant",
     tag = "service-accounts",
     summary = "Let a service account read one secret or a whole environment (workspace owners and admins, project admins)",
-    description = "Takes a signed-in user with a recent second step. Giving the same secret or environment again renews it and replaces what it allows.",
+    description = "Takes a user signed in to the console, with a recent second step. Giving the same secret or environment again renews it and replaces what it allows.",
     params(("service_account_id" = Uuid, Path, description = "Service account id")),
     request_body = NewServiceAccountGrant,
     responses(
@@ -129,7 +131,10 @@ pub async fn give(
         ));
     }
     // Read before the transaction, and answered only to who may give it.
-    let confirmed = second_step::require_step_up(&state, &session).await;
+    let confirmed = match second_step::from_console(&state, &session, GIVE_IN_CONSOLE) {
+        Ok(()) => second_step::require_step_up(&state, &session).await,
+        refused => refused,
+    };
     let access = state.access(org);
     let given = state
         .db()

@@ -405,6 +405,30 @@ async fn a_key_printed_in_a_job_is_reported_with_its_job_and_line() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_job_named_like_a_folder_left_out_is_still_reported() {
+    let ci = Ci::new(
+        json!({ "ignore_paths": ["test", "docs/", "job-log/lint"] }),
+        ok(json!({ "new": 2, "open": 2, "closed": [] })),
+    )
+    .await;
+    for (job, letter) in [("test", 'A'), ("docs", 'B'), ("lint", 'C')] {
+        ci.repo
+            .write(&format!("logs/{job}.log"), &format!("T={}\n", key(letter)));
+    }
+    let o = ci.scan(&["--job-logs", "logs"], true).await;
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    let sent = ci.reports().await;
+    let mut paths: Vec<&str> = sent[0]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["job-log/docs", "job-log/test"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn clean_logs_send_nothing_and_a_folder_that_is_not_there_is_an_error() {
     let ci = Ci::new(json!({}), ok(json!({}))).await;
     ci.repo

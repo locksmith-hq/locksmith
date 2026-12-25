@@ -84,6 +84,9 @@ waits for the others. It reads their logs with the job's own token and scans the
           control-plane-url: https://api.locksmith.example.com
 ```
 
+The job also fails when a log could not be read. The paths a workspace ignores are folders of the repository, so they
+do not apply to logs, except one that starts with `job-log/` (`job-log/build` leaves out the log of `build`).
+
 A finding shows the job and the line in its log. The key was already printed when this job runs: replace it, and delete
 the run's log on GitHub.
 

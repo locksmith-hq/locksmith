@@ -486,6 +486,9 @@ fn scan_agents(src: &mut Source) -> Vec<Found> {
     out
 }
 
+/// What the place of a finding in a job's log starts with; the job's name follows.
+const JOB_LOG: &str = "job-log/";
+
 /// The logs in `dir`, one `<job>.log` for each job. A log is no file of the repository, so its path says what it is.
 fn scan_job_logs(src: &mut Source, dir: &Path) -> Result<Vec<Found>, Fail> {
     if !dir.is_dir() {
@@ -500,7 +503,7 @@ fn scan_job_logs(src: &mut Source, dir: &Path) -> Result<Vec<Found>, Fail> {
             continue;
         }
         let job = file.file_stem().unwrap_or_default().to_string_lossy();
-        let within = format!("job-log/{job}");
+        let within = format!("{JOB_LOG}{job}");
         for mut found in scan_long(src, &file, scan_transcripts::Kind::JobLog, &within, None) {
             found.finding.path.clone_from(&within);
             out.push(found);
@@ -586,10 +589,13 @@ fn annotation(f: &Finding, fails: bool, log: bool) -> String {
 
 /// Reports `found` to the workspace and takes out what it leaves out or a user closed there. The outer error is one the
 /// owner of the workflow has to fix; the inner one says why nothing was reported, and the scan stands without it.
+/// `job_logs`: the findings stand in logs, where a path left out counts only when it names [`JOB_LOG`]. The others are
+/// folders of the repository, and a job is often named like one (`test`, `docs`).
 fn report(
     server: &str,
     source: &str,
     seal_key: Option<&str>,
+    job_logs: bool,
     found: &mut Vec<Found>,
 ) -> Result<Result<ls_connector::ScanReported, String>, Fail> {
     let later = |e: ls_connector::Error| match e.kind {
@@ -607,7 +613,11 @@ fn report(
              Sources in the console"
         );
     }
-    let ignore = Ignore::paths(&job.ignore_paths);
+    let mut left_out = job.ignore_paths.clone();
+    if job_logs {
+        left_out.retain(|p| p.trim_start_matches('/').starts_with(JOB_LOG));
+    }
+    let ignore = Ignore::paths(&left_out);
     found.retain(|f| {
         !job.rules_off.contains(&f.finding.name) && !ignore.covers(&f.within, &f.finding.name)
     });
@@ -741,7 +751,13 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
     if let (Some(source), Some(server)) = (&a.report, &a.control_plane_url)
         && !(only_new && found.is_empty())
     {
-        match report(server, source, a.seal_key.as_deref(), &mut found) {
+        match report(
+            server,
+            source,
+            a.seal_key.as_deref(),
+            a.job_logs.is_some(),
+            &mut found,
+        ) {
             Ok(Ok(r)) => reported = Some(r),
             Ok(Err(why)) => eprintln!("smith: not reported: {why}"),
             Err(e) => refused = Some(e),

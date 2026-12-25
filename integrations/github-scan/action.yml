@@ -95,7 +95,8 @@ runs:
         if [ -n "$SEAL_KEY" ]; then how+=(--seal-key "$SEAL_KEY"); fi
         "${RUNNER_TEMP:?}/locksmith-smith/smith" scan --report "$SOURCE" --fail-on "$FAIL_ON" "${how[@]}"
 
-    # GitHub gives the log of a job once it is finished, so the job that runs this one is never read.
+    # GitHub gives the log of a job once it is finished, so the job that runs this one is never read. A job cancelled
+    # before its first step has no log.
     - name: Scan the logs of the run
       if: inputs.job-logs == 'true'
       shell: bash
@@ -112,21 +113,25 @@ runs:
         ask() {
           # The token goes in on stdin, so no other process sees it, and curl does not pass it on to where the log is kept.
           printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" |
-            curl -fsSL --retry 3 -K - -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/$1"
+            curl -fsSL --retry 3 --retry-all-errors -K - -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/$1"
         }
         page=1
+        missed=0
         while :; do
           jobs="$(ask "runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100&page=$page")" ||
             { echo "cannot list the jobs of this run: the job needs 'permissions: actions: read'" >&2; exit 1; }
           while IFS=$'\t' read -r id name; do
             [ -n "$id" ] || continue
             [ ! -e "$logs/$name.log" ] || name="$name $id"
-            ask "jobs/$id/logs" > "$logs/$name.log" || { echo "::warning::the log of $name could not be read"; rm -f "$logs/$name.log"; }
-          done < <(jq -r '.jobs[] | select(.status == "completed" and .conclusion != "skipped")
+            ask "jobs/$id/logs" > "$logs/$name.log" ||
+              { echo "::error::the log of $name could not be read"; rm -f "$logs/$name.log"; missed=$((missed + 1)); }
+          done < <(jq -r '.jobs[] | select(.status == "completed" and .conclusion != "skipped" and (.steps | length) > 0)
             | [.id, (.name | gsub("[^A-Za-z0-9._ ()-]"; "-") | .[0:120])] | @tsv' <<< "$jobs")
           [ "$(jq '.jobs | length' <<< "$jobs")" -eq 100 ] || break
           page=$((page + 1))
         done
+        # A log that was not read may hold a key: the others are scanned, and then the job fails.
         how=(--job-logs "$logs")
         if [ -n "$SEAL_KEY" ]; then how+=(--seal-key "$SEAL_KEY"); fi
         "${RUNNER_TEMP:?}/locksmith-smith/smith" scan --report "$SOURCE" --fail-on "$FAIL_ON" "${how[@]}"
+        [ "$missed" -eq 0 ] || { echo "$missed logs were not read, so this scan is not complete" >&2; exit 1; }

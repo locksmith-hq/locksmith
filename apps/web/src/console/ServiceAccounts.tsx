@@ -416,6 +416,35 @@ function TrustForm({
           {text("issuer", "GitLab address", { eg: "https://gitlab.com" })}
         </div>
       )}
+      {p === "hcp_terraform" && (
+        <>
+          <div className="grid grid-cols-2 items-start gap-4">
+            {text("organizationId", "Organization ID", { required: true, eg: "org-a1B2c3" })}
+            {text("workspaceId", "Workspace ID", { required: true, eg: "ws-a1B2c3" })}
+          </div>
+          <div className="grid grid-cols-2 items-start gap-4">
+            <Field data-invalid={problems.runPhase ? true : undefined}>
+              <FieldLabel required>Run phase</FieldLabel>
+              <Dropdown
+                aria-required
+                aria-label="Run phase"
+                placeholder="Plan or apply"
+                {...(fields.runPhase ? { value: fields.runPhase } : {})}
+                onChange={(runPhase) => onChange({ ...fields, runPhase })}
+              >
+                <Option value="plan">Plan</Option>
+                <Option value="apply">Apply</Option>
+              </Dropdown>
+              {problems.runPhase ? (
+                <FieldError>{problems.runPhase}</FieldError>
+              ) : (
+                <FieldDescription>Add a trust for each.</FieldDescription>
+              )}
+            </Field>
+            {text("issuer", "Terraform address", { eg: "https://app.terraform.io" })}
+          </div>
+        </>
+      )}
       {p === "oidc" && (
         <>
           {text("issuer", "Issuer", { required: true, eg: "https://oidc.example.com" })}
@@ -651,13 +680,24 @@ function Setup({
   onClose: () => void;
 }) {
   const { language, text } = setupLines(trust, where);
+  const terraform = trust.trusted.platform === "hcp_terraform";
   return (
     <Modal onClose={onClose} wide>
       <ModalHeader>
         <ModalTitle>{title}</ModalTitle>
         <ModalDescription>
-          Add this to the job, with your own command in place of <code>./deploy.sh</code>. Everything that command runs
-          can read the secrets, so run an AI agent in a different job.
+          {terraform ? (
+            <>
+              Add this to the workspace's configuration, and set its environment variable{" "}
+              <code>TFC_WORKLOAD_IDENTITY_AUDIENCE</code> to the audience below. What a run may change is this account's
+              API access.
+            </>
+          ) : (
+            <>
+              Add this to the job, with your own command in place of <code>./deploy.sh</code>. Everything that command
+              runs can read the secrets, so run an AI agent in a different job.
+            </>
+          )}
         </ModalDescription>
         <DocsLink topic="service-accounts" />
       </ModalHeader>
@@ -668,7 +708,7 @@ function Setup({
             <CodeBlockCopyButton value={text} />
           </CodeBlockActions>
         </CodeBlock>
-        {trust.trusted.platform === "oidc" && (
+        {(terraform || trust.trusted.platform === "oidc") && (
           <Copyable id="trust-audience" label="Audience of the token" value={trust.audience} />
         )}
       </ModalBody>

@@ -26,7 +26,9 @@ use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
 pub mod identity;
+mod service_account;
 mod workload;
+pub use service_account::*;
 pub use workload::*;
 mod scan;
 pub use scan::*;
@@ -578,6 +580,11 @@ pub fn grants(st: &State) -> Result<Value> {
                         .filter(|p| public_secret_id(p))
                     {
                         row["public_id"] = p.into();
+                    }
+                    for name in ["project", "environment"] {
+                        if let Some(n) = r.get(name).filter(|n| n.is_string()) {
+                            row[name] = n.clone();
+                        }
                     }
                     // A version number only: anything else the server put there is dropped.
                     if let Some(v) = r.get("current_version").and_then(Value::as_u64) {

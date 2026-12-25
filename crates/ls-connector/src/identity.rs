@@ -229,6 +229,17 @@ impl Identities {
         answer
     }
 
+    /// Gets a token as the user and keeps it in memory only, for a program that holds the user's sign-in itself.
+    pub fn token(&self, with: &SignIn<'_>) -> Result<State> {
+        if !valid_agent(with.agent) {
+            return Err(usage(
+                "an agent's id is 1 to 48 lower-case letters, digits and hyphens",
+            ));
+        }
+        self.ready()?;
+        self.ask(with).map(|(state, _)| state).map_err(|r| r.why)
+    }
+
     fn ask(&self, with: &SignIn<'_>) -> std::result::Result<(State, u64), Refused> {
         let server = parse_endpoint(with.server)?;
         let body = json!({ "client": with.agent, "name": with.name, "device": self.device()? })

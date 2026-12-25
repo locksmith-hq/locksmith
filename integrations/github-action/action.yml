@@ -1,22 +1,30 @@
 name: Locksmith login
 description: >-
-  Log a GitHub Actions job in to Locksmith with its OIDC identity (no stored secret) and keep a
-  15-minute agent token for later `smith` steps. Requires `permissions: id-token: write`.
+  Install `smith` in a GitHub Actions job and let it use Locksmith with the job's OIDC identity (no stored
+  secret): as a service account for `smith run --server`, or as an agent for `smith relay`. Requires
+  `permissions: id-token: write`.
 author: Locksmith
 branding:
   icon: key
   color: gray-dark
 
 inputs:
+  trust:
+    description: >-
+      Handle of a service account's trust (lst_..., not a secret). Later steps can then use `smith run --server`.
+    required: false
+    default: ""
   policy:
-    description: Workload identity policy handle (lsw_..., not a secret).
-    required: true
+    description: Workload identity policy handle (lsw_..., not a secret). Logs the job in as an agent.
+    required: false
+    default: ""
   control-plane-url:
     description: Control plane base URL (https).
     required: true
   gateway-url:
-    description: Gateway base URL (https).
-    required: true
+    description: Gateway base URL (https). Needed with `policy`.
+    required: false
+    default: ""
   audience:
     description: Audience to request; must equal the policy audience. Defaults to the control plane URL.
     required: false
@@ -28,6 +36,17 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check the inputs
+      shell: bash
+      env:
+        TRUST: ${{ inputs.trust }}
+        POLICY: ${{ inputs.policy }}
+        GATEWAY_URL: ${{ inputs.gateway-url }}
+      run: |
+        set -euo pipefail
+        [ -n "$TRUST$POLICY" ] || { echo "set trust (a service account) or policy (an agent)" >&2; exit 1; }
+        [ -z "$POLICY" ] || [ -n "$GATEWAY_URL" ] || { echo "policy needs gateway-url" >&2; exit 1; }
+
     - name: Install smith
       shell: bash
       env:
@@ -55,7 +74,26 @@ runs:
         chmod 0755 "$dir/smith"
         echo "$dir" >> "$GITHUB_PATH"
 
+    # Nothing is signed in here and nothing secret is written: each `smith run --server` signs in for itself.
+    - name: Name the service account for later steps
+      if: inputs.trust != ''
+      shell: bash
+      env:
+        TRUST: ${{ inputs.trust }}
+        URL: ${{ inputs.control-plane-url }}
+      run: |
+        set -euo pipefail
+        case "$TRUST" in lst_*) ;; *) echo "trust must start with lst_" >&2; exit 1 ;; esac
+        case "$TRUST" in *[!A-Za-z0-9_-]*) echo "invalid trust" >&2; exit 1 ;; esac
+        case "$URL" in https://*) ;; *) echo "control-plane-url must be https" >&2; exit 1 ;; esac
+        case "$URL" in *[!A-Za-z0-9:/._-]*) echo "invalid control-plane-url" >&2; exit 1 ;; esac
+        {
+          echo "LOCKSMITH_TRUST=$TRUST"
+          echo "LOCKSMITH_CONTROL_PLANE_URL=$URL"
+        } >> "$GITHUB_ENV"
+
     - name: Log in with the job's OIDC identity
+      if: inputs.policy != ''
       shell: bash
       env:
         LOCKSMITH_WORKLOAD_POLICY: ${{ inputs.policy }}

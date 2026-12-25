@@ -191,6 +191,165 @@ fn answer(v: Value) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(v)
 }
 
+/// A server with a gateway: Ada's "Terminal" agent can use two secrets, one of them with an address.
+async fn gateway() -> MockServer {
+    let s = MockServer::start().await;
+    let at = |p: &str| format!("{}{p}", s.uri());
+    let on = |m: &str, p: &str| Mock::given(method(m)).and(path(p));
+    let agent = || header("authorization", "Bearer CANARY-AGENT");
+    let grant = |id: char, name: &str, origin: Value| {
+        json!({ "secret_id": format!("00000000-0000-4000-8000-00000000000{id}"), "secret_name": name,
+                "project": "shop", "environment": "dev", "mode": "relay", "expires_at": null,
+                "allowed_origin": origin, "current_version": 3 })
+    };
+    for m in [
+        on("GET", "/config.json").respond_with(answer(json!({ "oidcIssuer": at("/realm") }))),
+        on("GET", "/realm/.well-known/openid-configuration").respond_with(answer(json!({
+            "issuer": at("/realm"), "token_endpoint": at("/token"),
+            "device_authorization_endpoint": at("/device") }))),
+        on("POST", "/device").respond_with(answer(json!({
+            "device_code": "dev", "user_code": "WDJB-MJHT", "verification_uri": at("/activate"),
+            "expires_in": 60, "interval": 1 }))),
+        on("POST", "/token").respond_with(answer(json!({
+            "access_token": "CANARY-2", "token_type": "Bearer", "expires_in": 600 }))),
+        // Each token is near its end when it comes, so each call needs another.
+        on("POST", "/v1/me/agent-tokens")
+            .and(header("authorization", "Bearer CANARY-2"))
+            .and(header("x-locksmith-org", "org_a"))
+            .and(body_string_contains("\"client\":\"terminal\""))
+            .respond_with(answer(
+                json!({ "access_token": "CANARY-AGENT", "expires_in": 31,
+                                          "gateway_url": s.uri() }),
+            )),
+        on("GET", "/v1/grants").and(agent()).respond_with(answer(
+            json!({ "agent_id": "a", "grants": [
+            grant('a', "OPENAI_API_KEY", json!("https://api.openai.com")),
+            grant('b', "SIGNING_KEY", Value::Null),
+        ] }),
+        )),
+        on("POST", "/v1/relay")
+            .and(agent())
+            .and(body_string_contains("/v1/refused"))
+            .respond_with(
+                ResponseTemplate::new(403).set_body_json(json!({ "error": "limit_denied" })),
+            ),
+        on("POST", "/v1/relay")
+            .and(agent())
+            .respond_with(answer(json!({
+            "status": 201, "headers": [["x-from", "openai"]], "body": "made" }))),
+    ] {
+        m.mount(&s).await;
+    }
+    s
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_command_uses_a_secret_it_never_holds() {
+    let Some(d) = desktop().await else { return };
+    let (s, home) = (gateway().await, Home::new());
+    let run = async |script: &str| {
+        let at = ["--org", "org_a", "--project", "shop", "--env", "dev"];
+        let args = [&["run", "--server"], &at[..], &["--", "sh", "-c", script]].concat();
+        smith(&d, &home, &args).await
+    };
+    let (code, _, err) = run("echo started").await;
+    assert!(code != 0 && err.contains("smith login --user"), "{err}");
+    let uri = s.uri();
+    let sign_in = ["login", "--user", "--control-plane-url", &uri];
+    let (code, out, err) = smith(&d, &home, &sign_in).await;
+    assert_eq!(code, 0, "{out}{err}");
+
+    let call = r#"curl -sS -w ' %{http_code}' -H "Authorization: Bearer $OPENAI_API_KEY" "#;
+    let script = format!(
+        "echo \"$OPENAI_API_KEY.$SIGNING_KEY.\"; {call} -d '{{\"n\":1}}' \"$OPENAI_BASE_URL/files?a=1\"; exit 7"
+    );
+    let (code, out, err) = run(&script).await;
+    assert_eq!(code, 7, "{out}{err}");
+    assert_eq!(
+        out, "locksmith_placeholder_OPENAI_API_KEY..\nmade 201",
+        "{err}"
+    );
+    assert!(
+        err.contains("SIGNING_KEY") && err.contains("binding"),
+        "{err}"
+    );
+    let asked = s.received_requests().await.unwrap();
+    let sent: Value = serde_json::from_slice(&asked.last().unwrap().body).unwrap();
+    assert_eq!(sent["url"], "https://api.openai.com/v1/files?a=1");
+    assert_eq!(
+        (&sent["method"], &sent["body"]),
+        (&json!("POST"), &json!("{\"n\":1}"))
+    );
+    assert!(!sent.to_string().contains("placeholder"), "{sent}");
+    // No sign-in of the agent is left on the computer.
+    let kept = std::fs::read_dir(home.0.join("config/agents")).map_or(0, |f| {
+        f.flatten().filter(|f| f.file_name() != "device").count()
+    });
+    assert_eq!(kept, 0);
+
+    let refused = format!("{call} \"$OPENAI_BASE_URL/refused\"");
+    let (_, out, err) = run(&refused).await;
+    assert!(
+        out.ends_with(" 502") && out.contains("limit_denied"),
+        "{out}"
+    );
+    assert!(err.contains("OPENAI_API_KEY: "), "{err}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_program_cannot_use_a_commands_access() {
+    let Some(d) = desktop().await else { return };
+    let (s, home) = (gateway().await, Home::new());
+    let uri = s.uri();
+    let sign_in = ["login", "--user", "--control-plane-url", &uri];
+    assert_eq!(smith(&d, &home, &sign_in).await.0, 0);
+    let (file, done) = (home.0.join("url"), home.0.join("done"));
+    let script = format!(
+        "echo $OPENAI_BASE_URL > {0}.new; mv {0}.new {0}; \
+         curl -s -o /dev/null -w '%{{http_code}}' -H 'Host: evil.test' $OPENAI_BASE_URL/x; \
+         for i in $(seq 100); do [ -e {1} ] && break; sleep 0.1; done",
+        file.display(),
+        done.display()
+    );
+    let args = [
+        "run",
+        "--server",
+        "--org",
+        "org_a",
+        "--project",
+        "shop",
+        "--env",
+        "dev",
+        "--",
+        "sh",
+        "-c",
+        &script,
+    ];
+    let outside = async {
+        let url = loop {
+            match std::fs::read_to_string(&file) {
+                Ok(u) => break u,
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+            }
+        };
+        let o = tokio::task::spawn_blocking(move || {
+            Command::new("curl")
+                .args(["-s", "--noproxy", "*", url.trim()])
+                .output()
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        std::fs::write(&done, "").unwrap();
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let ((code, out, err), said) = tokio::join!(smith(&d, &home, &args), outside);
+    assert_eq!((code, out.as_str()), (0, "403"), "{err}");
+    assert!(said.contains("only the command"), "{said}");
+    let asked = s.received_requests().await.unwrap();
+    assert!(asked.iter().all(|r| r.url.path() != "/v1/relay"));
+}
+
 /// A server that signs in Ada with a device code and answers only to the renewed token.
 async fn server() -> MockServer {
     let s = MockServer::start().await;

@@ -4,7 +4,9 @@ import {
   initSeal,
   newBindRef,
   newShareLink,
+  newSshKey,
   openShare,
+  readSshKey,
   sealShare,
   sealValue,
   shareLookup,
@@ -127,5 +129,20 @@ describe("share links", () => {
     const other = await newShareLink();
     await expect(openShare(other.key, m)).rejects.toThrow(/does not open/);
     await expect(openShare(link.key, { ...m, version: 2 })).rejects.toThrow(/does not open/);
+  });
+});
+
+describe("SSH keys", () => {
+  it("makes a new key each time, whose file reads back as the same key", async () => {
+    const a = await newSshKey();
+    const b = await newSshKey();
+    expect(a.publicKey).toMatch(/^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$/);
+    expect(b.publicKey).not.toBe(a.publicKey);
+    expect(a.file.startsWith("-----BEGIN OPENSSH PRIVATE KEY-----\n")).toBe(true);
+    expect(await readSshKey(`\n${a.file}\n`)).toEqual(a);
+  });
+
+  it("refuses what is not a private key, without repeating it", async () => {
+    await expect(readSshKey("canary-ssh-41f0")).rejects.toThrow(/^not an OpenSSH private key$/);
   });
 });

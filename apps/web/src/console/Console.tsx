@@ -64,6 +64,7 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { AddCloudRole, CloudRoleSetup, useCloudRoles } from "./CloudRole";
+import { AddSshServer } from "./SshServer";
 import { Dashboard } from "./Dashboard";
 import {
   current,
@@ -3739,6 +3740,7 @@ function Project({
   }, [start.step]);
   const [importing, setImporting] = useState(false);
   const [addingRole, setAddingRole] = useState(false);
+  const [addingServer, setAddingServer] = useState(false);
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<Secret | null>(null);
@@ -3988,6 +3990,20 @@ function Project({
             Add cloud role
           </Button>
         )}
+        {role === "Admin" && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setAddingServer(true);
+              warmSeal(id, env);
+            }}
+            disabled={addingServer || prodLocked}
+          >
+            <Icon name="server" />
+            Add SSH server
+          </Button>
+        )}
         <Button
           type="button"
           onClick={() => {
@@ -4079,6 +4095,27 @@ function Project({
             setQ("");
             setOpen(sid);
             toast.success(`Added ${name}`, { description: "Now set up your cloud to trust Locksmith." });
+          }}
+        />
+      )}
+      {addingServer && (
+        <AddSshServer
+          project={id}
+          env={env}
+          taken={names}
+          onClose={() => setAddingServer(false)}
+          onAdded={(name, newId, waits) => {
+            const sid = newId ?? `sec_new_${db.secrets.length}`;
+            const made = { id: sid, project: id, env, name, version: waits ? 0 : 1, updated: NOW, lastUsed: null };
+            db.setSecrets((ss) => [{ ...made, grants: [] }, ...ss]);
+            setAddingServer(false);
+            setQ("");
+            setOpen(sid);
+            toast.success(`Added ${name}`, {
+              description: waits
+                ? "Its key waits for approval. Then give agents access to it."
+                : "Now give agents access to it.",
+            });
           }}
         />
       )}

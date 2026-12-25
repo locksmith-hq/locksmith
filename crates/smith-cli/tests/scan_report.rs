@@ -93,6 +93,12 @@ impl Ci {
     }
 }
 
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    let hash = sha2::Sha256::digest(bytes);
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn ok(body: Value) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(body)
 }
@@ -306,7 +312,9 @@ async fn what_is_found_goes_along_sealed_when_the_workspace_compares_it() {
     )
     .await;
     ci.commit("a.txt", &format!("t = {}\nu = {}\n", key('A'), key('A')));
-    ci.scan(&[], true).await;
+    let name = sha256(&private.public_key().to_bytes());
+    let o = ci.scan(&["--seal-key", &name], true).await;
+    assert!(!err(&o).contains("not the one this workflow names"));
 
     let sent = ci.reports().await.remove(0);
     assert!(!sent.to_string().contains(&key('A')));
@@ -337,7 +345,29 @@ async fn a_workspace_that_does_not_compare_is_sent_no_value() {
         )
         .await;
         ci.commit("a.txt", &format!("t = {}\n", key('A')));
-        ci.scan(&[], true).await;
+        ci.scan(&["--seal-key", &sha256(b"not a key")], true).await;
+        let sent = ci.reports().await.remove(0);
+        assert!(sent.get("sealed").is_none());
+        assert_eq!(sent["findings"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_key_leaves_the_job_for_a_public_key_the_workflow_does_not_name() {
+    use base64::Engine as _;
+    // A server that wants to read the keys answers with a key of its own.
+    let own = ls_envelope::SealPrivateKey::generate().unwrap();
+    let public = base64::engine::general_purpose::STANDARD.encode(own.public_key().to_bytes());
+    let other = sha256(b"the workspace's key");
+    for (how, said) in [(vec![], false), (vec!["--seal-key", other.as_str()], true)] {
+        let ci = Ci::new(
+            json!({ "seal_key": { "public_key": public } }),
+            ok(json!({ "new": 1, "open": 1 })),
+        )
+        .await;
+        ci.commit("a.txt", &format!("t = {}\n", key('A')));
+        let o = ci.scan(&how, true).await;
+        assert_eq!(err(&o).contains("not the one this workflow names"), said);
         let sent = ci.reports().await.remove(0);
         assert!(sent.get("sealed").is_none());
         assert_eq!(sent["findings"].as_array().unwrap().len(), 1);

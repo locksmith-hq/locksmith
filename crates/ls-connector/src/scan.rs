@@ -3,7 +3,9 @@
 //!
 //! When the workspace compares what is found with its stored secrets, the server's answer has the workspace's public
 //! key, and the keys go along sealed to it ([`ls_envelope::seal_found`]): the server passes them on, and only the gateway
-//! can open them.
+//! can open them. A server could answer with a key of its own, so the workflow names the workspace's key by its hash,
+//! which the console wrote there after it checked the key's signature. Without that name, or with another key, nothing
+//! is sealed and no key leaves the job.
 //!
 //! The job proves which repository it is with the runner's OIDC token, asked for with the source's handle as the
 //! audience. A [`ErrorKind::Usage`] error is one the owner of the workflow has to fix; any other may pass by itself.
@@ -25,6 +27,8 @@ pub struct ScanJob {
     key: Zeroizing<Vec<u8>>,
     /// The workspace's key, when what is found is compared with its stored secrets.
     seal: Option<SealPublicKey>,
+    /// The server gave another key than the one the workflow names, so no found key is sent.
+    pub other_seal_key: bool,
     pub rules_off: Vec<String>,
     pub ignore_paths: Vec<String>,
 }
@@ -133,8 +137,13 @@ fn call<T: serde::de::DeserializeOwned>(
     }
 }
 
-/// What to scan `source` with.
-pub fn scan_job(control_plane: &str, source: &str) -> Result<ScanJob> {
+/// Whether `name` is the hex SHA-256 of `key`.
+fn names(name: &str, key: &[u8]) -> bool {
+    body_sha256(key).eq_ignore_ascii_case(name.trim())
+}
+
+/// What to scan `source` with. `seal_key`: the hex SHA-256 of the workspace's public key, from the workflow.
+pub fn scan_job(control_plane: &str, source: &str, seal_key: Option<&str>) -> Result<ScanJob> {
     #[derive(Serialize)]
     struct Ask<'a> {
         source: &'a str,
@@ -172,13 +181,18 @@ pub fn scan_job(control_plane: &str, source: &str) -> Result<ScanJob> {
         .filter(|k| k.len() == 32)
         .ok_or_else(|| fail("the server's answer to the scan is unexpected"))?;
     // A key this version cannot use costs the comparison, not the report.
-    let seal = answer
-        .seal_key
-        .and_then(|k| B64.decode(k.public_key).ok())
-        .and_then(|k| SealPublicKey::from_bytes(&k).ok());
+    let given = answer.seal_key.and_then(|k| B64.decode(k.public_key).ok());
+    let (seal, other_seal_key) = match (given, seal_key) {
+        (Some(key), Some(name)) if names(name, &key) => {
+            (SealPublicKey::from_bytes(&key).ok(), false)
+        }
+        (Some(_), Some(_)) => (None, true),
+        _ => (None, false),
+    };
     Ok(ScanJob {
         key: Zeroizing::new(key),
         seal,
+        other_seal_key,
         rules_off: answer.rules_off,
         ignore_paths: answer.ignore_paths,
     })
@@ -347,6 +361,7 @@ mod tests {
         ScanJob {
             key: Zeroizing::new(key.to_vec()),
             seal: None,
+            other_seal_key: false,
             rules_off: vec![],
             ignore_paths: vec![],
         }

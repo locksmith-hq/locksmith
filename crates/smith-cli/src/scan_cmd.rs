@@ -75,9 +75,8 @@ pub struct ScanArgs {
     #[arg(long, value_enum, value_name = "LEVEL")]
     pub fail_on: Option<Least>,
     /// In a GitHub Actions job of a repository added under Security > Sources: tell the workspace where keys were found
-    /// (the source's handle, `lscan_...`). The server never sees a key: a workspace that compares them with its stored
-    /// secrets gets them sealed for the gateway. The vault is not opened. A scan of new commits that finds
-    /// nothing sends nothing.
+    /// (the source's handle, `lscan_...`). The server never sees a key. The vault is not opened. A scan of new commits
+    /// that finds nothing sends nothing.
     #[arg(
         long,
         value_name = "SOURCE",
@@ -85,6 +84,11 @@ pub struct ScanArgs {
         requires = "control_plane_url"
     )]
     pub report: Option<String>,
+    /// Send the found keys along, sealed to the workspace's key with this SHA-256, so its gateway can tell which stored
+    /// secret each one is. The console writes it into the workflow. Without it, or when the server has another key, no
+    /// key leaves the job.
+    #[arg(long, value_name = "SHA256", requires = "report")]
+    pub seal_key: Option<String>,
     /// The server to report to (`https`, or `http` on loopback only).
     #[arg(long, env = ls_connector::CONTROL_PLANE_ENV)]
     pub control_plane_url: Option<String>,
@@ -447,16 +451,24 @@ fn annotation(f: &Finding, fails: bool) -> String {
 fn report(
     server: &str,
     source: &str,
+    seal_key: Option<&str>,
     found: &mut Vec<Found>,
 ) -> Result<Result<ls_connector::ScanReported, String>, Fail> {
     let later = |e: ls_connector::Error| match e.kind {
         ls_connector::ErrorKind::Usage => Err(Fail::from(e)),
         ls_connector::ErrorKind::Failure => Ok(Err(e.message)),
     };
-    let job = match ls_connector::scan_job(server, source) {
+    let job = match ls_connector::scan_job(server, source, seal_key) {
         Ok(job) => job,
         Err(e) => return later(e),
     };
+    if job.other_seal_key {
+        eprintln!(
+            "smith: the server's key is not the one this workflow names, so the found keys were not sent to be \
+             compared with the stored secrets. If the workspace has a new key, copy the workflow again from Security > \
+             Sources in the console"
+        );
+    }
     let ignore = Ignore::paths(&job.ignore_paths);
     found.retain(|f| {
         !job.rules_off.contains(&f.finding.name) && !ignore.covers(&f.within, &f.finding.name)
@@ -587,7 +599,7 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
     if let (Some(source), Some(server)) = (&a.report, &a.control_plane_url)
         && !(new_commits && found.is_empty())
     {
-        match report(server, source, &mut found) {
+        match report(server, source, a.seal_key.as_deref(), &mut found) {
             Ok(Ok(r)) => reported = Some(r),
             Ok(Err(why)) => eprintln!("smith: not reported: {why}"),
             Err(e) => refused = Some(e),

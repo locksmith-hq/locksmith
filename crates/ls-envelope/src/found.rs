@@ -46,14 +46,23 @@ pub fn comparable(len: usize) -> bool {
 }
 
 /// `value` as it is compared: without the spaces and line ends around it, and a private key in PEM from its first line to
-/// its last without any, since the same key is written with line breaks, with `\\n` or on one line.
+/// its last without any, since the same key is written with line breaks, with `\\n` or on one line. A certificate or the
+/// parameters of a curve can stand before the key: only the key counts.
 pub fn canonical(value: &[u8]) -> SecretBytes {
-    let find = |what: &[u8]| value.windows(what.len()).position(|w| w == what);
-    if let Some(start) = find(b"-----BEGIN")
-        && find(b"PRIVATE").is_some_and(|at| at > start)
+    const BEGIN: &[u8] = b"-----BEGIN";
+    let find = |from: &[u8], what: &[u8]| from.windows(what.len()).position(|w| w == what);
+    let is_private_key = |at: &usize| {
+        let after = &value[at + BEGIN.len()..];
+        let label = &after[..find(after, b"-----").unwrap_or(0)];
+        find(label, b"PRIVATE").is_some()
+    };
+    let begins = value.windows(BEGIN.len()).enumerate();
+    if let Some(start) = begins
+        .filter_map(|(at, w)| (w == BEGIN).then_some(at))
+        .find(is_private_key)
     {
-        let end = find(b"-----END").filter(|e| *e > start);
-        let key = &value[start..end.unwrap_or(value.len())];
+        let key = &value[start..];
+        let key = &key[..find(key, b"-----END").unwrap_or(key.len())];
         let mut out = Vec::with_capacity(key.len());
         let mut rest = key;
         while let Some((first, after)) = rest.split_first() {
@@ -160,6 +169,13 @@ mod tests {
             format!("{begin}\\nMIIB\\nCdEf\\n{end}\\n"),
             // As the scan sends it.
             format!("{}MIIBCdEf", begin.replace(' ', "")),
+            // As a tool that makes a key, and a server that wants its certificate first, write it.
+            format!(
+                "-----BEGIN EC PARAMETERS-----\nBggq\n-----END EC PARAMETERS-----\n{begin}\nMIIB\nCdEf\n{end}\n"
+            ),
+            format!(
+                "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n{begin}\nMIIB\nCdEf\n{end}\n"
+            ),
         ];
         for form in &forms {
             assert!(canonical(form.as_bytes()).expose() == canonical(forms[0].as_bytes()).expose());

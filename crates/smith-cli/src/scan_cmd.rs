@@ -349,7 +349,7 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."))
         } else {
-            &root
+            root.as_path()
         };
         let ignore = Ignore::load(&top(folder).unwrap_or_else(|| folder.to_owned()));
         // From the top of the repository to `folder`: the ignore file counts from there.
@@ -358,14 +358,14 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
             .unwrap_or_default();
         let mut files: Vec<PathBuf> = Vec::new();
         if meta.is_file() {
-            files.push(PathBuf::new());
+            files.extend(root.file_name().map(PathBuf::from));
         } else if let Some(l) = git(&root, &["ls-files", "-co", "--exclude-standard", "-z"]) {
             files = nul_list(&l).into_iter().map(PathBuf::from).collect();
         } else {
             walk(&root, Path::new(""), &mut files);
         }
         for rel in files {
-            let full = root.join(&rel);
+            let full = folder.join(&rel);
             // Regular files only: no symlinks, FIFOs or devices.
             if !std::fs::symlink_metadata(&full).is_ok_and(|m| m.is_file()) {
                 continue;
@@ -373,13 +373,8 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
             let Ok(data) = std::fs::read(&full) else {
                 continue;
             };
-            let name = if meta.is_file() {
-                root.file_name().map(PathBuf::from).unwrap_or_default()
-            } else {
-                rel.clone()
-            };
-            let within = format!("{prefix}{}", name.to_string_lossy());
-            let shown = if root == Path::new(".") { rel } else { full };
+            let within = format!("{prefix}{}", rel.to_string_lossy());
+            let shown = if folder == Path::new(".") { rel } else { full };
             let shown = shown.to_string_lossy();
             found.extend(
                 scan_bytes(&mut src, &ignore, &within, &data)

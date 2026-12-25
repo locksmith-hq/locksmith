@@ -57,6 +57,22 @@ fn vault_value_reports_file_line_key_never_value() {
 }
 
 #[test]
+fn one_file_can_be_scanned_by_its_path() {
+    let (h, r) = ready();
+    r.write("src/ci.yml", &format!("token: {}\n", token()));
+    r.write("other.yml", &format!("token: {}\n", token()));
+    let o = scan(&h, &r, &["src/ci.yml"]);
+    assert_eq!(o.status.code(), Some(1));
+    let out = s(&o.stdout);
+    assert!(
+        out.contains("src/ci.yml:1:") && !out.contains("other.yml"),
+        "{out}"
+    );
+    let o = scan(&h, &r, &["other.yml"]);
+    assert!(s(&o.stdout).starts_with("other.yml:1:"), "{}", s(&o.stdout));
+}
+
+#[test]
 fn clean_tree_exits_zero() {
     let (h, r) = ready();
     r.write("a.js", "console.log('hi');\n");

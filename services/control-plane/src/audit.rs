@@ -1154,6 +1154,32 @@ pub fn service_account_trust_changed(
     )
 }
 
+/// `service_account.read_given` and `.read_removed`: the values of one secret, or of a whole environment, which an
+/// account may read from now on or no longer.
+pub fn service_account_read_changed(kind: Code, actor: Actor, f: &ServiceGrantFacts) -> Event {
+    let mut attrs = Attrs::new()
+        .id(attr::PROJECT_ID, f.project_id)
+        .id(attr::ENVIRONMENT_ID, f.environment_id);
+    if let Some(s) = f.secret_id {
+        attrs = attrs.id(attr::SECRET_ID, s);
+    }
+    if f.includes_restricted {
+        attrs = attrs.code(attr::MODE, Code::new("includes_restricted"));
+    }
+    attrs = attrs.int(attr::EXPIRES_AT, f.expires_at.unix_timestamp());
+    admin(kind, actor, Target::ServiceAccount(f.account), attrs)
+}
+
+/// What [`service_account_read_changed`] records.
+pub struct ServiceGrantFacts {
+    pub account: Uuid,
+    pub project_id: Uuid,
+    pub environment_id: Uuid,
+    pub secret_id: Option<Uuid>,
+    pub includes_restricted: bool,
+    pub expires_at: time::OffsetDateTime,
+}
+
 /// `service_account.signed_in`: a CI job or a server became the account, with the claims its trust names and which run
 /// it was, all from the verified identity token.
 pub fn service_account_signed_in(
@@ -1192,6 +1218,51 @@ pub fn service_account_access_changed(
     )
 }
 
+/// `secret.read`: a service account was given a secret's value, sealed to its job. `run` is what its token says of the
+/// job, from the verified identity token.
+pub fn secret_read(
+    account: Uuid,
+    trust: Uuid,
+    secret: Uuid,
+    version: u32,
+    run: Option<ls_audit::Text>,
+) -> Event {
+    let mut attrs = Attrs::new()
+        .int(attr::VERSION, version.into())
+        .id(attr::TRUST_ID, trust);
+    if let Some(run) = run {
+        attrs = attrs.text(attr::CLAIMS, run);
+    }
+    admin(
+        kind::SECRET_READ,
+        Actor::ServiceAccount(account),
+        Target::Secret(secret),
+        attrs,
+    )
+}
+
+/// `service_account.read_refused`: it asked for something it may not read. The names it asked for are not recorded.
+pub fn service_account_read_refused(
+    account: Uuid,
+    trust: Uuid,
+    reason: Code,
+    run: Option<ls_audit::Text>,
+) -> Event {
+    let mut attrs = Attrs::new()
+        .id(attr::TRUST_ID, trust)
+        .code(attr::REASON, reason);
+    if let Some(run) = run {
+        attrs = attrs.text(attr::CLAIMS, run);
+    }
+    Event {
+        kind: kind::SERVICE_ACCOUNT_READ_REFUSED,
+        actor: Actor::ServiceAccount(account),
+        target: Some(Target::ServiceAccount(account)),
+        outcome: outcome::DENIED,
+        attrs,
+    }
+}
+
 /// `service_account.sign_in_refused`: the actor is the control plane, because nobody was authenticated. `claims` is
 /// empty unless the token had verified.
 pub fn service_account_sign_in_refused(
@@ -1226,7 +1297,7 @@ fn trust_attrs(trust: Uuid, issuer: &str) -> Attrs {
 /// kept only when its name is `[A-Za-z0-9_.:-]+` and its value is non-empty printable ASCII
 /// without spaces (so the encoding is unambiguous); pairs that do not fit in
 /// [`ls_audit::Text::MAX_LEN`] are dropped whole, never cut. `None` when nothing is left.
-fn claims_text(claims: &[(String, String)]) -> Option<ls_audit::Text> {
+pub fn claims_text(claims: &[(String, String)]) -> Option<ls_audit::Text> {
     let mut out = String::new();
     for (name, value) in claims {
         let name_ok = !name.is_empty()

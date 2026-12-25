@@ -410,6 +410,12 @@ export const settings = [
       "The issuer of agent sign-in for MCP clients, when they reach it through another address than the console.",
   },
   {
+    name: "LOCKSMITH_PUBLIC_API_URL",
+    group: "server",
+    default: "the console's address",
+    meaning: "The address CI jobs and scripts call the API at, when it is another address than the console.",
+  },
+  {
     name: "LOCKSMITH_MCP_RESOURCE_URL",
     group: "server",
     default: "unset: `/mcp` answers 401",

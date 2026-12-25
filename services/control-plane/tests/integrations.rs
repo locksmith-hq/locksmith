@@ -1303,6 +1303,70 @@ async fn a_picker_lists_a_targets_choices_through_the_saved_connection() {
 }
 
 #[tokio::test]
+async fn a_github_connection_lists_repository_numbers_and_one_repositorys_environments() {
+    let s = setup("int-trust-lists").await;
+    let made =
+        s.w.anonymous()
+            .dev(s.org)
+            .post(
+                "/v1/connections",
+                json!({
+                    "project_id": s.project,
+                    "name": "GitHub",
+                    "provider": "github",
+                    "auth_method": "api-key",
+                    "credentials": { "token": { "secret_id": s.token_secret } },
+                }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+    let conn = made.body["id"].as_str().unwrap().to_owned();
+    let get = async |path: &str| {
+        s.w.anonymous()
+            .dev(s.org)
+            .get(&format!("/v1/connections/{conn}/options/{path}"))
+            .await
+    };
+    // Refused before anything is asked of GitHub: no repository, one that is a path, or one where it means nothing.
+    for path in [
+        "environment",
+        "environment?repository=shop",
+        "environment?repository=acme/..",
+        "environment?repository=acme/shop/../x",
+        "repository_id?repository=acme/shop",
+    ] {
+        get(path).await.expect(StatusCode::BAD_REQUEST);
+    }
+    let answer = |value: &str, label: &str| {
+        *s.checks.next.lock().unwrap() = Some(Ok(Outcome::Listed(vec![ls_providers::Choice {
+            value: value.into(),
+            label: label.into(),
+        }])));
+    };
+    answer("712345678", "acme/shop");
+    assert_eq!(
+        get("repository_id").await.expect(StatusCode::OK).body,
+        json!({ "items": [{ "id": "712345678", "name": "acme/shop" }] })
+    );
+    answer("production", "production");
+    get("environment?repository=acme/shop")
+        .await
+        .expect(StatusCode::OK);
+    let mut c = s.w.pg.admin().await;
+    let (field, scope): (Option<String>, String) = sql::query_as(
+        "SELECT options_field, scope::text FROM integration_checks \
+         WHERE org_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(s.org)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(field.as_deref(), Some("environment"));
+    let scope: serde_json::Value = serde_json::from_str(&scope).unwrap();
+    assert_eq!(scope, json!({ "owner": "acme", "repository": "shop" }));
+}
+
+#[tokio::test]
 async fn a_sign_in_made_for_one_target_is_checked_from_its_first_sync_on() {
     let s = setup("int-verify-target").await;
     let bb = json!({

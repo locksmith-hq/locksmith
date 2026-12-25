@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use super::agents::{allowed_cidrs, no_store};
 use super::api_keys::{
-    ApiKey, CreatedApiKey, Making, SERVICE_MAX_DAYS, from_console, insert, lasting, page_of,
+    ApiKey, CreatedApiKey, MAKE_IN_CONSOLE, Making, SERVICE_MAX_DAYS, insert, lasting, page_of,
 };
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{ReadErrors, WriteErrors};
@@ -37,6 +37,8 @@ use crate::problem::ApiError;
 use crate::{hub_connections, hub_limits, second_step};
 
 const MAX_PROJECTS: usize = 100;
+const SET_IN_CONSOLE: &str =
+    "A service account's access is set in the console. Sign in there to change it.";
 
 /// What a service account may do in this API.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -155,7 +157,7 @@ pub async fn set_access(
     ApiJson(input): ApiJson<ServiceAccountAccess>,
 ) -> Result<Json<ServiceAccountAccess>, ApiError> {
     org.require(Permission::ServiceAccountsManage)?;
-    from_console(&state, &s)?;
+    second_step::from_console(&state, &s, SET_IN_CONSOLE)?;
     let access = Access {
         levels: hub_limits::from_json(&serde_json::json!(input.access), true)?
             .into_iter()
@@ -287,7 +289,7 @@ pub async fn create_key(
     ApiJson(input): ApiJson<NewServiceAccountApiKey>,
 ) -> Result<Response, ApiError> {
     org.require(Permission::ServiceAccountsManage)?;
-    from_console(&state, &s)?;
+    second_step::from_console(&state, &s, MAKE_IN_CONSOLE)?;
     validate_name(&input.name)?;
     let making = Making {
         id: Uuid::now_v7(),

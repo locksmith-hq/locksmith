@@ -494,6 +494,22 @@ impl AgentAuth {
         ))
     }
 
+    /// Verify a service account token, for any org. An agent's token is refused, and nothing here says what the account
+    /// may do: the control plane does.
+    pub async fn verify_service(
+        &self,
+        token: &str,
+    ) -> Result<agent_token::ServiceClaims, AuthError> {
+        let header = agent_token::header(token).map_err(|_| AuthError::Malformed)?;
+        let key = self.key_for(&header.kid).await?;
+        agent_token::verify_service(token, &key).map_err(|e| match e {
+            VerifyError::Expired => AuthError::Expired,
+            VerifyError::WrongAudience => AuthError::WrongAudience,
+            VerifyError::BadSignature => AuthError::BadSignature,
+            VerifyError::Malformed => AuthError::Malformed,
+        })
+    }
+
     async fn key_for(&self, kid: &str) -> Result<Arc<DecodingKey>, AuthError> {
         let (cached, stale) = {
             let now = Instant::now();

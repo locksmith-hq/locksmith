@@ -1820,15 +1820,54 @@ pub async fn check_connection(
     Ok(Json(conn))
 }
 
+/// Whose choices are listed, for a list that belongs to one repository.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ChoicesOf {
+    /// `owner/name`. Needed for `environment`, and for nothing else.
+    repository: Option<String>,
+}
+
+impl ChoicesOf {
+    fn scope(&self, field: &str) -> Result<BTreeMap<String, String>, ApiError> {
+        let refuse = |why: &'static str| Err(ApiError::validation(why));
+        let Some(repository) = &self.repository else {
+            return if field == "environment" {
+                refuse("`repository` is needed: an environment belongs to one")
+            } else {
+                Ok(BTreeMap::new())
+            };
+        };
+        if field != "environment" {
+            return refuse("`repository` is only for `environment`");
+        }
+        let part = |s: &str| {
+            (1..=100).contains(&s.len())
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                && !s.bytes().all(|b| b == b'.')
+        };
+        match repository.split_once('/') {
+            Some((owner, name)) if part(owner) && part(name) => Ok(BTreeMap::from([
+                ("owner".to_owned(), owner.to_owned()),
+                ("repository".to_owned(), name.to_owned()),
+            ])),
+            _ => refuse("`repository` must be `owner/name`"),
+        }
+    }
+}
+
 #[utoipa::path(
     get,
     path = "/v1/connections/{connection_id}/options/{field}",
     operation_id = "connection_options",
     tag = "integrations",
-    summary = "List what a sync's target field may name, through the connection (those who manage the project)",
+    summary = "List what a sync's target field or a service account's trust may name, through the connection (those who manage the project)",
     params(
         ("connection_id" = Uuid, Path, description = "Connection id"),
-        ("field" = String, Path, description = "A scope field the provider lists in `options`"),
+        ("field" = String, Path, description = "A scope field the provider lists in `options`. For GitHub also `repository_id` (each repository by its number) and `environment` (those of `repository`)"),
+        ChoicesOf,
     ),
     responses(
         (status = 200, description = "The choices, sorted by name", body = ChoiceList),
@@ -1840,7 +1879,9 @@ pub async fn connection_options(
     State(state): State<AppState>,
     org: OrgBinding,
     ApiPath((connection_id, field)): ApiPath<(Uuid, String)>,
+    ApiQuery(of): ApiQuery<ChoicesOf>,
 ) -> Result<Json<ChoiceList>, ApiError> {
+    let scope = of.scope(&field)?;
     let access = state.access(org);
     let (m, draft) = state
         .db()
@@ -1849,7 +1890,7 @@ pub async fn connection_options(
                 let current = read_connection(c, connection_id).await?;
                 require_user_of(c, &access, org, &current).await?;
                 let m = manifest(&current.provider)?;
-                if !m.option_fields().contains(&field) {
+                if !m.lists(&field) {
                     return Err(ApiError::not_found());
                 }
                 // The run reaches only as far as the connection's syncs may.
@@ -1868,7 +1909,7 @@ pub async fn connection_options(
                         auth_method: current.auth_method,
                         config: current.config,
                         credentials: current.credentials,
-                        scope: BTreeMap::new(),
+                        scope,
                         options_field: Some(field),
                         target_by_admin,
                         health: true,

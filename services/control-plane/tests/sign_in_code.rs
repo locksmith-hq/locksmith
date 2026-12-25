@@ -1306,6 +1306,58 @@ async fn giving_the_admin_or_owner_role_takes_a_fresh_code() {
     asked(alice(1).patch(&bob_path, json!({ "role": "owner" })).await);
 }
 
+#[tokio::test]
+async fn a_service_account_gets_a_secret_and_a_way_in_only_with_a_fresh_code() {
+    let outbox = Arc::new(Outbox::default());
+    let mailer: Arc<dyn Mailer> = outbox.clone();
+    let w = World::start_with(move |s| {
+        let own = ls_control_plane::app::AgentOAuth::new("https://console.example.test", None);
+        s.with_mailer(mailer).with_agent_oauth(own)
+    })
+    .await;
+    let (_, org) = team(&w).await;
+    let place = w.pg.make(org).await.place("shop", "dev").await;
+    let alice = || w.as_with("alice", sid(1)).org(org);
+    let made = alice()
+        .post("/v1/service-accounts", json!({ "name": "deploy" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let account = format!("/v1/service-accounts/{}", made.body["id"].as_str().unwrap());
+    let asks = [
+        (
+            format!("{account}/grants"),
+            json!({ "project_id": place.project, "environment_id": place.env }),
+        ),
+        (
+            format!("{account}/trusts"),
+            json!({ "platform": "github", "repository": "acme/shop", "repository_id": "42", "branch": "main" }),
+        ),
+    ];
+    for (url, body) in &asks {
+        let kind = |r: common::people::Reply| r.expect(StatusCode::FORBIDDEN).body["type"].clone();
+        assert_eq!(
+            kind(alice().post(url, body.clone()).await),
+            "urn:locksmith:problem:step-up-required"
+        );
+        // Bob may not at all, so he is not asked.
+        let bob = w.as_with("bob", sid(9)).org(org);
+        assert_ne!(
+            kind(bob.post(url, body.clone()).await),
+            "urn:locksmith:problem:step-up-required"
+        );
+    }
+    for table in ["service_account_grants", "service_account_trusts"] {
+        assert_eq!(w.count(table, org, "true").await, 0, "{table}");
+    }
+    prove(&w, &outbox, "alice", 1).await;
+    for (url, body) in &asks {
+        alice()
+            .post(url, body.clone())
+            .await
+            .expect(StatusCode::CREATED);
+    }
+}
+
 /// A mailer the provider always refuses.
 struct Refusing;
 

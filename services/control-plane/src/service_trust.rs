@@ -178,6 +178,18 @@ impl Trusted {
         }
     }
 
+    /// Whether a production secret may be read through it. A GitHub job needs a GitHub environment for that, because it is
+    /// where a person can be asked first; a branch alone has no such step.
+    pub fn for_production(&self) -> bool {
+        !matches!(
+            self,
+            Self::Github {
+                environment: None,
+                ..
+            }
+        )
+    }
+
     /// The address whose keys sign the identity tokens.
     pub fn issuer(&self) -> Result<String, &'static str> {
         let given = match self {

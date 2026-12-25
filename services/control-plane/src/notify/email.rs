@@ -542,10 +542,12 @@ fn footer(p: &Payload) -> String {
         | Kind::McpServerReconnected
         | Kind::SyncFailing
         | Kind::LeaseCleanupFailed => "you are an owner or admin of this workspace in Locksmith",
-        Kind::McpRequestOpened | Kind::AgentApprovalRequested => "you can approve this request",
+        Kind::McpRequestOpened => "you can approve this request",
+        // The agent's own user may only refuse when an admin set the limit that asks.
+        Kind::AgentApprovalRequested => "you can answer this request",
         Kind::SecretChangeRequested => "you can approve this change",
         Kind::McpRequestDecided => "you asked for this",
-        Kind::SecretChangeDecided => "you made this change",
+        Kind::SecretChangeDecided => "you asked for this change",
         Kind::AgentApprovalDecided => "this agent works for you",
         Kind::AgentSignInEnding => "you connected this agent",
         Kind::RotationFailed | Kind::RotationOldValueKept | Kind::RotationDue => {

@@ -2041,7 +2041,7 @@
           ],
           [
             "By",
-            "dana@acme.test"
+            "Locksmith"
           ],
           [
             "MCP server",
@@ -2199,7 +2199,7 @@
           ]
         ],
         "href": "https://console.acme.test/#/access/approvals",
-        "footer": "You get this email because you can approve this request. An owner can turn email alerts off in Notifications, in the console."
+        "footer": "You get this email because you can answer this request. An owner can turn email alerts off in Notifications, in the console."
       }
     ]
   },
@@ -2234,10 +2234,6 @@
             "deploy-bot"
           ],
           [
-            "Secret",
-            "production / STRIPE_KEY"
-          ],
-          [
             "When",
             "Thu, 03 Dec 2026 10:30:00 EST"
           ]
@@ -2269,10 +2265,6 @@
             "deploy-bot"
           ],
           [
-            "Secret",
-            "production / STRIPE_KEY"
-          ],
-          [
             "When",
             "Thu, 03 Dec 2026 10:30:00 EST"
           ]
@@ -2297,15 +2289,11 @@
           ],
           [
             "By",
-            "dana@acme.test"
+            "Locksmith"
           ],
           [
             "Agent",
             "deploy-bot"
-          ],
-          [
-            "Secret",
-            "production / STRIPE_KEY"
           ],
           [
             "When",
@@ -2486,7 +2474,7 @@
           ]
         ],
         "href": "https://console.acme.test/#/secrets",
-        "footer": "You get this email because you made this change. An owner can turn email alerts off in Notifications, in the console."
+        "footer": "You get this email because you asked for this change. An owner can turn email alerts off in Notifications, in the console."
       },
       {
         "when": "Denied",
@@ -2517,7 +2505,7 @@
           ]
         ],
         "href": "https://console.acme.test/#/secrets",
-        "footer": "You get this email because you made this change. An owner can turn email alerts off in Notifications, in the console."
+        "footer": "You get this email because you asked for this change. An owner can turn email alerts off in Notifications, in the console."
       },
       {
         "when": "Out of date",
@@ -2548,7 +2536,7 @@
           ]
         ],
         "href": "https://console.acme.test/#/secrets",
-        "footer": "You get this email because you made this change. An owner can turn email alerts off in Notifications, in the console."
+        "footer": "You get this email because you asked for this change. An owner can turn email alerts off in Notifications, in the console."
       },
       {
         "when": "Expired",
@@ -2567,7 +2555,7 @@
           ],
           [
             "By",
-            "dana@acme.test"
+            "Locksmith"
           ],
           [
             "Secret",
@@ -2579,7 +2567,7 @@
           ]
         ],
         "href": "https://console.acme.test/#/secrets",
-        "footer": "You get this email because you made this change. An owner can turn email alerts off in Notifications, in the console."
+        "footer": "You get this email because you asked for this change. An owner can turn email alerts off in Notifications, in the console."
       }
     ]
   },

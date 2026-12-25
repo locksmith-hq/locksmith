@@ -177,6 +177,15 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
             .map(|(reason, when)| make(case(when).reason(reason)))
             .collect::<Vec<_>>()
     };
+    // Nobody lets a request run out: Locksmith closes it.
+    let decided = |c: Case| {
+        let by = if c.reason == Some("expired") {
+            Locksmith
+        } else {
+            User
+        };
+        c.by(by)
+    };
     match kind {
         Kind::RelayDenied => (
             GATEWAY,
@@ -409,7 +418,7 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
                     ("expired", "Expired"),
                     ("withdrawn", "Withdrawn"),
                 ],
-                &|c| c.by(User).object("Linear"),
+                &|c| decided(c).object("Linear"),
             ),
         ),
         Kind::AgentSignInEnding => (
@@ -445,7 +454,7 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
                     ("denied", "Denied"),
                     ("expired", "Expired"),
                 ],
-                &|c| c.by(User).object("deploy-bot").secret(STRIPE),
+                &|c| decided(c).object("deploy-bot"),
             ),
         ),
         Kind::SecretChangeRequested => (
@@ -475,7 +484,7 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
                     ("outdated", "Out of date"),
                     ("expired", "Expired"),
                 ],
-                &|c| c.by(User).secret(STRIPE),
+                &|c| decided(c).secret(STRIPE),
             ),
         ),
         Kind::ProjectRestored => (
@@ -828,6 +837,45 @@ fn email_catalog_is_what_the_emails_say() {
         "an email changed: run UPDATE_EMAILS=1 scripts/test-rust.sh -p ls-control-plane email_catalog, and check the \
          diff of {FILE}"
     );
+}
+
+/// The facts `fanout::payload` never fills for a kind: a sample with one would show an email nobody gets.
+#[test]
+fn email_catalog_samples_hold_only_what_the_fan_out_fills() {
+    for kind in Kind::ALL {
+        let secret = matches!(
+            kind,
+            Kind::RelayDenied
+                | Kind::GitDenied
+                | Kind::BindingPinned
+                | Kind::AgentApprovalRequested
+                | Kind::SecretChangeRequested
+                | Kind::SecretChangeDecided
+                | Kind::LeaseCleanupFailed
+                | Kind::RotationFailed
+                | Kind::RotationOldValueKept
+                | Kind::RotationDue
+        );
+        let host = matches!(
+            kind,
+            Kind::RelayDenied | Kind::GitDenied | Kind::BindingPinned | Kind::AuditStreamFailing
+        );
+        let count = matches!(
+            kind,
+            Kind::SessionRevoked
+                | Kind::SecurityAlert
+                | Kind::AgentQuarantined
+                | Kind::CertificateExpiring
+                | Kind::AgentSignInEnding
+                | Kind::ProjectRestored
+        );
+        for c in sample(kind).4 {
+            let at = format!("{kind:?}, {}", c.when);
+            assert!(secret || c.secret.is_none(), "{at}: a secret");
+            assert!(host || c.host.is_none(), "{at}: a host");
+            assert!(count || c.count.is_none(), "{at}: a count");
+        }
+    }
 }
 
 #[test]

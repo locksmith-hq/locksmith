@@ -122,7 +122,7 @@ wait_for() { # url name log
   return 1
 }
 
-cargo build -q -p ls-control-plane --bin locksmith-api -p ls-gateway --bin locksmith-gateway
+cargo build -q -p ls-control-plane --bin locksmith-api -p ls-gateway --bin locksmith-gateway -p smith-cli --bin smith
 # The console imports the built design system and API client (turbo replays its cache when nothing changed).
 npx turbo run build --filter=@locksmith/web^... --output-logs=errors-only >"$logs/build.log" 2>&1 || {
   tail -n 40 "$logs/build.log" >&2

@@ -23,8 +23,10 @@ export interface NotificationEmailProps {
   body: string;
   /** The facts of the event, as label and value. */
   rows: readonly (readonly [string, string])[];
-  /** Where "Open in Locksmith" goes, or null for no button. */
+  /** Where the button goes, or null for no button. */
   href: string | null;
+  /** What the button says: "Open in Locksmith" unless something more exact fits. */
+  action?: string | null;
   /** Why the person gets this email. */
   footer: string;
 }
@@ -37,7 +39,7 @@ export function NotificationEmail(p: NotificationEmailProps) {
     h(Title, null, p.title),
     h(Paragraph, null, p.body),
     h(Details, { rows: p.rows }),
-    p.href ? h(Action, { href: p.href }, "Open in Locksmith") : null,
+    p.href ? h(Action, { href: p.href }, p.action ?? "Open in Locksmith") : null,
   );
 }
 

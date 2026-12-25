@@ -37,6 +37,7 @@ use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
 use crate::auth::external::{ExternalToken, TrustAnchor};
+use crate::auth::issuers::IssuerError;
 use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::live::{self, Topic};
@@ -820,8 +821,8 @@ fn is_hex(s: &str, lengths: std::ops::RangeInclusive<usize>) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Checks the token against the source the handle names. Whatever is wrong with either is the same `401`; a good token
-/// of another repository is a `403` that says so, since whoever wrote the workflow has to be able to fix it.
+/// Checks the token against the source the handle names. Whatever is wrong with either is the same `401`, and a `503`
+/// when it could not be checked; a good token of another repository is a `403` that says so, since whoever wrote the workflow has to be able to fix it.
 async fn job(
     state: &AppState,
     Peer(peer): Peer,
@@ -883,6 +884,13 @@ async fn job(
         .await
         .map_err(|r| {
             refused(ids, r.0);
+            // GitHub did not give its keys: the workflow is fine, and a later run gets through.
+            if r.0 == IssuerError::Unavailable.label() {
+                return ApiError::new(
+                    Kind::Unavailable,
+                    "the keys that sign GitHub's tokens could not be read: try again in a few minutes",
+                );
+            }
             ApiError::unauthenticated()
         })?;
     let claim = |name: &str| text(&claims.0, name);

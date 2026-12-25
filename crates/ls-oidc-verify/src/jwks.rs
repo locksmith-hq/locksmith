@@ -132,6 +132,12 @@ impl JwksCache {
         (snap.keys.get(kid).cloned(), fresh)
     }
 
+    /// Whether the key set was ever read.
+    pub(crate) fn loaded(&self) -> bool {
+        let snap = self.snapshot.read().unwrap_or_else(|e| e.into_inner());
+        snap.loaded_at.is_some()
+    }
+
     /// Record an attempt now and report whether the minimum interval had passed.
     fn may_attempt(&self) -> bool {
         let mut last = self.last_attempt.lock().unwrap_or_else(|e| e.into_inner());

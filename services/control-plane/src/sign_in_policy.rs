@@ -244,7 +244,12 @@ pub async fn resolve(
     // A new way into the account must not go unnoticed: tell the person at the address it was linked by.
     if user.linked
         && let (Some(mailer), Some(to)) = (state.mailer(), identity.email.as_deref())
-        && let Err(e) = mailer.send(&linked_mail(to, user.user_id, identity)).await
+        && let Err(e) = mailer
+            .send(&linked_mail(&identity.login_provider).to(
+                to,
+                format!("identity-linked-{}-{}", user.user_id, Uuid::now_v7()),
+            ))
+            .await
     {
         tracing::warn!(user_id = %user.user_id, error.type = e.code.as_str(), "sign-in method added email not sent");
     }
@@ -256,43 +261,23 @@ const LINKED_FOOTER: &str = "Locksmith sent this because a new way to sign in wa
                              admin.";
 
 /// The email that tells a user a new way to sign in was added to their account.
-fn linked_mail(
-    to: &str,
-    user: Uuid,
-    identity: &HumanIdentity,
-) -> crate::notify::mailer::OutboundMail {
+pub(crate) fn linked_mail(
+    provider: &crate::auth::human::LoginProvider,
+) -> crate::notify::email::Message {
     use crate::auth::SignInMethod;
-    use crate::notify::email::{self, Content, Tone};
-    let how = match SignInMethod::of(&identity.login_provider) {
+    let how = match SignInMethod::of(provider) {
         SignInMethod::Password => "email and password",
         SignInMethod::Google => "Google",
         SignInMethod::Github => "GitHub",
         SignInMethod::Other => "another sign-in service",
     };
-    let title = format!("You can now sign in to Locksmith with {how}");
-    let body = format!(
-        "Someone signed in with {how} using this email address, so it was added as a way into your Locksmith \
-         account. Your workspaces, settings and two-factor authentication (2FA) stay as they are."
-    );
-    let html = email::html(&Content {
-        workspace: "Locksmith".to_owned(),
-        product: "Sign-in method added".to_owned(),
-        icon: None,
-        tone: Tone::Brand,
-        title: title.clone(),
-        body: body.clone(),
-        rows: Vec::new(),
-        href: None,
-        footer: LINKED_FOOTER.to_owned(),
-    });
-    let text =
-        format!("Locksmith · Sign-in method added\n\n{title}\n\n{body}\n\n--\n{LINKED_FOOTER}\n");
-    crate::notify::mailer::OutboundMail {
-        to: to.to_owned(),
-        subject: title,
-        html,
-        text,
-        idempotency_key: format!("identity-linked-{user}-{}", Uuid::now_v7()),
-        inline: email::inline_images(),
-    }
+    crate::notify::email::Message::account(
+        "Sign-in method added",
+        &format!("You can now sign in to Locksmith with {how}"),
+        &format!(
+            "Someone signed in with {how} using this email address, so it was added as a way into your Locksmith \
+             account. Your workspaces, settings and two-factor authentication (2FA) stay as they are."
+        ),
+        LINKED_FOOTER,
+    )
 }

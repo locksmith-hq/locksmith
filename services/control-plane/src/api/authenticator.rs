@@ -23,8 +23,7 @@ use crate::app::AppState;
 use crate::audit;
 use crate::auth::HumanSession;
 use crate::authenticator::{self, Checked};
-use crate::notify::email::{self, Content, Tone};
-use crate::notify::mailer::OutboundMail;
+use crate::notify::email::Message;
 use crate::problem::{ApiError, Kind};
 use crate::second_step;
 
@@ -100,14 +99,7 @@ pub async fn confirm(
     let codes =
         authenticator::confirm(&state, s.user_id, s.sign_in, s.email_code_on, &body.code).await?;
     drop(body);
-    tell(
-        &state,
-        &s,
-        "Authenticator app added",
-        "An authenticator app was added to your Locksmith account",
-        "Signing in now asks for a code from that app, and codes are no longer sent by email.",
-    )
-    .await;
+    tell(&state, &s, Told::Added).await;
     Ok(Json(RecoveryCodes {
         recovery_codes: codes.iter().map(|c| c.to_string()).collect(),
     }))
@@ -135,14 +127,7 @@ pub async fn remove(
         return Err(ApiError::not_found());
     }
     let ask = s.email_code_on && !stop_asking;
-    tell(
-        &state,
-        &s,
-        "Authenticator app removed",
-        "The authenticator app was removed from your Locksmith account",
-        "Its codes and your recovery codes no longer work.",
-    )
-    .await;
+    tell(&state, &s, Told::Removed).await;
     let code = second_step::state(state.db(), state.code_store(), s.user_id, s.sign_in).await?;
     Ok(Json(view(&state, &s, code, ask).await?))
 }
@@ -159,18 +144,7 @@ pub(super) async fn entered(
         Checked::Proven => log(kind::AUTH_AUTHENTICATOR_PASSED).await?,
         Checked::Recovered { left } => {
             log(kind::AUTH_RECOVERY_CODE_USED).await?;
-            let body = format!(
-                "That code no longer works; you have {left} left. If you lost your phone, remove the authenticator \
-                 app in your account settings and add it again.",
-            );
-            tell(
-                state,
-                s,
-                "Recovery code used",
-                "Someone signed in to your Locksmith account with a recovery code",
-                &body,
-            )
-            .await;
+            tell(state, s, Told::RecoveryCodeUsed { left }).await;
         }
         Checked::Wrong { tries_left } => {
             return Err(ApiError::validation(format!(
@@ -185,14 +159,7 @@ pub(super) async fn entered(
         }
         Checked::LockedNow { until } => {
             log(kind::AUTH_AUTHENTICATOR_FAILED).await?;
-            tell(
-                state,
-                s,
-                "Wrong codes entered",
-                "Someone entered 5 wrong codes for your Locksmith account",
-                "They had already signed in with your sign-in service. If it was not you, change your password there now.",
-            )
-            .await;
+            tell(state, s, Told::WrongCodes).await;
             return Err(locked(until));
         }
         Checked::Locked { until } => return Err(locked(until)),
@@ -216,30 +183,58 @@ const FOOTER: &str = "Locksmith sent this because the two-factor authentication 
                       used. If it was not you, change the password of your sign-in service and tell your workspace \
                       admin.";
 
+/// What an email tells a user about the second step of their own sign-in.
+pub(crate) enum Told {
+    Added,
+    Removed,
+    RecoveryCodeUsed { left: usize },
+    WrongCodes,
+}
+
+impl Told {
+    pub(crate) fn mail(&self) -> Message {
+        let recovered;
+        let (product, title, body) = match self {
+            Self::Added => (
+                "Authenticator app added",
+                "An authenticator app was added to your Locksmith account",
+                "Signing in now asks for a code from that app, and codes are no longer sent by email.",
+            ),
+            Self::Removed => (
+                "Authenticator app removed",
+                "The authenticator app was removed from your Locksmith account",
+                "Its codes and your recovery codes no longer work.",
+            ),
+            Self::RecoveryCodeUsed { left } => {
+                recovered = format!(
+                    "That code no longer works; you have {left} left. If you lost your phone, remove the \
+                     authenticator app in your account settings and add it again."
+                );
+                (
+                    "Recovery code used",
+                    "Someone signed in to your Locksmith account with a recovery code",
+                    recovered.as_str(),
+                )
+            }
+            Self::WrongCodes => (
+                "Wrong codes entered",
+                "Someone entered 5 wrong codes for your Locksmith account",
+                "They had already signed in with your sign-in service. If it was not you, change your password there now.",
+            ),
+        };
+        Message::account(product, title, body, FOOTER)
+    }
+}
+
 /// Email the user what happened to their account. A mail that cannot be sent never undoes the change.
-async fn tell(state: &AppState, s: &HumanSession, product: &str, title: &str, body: &str) {
+async fn tell(state: &AppState, s: &HumanSession, what: Told) {
     let (Some(mailer), Some(to)) = (state.mailer(), s.email.as_deref()) else {
         return;
     };
-    let html = email::html(&Content {
-        workspace: "Locksmith".to_owned(),
-        product: product.to_owned(),
-        icon: None,
-        tone: Tone::Brand,
-        title: title.to_owned(),
-        body: body.to_owned(),
-        rows: Vec::new(),
-        href: None,
-        footer: FOOTER.to_owned(),
-    });
-    let mail = OutboundMail {
-        to: to.to_owned(),
-        subject: title.to_owned(),
-        html,
-        text: format!("Locksmith · {product}\n\n{title}\n\n{body}\n\n--\n{FOOTER}\n"),
-        idempotency_key: format!("authenticator-{}-{}", s.user_id, Uuid::now_v7()),
-        inline: email::inline_images(),
-    };
+    let mail = what.mail().to(
+        to,
+        format!("authenticator-{}-{}", s.user_id, Uuid::now_v7()),
+    );
     if mailer.send(&mail).await.is_err() {
         tracing::warn!("authenticator email not sent");
     }

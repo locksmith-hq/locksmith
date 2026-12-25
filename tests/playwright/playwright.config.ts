@@ -63,6 +63,8 @@ const projects: E2EProject[] = [
       actionTimeout: process.env.CI ? 20_000 : 5_000,
     },
   },
+  // Every email the API sends, rendered here: no server and nothing to bring up.
+  { name: "emails", stack: "emails", testDir: "ui/emails", use: { ...devices["Desktop Chrome"] } },
   // The product review (.claude/skills/run-e2e): a walk of every console page and checks of weak spots. A failure is a
   // finding to report, not a regression, so it runs only when asked for (`just e2e review`), never with the suites.
   ...(process.env.E2E_REVIEW
@@ -153,6 +155,7 @@ const perStack: Record<Stack, Partial<PlaywrightTestConfig>> = {
       timeout: 300_000,
     },
   },
+  emails: { fullyParallel: true, timeout: 60_000 },
   // The dev server, since ui/forms also mounts forms of its own, from source.
   sample: {
     fullyParallel: true,

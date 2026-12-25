@@ -507,6 +507,36 @@ async fn the_token_manages_what_the_account_may_and_the_log_names_its_trust() {
 }
 
 #[tokio::test]
+async fn a_repeated_identity_token_makes_no_agent_and_gives_none_a_secret() {
+    let s = Setup::new().await;
+    s.access(json!({
+        "access": { "projects": "view", "agent_access": "change" }, "all_projects": true, "manage_agents": true
+    }))
+    .await;
+    let trust = s.trust(production()).await;
+    let first = s.token(&trust, json!({ "jti": "one" })).await;
+    let repeat = s.token(&trust, json!({ "jti": "one" })).await;
+    let bot = json!({ "name": "bot" });
+    let made = s.with(&first).post("/v1/agents", bot.clone()).await;
+    let made = made.expect(StatusCode::CREATED);
+    let agent = format!("/v1/agents/{}", made.body["agent"]["id"].as_str().unwrap());
+    for (verb, url, body) in [
+        (Method::POST, "/v1/agents".to_owned(), Some(bot)),
+        (Method::POST, "/v1/grants".to_owned(), Some(json!({}))),
+        (Method::POST, format!("{agent}/enrollment-secret"), None),
+        (Method::DELETE, agent.clone(), None),
+    ] {
+        let r = s.with(&repeat).send(verb, &url, body).await;
+        let r = r.expect(StatusCode::FORBIDDEN);
+        assert!(r.text.contains("was used before"), "{url}: {}", r.text);
+    }
+    // The rest of what the account may do stays open to it.
+    for url in ["/v1/projects", &agent] {
+        s.with(&repeat).get(url).await.expect(StatusCode::OK);
+    }
+}
+
+#[tokio::test]
 async fn a_token_stops_managing_when_the_account_is_paused_or_its_trust_or_itself_is_gone() {
     let s = Setup::new().await;
     s.access(json!({ "access": { "projects": "view" }, "all_projects": true }))

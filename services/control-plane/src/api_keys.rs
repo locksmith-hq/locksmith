@@ -614,17 +614,28 @@ pub(crate) async fn bind(
 /// Binds a request that carries a service account token, with what the account's own keys would get: its access as it is
 /// now, not as it was when the token was made. `401` once the account or the trust is gone.
 ///
-/// A token from a repeated identity token is taken too: Terraform starts more than once with the same one, and no route
-/// a key may call gives out a value.
+/// A token from a repeated identity token is taken too, because Terraform starts more than once with the same one. It
+/// never manages agents: whoever makes an agent gets its sign-in and can give it secrets to use, and a repeat may be
+/// somebody who found the identity token in a log.
 pub(crate) async fn bind_service(
     state: &AppState,
     parts: &Parts,
     claims: &ServiceClaims,
 ) -> Result<OrgBinding, ApiError> {
     let ip = crate::caller::address(state, &parts.extensions, &parts.headers);
-    let found = signed_in(state, claims)
+    let mut found = signed_in(state, claims)
         .await?
         .ok_or_else(ApiError::unauthenticated)?;
+    if !claims.first && std::mem::take(&mut found.access.agents) {
+        let rule = parts.extensions.get::<Asked>().and_then(|a| a.0);
+        if found.on && matches!(rule, Some(Rule::Agents)) {
+            return Err(ApiError::new(
+                Kind::Forbidden,
+                "This identity token was used before, so it cannot manage agents. Get a new one from the platform and \
+                 sign in again.",
+            ));
+        }
+    }
     admit(state, parts, claims.org, ip, found).await
 }
 

@@ -215,13 +215,20 @@ impl Rule {
     }
 }
 
-/// Adds what no hit before it covers: one value, one finding, named by the surest rule.
+impl Hit {
+    pub(crate) fn overlaps(&self, other: &Hit) -> bool {
+        self.at.start < other.at.end && other.at.start < self.at.end
+    }
+}
+
+/// Adds each of `found`: one value, one finding, named by the surest rule, and by the first of two as sure.
 fn add(out: &mut Vec<Hit>, found: Vec<Hit>) {
     for f in found {
-        if !out
+        if out
             .iter()
-            .any(|o| o.at.start < f.at.end && f.at.start < o.at.end)
+            .all(|o| !o.overlaps(&f) || o.confidence < f.confidence)
         {
+            out.retain(|o| !o.overlaps(&f));
             out.push(f);
         }
     }
@@ -397,6 +404,32 @@ mod tests {
     fn our_own_name_wins_over_an_imported_one() {
         let text = format!("t = \"{}\"", github());
         assert_eq!(names("a.py", &text), ["github-token"]);
+    }
+
+    #[test]
+    fn a_guess_does_not_hide_a_surer_rule() {
+        use base64::Engine;
+        let coded = base64::engine::general_purpose::STANDARD.encode(github());
+        let text = format!("data:\n  password: {coded}\n");
+        for path in ["k8s/secret.yaml", "tests/secret.yaml"] {
+            let hits = find(path, &text);
+            assert_eq!(hits.len(), 1, "{hits:?}");
+            assert_eq!(hits[0].rule, "github-token");
+            assert_eq!(hits[0].confidence, Confidence::High, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_word_after_a_command_is_prose() {
+        for text in [
+            "enable password authentication",
+            "enable secret scanning",
+            "enable password Protection.",
+        ] {
+            assert!(names("README.md", text).is_empty(), "{text}");
+        }
+        let real = format!("enable secret 9 $9${}\n", noise(ALNUM, 40));
+        assert_eq!(names("router.conf", &real), ["cisco-enable-password"]);
     }
 
     #[test]

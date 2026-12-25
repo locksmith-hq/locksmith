@@ -57,10 +57,13 @@ fn patterns() -> &'static Patterns {
             r"(?-u)\beyJ(?P<head>[\w-]{10,2000})\.(?P<claims>eyJ[\w-]{10,8000})\.[\w-]{16,2000}",
         ),
         other_name: set(&[
-            r"(?i)publi[cs]|csrf|xsrf|example|sample|dummy|fake|mock|placeholder",
+            r"(?i)public|publishable|csrf|xsrf|example|sample|dummy|fake|mock|placeholder",
             r"(?i)(?:id|name|names|type|types|hash|digest|checksum|sha\d*|fingerprint|path|file|dir|url|uri|endpoint|host|length|len|size|count|limit|expir\w*|ttl|age|header|field|column|label|title|hint|help|text|message|error|prefix|suffix|pattern|regex|format|algorithm|alg|version|index|ref|arn|alias|location|scope|scopes|status|state|kind|env|var|variable|param|parameter|policy|class|selector|input|provider|store|manager|strategy|usage|description|enabled|required|valid|at)$",
-            r"(?i)^(?:foreign|primary|cache|sort|partition|object|row|translation|i18n)",
-            r"(?i)token(?:iz|_?type|s_?per|_?budget|_?symbol|_?address|_?contract)|(?:max|min|num|total|input|output|prompt|completion|pad|eos|bos|unk|sep|mask|stop|special)[_-]?tokens?",
+            r"(?i)^(?:foreign|primary|cache|sort|partition|object|row|translation|i18n)[_.-]?key$",
+            r"(?i)token(?:iz|_?type|s_?per|_?budget|_?symbol|_?address|_?contract)",
+            // Counts and marks of a language model. The word starts there: `admin_token` is a secret.
+            r"(?i)(?:^|[_.-])(?:max|min|num|total|input|output|prompt|completion|pad|eos|bos|unk|sep|mask|stop|special)[_-]?tokens?",
+            r"(?:Max|Min|Num|Total|Input|Output|Prompt|Completion|Pad|Eos|Bos|Unk|Sep|Mask|Stop|Special)Tokens?",
         ]),
         no_secret: set(&[
             // A reference: ${NAME}, $(cmd), {{ value }}, <your-key>, %NAME%, @Value@, !Ref.
@@ -148,8 +151,7 @@ fn assigned(path: &str, text: &[u8], out: &mut Vec<Hit>) {
         // `key` alone names many things, a cache entry's say, so its value has to be long.
         let weak = word.as_bytes().eq_ignore_ascii_case(b"key");
         let is_password = word.as_bytes()[0].eq_ignore_ascii_case(&b'p')
-            && !word.as_bytes().ends_with(b"key")
-            && !word.as_bytes().ends_with(b"KEY");
+            && !word.as_bytes().to_ascii_lowercase().ends_with(b"key");
         let (rule, confidence) = if is_password {
             (PASSWORD, password(v))
         } else {
@@ -260,13 +262,20 @@ fn jwts(text: &[u8], out: &mut Vec<Hit>) {
     }
 }
 
-/// Every secret in `text` known only by where it stands.
+/// Every secret in `text` known only by where it stands. Where two of them overlap the first is kept: what a URL or a
+/// header says of a value is worth more than the name before it.
 pub(crate) fn find(path: &str, text: &[u8]) -> Vec<Hit> {
-    let mut out = Vec::new();
-    urls(text, &mut out);
-    headers(text, &mut out);
-    jwts(text, &mut out);
-    assigned(path, text, &mut out);
+    let mut found = Vec::new();
+    urls(text, &mut found);
+    headers(text, &mut found);
+    jwts(text, &mut found);
+    assigned(path, text, &mut found);
+    let mut out: Vec<Hit> = Vec::new();
+    for hit in found {
+        if !out.iter().any(|o| o.overlaps(&hit)) {
+            out.push(hit);
+        }
+    }
     out
 }
 
@@ -333,6 +342,46 @@ mod tests {
         let bare = format!("ACME_SECRET={KEY}\n");
         assert_eq!(one("deploy/.env", &bare).1, KEY);
         assert!(find("src/app.rs", &bare).is_empty());
+    }
+
+    #[test]
+    fn a_name_that_only_holds_a_word_of_another_thing_still_counts() {
+        for name in [
+            "ADMIN_TOKEN",
+            "adminToken",
+            "npm_publish_token",
+            "primary_api_key",
+        ] {
+            let text = format!("{name} = \"{KEY}\"");
+            assert_eq!(one("a.py", &text).0, super::SECRET, "{name}");
+        }
+        let text = format!("cache_password = \"{PASS}\"");
+        assert_eq!(one("a.py", &text).0, super::PASSWORD);
+        for name in [
+            "max_tokens",
+            "maxTokens",
+            "modelMaxTokens",
+            "model.stop_token",
+            "cacheKey",
+            "primary_key",
+        ] {
+            let text = format!("{name} = \"{KEY}8hN4\"");
+            assert!(find("a.py", &text).is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_private_key_is_no_password_however_it_is_written() {
+        // As long as an EC key in PKCS#8.
+        let long = STANDARD.encode(
+            (0..138u32)
+                .map(|i| (i * i * 31 + i * 77 + 13) as u8 ^ 0xa5)
+                .collect::<Vec<_>>(),
+        );
+        for name in ["private_key", "privateKey", "PrivateKey", "PRIVATE_KEY"] {
+            let text = format!("{name} = \"{long}\"");
+            assert_eq!(one("a.js", &text).0, super::SECRET, "{name}");
+        }
     }
 
     #[test]

@@ -152,8 +152,10 @@ test("a repository is added by its address, then shows the workflow to commit, w
   await user.clear(name);
   await user.type(name, "https://github.com/acme/docs{Enter}");
   const setup = await screen.findByRole("dialog", { name: "Scan acme/docs" });
+  await within(setup).findByText(/lscan_sample6/);
   const file = setup.textContent!;
   expect(file).toContain("source: lscan_sample6");
+  expect(file).toContain(`seal-key-sha256: "${"5e".repeat(32)}"`);
   expect(file).toContain("id-token: write");
   expect(file).toContain("control-plane-url: http://localhost:3000");
   await user.click(within(setup).getByRole("button", { name: "Done" }));
@@ -166,7 +168,7 @@ test("a repository is added by its address, then shows the workflow to commit, w
 });
 
 test("the workflow gives the action in this repository every input it needs, and none it lacks", () => {
-  const file = workflowFor("lscan_abc");
+  const file = workflowFor("lscan_abc", "ab".repeat(32));
   const folder = /uses: locksmith-hq\/locksmith\/(\S+)@v\d+\.\d+\.\d+/.exec(file)![1]!;
   const action = readFileSync(`../../${folder}/action.yml`, "utf8");
   const inputs = action
@@ -174,10 +176,39 @@ test("the workflow gives the action in this repository every input it needs, and
     .split(/\n(?= {2}\S)/)
     .slice(1);
   const known = new Map(inputs.map((i) => [i.trim().split(":")[0]!, i.includes("required: true")]));
-  const given = [...file.slice(file.indexOf(folder)).matchAll(/^ {10}([a-z-]+): \S/gm)].map((m) => m[1]!);
+  const given = [...file.slice(file.indexOf(folder)).matchAll(/^ {10}([a-z0-9-]+): \S/gm)].map((m) => m[1]!);
   expect(given.filter((i) => !known.has(i))).toEqual([]);
   expect([...known].filter(([i, needed]) => needed && !given.includes(i))).toEqual([]);
   expect(known.size).toBeGreaterThan(2);
+});
+
+test("the workflow names the workspace's key only while found keys are compared and the key checks out", async () => {
+  const digest = vi.fn(async () => "cd".repeat(32));
+  const show = async (match_stored: boolean) => {
+    api = {
+      listScanSources: async () => [pay],
+      getScanSettings: async () => ({ rules_off: [], ignore_paths: [], match_stored }),
+      scanSealKeyDigest: digest,
+    };
+    const { user, unmount } = open("sources");
+    await pick(user, "acme/pay", "Workflow file");
+    const setup = await screen.findByRole("dialog", { name: "Scan acme/pay" });
+    await within(setup).findByText(/lscan_abc/);
+    const text = setup.textContent!;
+    unmount();
+    return text;
+  };
+  const off = await show(false);
+  expect(off).not.toContain("seal-key-sha256");
+  expect(off).toContain("is off in Rules, so this file does not send them");
+  expect(digest).not.toHaveBeenCalled();
+  const on = await show(true);
+  expect(on).toContain(`seal-key-sha256: "${"cd".repeat(32)}"`);
+  expect(on).not.toContain("is off in Rules");
+  digest.mockImplementation(() => failed(400, "The key is not signed."));
+  const unchecked = await show(true);
+  expect(unchecked).not.toContain("seal-key-sha256");
+  expect(unchecked).toContain("Setting that up failed: The key is not signed.");
 });
 
 test("a rule is found and turned off, and a path is ignored and scanned again", async () => {
@@ -370,4 +401,75 @@ test("a user who only views changes nothing, and one without the permission sees
   setPermissions([]);
   open("findings");
   expect(screen.getByText("You do not have access to this page")).toBeInTheDocument();
+});
+
+const match = (name: string, current: boolean, version = 3) => ({
+  secret_id: `sec_${name}`,
+  name,
+  project_id: "prj_1",
+  project: "Web App",
+  environment_id: "env_1",
+  environment: "production",
+  current,
+  version,
+});
+
+test("a key that is a stored secret says which one, and whether it is in use", async () => {
+  const items = [
+    finding(1, { stored: "current", matches: [match("PAY_KEY", true), match("PAY_COPY", true), match("WAS", false)] }),
+    finding(2, { stored: "old", matches: [match("OLD_KEY", false)] }),
+    finding(3, { stored: "current" }),
+    finding(4),
+    finding(5, { stored: "current", matches: [match("SEEN", false)] }),
+  ];
+  api = {
+    listScanSources: async () => [pay],
+    listScanFindings: async () => ({ items, next: null }),
+    getScanFinding: async (id: string) => items.find((f) => f.id === id),
+  };
+  const list = open("findings");
+  const [one, two, three, four] = await rows();
+  expect(one).toHaveTextContent("In use: PAY_KEY and 1 more");
+  expect(two).toHaveTextContent("Old value of OLD_KEY");
+  // One this user may not open has no name here.
+  expect(three).toHaveTextContent("In use: a stored secret");
+  expect(four).not.toHaveTextContent(/In use|Old value/);
+  list.unmount();
+
+  const first = open("findings", "fnd_1");
+  const where = await screen.findByRole("region", { name: "Where it is" });
+  expect(within(where).getByRole("link", { name: "Web App / production / PAY_KEY" })).toHaveAttribute(
+    "href",
+    "#/secrets/Web%20App/secrets/production",
+  );
+  expect(where).toHaveTextContent("version 3, replaced since");
+  expect(screen.getByRole("region", { name: "What to do" })).toHaveTextContent("new version of the secret");
+  first.unmount();
+  const second = open("findings", "fnd_2");
+  expect(await screen.findByRole("region", { name: "What to do" })).toHaveTextContent(
+    "A newer value is stored already",
+  );
+  second.unmount();
+  const third = open("findings", "fnd_3");
+  expect(await screen.findByText("You do not have access to it.")).toBeInTheDocument();
+  third.unmount();
+  // The one in use is hidden, and only an old one shows.
+  open("findings", "fnd_5");
+  expect(await screen.findByText(/current version of a secret you do not have access to/)).toBeInTheDocument();
+});
+
+test("comparing with stored secrets is on until it is turned off, and only that changes", async () => {
+  const setScanSettings = vi.fn(async (body: object) => body);
+  const saved = { rules_off: ["a-rule"], ignore_paths: ["x/"], match_stored: true };
+  api = { getScanSettings: async () => saved, setScanSettings: setScanSettings as never };
+  const { user, say } = open("rules");
+  const compare = await screen.findByRole("switch", { name: "Compare found keys with stored secrets" });
+  expect(compare).toBeChecked();
+  await user.click(compare);
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Found keys are not compared any more"));
+  expect(setScanSettings).toHaveBeenCalledWith({ ...saved, match_stored: false });
+  expect(compare).not.toBeChecked();
+  // Files copied before do not name the key, so the next step is said.
+  await user.click(compare);
+  await waitFor(() => expect(say).toHaveBeenLastCalledWith(expect.stringContaining("Copy each workflow file")));
 });

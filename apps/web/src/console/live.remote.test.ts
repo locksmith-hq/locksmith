@@ -7,6 +7,7 @@ import { fakeApi, page, Refused } from "./test-api";
 // The console names things (a project, an environment, an agent, a user's email); the API knows only ids. Each change
 // below has to reach the right address with the right ids, through the real client.
 vi.mock("@locksmith/seal", () => ({
+  sealKeyDigest: async (_pinned: string, key: { key_ref: string }) => `digest-of:${key.key_ref}`,
   newBindRef: () => "bind-1",
   sealValue: async (i: { environmentId: string }) => ({
     ciphertext: `sealed-to:${i.environmentId}`,
@@ -287,8 +288,10 @@ test("a connection's token is sealed to the workspace's own key, never to an env
   expect(await remote.sealConnectionToken(null, "canary-token")).toBe("cred-org");
   expect(last()[1]).toMatchObject({ key_ref: "key-org" });
   expect(JSON.stringify(api.asked.map((a) => a.body))).not.toContain("canary-token");
+  expect(await remote.scanSealKeyDigest()).toBe("digest-of:key-org");
   api.answers["GET /v1/integrations/seal-key"] = { key_ref: "k", org_ref: "o", environment_ref: "another" };
   await expect(remote.sealConnectionToken(null, "x")).rejects.toThrow("This is not the workspace's seal key.");
+  await expect(remote.scanSealKeyDigest()).rejects.toThrow("This is not the workspace's seal key.");
 });
 
 test("a user's page lists their groups and roles in the console's words", async () => {

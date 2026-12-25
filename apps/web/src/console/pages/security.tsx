@@ -19,6 +19,7 @@ import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { PagerBar } from "@locksmith-hq/ui/pager-bar";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
+import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Skeleton } from "@locksmith-hq/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
@@ -43,7 +44,7 @@ import {
   type FindingState,
   type Shown,
 } from "./security-data";
-import { FINDINGS, FindingView, Path, Sure, findingHref } from "./securityFinding";
+import { FINDINGS, FindingView, Path, Stored, Sure, findingHref } from "./securityFinding";
 import "./security.css";
 
 const SOURCES = "#/app/scan/sources";
@@ -169,7 +170,7 @@ function FindingList({ say }: Pick<PageProps, "say">) {
             </Button>
           }
         >
-          A scan runs in the repository&apos;s own CI job. Locksmith learns where a key is, never the key or the code.
+          A scan runs in the repository&apos;s own CI job. Locksmith gets no access to the code.
         </EmptyState>
       </section>
     );
@@ -269,6 +270,7 @@ function FindingList({ say }: Pick<PageProps, "say">) {
                       {f.places > 1 && (
                         <div className="small text-muted-foreground">In {plural(f.places, "place")}</div>
                       )}
+                      <Stored finding={f} />
                     </TableCell>
                     <TableCell>
                       {f.source}
@@ -308,7 +310,29 @@ const Findings = (p: PageProps) =>
 
 /** How a repository's scan is set up: one file to commit. */
 function Workflow({ source, onClose }: { source: ScanSource; onClose: () => void }) {
-  const file = workflowFor(source.handle);
+  // The key found keys are sealed to; "" when they are not compared.
+  const [sealKey, setSealKey] = useState<string>();
+  const [off, setOff] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let gone = false;
+    call(async (r) => ((await r.getScanSettings()).match_stored === false ? null : r.scanSealKeyDigest())).then(
+      (k) => {
+        if (gone) return;
+        setOff(k === null);
+        setSealKey(k ?? "");
+      },
+      (e: unknown) => {
+        if (gone) return;
+        setError(message(e));
+        setSealKey("");
+      },
+    );
+    return () => {
+      gone = true;
+    };
+  }, []);
+  const file = workflowFor(source.handle, sealKey);
   return (
     <Modal wide onClose={onClose}>
       <ModalHeader icon={<Icon name="git" />}>
@@ -319,17 +343,37 @@ function Workflow({ source, onClose }: { source: ScanSource; onClose: () => void
         </ModalDescription>
       </ModalHeader>
       <ModalBody className="grid content-start gap-3">
-        <CodeBlock size="sm">
-          <CodeBlockHeader>
-            <CodeBlockTitle>.github/workflows/secret-scan.yml</CodeBlockTitle>
-            <CodeBlockActions>
-              <CodeBlockCopyButton value={file} />
-            </CodeBlockActions>
-          </CodeBlockHeader>
-          <CodeBlockContent className="max-h-72 overflow-auto" language="yaml">
-            {file}
-          </CodeBlockContent>
-        </CodeBlock>
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              This file scans, but does not send found keys to be compared with your stored secrets. Setting that up
+              failed: {error} Open this again to retry.
+            </AlertDescription>
+          </Alert>
+        )}
+        {off && (
+          <Alert>
+            <AlertDescription>
+              Comparing found keys with stored secrets is off in Rules, so this file does not send them. If you turn it
+              on, replace this file with a new copy.
+            </AlertDescription>
+          </Alert>
+        )}
+        {sealKey === undefined ? (
+          <Loading />
+        ) : (
+          <CodeBlock size="sm">
+            <CodeBlockHeader>
+              <CodeBlockTitle>.github/workflows/secret-scan.yml</CodeBlockTitle>
+              <CodeBlockActions>
+                <CodeBlockCopyButton value={file} />
+              </CodeBlockActions>
+            </CodeBlockHeader>
+            <CodeBlockContent className="max-h-72 overflow-auto" language="yaml">
+              {file}
+            </CodeBlockContent>
+          </CodeBlock>
+        )}
         <p className="m-0 text-[13px] text-muted-foreground">
           There is no secret in it: the job proves which repository it runs in with the identity GitHub gives it. Make{" "}
           <span className="mono">secret-scan</span> a required check to stop a merge that brings a key.
@@ -372,7 +416,8 @@ function AddSource({ onClose, onAdded }: { onClose: () => void; onAdded: (s: Sca
         <ModalHeader>
           <ModalTitle>Add a repository</ModalTitle>
           <ModalDescription>
-            Its own CI job scans it. Locksmith gets no access to the code, and learns where a key is, never the key.
+            Its own CI job scans it, and Locksmith gets no access to the code. While comparing with stored secrets is on
+            in Rules, found keys are sent sealed, compared in the gateway, and not kept.
           </ModalDescription>
         </ModalHeader>
         <ModalBody>
@@ -589,6 +634,27 @@ function Rules({ say }: PageProps) {
     const locked = !manages() || busy;
     body = (
       <>
+        <Card variant="panel" className="panel block mb-6" role="region" aria-labelledby="sc-stored">
+          <h2 id="sc-stored">Stored secrets</h2>
+          <SettingRow
+            title="Compare found keys with stored secrets"
+            about="Shows which secret leaked and whether it is still in use. Scans send the keys sealed, so only the gateway can open them, and it keeps none. It needs a workflow file copied from Sources while this is on, so replace older ones."
+          >
+            <Switch
+              label="Compare found keys with stored secrets"
+              checked={saved.match_stored !== false}
+              disabled={locked}
+              onChange={(on) =>
+                void save(
+                  (now) => ({ ...now, match_stored: on }),
+                  on
+                    ? "Comparing is on. Copy each workflow file from Sources again"
+                    : "Found keys are not compared any more",
+                )
+              }
+            />
+          </SettingRow>
+        </Card>
         <div className="sc-filters">
           <InputGroup className="h-8 w-full sm:w-64">
             <InputGroupAddon>

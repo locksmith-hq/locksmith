@@ -72,11 +72,21 @@ impl From<OrgBinding> for Caller {
 pub struct ProjectScope {
     pub everywhere: Option<ProjectRole>,
     pub projects: BTreeMap<Uuid, ProjectRole>,
+    /// When set, no other project is reached, whatever the two above say (an API key for chosen projects). A source
+    /// leaves it out; [`Access::scope`] sets it.
+    pub only: Option<Vec<Uuid>>,
 }
 
 impl ProjectScope {
+    fn within(&self, project_id: Uuid) -> bool {
+        self.only.as_ref().is_none_or(|o| o.contains(&project_id))
+    }
+
     /// The caller's role on one project, if they may open it.
     pub fn role_on(&self, project_id: Uuid) -> Option<ProjectRole> {
+        if !self.within(project_id) {
+            return None;
+        }
         self.everywhere.max(self.projects.get(&project_id).copied())
     }
 
@@ -92,9 +102,16 @@ impl ProjectScope {
 
     /// The projects the caller may open: `None` for all of them.
     pub fn visible(&self) -> Option<Vec<Uuid>> {
-        match self.everywhere {
-            Some(_) => None,
-            None => Some(self.projects.keys().copied().collect()),
+        match (self.everywhere, &self.only) {
+            (Some(_), None) => None,
+            (Some(_), Some(only)) => Some(only.clone()),
+            (None, _) => Some(
+                self.projects
+                    .keys()
+                    .copied()
+                    .filter(|p| self.within(*p))
+                    .collect(),
+            ),
         }
     }
 }
@@ -350,7 +367,7 @@ impl ProjectAccessSource for OpenAccess {
         Box::pin(async {
             Ok(ProjectScope {
                 everywhere: Some(ProjectRole::Admin),
-                projects: BTreeMap::new(),
+                ..ProjectScope::default()
             })
         })
     }
@@ -383,13 +400,18 @@ impl Access {
     }
 
     pub async fn scope(&self, c: &mut PgConnection) -> Result<ProjectScope, ApiError> {
-        self.source.scope(c, self.caller).await
+        let mut scope = self.source.scope(c, self.caller).await?;
+        if let Some(key) = self.caller.held.key().filter(|k| !k.all_projects) {
+            scope.only = Some(crate::api_keys::projects_of(c, key.id).await?);
+        }
+        Ok(scope)
     }
 
     /// The caller's roles and grants.
     pub async fn reach(&self, c: &mut PgConnection) -> Result<Reach, ApiError> {
         let scope = self.scope(c).await?;
-        let grants = grants_of(c, self.caller.user).await?;
+        let mut grants = grants_of(c, self.caller.user).await?;
+        grants.retain(|g| scope.within(g.project_id));
         Ok(Reach { scope, grants })
     }
 
@@ -464,6 +486,7 @@ mod tests {
         ProjectScope {
             everywhere,
             projects: on.iter().copied().collect(),
+            only: None,
         }
     }
 
@@ -500,5 +523,25 @@ mod tests {
             Some(vec![p])
         );
         assert_eq!(scope(None, &[]).visible(), Some(vec![]));
+    }
+
+    #[test]
+    fn chosen_projects_take_away_and_never_add() {
+        let (chosen, other) = (Uuid::now_v7(), Uuid::now_v7());
+        let everywhere = ProjectScope {
+            only: Some(vec![chosen]),
+            ..scope(Some(ProjectRole::Admin), &[])
+        };
+        assert_eq!(everywhere.role_on(chosen), Some(ProjectRole::Admin));
+        assert_eq!(everywhere.role_on(other), None);
+        assert_eq!(everywhere.visible(), Some(vec![chosen]));
+        // A role every member holds does not become one given on the project: that would manage production.
+        assert!(everywhere.projects.is_empty());
+        let no_role = ProjectScope {
+            only: Some(vec![chosen]),
+            ..scope(None, &[(other, ProjectRole::Admin)])
+        };
+        assert_eq!(no_role.role_on(chosen), None);
+        assert_eq!(no_role.visible(), Some(vec![]));
     }
 }

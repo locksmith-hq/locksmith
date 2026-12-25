@@ -353,7 +353,7 @@ async fn insert_policy_ref(
     sql::query(
         "INSERT INTO workload_identities \
          (id, org_id, name, issuer_kind, issuer, audience, agent_id, conditions) \
-         VALUES ($1, $2, $3, 'oidc', $4, $5, $6, $7::jsonb)",
+         VALUES ($1, $2, $3, 'github', $4, $5, $6, $7::jsonb)",
     )
     .bind(policy)
     .bind(org)

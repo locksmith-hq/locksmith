@@ -370,6 +370,14 @@ pub async fn patch(
     ApiJson(input): ApiJson<EnvironmentPatch>,
 ) -> Result<Json<Environment>, ApiError> {
     input.validate()?;
+    // What agents may do, and what guards production, are never an API key's to change.
+    if org.held.key().is_some()
+        && (input.production.is_some()
+            || input.require_approval.is_some()
+            || input.agent_limits.is_some())
+    {
+        return Err(ApiError::not_with_api_key());
+    }
     let sets_limits = input.agent_limits.is_some();
     let limits = limits_json(input.agent_limits.as_ref().and_then(|a| a.limits.as_ref()))?;
     let identities = input.agent_limits.map(|a| a.agent_identities);

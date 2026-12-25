@@ -48,6 +48,7 @@ impl ProjectAccessSource for RowAccess {
                 return Ok(ProjectScope {
                     everywhere: Some(ProjectRole::Admin),
                     projects: BTreeMap::new(),
+                    only: None,
                 });
             }
             let rows: Vec<(Uuid, String)> =
@@ -69,6 +70,7 @@ impl ProjectAccessSource for RowAccess {
             Ok(ProjectScope {
                 everywhere: None,
                 projects,
+                only: None,
             })
         })
     }

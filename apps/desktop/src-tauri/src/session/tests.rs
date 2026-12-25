@@ -130,6 +130,7 @@ impl Server {
     fn about(&self) -> About {
         About {
             server: self.url.clone(),
+            console: None,
             issuer: format!("{}/realm", self.url),
             resource: None,
             workspace: None,
@@ -137,16 +138,30 @@ impl Server {
     }
 
     fn store(&self) -> Mem {
-        let mem = Mem::default();
-        mem.save(&SecretString::from("rt-0".to_owned()), &self.about())
-            .unwrap();
-        mem
+        stored(&self.about())
     }
 
     /// Signed in on an earlier run of the app: only the refresh token is there.
     pub fn signed_in(&self) -> Session {
         Session::new(self.store())
     }
+
+    /// Signed in at this address, which serves only the console: its settings name the API's address.
+    pub fn signed_in_for(&self, api: &Self, seal_key: &str) -> Session {
+        let config = serde_json::json!({
+            "apiUrl": api.url, "oidcIssuer": format!("{}/realm", api.url), "sealVerifyingKey": seal_key,
+        });
+        self.answer("/config.json", &[(200, &config.to_string())]);
+        let about = settings(&Http::new().unwrap(), &self.url).unwrap();
+        Session::new(stored(&about))
+    }
+}
+
+fn stored(about: &About) -> Mem {
+    let mem = Mem::default();
+    mem.save(&SecretString::from("rt-0".to_owned()), about)
+        .unwrap();
+    mem
 }
 
 fn read_request(s: &mut TcpStream) -> String {
@@ -373,4 +388,19 @@ fn the_workspace_is_kept_over_a_restart_and_a_new_sign_in() {
 fn only_web_pages_are_opened() {
     let e = SystemBrowser.open("file:///etc/passwd").unwrap_err();
     assert_eq!(e.kind, Kind::BadRequest);
+}
+
+#[test]
+fn the_address_the_settings_came_from_is_kept_beside_the_apis() {
+    let (api, console) = (Server::start(), Server::start());
+    let pass = console.signed_in_for(&api, "").pass(false).unwrap();
+    assert_eq!((pass.server, pass.console), (api.url.clone(), console.url));
+    // One address for both, and a sign-in stored before the app kept the second.
+    let old = format!(r#"{{"server":"{0}","issuer":"{0}/realm"}}"#, api.url);
+    let old = Session::new(stored(&serde_json::from_str(&old).unwrap()));
+    for session in [api.signed_in(), old] {
+        let pass = session.pass(false).unwrap();
+        assert_eq!(pass.console, api.url);
+        assert_eq!(pass.server, api.url);
+    }
 }

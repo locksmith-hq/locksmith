@@ -22,6 +22,7 @@ ls-platform = { path = "../ls-platform" }
 ls-vault = { path = "../ls-vault" }
 ls-ipc = { path = "../ls-ipc" }
 ls-broker = { path = "../ls-broker" }
+ls-agents = { path = "../ls-agents" }
 clap = { version = "4.5", features = ["derive", "env"] }
 clap_complete = "4.5"
 rpassword = "7"
@@ -29,7 +30,7 @@ semver = "1"
 serde_json = { workspace = true }
 zeroize = "1"
 toml = "1.2.1"
-# `smith init --mcp-gateway`: edit a Codex config.toml in place (comments and order kept).
+# Edits `.locksmith.toml` in place (comments and order kept).
 toml_edit = "0.25.19"
 serde = { workspace = true }
 base64 = "0.23.0"

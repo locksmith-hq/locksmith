@@ -13,11 +13,10 @@ workspace = true
 # same rustls (aws-lc-rs, post-quantum key exchange) and OS-trust-store setup as ls-envelope.
 [dependencies]
 ls-core = { path = "../ls-core" }
-# Opens the values sealed to a CI job (`service_account.rs`). No KMS clients and no signer.
+# Opens the values sealed to a CI job (`service_account.rs`) and seals what `smith scan --report` found. No KMS clients
+# and no signer, as in the browser.
 ls-envelope = { path = "../ls-envelope", default-features = false }
 ls-platform = { path = "../ls-platform" }
-# `smith scan --report` seals what it found to the workspace's key. Only the sealing half, as in the browser.
-ls-envelope = { path = "../ls-envelope", default-features = false }
 ls-redact = { version = "0.1.1", path = "../ls-redact" }
 ls-http = { path = "../ls-http", features = ["blocking"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "blocking"] }

@@ -84,7 +84,9 @@ pub fn send(session: &Session, method: &str, path: &str, body: Option<&str>) -> 
             .request(method, format!("{}{path}", pass.server))
             .bearer_auth(pass.token.expose_secret())
             .header("accept", "application/json");
-        if let Some(w) = &pass.workspace {
+        // Who the user is and which workspaces they have must be readable after they lost the one shown.
+        let own = matches!(path.split('?').next(), Some("/v1/me" | "/v1/orgs"));
+        if let Some(w) = pass.workspace.as_ref().filter(|_| !own) {
             req = req.header("x-locksmith-org", w);
         }
         if let Some(b) = body {
@@ -179,11 +181,13 @@ mod tests {
         let server = Server::start();
         let session = server.signed_in();
         session.choose_workspace("org_1").unwrap();
-        let a = from_window(&session, "GET", "/v1/me", None).unwrap();
-        assert_eq!((a.status, a.body.as_str()), (200, r#"{"ok":true}"#));
-        let seen = server.last("/v1/me");
-        assert!(seen.contains("authorization: Bearer at-1"), "{seen}");
-        assert!(seen.contains("x-locksmith-org: org_1"), "{seen}");
+        for (path, names_it) in [("/v1/agents", true), ("/v1/me", false), ("/v1/orgs", false)] {
+            let a = from_window(&session, "GET", path, None).unwrap();
+            assert_eq!(a.status, 200);
+            let seen = server.last(path);
+            assert!(seen.contains("authorization: Bearer at-1"), "{seen}");
+            assert_eq!(seen.contains("x-locksmith-org: org_1"), names_it, "{seen}");
+        }
     }
 
     #[test]

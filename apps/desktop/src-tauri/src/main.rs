@@ -89,13 +89,20 @@ fn listen(app: &AppHandle) {
             if tray::reads_again(&event) {
                 let path = "/v1/agent-approvals?state=open";
                 let read = api::send(&reader, "GET", path, None);
-                if let Some(w) = read.ok().and_then(|a| tray::waiting(&a.body)) {
-                    show(&app, tray::State::Online(w));
-                }
+                let waiting = read.ok().and_then(|a| tray::waiting(&a.body));
+                show(
+                    &app,
+                    waiting.map_or(tray::State::Offline, tray::State::Online),
+                );
             }
             let _ = match event {
                 Event::Open => app.emit("live", Vec::<String>::new()),
                 Event::Changed(topics) => app.emit("live", topics),
+                // The window reads its workspaces again and opens one the user still has.
+                Event::NoWorkspace => {
+                    show(&app, tray::State::Offline);
+                    app.emit("live", Vec::<String>::new())
+                }
                 Event::Offline => {
                     show(&app, tray::State::Offline);
                     app.emit("offline", ())
@@ -124,6 +131,10 @@ fn open_page(app: &AppHandle, page: &str) {
 
 fn main() {
     tauri::Builder::default()
+        // First: a second start only shows this app's window. Two apps would spend each other's refresh token.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            tray::show_window(app);
+        }))
         .plugin(agents::init())
         .plugin(findings::init())
         .plugin(presence::init())

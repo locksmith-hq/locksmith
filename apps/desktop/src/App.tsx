@@ -46,6 +46,6 @@ export function App() {
   }
   if (!session) return <Loader fill />;
   if (!session.signed_in) return <SignIn onDone={setSession} />;
-  if (!session.workspace) return <FirstWorkspace session={session} onDone={setSession} />;
+  if (!session.workspace) return <FirstWorkspace onDone={setSession} />;
   return <Shell session={session} onSession={setSession} />;
 }

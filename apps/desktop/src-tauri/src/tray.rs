@@ -41,7 +41,7 @@ pub fn reads_again(event: &Event) -> bool {
     match event {
         Event::Open => true,
         Event::Changed(topics) => topics.iter().any(|t| t == "approvals"),
-        Event::Offline | Event::SignedOut => false,
+        Event::NoWorkspace | Event::Offline | Event::SignedOut => false,
     }
 }
 

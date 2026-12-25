@@ -130,6 +130,32 @@ test("changes the workspace in the sidebar", async () => {
   expect(calls).toContainEqual(["choose_workspace", { id: "org_b" }]);
 });
 
+test("a failed switch says why and keeps the workspace", async () => {
+  refuse.choose_workspace = "The keychain is locked.";
+  render(<App />);
+  await userEvent.click(await screen.findByRole("combobox", { name: "Workspace" }));
+  await userEvent.click(await screen.findByRole("option", { name: "Side projects" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The keychain is locked.");
+  expect(screen.getByRole("combobox", { name: "Workspace" })).toHaveTextContent("Acme");
+});
+
+test("a workspace the user is no longer in gives way to one they have", async () => {
+  session = { ...IN, workspace: "org_gone" };
+  render(<App />);
+  await waitFor(() => expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]));
+  expect(await screen.findByRole("combobox", { name: "Workspace" })).toHaveTextContent("Acme");
+});
+
+test("a first workspace that could not be saved is tried again", async () => {
+  session = { ...IN, workspace: null };
+  refuse.choose_workspace = "The keychain is locked.";
+  render(<App />);
+  expect(await screen.findByText("The keychain is locked.")).toBeVisible();
+  refuse = {};
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+});
+
 test("one workspace is a name, not a choice", async () => {
   orgs.body = { items: [ACME] };
   render(<App />);

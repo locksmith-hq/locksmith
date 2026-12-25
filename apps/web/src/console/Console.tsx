@@ -1005,6 +1005,7 @@ export function Console() {
     billing: seesBilling && (!selfHosted() || !!paid.billing),
     selfHosted: selfHosted(),
     mcpRequests: "mcp/requests" in paid.pages,
+    menu: paid.menu,
   });
   const here = current(nav, route);
   // The sidebar menu that is unfolded: the open page's, until its chevron folds it or another one's opens. Going to

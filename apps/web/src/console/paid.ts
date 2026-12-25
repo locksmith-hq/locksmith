@@ -7,8 +7,23 @@
 // Another is `./paid/gate.tsx`: loaded before sign-in, it registers the `Gate` a signed-out visitor sees.
 import type { Client, Entitlements } from "@locksmith/control-plane-client";
 import type { ComponentType } from "react";
+import type { IconName } from "./kit";
 import type { OpenStream } from "./live-updates";
 import type { Plan, PlanId } from "./plans";
+
+/**
+ * A page a paid build adds to a product's menu, with its tabs. Each tab is a page of `pages` ("<product>/<tab>"), which
+ * draws its own locked notice where the plan does not have it.
+ */
+export interface MenuPage {
+  /** The product's id (`products` in ./data.ts) and the page it comes after; without one it is last. */
+  product: string;
+  after?: string;
+  id: string;
+  label: string;
+  icon: IconName;
+  tabs: [tab: string, label: string][];
+}
 
 export interface Paid {
   /** Pages by the same key the open pages use ("secrets/rotation"), plus "members/groups", "members/group" (one
@@ -22,6 +37,8 @@ export interface Paid {
    * as in the open build: to owners and admins.
    */
   needs?: Record<string, string>;
+  /** Pages this build adds to a product's menu. */
+  menu?: MenuPage[];
   /**
    * Plan features (`FEATURES` in ./plans.tsx) whose page draws its own locked notice, because it still has something to
    * do after a workspace leaves the plan, such as deciding what already waits.
@@ -126,6 +143,7 @@ export const live: {
 export function registerPaid(more: Partial<Paid>) {
   Object.assign(paid.pages, more.pages);
   if (more.needs) paid.needs = { ...paid.needs, ...more.needs };
+  if (more.menu) paid.menu = [...(paid.menu ?? []), ...more.menu];
   if (more.billing) paid.billing = more.billing;
   if (more.plans) paid.plans = more.plans;
   if (more.projectAccess) paid.projectAccess = more.projectAccess;

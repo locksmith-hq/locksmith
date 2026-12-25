@@ -1,0 +1,4144 @@
+[
+  {
+    "id": "account.invite",
+    "group": "Your account",
+    "name": "Invite to a workspace",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Named",
+        "subject": "Join Acme on Locksmith",
+        "action": "Join the workspace",
+        "workspace": "Acme",
+        "product": "Invite",
+        "icon": null,
+        "tone": "brand",
+        "title": "Join Acme on Locksmith",
+        "body": "Olivia Owner invited you to the Acme workspace on Locksmith. Open this link and create your account with this email address to join the workspace. It works once, for 7 days.",
+        "rows": [],
+        "href": "https://console.acme.test/#/invite/sample",
+        "footer": "Locksmith sent this because an owner or admin of a Locksmith workspace invited this address. If you did not expect it, ignore this email."
+      },
+      {
+        "when": "Nobody named",
+        "subject": "You are invited to Locksmith",
+        "action": "Join the workspace",
+        "workspace": "Locksmith",
+        "product": "Invite",
+        "icon": null,
+        "tone": "brand",
+        "title": "You are invited to Locksmith",
+        "body": "Open this link and create your account with this email address to join the workspace. It works once, for 7 days.",
+        "rows": [],
+        "href": "https://console.acme.test/#/invite/sample",
+        "footer": "Locksmith sent this because an owner or admin of a Locksmith workspace invited this address. If you did not expect it, ignore this email."
+      }
+    ]
+  },
+  {
+    "id": "account.code",
+    "group": "Your account",
+    "name": "Sign-in code",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Code",
+        "subject": "Your Locksmith code",
+        "action": "Open in Locksmith",
+        "workspace": "Your account",
+        "product": "Security code",
+        "icon": null,
+        "tone": "brand",
+        "title": "Your Locksmith code",
+        "body": "Enter 042917 in Locksmith to confirm it is you. It works for 10 minutes.",
+        "rows": [
+          [
+            "Code",
+            "042917"
+          ]
+        ],
+        "href": null,
+        "footer": "Locksmith sent this because someone signed in with your account or changed a setting that needs a code. If it was not you, change your password and tell your workspace admin."
+      }
+    ]
+  },
+  {
+    "id": "account.password_reset",
+    "group": "Your account",
+    "name": "Password reset",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Link",
+        "subject": "Reset your Locksmith password",
+        "action": "Choose a new password",
+        "workspace": "Your account",
+        "product": "Password reset",
+        "icon": null,
+        "tone": "brand",
+        "title": "Reset your Locksmith password",
+        "body": "Open this link to choose a new password. It works once, for 60 minutes.",
+        "rows": [],
+        "href": "https://console.acme.test/#/reset/sample",
+        "footer": "Locksmith sent this because someone asked to reset the password of this account. If it was not you, ignore this email: your password stays as it is."
+      }
+    ]
+  },
+  {
+    "id": "account.password_changed",
+    "group": "Your account",
+    "name": "Password changed",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Changed",
+        "subject": "Your Locksmith password was changed",
+        "action": "Open in Locksmith",
+        "workspace": "Your account",
+        "product": "Password changed",
+        "icon": null,
+        "tone": "brand",
+        "title": "Your Locksmith password was changed",
+        "body": "The password of your Locksmith account was just changed with a reset link, and you were signed out everywhere.",
+        "rows": [],
+        "href": null,
+        "footer": "Locksmith sent this because the password of this account was changed with a reset link. If it was not you, ask your workspace owner to make you a new reset link at once."
+      }
+    ]
+  },
+  {
+    "id": "account.new_device",
+    "group": "Your account",
+    "name": "New device",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "New browser",
+        "subject": "New sign-in to your Locksmith account",
+        "action": "Review your devices",
+        "workspace": "Your account",
+        "product": "New device",
+        "icon": null,
+        "tone": "brand",
+        "title": "New sign-in to your Locksmith account",
+        "body": "Your account was signed in to from a browser we have not seen before. If it was you, there is nothing to do. If it was not, sign that device out under Devices in your user settings, then change the password of your sign-in service.",
+        "rows": [
+          [
+            "Device",
+            "Chrome on macOS"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ],
+          [
+            "IP address",
+            "203.0.113.7"
+          ],
+          [
+            "Location",
+            "Lisbon, PT"
+          ]
+        ],
+        "href": "https://console.acme.test/#/account",
+        "footer": "Locksmith sends this for every sign-in from a browser it has not seen before, and it cannot be turned off. A private window, or a browser whose cookies were cleared, counts as new."
+      }
+    ]
+  },
+  {
+    "id": "account.sign_in_method",
+    "group": "Your account",
+    "name": "Sign-in method added",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Google",
+        "subject": "You can now sign in to Locksmith with Google",
+        "action": "Open in Locksmith",
+        "workspace": "Your account",
+        "product": "Sign-in method added",
+        "icon": null,
+        "tone": "brand",
+        "title": "You can now sign in to Locksmith with Google",
+        "body": "Someone signed in with Google using this email address, so it was added as a way into your Locksmith account. Your workspaces, settings and two-factor authentication (2FA) stay as they are.",
+        "rows": [],
+        "href": null,
+        "footer": "Locksmith sent this because a new way to sign in was added to the account of this address. If it was not you, change the password of that sign-in service and tell your workspace admin."
+      },
+      {
+        "when": "Password",
+        "subject": "You can now sign in to Locksmith with email and password",
+        "action": "Open in Locksmith",
+        "workspace": "Your account",
+        "product": "Sign-in method added",
+        "icon": null,
+        "tone": "brand",
+        "title": "You can now sign in to Locksmith with email and password",
+        "body": "Someone signed in with email and password using this email address, so it was added as a way into your Locksmith account. Your workspaces, settings and two-factor authentication (2FA) stay as they are.",
+        "rows": [],
+        "href": null,
+        "footer": "Locksmith sent this because a new way to sign in was added to the account of this address. If it was not you, change the password of that sign-in service and tell your workspace admin."
+      }
+    ]
+  },
+  {
+    "id": "account.sign_in_pass",
+    "group": "Your account",
+    "name": "Sign-in pass received",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Pass",
+        "subject": "You can sign in without a code",
+        "action": "Open in Locksmith",
+        "workspace": "Your account",
+        "product": "Sign-in pass",
+        "icon": null,
+        "tone": "brand",
+        "title": "You can sign in without a code",
+        "body": "An owner or admin of your Locksmith workspace let you sign in to it without an email code for the next 24 hours.",
+        "rows": [],
+        "href": null,
+        "footer": "Locksmith sent this because an owner or admin of your workspace gave you a sign-in pass. If you did not ask for one, tell your workspace owner."
+      }
+    ]
+  },
+  {
+    "id": "account.authenticator_added",
+    "group": "Your account",
+    "name": "Authenticator app added",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Added",
+        "subject": "An authenticator app was added to your Locksmith account",
+        "action": "Open in Locksmith",
+        "workspace": "Your account",
+        "product": "Authenticator app added",
+        "icon": null,
+        "tone": "brand",
+        "title": "An authenticator app was added to your Locksmith account",
+        "body": "Signing in now asks for a code from that app, and codes are no longer sent by email.",
+        "rows": [],
+        "href": null,
+        "footer": "Locksmith sent this because the two-factor authentication (2FA) of your account changed or was used. If it was not you, change the password of your sign-in service and tell your workspace admin."
+      }
+    ]
+  },
+  {
+    "id": "account.authenticator_removed",
+    "group": "Your account",
+    "name": "Authenticator app removed",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Removed",
+        "subject": "The authenticator app was removed from your Locksmith account",
+        "action": "Open in Locksmith",
+        "workspace": "Your account",
+        "product": "Authenticator app removed",
+        "icon": null,
+        "tone": "brand",
+        "title": "The authenticator app was removed from your Locksmith account",
+        "body": "Its codes and your recovery codes no longer work.",
+        "rows": [],
+        "href": null,
+        "footer": "Locksmith sent this because the two-factor authentication (2FA) of your account changed or was used. If it was not you, change the password of your sign-in service and tell your workspace admin."
+      }
+    ]
+  },
+  {
+    "id": "account.recovery_code",
+    "group": "Your account",
+    "name": "Recovery code used",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Used",
+        "subject": "Someone signed in to your Locksmith account with a recovery code",
+        "action": "Open in Locksmith",
+        "workspace": "Your account",
+        "product": "Recovery code used",
+        "icon": null,
+        "tone": "brand",
+        "title": "Someone signed in to your Locksmith account with a recovery code",
+        "body": "That code no longer works; you have 7 left. If you lost your phone, remove the authenticator app in your account settings and add it again.",
+        "rows": [],
+        "href": null,
+        "footer": "Locksmith sent this because the two-factor authentication (2FA) of your account changed or was used. If it was not you, change the password of your sign-in service and tell your workspace admin."
+      }
+    ]
+  },
+  {
+    "id": "account.wrong_codes",
+    "group": "Your account",
+    "name": "Wrong codes entered",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Five wrong codes",
+        "subject": "Someone entered 5 wrong codes for your Locksmith account",
+        "action": "Open in Locksmith",
+        "workspace": "Your account",
+        "product": "Wrong codes entered",
+        "icon": null,
+        "tone": "brand",
+        "title": "Someone entered 5 wrong codes for your Locksmith account",
+        "body": "They had already signed in with your sign-in service. If it was not you, change your password there now.",
+        "rows": [],
+        "href": null,
+        "footer": "Locksmith sent this because the two-factor authentication (2FA) of your account changed or was used. If it was not you, change the password of your sign-in service and tell your workspace admin."
+      }
+    ]
+  },
+  {
+    "id": "account.codes_guessed",
+    "group": "Your account",
+    "name": "Sign-in codes guessed",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Codes used up",
+        "subject": "Action needed: Repeated failed sign-ins for mia@acme.test",
+        "action": "Open in Locksmith",
+        "workspace": "Your account",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "urgent",
+        "title": "Repeated failed sign-ins for mia@acme.test",
+        "body": "3 sign-in codes for this account were used up by wrong guesses in a short time. If it was not you, someone may be trying to sign in as you: keep your email account safe.",
+        "rows": [
+          [
+            "User",
+            "mia@acme.test"
+          ],
+          [
+            "Codes used up",
+            "3"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/account",
+        "footer": "You get this email because it is about your own Locksmith account. If you were not signing in, nothing is needed from Locksmith: keep your email account safe."
+      }
+    ]
+  },
+  {
+    "id": "relay.denied",
+    "group": "Agent Gateway",
+    "name": "Request blocked",
+    "to": "Owners",
+    "sent": "off",
+    "variants": [
+      {
+        "when": "The host is not the secret's",
+        "subject": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "body": "The URL's host is not the one this secret is bound to, or the secret has no binding. No secret left Locksmith.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.example.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "No grant",
+        "subject": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "body": "The agent has no grant for this secret. No secret left Locksmith.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.example.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Internal address",
+        "subject": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "body": "The host is on a private or internal address, which only a binding to one of this install's internal hosts may reach. No secret left Locksmith.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.example.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Grants could not be read",
+        "subject": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "body": "The gateway could not read the agent's grants. No secret left Locksmith.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.example.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Outside its limits",
+        "subject": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "body": "The limits set for this agent do not allow the request. No secret left Locksmith.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.example.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Too many requests",
+        "subject": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "body": "The agent used up the number of requests its limits allow for now. No secret left Locksmith.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.example.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Needs approval",
+        "subject": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "body": "Its limits ask for a person's approval first. No secret left Locksmith.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.example.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Approval denied",
+        "subject": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "body": "A person denied this request. No secret left Locksmith.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.example.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Too many approvals waiting",
+        "subject": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "body": "It needs approval, and too many of its requests are waiting for one already. No secret left Locksmith.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.example.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Production secret with no binding",
+        "subject": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "body": "The secret is in a production environment and has no binding yet. An owner or admin binds it to a host first. No secret left Locksmith.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.example.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Binding could not be saved",
+        "subject": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "body": "The secret's first binding could not be saved. The agent can try again. No secret left Locksmith.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.example.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Any other reason",
+        "subject": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "deploy-bot was blocked from sending production / STRIPE_KEY to api.example.test",
+        "body": "The gateway refused it. Check the agent's grants if it should have worked. No secret left Locksmith.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.example.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "git.denied",
+    "group": "Agent Gateway",
+    "name": "Git request blocked",
+    "to": "Owners",
+    "sent": "off",
+    "variants": [
+      {
+        "when": "Blocked",
+        "subject": "A git request from deploy-bot was blocked",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "A git request from deploy-bot was blocked",
+        "body": "The gateway refused it, so no credential left Locksmith. Check the agent's grants if it should have worked.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/activity/blocked",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "grant.revoked",
+    "group": "Agent Gateway",
+    "name": "Grant revoked",
+    "to": "Owners",
+    "sent": "off",
+    "variants": [
+      {
+        "when": "Revoked",
+        "subject": "A grant of deploy-bot was revoked",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "A grant of deploy-bot was revoked",
+        "body": "dana@acme.test revoked one of its grants. Requests that relied on it are refused from now on.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/grants",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "agent.deleted",
+    "group": "Agent Gateway",
+    "name": "Agent deleted",
+    "to": "Owners",
+    "sent": "off",
+    "variants": [
+      {
+        "when": "Deleted",
+        "subject": "deploy-bot was deleted",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "deploy-bot was deleted",
+        "body": "dana@acme.test deleted the agent. Its tokens and grants no longer work.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/agents",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "honey.triggered",
+    "group": "Security",
+    "name": "Decoy used",
+    "to": "Owners",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "By an agent",
+        "subject": "Action needed: A decoy was used",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "urgent",
+        "title": "A decoy was used",
+        "body": "deploy-bot used a decoy secret (production / AWS_ROOT_KEY). Treat it as a leak: whoever holds it should not.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / AWS_ROOT_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/app/scan/decoys",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "By someone unknown",
+        "subject": "Action needed: A decoy was used",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "urgent",
+        "title": "A decoy was used",
+        "body": "Someone used a decoy secret (production / AWS_ROOT_KEY). Treat it as a leak: whoever holds it should not.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "Secret",
+            "production / AWS_ROOT_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/app/scan/decoys",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "agents.paused",
+    "group": "Agent Gateway",
+    "name": "All agents paused",
+    "to": "Owners",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Paused",
+        "subject": "Action needed: All agents are paused",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "urgent",
+        "title": "All agents are paused",
+        "body": "dana@acme.test paused every agent in this workspace. Locksmith refuses all of their requests until someone resumes them.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/agents",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "agents.resumed",
+    "group": "Agent Gateway",
+    "name": "Agents running again",
+    "to": "Owners",
+    "sent": "off",
+    "variants": [
+      {
+        "when": "Resumed",
+        "subject": "Agents are running again",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "Agents are running again",
+        "body": "dana@acme.test resumed the agents in this workspace. Their grants apply again.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/agents",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "session.revoked",
+    "group": "Agent Gateway",
+    "name": "Agent session revoked",
+    "to": "Owners",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "One session",
+        "subject": "A session of deploy-bot was revoked",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "A session of deploy-bot was revoked",
+        "body": "dana@acme.test ended one live session of deploy-bot. Its token is refused from now on; the agent keeps its grants.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/sessions",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Every session",
+        "subject": "Every live agent session was revoked",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "Every live agent session was revoked",
+        "body": "dana@acme.test ended 7 live sessions. Agents keep their grants and can start new sessions.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/sessions",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "auth.sign_in_pass.given",
+    "group": "Security",
+    "name": "Sign-in pass given",
+    "to": "Owners",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Given",
+        "subject": "mia@acme.test can sign in without a code",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "mia@acme.test can sign in without a code",
+        "body": "dana@acme.test gave them a sign-in pass: for 24 hours they get into this workspace without the code we email. If nobody asked for it, check with them.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "User",
+            "mia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/members",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "binding.pinned",
+    "group": "Agent Gateway",
+    "name": "Secret bound on first use",
+    "to": "Owners",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Bound",
+        "subject": "staging / STRIPE_KEY was bound to api.stripe.com on first use",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "staging / STRIPE_KEY was bound to api.stripe.com on first use",
+        "body": "deploy-bot sent it there first, so Locksmith now sends this secret only to that host. If that is not the secret's real service, delete the binding and bind it to the right one.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "staging / STRIPE_KEY"
+          ],
+          [
+            "Host",
+            "api.stripe.com"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/bindings",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "security.alert",
+    "group": "Security",
+    "name": "Security alert",
+    "to": "Owners",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Burst of refused requests",
+        "subject": "Action needed: deploy-bot keeps being refused",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "urgent",
+        "title": "deploy-bot keeps being refused",
+        "body": "Locksmith refused 42 of its requests in a short time. It may be probing for secrets it has no grant to. No secret left Locksmith; check what it was asked to do, and block it if that is not expected.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "Requests refused",
+            "42"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/app/scan/detections",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Changes a role does not allow",
+        "subject": "Action needed: mia@acme.test keeps trying changes their role does not allow",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "urgent",
+        "title": "mia@acme.test keeps trying changes their role does not allow",
+        "body": "Locksmith refused 12 changes by this user in a short time, and none of them happened. Ask them about it. If it was not them, someone may be using their account: remove their access until they have it back.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "User",
+            "mia@acme.test"
+          ],
+          [
+            "Changes refused",
+            "12"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/app/scan/detections",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Any other rule",
+        "subject": "Action needed: Security alert about deploy-bot",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "urgent",
+        "title": "Security alert about deploy-bot",
+        "body": "A security rule saw unusual activity in this workspace. Open the security page to see what happened.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/app/scan/detections",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "workspace.held",
+    "group": "Workspace",
+    "name": "Activity paused",
+    "to": "Owners",
+    "sent": "off",
+    "variants": [
+      {
+        "when": "Payment problem",
+        "subject": "Action needed: Activity is paused in this workspace",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": null,
+        "tone": "urgent",
+        "title": "Activity is paused in this workspace",
+        "body": "Billing paused activity in this workspace: nothing in it can be changed, its agents are stopped and the gateway relays no requests. Everything can still be read and exported, and nothing is deleted. It resumes when the reason is solved.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Agent quota used up",
+        "subject": "Activity is paused in this workspace",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": null,
+        "tone": "warning",
+        "title": "Activity is paused in this workspace",
+        "body": "Billing paused activity in this workspace: the gateway relays no requests. Everything can still be read and exported, and nothing is deleted. It resumes when the reason is solved.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Security",
+        "subject": "Action needed: Activity is paused in this workspace",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": null,
+        "tone": "urgent",
+        "title": "Activity is paused in this workspace",
+        "body": "Security paused activity in this workspace: its agents are stopped. Everything can still be read and exported, and nothing is deleted. It resumes when the reason is solved.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "By an admin",
+        "subject": "Action needed: Activity is paused in this workspace",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": null,
+        "tone": "urgent",
+        "title": "Activity is paused in this workspace",
+        "body": "dana@acme.test paused activity in this workspace: nothing in it can be changed. Everything can still be read and exported, and nothing is deleted. It resumes when the reason is solved.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "workspace.released",
+    "group": "Workspace",
+    "name": "Activity resumed",
+    "to": "Owners",
+    "sent": "off",
+    "variants": [
+      {
+        "when": "Resumed",
+        "subject": "Activity resumed in this workspace",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": null,
+        "tone": "brand",
+        "title": "Activity resumed in this workspace",
+        "body": "Billing ended the pause, so what it stopped works again.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "audit_stream.failing",
+    "group": "Workspace",
+    "name": "Audit streaming failing",
+    "to": "Owners",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Failing for an hour",
+        "subject": "Audit streaming to siem.acme.test is failing",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": null,
+        "tone": "warning",
+        "title": "Audit streaming to siem.acme.test is failing",
+        "body": "For an hour, every batch of audit events sent to this destination was refused or got no answer. Locksmith keeps retrying from where it stopped, so nothing is lost; after a week of failures the destination is paused. Check its address and its credential in Settings > Audit.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Host",
+            "siem.acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/settings/audit",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "agent.quarantined",
+    "group": "Security",
+    "name": "Agent quarantined",
+    "to": "Owners",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Burst of refused requests",
+        "subject": "Action needed: deploy-bot was quarantined",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "urgent",
+        "title": "deploy-bot was quarantined",
+        "body": "An automatic security response blocked it after a burst of refused requests and ended 3 of its sessions, so it can use no secret until an admin unblocks it. Check what it was asked to do before you unblock it.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/agents",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Repeated failed sign-ins",
+        "subject": "Action needed: deploy-bot was quarantined",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "urgent",
+        "title": "deploy-bot was quarantined",
+        "body": "An automatic security response blocked it after repeated failed sign-ins and ended 1 of its sessions, so it can use no secret until an admin unblocks it. Check what it was asked to do before you unblock it.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/agents",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "certificate.expiring",
+    "group": "Workspace",
+    "name": "Certificate expiring",
+    "to": "Owners",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Certificate, 30 days",
+        "subject": "The certificate api.acme.test expires in 30 days",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Certificates",
+        "icon": null,
+        "tone": "warning",
+        "title": "The certificate api.acme.test expires in 30 days",
+        "body": "Issue a new certificate before it expires, so whatever uses it keeps working. Locksmith does not renew it on its own.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Certificate",
+            "api.acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/app/certs/certificates",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Certificate, tomorrow",
+        "subject": "Action needed: The certificate api.acme.test expires tomorrow",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Certificates",
+        "icon": null,
+        "tone": "urgent",
+        "title": "The certificate api.acme.test expires tomorrow",
+        "body": "Issue a new certificate before it expires, so whatever uses it keeps working. Locksmith does not renew it on its own.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Certificate",
+            "api.acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/app/certs/certificates",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Certificate authority, 7 days",
+        "subject": "Action needed: The certificate authority Acme internal CA expires in 7 days",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Certificates",
+        "icon": null,
+        "tone": "urgent",
+        "title": "The certificate authority Acme internal CA expires in 7 days",
+        "body": "Certificates it signed stop being trusted once it expires. Set up a new authority and move issuing to it before then.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Certificate authority",
+            "Acme internal CA"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/app/certs/certificates",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "mcp.server_needs_attention",
+    "group": "Agent Gateway",
+    "name": "MCP server needs attention",
+    "to": "Owners and admins",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Credential refused",
+        "subject": "Action needed: Linear refused its credential",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "urgent",
+        "title": "Linear refused its credential",
+        "body": "The server keeps refusing the token Locksmith holds for it, so its sign-in probably expired or was revoked at the vendor. That is the server's own sign-in, separate from your agents' sign-in to Smith MCP, and no agent can fix it. Put a new token in its secret in the server's settings and agents get its tools again.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-servers",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Disconnected",
+        "subject": "Action needed: Linear is disconnected",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "urgent",
+        "title": "Linear is disconnected",
+        "body": "Agents that have access kept failing to reach it for over a minute: no connection, no answer in time, or an error status. Its page says what failed; it is connected again once a call or Check now works.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-servers",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Its secret was deleted",
+        "subject": "Action needed: Linear needs a new secret",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "urgent",
+        "title": "Linear needs a new secret",
+        "body": "The secret it signed in with was deleted, so agents get none of its tools. Pick another secret in its settings and it is active again.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-servers",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "A skill holds its credential",
+        "subject": "Action needed: A skill on Linear holds its credential",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "urgent",
+        "title": "A skill on Linear holds its credential",
+        "body": "One of the server's skill files contains the token Locksmith holds for it, so the gateway withholds that file from every agent. Remove the token from the skill at the server, and rotate it, since anyone who can read the server's skills has seen it.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-servers",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "mcp.server_reconnected",
+    "group": "Agent Gateway",
+    "name": "MCP server connected again",
+    "to": "Owners and admins",
+    "sent": "off",
+    "variants": [
+      {
+        "when": "Connected",
+        "subject": "Linear is connected again",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "Linear is connected again",
+        "body": "A check got an answer again, so agents get its tools as before.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-servers",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "mcp.request_opened",
+    "group": "Agent Gateway",
+    "name": "MCP request to decide",
+    "to": "Owners, admins and the server's stewards",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "A new server",
+        "subject": "dana@acme.test asked to connect Linear",
+        "action": "Review the request",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "dana@acme.test asked to connect Linear",
+        "body": "Nothing is connected until an owner or admin approves it and picks how it signs in.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-requests",
+        "footer": "You get this email because you can approve this request. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Access to a server",
+        "subject": "dana@acme.test asked for access to Linear",
+        "action": "Review the request",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "dana@acme.test asked for access to Linear",
+        "body": "Nobody gets access until it is approved. Approve or deny it on the request.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-requests",
+        "footer": "You get this email because you can approve this request. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "One tool call",
+        "subject": "dana@acme.test wants to run a tool on Linear",
+        "action": "Review the request",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "dana@acme.test wants to run a tool on Linear",
+        "body": "The tool needs approval, so the call waits. Approve it once or for a while, or deny it, on the request; the agent then tries again.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-requests",
+        "footer": "You get this email because you can approve this request. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "mcp.request_decided",
+    "group": "Agent Gateway",
+    "name": "MCP request decided",
+    "to": "Whoever asked",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Approved",
+        "subject": "Your request for Linear was approved",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "Your request for Linear was approved",
+        "body": "dana@acme.test approved it. Your agents can use what you asked for now; a held call goes through when the agent tries it again.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-requests",
+        "footer": "You get this email because you asked for this. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Connected",
+        "subject": "Your request for Linear is connected",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "Your request for Linear is connected",
+        "body": "dana@acme.test connected the server you asked for. Your agents get its tools as the access rules allow.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-requests",
+        "footer": "You get this email because you asked for this. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Denied",
+        "subject": "Your request for Linear was denied",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "Your request for Linear was denied",
+        "body": "dana@acme.test denied it. The request says why when they left a note; ask again if something changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-requests",
+        "footer": "You get this email because you asked for this. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Expired",
+        "subject": "Your request for Linear expired",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "Your request for Linear expired",
+        "body": "Nobody decided it in time, so it closed. Ask again if you still need it.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-requests",
+        "footer": "You get this email because you asked for this. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Withdrawn",
+        "subject": "Your request for Linear was withdrawn",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "Your request for Linear was withdrawn",
+        "body": "dana@acme.test withdrew it, so nobody needs to decide it.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "MCP server",
+            "Linear"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/mcp-requests",
+        "footer": "You get this email because you asked for this. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "agent.sign_in_ending",
+    "group": "Agent Gateway",
+    "name": "Agent sign-in ending",
+    "to": "Whoever connected the agent",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "In 7 days",
+        "subject": "The sign-in of Claude Code ends in 7 days",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "The sign-in of Claude Code ends in 7 days",
+        "body": "Its MCP client then stops getting tokens. Sign the agent in again from that client before then, and it keeps working; its access and rules stay as they are.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Agent",
+            "Claude Code"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/agents",
+        "footer": "You get this email because you connected this agent. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Tomorrow",
+        "subject": "The sign-in of Claude Code ends tomorrow",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "The sign-in of Claude Code ends tomorrow",
+        "body": "Its MCP client then stops getting tokens. Sign the agent in again from that client before then, and it keeps working; its access and rules stay as they are.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Agent",
+            "Claude Code"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/agents",
+        "footer": "You get this email because you connected this agent. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "agent.approval_requested",
+    "group": "Agent Gateway",
+    "name": "Agent waits for approval",
+    "to": "The agent's user, or owners and admins",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Waiting",
+        "subject": "deploy-bot is waiting for your yes to use production / STRIPE_KEY",
+        "action": "Review the request",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "deploy-bot is waiting for your yes to use production / STRIPE_KEY",
+        "body": "One of its limits asks a person before this call. Approve it once or for a while, or deny it; the agent then tries again. Nobody answering in a day closes it.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/approvals",
+        "footer": "You get this email because you can approve this request. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "agent.approval_decided",
+    "group": "Agent Gateway",
+    "name": "Agent approval decided",
+    "to": "The agent's user",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Approved",
+        "subject": "dana@acme.test let a call of deploy-bot through",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "dana@acme.test let a call of deploy-bot through",
+        "body": "The held call goes through when the agent tries it again.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/approvals",
+        "footer": "You get this email because this agent works for you. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Denied",
+        "subject": "dana@acme.test refused a call of deploy-bot",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "warning",
+        "title": "dana@acme.test refused a call of deploy-bot",
+        "body": "The same call is refused for an hour. The approval says why when they left a note.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/approvals",
+        "footer": "You get this email because this agent works for you. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Expired",
+        "subject": "A call of deploy-bot was not approved in time",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": null,
+        "tone": "brand",
+        "title": "A call of deploy-bot was not approved in time",
+        "body": "Nobody decided it within a day, so it closed. The agent asks again when it tries the call again.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/access/approvals",
+        "footer": "You get this email because this agent works for you. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "secret.change_requested",
+    "group": "Secret Management",
+    "name": "Secret change to approve",
+    "to": "Owners, admins and the project's admins",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "New value",
+        "subject": "dana@acme.test wants to change the value of production / STRIPE_KEY",
+        "action": "Review the change",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "dana@acme.test wants to change the value of production / STRIPE_KEY",
+        "body": "Changes there need approval. Nothing changes until someone approves it; it closes after a week.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you can approve this change. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Older version",
+        "subject": "dana@acme.test wants to restore an older version of production / STRIPE_KEY",
+        "action": "Review the change",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "dana@acme.test wants to restore an older version of production / STRIPE_KEY",
+        "body": "Changes there need approval. Nothing changes until someone approves it; it closes after a week.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you can approve this change. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Rename",
+        "subject": "dana@acme.test wants to rename production / STRIPE_KEY",
+        "action": "Review the change",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "dana@acme.test wants to rename production / STRIPE_KEY",
+        "body": "Changes there need approval. Nothing changes until someone approves it; it closes after a week.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you can approve this change. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Delete",
+        "subject": "dana@acme.test wants to delete production / STRIPE_KEY",
+        "action": "Review the change",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "dana@acme.test wants to delete production / STRIPE_KEY",
+        "body": "Changes there need approval. Nothing changes until someone approves it; it closes after a week.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you can approve this change. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "secret.change_decided",
+    "group": "Secret Management",
+    "name": "Secret change decided",
+    "to": "Whoever asked",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Approved",
+        "subject": "dana@acme.test approved your change to production / STRIPE_KEY",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "brand",
+        "title": "dana@acme.test approved your change to production / STRIPE_KEY",
+        "body": "It is in effect now.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you made this change. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Denied",
+        "subject": "dana@acme.test denied your change to production / STRIPE_KEY",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "dana@acme.test denied your change to production / STRIPE_KEY",
+        "body": "Nothing changed. The change says why when they left a note.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you made this change. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Out of date",
+        "subject": "Your change to production / STRIPE_KEY is out of date",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "Your change to production / STRIPE_KEY is out of date",
+        "body": "The secret changed or was deleted before yours was approved, so yours was not applied. Save it again if you still need it.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you made this change. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Expired",
+        "subject": "Your change to production / STRIPE_KEY was not approved in time",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "Your change to production / STRIPE_KEY was not approved in time",
+        "body": "Nobody decided it within a week, so it closed and nothing changed. Save it again if you still need it.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you made this change. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "project.restored",
+    "group": "Secret Management",
+    "name": "Project restored",
+    "to": "Owners",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Restored",
+        "subject": "Payments was restored to an earlier moment",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "Payments was restored to an earlier moment",
+        "body": "dana@acme.test restored 14 changes in Payments. Any access that came back is listed in the restore's Activity entry; a restore can be undone from the project's History.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Project",
+            "Payments"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "integration.sync_failing",
+    "group": "Secret Management",
+    "name": "Sync failing",
+    "to": "Owners and admins",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Sign-in refused",
+        "subject": "A sync to Vercel is failing",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A sync to Vercel is failing",
+        "body": "The other system refused the connection's sign-in, so it probably expired or was revoked. Sign in again on the connection. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Connection",
+            "Vercel"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Destination gone",
+        "subject": "A sync to Vercel is failing",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A sync to Vercel is failing",
+        "body": "The place it writes to is gone or was renamed. Pick it again in the sync's settings. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Connection",
+            "Vercel"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Address not allowed",
+        "subject": "A sync to Vercel is failing",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A sync to Vercel is failing",
+        "body": "The gateway is not allowed to reach that system's address. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Connection",
+            "Vercel"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Too many entries",
+        "subject": "A sync to Vercel is failing",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A sync to Vercel is failing",
+        "body": "The place it writes to holds more entries than one sync can check, so nothing was written. Point it at a narrower path or prefix. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Connection",
+            "Vercel"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Some keys failed",
+        "subject": "A sync to Vercel is failing",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A sync to Vercel is failing",
+        "body": "Some keys were not written. The sync's last run lists which ones and why. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Connection",
+            "Vercel"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Not set up",
+        "subject": "A sync to Vercel is failing",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A sync to Vercel is failing",
+        "body": "This server is not set up to sign in to that system. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Connection",
+            "Vercel"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Any other reason",
+        "subject": "A sync to Vercel is failing",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A sync to Vercel is failing",
+        "body": "Its last run lists what went wrong. Locksmith does not retry it on its own. Once that is fixed, run it again from the project's Syncs page.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Connection",
+            "Vercel"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "lease.cleanup_failed",
+    "group": "Secret Management",
+    "name": "Dynamic secret login not removed",
+    "to": "Owners and admins",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Target unreachable",
+        "subject": "A login of production / ORDERS_DB could not be removed",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A login of production / ORDERS_DB could not be removed",
+        "body": "It was made for an agent whose use of it is over. The gateway cannot connect to the target. Check that it is up and that its address and firewall did not change. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Admin login refused",
+        "subject": "A login of production / ORDERS_DB could not be removed",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A login of production / ORDERS_DB could not be removed",
+        "body": "It was made for an agent whose use of it is over. The target refused the admin login. Check its name and the secret that holds its password. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Not allowed",
+        "subject": "A login of production / ORDERS_DB could not be removed",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A login of production / ORDERS_DB could not be removed",
+        "body": "It was made for an agent whose use of it is over. The admin login is no longer allowed to remove logins. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Something is gone",
+        "subject": "A login of production / ORDERS_DB could not be removed",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A login of production / ORDERS_DB could not be removed",
+        "body": "It was made for an agent whose use of it is over. Something the settings name is gone from the target. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "In use",
+        "subject": "A login of production / ORDERS_DB could not be removed",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A login of production / ORDERS_DB could not be removed",
+        "body": "It was made for an agent whose use of it is over. Something at the target still depends on the login. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Password could not be opened",
+        "subject": "A login of production / ORDERS_DB could not be removed",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A login of production / ORDERS_DB could not be removed",
+        "body": "It was made for an agent whose use of it is over. The admin password could not be opened. Check that its secret has a value. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Any other reason",
+        "subject": "A login of production / ORDERS_DB could not be removed",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "A login of production / ORDERS_DB could not be removed",
+        "body": "It was made for an agent whose use of it is over. The target refused it. Its own log says why. Locksmith tries again every hour, and the project's Dynamic secrets page shows the login.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "rotation.failed",
+    "group": "Secret Management",
+    "name": "Rotation failed",
+    "to": "Owners, admins and the project's admins",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Sign-in refused",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "The provider refused the sign-in Locksmith uses to make new values. Check that the role still trusts Locksmith, or that the password is still right. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Not set up",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "This server is not set up to sign in to that provider. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Not allowed",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "The sign-in may not make or remove this credential. Check its permissions. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Account gone",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "The user or account it belongs to is gone at the provider. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Provider limit reached",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "The provider holds as many of these credentials as it allows. Remove the one nobody uses, then rotate again. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Changed outside Locksmith",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "The stored value is not one the provider knows, so it was probably replaced outside Locksmith. Save the value in use, then rotate again. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Changed while it ran",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "Someone saved a new value while it ran, and that value was kept. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "New value did not work",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "The new value did not work when it was tested, so it was removed. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Secret deleted",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "A secret it writes was deleted. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Provider unreachable",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "The provider did not answer after several tries. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Address not allowed",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "The gateway may not connect to that address. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Login in use",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "Something is signed in with the login that waits for its turn. Stop it, then rotate again. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Logins differ",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "The two logins do not act as the same role, so your apps would lose access. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Any password works",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "The server lets the login in with any password, so a new one protects nothing. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Any other reason",
+        "subject": "production / ORDERS_DB_PASSWORD was not rotated",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / ORDERS_DB_PASSWORD was not rotated",
+        "body": "The project's Rotation page shows the last run. The value the secret has now was not changed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "rotation.old_value_kept",
+    "group": "Secret Management",
+    "name": "Old value still works",
+    "to": "Owners, admins and the project's admins",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Still in use",
+        "subject": "The old value of production / ORDERS_DB_PASSWORD still works",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "The old value of production / ORDERS_DB_PASSWORD still works",
+        "body": "It was replaced and was due to end. Something still uses it. Move it to the new value: later the old one ends even if it is still used.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Sync failing",
+        "subject": "The old value of production / ORDERS_DB_PASSWORD still works",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "The old value of production / ORDERS_DB_PASSWORD still works",
+        "body": "It was replaced and was due to end. A sync has not delivered the new value yet. Fix the sync, or end the old value yourself.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Changed meanwhile",
+        "subject": "The old value of production / ORDERS_DB_PASSWORD still works",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "The old value of production / ORDERS_DB_PASSWORD still works",
+        "body": "It was replaced and was due to end. The secret was given another value meanwhile, so Locksmith did not end anything. End the old value at the provider if nobody uses it.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Any other reason",
+        "subject": "The old value of production / ORDERS_DB_PASSWORD still works",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "The old value of production / ORDERS_DB_PASSWORD still works",
+        "body": "It was replaced and was due to end. The provider did not end it. Locksmith tries again.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / ORDERS_DB_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "rotation.due",
+    "group": "Secret Management",
+    "name": "Secret due to be replaced",
+    "to": "Owners, admins and the project's admins",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Due",
+        "subject": "production / SMTP_PASSWORD is due to be replaced",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": null,
+        "tone": "warning",
+        "title": "production / SMTP_PASSWORD is due to be replaced",
+        "body": "Make a new value where it comes from and save it in Locksmith. The next reminder counts from that day.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Secret",
+            "production / SMTP_PASSWORD"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you are an admin of this secret's project or workspace. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "role.created",
+    "group": "Roles and access",
+    "name": "Custom role created",
+    "to": "Every owner",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Created",
+        "subject": "A custom role was created",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "A custom role was created",
+        "body": "dana@acme.test created a custom role. Nobody has it until an owner or admin gives it to a user. Activity has the details.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/members",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when someone's access changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "role.changed",
+    "group": "Roles and access",
+    "name": "Custom role changed",
+    "to": "Every owner",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Changed",
+        "subject": "A custom role was changed",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "A custom role was changed",
+        "body": "dana@acme.test changed a custom role. What its users may do changed with it, from their next request. Activity has the details.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/members",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when someone's access changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "role.deleted",
+    "group": "Roles and access",
+    "name": "Custom role deleted",
+    "to": "Every owner",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Deleted",
+        "subject": "A custom role was deleted",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "A custom role was deleted",
+        "body": "dana@acme.test deleted a custom role. Users who had it are plain members now. Activity has the details.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/members",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when someone's access changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "member.custom_role_changed",
+    "group": "Roles and access",
+    "name": "User's custom role changed",
+    "to": "Every owner",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Given",
+        "subject": "mia@acme.test got a custom role",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "mia@acme.test got a custom role",
+        "body": "dana@acme.test gave mia@acme.test a custom role. Activity has the details.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "User",
+            "mia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/members",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when someone's access changes, and this cannot be turned off."
+      },
+      {
+        "when": "Changed",
+        "subject": "The custom role of mia@acme.test changed",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "The custom role of mia@acme.test changed",
+        "body": "dana@acme.test changed the custom role of mia@acme.test. Activity has the details.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "User",
+            "mia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/members",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when someone's access changes, and this cannot be turned off."
+      },
+      {
+        "when": "Removed",
+        "subject": "mia@acme.test no longer has a custom role",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "mia@acme.test no longer has a custom role",
+        "body": "dana@acme.test took the custom role of mia@acme.test away. Activity has the details.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "User",
+            "mia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/members",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when someone's access changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "member.role_changed",
+    "group": "Roles and access",
+    "name": "User's role changed",
+    "to": "Every owner",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Now an owner",
+        "subject": "mia@acme.test is now an owner",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "mia@acme.test is now an owner",
+        "body": "dana@acme.test changed the role of mia@acme.test. Owners can do everything in the workspace.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "User",
+            "mia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/members",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when someone's access changes, and this cannot be turned off."
+      },
+      {
+        "when": "Now an admin",
+        "subject": "mia@acme.test is now an admin",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "mia@acme.test is now an admin",
+        "body": "dana@acme.test changed the role of mia@acme.test. Admins manage the workspace's users, projects and agents.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "User",
+            "mia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/members",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when someone's access changes, and this cannot be turned off."
+      },
+      {
+        "when": "Now a member",
+        "subject": "mia@acme.test is now a member",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "mia@acme.test is now a member",
+        "body": "dana@acme.test changed the role of mia@acme.test. Members have only the access given to them.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "User",
+            "mia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/members",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when someone's access changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "production_access.given",
+    "group": "Roles and access",
+    "name": "Production access given",
+    "to": "Every owner",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "To a user",
+        "subject": "mia@acme.test got production access",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "mia@acme.test got production access",
+        "body": "dana@acme.test gave mia@acme.test access to the production environments of a project. Open the project to see it or take it away.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Given to",
+            "mia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/projects",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when someone's access changes, and this cannot be turned off."
+      },
+      {
+        "when": "To a group",
+        "subject": "Platform team got production access",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "Platform team got production access",
+        "body": "dana@acme.test gave Platform team access to the production environments of a project. Open the project to see it or take it away.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Given to",
+            "Platform team"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/projects",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when someone's access changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "notification.test",
+    "group": "Workspace",
+    "name": "Test email",
+    "to": "The owner who asked",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Test",
+        "subject": "Email alerts work",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": null,
+        "tone": "brand",
+        "title": "Email alerts work",
+        "body": "This is the test you asked for. Security alerts for this workspace will reach this address.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/notifications",
+        "footer": "You get this email because you asked Locksmith to send a test."
+      }
+    ]
+  }
+]

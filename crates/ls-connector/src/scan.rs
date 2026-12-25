@@ -11,6 +11,10 @@ use hmac::{Hmac, KeyInit as _, Mac as _};
 const MAX_FINDINGS: usize = 250;
 const MAX_BYTES: usize = 64 * 1024;
 
+/// The server counts requests by the minute. A long report waits for the next one, and gives up after this many waits.
+const NEXT_MINUTE: std::time::Duration = std::time::Duration::from_secs(61);
+const WAITS: usize = 3;
+
 /// What the workspace wants this repository scanned with. No `Debug`.
 pub struct ScanJob {
     key: Zeroizing<Vec<u8>>,
@@ -41,6 +45,9 @@ pub struct ScanReported {
     /// Fingerprints of this report that a user closed.
     #[serde(default)]
     pub closed: Vec<String>,
+    /// Why the rest of the report was not sent, when only its first part was.
+    #[serde(skip)]
+    pub stopped: Option<Error>,
 }
 
 impl ScanJob {
@@ -70,18 +77,27 @@ fn call<T: serde::de::DeserializeOwned>(
     name: &'static str,
     url: String,
     body: &impl Serialize,
+    wait: std::time::Duration,
 ) -> Result<T> {
-    let mut body = Zeroizing::new(
-        serde_json::to_vec(body).map_err(|_| fail("the scan report cannot be written"))?,
-    );
-    let resp = send(
-        name,
-        client()?
-            .post(url)
-            .header("content-type", "application/json")
-            .header("x-amz-content-sha256", crate::body_sha256(&body))
-            .body(std::mem::take(&mut *body)),
-    )?;
+    let mut waits = 0;
+    let resp = loop {
+        let mut body = Zeroizing::new(
+            serde_json::to_vec(body).map_err(|_| fail("the scan report cannot be written"))?,
+        );
+        let resp = send(
+            name,
+            client()?
+                .post(&url)
+                .header("content-type", "application/json")
+                .header("x-amz-content-sha256", crate::body_sha256(&body))
+                .body(std::mem::take(&mut *body)),
+        )?;
+        if resp.status().as_u16() != 429 || waits == WAITS {
+            break resp;
+        }
+        waits += 1;
+        std::thread::sleep(wait);
+    };
     let status = resp.status().as_u16();
     let body = read_body(resp)?;
     match status {
@@ -128,6 +144,7 @@ pub fn scan_job(control_plane: &str, source: &str) -> Result<ScanJob> {
             source,
             token: token.expose_secret(),
         },
+        NEXT_MINUTE,
     )?;
     let encoded = Zeroizing::new(answer.fingerprint_key);
     let key = B64
@@ -158,11 +175,25 @@ fn batches(findings: &[ScanFinding]) -> Vec<&[ScanFinding]> {
     out
 }
 
-/// Tells the workspace what the scan found.
+/// Tells the workspace what the scan found. When only a first part got through, what the server said of it still
+/// counts, and [`ScanReported::stopped`] says why the rest did not.
 pub fn scan_report(
     control_plane: &str,
     source: &str,
     findings: &[ScanFinding],
+) -> Result<ScanReported> {
+    let control_plane = parse_endpoint(control_plane)?;
+    // A new one: the runner's tokens last minutes, and reading a long history may have taken them.
+    let token = identity(source)?;
+    send_all(&control_plane, source, &token, findings, NEXT_MINUTE)
+}
+
+fn send_all(
+    control_plane: &str,
+    source: &str,
+    token: &SecretString,
+    findings: &[ScanFinding],
+    wait: std::time::Duration,
 ) -> Result<ScanReported> {
     #[derive(Serialize)]
     struct Ask<'a> {
@@ -170,12 +201,9 @@ pub fn scan_report(
         token: &'a str,
         findings: &'a [ScanFinding],
     }
-    let control_plane = parse_endpoint(control_plane)?;
-    // A new one: the runner's tokens last minutes, and reading a long history may have taken them.
-    let token = identity(source)?;
     let mut all = ScanReported::default();
-    for findings in batches(findings) {
-        let one: ScanReported = call(
+    for (i, findings) in batches(findings).into_iter().enumerate() {
+        let sent: Result<ScanReported> = call(
             "scan_report",
             format!("{control_plane}/v1/scan/reports"),
             &Ask {
@@ -183,10 +211,20 @@ pub fn scan_report(
                 token: token.expose_secret(),
                 findings,
             },
-        )?;
-        all.new += one.new;
-        all.open = one.open;
-        all.closed.extend(one.closed);
+            wait,
+        );
+        match sent {
+            Ok(one) => {
+                all.new += one.new;
+                all.open = one.open;
+                all.closed.extend(one.closed);
+            }
+            Err(e) if i == 0 => return Err(e),
+            Err(e) => {
+                all.stopped = Some(e);
+                break;
+            }
+        }
     }
     Ok(all)
 }
@@ -194,6 +232,7 @@ pub fn scan_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::Server;
 
     fn finding(path: &str) -> ScanFinding {
         ScanFinding {
@@ -222,6 +261,39 @@ mod tests {
                 .iter()
                 .all(|b| serde_json::to_vec(b).unwrap().len() <= MAX_BYTES + 2)
         );
+    }
+
+    #[test]
+    fn a_long_report_waits_for_the_next_minute_and_keeps_what_got_through() {
+        let done = |print: &str| {
+            (
+                200,
+                serde_json::json!({ "new": 250, "open": 500, "closed": [print] }),
+            )
+        };
+        let no = |status: u16| (status, serde_json::json!({}));
+        let many = vec![finding("a"); 600];
+        let send = |answers| {
+            let server = Server::json(answers);
+            let wait = std::time::Duration::from_millis(1);
+            let sent = send_all(&server.url, "scs_x", &SecretString::from("t"), &many, wait);
+            (sent, server.requests().len())
+        };
+        let (all, asked) = send(vec![done("a"), no(429), no(429), done("b"), done("c")]);
+        let all = all.unwrap();
+        assert_eq!((all.new, all.closed.join("")), (750, "abc".to_owned()));
+        assert!(all.stopped.is_none());
+        assert_eq!(asked, 5);
+
+        let (part, asked) = send(vec![done("a"), no(502)]);
+        let part = part.unwrap();
+        assert_eq!((part.new, part.closed), (250, vec!["a".to_owned()]));
+        assert_eq!(part.stopped.unwrap().kind, ErrorKind::Failure);
+        assert_eq!(asked, 2);
+
+        let (none, asked) = send(vec![no(429); 4]);
+        assert!(none.is_err());
+        assert_eq!(asked, 4);
     }
 
     #[test]

@@ -271,6 +271,27 @@ fn history_finds_a_key_that_a_later_commit_removed() {
 }
 
 #[test]
+fn a_key_is_as_sure_as_its_surest_commit() {
+    let (h, r) = (Home::new(), Repo::new());
+    // Joined at run time: a scanner reading this file finds no password.
+    let url = |host: &str| {
+        format!(
+            "url: amqps://app:{}@{host}/v\n",
+            ["tR9kq2", "Lw7zP"].concat()
+        )
+    };
+    r.write("config.yaml", &url("localhost"));
+    let first = commit(&r, "local");
+    assert_eq!(scan(&h, &r, &["--history"]).status.code(), Some(0));
+    r.write("config.yaml", &url("mq.acme.net"));
+    commit(&r, "production");
+    let o = scan(&h, &r, &["--history"]);
+    assert_eq!(o.status.code(), Some(1));
+    let found = format!("config.yaml:1: password-in-url (commit {})", &first[..12]);
+    assert_eq!(s(&o.stdout).trim(), found);
+}
+
+#[test]
 fn since_reads_only_the_commits_after_it() {
     let h = Home::new();
     let r = Repo::new();

@@ -10,7 +10,7 @@ use ls_hooks::rules::Confidence;
 use ls_ipc::{Client, Request, Response};
 use ls_redact::{Redactor, Secret};
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -328,13 +328,13 @@ fn scan_bytes(src: &mut Source, ignore: &Ignore, within: &str, data: &[u8]) -> V
 }
 
 /// What commits added. One key in one file is one finding, at the commit that first added it: a line that only moved
-/// would otherwise be found again in every commit that moved it.
+/// would otherwise be found again in every commit that moved it. It is as sure as its surest place.
 fn scan_commits(src: &mut Source, dir: &Path, since: Option<&str>) -> Result<Vec<Found>, Fail> {
     let commits = scan_history::commits(dir, since)?;
     let ignore = Ignore::load(&top(dir).unwrap_or_else(|| dir.to_owned()));
     let hasher = RandomState::new();
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
+    let mut seen: HashMap<u64, usize> = HashMap::new();
+    let mut out: Vec<Found> = Vec::new();
     scan_history::read(dir, &commits, MAX_FILE, |added| {
         for mut found in scan_bytes(src, &ignore, &added.path, &added.text) {
             let f = &mut found.finding;
@@ -350,7 +350,12 @@ fn scan_commits(src: &mut Source, dir: &Path, since: Option<&str>) -> Result<Vec
             } else {
                 found.value.as_slice()
             };
-            if seen.insert(hasher.hash_one((&f.path, &f.name, what))) {
+            let same = hasher.hash_one((&f.path, &f.name, what));
+            if let Some(first) = seen.get(&same) {
+                let sure = &mut out[*first].finding.confidence;
+                *sure = f.confidence.max(*sure);
+            } else {
+                seen.insert(same, out.len());
                 f.line = added.lines.get(at).copied().unwrap_or(0);
                 f.commit = Some(added.commit.clone());
                 out.push(found);
@@ -451,7 +456,10 @@ fn report(
     };
     let mut prints = prints.iter();
     found.retain(|_| prints.next().is_some_and(|p| !reported.closed.contains(p)));
-    Ok(Ok(reported))
+    match reported.stopped {
+        Some(e) => later(e).map(|r| r.map_err(|why| format!("only a part was: {why}"))),
+        None => Ok(Ok(reported)),
+    }
 }
 
 pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {

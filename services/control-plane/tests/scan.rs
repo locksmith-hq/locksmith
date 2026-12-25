@@ -119,6 +119,16 @@ impl Ci {
     }
 
     fn token(&self, audience: &str, repository: &str, repository_id: &str) -> String {
+        self.token_at(audience, repository, repository_id, COMMIT)
+    }
+
+    fn token_at(
+        &self,
+        audience: &str,
+        repository: &str,
+        repository_id: &str,
+        commit: &str,
+    ) -> String {
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let mut header = Header::new(Algorithm::ES256);
         header.kid = Some("k1".to_owned());
@@ -127,7 +137,7 @@ impl Ci {
             &header,
             &json!({
                 "iss": self.issuer.uri(), "aud": audience, "sub": format!("repo:{repository}:ref:refs/heads/main"),
-                "repository": repository, "repository_id": repository_id, "sha": COMMIT,
+                "repository": repository, "repository_id": repository_id, "sha": commit,
                 "iat": now, "nbf": now, "exp": now + 300,
             }),
             &EncodingKey::from_ec_der(der.as_bytes()),
@@ -494,21 +504,26 @@ async fn the_owner_is_told_once_of_the_keys_a_scan_found() {
     // Where it is stays on its page.
     assert!(!told[0].to_string().contains("src/main.rs"));
 
-    // A later scan with nothing new says nothing; one with a new key does.
-    let mut c = ci.w.pg.admin().await;
-    sql::query("UPDATE scan_findings SET first_seen_at = now() - interval '1 day'")
-        .execute(&mut c)
-        .await
-        .unwrap();
-    c.close().await.unwrap();
-    ci.report(&handle, &token, json!([found(PRINT)]))
+    // A push right after it: nothing new says nothing, another key does.
+    let push = |n: &str| ci.token_at(&handle, "acme/api", "42", &n.repeat(40));
+    ci.report(&handle, &push("2"), json!([found(PRINT)]))
         .await
         .expect(StatusCode::OK);
     assert_eq!(alerts().await.len(), 1);
-    ci.report(&handle, &token, json!([found(&"d".repeat(64))]))
+    ci.report(&handle, &push("2"), json!([found(&"d".repeat(64))]))
         .await
         .expect(StatusCode::OK);
     assert_eq!(alerts().await.len(), 2);
+
+    // The one that was likely no secret turns out to be a key.
+    ci.report(&handle, &push("3"), json!([found(&"c".repeat(64))]))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(alerts().await.len(), 3);
+    ci.report(&handle, &push("4"), json!([found(&"c".repeat(64))]))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(alerts().await.len(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread")]

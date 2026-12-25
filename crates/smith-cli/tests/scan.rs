@@ -83,10 +83,10 @@ fn a_key_known_by_the_name_beside_it_is_found() {
     let r = Repo::new();
     let key = "9f2c4e7a1b".repeat(4);
     r.write(".env", &format!("# {key}\nGITEA_TOKEN={key}\n"));
-    r.write(
-        "docs.md",
-        "GITEA_TOKEN=your-token-1234567890abcdef1234567890\n",
-    );
+    // One format with a word of a placeholder in it, and without.
+    let docker = |body: &str| format!("dckr_{}_{body}\n", "pat");
+    r.write("docs.md", &docker("example7Kq2mLw9Rt4Xb6Vc3Zn8"));
+    r.write("real.md", &docker("Pz5dYw17Kq2mLw9Rt4Xb6Vc3Zn8"));
     let o = scan(&h, &r, &[]);
     assert_eq!(
         s(&o.stdout),

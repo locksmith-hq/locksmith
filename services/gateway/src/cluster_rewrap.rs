@@ -42,10 +42,10 @@ pub struct ClusterRewrapState {
     pub fixed_org: Option<Uuid>,
 }
 
-#[derive(Deserialize)]
-struct Version {
-    secret_id: Uuid,
-    version: u32,
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(crate) struct Version {
+    pub secret_id: Uuid,
+    pub version: u32,
 }
 
 #[derive(Deserialize)]
@@ -56,7 +56,7 @@ struct Target {
 }
 
 #[derive(Serialize)]
-struct Key {
+pub(crate) struct Key {
     secret_id: Uuid,
     version: u32,
     wrapped_dek: String,
@@ -122,15 +122,26 @@ async fn seal_all(
     if target.cluster_id != cluster_id || target.items.len() > MAX_KEYS {
         return Err(StatusCode::BAD_GATEWAY);
     }
+    seal_versions(&state.unwrapper, cp, org, public, target.items).await
+}
+
+/// Opens each version's data key and seals it to `public`. All of them, or none.
+pub(crate) async fn seal_versions(
+    unwrapper: &Arc<dyn Unwrapper>,
+    cp: ControlPlane,
+    org: Uuid,
+    public: SealPublicKey,
+    versions: Vec<Version>,
+) -> Result<Vec<Key>, StatusCode> {
     let (cp, public) = (Arc::new(cp), Arc::new(public));
-    let mut keys = Vec::with_capacity(target.items.len());
-    let mut waiting = target.items.into_iter();
+    let mut keys = Vec::with_capacity(versions.len());
+    let mut waiting = versions.into_iter();
     let mut running = JoinSet::new();
     loop {
         while running.len() < AT_ONCE
             && let Some(v) = waiting.next()
         {
-            let (unwrapper, cp, public) = (state.unwrapper.clone(), cp.clone(), public.clone());
+            let (unwrapper, cp, public) = (unwrapper.clone(), cp.clone(), public.clone());
             running.spawn(async move { seal_one(unwrapper.as_ref(), &cp, org, &public, v).await });
         }
         match running.join_next().await {

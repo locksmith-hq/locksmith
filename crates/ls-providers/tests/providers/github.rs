@@ -413,7 +413,7 @@ async fn pickers_list_the_owners_repositories_and_a_repositorys_environments() {
     Mock::given(method("GET"))
         .and(path("/user/repos"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-            {"name": "web", "full_name": "acme/web", "owner": {"login": "acme"}},
+            {"id": 712345678, "name": "web", "full_name": "acme/web", "owner": {"login": "acme"}},
             {"name": "dots", "full_name": "someone/dots", "owner": {"login": "someone"}},
             {"name": "api", "full_name": "acme/api", "owner": {"login": "Acme"}},
         ])))
@@ -434,6 +434,11 @@ async fn pickers_list_the_owners_repositories_and_a_repositorys_environments() {
         ["acme/api", "acme/web"]
     );
     assert_eq!(repos[1].value, "web");
+    // A trust pins the number; a repository GitHub gave none for is left out rather than guessed.
+    let numbers = p().options("repository_id", &scope).await.unwrap();
+    assert_eq!(numbers.len(), 1);
+    assert_eq!(numbers[0].value, "712345678");
+    assert_eq!(numbers[0].label, "acme/web");
     let envs = p()
         .options("environment", &scope.field("repository", "web"))
         .await

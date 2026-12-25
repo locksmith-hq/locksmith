@@ -197,6 +197,9 @@ pub struct Native {
     /// The scope fields it offers a picker for (as `[[ops.options]]`).
     #[serde(default)]
     pub options: Vec<String>,
+    /// What else it lists by name, for a form that is not a sync's.
+    #[serde(default)]
+    pub lists: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -478,7 +481,7 @@ impl Manifest {
                 }
             }
             Adapter::Http => {
-                if !self.native.options.is_empty() {
+                if !self.native.options.is_empty() || !self.native.lists.is_empty() {
                     return Err(bad("[native] is for native adapters"));
                 }
                 self.validate_ops(&names)?
@@ -663,6 +666,12 @@ impl Manifest {
             .and_then(|o| o.check.as_ref())
             .map(|c| scope_vars(&c.request))
             .unwrap_or_default()
+    }
+
+    /// Whether the provider lists `what`: the choices of a scope field, or one of its other lists.
+    pub fn lists(&self, what: &str) -> bool {
+        self.option_fields().iter().any(|f| f == what)
+            || self.native.lists.iter().any(|l| l == what)
     }
 
     /// The scope fields the console can offer a picker for.

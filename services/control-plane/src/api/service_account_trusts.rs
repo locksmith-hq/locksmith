@@ -1,8 +1,9 @@
 //! The trusts of a service account: which CI job, run or workload may sign in as it (ci-and-terminal-secrets.md, "What
 //! a trust must pin"). The rules are in [`crate::service_trust`]; signing in is `POST /v1/service-account-tokens`.
 //!
-//! A trust is not changed, it is replaced, so the audit log says what could sign in at any time. Like the account
-//! itself, no agent can make one.
+//! A trust is not changed, it is replaced, so the audit log says what could sign in at any time. Whoever a trust lets
+//! in reads what the account was given, so adding one takes a user's own console session with a fresh second step, as
+//! giving a secret does ([`super::service_account_grants`]). Removing asks for no code.
 
 use axum::Json;
 use axum::extract::State;
@@ -18,15 +19,18 @@ use super::responses::{CreateErrors, DeleteErrors, ReadErrors};
 use super::{all, created, exists_or_404, utc, utc_opt};
 use crate::app::AppState;
 use crate::audit;
-use crate::auth::OrgBinding;
+use crate::auth::{HumanSession, OrgBinding};
 use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::problem::{ApiError, Kind, Problem};
+use crate::second_step;
 use crate::service_trust::Trusted;
 use crate::workload;
 
 /// Most trusts of one account.
 const MAX_TRUSTS: i64 = 20;
+const ADD_IN_CONSOLE: &str =
+    "Ways to sign in to a service account are added in the console. Sign in there to add one.";
 
 /// One way for a service account to sign in.
 #[derive(Debug, Serialize, ToSchema)]
@@ -59,12 +63,12 @@ pub struct ServiceAccountTrusts {
 
 /// The audience of every identity token a service account signs in with: this server's own address. It is never a
 /// setting of the trust, so a changed file in a pull request cannot collect a token for another server.
-pub(super) fn audience(state: &AppState) -> Option<&str> {
-    state.agent_oauth().map(|o| o.issuer.as_str())
+pub(super) fn audience(state: &AppState) -> Option<String> {
+    state.agent_oauth().map(|o| o.job_audience())
 }
 
 fn own_address(state: &AppState) -> Result<String, ApiError> {
-    audience(state).map(str::to_owned).ok_or_else(|| {
+    audience(state).ok_or_else(|| {
         ApiError::new(
             Kind::Unavailable,
             "this server does not know its own address (LOCKSMITH_CONSOLE_URL)",
@@ -112,7 +116,7 @@ async fn account_or_404(c: &mut PgConnection, id: Uuid) -> Result<(), ApiError> 
     operation_id = "create_service_account_trust",
     tag = "service-accounts",
     summary = "Let a CI job, run or workload sign in as a service account",
-    description = "Every value is exact: a pattern is refused. A trust for a CI platform names an environment or one branch, never a repository alone.",
+    description = "Takes a user signed in to the console, with a recent second step. Every value is exact: a pattern is refused. A trust for a CI platform names an environment or one branch, never a repository alone.",
     params(("service_account_id" = Uuid, Path, description = "Service account id")),
     request_body = Trusted,
     responses(
@@ -123,15 +127,18 @@ async fn account_or_404(c: &mut PgConnection, id: Uuid) -> Result<(), ApiError> 
             body = Problem, content_type = "application/problem+json"),
         CreateErrors,
     ),
-    security(("bearer" = []), ("dev_org" = []))
+    security(("bearer" = []))
 )]
 pub async fn create(
     State(state): State<AppState>,
     org: OrgBinding,
+    session: HumanSession,
     ApiPath(account): ApiPath<Uuid>,
     ApiJson(trusted): ApiJson<Trusted>,
 ) -> Result<Response, ApiError> {
     org.require(Permission::ServiceAccountsManage)?;
+    // Whoever a trust lets in reads what the account was given, so it is guarded as giving is.
+    second_step::from_console(&state, &session, ADD_IN_CONSOLE)?;
     let audience = own_address(&state)?;
     trusted.validate().map_err(ApiError::unprocessable)?;
     let issuer = trusted.issuer().map_err(ApiError::unprocessable)?;
@@ -143,6 +150,7 @@ pub async fn create(
             .await
             .map_err(|_| ApiError::unprocessable("the issuer host is not an allowed address"))?;
     }
+    second_step::require_step_up(&state, &session).await?;
     let stored = serde_json::to_string(&trusted).map_err(|_| ApiError::bare(Kind::Internal))?;
     let trust = state
         .db()

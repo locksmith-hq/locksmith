@@ -586,7 +586,7 @@ pub async fn authorize(
 }
 
 /// The Connect page's refusal while an owner or admin has blocked the person's agents.
-fn agents_blocked(until: Option<OffsetDateTime>) -> ApiError {
+pub(super) fn agents_blocked(until: Option<OffsetDateTime>) -> ApiError {
     let detail = match until.and_then(|t| t.format(&Rfc3339).ok()) {
         Some(at) => format!(
             "an owner or admin of this workspace blocked your agents until {at}; you can connect a client again after that"

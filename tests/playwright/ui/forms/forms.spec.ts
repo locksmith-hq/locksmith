@@ -103,6 +103,12 @@ const FORMS: Form[] = [
     at: "#/account",
     open: ["Actions for laptop scripts", "Replace"],
   },
+  {
+    file: "ApiKeys.tsx",
+    name: "Shorter expiry for API keys",
+    at: "#/api-keys",
+    open: ["Longest expiry", "30 days"],
+  },
   { file: "AgentPlatforms.tsx", name: "Add platform", at: "#/access/platforms", open: ["Add platform"] },
   {
     file: "AgentLimits.tsx",

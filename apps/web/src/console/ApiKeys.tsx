@@ -4,6 +4,7 @@
  * shown once, in a window that only "I have copied it" closes.
  */
 import { Button } from "@locksmith-hq/ui/button";
+import { Calendar } from "@locksmith-hq/ui/calendar";
 import { Card } from "@locksmith-hq/ui/card";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@locksmith-hq/ui/code-block";
@@ -15,19 +16,34 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@locksmith-hq/u
 import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Pill } from "@locksmith-hq/ui/pill";
+import { Popover, PopoverContent, PopoverTrigger } from "@locksmith-hq/ui/popover";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@locksmith-hq/ui/select";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { TagsInput } from "@locksmith-hq/ui/tags-input";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
-import { KeyRound } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import {
+  Ban,
+  Bot,
+  CalendarDays,
+  Eye,
+  FolderKey,
+  KeyRound,
+  type LucideIcon,
+  PencilLine,
+  ScrollText,
+  Settings2,
+  SquarePen,
+  Users,
+} from "lucide-react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { apiAddress } from "./agentLogin";
 import { projects } from "./data";
 import { FormSteps } from "./FormSteps";
 import { DAY, Head, NOW, Switch, When, warn } from "./kit";
 import {
   type ApiKeyRules,
+  type ApiKeyRulesChange,
   type ApiKeyView,
   apiKeyRules,
   apiKeys,
@@ -45,21 +61,68 @@ import { cidrProblem } from "./NewAgent";
 import { withFreshCode } from "./stepUp";
 import { localDate } from "./time";
 
-/** What a key may be given: each area, the levels the API takes for it, and whether it covers the whole workspace. */
-const AREAS: { area: string; title: string; levels: string[]; workspace?: boolean }[] = [
-  { area: "projects", title: "Projects and environments", levels: ["none", "view", "change"] },
-  { area: "secrets", title: "Secrets", levels: ["none", "view", "change_only", "change"] },
-  { area: "agent_access", title: "Agent access", levels: ["none", "view", "change"], workspace: true },
-  { area: "agent_setup", title: "Agent setup", levels: ["none", "view"], workspace: true },
-  { area: "users", title: "Users", levels: ["none", "view"], workspace: true },
-  { area: "audit_log", title: "Audit log", levels: ["none", "view"], workspace: true },
-];
-const LEVEL: Record<string, string> = {
-  none: "No access",
-  view: "View",
-  change_only: "Change only",
-  change: "View and change",
-};
+/**
+ * What a key may be given: each area, what each level the API takes for it allows, and whether it covers the whole
+ * workspace. The levels stand in one order, so that the same level is in the same column of every row.
+ */
+const AREAS: { area: string; title: string; icon: LucideIcon; levels: Record<string, string>; workspace?: boolean }[] =
+  [
+    {
+      area: "projects",
+      title: "Projects",
+      icon: FolderKey,
+      levels: {
+        none: "Not visible to this key",
+        view: "See projects and environments",
+        change: "Create, rename and delete them too",
+      },
+    },
+    {
+      area: "secrets",
+      title: "Secrets",
+      icon: KeyRound,
+      levels: {
+        none: "Not visible to this key",
+        view: "See names, versions and dates",
+        change: "See them and save new values",
+        change_only: "Save new values, see nothing",
+      },
+    },
+    {
+      area: "agent_access",
+      title: "Agent access",
+      icon: Bot,
+      levels: {
+        none: "Not visible to this key",
+        view: "See what agents may use",
+        change: "Block agents and end sessions too",
+      },
+      workspace: true,
+    },
+    {
+      area: "agent_setup",
+      title: "Agent setup",
+      icon: Settings2,
+      levels: { none: "Not visible to this key", view: "See bindings, limits and servers" },
+      workspace: true,
+    },
+    {
+      area: "users",
+      title: "Users",
+      icon: Users,
+      levels: { none: "Not visible to this key", view: "See users, roles and groups" },
+      workspace: true,
+    },
+    {
+      area: "audit_log",
+      title: "Audit log",
+      icon: ScrollText,
+      levels: { none: "Not visible to this key", view: "Read the audit log" },
+      workspace: true,
+    },
+  ];
+const LEVEL: Record<string, string> = { none: "None", view: "View", change: "Change", change_only: "Change only" };
+const LEVEL_ICON: Record<string, LucideIcon> = { none: Ban, view: Eye, change: SquarePen, change_only: PencilLine };
 /** How long a replaced key goes on working. */
 const OVERLAP: [hours: number, label: string][] = [
   [0, "Ends now"],
@@ -114,10 +177,14 @@ const SAMPLE_RULES: ApiKeyRules = {
   enabled: true,
   max_days: 365,
   max_days_presets: [30, 60, 90, 180, 365],
+  outlasting: [
+    { max_days: 30, keys: 2 },
+    { max_days: 60, keys: 2 },
+  ],
   max_per_user: 10,
 };
 
-/** The levels of a key in one line: "Secrets: view and change". */
+/** The levels of a key in one line: "Secrets: change". */
 const accessText = (k: ApiKeyView) =>
   AREAS.filter((a) => (k.access[a.area] ?? "none") !== "none")
     .map((a) => `${a.title}: ${(LEVEL[k.access[a.area]!] ?? k.access[a.area]!).toLowerCase()}`)
@@ -138,6 +205,7 @@ type Asking = { key: ApiKeyView; what: "revoke" | "replace" } | null;
 /** The keys as a table, with what can be done to each one. */
 function KeyTable({
   items,
+  rules = null,
   everyone = false,
   empty,
   onRevoked,
@@ -145,6 +213,8 @@ function KeyTable({
   say,
 }: {
   items: ApiKeyView[] | null;
+  /** What a replacement may be given; without it nothing is replaced here. */
+  rules?: ApiKeyRules | null;
   /** Whose key it is gets a column, and only revoking is offered: a key's text belongs to its user. */
   everyone?: boolean;
   empty: React.ReactNode;
@@ -230,9 +300,10 @@ function KeyTable({
       >
         Whatever uses it stops working immediately. A revoked key cannot be turned on again.
       </ConfirmDialog>
-      {asking?.what === "replace" && (
+      {asking?.what === "replace" && rules && (
         <ReplaceKey
           k={asking.key}
+          rules={rules}
           onClose={(replaced) => {
             setAsking(null);
             if (replaced) onReplaced?.();
@@ -287,9 +358,71 @@ function KeyMade({ name, secret, onClose }: { name: string; secret: string; onCl
   );
 }
 
+/** The day a key ends, one of its own for every key: up to the longest the workspace allows. */
+function Expires({ days, onChange, rules }: { days: number; onChange: (days: number) => void; rules: ApiKeyRules }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const now = new Date();
+  const dayIn = (n: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n);
+  const pick = (n: number) => {
+    onChange(n);
+    setOpen(false);
+  };
+  return (
+    <Field>
+      <FieldLabel required htmlFor={id}>
+        Expiration date
+      </FieldLabel>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button id={id} variant="outline" type="button" className="w-full justify-start font-normal">
+            <CalendarDays aria-hidden />
+            {dayIn(days).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+            <span className="ml-auto text-muted-foreground">{days === 1 ? "in 1 day" : `in ${days} days`}</span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-auto" aria-label="Expiration date">
+          <Calendar
+            mode="single"
+            required
+            autoFocus
+            className="mx-auto"
+            weekStartsOn={1}
+            defaultMonth={dayIn(days)}
+            selected={dayIn(days)}
+            disabled={{ before: dayIn(1), after: dayIn(rules.max_days) }}
+            // Rounded, because a day on which the clocks change is not 24 hours long.
+            onSelect={(day) => pick(Math.round((day.getTime() - dayIn(0).getTime()) / (DAY * 1000)))}
+          />
+          <div className="grid grid-cols-3 gap-1.5">
+            {rules.max_days_presets
+              .filter((d) => d <= rules.max_days)
+              .map((d) => (
+                <Button key={d} variant="outline" size="sm" type="button" onClick={() => pick(d)}>
+                  {lasts(d)}
+                </Button>
+              ))}
+          </div>
+        </PopoverContent>
+      </Popover>
+    </Field>
+  );
+}
+
 const SAMPLE_KEY = "lsuk_sample_not_a_real_key";
 
-function ReplaceKey({ k, onClose }: { k: ApiKeyView; onClose: (replaced: boolean) => void }) {
+function ReplaceKey({
+  k,
+  rules,
+  onClose,
+}: {
+  k: ApiKeyView;
+  rules: ApiKeyRules;
+  onClose: (replaced: boolean) => void;
+}) {
+  // As long as the old one had, until another day is picked.
+  const had = Math.round((Date.parse(k.expires_at) - Date.parse(k.created_at)) / (DAY * 1000));
+  const [days, setDays] = useState(Math.min(Math.max(had, 1), rules.max_days));
   const [hours, setHours] = useState(24);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -301,7 +434,7 @@ function ReplaceKey({ k, onClose }: { k: ApiKeyView; onClose: (replaced: boolean
     setBusy(true);
     setError(null);
     try {
-      setSecret(isLive() ? (await withFreshCode(() => replaceApiKey(k.id, hours))).key : SAMPLE_KEY);
+      setSecret(isLive() ? (await withFreshCode(() => replaceApiKey(k.id, hours, days))).key : SAMPLE_KEY);
     } catch (err) {
       setError(messageOf(err));
     }
@@ -312,9 +445,10 @@ function ReplaceKey({ k, onClose }: { k: ApiKeyView; onClose: (replaced: boolean
       <form className="contents" aria-label="Replace API key" noValidate onSubmit={(e) => void submit(e)}>
         <ModalHeader>
           <ModalTitle>Replace {k.name}</ModalTitle>
-          <ModalDescription>Makes a new key with the same access, for the same length of time.</ModalDescription>
+          <ModalDescription>Makes a new key with the same access.</ModalDescription>
         </ModalHeader>
-        <ModalBody>
+        <ModalBody className="grid content-start gap-4">
+          <Expires days={days} onChange={setDays} rules={rules} />
           <Field data-invalid={!!error}>
             <FieldLabel id="api-key-overlap">The old key works for</FieldLabel>
             <ToggleGroup
@@ -432,24 +566,7 @@ function NewApiKey({ rules, onClose }: { rules: ApiKeyRules; onClose: (made: boo
                   />
                   {tried && !trimmed && <FieldError>Give the key a name.</FieldError>}
                 </Field>
-                <Field>
-                  <FieldLabel id="api-key-days">Expires in</FieldLabel>
-                  <ToggleGroup
-                    type="single"
-                    value={String(days)}
-                    onValueChange={(v) => v && setDays(Number(v))}
-                    aria-labelledby="api-key-days"
-                    className="w-full flex-wrap"
-                  >
-                    {rules.max_days_presets
-                      .filter((d) => d <= rules.max_days)
-                      .map((d) => (
-                        <ToggleGroupItem key={d} value={String(d)} className="min-w-fit flex-1 px-2">
-                          {lasts(d)}
-                        </ToggleGroupItem>
-                      ))}
-                  </ToggleGroup>
-                </Field>
+                <Expires days={days} onChange={setDays} rules={rules} />
                 <TagsInput
                   label="IP allow-list"
                   value={cidrs}
@@ -512,26 +629,45 @@ function NewApiKey({ rules, onClose }: { rules: ApiKeyRules; onClose: (made: boo
                   aria-label="What the key may do"
                   className="m-0 list-none divide-y divide-border rounded-lg border border-border p-0"
                 >
-                  {areas.map((a) => (
-                    <li key={a.area} className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm">
-                      <span>{a.title}</span>
-                      <Select
-                        value={levels[a.area] ?? "none"}
-                        onValueChange={(v) => setLevels((had) => ({ ...had, [a.area]: v }))}
-                      >
-                        <SelectTrigger aria-label={`${a.title} access`} className="w-[170px]">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {a.levels.map((l) => (
-                            <SelectItem key={l} value={l}>
-                              {LEVEL[l]}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </li>
-                  ))}
+                  {areas.map((a) => {
+                    const level = levels[a.area] ?? "none";
+                    return (
+                      <li key={a.area} className="flex items-center justify-between gap-4 px-3 py-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <a.icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium">{a.title}</div>
+                            <div className="text-xs text-muted-foreground">{a.levels[level]}</div>
+                          </div>
+                        </div>
+                        <ToggleGroup
+                          type="single"
+                          size="sm"
+                          value={level}
+                          onValueChange={(v) => v && setLevels((had) => ({ ...had, [a.area]: v }))}
+                          aria-label={a.title}
+                          // One width on every row, however many levels it has. The chosen level says its name.
+                          className="w-38 shrink-0 sm:w-58"
+                        >
+                          {Object.keys(a.levels).map((l) => {
+                            const Icon = LEVEL_ICON[l]!;
+                            return (
+                              <ToggleGroupItem
+                                key={l}
+                                value={l}
+                                aria-label={LEVEL[l]}
+                                title={LEVEL[l]}
+                                className="min-w-0 flex-1 px-1 sm:data-[state=on]:flex-none sm:data-[state=on]:px-2.5"
+                              >
+                                <Icon aria-hidden />
+                                {l === level && <span className="max-sm:hidden">{LEVEL[l]}</span>}
+                              </ToggleGroupItem>
+                            );
+                          })}
+                        </ToggleGroup>
+                      </li>
+                    );
+                  })}
                 </ul>
                 {tried && !someAccess ? (
                   <FieldError>Give the key access to at least one area.</FieldError>
@@ -642,6 +778,7 @@ export function MyApiKeys({ say }: { say: (note: string) => void }) {
           <>
             <KeyTable
               items={items}
+              rules={rules}
               onRevoked={revoked}
               onReplaced={load}
               say={say}
@@ -664,12 +801,88 @@ export function MyApiKeys({ say }: { say: (note: string) => void }) {
   );
 }
 
+/** What a shorter limit does to the keys that outlast it: the admin says, because ending them sooner can stop a script. */
+function ShorterLimit({
+  days,
+  keys,
+  busy,
+  onSave,
+  onClose,
+}: {
+  days: number;
+  keys: number;
+  busy: boolean;
+  onSave: (shorten: boolean) => void;
+  onClose: () => void;
+}) {
+  const [shorten, setShorten] = useState(false);
+  return (
+    <Modal onClose={() => !busy && onClose()}>
+      <form
+        className="contents"
+        aria-label="Shorter expiry"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave(shorten);
+        }}
+      >
+        <ModalHeader>
+          <ModalTitle>New keys last at most {lasts(days)}</ModalTitle>
+          <ModalDescription>
+            {keys === 1 ? "1 key lasts longer than that." : `${keys} keys last longer than that.`}
+          </ModalDescription>
+        </ModalHeader>
+        <ModalBody>
+          <Field>
+            <FieldLabel id="api-key-existing">Existing keys</FieldLabel>
+            <ToggleGroup
+              type="single"
+              value={shorten ? "shorten" : "keep"}
+              onValueChange={(v) => v && setShorten(v === "shorten")}
+              aria-labelledby="api-key-existing"
+              className="w-full"
+            >
+              <ToggleGroupItem value="keep" className="flex-1">
+                Keep their dates
+              </ToggleGroupItem>
+              <ToggleGroupItem value="shorten" className="flex-1">
+                Shorten them
+              </ToggleGroupItem>
+            </ToggleGroup>
+            <FieldDescription>
+              {shorten
+                ? `They end ${lasts(days)} after they were made, but no sooner than 7 days from now. Their users get an email.`
+                : "They work until their own expiration date. A key that is replaced gets the new limit."}
+            </FieldDescription>
+          </Field>
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="outline" type="button" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy}>
+            {busy ? "Saving…" : "Save"}
+          </Button>
+        </ModalFooter>
+      </form>
+    </Modal>
+  );
+}
+
 /** Administration > API keys: every user's keys and the workspace's rules for them. */
 export function WorkspaceApiKeys({ say }: { say: (note: string) => void }) {
   const { items, rules, setRules, next, more, failed, absent, load, revoked } = useKeys(true);
   const [stopping, setStopping] = useState(false);
   const [saving, setSaving] = useState(false);
-  const save = async (change: { enabled?: boolean; max_days?: number }, note: string) => {
+  /** A shorter limit that waits for what to do with the keys that outlast it. */
+  const [shorter, setShorter] = useState<{ days: number; keys: number } | null>(null);
+  const limit = (days: number) => {
+    const keys = rules?.outlasting.find((o) => o.max_days === days)?.keys ?? 0;
+    if (rules && days < rules.max_days && keys > 0) setShorter({ days, keys });
+    else void save({ max_days: days }, `New keys last at most ${lasts(days)}`);
+  };
+  const save = async (change: ApiKeyRulesChange, note: string) => {
     setStopping(false);
     setSaving(true);
     try {
@@ -677,6 +890,8 @@ export function WorkspaceApiKeys({ say }: { say: (note: string) => void }) {
         ? await withFreshCode(() => setApiKeyRules(change))
         : { ...(rules ?? SAMPLE_RULES), ...change };
       setRules(now);
+      setShorter(null);
+      if (change.shorten_existing) load();
       say(note);
     } catch (e) {
       warn(messageOf(e));
@@ -706,11 +921,11 @@ export function WorkspaceApiKeys({ say }: { say: (note: string) => void }) {
                 onChange={(on) => (on ? void save({ enabled: true }, "API keys are on") : setStopping(true))}
               />
             </SettingRow>
-            <SettingRow title="Longest expiry" about="For new keys. Keys made already keep their end.">
+            <SettingRow title="Longest expiry" about="The longest a new key may last.">
               <Select
                 value={rules ? String(rules.max_days) : ""}
                 disabled={rules === null || saving}
-                onValueChange={(v) => void save({ max_days: Number(v) }, `New keys last at most ${lasts(Number(v))}`)}
+                onValueChange={(v) => limit(Number(v))}
               >
                 <SelectTrigger aria-label="Longest expiry" className="w-[130px]">
                   <SelectValue />
@@ -750,6 +965,19 @@ export function WorkspaceApiKeys({ say }: { say: (note: string) => void }) {
         Every user's key stops working immediately, and no new one can be made. Turning this on again brings back the
         keys that have not ended.
       </ConfirmDialog>
+      {shorter && (
+        <ShorterLimit
+          {...shorter}
+          busy={saving}
+          onClose={() => setShorter(null)}
+          onSave={(shorten) =>
+            void save(
+              { max_days: shorter.days, shorten_existing: shorten },
+              `New keys last at most ${lasts(shorter.days)}`,
+            )
+          }
+        />
+      )}
     </section>
   );
 }

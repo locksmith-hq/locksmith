@@ -656,6 +656,16 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
                 case("To a group").by(User).object("Platform team"),
             ],
         ),
+        Kind::ApiKeyShortened => (
+            WORKSPACE,
+            "API key ends sooner",
+            "The key's user",
+            Always,
+            vec![
+                case("In 7 days").by(User).object("Backup script").count(7),
+                case("Tomorrow").by(User).object("Backup script").count(1),
+            ],
+        ),
         Kind::Test => (
             WORKSPACE,
             "Test email",
@@ -904,6 +914,7 @@ fn email_catalog_samples_hold_only_what_the_fan_out_fills() {
                 | Kind::AgentQuarantined
                 | Kind::CertificateExpiring
                 | Kind::AgentSignInEnding
+                | Kind::ApiKeyShortened
                 | Kind::ProjectRestored
         );
         for c in sample(kind).4 {
@@ -987,6 +998,7 @@ fn email_catalog_footers_say_who_is_told() {
         Kind::McpRequestDecided,
         Kind::SecretChangeDecided,
         Kind::AgentSignInEnding,
+        Kind::ApiKeyShortened,
     ] {
         assert!(!footer(kind).contains("you own"), "{kind:?}");
     }

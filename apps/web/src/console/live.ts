@@ -2045,6 +2045,8 @@ export interface ApiKeyRules {
   max_days: number;
   max_days_presets: number[];
   max_per_user: number;
+  /** For each shorter limit, how many keys would outlast it. Empty for a user who cannot change the limit. */
+  outlasting: { max_days: number; keys: number }[];
 }
 export interface NewApiKeyInput {
   name: string;
@@ -2069,13 +2071,15 @@ export async function apiKeys(
 /** Makes a key. Its text is in this answer and in no other. */
 export const createApiKey = (input: NewApiKeyInput) =>
   api!.send<{ api_key: ApiKeyView; key: string }>("POST", "/v1/api-keys", input);
-export const replaceApiKey = (id: string, overlapHours: number) =>
+export const replaceApiKey = (id: string, overlapHours: number, expiresInDays: number) =>
   api!.send<{ api_key: ApiKeyView; key: string }>("POST", `/v1/api-keys/${encodeURIComponent(id)}/replace`, {
     overlap_hours: overlapHours,
+    expires_in_days: expiresInDays,
   });
 export const revokeApiKey = (id: string) => api!.send<unknown>("DELETE", `/v1/api-keys/${encodeURIComponent(id)}`);
 export const apiKeyRules = () => api!.send<ApiKeyRules>("GET", "/v1/api-keys/settings");
-export const setApiKeyRules = (change: { enabled?: boolean; max_days?: number }) =>
+export type ApiKeyRulesChange = { enabled?: boolean; max_days?: number; shorten_existing?: boolean };
+export const setApiKeyRules = (change: ApiKeyRulesChange) =>
   api!.send<ApiKeyRules>("PUT", "/v1/api-keys/settings", change);
 
 /** Agents' calls that wait, or waited, for a person's yes, newest first; none on sample data. */

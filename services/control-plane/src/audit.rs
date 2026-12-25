@@ -1000,6 +1000,20 @@ pub fn api_key_reported(org_id: Uuid, key: Uuid, member: Uuid) -> Event {
     api_key(kind::API_KEY_REPORTED, actor, org_id, key, attrs)
 }
 
+/// `api_key.shortened`: `member`'s key now ends in `days_left` days, because the workspace's limit became shorter.
+pub fn api_key_shortened(
+    actor: Actor,
+    org_id: Uuid,
+    key: Uuid,
+    member: Uuid,
+    days_left: i64,
+) -> Event {
+    let attrs = Attrs::new()
+        .id(attr::MEMBER_ID, member)
+        .int(attr::DAYS_LEFT, days_left);
+    api_key(kind::API_KEY_SHORTENED, actor, org_id, key, attrs)
+}
+
 /// `api_key.settings_changed`: whether users may have API keys, and the longest a new one lasts.
 pub fn api_key_settings_changed(actor: Actor, org_id: Uuid, on: bool, days: i64) -> Event {
     admin(

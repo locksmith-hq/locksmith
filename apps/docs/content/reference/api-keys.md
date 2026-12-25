@@ -34,12 +34,14 @@ The console shows this command with your install's address. A key belongs to one
 
 | Area | Levels |
 |---|---|
-| Projects and environments | View, or view and change |
-| Secrets | View, change only, or view and change |
-| Agent access | View, or view and change. Change only stops agents: block one, or end its sessions |
+| Projects | View, or change. This covers environments too |
+| Secrets | View, change, or change only: save new values and see nothing |
+| Agent access | View, or change, which stops agents: block one, or end its sessions |
 | Agent setup | View |
 | Users | View |
 | Audit log | View |
+
+Change includes view.
 
 A key for chosen projects can have the first two areas. The others cover the whole workspace, so they need a key for all
 your projects. Viewing secrets shows names, versions and dates, never a value.
@@ -52,11 +54,15 @@ A call the key may not make answers `403`. The gateway and the MCP addresses ref
 
 ## How long a key lasts
 
-A key lasts 90 days unless you choose otherwise, and never more than a year. Your workspace may set a shorter limit. You
-can have 10 working keys in a workspace.
+Every key has an expiration date of its own. It is 90 days away unless you pick another day, and never more than a year.
+Your workspace may set a shorter limit. You can have 10 working keys in a workspace.
+
+Owners and admins set the longest expiry under **Administration > API keys**. When they make it shorter, they choose
+what happens to keys that outlast it: the keys keep their dates, or they are shortened to the new limit. A shortened key
+works for at least 7 more days, and its user gets an email. A longer limit never extends a key.
 
 To change a key without stopping what uses it, open its menu and select **Replace**. You get a new key with the same
-access, and the old one goes on working for 1 day or 7 days, or ends at once.
+access and the expiration date you pick, and the old one goes on working for 1 day or 7 days, or ends at once.
 
 ## Revoke a key
 

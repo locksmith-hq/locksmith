@@ -183,9 +183,12 @@ async fn process_org(
             }
         }
         if kind.always_told() {
-            // Every owner, on every channel this deployment has; no rule adds to it or takes from it.
-            recipients = owners
+            // On every channel this deployment has; no rule adds to it or takes from it.
+            recipients = scoped
+                .as_ref()
+                .unwrap_or(&owners)
                 .iter()
+                .filter(|u| members.contains(u))
                 .map(|user| {
                     let mut channels = vec![Channel::Inbox];
                     if email {
@@ -361,6 +364,7 @@ pub(super) async fn is_for_admins(
 /// * `secret.change_requested`: who may decide it (owners, admins and `secret_change_deciders`: the project's admins,
 ///   unless a private build says otherwise).
 /// * `secret.change_decided`: the user who asked.
+/// * `api_key.shortened`: the key's user.
 /// * `rotation.*`: owners, admins and the project's admins.
 async fn scoped_audience(
     c: &mut PgConnection,
@@ -474,6 +478,9 @@ async fn scoped_audience(
                 None => Vec::new(),
             }
         }
+        Kind::ApiKeyShortened => id_attr(ev.try_get("attrs")?, "member_id")
+            .into_iter()
+            .collect(),
         _ => return Ok(None),
     };
     people.sort_unstable();
@@ -784,6 +791,17 @@ pub(super) async fn payload(
             .flatten(),
             None => None,
         }
+    } else if kind == Kind::ApiKeyShortened {
+        match id_attr(ev.try_get("attrs")?, "api_key_id") {
+            Some(key) => {
+                sql::query_scalar("SELECT name FROM api_keys WHERE org_id = $1 AND id = $2")
+                    .bind(org_id)
+                    .bind(key)
+                    .fetch_optional(&mut *c)
+                    .await?
+            }
+            None => None,
+        }
     } else if kind == Kind::SyncFailing {
         // The connection the sync writes through, by name.
         match id_attr(ev.try_get("attrs")?, "connection_id") {
@@ -828,7 +846,9 @@ pub(super) async fn payload(
             let attrs: &str = ev.try_get("attrs")?;
             int_attr(attrs, "days_left").or_else(|| int_attr(attrs, "days_before"))
         }
-        Kind::AgentSignInEnding => int_attr(ev.try_get("attrs")?, "days_left"),
+        Kind::AgentSignInEnding | Kind::ApiKeyShortened => {
+            int_attr(ev.try_get("attrs")?, "days_left")
+        }
         Kind::ProjectRestored => int_attr(ev.try_get("attrs")?, "changes"),
         _ => None,
     };

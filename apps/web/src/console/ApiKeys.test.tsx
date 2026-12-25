@@ -26,7 +26,13 @@ vi.mock("./live", async (original) => ({
 vi.mock("./stepUp", () => ({ withFreshCode: (change: () => Promise<unknown>) => change() }));
 const { MyApiKeys, WorkspaceApiKeys } = await import("./ApiKeys");
 
-const RULES: ApiKeyRules = { enabled: true, max_days: 180, max_days_presets: [30, 60, 90, 180, 365], max_per_user: 10 };
+const RULES: ApiKeyRules = {
+  enabled: true,
+  max_days: 180,
+  max_days_presets: [30, 60, 90, 180, 365],
+  max_per_user: 10,
+  outlasting: [],
+};
 const key = (id: string, more: Partial<ApiKeyView> = {}): ApiKeyView => ({
   id,
   user_id: "usr_1",
@@ -96,9 +102,10 @@ test("a new key is made from the three steps and shown once", async () => {
   await press("Next");
   expect(await screen.findByText("Give the key a name.")).toBeVisible();
   // No longer than the workspace allows.
-  expect(screen.queryByRole("radio", { name: "1 year" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: /^Expiration date/ }));
+  expect(screen.queryByRole("button", { name: "1 year" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "30 days" }));
   await user.type(screen.getByLabelText(/^Name/), "  nightly  ");
-  await user.click(screen.getByRole("radio", { name: "30 days" }));
   await press("Next");
   await user.click(await screen.findByRole("radio", { name: "Chosen projects" }));
   await press("Next");
@@ -107,17 +114,22 @@ test("a new key is made from the three steps and shown once", async () => {
   await user.click(boxes[0]!);
   await press("Next");
   // Areas of the whole workspace are not offered to a key for chosen projects.
-  expect(await screen.findByRole("combobox", { name: "Secrets access" })).toBeVisible();
-  expect(screen.getAllByRole("combobox").map((c) => c.getAttribute("aria-label"))).toEqual([
-    "Projects and environments access",
-    "Secrets access",
+  const secrets = within(await screen.findByRole("radiogroup", { name: "Secrets" }));
+  expect(secrets.getAllByRole("radio").map((r) => r.getAttribute("aria-label"))).toEqual([
+    "None",
+    "View",
+    "Change",
+    "Change only",
   ]);
+  expect(screen.queryByRole("radiogroup", { name: "Agent access" })).toBeNull();
+  await user.click(secrets.getByRole("radio", { name: "Change only" }));
+  expect(screen.getByText("Save new values, see nothing")).toBeVisible();
   await press("Create key");
   expect(await screen.findByLabelText("API key for nightly")).toHaveValue("lsuk_made_once");
   const input = api.createApiKey.mock.calls[0]![0];
   expect(input).toMatchObject({
     name: "nightly",
-    access: { projects: "view", secrets: "view" },
+    access: { projects: "view", secrets: "change_only" },
     all_projects: false,
     allowed_cidrs: [],
     expires_in_days: 30,
@@ -149,11 +161,20 @@ test("replacing a key keeps the old one for as long as chosen", async () => {
   api.replaceApiKey.mockRejectedValueOnce(new Error("This key has ended."));
   await act("backup", "Replace");
   await user.click(await screen.findByRole("radio", { name: "7 days" }));
+  await user.click(screen.getByRole("button", { name: /^Expiration date/ }));
+  // Any day up to the longest the workspace allows, not only the usual lengths.
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  await user.click(await screen.findByRole("button", { name: "30 days" }));
+  expect(api.replaceApiKey).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: /^Expiration date/ }));
+  await user.click(await screen.findByRole("button", { name: "Go to the Previous Month" }));
+  await user.click(document.querySelector(`[data-day="${tomorrow.toLocaleDateString()}"]`)!);
   await press("Replace key");
   expect(await screen.findByText("This key has ended.")).toBeVisible();
   await press("Replace key");
   expect(await screen.findByLabelText("API key for backup")).toHaveValue("lsuk_new_once");
-  expect(api.replaceApiKey).toHaveBeenLastCalledWith("key_1", 168);
+  expect(api.replaceApiKey).toHaveBeenLastCalledWith("key_1", 168, 1);
   await press("I have copied it");
   await waitFor(() => expect(api.apiKeys).toHaveBeenCalledTimes(2));
 });
@@ -228,6 +249,31 @@ test("turning keys off asks first; the longest expiry is saved when picked", asy
   await confirm("Turn off");
   await waitFor(() => expect(api.setApiKeyRules).toHaveBeenCalledTimes(4));
   expect(on).toBeChecked();
+});
+
+test("a shorter limit asks what to do with the keys that outlast it", async () => {
+  api.apiKeyRules.mockResolvedValue({ ...RULES, outlasting: [{ max_days: 30, keys: 3 }] });
+  api.setApiKeyRules.mockImplementation(({ max_days }) => Promise.resolve({ ...RULES, max_days }));
+  render(<WorkspaceApiKeys say={say} />);
+  const pick = async (name: string) => {
+    await user.click(await screen.findByRole("combobox", { name: "Longest expiry" }));
+    await user.click(await screen.findByRole("option", { name }));
+  };
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Longest expiry" })).toBeEnabled());
+  await pick("30 days");
+  expect(await screen.findByText("3 keys last longer than that.")).toBeVisible();
+  await press("Cancel");
+  expect(api.setApiKeyRules).not.toHaveBeenCalled();
+  await pick("30 days");
+  await user.click(await screen.findByRole("radio", { name: "Shorten them" }));
+  expect(screen.getByText(/no sooner than 7 days from now/)).toBeVisible();
+  await press("Save");
+  await waitFor(() => expect(say).toHaveBeenCalledWith("New keys last at most 30 days"));
+  expect(api.setApiKeyRules).toHaveBeenCalledWith({ max_days: 30, shorten_existing: true });
+  expect(api.apiKeys).toHaveBeenCalledTimes(2);
+  // A longer limit changes no key, so nothing is asked.
+  await pick("60 days");
+  await waitFor(() => expect(api.setApiKeyRules).toHaveBeenLastCalledWith({ max_days: 60 }));
 });
 
 test("sample data makes a key that is plainly not real", async () => {

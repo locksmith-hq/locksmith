@@ -17,6 +17,9 @@ pub const MAX_FOUND_LEN: usize = 16 * 1024;
 /// The most values in one blob.
 pub const MAX_FOUND: usize = 250;
 
+/// The most bytes of values in one blob: a report is a small request. A longer list goes in several.
+pub const MAX_FOUND_TOTAL: usize = 48 * 1024;
+
 /// `fingerprint || length (u32, big-endian)`, then the value.
 const PREFIX: usize = 32 + 4;
 
@@ -51,9 +54,12 @@ pub fn seal_found(
     if found.len() > MAX_FOUND || !found.iter().all(|f| comparable(f.value.expose().len())) {
         return Err(EnvelopeError::Seal);
     }
+    let total: usize = found.iter().map(|f| f.value.expose().len()).sum();
+    if total > MAX_FOUND_TOTAL {
+        return Err(EnvelopeError::Seal);
+    }
     // The whole length at once: a buffer that grows leaves copies behind.
-    let size = found.iter().map(|f| PREFIX + f.value.expose().len()).sum();
-    let mut plain = Vec::with_capacity(size);
+    let mut plain = Vec::with_capacity(total + PREFIX * found.len());
     for f in found {
         let value = f.value.expose();
         plain.extend_from_slice(&f.fingerprint);
@@ -145,6 +151,9 @@ mod tests {
             .collect();
         assert!(seal_found("s", &public, &many).is_err());
         assert!(seal_found("s", &public, &many[1..]).is_ok());
+        let long: Vec<_> = (0..4).map(|_| one(&[b'a'; MAX_FOUND_LEN])).collect();
+        assert!(seal_found("s", &public, &long).is_err());
+        assert!(seal_found("s", &public, &long[1..]).is_ok());
     }
 
     #[test]

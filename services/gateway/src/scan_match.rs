@@ -10,7 +10,8 @@
 //!   keys are wiped when it returns, and nothing is stored here.
 //! - `POST /internal/v1/scan-secrets/marks`: marks stored versions that have none yet. It reads up to [`BATCH`] of them
 //!   (`GET /internal/v1/scan-marks/pending?key_id=…`), opens each as a read does and stores the marks
-//!   (`PUT /internal/v1/scan-marks`). `left` in the answer says that there may be more: the API calls again.
+//!   (`PUT /internal/v1/scan-marks`). A version that could not be opened is stored too, to be tried again later: it
+//!   must not stand in the way of the others. `left` in the answer says that there may be more: the API calls again.
 //!
 //! Both are called with the gateway service token and the org header. A mark carries the id of the workspace's key: a
 //! new key makes new marks. Every failure is a bare status with no body detail; logs carry counts and ids only.
@@ -29,8 +30,8 @@ use base64::engine::general_purpose::STANDARD as B64;
 use futures_util::StreamExt as _;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use ls_envelope::{
-    Binding, DataKey, Header, Purpose, SealKeyKind, SealPrivateKey, SealedShare, SecretKey32,
-    WrapError, WrappedDek, comparable, open_found, open_version,
+    Binding, DataKey, Header, MAX_FOUND, MAX_FOUND_TOTAL, Purpose, SealKeyKind, SealPrivateKey,
+    SealedShare, SecretKey32, WrapError, WrappedDek, comparable, open_found, open_version,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -50,12 +51,13 @@ pub const SECRETS_PATH: &str = "/internal/v1/scan-secrets/marks";
 pub const BATCH: usize = 100;
 /// How many versions are opened at once.
 const AT_ONCE: usize = 8;
-/// No version is started after this long, so that a call answers while its caller still waits.
+/// A version not done after this long is left for the next call, so that this one stores the marks it made and answers
+/// while its caller still waits.
 const TIME: Duration = Duration::from_secs(6);
 /// Largest answer read from the control plane.
 const MAX_RESPONSE: usize = 64 * 1024;
-/// Largest report of found keys.
-const MAX_BODY: usize = 512 * 1024;
+/// Largest report of found keys: the most that is sealed in one, with the fingerprints, as base64, and room for the rest.
+const MAX_BODY: usize = (MAX_FOUND_TOTAL + MAX_FOUND * 36) / 3 * 4 + 8 * 1024;
 
 /// What the routes need. No `Debug`: the control-plane client holds the token.
 #[derive(Clone)]
@@ -171,6 +173,8 @@ struct VersionMark {
     version: u32,
     /// Null when the value is not compared, so that it is not asked about again.
     mark: Option<String>,
+    /// It could not be opened now: ask about it again, but not at once.
+    retry: bool,
 }
 
 #[derive(Serialize)]
@@ -284,19 +288,16 @@ async fn mark_secrets(state: &MatchState, org: Uuid) -> Result<SecretsMarked, St
         .map(|v| {
             let (cp, unwrapper, marker) = (&cp, &unwrapper, &key.marker);
             async move {
-                if Instant::now() >= until {
-                    return None;
-                }
-                Some(mark_version(cp, unwrapper, marker, org, v).await)
+                let mark = mark_version(cp, unwrapper, marker, org, v);
+                tokio::time::timeout_at(until, mark).await.ok()
             }
         })
         .buffer_unordered(AT_ONCE)
         .collect()
         .await;
-    let started: Vec<_> = results.into_iter().flatten().collect();
-    let late = asked - started.len();
-    let marks: Vec<VersionMark> = started.into_iter().flatten().collect();
-    let failed = asked - late - marks.len();
+    let marks: Vec<VersionMark> = results.into_iter().flatten().collect();
+    let late = asked - marks.len();
+    let failed = marks.iter().filter(|m| m.retry).count();
     if !marks.is_empty() {
         let body = serde_json::to_vec(&Marks {
             key_id: key.id,
@@ -315,66 +316,57 @@ async fn mark_secrets(state: &MatchState, org: Uuid) -> Result<SecretsMarked, St
     }
     Ok(SecretsMarked {
         key_id: key.id,
-        marked: marks.len(),
+        marked: marks.len() - failed,
         failed,
-        // Not when nothing could be opened: the next call would be given the same ones.
+        // Not when nothing was done in time: the next call would fare the same.
         left: !marks.is_empty() && (full || late > 0),
     })
 }
 
-/// The mark of one stored version; `None` when it cannot be opened now, so that it is asked about again.
+/// The mark of one stored version.
 async fn mark_version(
     cp: &ControlPlane,
     unwrapper: &dyn Unwrapper,
     marker: &Marker,
     org: Uuid,
     v: VersionRef,
-) -> Option<VersionMark> {
-    let marked = |mark| {
-        Some(VersionMark {
-            secret_id: v.secret_id,
+) -> VersionMark {
+    let value = async {
+        let material = cp
+            .fetch(v.secret_id, v.version)
+            .await
+            .map_err(|_| "material")?;
+        let dek = open_data_key(unwrapper, org, &material, v.secret_id, v.version)
+            .await
+            .map_err(|e| match e {
+                DecryptError::Open => "open",
+                _ => "unwrap",
+            })?;
+        let binding = Binding {
+            org_id: *org.as_bytes(),
+            secret_id: *v.secret_id.as_bytes(),
             version: v.version,
-            mark,
-        })
-    };
-    let failed = |reason: &'static str| {
+            purpose: Purpose::SecretPayload,
+        };
+        Header::parse(&material.ciphertext)
+            .and_then(|h| {
+                open_version(
+                    &DataKey::from_parts(h.key_id, dek),
+                    &binding,
+                    &material.ciphertext,
+                )
+            })
+            .map_err(|_| "open")
+    }
+    .await;
+    if let Err(reason) = value {
         tracing::warn!(org_id = %org, secret_id = %v.secret_id, version = v.version, reason, "stored secret not marked");
-    };
-    let Ok(material) = cp.fetch(v.secret_id, v.version).await else {
-        failed("material");
-        return None;
-    };
-    let dek = match open_data_key(unwrapper, org, &material, v.secret_id, v.version).await {
-        Ok(dek) => dek,
-        // It will not open next time either.
-        Err(DecryptError::Open) => {
-            failed("open");
-            return marked(None);
-        }
-        Err(_) => {
-            failed("unwrap");
-            return None;
-        }
-    };
-    let binding = Binding {
-        org_id: *org.as_bytes(),
-        secret_id: *v.secret_id.as_bytes(),
+    }
+    VersionMark {
+        secret_id: v.secret_id,
         version: v.version,
-        purpose: Purpose::SecretPayload,
-    };
-    let value = Header::parse(&material.ciphertext).and_then(|h| {
-        open_version(
-            &DataKey::from_parts(h.key_id, dek),
-            &binding,
-            &material.ciphertext,
-        )
-    });
-    match value {
-        Ok(value) => marked(marker.mark(value.expose())),
-        Err(_) => {
-            failed("open");
-            marked(None)
-        }
+        retry: value.is_err(),
+        mark: value.ok().and_then(|value| marker.mark(value.expose())),
     }
 }
 
@@ -587,16 +579,51 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_version_that_never_opens_is_done_and_one_out_of_reach_is_asked_about_again() {
+    async fn a_version_that_does_not_open_is_put_off_and_the_others_are_marked() {
         let server = MockServer::start().await;
-        let (app, _) = workspace(&server, VALUE, versions(&[1, 2, 3]), 204).await;
+        // Version 2 does not open with its key, and version 3 is not served.
+        let (app, _) = workspace(&server, VALUE, versions(&[3, 2, 1]), 204).await;
         let (status, done) = call(&app, SECRETS_PATH, TOKEN, String::new()).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!((&done["marked"], &done["failed"]), (&2.into(), &1.into()));
+        assert_eq!((&done["marked"], &done["failed"]), (&1.into(), &2.into()));
         let put = stored_marks(&server).await.remove(0);
+        assert_eq!(put["items"].as_array().unwrap().len(), 3);
         for item in put["items"].as_array().unwrap() {
             assert_eq!(item["mark"].is_string(), item["version"] == 1, "{item}");
+            assert_eq!(item["retry"], item["version"] != 1, "{item}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_version_that_stalls_costs_the_others_nothing() {
+        let server = MockServer::start().await;
+        let (app, _) = workspace(&server, VALUE, versions(&[4, 1]), 204).await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/internal/v1/secrets/{SECRET}/versions/4/material"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_delay(TIME * 10))
+            .mount(&server)
+            .await;
+        let started = Instant::now();
+        let (status, done) = call(&app, SECRETS_PATH, TOKEN, String::new()).await;
+        assert!(started.elapsed() < TIME * 2);
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!((&done["marked"], &done["left"]), (&1.into(), &true.into()));
+        let put = stored_marks(&server).await.remove(0);
+        assert_eq!(put["items"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_largest_report_a_job_can_seal_is_taken() {
+        let server = MockServer::start().await;
+        let (app, sealed) = workspace(&server, VALUE, versions(&[]), 204).await;
+        let value = [b'a'; MAX_FOUND_TOTAL / MAX_FOUND];
+        let body = report(&sealed, SOURCE, &vec![&value[..]; MAX_FOUND]);
+        assert!(body.len() > MAX_BODY - 8 * 1024, "{}", body.len());
+        let (status, found) = call(&app, FOUND_PATH, TOKEN, body).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(found["items"].as_array().unwrap().len(), MAX_FOUND);
     }
 
     #[tokio::test]
@@ -606,6 +633,7 @@ mod tests {
         call(&app, SECRETS_PATH, TOKEN, String::new()).await;
         let put = stored_marks(&server).await.remove(0);
         assert!(put["items"][0]["mark"].is_null());
+        assert_eq!(put["items"][0]["retry"], false);
     }
 
     #[tokio::test]
@@ -651,11 +679,12 @@ mod tests {
             let (status, _) = call(&app, FOUND_PATH, TOKEN, bad.to_owned()).await;
             assert_eq!(status, StatusCode::BAD_REQUEST);
         }
-        let (app, _) = workspace(&MockServer::start().await, VALUE, versions(&[]), 204).await;
+        let elsewhere = MockServer::start().await;
+        let (app, _) = workspace(&elsewhere, VALUE, versions(&[]), 204).await;
         let good = report(&sealed, SOURCE, &[VALUE]);
         // Sealed to another workspace's key.
         let (status, _) = call(&app, FOUND_PATH, TOKEN, good).await;
-        assert_ne!(status, StatusCode::OK);
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

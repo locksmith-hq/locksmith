@@ -694,6 +694,11 @@ fn database() -> Value {
             "action": { "kind": "database", "database": "app", "role": "app_rw" } })
 }
 
+fn ssh() -> Value {
+    json!({ "method": "CONNECT", "host": "web-1.example.com", "path": "/",
+            "action": { "kind": "ssh", "user": "deploy", "port": 22 } })
+}
+
 fn cloud() -> Value {
     json!({ "method": "ASSUME", "host": "sts.amazonaws.com", "path": "/arn:aws:iam::123456789012:role/deploy",
             "action": { "kind": "cloud_credentials", "provider": "aws", "region": "us-east-1", "duration_secs": 900,
@@ -743,6 +748,8 @@ async fn each_kind_of_access_is_approved_on_its_own_terms() {
         (push(&["delete"]), "git_push", true, true, false),
         (database(), "database", false, false, true),
         (database(), "database", true, false, true),
+        (ssh(), "ssh", false, false, true),
+        (ssh(), "ssh", true, false, true),
         (cloud(), "cloud_credentials", false, true, true),
         (cloud(), "cloud_credentials", true, true, false),
     ] {
@@ -750,11 +757,8 @@ async fn each_kind_of_access_is_approved_on_its_own_terms() {
         for (scope, allowed) in [("call", once), ("rule", a_while)] {
             // Every action is another one, so that no earlier answer decides it.
             call = char::from_u32(call as u32 + 1).unwrap();
-            let call = if call > '9' {
-                char::from_u32(call as u32 - ':' as u32 + 'a' as u32).unwrap()
-            } else {
-                call
-            };
+            // One hash digit is not enough for them all, and the row goes away after each.
+            let call = char::from_digit((call as u32 - '0' as u32) % 16, 16).unwrap();
             let r = held(&w, x.id, bot, key, &preview, call).await;
             let id = r.expect(StatusCode::OK).body["approval_id"].clone();
             let Some(id) = id.as_str() else {
@@ -827,6 +831,8 @@ async fn an_action_that_says_nothing_clear_is_refused() {
     commit["action"]["updates"][0]["new"] = "HEAD".into();
     let mut nameless = database();
     nameless["action"]["database"] = "".into();
+    let mut userless = ssh();
+    userless["action"]["user"] = "".into();
     let mut role = cloud();
     role["action"]["allows"] = vec!["s3:*"; 21].into();
     let mut unknown = cloud();
@@ -838,6 +844,7 @@ async fn an_action_that_says_nothing_clear_is_refused() {
         hidden,
         commit,
         nameless,
+        userless,
         role,
         unknown,
     ] {

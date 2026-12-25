@@ -113,6 +113,7 @@ test("Administration: admin pages only for admins", () => {
   expect(labels(true)).toEqual([
     "Connect AI tools",
     "User Management",
+    "Service accounts",
     "Environments",
     "Plan and billing",
     "API keys",
@@ -298,6 +299,8 @@ test("every page sits in exactly one tree: one sidebar item or one menu, never t
     "billing",
     "activity",
     "environments",
+    "service-accounts",
+    "service-accounts/svc_1",
     "mcp",
     "members",
     "members/groups",

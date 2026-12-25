@@ -745,7 +745,7 @@ export function LiveSyncs({ project, say }: PageProps) {
                     </div>
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
-                    {y.last_run_at ? ago(Date.parse(y.last_run_at)) : "Never"}
+                    {y.last_run_at ? ago(Date.parse(y.last_run_at) / 1000) : "Never"}
                     {report ? ` · ${runSummary(report)}` : ""}
                   </TableCell>
                   <TableCell className="text-right">

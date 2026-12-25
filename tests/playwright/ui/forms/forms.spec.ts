@@ -53,6 +53,30 @@ const FORMS: Form[] = [
     },
   },
   {
+    file: "SshServer.tsx",
+    name: "Add an SSH server",
+    at: "#/secrets/acme-api/secrets/development",
+    open: ["Add SSH server"],
+    fill: async (form, _page, measure) => {
+      await next(form);
+      await measure();
+      await form.getByLabel("Name").fill("web 1");
+      await form.getByLabel("Host").fill("web-1.example.com");
+      await form.getByLabel("User").fill("deploy");
+      await next(form);
+      await next(form);
+      await measure();
+      await form
+        .getByLabel("The server's public key")
+        .fill("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBhosthosthosthosthosthosthosthosthosthost");
+      await next(form);
+      await measure();
+      await form.getByRole("radio", { name: "Existing key" }).click();
+      await form.getByLabel("Private key").fill("not a key");
+      await measure();
+    },
+  },
+  {
     file: "Grants.tsx",
     name: "Give access",
     at: "#/access/grants",
@@ -278,6 +302,33 @@ const FORMS: Form[] = [
     at: "#/environments",
     open: ["Add environment"],
   },
+  {
+    file: "ServiceAccounts.tsx",
+    name: "New service account",
+    at: "#/service-accounts",
+    open: ["New service account"],
+  },
+  {
+    file: "ServiceAccounts.tsx",
+    name: "Add an OIDC trust",
+    at: "#/service-accounts/svc_shop",
+    open: ["Add OIDC trust"],
+    fill: async (form, page, measure) => {
+      // Every field with its message under it, for each platform.
+      await button(form, "Add trust").click();
+      await measure();
+      for (const platform of ["GitHub Actions", "GitLab CI/CD", "Other OIDC issuer"]) {
+        await pick(form, page, "Platform", platform);
+        await measure();
+      }
+    },
+  },
+  {
+    file: "ServiceAccounts.tsx",
+    name: "Give secret access",
+    at: "#/service-accounts/svc_shop",
+    open: ["Give access"],
+  },
 ];
 
 /**
@@ -296,6 +347,7 @@ const NOT_OPENED: Record<string, [count: number, why: string]> = {
   "Grants.tsx": [2, "one field, how long the grant lasts"],
   "KubernetesClusters.tsx": [1, "a name and an environment; needs the API"],
   "PasswordReset.tsx": [2, "a page"],
+  "ServiceAccounts.tsx": [1, "one field, the new name"],
   "Settings.tsx": [1, "on the settings page"],
   "ShareConnection.tsx": [1, "the list of projects to share with; needs the API"],
   "SignIn.tsx": [1, "a page"],

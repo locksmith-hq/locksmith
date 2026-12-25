@@ -12,6 +12,7 @@ use time::OffsetDateTime;
 use tracing::Instrument;
 use uuid::Uuid;
 
+use crate::api_keys::KeyOwner;
 use crate::db::sql::{self, PgConnection};
 
 /// The actor of admin requests while the org binding is the dev-only header: it names no user.
@@ -960,44 +961,65 @@ pub fn org_agent_sign_in_changed(actor: Actor, org_id: Uuid, days: i64) -> Event
     )
 }
 
-fn api_key(kind: Code, actor: Actor, org_id: Uuid, key: Uuid, attrs: Attrs) -> Event {
-    admin(
-        kind,
-        actor,
-        Target::Org(org_id),
-        attrs.id(attr::API_KEY_ID, key),
-    )
+/// An event about a key: on the workspace for a user's, on the account for a service account's.
+fn api_key(
+    kind: Code,
+    actor: Actor,
+    org_id: Uuid,
+    owner: KeyOwner,
+    key: Uuid,
+    attrs: Attrs,
+) -> Event {
+    let target = match owner {
+        KeyOwner::User(_) => Target::Org(org_id),
+        KeyOwner::ServiceAccount(id) => Target::ServiceAccount(id),
+    };
+    admin(kind, actor, target, attrs.id(attr::API_KEY_ID, key))
 }
 
-/// `api_key.created`: a user made an API key. Never its name.
-pub fn api_key_created(user: Uuid, org_id: Uuid, key: Uuid, ends: OffsetDateTime) -> Event {
+/// The user a key event is about; a service account is its target already.
+fn key_member(owner: KeyOwner) -> Attrs {
+    match owner {
+        KeyOwner::User(id) => Attrs::new().id(attr::MEMBER_ID, id),
+        KeyOwner::ServiceAccount(_) => Attrs::new(),
+    }
+}
+
+/// `api_key.created`: a user made an API key, for themselves or for a service account. Never its name.
+pub fn api_key_created(
+    actor: Actor,
+    org_id: Uuid,
+    owner: KeyOwner,
+    key: Uuid,
+    ends: OffsetDateTime,
+) -> Event {
     let attrs = Attrs::new().int(attr::EXPIRES_AT, ends.unix_timestamp());
-    api_key(kind::API_KEY_CREATED, Actor::User(user), org_id, key, attrs)
+    api_key(kind::API_KEY_CREATED, actor, org_id, owner, key, attrs)
 }
 
 /// `api_key.replaced`: `new` took the place of `old`.
-pub fn api_key_replaced(user: Uuid, org_id: Uuid, old: Uuid, new: Uuid) -> Event {
+pub fn api_key_replaced(
+    actor: Actor,
+    org_id: Uuid,
+    owner: KeyOwner,
+    old: Uuid,
+    new: Uuid,
+) -> Event {
     let attrs = Attrs::new().id(attr::NEW_API_KEY_ID, new);
-    api_key(
-        kind::API_KEY_REPLACED,
-        Actor::User(user),
-        org_id,
-        old,
-        attrs,
-    )
+    api_key(kind::API_KEY_REPLACED, actor, org_id, owner, old, attrs)
 }
 
-/// `api_key.revoked`: `member`'s key was ended by them, or by whoever manages keys.
-pub fn api_key_revoked(actor: Actor, org_id: Uuid, key: Uuid, member: Uuid) -> Event {
-    let attrs = Attrs::new().id(attr::MEMBER_ID, member);
-    api_key(kind::API_KEY_REVOKED, actor, org_id, key, attrs)
+/// `api_key.revoked`: `owner`'s key was ended by them, or by whoever manages keys.
+pub fn api_key_revoked(actor: Actor, org_id: Uuid, owner: KeyOwner, key: Uuid) -> Event {
+    let attrs = key_member(owner);
+    api_key(kind::API_KEY_REVOKED, actor, org_id, owner, key, attrs)
 }
 
-/// `api_key.reported`: somebody who found `member`'s key ended it. Who is not known.
-pub fn api_key_reported(org_id: Uuid, key: Uuid, member: Uuid) -> Event {
-    let attrs = Attrs::new().id(attr::MEMBER_ID, member);
+/// `api_key.reported`: somebody who found `owner`'s key ended it. Who is not known.
+pub fn api_key_reported(org_id: Uuid, owner: KeyOwner, key: Uuid) -> Event {
     let actor = Actor::Service(ls_audit::service::CONTROL_PLANE);
-    api_key(kind::API_KEY_REPORTED, actor, org_id, key, attrs)
+    let attrs = key_member(owner);
+    api_key(kind::API_KEY_REPORTED, actor, org_id, owner, key, attrs)
 }
 
 /// `api_key.shortened`: `member`'s key now ends in `days_left` days, because the workspace's limit became shorter.
@@ -1008,10 +1030,16 @@ pub fn api_key_shortened(
     member: Uuid,
     days_left: i64,
 ) -> Event {
-    let attrs = Attrs::new()
-        .id(attr::MEMBER_ID, member)
-        .int(attr::DAYS_LEFT, days_left);
-    api_key(kind::API_KEY_SHORTENED, actor, org_id, key, attrs)
+    let owner = KeyOwner::User(member);
+    let attrs = key_member(owner).int(attr::DAYS_LEFT, days_left);
+    api_key(kind::API_KEY_SHORTENED, actor, org_id, owner, key, attrs)
+}
+
+/// `api_key.ending`: `owner`'s key ends in `days_left` days.
+pub fn api_key_ending(org_id: Uuid, owner: KeyOwner, key: Uuid, days_left: i64) -> Event {
+    let actor = Actor::Service(ls_audit::service::CONTROL_PLANE);
+    let attrs = key_member(owner).int(attr::DAYS_LEFT, days_left);
+    api_key(kind::API_KEY_ENDING, actor, org_id, owner, key, attrs)
 }
 
 /// `api_key.settings_changed`: whether users may have API keys, and the longest a new one lasts.
@@ -1174,6 +1202,24 @@ pub fn service_account_signed_in(
     admin(
         kind::SERVICE_ACCOUNT_SIGNED_IN,
         Actor::ServiceAccount(id),
+        Target::ServiceAccount(id),
+        attrs,
+    )
+}
+
+/// `service_account.access_changed`: what the account may do from now on, as `area=level` pairs.
+pub fn service_account_access_changed(
+    actor: Actor,
+    id: Uuid,
+    access: &[(String, String)],
+) -> Event {
+    let mut attrs = Attrs::new();
+    if let Some(access) = claims_text(access) {
+        attrs = attrs.text(attr::ACCESS, access);
+    }
+    admin(
+        kind::SERVICE_ACCOUNT_ACCESS_CHANGED,
+        actor,
         Target::ServiceAccount(id),
         attrs,
     )

@@ -261,6 +261,59 @@ pub(crate) async fn close_for_deleted(
     }
 }
 
+/// Who asked for a change. Their rights are checked again when it is approved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asker {
+    User(Uuid),
+    ServiceAccount(Uuid),
+    /// The dev-only service (dev auth on, no user).
+    Dev,
+}
+
+impl Asker {
+    fn new(user: Option<Uuid>, account: Option<Uuid>) -> Self {
+        match (user, account) {
+            (Some(user), _) => Self::User(user),
+            (None, Some(account)) => Self::ServiceAccount(account),
+            (None, None) => Self::Dev,
+        }
+    }
+
+    pub(crate) fn of(org: &OrgBinding) -> Self {
+        Self::new(org.user, org.held.service_account())
+    }
+
+    /// From `requested_by` and `requested_by_account`.
+    pub(crate) fn from_row(row: &sql::PgRow) -> Result<Self, sql::Error> {
+        Ok(Self::new(
+            row.try_get("requested_by")?,
+            row.try_get("requested_by_account")?,
+        ))
+    }
+
+    pub(crate) fn user(self) -> Option<Uuid> {
+        match self {
+            Self::User(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn account(self) -> Option<Uuid> {
+        match self {
+            Self::ServiceAccount(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn actor(self) -> Actor {
+        match self {
+            Self::User(id) => Actor::User(id),
+            Self::ServiceAccount(id) => Actor::ServiceAccount(id),
+            Self::Dev => audit::DEV_AUTH_ACTOR,
+        }
+    }
+}
+
 /// Keep a change for approval instead of applying it, and answer its public id. The caller has checked that `org` may
 /// make the change. A user's newer change replaces their open one; another user's open change is a `409` naming them.
 pub(crate) async fn hold(
@@ -269,6 +322,7 @@ pub(crate) async fn hold(
     at: Place,
     ask: Ask,
 ) -> Result<String, ApiError> {
+    let asker = Asker::of(&org);
     // The secret's lock comes before its change's, here and wherever a change is decided.
     let name: String = sql::query_scalar(
         "SELECT name FROM secrets WHERE id = $1 AND project_id = $2 AND environment_id = $3 FOR UPDATE",
@@ -295,7 +349,7 @@ pub(crate) async fn hold(
         }
     }
     let open = sql::query(
-        "SELECT x.id, x.requested_by, x.secret_id, x.secret_name, x.kind, x.next_version, \
+        "SELECT x.id, x.requested_by, x.requested_by_account, x.secret_id, x.secret_name, x.kind, x.next_version, \
              x.expires_at <= now() AS expired, u.email \
          FROM secret_changes x LEFT JOIN users u ON u.id = x.requested_by \
          WHERE x.secret_id = $1 AND x.state = 'open' FOR UPDATE OF x",
@@ -309,13 +363,13 @@ pub(crate) async fn hold(
             ChangeState::Expired
         } else if overtaken(c, &open, &name).await? {
             ChangeState::Outdated
-        } else if open.try_get::<Option<Uuid>, _>("requested_by")? == org.user {
+        } else if Asker::from_row(&open)? == asker {
             ChangeState::Withdrawn
         } else {
             let who: Option<String> = open.try_get("email")?;
             return Err(ApiError::conflict(format!(
                 "A change to this secret by {} already waits for approval. It has to be decided or withdrawn first.",
-                who.as_deref().unwrap_or("another user")
+                who.as_deref().unwrap_or("a service account")
             )));
         };
         close(c, org.org_id, org.actor(), id, state, "").await?;
@@ -355,8 +409,8 @@ pub(crate) async fn hold(
     let (id, public_id): (Uuid, String) = sql::query_as(
         "INSERT INTO secret_changes (org_id, project_id, environment_id, secret_id, secret_name, kind, version, \
              from_version, ciphertext, wrapped_dek, key_id, service, new_name, new_description, requested_by, \
-             next_version, client_ref) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id, public_id",
+             next_version, client_ref, requested_by_account) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id, public_id",
     )
     .bind(org.org_id)
     .bind(at.project_id)
@@ -372,9 +426,10 @@ pub(crate) async fn hold(
     .bind(service)
     .bind(new_name)
     .bind(new_description)
-    .bind(org.user)
+    .bind(asker.user())
     .bind(next)
     .bind(client_ref)
+    .bind(asker.account())
     .fetch_one(&mut *c)
     .await?;
     let event =
@@ -397,12 +452,14 @@ pub(crate) async fn waiting(
     Ok(sql::query_scalar(
         "SELECT public_id FROM secret_changes WHERE secret_id = $1 AND client_ref = $2 AND state = 'open' \
          AND expires_at > now() AND next_version = $3 AND requested_by IS NOT DISTINCT FROM $4 \
+         AND requested_by_account IS NOT DISTINCT FROM $5 \
          AND (SELECT e.require_approval FROM environments e WHERE e.id = environment_id)",
     )
     .bind(secret_id)
     .bind(client_ref)
     .bind(next)
     .bind(org.user)
+    .bind(org.held.service_account())
     .fetch_optional(c)
     .await?)
 }
@@ -532,7 +589,7 @@ async fn lock_open(
     let row = sql::query(
         "SELECT project_id, environment_id, secret_id, secret_name, next_version, kind, version, from_version, \
              ciphertext, wrapped_dek, key_id, \
-             service, new_name, new_description, requested_by, client_ref FROM secret_changes \
+             service, new_name, new_description, requested_by, requested_by_account, client_ref FROM secret_changes \
          WHERE id = $1 AND state = 'open' AND expires_at > now() FOR UPDATE",
     )
     .bind(change_id)
@@ -591,7 +648,7 @@ pub async fn approve(
                     close(c, org.org_id, org.actor(), change_id, ChangeState::Outdated, "").await?;
                     return Ok(Next::Outdated);
                 }
-                let asker: Option<Uuid> = row.try_get("requested_by")?;
+                let asker = Asker::from_row(&row)?;
                 asker_still_may(c, source, org.org_id, asker, at, kind).await?;
                 if kind == ChangeKind::Restore {
                     if !can_restore {
@@ -607,8 +664,8 @@ pub async fn approve(
                         .await?;
                     let id: Uuid = sql::query_scalar(
                         "INSERT INTO version_restores (org_id, project_id, environment_id, secret_id, \
-                             from_version, to_version, requested_by, change_id, approved_by) \
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+                             from_version, to_version, requested_by, change_id, approved_by, requested_by_account) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
                     )
                     .bind(org.org_id)
                     .bind(at.project_id)
@@ -616,9 +673,10 @@ pub async fn approve(
                     .bind(at.secret_id)
                     .bind(row.try_get::<Option<i32>, _>("from_version")?)
                     .bind(version)
-                    .bind(asker)
+                    .bind(asker.user())
                     .bind(change_id)
                     .bind(org.user)
+                    .bind(asker.account())
                     .fetch_one(&mut *c)
                     .await?;
                     return Ok(Next::Restore(id));
@@ -659,22 +717,23 @@ async fn asker_still_may(
     c: &mut PgConnection,
     source: std::sync::Arc<dyn crate::project_access::ProjectAccessSource>,
     org_id: Uuid,
-    asker: Option<Uuid>,
+    asker: Asker,
     at: Place,
     kind: ChangeKind,
 ) -> Result<(), ApiError> {
     let lost = || {
         ApiError::conflict(
-            "The user who asked for this change may no longer make it. Deny it, or give them access first.",
+            "The one who asked for this change may no longer make it. Deny it, or give them access first.",
         )
     };
-    // The dev-only service asked (dev auth on, no user).
-    let Some(user) = asker else {
-        return Ok(());
-    };
-    let caller = policy::person_caller(c, org_id, user)
-        .await?
-        .ok_or_else(lost)?;
+    let caller = match asker {
+        Asker::User(user) => policy::person_caller(c, org_id, user).await?,
+        Asker::ServiceAccount(account) => {
+            crate::api_keys::account_changing_secrets(c, org_id, account).await?
+        }
+        Asker::Dev => return Ok(()),
+    }
+    .ok_or_else(lost)?;
     let access = Access::for_caller(source, caller);
     let checked = async {
         if kind == ChangeKind::Delete {
@@ -692,12 +751,12 @@ async fn asker_still_may(
 async fn apply(
     c: &mut PgConnection,
     org_id: Uuid,
-    asker: Option<Uuid>,
+    asker: Asker,
     at: Place,
     kind: ChangeKind,
     row: &sql::PgRow,
 ) -> Result<(), ApiError> {
-    let actor = asker.map_or(audit::DEV_AUTH_ACTOR, Actor::User);
+    let actor = asker.actor();
     match kind {
         ChangeKind::Value => {
             versions::refuse_valueless(c, at.secret_id).await?;
@@ -721,8 +780,8 @@ async fn apply(
                 let made_by = OrgBinding {
                     org_id,
                     role: None,
-                    member: asker,
-                    user: asker,
+                    member: asker.user(),
+                    user: asker.user(),
                     dev: false,
                     held: HeldPermissions::NONE,
                 };

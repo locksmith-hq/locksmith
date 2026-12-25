@@ -42,6 +42,11 @@ Run your app and tests with smith run; give agents delegated access instead.
 Only keys listed in .locksmith.toml (or --only) are injected, and LOCKSMITH_*
 variables are never passed on.
 
+With --server the values come from a Locksmith server to a CI job or a server, which signs in
+with its platform's identity and no stored secret. The same applies there: everything that runs
+inside the command can read them. An AI agent in the same job has the same access as the job, so
+run it in a job of its own. With --files the values are in files instead, removed at the end.
+
 For stronger isolation, let Locksmith use the credential for the agent instead of
 handing it over:
   smith git    delegated git operations
@@ -75,6 +80,8 @@ pub struct RunArgs {
     /// signs its AWS calls with the real ones (M7).
     #[arg(long, value_name = "PROFILE")]
     aws: Option<String>,
+    #[command(flatten)]
+    server: crate::run_server::ServerArgs,
     /// Command to run, after `--`.
     #[arg(last = true, required_unless_present = "explain")]
     cmd: Vec<String>,
@@ -142,6 +149,15 @@ pub fn run(o: &Opts, a: RunArgs) -> Result<ExitCode, Fail> {
             "smith run is not supported on this OS yet".into(),
         ));
     }
+    if a.server.server {
+        let job = crate::run_server::Job {
+            project: a.project,
+            env: a.env,
+            only: a.only,
+            cmd: a.cmd,
+        };
+        return crate::run_server::run(a.server, job);
+    }
     let b = binding::bound()?;
     if let Some((b, _)) = &b
         && b.keys.is_empty()
@@ -196,20 +212,7 @@ pub fn run(o: &Opts, a: RunArgs) -> Result<ExitCode, Fail> {
                 .map_err(fail)?;
             all.push(Secret::new(m.name, val.expose()));
         }
-        if let Some(line) = binding::secret_line(bytes, &Redactor::new(&all)) {
-            let at = if line == 0 {
-                "spanning several lines".into()
-            } else {
-                format!("on line {line}")
-            };
-            return Err(Fail(
-                ExitCode::Blocked,
-                format!(
-                    "{} contains a stored secret value {at}; remove it (bindings hold key names only)",
-                    binding::FILE
-                ),
-            ));
-        }
+        refuse_value_in_binding(bytes, &Redactor::new(&all))?;
     }
 
     let keys: Vec<String> = if !a.only.is_empty() {
@@ -252,6 +255,25 @@ pub fn run(o: &Opts, a: RunArgs) -> Result<ExitCode, Fail> {
     std::process::exit(code); // child's code; not an ExitCode variant
 }
 
+/// Refuse a `.locksmith.toml` that holds a value: it lists names only, and is committed.
+pub(crate) fn refuse_value_in_binding(bytes: &[u8], values: &Redactor) -> Result<(), Fail> {
+    let Some(line) = binding::secret_line(bytes, values) else {
+        return Ok(());
+    };
+    let at = if line == 0 {
+        "spanning several lines".into()
+    } else {
+        format!("on line {line}")
+    };
+    Err(Fail(
+        ExitCode::Blocked,
+        format!(
+            "{} contains a stored secret value {at}; remove it (bindings hold key names only)",
+            binding::FILE
+        ),
+    ))
+}
+
 /// Shell-style exit code of a finished child: its code, or 128 + signal on Unix.
 pub(crate) fn exit_code(st: std::process::ExitStatus) -> i32 {
     #[cfg(unix)]
@@ -265,7 +287,7 @@ pub(crate) fn exit_code(st: std::process::ExitStatus) -> i32 {
 
 /// Off Unix `run` refuses before unlocking (see [`run`]); this is never reached there.
 #[cfg(not(unix))]
-fn exec(cmd: &[String], vars: &[(OsString, Vec<u8>)], r: &Redactor) -> i32 {
+pub(crate) fn exec(cmd: &[String], vars: &[(OsString, Vec<u8>)], r: &Redactor) -> i32 {
     let _ = (cmd, vars, r);
     126
 }
@@ -276,12 +298,17 @@ fn spawn_fail(prog: &str, e: &dyn std::fmt::Display, missing: bool) -> i32 {
     if missing { 127 } else { 126 }
 }
 
-#[cfg(unix)]
-fn exec(cmd: &[String], vars: &[(OsString, Vec<u8>)], r: &Redactor) -> i32 {
-    let stale: Vec<OsString> = std::env::vars_os()
+/// The variables that are for `smith` alone, credentials among them (`LOCKSMITH_API_KEY`): no command gets them.
+pub(crate) fn own_vars() -> Vec<OsString> {
+    std::env::vars_os()
         .map(|(k, _)| k)
-        .filter(|k| k.as_bytes().starts_with(b"LOCKSMITH_"))
-        .collect();
+        .filter(|k| k.as_encoded_bytes().starts_with(b"LOCKSMITH_"))
+        .collect()
+}
+
+#[cfg(unix)]
+pub(crate) fn exec(cmd: &[String], vars: &[(OsString, Vec<u8>)], r: &Redactor) -> i32 {
+    let stale = own_vars();
     if std::io::stdout().is_terminal() {
         pty(cmd, vars, &stale, r)
     } else {

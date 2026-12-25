@@ -38,7 +38,7 @@ holds.manage (Reserved)
 members.view (Grantable)
   route list_invite_candidates
   route list_invites
-  check api/members.rs 4
+  check api/members.rs 5
 
 members.invite (Grantable)
   includes members.view
@@ -135,15 +135,21 @@ agents.others (Reserved)
 
 service_accounts.manage (Reserved)
   route create_service_account
+  route create_service_account_api_key
   route create_service_account_trust
   route delete_service_account
   route delete_service_account_trust
   route get_service_account
+  route get_service_account_access
+  route list_service_account_api_keys
   route list_service_account_trusts
   route list_service_accounts
   route pause_service_account
   route rename_service_account
   route resume_service_account
+  route set_service_account_access
+  check api/api_keys.rs 1
+  check api/service_account_keys.rs 4
   check api/service_account_trusts.rs 3
   check api/service_accounts.rs 6
 
@@ -233,7 +239,7 @@ api_keys.manage (Reserved)
   route set_api_key_settings
   check api/api_keys.rs 4
 
-# What an API key may call, by what the key must have. `Agents` and `SendOut` are given to no key yet.
+# What an API key may call, by what the key must have. `Agents` is a service account's with `manage_agents`; `SendOut` is given to no key yet.
 
 Any
   route get_current_api_key
@@ -279,6 +285,7 @@ Area(AgentAccess, View)
   route get_agent
   route get_agent_pause
   route get_agent_session
+  route get_workload_identity
   route list_access_grants
   route list_agent_grants
   route list_agent_profiles
@@ -286,6 +293,7 @@ Area(AgentAccess, View)
   route list_agent_sessions
   route list_agents
   route list_all_agent_grants
+  route list_workload_identities
 
 Area(AgentAccess, Change)
   route block_agent
@@ -313,13 +321,17 @@ Area(AuditLog, View)
 Agents
   route create_agent
   route create_agent_grant
+  route create_workload_identity
   route delete_agent
   route delete_agent_grant
+  route delete_workload_identity
   route give_grants
   route revoke_agent_scope_grant
   route rotate_agent_enrollment_secret
   route set_agent_grant_limits
   route set_agent_limits
+  route set_environment_restricted
+  route set_secret_restricted
 
 SendOut
   route create_connection

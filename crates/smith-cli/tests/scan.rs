@@ -405,3 +405,168 @@ fn the_ignore_file_hides_formats_but_never_a_vault_value() {
     commit(&r, "all");
     assert_eq!(s(&scan(&h, &r, &["--history"]).stdout).lines().count(), 2);
 }
+
+/// `smith scan --transcripts` with `h` as the user's home folder.
+fn scan_transcripts(h: &Home, args: &[&str]) -> Output {
+    let mut full = vec!["--passphrase-stdin", "scan", "--transcripts"];
+    full.extend_from_slice(args);
+    let mut c = h.cmd(&full);
+    c.env("HOME", &h.0);
+    let mut ch = c.spawn().unwrap();
+    use std::io::Write;
+    let _ = ch
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("{PW}\n").as_bytes());
+    ch.wait_with_output().unwrap()
+}
+
+fn transcript(h: &Home, path: &str, records: &[serde_json::Value]) {
+    let path = h.0.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let lines: String = records.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(path, lines).unwrap();
+}
+
+#[test]
+fn a_key_an_agent_saw_is_found_once_in_its_session_and_never_shown() {
+    use serde_json::json;
+    let (h, _r) = ready();
+    let key = token();
+    let output =
+        json!({ "type": "tool_result", "content": format!("a\n\0b\nexport T=\"{key}\"\n") });
+    transcript(
+        &h,
+        ".claude/projects/-work-shop/one.jsonl",
+        &[
+            json!({ "type": "user", "message": { "content": "deploy it" } }),
+            json!({ "type": "user", "message": { "content": [output] } }),
+            json!({ "type": "assistant", "message": { "content": [{ "text": format!("It is {key}.") }] } }),
+            json!({ "type": "user", "message": { "content": format!("db: {SECRET}") } }),
+        ],
+    );
+    // Codex writes the arguments of a call as JSON in a string.
+    let arguments = json!({ "headers": { "auth": key } }).to_string();
+    transcript(
+        &h,
+        ".codex/sessions/2026/12/25/rollout-1.jsonl",
+        &[json!({ "payload": { "name": "fetch", "arguments": arguments } })],
+    );
+    let o = scan_transcripts(&h, &["--json"]);
+    assert_eq!(o.status.code(), Some(1), "{}", s(&o.stderr));
+    let out = s(&o.stdout);
+    assert!(!out.contains(&key) && !out.contains(SECRET));
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let mut rows: Vec<_> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            let path = f["path"].as_str().unwrap();
+            let name = f["rule"].as_str().or(f["key"].as_str()).unwrap();
+            (
+                f["agent"].as_str().unwrap(),
+                path.rsplit('/').next().unwrap(),
+                f["line"].as_u64().unwrap(),
+                name,
+            )
+        })
+        .collect();
+    rows.sort_unstable();
+    assert_eq!(
+        rows,
+        [
+            ("claude-code", "one.jsonl", 2, "github-token"),
+            ("claude-code", "one.jsonl", 4, "DATABASE_URL"),
+            ("codex", "rollout-1.jsonl", 1, "github-token"),
+        ]
+    );
+    let o = scan_transcripts(&h, &[]);
+    assert!(s(&o.stderr).contains("the agent has already seen it"));
+}
+
+#[test]
+fn a_password_in_a_call_is_known_by_its_field_and_a_half_written_line_is_read() {
+    use serde_json::json;
+    // Joined at run time: a scanner reading this file finds no password.
+    let password = ["Zt7-kQ2m", "Lw9vR4x"].concat();
+    let h = Home::new();
+    transcript(
+        &h,
+        ".claude/projects/p/two.jsonl",
+        &[
+            json!({ "input": { "user": "app", "password": password } }),
+            // Neither a picture nor what only the model's maker can open holds words of the session.
+            json!({ "content": [
+                { "source": { "type": "base64", "media_type": "image/png", "data": token() } },
+                { "type": "image", "mimeType": "image/png", "data": token() },
+                { "type": "thinking", "thinking": "", "signature": token() },
+                { "type": "reasoning", "encrypted_content": token() },
+            ] }),
+        ],
+    );
+    let path = h.0.join(".claude/projects/p/two.jsonl");
+    let whole = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{whole}{{\"text\":\"{} and", token())).unwrap();
+    let o = scan_transcripts(&h, &["--no-vault"]);
+    let lines: Vec<_> = s(&o.stdout)
+        .lines()
+        .map(|l| l.split_once(".jsonl:").unwrap().1.to_owned())
+        .collect();
+    assert_eq!(lines, ["1: hard-coded-password", "3: github-token"]);
+}
+
+#[test]
+fn a_key_in_what_a_tool_was_given_or_answered_is_found_whatever_its_field() {
+    use serde_json::json;
+    let h = Home::new();
+    // Another key in each place: one key counts once in a session.
+    let key = |c: &str| github(&c.repeat(30));
+    let answer = json!({ "type": "base64", "data": key("B"), "signature": "x" }).to_string();
+    transcript(
+        &h,
+        ".claude/projects/p/three.jsonl",
+        &[
+            json!({ "content": json!({ "data": { "token": key("C") } }).to_string() }),
+            json!({ "input": { "data": format!("T={}", key("D")) } }),
+            json!({ "toolUseResult": { "data": { "signature": key("E") } } }),
+            json!({ "content": answer }),
+        ],
+    );
+    // A long output is kept whole in a file of its own; the transcript has only its first lines.
+    let outputs = h.0.join(".claude/projects/p/three/tool-results");
+    std::fs::create_dir_all(&outputs).unwrap();
+    std::fs::write(
+        outputs.join("a.txt"),
+        format!("1\n{{\"data\":\"{}\"}}\n", key("F")),
+    )
+    .unwrap();
+    std::fs::write(outputs.join("b.png"), format!("\0 {}", key("G"))).unwrap();
+    std::fs::write(h.0.join(".claude/projects/p/three/meta.json"), key("H")).unwrap();
+    let o = scan_transcripts(&h, &["--no-vault"]);
+    let mut lines: Vec<_> = s(&o.stdout)
+        .lines()
+        .map(|l| l.rsplit_once('/').unwrap().1.to_owned())
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            "a.txt:2: github-token",
+            "three.jsonl:1: github-token",
+            "three.jsonl:2: github-token",
+            "three.jsonl:3: github-token",
+            "three.jsonl:4: github-token",
+        ]
+    );
+}
+
+#[test]
+fn a_computer_without_transcripts_is_clean_and_they_are_never_reported() {
+    let h = Home::new();
+    let o = scan_transcripts(&h, &["--no-vault"]);
+    assert_eq!(o.status.code(), Some(0), "{}", s(&o.stderr));
+    let o = scan_transcripts(&h, &["--report", "lscan_x"]);
+    assert_eq!(o.status.code(), Some(2), "{}", s(&o.stderr));
+}

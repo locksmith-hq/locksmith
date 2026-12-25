@@ -157,6 +157,8 @@ pub enum ApprovalKind {
     Database,
     /// Short-lived cloud credentials.
     CloudCredentials,
+    /// Logins to an SSH server.
+    Ssh,
 }
 
 impl ApprovalKind {
@@ -166,6 +168,7 @@ impl ApprovalKind {
             Self::GitPush => "git_push",
             Self::Database => "database",
             Self::CloudCredentials => "cloud_credentials",
+            Self::Ssh => "ssh",
         }
     }
 
@@ -175,6 +178,7 @@ impl ApprovalKind {
             "git_push" => Self::GitPush,
             "database" => Self::Database,
             "cloud_credentials" => Self::CloudCredentials,
+            "ssh" => Self::Ssh,
             _ => return Err(sql::Error::Protocol("unknown approval kind".into())),
         })
     }
@@ -246,6 +250,12 @@ pub enum HeldAction {
         #[schema(max_items = 20)]
         allows: Vec<String>,
     },
+    Ssh {
+        /// The user on the server.
+        #[schema(max_length = 64)]
+        user: String,
+        port: u16,
+    },
 }
 
 impl HeldAction {
@@ -254,6 +264,7 @@ impl HeldAction {
             Self::GitPush { .. } => ApprovalKind::GitPush,
             Self::Database { .. } => ApprovalKind::Database,
             Self::CloudCredentials { .. } => ApprovalKind::CloudCredentials,
+            Self::Ssh { .. } => ApprovalKind::Ssh,
         }
     }
 
@@ -294,6 +305,7 @@ impl HeldAction {
                     && region.as_deref().is_none_or(|r| text(r, 64))
                     && lines(allows)
             }
+            Self::Ssh { user, .. } => text(user, 64),
         };
         if ok {
             Ok(())
@@ -332,12 +344,12 @@ impl Terms {
         let kind = preview.kind();
         Self {
             // A client opens connections as it needs them, so one connection is not a unit a person can approve.
-            once: kind != ApprovalKind::Database,
+            once: !matches!(kind, ApprovalKind::Database | ApprovalKind::Ssh),
             for_a_while: has_target
                 && match kind {
                     ApprovalKind::Http => !deletes,
                     ApprovalKind::GitPush => false,
-                    ApprovalKind::Database => true,
+                    ApprovalKind::Database | ApprovalKind::Ssh => true,
                     ApprovalKind::CloudCredentials => !production,
                 },
             code: production && (deletes || kind == ApprovalKind::CloudCredentials),
@@ -349,7 +361,7 @@ impl Terms {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CallPreview {
-    /// Upper case. `PUSH`, `CONNECT` and `ASSUME` for a push, a database and cloud credentials.
+    /// Upper case. `PUSH`, `CONNECT` and `ASSUME` for a push, a database or SSH server, and cloud credentials.
     #[schema(max_length = 16)]
     pub method: String,
     #[schema(max_length = 512)]
@@ -942,7 +954,7 @@ pub struct AgentApproval {
     /// Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that
     /// asks first; they may still refuse.
     pub can_approve: bool,
-    /// Whether it can be approved for this once (`call`). A database connection is approved for a while instead.
+    /// Whether it can be approved for this once (`call`). A connection to a database or an SSH server is approved for a while instead.
     pub can_approve_once: bool,
     /// Whether it can be approved for a while (`rule`). A `DELETE` is approved one call at a time, and so are a push,
     /// cloud credentials for production and a call whose gateway did not say what it acts on.
@@ -970,6 +982,8 @@ macro_rules! asks {
             "coalesce(CASE p.kind WHEN 'git_push' THEN ",
             $limits,
             " ->> 'git' LIKE 'approve%' WHEN 'database' THEN ",
+            $limits,
+            " ->> 'databases' = 'approve' WHEN 'ssh' THEN ",
             $limits,
             " ->> 'databases' = 'approve' WHEN 'cloud_credentials' THEN ",
             $limits,
@@ -1390,7 +1404,7 @@ async fn decide(
                     }
                     Some((ApproveScope::Call, _)) if !terms.once => {
                         return Err(ApiError::validation(
-                            "a database connection is approved for a while: send `scope` `rule`",
+                            "a connection to a database or an SSH server is approved for a while: send `scope` `rule`",
                         ));
                     }
                     Some(_) if terms.code => code?,

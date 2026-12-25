@@ -146,6 +146,11 @@ export type AccessGrantPatch = components["schemas"]["AccessGrantPatch"];
 export type Share = components["schemas"]["Share"];
 export type KubernetesCluster = components["schemas"]["KubernetesCluster"];
 export type NewKubernetesCluster = components["schemas"]["NewKubernetesCluster"];
+export type ServiceAccount = components["schemas"]["ServiceAccount"];
+export type ServiceAccountTrust = components["schemas"]["ServiceAccountTrust"];
+export type Trusted = components["schemas"]["Trusted"];
+export type ServiceAccountGrant = components["schemas"]["ServiceAccountGrant"];
+export type NewServiceAccountGrant = components["schemas"]["NewServiceAccountGrant"];
 export type NewShare = components["schemas"]["NewShare"];
 /** What the link's page opens with the link key: ciphertext and a sealed data key. */
 export type OpenedShare = components["schemas"]["OpenedShare"];
@@ -571,6 +576,22 @@ export interface Client {
   /** The body carries the token's lookup hash and public key, never the token. */
   createKubernetesCluster(body: NewKubernetesCluster): Promise<KubernetesCluster>;
   removeKubernetesCluster(clusterId: string): Promise<void>;
+  /** The identities of CI jobs and servers (owners and admins). */
+  listServiceAccounts(): Promise<ServiceAccount[]>;
+  createServiceAccount(name: string): Promise<ServiceAccount>;
+  renameServiceAccount(accountId: string, name: string): Promise<ServiceAccount>;
+  /** Paused, it can neither sign in nor use a token it has. */
+  setServiceAccountPaused(accountId: string, paused: boolean): Promise<ServiceAccount>;
+  deleteServiceAccount(accountId: string): Promise<void>;
+  listServiceAccountTrusts(accountId: string): Promise<ServiceAccountTrust[]>;
+  /** Lets one CI job or workload sign in as the account. */
+  createServiceAccountTrust(accountId: string, trusted: Trusted): Promise<ServiceAccountTrust>;
+  deleteServiceAccountTrust(accountId: string, trustId: string): Promise<void>;
+  /** What the account may read, on the projects the caller manages. */
+  listServiceAccountGrants(accountId: string): Promise<ServiceAccountGrant[]>;
+  /** Needs a recent second step. Giving the same again renews it. */
+  giveServiceAccountGrant(accountId: string, body: NewServiceAccountGrant): Promise<ServiceAccountGrant>;
+  removeServiceAccountGrant(accountId: string, grantId: string): Promise<void>;
   /** The systems Locksmith can connect to. */
   listIntegrationProviders(): Promise<IntegrationProvider[]>;
   /** A project's connections (those who manage the project). */
@@ -581,7 +602,8 @@ export interface Client {
   createConnection(body: NewConnection): Promise<Connection>;
   updateConnection(connectionId: string, body: ConnectionUpdate): Promise<Connection>;
   /** What a sync's target field may name, listed by the provider through the connection (its `options`). */
-  connectionOptions(connectionId: string, field: string): Promise<ConnectionChoice[]>;
+  /** `repository` (`owner/name`) is for the field `environment` of a GitHub connection. */
+  connectionOptions(connectionId: string, field: string, repository?: string): Promise<ConnectionChoice[]>;
   /** Check now: the gateway signs in with the saved connection; a refused sign-in comes back as status `failing`. */
   checkConnection(connectionId: string): Promise<Connection>;
   /**
@@ -1260,6 +1282,60 @@ export function createClient(
     removeKubernetesCluster: async (cluster_id) => {
       await run(c.DELETE("/v1/kubernetes-clusters/{cluster_id}", { params: { path: { cluster_id } } }));
     },
+    listServiceAccounts: () => all((cursor) => run(c.GET("/v1/service-accounts", { params: { query: q(cursor) } }))),
+    createServiceAccount: (name) => run(c.POST("/v1/service-accounts", { body: { name } })),
+    renameServiceAccount: (service_account_id, name) =>
+      run(
+        c.PATCH("/v1/service-accounts/{service_account_id}", {
+          params: { path: { service_account_id } },
+          body: { name },
+        }),
+      ),
+    setServiceAccountPaused: (service_account_id, paused) => {
+      const at = { params: { path: { service_account_id } } };
+      return run(
+        paused
+          ? c.PUT("/v1/service-accounts/{service_account_id}/pause", at)
+          : c.DELETE("/v1/service-accounts/{service_account_id}/pause", at),
+      );
+    },
+    deleteServiceAccount: async (service_account_id) => {
+      await run(c.DELETE("/v1/service-accounts/{service_account_id}", { params: { path: { service_account_id } } }));
+    },
+    listServiceAccountTrusts: async (service_account_id) =>
+      (
+        await run(
+          c.GET("/v1/service-accounts/{service_account_id}/trusts", { params: { path: { service_account_id } } }),
+        )
+      ).items,
+    createServiceAccountTrust: (service_account_id, body) =>
+      run(
+        c.POST("/v1/service-accounts/{service_account_id}/trusts", { params: { path: { service_account_id } }, body }),
+      ),
+    deleteServiceAccountTrust: async (service_account_id, trust_id) => {
+      await run(
+        c.DELETE("/v1/service-accounts/{service_account_id}/trusts/{trust_id}", {
+          params: { path: { service_account_id, trust_id } },
+        }),
+      );
+    },
+    listServiceAccountGrants: async (service_account_id) =>
+      (
+        await run(
+          c.GET("/v1/service-accounts/{service_account_id}/grants", { params: { path: { service_account_id } } }),
+        )
+      ).items,
+    giveServiceAccountGrant: (service_account_id, body) =>
+      run(
+        c.POST("/v1/service-accounts/{service_account_id}/grants", { params: { path: { service_account_id } }, body }),
+      ),
+    removeServiceAccountGrant: async (service_account_id, grant_id) => {
+      await run(
+        c.DELETE("/v1/service-accounts/{service_account_id}/grants/{grant_id}", {
+          params: { path: { service_account_id, grant_id } },
+        }),
+      );
+    },
     listIntegrationProviders: async () => (await run(c.GET("/v1/integrations/providers"))).items,
     listConnections: async (project_id) =>
       (
@@ -1284,11 +1360,11 @@ export function createClient(
           body,
         }),
       ),
-    connectionOptions: async (connection_id, field) =>
+    connectionOptions: async (connection_id, field, repository) =>
       (
         await run(
           c.GET("/v1/connections/{connection_id}/options/{field}", {
-            params: { path: { connection_id, field } },
+            params: { path: { connection_id, field }, query: repository ? { repository } : {} },
           }),
         )
       ).items,

@@ -97,8 +97,11 @@ impl Permission {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyInUse {
     pub id: Uuid,
-    /// It works in every project its user opens; otherwise only in the ones listed for it (`api_key_projects`).
+    /// It works in every project its owner opens; otherwise only in the ones listed for it (`api_key_projects`, or
+    /// `service_account_projects` for a service account).
     pub all_projects: bool,
+    /// The service account it acts as. `None`: it acts as a user, whom the binding names.
+    pub service_account: Option<Uuid>,
 }
 
 /// What a caller holds beyond their built-in role, and their token's limit. The default is neither.
@@ -151,6 +154,17 @@ impl Held {
     /// The API key the request came with, if it came with one.
     pub fn key(&self) -> Option<KeyInUse> {
         self.key
+    }
+
+    /// The service account that makes the request. It is no user and has no role: it holds what its access gives, and
+    /// nothing else ([`Self::service_holds`]).
+    pub fn service_account(&self) -> Option<Uuid> {
+        self.key.and_then(|k| k.service_account)
+    }
+
+    /// Whether the caller is a service account whose access holds `permission`. Without a limit it holds nothing.
+    pub fn service_holds(&self, permission: Permission) -> bool {
+        self.service_account().is_some() && self.limit.is_some_and(|l| l.contains(permission))
     }
 
     /// Whether the user holds `permission` with the built-in `role`, whatever their token allows.

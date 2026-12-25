@@ -3234,6 +3234,7 @@ dependencies = [
  "base64 0.23.1",
  "hmac 0.13.0",
  "ls-core",
+ "ls-envelope",
  "ls-http",
  "ls-platform",
  "ls-redact",
@@ -3285,6 +3286,7 @@ dependencies = [
  "ls-proxy",
  "ls-redis",
  "ls-service",
+ "ls-ssh",
  "ls-tenant-lint",
  "moka",
  "opentelemetry",
@@ -3752,7 +3754,9 @@ version = "0.1.1"
 dependencies = [
  "getrandom 0.4.4",
  "ls-envelope",
+ "ls-ssh",
  "wasm-bindgen",
+ "zeroize",
 ]
 
 [[package]]
@@ -6069,6 +6073,7 @@ dependencies = [
  "ls-core",
  "ls-crypto",
  "ls-diag",
+ "ls-envelope",
  "ls-hooks",
  "ls-http",
  "ls-ipc",
@@ -6090,6 +6095,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "signal-hook",
  "tar",
  "time",

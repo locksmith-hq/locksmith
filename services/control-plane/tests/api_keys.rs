@@ -815,3 +815,74 @@ async fn a_key_makes_a_block_longer_and_never_shorter() {
     assert_eq!(put(key.on(&w), json!({ "duration": "1h" })).await, ever);
     assert!(put(me(), json!({ "duration": "1h" })).await.is_string());
 }
+
+/// The `api_key.ending` notifications `who` has, as text.
+async fn reminders(w: &World, who: &str, org: Uuid) -> Vec<String> {
+    let r = w.as_(who).org(org).get("/v1/notifications").await;
+    let all = r.body["items"].as_array().unwrap();
+    all.iter()
+        .filter(|i| i["kind"] == "api_key.ending")
+        .map(Value::to_string)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_user_hears_30_7_and_1_days_before_their_key_ends() {
+    let w = World::start().await;
+    let alice = w.person("alice").await;
+    let bob = w.person("bob").await;
+    w.plant(alice.org, bob.id, "member").await;
+    let org = alice.org;
+    let key = full(&w, "bob", org).await;
+    let id = w.internal_id(&key.id).await;
+    let set = async |values: &str| {
+        let mut c = w.pg.admin().await;
+        sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
+            "UPDATE api_keys SET {values} WHERE id = '{id}'"
+        )))
+        .execute(&mut c)
+        .await
+        .unwrap();
+    };
+    let told = async || reminders(&w, "bob", org).await;
+    assert!(told().await.is_empty(), "90 days are left");
+
+    // Not one that was made to last this long, one that is replaced or revoked, or while keys are turned off.
+    let ends = "expires_at = now() + interval '20 days'";
+    set(&format!("{ends}, created_at = now()")).await;
+    assert!(told().await.is_empty(), "made for 20 days");
+    let old = "created_at = now() - interval '60 days'";
+    set(&format!("{old}, replaced_by = id")).await;
+    assert!(told().await.is_empty(), "replaced");
+    set("replaced_by = NULL, revoked_at = now()").await;
+    assert!(told().await.is_empty(), "revoked");
+    set("revoked_at = NULL").await;
+    let switch = async |on: bool| {
+        w.as_("alice")
+            .org(org)
+            .put(
+                "/v1/api-keys/settings",
+                json!({ "enabled": on, "max_days": 365 }),
+            )
+            .await
+            .expect(StatusCode::OK);
+    };
+    switch(false).await;
+    assert!(told().await.is_empty(), "turned off");
+    switch(true).await;
+
+    // Each reminder once, however often the inbox is read.
+    for (left, count, words) in [
+        ("20 days", 1, "ends in 20 days"),
+        ("6 days", 2, "ends in 6 days"),
+        ("5 hours", 3, "ends within a day"),
+    ] {
+        set(&format!("expires_at = now() + interval '{left}'")).await;
+        told().await;
+        let all = told().await;
+        assert_eq!(all.len(), count, "{all:?}");
+        assert!(all.iter().any(|n| n.contains(words)), "{all:?}");
+    }
+    // It is the user's own key: the owner is not told.
+    assert!(reminders(&w, "alice", org).await.is_empty());
+}

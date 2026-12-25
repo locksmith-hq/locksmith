@@ -50,11 +50,14 @@ Neither prints a secret, a key's name, a header, a body or an address.
 | `smith export --out <file>` | Write a project's secrets to a new file only you can read (`--format env` or `json`). |
 | `smith import dotenv <file>` | Move the values of a `.env` file into the vault. |
 | `smith run -- <cmd>` | Run a command with project secrets in its environment; output is redacted. |
+| `smith run --server -- <cmd>` | The same with secrets of a Locksmith server, for CI jobs and servers. `--files` gives files instead of values. |
 | `smith env-template` | Print `KEY=` lines (names only) for the keys the binding lists, or for every key of the project and environment you name with `-p` and `-e`. |
 | `smith scan` | Scan files for vault secrets, more than 700 key formats, and passwords and keys known only by the name beside them (names only, never values). |
 | `smith scan --since <commit>` | Scan only what the commits after this one added, for a CI job. |
 | `smith scan --history` | Scan what every commit added. A key that was removed later is still in the history, so replace it. |
+| `smith scan --transcripts` | Scan what Claude Code and Codex wrote down of their sessions on this computer. A key an agent read or printed stays there. Nothing is sent. |
 | `smith scan --report <source>` | In a GitHub Actions job: also tell the workspace where keys were found, never the keys. |
+| `smith scan --report <source> --seal-key <sha256>` | Also send the found keys sealed to the workspace's public key with this SHA-256, so its gateway can tell which stored secret each one is. When the server has another key, nothing is sent sealed. |
 | `smith scan --confidence <level>` | Show findings from this level up: `high`, `medium` (the default) or `low`. |
 | `smith scan --fail-on <level>` | Fail only on findings from this level up; less sure ones are shown all the same. |
 

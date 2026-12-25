@@ -30,6 +30,8 @@ pub enum BindingKind {
     Aws,
     /// Google Cloud access with no stored key (`gcp_binding`).
     Gcp,
+    /// Logins to an SSH server, signed with a key the agent never holds (`ssh_binding`).
+    Ssh,
     /// An upstream MCP server at `/mcp/upstream/{name}` (`mcp_upstream`).
     Mcp,
 }
@@ -41,14 +43,22 @@ impl BindingKind {
             Self::Git => "git",
             Self::Aws => "aws",
             Self::Gcp => "gcp",
+            Self::Ssh => "ssh",
             Self::Mcp => "mcp",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        [Self::Http, Self::Git, Self::Aws, Self::Gcp, Self::Mcp]
-            .into_iter()
-            .find(|k| k.as_str() == s)
+        [
+            Self::Http,
+            Self::Git,
+            Self::Aws,
+            Self::Gcp,
+            Self::Ssh,
+            Self::Mcp,
+        ]
+        .into_iter()
+        .find(|k| k.as_str() == s)
     }
 }
 
@@ -616,6 +626,75 @@ impl GcpSpec {
     }
 }
 
+fn ssh_port() -> u16 {
+    22
+}
+
+/// One server and one user on it. Both keys are public.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SshSpec {
+    /// The private key, Ed25519, in OpenSSH's format.
+    secret_id: String,
+    host: String,
+    #[serde(default = "ssh_port")]
+    port: u16,
+    user: String,
+    /// The server's own key, as `ssh-keyscan` shows it: a login is signed for the server that has it and for no other.
+    host_key: String,
+    /// The public half of the private key.
+    public_key: String,
+}
+
+impl SshSpec {
+    fn checked(mut self) -> Result<Self, ApiError> {
+        self.secret_id = secret_id("spec.secret_id", &self.secret_id)?.to_string();
+        // Both are given to `ssh` as arguments, so neither may look like an option.
+        let word = |s: &str, also: &[u8]| {
+            !s.starts_with('-')
+                && s.bytes().all(|b| {
+                    b.is_ascii_lowercase()
+                        || b.is_ascii_digit()
+                        || matches!(b, b'.' | b'-')
+                        || also.contains(&b)
+                })
+        };
+        // A login is only signed once the audit log has it, so a host the log refuses could never be logged in to.
+        if !word(&self.host, b"")
+            || self.host.ends_with('.')
+            || ls_audit::Host::parse(&self.host).is_err()
+        {
+            return Err(invalid(
+                "spec.host",
+                "must be a lowercase host name or an IPv4 address",
+            ));
+        }
+        if self.port == 0 {
+            return Err(invalid("spec.port", "must be 1 to 65535"));
+        }
+        if !(1..=64).contains(&self.user.len()) || !word(&self.user.to_ascii_lowercase(), b"_@") {
+            return Err(invalid(
+                "spec.user",
+                "must be 1 to 64 letters, digits, `_`, `.`, `@` or hyphens, not starting with a hyphen",
+            ));
+        }
+        self.host_key = ls_ssh::PublicKey::parse(&self.host_key)
+            .map_err(|_| {
+                invalid(
+                    "spec.host_key",
+                    "must be a server's public key: ssh-ed25519, ecdsa-sha2-nistp256 or ssh-rsa of 2048 bits or more",
+                )
+            })?
+            .to_string();
+        self.public_key = ls_ssh::PublicKey::parse(&self.public_key)
+            .ok()
+            .filter(|k| k.kind() == "ssh-ed25519")
+            .ok_or_else(|| invalid("spec.public_key", "must be an ssh-ed25519 public key"))?
+            .to_string();
+        Ok(self)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Decision {
@@ -728,6 +807,10 @@ pub fn parse(kind: BindingKind, spec: Map<String, Value>) -> Result<Spec, ApiErr
             let mut out = stored(&s, &s.secret_id)?;
             out.cloud_role = true;
             Ok(out)
+        }
+        BindingKind::Ssh => {
+            let s = shaped::<SshSpec>(kind, v)?.checked()?;
+            stored(&s, &s.secret_id)
         }
         BindingKind::Mcp => {
             let s = shaped::<McpSpec>(kind, v)?.checked()?;
@@ -956,6 +1039,53 @@ mod tests {
         });
         change(&mut spec);
         check(BindingKind::Aws, spec)
+    }
+
+    #[test]
+    fn an_ssh_binding_names_one_server_one_user_and_two_public_keys() {
+        const ED: &str =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH";
+        let spec = json!({
+            "secret_id": SECRET, "host": "web-1.example.com", "user": "deploy",
+            "host_key": format!("{ED} root@web-1"), "public_key": format!("  {ED} agent"),
+        });
+        // Comments go, and the port is said.
+        assert_eq!(
+            check(BindingKind::Ssh, spec.clone()).unwrap(),
+            json!({
+                "secret_id": SECRET, "host": "web-1.example.com", "port": 22, "user": "deploy",
+                "host_key": ED, "public_key": ED,
+            })
+        );
+        let ecdsa = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBA";
+        for (field, bad) in [
+            ("secret_id", json!("x")),
+            ("host", json!("")),
+            ("host", json!("-oProxyCommand=id")),
+            ("host", json!("web 1")),
+            ("host", json!("web/1")),
+            ("port", json!(0)),
+            ("user", json!("")),
+            ("user", json!("-l")),
+            ("user", json!("a b")),
+            ("user", json!("a".repeat(65))),
+            ("host_key", json!("web-1")),
+            ("host_key", json!(ecdsa)),
+            ("public_key", json!("ssh-rsa AAAA")),
+        ] {
+            let mut s = spec.clone();
+            s[field] = bad.clone();
+            let e = check(BindingKind::Ssh, s).unwrap_err();
+            assert!(
+                e.starts_with(&format!("`spec.{field}`")),
+                "{field} {bad}: {e}"
+            );
+        }
+        for (field, not) in [("port", json!(70_000)), ("password", json!("x"))] {
+            let mut s = spec.clone();
+            s[field] = not;
+            assert!(check(BindingKind::Ssh, s).is_err(), "{field}");
+        }
     }
 
     #[test]

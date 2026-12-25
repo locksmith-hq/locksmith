@@ -12,6 +12,39 @@ This is containment, not prevention: any code running in a job that matches the 
 a compromised dependency) can use those grants for 15 minutes. Pin the policy tightly and give the
 agent narrow grants.
 
+## Secrets for a deployment
+
+With `trust` instead of `policy`, the job acts as a **service account**, and one command gets the secrets that account
+was given:
+
+```yaml
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: production      # the trust names it; its reviewers approve the job
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@<commit-sha>
+      - uses: locksmith-hq/locksmith/integrations/github-action@<commit-sha>
+        with:
+          smith-version: "<version>"
+          trust: lst_REPLACE_WITH_THE_TRUST_HANDLE
+          control-plane-url: https://locksmith.example.com
+      - run: smith run --server --project shop --env production -- ./deploy.sh
+```
+
+- The values exist only while that command runs. No later step has them, and nothing is written to `GITHUB_ENV`
+  except the account's trust and the server's address.
+- Name the secrets the command needs, with `--only` or the `keys` of `.locksmith.toml`. Without either it gets every
+  secret of the environment the account was given, so whoever may add one there can set a variable in this job.
+- The command, and any code it runs, can read them. **Run an AI agent in a different job**, without the environment
+  the trust names: the same job has the same access.
+- `control-plane-url` is the server's own address, the one the trust shows. The identity token is made for it.
+
+The rest of this page is about `policy`, which logs the job in as an agent.
+
 ## Requirements
 
 - The job needs `permissions: id-token: write`. Without it the runner does not provide

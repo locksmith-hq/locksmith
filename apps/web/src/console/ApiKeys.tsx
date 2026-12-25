@@ -215,7 +215,7 @@ function KeyTable({
   items: ApiKeyView[] | null;
   /** What a replacement may be given; without it nothing is replaced here. */
   rules?: ApiKeyRules | null;
-  /** Whose key it is gets a column, and only revoking is offered: a key's text belongs to its user. */
+  /** Whose key it is gets a column, and only revoking is offered: a key's text belongs to whoever uses it. */
   everyone?: boolean;
   empty: React.ReactNode;
   onRevoked: (id: string) => void;
@@ -243,7 +243,9 @@ function KeyTable({
         </code>
       </span>
     ),
-    user: emailOfUser(k.user_id) ?? (isLive() ? "Former user" : "tomer@acme.example"),
+    owner: k.service_account_id
+      ? "A service account"
+      : ((k.user_id && emailOfUser(k.user_id)) ?? (isLive() ? "Former user" : "tomer@acme.example")),
     access: (
       <span className="flex flex-col">
         <span>{accessText(k)}</span>
@@ -279,7 +281,7 @@ function KeyTable({
       <DataTable
         columns={[
           { key: "name", label: "Name" },
-          ...(everyone ? [{ key: "user", label: "User" }] : []),
+          ...(everyone ? [{ key: "owner", label: "Belongs to" }] : []),
           { key: "access", label: "Access" },
           { key: "used", label: "Last used" },
           { key: "ends", label: "Expires" },

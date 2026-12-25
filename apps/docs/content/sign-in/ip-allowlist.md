@@ -15,9 +15,10 @@ workspace.
 | Covered | Not covered |
 |---|---|
 | Users in the console | Agents. Each access key has an IP allow-list of its own, set when you add the agent |
-| The API, with a user's sign-in | Agent requests through the gateway |
-| The command line, signed in as a user | SCIM provisioning, which uses its own token |
-| AI apps a user authorized on the workspace | Share links, which open for anyone who has one |
+| The API, with a user's sign-in or API key | API keys of service accounts. Each key has allowed addresses of its own |
+| The command line, signed in as a user | Agent requests through the gateway |
+| AI apps a user authorized on the workspace | SCIM provisioning, which uses its own token |
+| | Share links, which open for anyone who has one |
 
 A user who is in several workspaces can still open the others.
 

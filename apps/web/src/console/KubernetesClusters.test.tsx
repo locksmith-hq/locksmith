@@ -53,6 +53,13 @@ test("adding a cluster shows its token once, and no command holds the token", as
   expect(screen.getByText("Dev cluster")).toBeTruthy();
 });
 
+test("a cluster shows when it last pulled", async () => {
+  const last_pulled_at = new Date(Date.now() - 2 * 3600_000 - 60_000).toISOString();
+  fake.listClusters.mockResolvedValueOnce([{ ...cluster, last_pulled_at } as never]);
+  render(<KubernetesClusters project="billing" say={vi.fn()} />);
+  expect(await screen.findByText("2h ago")).toBeTruthy();
+});
+
 test("a cluster is removed after a confirmation", async () => {
   const say = vi.fn();
   render(<KubernetesClusters project="billing" say={say} />);

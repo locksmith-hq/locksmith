@@ -3,7 +3,6 @@
 
 use crate::error::{Kind, Result, err};
 use crate::session::Session;
-use secrecy::ExposeSecret;
 use serde::Deserialize;
 use std::io::{BufRead, BufReader};
 use std::sync::Arc;
@@ -78,7 +77,7 @@ fn read(
         let mut req = http
             .0
             .get(format!("{}/v1/live/stream", pass.server))
-            .bearer_auth(pass.token.expose_secret())
+            .headers(pass.headers()?)
             .header("accept", "text/event-stream");
         if let Some(w) = &pass.workspace {
             req = req.header("x-locksmith-org", w);

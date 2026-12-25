@@ -23,6 +23,13 @@ inputs:
       known format) or low. The others are noted on their lines and reported.
     default: high
 
+  seal-key-sha256:
+    description: >-
+      The SHA-256 of the workspace's public key, as the console wrote it in the workflow. With it, the job sends the
+      found keys sealed to that key, so the gateway can tell which stored secret each one is. Without it, no key leaves
+      the job in any form.
+    default: ""
+
 runs:
   using: composite
   steps:
@@ -58,6 +65,7 @@ runs:
       env:
         SOURCE: ${{ inputs.source }}
         FAIL_ON: ${{ inputs.fail-on }}
+        SEAL_KEY: ${{ inputs.seal-key-sha256 }}
         LOCKSMITH_CONTROL_PLANE_URL: ${{ inputs.control-plane-url }}
         EVENT: ${{ github.event_name }}
         BASE: ${{ github.event.pull_request.base.sha }}
@@ -79,4 +87,5 @@ runs:
         how=(--history)
         # After a force push the commit before is gone: everything is read then.
         if [ -n "$since" ] && git cat-file -e "$since^{commit}" 2>/dev/null; then how=(--since "$since"); fi
+        if [ -n "$SEAL_KEY" ]; then how+=(--seal-key "$SEAL_KEY"); fi
         "${RUNNER_TEMP:?}/locksmith-smith/smith" scan --report "$SOURCE" --fail-on "$FAIL_ON" "${how[@]}"

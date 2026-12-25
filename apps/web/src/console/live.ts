@@ -35,6 +35,10 @@ import {
   type KmsGrant,
   type KmsKey,
   type KubernetesCluster,
+  type ServiceAccount,
+  type ServiceAccountGrant,
+  type ServiceAccountTrust,
+  type Trusted,
   type KmsKeyUpdate,
   type KmsDefaults,
   type KmsKeyVersion,
@@ -229,6 +233,20 @@ export const projectIdOf = (name: string): string | undefined => ids.project.get
 export const projectNameOf = (id: string): string | undefined => {
   for (const [name, v] of ids.project) if (v === id) return name;
   return undefined;
+};
+/** Secrets a service account may read: one, or every secret of an environment (`secretId` null). */
+export interface AccountAccess {
+  id: string;
+  project: string;
+  env: string;
+  secretId: string | null;
+  includesRestricted: boolean;
+  active: boolean;
+  expiresAt: string;
+}
+export type GiveAccountAccess = Pick<AccountAccess, "project" | "env" | "secretId" | "includesRestricted"> & {
+  /** Null for the longest the API allows. */
+  expiresAt: string | null;
 };
 /** A Kubernetes cluster that pulls an environment, with the environment's name. */
 export type LiveCluster = KubernetesCluster & { env: string };
@@ -434,7 +452,7 @@ function pinnedSealKey(): string {
 
 // Loaded on first use: the sealing code is WebAssembly that most pages never need. One import for the page's life.
 let sealer: Promise<typeof import("@locksmith/seal")> | undefined;
-const loadSealer = () =>
+export const loadSealer = () =>
   (sealer ??= import("@locksmith/seal").catch((e: unknown) => {
     sealer = undefined;
     throw e;
@@ -1076,6 +1094,39 @@ export const remote = {
     list(1);
     return s.id;
   },
+  /**
+   * An SSH server agents log in to: its private key as a secret, sealed in this browser, and the binding that says which
+   * server and user it is for. Without the binding the key would be of no use, so it is deleted again if that fails.
+   * `waits`: changes need approval here, so the key has no value until someone approves it.
+   */
+  async addSshServer(project: string, env: string, name: string, file: string, binding: NewGatewayBinding) {
+    let waits = false;
+    let secretId: string | undefined;
+    try {
+      secretId = await remote.addSecret(project, env, name, file);
+    } catch (e) {
+      secretId = seed.secrets.find((s) => s.project === project && s.env === env && s.name === name)?.id;
+      if (!waitsForApproval(e) || !secretId) throw e;
+      waits = true;
+    }
+    try {
+      const spec = { ...binding.spec, secret_id: secretId };
+      return { id: secretId, waits, binding: await api!.createGatewayBinding({ ...binding, spec }) };
+    } catch (e) {
+      const left = await api!.deleteSecret(id("project", project), id("env", `${project}/${env}`), secretId).then(
+        () => false,
+        () => true,
+      );
+      // The key is still stored: it stays in the list, and the user must delete it before trying the name again.
+      if (left)
+        throw new Error(
+          `${e instanceof Error ? e.message : "Saving the server failed."} The secret ${name} with its key could not be removed: delete it, then add the server again.`,
+          { cause: e },
+        );
+      seed.secrets.splice(0, seed.secrets.length, ...seed.secrets.filter((s) => s.id !== secretId));
+      throw e;
+    }
+  },
   /** A cloud role: a secret with no value. Returns its id, which is also the external ID its role requires. */
   async addCloudRole(project: string, env: string, name: string) {
     const s = await api!.createSecret(id("project", project), id("env", `${project}/${env}`), {
@@ -1237,8 +1288,8 @@ export const remote = {
     return api!.checkConnection(connectionId);
   },
   /** A picker's choices for a sync's target field, listed through the connection. */
-  connectionOptions(connectionId: string, field: string): Promise<ConnectionChoice[]> {
-    return api!.connectionOptions(connectionId, field);
+  connectionOptions(connectionId: string, field: string, repository?: string): Promise<ConnectionChoice[]> {
+    return api!.connectionOptions(connectionId, field, repository);
   },
   /** A project's Kubernetes clusters, each with its environment's name. */
   async listClusters(project: string): Promise<LiveCluster[]> {
@@ -1269,6 +1320,52 @@ export const remote = {
   },
   removeCluster(clusterId: string): Promise<void> {
     return api!.removeKubernetesCluster(clusterId);
+  },
+  serviceAccounts(): Promise<ServiceAccount[]> {
+    return api!.listServiceAccounts();
+  },
+  createServiceAccount(name: string): Promise<ServiceAccount> {
+    return api!.createServiceAccount(name);
+  },
+  renameServiceAccount(accountId: string, name: string): Promise<ServiceAccount> {
+    return api!.renameServiceAccount(accountId, name);
+  },
+  pauseServiceAccount(accountId: string, paused: boolean): Promise<ServiceAccount> {
+    return api!.setServiceAccountPaused(accountId, paused);
+  },
+  deleteServiceAccount(accountId: string): Promise<void> {
+    return api!.deleteServiceAccount(accountId);
+  },
+  serviceAccountTrusts(accountId: string): Promise<ServiceAccountTrust[]> {
+    return api!.listServiceAccountTrusts(accountId);
+  },
+  /** The API wants a code entered in the last few minutes: whoever it lets in reads what the account was given. */
+  addServiceAccountTrust(accountId: string, trusted: Trusted): Promise<ServiceAccountTrust> {
+    return withFreshCode(() => api!.createServiceAccountTrust(accountId, trusted));
+  },
+  removeServiceAccountTrust(accountId: string, trustId: string): Promise<void> {
+    return api!.deleteServiceAccountTrust(accountId, trustId);
+  },
+  /** What a service account may read, by the names the console shows. */
+  async serviceAccountAccess(accountId: string): Promise<AccountAccess[]> {
+    return (await api!.listServiceAccountGrants(accountId)).map(toAccountAccess);
+  },
+  /** The API wants a code entered in the last few minutes: it lets something read values. */
+  async giveServiceAccountAccess(accountId: string, give: GiveAccountAccess): Promise<AccountAccess> {
+    return toAccountAccess(
+      await withFreshCode(() =>
+        api!.giveServiceAccountGrant(accountId, {
+          project_id: id("project", give.project),
+          environment_id: id("env", `${give.project}/${give.env}`),
+          secret_id: give.secretId,
+          includes_restricted: give.includesRestricted,
+          expires_at: give.expiresAt,
+        }),
+      ),
+    );
+  },
+  removeServiceAccountAccess(accountId: string, accessId: string): Promise<void> {
+    return api!.removeServiceAccountGrant(accountId, accessId);
   },
   /** A project's syncs, each with its environment's name. */
   async listSyncs(project: string): Promise<(Sync & { env: string })[]> {
@@ -1842,6 +1939,19 @@ const nameOf = (map: Map<string, string>, value: string) => [...map].find(([, v]
 const envName = (project: string, envId: string | null | undefined) =>
   envId ? (nameOf(ids.env, envId) ?? `${project}/${envId}`).split("/").slice(1).join("/") : null;
 
+function toAccountAccess(g: ServiceAccountGrant): AccountAccess {
+  const project = nameOf(ids.project, g.project_id) ?? g.project_id;
+  return {
+    id: g.id,
+    project,
+    env: envName(project, g.environment_id) ?? g.environment_id,
+    secretId: g.secret_id ?? null,
+    includesRestricted: g.includes_restricted,
+    active: g.active,
+    expiresAt: g.expires_at,
+  };
+}
+
 /** An agent's grant on a whole environment or project as the Grants page keeps it. */
 function toAgentScope(a: AgentScopeGrant): seed.AgentScopeGrant {
   const project = nameOf(ids.project, a.project_id) ?? a.project_id;
@@ -2050,7 +2160,9 @@ export const signOutOtherDevices = () => api!.send<unknown>("POST", "/v1/me/devi
 /** A user's API key, as `GET /v1/api-keys` lists it: never its text. */
 export interface ApiKeyView {
   id: string;
-  user_id: string;
+  /** The user it acts as; a service account's key has `service_account_id` instead. */
+  user_id?: string;
+  service_account_id?: string;
   name: string;
   prefix: string;
   last4: string;

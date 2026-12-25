@@ -225,7 +225,7 @@ export function KubernetesClusters({ project, say }: { project: string; say: (no
                 <TableCell className="font-medium">{k.name}</TableCell>
                 <TableCell>{k.env}</TableCell>
                 <TableCell className="text-sm text-muted-foreground">
-                  {k.last_pulled_at ? ago(Date.parse(k.last_pulled_at)) : "Never"}
+                  {k.last_pulled_at ? ago(Date.parse(k.last_pulled_at) / 1000) : "Never"}
                 </TableCell>
                 <TableCell className="text-right">
                   <RowActions name={k.name} actions={[{ label: "Remove", run: () => setRemoving(k), danger: true }]} />

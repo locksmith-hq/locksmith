@@ -14,6 +14,9 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ls-envelope = { path = "../ls-envelope", default-features = false }
+# The key of an SSH server agents log in to: made here, so its private half is only ever sent sealed.
+ls-ssh = { path = "../ls-ssh" }
+zeroize = "1.9.1"
 # The JavaScript boundary; the CLI that generates the glue (`scripts/seal-wasm.sh`) pins the same version.
 wasm-bindgen = "=0.2.130"
 

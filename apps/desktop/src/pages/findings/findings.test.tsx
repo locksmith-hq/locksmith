@@ -190,6 +190,16 @@ test.each([
   expect(within(await screen.findByRole("dialog", { name: title })).getByText(says)).toBeVisible();
 });
 
+test("a workspace with no project says so instead of offering empty pickers", async () => {
+  answers["/v1/projects"] = { items: [] };
+  act(() => show(found));
+  render(<Page />);
+  await userEvent.click(await screen.findByRole("button", { name: "Move to workspace" }));
+  expect(await screen.findByText("No projects yet")).toBeVisible();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Move key" })).toBeNull();
+});
+
 test("projects that cannot be read say why", async () => {
   delete answers["/v1/projects"];
   act(() => show(found));

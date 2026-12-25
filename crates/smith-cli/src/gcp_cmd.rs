@@ -385,7 +385,7 @@ impl Server {
 }
 
 /// `NO_PROXY` with the loopback address, so a proxy never carries the request for a token.
-fn no_proxy(current: Option<&str>) -> String {
+pub(crate) fn no_proxy(current: Option<&str>) -> String {
     match current.map(str::trim).filter(|v| !v.is_empty()) {
         Some(v) => format!("{v},127.0.0.1"),
         None => "127.0.0.1".to_owned(),

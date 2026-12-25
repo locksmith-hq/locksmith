@@ -2,6 +2,8 @@ target/
 node_modules/
 dist/
 !crates/locksmithd/dist/
+# The programs scripts/desktop-package.sh puts in the desktop app's packages.
+apps/desktop/src-tauri/binaries/
 .DS_Store
 .env
 .env.*

@@ -731,6 +731,9 @@ pub(crate) async fn revoke_ended_with_giver(
     Ok(())
 }
 
+/// A grant's id, its agent and project, and the user or the service account that gave it.
+type GivenGrant = (Uuid, Uuid, Uuid, Option<Uuid>, Option<Uuid>);
+
 /// Revoke the agent grants into production that their giver could not give now (security review 2026-12-11, M1).
 /// Someone who does not manage a project may give an agent identity keys, or a whole environment, that are not in
 /// production; once the environment is tagged production, or `protect_production` is switched on, those grants would
@@ -742,7 +745,9 @@ pub(crate) async fn revoke_ended_with_giver(
 /// The giver is judged by their role *now*, as the owner chose ("revoke grants from people who don't manage the
 /// project now"): a grant a manager gave stays only while they still manage the project or are still in the
 /// workspace. So re-tagging, or switching the policy off and on, also ends production grants from a removed or
-/// demoted manager; a manager gives them again in one step. Grants are never revoked while the policy stays as it is.
+/// demoted manager; a manager gives them again in one step. A service account is judged the same way, by the access it
+/// has now: it must still manage agents and change production, and be neither paused nor deleted. Grants are never
+/// revoked while the policy stays as it is.
 pub async fn revoke_unmanaged_production_grants(
     c: &mut PgConnection,
     source: Arc<dyn ProjectAccessSource>,
@@ -752,22 +757,32 @@ pub async fn revoke_unmanaged_production_grants(
     if !enabled(c, PolicyKey::ProtectProduction).await? {
         return Ok(0);
     }
-    // (grant, agent, project, giver) into production environments (a key there, or a whole environment there), service
-    // agents only: an agent with no person, by the same rule as [`agent_person`], read here for every grant at once.
-    let rows: Vec<(Uuid, Uuid, Uuid, Uuid)> = sql::query_as(
-        "SELECT g.id, g.agent_id, g.project_id, g.created_by FROM agent_grants g \
+    // (grant, agent, project, the user or the service account that gave it) into production environments (a key there,
+    // or a whole environment there), service agents only: an agent with no person, by the same rule as [`agent_person`], read here for every grant at once.
+    let rows: Vec<GivenGrant> = sql::query_as(
+        "SELECT g.id, g.agent_id, g.project_id, g.created_by, g.created_by_account FROM agent_grants g \
          JOIN environments e ON e.org_id = g.org_id AND e.id = g.environment_id \
-         WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) AND g.created_by IS NOT NULL \
+         WHERE e.production AND ($1::uuid IS NULL OR e.id = $1) \
+           AND (g.created_by IS NOT NULL OR g.created_by_account IS NOT NULL) \
            AND (SELECT a.owner_user_id FROM agents a WHERE a.id = g.agent_id) IS NULL",
     )
     .bind(environment)
     .fetch_all(&mut *c)
     .await?;
-    let mut scopes: BTreeMap<Uuid, Option<(Caller, ProjectScope)>> = BTreeMap::new();
+    let mut scopes: BTreeMap<_, Option<(Caller, ProjectScope)>> = BTreeMap::new();
     let mut revoked = 0;
-    for (grant_id, agent_id, project_id, giver) in rows {
+    for (grant_id, agent_id, project_id, user, account) in rows {
+        let giver = (user, account);
         if let std::collections::btree_map::Entry::Vacant(e) = scopes.entry(giver) {
-            let found = match person_caller(c, org_id, giver).await? {
+            let caller = match giver {
+                (Some(user), _) => person_caller(c, org_id, user).await?,
+                (None, Some(account)) => crate::api_keys::account_caller(c, org_id, account)
+                    .await?
+                    .filter(|(access, _)| access.agents)
+                    .map(|(_, caller)| caller),
+                (None, None) => None,
+            };
+            let found = match caller {
                 Some(caller) => {
                     let scope = Access::for_caller(source.clone(), caller).scope(c).await?;
                     Some((caller, scope))

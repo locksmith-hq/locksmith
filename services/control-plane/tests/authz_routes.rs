@@ -198,7 +198,7 @@ fn lock() -> String {
         }
     }
     text.push_str(
-        "\n# What an API key may call, by what the key must have. `Agents` and `SendOut` are given to no key yet.\n",
+        "\n# What an API key may call, by what the key must have. `Agents` is a service account's with `manage_agents`; `SendOut` is given to no key yet.\n",
     );
     for (rule, ops) in RULES {
         text.push_str(&format!("\n{rule:?}\n"));

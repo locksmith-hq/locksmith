@@ -1,0 +1,33 @@
+{
+  "bundle": {
+    "active": true,
+    "publisher": "Locksmith",
+    "homepage": "https://withlocksmith.com",
+    "license": "Apache-2.0",
+    "category": "DeveloperTool",
+    "shortDescription": "What agents do on this computer",
+    "longDescription": "See what the agents on this computer do, answer their requests, and find keys left in files.",
+    "externalBin": ["binaries/smith", "binaries/locksmith-mcp"],
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "depends": ["pkexec | policykit-1"],
+        "files": {
+          "/usr/share/polkit-1/actions/dev.locksmith.desktop.policy": "src/presence/dev.locksmith.desktop.policy",
+          "/usr/lib/locksmith/approve": "src/presence/approve.sh"
+        }
+      },
+      "rpm": {
+        "depends": ["/usr/bin/pkexec"],
+        "files": {
+          "/usr/share/polkit-1/actions/dev.locksmith.desktop.policy": "src/presence/dev.locksmith.desktop.policy",
+          "/usr/lib/locksmith/approve": "src/presence/approve.sh"
+        }
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.3",
+      "signingIdentity": "-"
+    }
+  }
+}

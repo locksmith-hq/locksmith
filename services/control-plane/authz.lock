@@ -135,12 +135,16 @@ agents.others (Reserved)
 
 service_accounts.manage (Reserved)
   route create_service_account
+  route create_service_account_trust
   route delete_service_account
+  route delete_service_account_trust
   route get_service_account
+  route list_service_account_trusts
   route list_service_accounts
   route pause_service_account
   route rename_service_account
   route resume_service_account
+  check api/service_account_trusts.rs 3
   check api/service_accounts.rs 6
 
 mcp.rules (Grantable)

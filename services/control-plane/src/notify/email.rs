@@ -61,6 +61,8 @@ struct Parts {
     head: String,
     code: String,
     row: String,
+    /// A numbered step, in place of a row.
+    step: String,
     middle: String,
     action: String,
     tail: String,
@@ -251,11 +253,23 @@ fn preview(body: &str, p: &Preview) -> (String, String) {
 
 /// The HTML of one email, with the button "Open in Locksmith".
 pub fn html(c: &Content) -> String {
-    html_with(c, OPEN, None, false)
+    html_with(c, OPEN, None, Extra::default())
+}
+
+/// The HTML of one email whose button says `button`, for a private build's own emails.
+pub fn html_saying(c: &Content, button: &str) -> String {
+    html_with(c, button, None, Extra::default())
+}
+
+/// What an email may have beside its words.
+#[derive(Debug, Clone, Copy, Default)]
+struct Extra {
+    failed: bool,
+    steps: bool,
 }
 
 /// The HTML of one email whose button says `button`, with a one-time code shown large when it has one.
-fn html_with(c: &Content, button: &str, code: Option<&str>, failed: bool) -> String {
+fn html_with(c: &Content, button: &str, code: Option<&str>, extra: Extra) -> String {
     let t = template();
     let parts = c.tone.parts();
     let mut code_block = String::new();
@@ -288,7 +302,7 @@ fn html_with(c: &Content, button: &str, code: Option<&str>, failed: bool) -> Str
             ("@@LS_PREVIEW@@", &line),
             ("@@LS_ICON@@", &icon),
             ("@@LS_PRODUCT@@", &escape(&c.product)),
-            ("@@LS_FAILED@@", if failed { &t.failed } else { "" }),
+            ("@@LS_FAILED@@", if extra.failed { &t.failed } else { "" }),
             ("@@LS_TITLE@@", &escape(&c.title)),
             ("@@LS_BODY@@", &escape(&c.body)),
             ("@@LS_CODE@@", &code_block),
@@ -297,7 +311,7 @@ fn html_with(c: &Content, button: &str, code: Option<&str>, failed: bool) -> Str
     for (label, value) in &c.rows {
         fill(
             &mut out,
-            &parts.row,
+            if extra.steps { &parts.step } else { &parts.row },
             &[
                 ("@@LS_LABEL@@", &escape(label)),
                 ("@@LS_VALUE@@", &escape(value)),
@@ -334,6 +348,8 @@ pub struct Message {
     pub code: Option<String>,
     /// Something is broken and stays so until someone acts: a red warning sign before the title.
     pub failed: bool,
+    /// The rows are steps to take: a number and what to do.
+    pub steps: bool,
 }
 
 impl Message {
@@ -345,6 +361,7 @@ impl Message {
             button,
             code: None,
             failed: false,
+            steps: false,
         }
     }
 
@@ -378,6 +395,27 @@ impl Message {
         self
     }
 
+    /// The same email with numbered steps under its body.
+    pub fn with_steps(mut self, steps: &[&str]) -> Self {
+        self.content.rows = (1..)
+            .zip(steps)
+            .map(|(n, step)| (n.to_string(), (*step).to_owned()))
+            .collect();
+        self.steps = true;
+        self
+    }
+
+    /// The same email about something in `workspace`, which its text names first.
+    pub fn in_workspace(mut self, workspace: &str) -> Self {
+        self.content.workspace = workspace.to_owned();
+        self
+    }
+
+    pub fn with_tone(mut self, tone: Tone) -> Self {
+        self.content.tone = tone;
+        self
+    }
+
     /// The same email with a button that says `button` and goes to `href`; no button without an address.
     pub fn with_button(mut self, button: &'static str, href: Option<String>) -> Self {
         self.button = button;
@@ -401,7 +439,8 @@ impl Message {
         }
         for (label, value) in &c.rows {
             // One line each: a name with a line break in it must not read as another detail.
-            text.push_str(&format!("{label}: {}\n", one_line(value)));
+            let mark = if self.steps { "." } else { ":" };
+            text.push_str(&format!("{label}{mark} {}\n", one_line(value)));
         }
         if let Some(href) = &c.href {
             text.push_str(&format!("\n{}: {href}\n", self.button));
@@ -416,7 +455,10 @@ impl Message {
                 &self.content,
                 self.button,
                 self.code.as_deref(),
-                self.failed,
+                Extra {
+                    failed: self.failed,
+                    steps: self.steps,
+                },
             ),
             text: self.text(),
             inline: images(&self.content, self.failed),
@@ -579,6 +621,12 @@ pub(super) fn object_label(p: &Payload) -> &'static str {
         | Kind::AgentSignInEnding
         | Kind::AgentApprovalRequested
         | Kind::AgentApprovalDecided
+        | Kind::SignInRulesChanged
+        | Kind::SignInRulesReset
+        | Kind::SsoConnectionAdded
+        | Kind::SsoConnectionChanged
+        | Kind::SsoConnectionRemoved
+        | Kind::SsoSettingsChanged
         | Kind::Test => "Agent",
     }
 }
@@ -586,6 +634,12 @@ pub(super) fn object_label(p: &Payload) -> &'static str {
 /// What the button of a notification's email says.
 pub(super) fn button(kind: Kind) -> &'static str {
     match kind {
+        Kind::SignInRulesChanged | Kind::SignInRulesReset | Kind::SsoSettingsChanged => {
+            "Review the rules"
+        }
+        Kind::SsoConnectionAdded | Kind::SsoConnectionChanged | Kind::SsoConnectionRemoved => {
+            "Review the connection"
+        }
         Kind::McpRequestOpened | Kind::AgentApprovalRequested => "Review the request",
         Kind::SecretChangeRequested => "Review the change",
         _ => OPEN,
@@ -601,6 +655,16 @@ fn footer(p: &Payload) -> String {
         }
         Kind::Test => {
             return "You get this email because you asked Locksmith to send a test.".to_owned();
+        }
+        Kind::SignInRulesChanged
+        | Kind::SignInRulesReset
+        | Kind::SsoConnectionAdded
+        | Kind::SsoConnectionChanged
+        | Kind::SsoConnectionRemoved
+        | Kind::SsoSettingsChanged => {
+            return "You get this email because you own this workspace in Locksmith. Every owner is told when the \
+                    way users sign in changes, and this cannot be turned off."
+                .to_owned();
         }
         Kind::ApiKeyShortened => {
             return "You get this email because this API key is yours, and it cannot be turned off.".to_owned();
@@ -725,6 +789,7 @@ fn message_for(
         button: button(p.kind),
         code: None,
         failed,
+        steps: false,
     }
 }
 
@@ -743,6 +808,8 @@ mod tests {
         code: Option<String>,
         #[serde(default)]
         failed: bool,
+        #[serde(default)]
+        steps: bool,
     }
 
     #[derive(Deserialize)]
@@ -762,7 +829,10 @@ mod tests {
                 &s.input.content,
                 button,
                 s.input.code.as_deref(),
-                s.input.failed,
+                Extra {
+                    failed: s.input.failed,
+                    steps: s.input.steps,
+                },
             );
             assert!(
                 ours == s.html,

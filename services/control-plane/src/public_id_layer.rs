@@ -16,7 +16,7 @@
 //! where it was, so a test that reaches it fails; a release build logs where it was and sends it.
 //!
 //! Left alone: `/internal` (service calls name rows by uuid), the OAuth flows and the token endpoints machines call
-//! (`/v1/oauth`, `/v1/agent-tokens`, `/v1/workload-tokens`), the `/mcp` endpoint, the ledger copy
+//! (`/v1/oauth`, `/v1/agent-tokens`, `/v1/workload-tokens`, `/v1/service-account-tokens`), the `/mcp` endpoint, the ledger copy
 //! (`/v1/audit/ledger`, owners and admins only), whose chain digests cover the ids the ledger holds, and the
 //! diagnostics logs (`/v1/admin/diagnostics/`, owners and admins of a self-hosted install), which are operational text. The uuids sealing binds a value
 //! to travel as base64 (`*_ref` fields), which this layer neither reads nor changes.
@@ -44,6 +44,7 @@ pub fn applies(path: &str) -> bool {
         && !path.starts_with("/v1/oauth")
         && path != "/v1/agent-tokens"
         && path != "/v1/workload-tokens"
+        && path != "/v1/service-account-tokens"
         && path != "/v1/scan/jobs"
         && path != "/v1/scan/reports"
         // The ledger copy: its digests cover the ledger's own ids, so they stay as they are.

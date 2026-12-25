@@ -1,6 +1,6 @@
 // The panel under the menu bar icon (`src-tauri/src/panel`): who works on this computer now, the request that waits, and
 // the way to the window. A webview of its own, with fewer rights than the window.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppearance } from "@locksmith-hq/ui/appearance";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
@@ -24,43 +24,46 @@ function Waiting() {
   const [picked, setPicked] = useState<Approval>();
   const next = data?.find((a) => a.id !== picked?.id);
   const waits = !!data?.some((a) => a.id === picked?.id);
+  const answered = useRef(false);
   useEffect(() => {
-    // The panel was closed and opened again: an answered request is old news.
-    const back = () => !waits && setPicked(undefined);
-    window.addEventListener("focus", back);
-    return () => window.removeEventListener("focus", back);
-  }, [waits]);
-  if (error) {
-    return (
-      <Alert variant="destructive">
-        <AlertDescription>{error}</AlertDescription>
-      </Alert>
-    );
-  }
-  if (!data) return <Loader label="Loading approvals" />;
+    answered.current = !!picked && !!data && !waits;
+  });
+  // Opened again: an answered request is old news. Never while the panel stays open, where another request with its own
+  // buttons would come under the pointer.
+  useEffect(() => on("panel-opened", () => answered.current && setPicked(undefined)), []);
+  // Beside what is open, never in its place: a failed refresh must not hide what became of a request.
+  const failed = error && (
+    <Alert variant="destructive">
+      <AlertDescription>{error}</AlertDescription>
+    </Alert>
+  );
+  if (!data) return failed || <Loader label="Loading approvals" />;
   if (!picked && next) setPicked(next);
-  if (!picked) return <p className="text-sm text-muted-foreground">Nothing is waiting for you.</p>;
+  if (!picked) return failed || <p className="text-sm text-muted-foreground">Nothing is waiting for you.</p>;
   const others = data.length - (waits ? 1 : 0);
   return (
-    <section aria-label="Waiting for you" className="grid gap-4 rounded-lg border border-border bg-card p-4">
-      <Answer key={picked.id} approval={picked} waits={waits} onDone={again} />
-      {!waits && next && (
-        <Button type="button" size="sm" className="justify-self-start" onClick={() => setPicked(next)}>
-          Next request
-        </Button>
-      )}
-      {waits && others > 0 && (
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="justify-self-start px-0"
-          onClick={() => open("approvals")}
-        >
-          {others === 1 ? "1 more is waiting" : `${others} more are waiting`}
-        </Button>
-      )}
-    </section>
+    <>
+      {failed}
+      <section aria-label="Waiting for you" className="grid gap-4 rounded-lg border border-border bg-card p-4">
+        <Answer key={picked.id} approval={picked} waits={waits} onDone={again} />
+        {!waits && next && (
+          <Button type="button" size="sm" className="justify-self-start" onClick={() => setPicked(next)}>
+            Next request
+          </Button>
+        )}
+        {waits && others > 0 && (
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="justify-self-start px-0"
+            onClick={() => open("approvals")}
+          >
+            {others === 1 ? "1 more is waiting" : `${others} more are waiting`}
+          </Button>
+        )}
+      </section>
+    </>
   );
 }
 

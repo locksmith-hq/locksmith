@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{
-    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, Wry,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalRect, PhysicalSize,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, Wry,
 };
 
 const LABEL: &str = "panel";
@@ -159,6 +159,8 @@ fn show(
         let at = place(anchor, area, SIZE.to_physical(scale), MARGIN * scale);
         panel.set_position(at)?;
     }
+    // Not the webview's own `focus`: that comes back after the system's question too.
+    panel.emit_to(LABEL, "panel-opened", ())?;
     panel.show()?;
     panel.set_focus()
 }

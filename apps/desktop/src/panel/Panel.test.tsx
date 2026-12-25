@@ -17,12 +17,15 @@ let session: Session;
 let agents: Agent[] | null;
 let list: { status: number; body: unknown };
 let calls: [string, unknown][];
+/** The system's question about an approval. */
+let question: () => unknown;
 
 beforeEach(() => {
   session = { signed_in: true, server: "https://locksmith.example.com", workspace: "org_acme" };
   agents = agentSamples["plugin:agents|agents"]();
   list = { status: 200, body: { items: [HTTP] } };
   calls = [];
+  question = () => "approved";
   mockApp((command, args) => {
     const path = command === "api" ? String((args as { path: string }).path) : "";
     if (command === "session") return session;
@@ -30,7 +33,7 @@ beforeEach(() => {
     if (path.startsWith("/v1/orgs")) return { status: 200, body: '{"items":[{"id":"org_acme","name":"Acme"}]}' };
     if (path.startsWith("/v1/agent-approvals?")) return { status: list.status, body: JSON.stringify(list.body) };
     calls.push([path || command, path ? undefined : args]);
-    return command === "plugin:presence|approve" ? "approved" : { status: 200, body: "{}" };
+    return command === "plugin:presence|approve" ? question() : { status: 200, body: "{}" };
   });
 });
 afterEach(async () => {
@@ -75,7 +78,7 @@ test("says when someone else answered, and forgets it when the panel is opened a
   await button("Approve");
   await waiting([]);
   expect(await screen.findByText("This request is no longer waiting.")).toBeVisible();
-  act(() => void window.dispatchEvent(new Event("focus")));
+  await tell("panel-opened");
   expect(await screen.findByText("Nothing is waiting for you.")).toBeVisible();
 });
 
@@ -84,9 +87,34 @@ test("a new request replaces the open one only when that one is answered", async
   await button("Approve");
   await waiting([PUSH, HTTP]);
   expect(await button("1 more is waiting")).toBeVisible();
-  act(() => void window.dispatchEvent(new Event("focus")));
+  await tell("panel-opened");
   await userEvent.click(await button("Approve"));
   await waitFor(() => expect(calls[0]).toEqual(["plugin:presence|approve", { id: HTTP.id, pass: { scope: "call" } }]));
+});
+
+test("a request that goes while the system asks about it is not replaced under the pointer", async () => {
+  let answer = (_: string) => {};
+  question = () => new Promise((r) => (answer = r));
+  render(<Panel />);
+  await userEvent.click(await button("Approve"));
+  await waiting([PUSH]);
+  act(() => void window.dispatchEvent(new Event("focus")));
+  expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+  expect(await button("Next request")).toBeVisible();
+  await act(async () => answer("approved"));
+  expect(screen.getByText(/api\.stripe\.com/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+});
+
+test("a refresh that fails leaves the open request and what became of it", async () => {
+  render(<Panel />);
+  await button("Approve");
+  list = { status: 503, body: { title: "Locksmith is busy" } };
+  await tell("live", ["approvals"]);
+  expect(await screen.findByRole("alert")).toBeVisible();
+  await userEvent.click(await button("Approve"));
+  expect(await screen.findByRole("status")).toHaveTextContent("Approved: once.");
+  expect(screen.getByRole("alert")).toBeVisible();
 });
 
 test("signed out, it leads to the window, and follows a sign-in", async () => {

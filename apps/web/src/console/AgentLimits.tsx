@@ -1,5 +1,5 @@
 // What an agent may call through the gateway, by method, upstream host and path: each rule allows (at most so many
-// calls a second, minute or hour), asks for approval first, or denies. Git, databases, cloud credentials and MCP servers
+// calls a second, minute or hour), asks for approval first, or denies. Git, databases and servers, cloud credentials and MCP servers
 // have no method or path, so each has one choice of its own. The panel shows the limits; the form is a centred modal
 // (AGENTS.md, UI rules). The first rule that matches a call decides; with any rule set, a call that matches none is
 // refused.
@@ -45,7 +45,7 @@ const ACCESS: { [K in keyof Access]: { name: string; choices: Record<Access[K], 
     },
   },
   databases: {
-    name: "Databases",
+    name: "Databases and servers",
     choices: { allow: "Allow", approve: "Ask before it connects", deny: "Deny" },
   },
   cloud: {
@@ -82,13 +82,13 @@ export const PRESETS: Record<Preset, { name: string; about: string; rules: Limit
   },
   deletes: {
     name: "Ask before deletes",
-    about: "DELETE calls, deleting or forced pushes, databases and cloud credentials wait.",
+    about: "DELETE calls, deleting or forced pushes, databases, SSH logins and cloud credentials wait.",
     rules: [{ effect: "approve", methods: ["DELETE"] }, { effect: "allow" }],
     access: { git: "approve_delete", databases: "approve", cloud: "approve", mcp: "rules" },
   },
   every_time: {
     name: "Ask every time",
-    about: "Every HTTP call, push, database connection and cloud credential waits for approval.",
+    about: "Every HTTP call, push, database connection, SSH login and cloud credential waits for approval.",
     rules: [{ effect: "approve" }],
     access: { git: "approve_push", databases: "approve", cloud: "approve", mcp: "rules" },
   },

@@ -70,6 +70,8 @@ export function callLine({ preview: p }: Pick<AgentApproval, "preview">): string
       return `Connect to ${p.action.database} on ${p.host}${p.action.role ? ` as ${p.action.role}` : ""}`;
     case "cloud_credentials":
       return `${p.action.provider === "gcp" ? "Google Cloud" : p.action.provider.toUpperCase()} credentials for ${p.action.role}`;
+    case "ssh":
+      return `Log in to ${p.host} as ${p.action.user}${p.action.port === 22 ? "" : ` on port ${p.action.port}`}`;
     default:
       return `${p.method} ${p.host}${p.path}`;
   }
@@ -133,6 +135,14 @@ const WORDS: Record<
     exact: "",
     same: "Connections to this database as this user",
     differs: "You won't see the queries it runs. Its open connections end when the time is up.",
+  },
+  ssh: {
+    thing: "login",
+    approve: (agent) => `Let ${agent} log in to this server?`,
+    once: "This login, once",
+    exact: "",
+    same: "Logins to this server as this user",
+    differs: "You won't see the commands it runs. A session that is open when the time is up stays open.",
   },
   cloud_credentials: {
     thing: "request for credentials",
@@ -527,23 +537,29 @@ function ActionFacts({ action, preview }: { action: Action; preview: AgentApprov
             ["Host", preview.host],
             ["User", action.role ?? "Made for each connection"],
           ]
-        : [
-            ["Role", action.role],
-            ...(action.region ? [["Region", action.region] as [string, ReactNode]] : []),
-            ["Lasts", `${Math.round(action.duration_secs / 60)} minutes`],
-            [
-              "Allows",
-              action.allows?.length ? (
-                <ul key="allows" className="m-0 grid list-none gap-1 p-0" aria-label="What the credentials allow">
-                  {action.allows.map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ul>
-              ) : (
-                "Everything the role may do"
-              ),
-            ],
-          ];
+        : action.kind === "ssh"
+          ? [
+              ["Server", preview.host],
+              ["Port", String(action.port)],
+              ["User", action.user],
+            ]
+          : [
+              ["Role", action.role],
+              ...(action.region ? [["Region", action.region] as [string, ReactNode]] : []),
+              ["Lasts", `${Math.round(action.duration_secs / 60)} minutes`],
+              [
+                "Allows",
+                action.allows?.length ? (
+                  <ul key="allows" className="m-0 grid list-none gap-1 p-0" aria-label="What the credentials allow">
+                    {action.allows.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  "Everything the role may do"
+                ),
+              ],
+            ];
   return rows.map(([name, what]) => (
     <Fragment key={name}>
       <dt>{name}</dt>

@@ -5190,7 +5190,7 @@ export interface components {
              *     cloud credentials for production and a call whose gateway did not say what it acts on.
              */
             can_approve_for_a_while: boolean;
-            /** @description Whether it can be approved for this once (`call`). A database connection is approved for a while instead. */
+            /** @description Whether it can be approved for this once (`call`). A connection to a database or an SSH server is approved for a while instead. */
             can_approve_once: boolean;
             /** Format: date-time */
             created_at: string;
@@ -5554,7 +5554,7 @@ export interface components {
          * @description What an approval is about.
          * @enum {string}
          */
-        ApprovalKind: "http" | "git_push" | "database" | "cloud_credentials";
+        ApprovalKind: "http" | "git_push" | "database" | "cloud_credentials" | "ssh";
         /** @enum {string} */
         ApprovalState: "open" | "approved" | "denied" | "expired" | "withdrawn";
         /** @description A person's yes. */
@@ -5832,7 +5832,7 @@ export interface components {
          * @description What a binding lets the gateway do.
          * @enum {string}
          */
-        BindingKind: "http" | "git" | "pg" | "aws" | "gcp" | "mcp";
+        BindingKind: "http" | "git" | "pg" | "aws" | "gcp" | "ssh" | "mcp";
         /** @description Every binding the gateway reports for the org. */
         BindingList: {
             items: components["schemas"]["BindingSummary"][];
@@ -5855,7 +5855,7 @@ export interface components {
             default_decision?: components["schemas"]["ToolDecision"] | null;
             /** @description `http`: the header the secret is injected into (never its value or template). */
             header?: string | null;
-            /** @description `pg`, `git`: the upstream host. */
+            /** @description `pg`, `git`, `ssh`: the upstream host. */
             host?: string | null;
             kind: components["schemas"]["BindingKind"];
             /**
@@ -5865,14 +5865,14 @@ export interface components {
             max_duration_secs?: number | null;
             /**
              * @description Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the
-             *     identity provider (`gcp`).
+             *     identity provider (`gcp`), the user and server (`ssh`).
              */
             name: string;
             /** @description `http`: the exact upstream origin. */
             origin?: string | null;
             /**
              * Format: int32
-             * @description `pg`: the upstream port.
+             * @description `pg`, `ssh`: the upstream port.
              */
             port?: number | null;
             /** @description `aws`: the region. */
@@ -5884,7 +5884,7 @@ export interface components {
             tls?: components["schemas"]["BindingTls"] | null;
             /** @description `mcp`: the per-tool rules, in name order. Refused on every other kind. */
             tools?: components["schemas"]["ToolRule"][] | null;
-            /** @description `pg`: the bound database user. */
+            /** @description `pg`: the bound database user; `ssh`: the user on the server. */
             user?: string | null;
             /** @description `aws`: whether short-lived credentials may be vended. */
             vend?: boolean | null;
@@ -5969,7 +5969,7 @@ export interface components {
             /** @description The call has more headers than are listed. */
             headers_truncated?: boolean;
             host: string;
-            /** @description Upper case. `PUSH`, `CONNECT` and `ASSUME` for a push, a database and cloud credentials. */
+            /** @description Upper case. `PUSH`, `CONNECT` and `ASSUME` for a push, a database or SSH server, and cloud credentials. */
             method: string;
             /** @description The path only, with anything shaped like a credential cut out. */
             path: string;
@@ -6506,7 +6506,7 @@ export interface components {
             updated_at: string;
         };
         /** @enum {string} */
-        GatewayBindingKind: "http" | "git" | "aws" | "gcp" | "mcp";
+        GatewayBindingKind: "http" | "git" | "aws" | "gcp" | "ssh" | "mcp";
         GatewayBindingList: {
             items: components["schemas"]["GatewayBinding"][];
             /** @description The `cursor` of the next page; absent on the last one. */
@@ -6679,6 +6679,13 @@ export interface components {
             provider: string;
             region?: string | null;
             role: string;
+        } | {
+            /** @enum {string} */
+            kind: "ssh";
+            /** Format: int32 */
+            port: number;
+            /** @description The user on the server. */
+            user: string;
         };
         HeldAnswer: {
             outcome: components["schemas"]["HeldOutcome"];
@@ -8719,7 +8726,7 @@ export interface components {
             agent_id: string;
             /**
              * @description The approval that let it through (`apv_...`; for `relay.attempt`, `relay.outcome`, `git.push`,
-             *     `db.session.opened`, `aws.credentials.issued` and `gcp.credentials.issued`): the event then
+             *     `db.session.opened`, `aws.credentials.issued`, `gcp.credentials.issued` and `ssh.login.signed`): the event then
              *     names it (`request_id`) and who gave it (`approved_by`).
              */
             approval_id?: string | null;
@@ -9147,6 +9154,10 @@ export interface components {
             next?: string | null;
             /** Format: uuid */
             org_id: string;
+            /** @description Absent when there is none, for the same reason. */
+            ssh_binding?: {
+                [key: string]: unknown;
+            }[];
         };
         /** @description The workspace's icon (its logo), or null when it has none. */
         OrgIcon: {
@@ -9208,7 +9219,7 @@ export interface components {
                  *     cloud credentials for production and a call whose gateway did not say what it acts on.
                  */
                 can_approve_for_a_while: boolean;
-                /** @description Whether it can be approved for this once (`call`). A database connection is approved for a while instead. */
+                /** @description Whether it can be approved for this once (`call`). A connection to a database or an SSH server is approved for a while instead. */
                 can_approve_once: boolean;
                 /** Format: date-time */
                 created_at: string;
@@ -9892,7 +9903,7 @@ export interface components {
             default_decision?: components["schemas"]["ToolDecision"] | null;
             /** @description `http`: the header the secret is injected into (never its value or template). */
             header?: string | null;
-            /** @description `pg`, `git`: the upstream host. */
+            /** @description `pg`, `git`, `ssh`: the upstream host. */
             host?: string | null;
             kind: components["schemas"]["BindingKind"];
             /**
@@ -9902,14 +9913,14 @@ export interface components {
             max_duration_secs?: number | null;
             /**
              * @description Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the
-             *     identity provider (`gcp`).
+             *     identity provider (`gcp`), the user and server (`ssh`).
              */
             name: string;
             /** @description `http`: the exact upstream origin. */
             origin?: string | null;
             /**
              * Format: int32
-             * @description `pg`: the upstream port.
+             * @description `pg`, `ssh`: the upstream port.
              */
             port?: number | null;
             /** @description `aws`: the region. */
@@ -9926,7 +9937,7 @@ export interface components {
             tls?: components["schemas"]["BindingTls"] | null;
             /** @description `mcp`: the per-tool rules, in name order. Refused on every other kind. */
             tools?: components["schemas"]["ToolRule"][] | null;
-            /** @description `pg`: the bound database user. */
+            /** @description `pg`: the bound database user; `ssh`: the user on the server. */
             user?: string | null;
             /** @description `aws`: whether short-lived credentials may be vended. */
             vend?: boolean | null;
@@ -10014,7 +10025,7 @@ export interface components {
          * @description The kind of a relay event.
          * @enum {string}
          */
-        RelayEventKind: "relay.attempt" | "relay.outcome" | "relay.denied" | "git.fetch" | "git.push" | "git.denied" | "aws.credentials.issued" | "aws.credentials.denied" | "gcp.credentials.issued" | "gcp.credentials.denied" | "db.session.denied" | "db.session.opened" | "db.session.closed" | "credential.issued";
+        RelayEventKind: "relay.attempt" | "relay.outcome" | "relay.denied" | "git.fetch" | "git.push" | "git.denied" | "aws.credentials.issued" | "aws.credentials.denied" | "gcp.credentials.issued" | "gcp.credentials.denied" | "ssh.login.signed" | "ssh.login.denied" | "db.session.denied" | "db.session.opened" | "db.session.closed" | "credential.issued";
         /**
          * @description The upstream request method.
          * @enum {string}
@@ -10034,7 +10045,7 @@ export interface components {
          * @description What refused a relayed call, when `denied` alone does not say it: the error slug the agent got.
          * @enum {string}
          */
-        RelayRefusal: "limit_denied" | "rate_limited" | "approval_required" | "approval_denied" | "approvals_busy" | "binding_required" | "binding_unavailable";
+        RelayRefusal: "limit_denied" | "rate_limited" | "approval_required" | "approval_denied" | "approvals_busy" | "binding_required" | "binding_unavailable" | "host_key_mismatch" | "user_not_allowed" | "not_a_login";
         /** @description A one-call pass the gateway set aside and didn't use. */
         ReleasePass: {
             /** Format: uuid */

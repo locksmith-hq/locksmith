@@ -994,3 +994,69 @@ async fn the_upgrade_binds_a_key_its_namesakes_bind_and_restores_admin_connectio
     assert!(!target(&mut c, by_member).await);
     assert!(!target(&mut c, changed).await);
 }
+
+/// An SSH key opens one server as one user: the binding says which, the gateway reads it with the key's newest version,
+/// and each login it signs or refuses is in the ledger.
+#[tokio::test]
+async fn an_ssh_server_is_bound_to_its_key_and_its_logins_are_recorded() {
+    const KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH";
+    let w = world().await;
+    let org = org_with_secrets(&w, "ssh").await;
+    let me = || w.anonymous().dev(org.id);
+    let document = async || gateway(&w, org.id).get(DOCUMENT).await.body;
+    // A gateway older than SSH servers refuses the field, so it is not there until it is used.
+    assert!(document().await.get("ssh_binding").is_none());
+
+    let server = |name: &str, host_key: &str| {
+        json!({ "kind": "ssh", "name": name, "spec": {
+            "secret_id": org.s1, "host": "web-1.example.com", "user": "deploy",
+            "host_key": host_key, "public_key": KEY } })
+    };
+    let r = me().post(BINDINGS, server("web", "not a key")).await;
+    r.expect(StatusCode::BAD_REQUEST);
+    let made = me().post(BINDINGS, server("web", &format!("{KEY} root@web-1")));
+    let made = made.await.expect(StatusCode::CREATED).body;
+    assert_eq!(made["spec"]["port"], 22);
+    assert_eq!(made["spec"]["host_key"], KEY);
+    // One key, one server: a second one gets a key of its own.
+    let again = me().post(BINDINGS, server("web-2", KEY)).await;
+    again.expect(StatusCode::CONFLICT);
+
+    w.pg.make(org.id).await.version(org.s1, 1).await;
+    assert_eq!(
+        document().await["ssh_binding"],
+        json!([{ "secret_id": org.s1, "host": "web-1.example.com", "port": 22, "user": "deploy",
+                 "host_key": KEY, "public_key": KEY, "version": 1 }])
+    );
+
+    let bot = agent(&w, org.id, "bot").await;
+    for (kind, outcome, by) in [
+        ("ssh.login.signed", "ok", Value::Null),
+        ("ssh.login.denied", "denied", json!("host_key_mismatch")),
+        ("ssh.login.denied", "denied", json!("user_not_allowed")),
+        ("ssh.login.denied", "denied", json!("not_a_login")),
+        ("ssh.login.denied", "no_grant", Value::Null),
+    ] {
+        let mut event = json!({ "kind": kind, "outcome": outcome, "agent_id": bot, "secret_id": org.s1,
+                                "version": 1, "host": "web-1.example.com", "port": 22 });
+        if !by.is_null() {
+            event["refused_by"] = by.clone();
+        }
+        gateway(&w, org.id)
+            .post("/internal/v1/audit/events", event)
+            .await
+            .expect(StatusCode::CREATED);
+        let last = events(&w, org.id).await.pop().unwrap();
+        assert_eq!(last.0, kind);
+        assert_eq!(last.3["host"], "web-1.example.com");
+        assert_eq!(last.3.get("reason").cloned().unwrap_or_default(), by);
+    }
+    let used: bool =
+        sql::query_scalar("SELECT last_used_at IS NOT NULL FROM secrets WHERE id = $1")
+            .bind(org.s1)
+            .fetch_one(&mut w.pg.admin().await)
+            .await
+            .unwrap();
+    assert!(used);
+}

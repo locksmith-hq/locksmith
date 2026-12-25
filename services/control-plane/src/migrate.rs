@@ -882,6 +882,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "notification_channel_failing",
         include_str!("../migrations/0177_notification_channel_failing.sql"),
     ),
+    (
+        181,
+        "ssh_servers",
+        include_str!("../migrations/0181_ssh_servers.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

@@ -93,7 +93,7 @@ describe("auditFilterOf", () => {
       now,
     );
     expect(f).toEqual({
-      kind: ["relay.*", "credential.*", "git.*", "aws.*", "gcp.*", "db.*", "lease.*", "grant.*"],
+      kind: ["relay.*", "credential.*", "git.*", "aws.*", "gcp.*", "ssh.*", "db.*", "lease.*", "grant.*"],
       result: ["failed"],
       actor_type: ["agent", "serviceaccount"],
       project: ["p1"],

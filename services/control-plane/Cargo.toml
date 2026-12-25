@@ -73,6 +73,7 @@ aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sy
 data-encoding = "2.11"
 async-trait = "0.1.92"
 ls-pki = { path = "../../crates/ls-pki" }
+ls-ssh = { path = "../../crates/ls-ssh" }
 der = "0.8"
 spki = { version = "0.8", features = ["std"] }
 # T12: the feature and limit keys of a plan.

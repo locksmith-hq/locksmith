@@ -3262,6 +3262,7 @@ dependencies = [
  "ls-proxy",
  "ls-redis",
  "ls-service",
+ "ls-ssh",
  "ls-tenant-lint",
  "moka",
  "opentelemetry",

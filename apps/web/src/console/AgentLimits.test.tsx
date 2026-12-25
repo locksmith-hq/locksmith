@@ -71,7 +71,7 @@ test("limits with rules from before each kind had a choice refuse them all, and 
   expect(accessOf({ v: 1, rules: [] }).git).toBe("allow");
   render(<AgentLimits agent="ci-bot" limits={old} onSave={vi.fn()} />);
   expect(screen.getByText("Git: Deny, cloning included")).toBeTruthy();
-  expect(screen.getByText("Databases: Deny")).toBeTruthy();
+  expect(screen.getByText("Databases and servers: Deny")).toBeTruthy();
 });
 
 test("Git, databases and cloud credentials are limited with no rule for HTTP calls", async () => {
@@ -82,7 +82,7 @@ test("Git, databases and cloud credentials are limited with no rule for HTTP cal
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   for (const [kind, choice] of [
     ["Git", "Ask before deletes and force pushes"],
-    ["Databases", "Ask before it connects"],
+    ["Databases and servers", "Ask before it connects"],
     ["Cloud credentials", "Ask before they are issued"],
   ]) {
     fireEvent.keyDown(screen.getByLabelText(kind!), { key: "Enter" });

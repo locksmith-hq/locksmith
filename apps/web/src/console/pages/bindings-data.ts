@@ -3,7 +3,7 @@
 import { CATALOG } from "@locksmith/service-catalog";
 import { createStore, secrets } from "../kit";
 
-export type BindingKind = "http" | "git" | "aws" | "gcp" | "mcp";
+export type BindingKind = "http" | "git" | "aws" | "gcp" | "ssh" | "mcp";
 
 export interface Binding {
   id: string;
@@ -26,6 +26,7 @@ const KINDS: [kind: BindingKind, label: string, about: string][] = [
   ["git", "Git", "Clone, fetch or push to repositories on one host."],
   ["aws", "AWS role", "Short-lived AWS credentials from assuming one role."],
   ["gcp", "Google Cloud", "Google Cloud calls Locksmith signs in, with no stored key."],
+  ["ssh", "SSH server", "Logins to one server as one user, signed by Locksmith."],
   ["mcp", "MCP server", "An upstream MCP server agents reach through Locksmith."],
 ];
 export const kindLabel = (k: BindingKind) => KINDS.find(([x]) => x === k)?.[1] ?? k;
@@ -94,6 +95,11 @@ export interface Fields {
   /** Google Cloud: the workload identity provider that trusts the gateway, and the service account agents act as. */
   provider: string;
   account: string;
+  /** SSH: beside `host`, the port, who agents log in as, the server's own key and the public half of the login key. */
+  port: string;
+  login: string;
+  hostKey: string;
+  publicKey: string;
   decision: "allow" | "hide" | "deny" | "hold";
   /** Basic auth: the username. */
   userFrom: PartFrom;
@@ -127,6 +133,10 @@ export const blankFields = (secretId = ""): Fields => ({
   vend: false,
   provider: "",
   account: "",
+  port: "22",
+  login: "",
+  hostKey: "",
+  publicKey: "",
   decision: "hide",
   userFrom: "value",
   username: "",
@@ -205,6 +215,15 @@ export function fieldsOf(b: Binding): Fields {
       account: str(s["service_account"]),
       vend: s["vend"] === true,
     };
+  if (b.kind === "ssh")
+    return {
+      ...f,
+      host: str(s["host"]),
+      port: String(s["port"] ?? 22),
+      login: str(s["user"]),
+      hostKey: str(s["host_key"]),
+      publicKey: str(s["public_key"]),
+    };
   const cloudRole = s["sign_in"] === "role";
   return { ...f, cloudRole, roleArn: str(s["role_arn"]), region: str(s["region"]), vend: s["vend"] === true };
 }
@@ -276,7 +295,28 @@ export function specOf(f: Fields, keep: Record<string, unknown> = {}): Record<st
         ...(t(f.account) ? { service_account: t(f.account) } : {}),
         ...(f.vend ? { vend: true } : {}),
       };
+    case "ssh":
+      return {
+        secret_id,
+        host: t(f.host).toLowerCase(),
+        port: Number(t(f.port)),
+        user: t(f.login),
+        host_key: publicKeyIn(f.hostKey) ?? "",
+        public_key: publicKeyIn(f.publicKey) ?? "",
+      };
   }
+}
+
+/**
+ * The public key in what was pasted: a `.pub` file, a `known_hosts` line, or what `ssh-keyscan` prints, which lists a
+ * server's keys of every kind. The strongest one, without the host or the comment beside it.
+ */
+export function publicKeyIn(text: string): string | null {
+  for (const kind of ["ssh-ed25519", "ecdsa-sha2-nistp256", "ssh-rsa"]) {
+    const found = new RegExp(`(?:^|\\s)${kind}\\s+(AAAA[A-Za-z0-9+/]+={0,2})(?=\\s|$)`).exec(text);
+    if (found) return `${kind} ${found[1]}`;
+  }
+  return null;
 }
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -293,6 +333,10 @@ export type FieldName =
   | "region"
   | "provider"
   | "account"
+  | "port"
+  | "login"
+  | "hostKey"
+  | "publicKey"
   | "username"
   | "param"
   | "client"
@@ -360,12 +404,29 @@ export function problems(f: Fields): Partial<Record<FieldName, string>> {
       p.account = "A service account's email address.";
     else if (f.vend && !f.account.trim()) p.account = "Agents are only given a token of a service account: name one.";
   }
+  if (f.kind === "ssh") Object.assign(p, sshProblems(f));
   if (f.kind === "aws") {
     if (!/^arn:aws[a-z-]*:iam::\d{12}:role\/.+$/.test(f.roleArn.trim()))
       p.role = "An IAM role ARN, like arn:aws:iam::123456789012:role/deploy.";
     if (!/^[a-z0-9]+(-[a-z0-9]+)+$/.test(f.region.trim())) p.region = "An AWS region code, like us-east-1.";
   }
   if (!NAME.test(f.name)) p.name = "Lowercase letters, digits and hyphens, up to 32, starting with a letter or digit.";
+  return p;
+}
+
+/** What is wrong with a server's address, user and keys. */
+function sshProblems(
+  f: Pick<Fields, "host" | "port" | "login" | "hostKey" | "publicKey">,
+): Partial<Record<FieldName, string>> {
+  const p: Partial<Record<FieldName, string>> = {};
+  if (!/^[a-z0-9][a-z0-9._-]{0,252}$/i.test(f.host.trim()))
+    p.host = "A host name or IPv4 address only, like web-1.example.com.";
+  const port = Number(f.port.trim());
+  if (!/^\d+$/.test(f.port.trim()) || port < 1 || port > 65535) p.port = "A number from 1 to 65535.";
+  if (!/^[a-z0-9_][a-z0-9._-]{0,63}$/i.test(f.login.trim())) p.login = "A user name on the server, like deploy.";
+  if (/PRIVATE KEY/.test(f.hostKey)) p.hostKey = "That is a private key. Paste the server's public key.";
+  else if (!publicKeyIn(f.hostKey)) p.hostKey = "The server's public key, starting with ssh-ed25519.";
+  if (!publicKeyIn(f.publicKey)?.startsWith("ssh-ed25519")) p.publicKey = "An Ed25519 public key.";
   return p;
 }
 
@@ -381,6 +442,10 @@ const LABEL: Record<FieldName, string> = {
   region: "Region",
   provider: "Provider",
   account: "Service account",
+  port: "Port",
+  login: "User",
+  hostKey: "Server key",
+  publicKey: "Login key",
   username: "Username",
   param: "Parameter",
   client: "Client id",
@@ -504,13 +569,14 @@ export function targetOf(b: Binding): string {
   if (b.kind === "http") return str(s["origin"]);
   if (b.kind === "mcp") return str(s["url"]);
   if (b.kind === "git") return `${str(s["host"])}/${str(s["repo_prefix"])}`;
+  if (b.kind === "ssh") return `${str(s["user"])}@${str(s["host"])}:${s["port"] ?? 22}`;
   return str(s[b.kind === "gcp" ? "provider" : "role_arn"]);
 }
 
-/** The host a binding sends its secret to: the origin's for `http`, the URL's for `mcp`, the host for `git`. A cloud has none. */
+/** The host a binding sends its secret to: the origin's for `http`, the URL's for `mcp`, the host for `git` and `ssh`. A cloud has none. */
 export function hostOf(b: Pick<Binding, "kind" | "spec">): string | null {
   const s = b.spec;
-  if (b.kind === "git") return str(s["host"]).toLowerCase() || null;
+  if (b.kind === "git" || b.kind === "ssh") return str(s["host"]).toLowerCase() || null;
   if (b.kind !== "http" && b.kind !== "mcp") return null;
   try {
     return new URL(str(s[b.kind === "http" ? "origin" : "url"])).hostname || null;
@@ -533,6 +599,7 @@ export function usageOf(b: Binding): string {
     const services = Array.isArray(s["services"]) ? s["services"] : [];
     return services.includes("push") ? "Clone, fetch and push" : "Clone and fetch";
   }
+  if (b.kind === "ssh") return `Logs in as ${str(s["user"])}, port ${s["port"] ?? 22}`;
   if (b.kind === "gcp")
     return `${str(s["service_account"]) || "The cloud role itself"}, ${s["vend"] === true ? "tokens handed to the agent" : "calls signed in by Locksmith"}`;
   return `${str(s["region"])}${s["vend"] === true ? ", credentials handed to the agent" : ", calls signed by Locksmith"}`;
@@ -554,7 +621,7 @@ export interface Domain {
   bindings: Binding[];
 }
 
-const KIND_ORDER: BindingKind[] = ["http", "mcp", "git", "aws", "gcp"];
+const KIND_ORDER: BindingKind[] = ["http", "mcp", "git", "ssh", "aws", "gcp"];
 
 /** The domain a binding belongs to: its host, or the account of an AWS role. */
 export function domainOf(b: Pick<Binding, "kind" | "spec">): { key: string; label: string } {
@@ -696,7 +763,7 @@ export function domainFields(d: Domain): Partial<Fields> {
   const at: Partial<Fields> = { kind: f.kind };
   if (f.kind === "http") at.origin = f.origin;
   if (f.kind === "mcp") at.url = f.url;
-  if (f.kind === "git") at.host = f.host;
+  if (f.kind === "git" || f.kind === "ssh") at.host = f.host;
   if (f.kind === "aws") at.roleArn = f.roleArn;
   if (f.kind === "gcp") Object.assign(at, { provider: f.provider, account: f.account });
   return at;
@@ -704,7 +771,7 @@ export function domainFields(d: Domain): Partial<Fields> {
 
 /** How a binding signs in, in a word or two: the auth type for http and MCP, what it allows for Git and AWS. */
 export function signInOf(b: Binding): string {
-  if (b.kind === "git" || b.kind === "aws" || b.kind === "gcp") return usageOf(b);
+  if (b.kind === "git" || b.kind === "ssh" || b.kind === "aws" || b.kind === "gcp") return usageOf(b);
   const auth = str(b.spec["auth"]);
   const id: AuthType =
     auth === "basic"

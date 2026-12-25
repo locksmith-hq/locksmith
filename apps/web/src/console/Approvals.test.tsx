@@ -237,6 +237,29 @@ test("a connection to a database is approved for a while only", async () => {
   expect(screen.getByLabelText("For how long")).toBeTruthy();
 });
 
+test("a held SSH login names the server and user, and is approved for a while", async () => {
+  const a = row({
+    kind: "ssh",
+    can_approve_once: false,
+    preview: {
+      method: "CONNECT",
+      host: "web-1.example.com",
+      path: "/",
+      action: { kind: "ssh", user: "deploy", port: 2222 },
+    },
+  });
+  expect(callLine({ preview: { ...a.preview, action: { kind: "ssh", user: "deploy", port: 22 } } })).toBe(
+    "Log in to web-1.example.com as deploy",
+  );
+  render(<Approvals say={vi.fn()} load={async () => [a]} />);
+  expect(await screen.findByText("Log in to web-1.example.com as deploy on port 2222")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(screen.getByText("2222")).toBeTruthy();
+  expect(screen.getByText("Let billing-bot log in to this server?")).toBeTruthy();
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.getByLabelText("For how long")).toBeTruthy();
+});
+
 test("held cloud credentials show the role and what they allow", async () => {
   const role = "arn:aws:iam::111122223333:role/deploy";
   const a = (allows?: string[]) =>

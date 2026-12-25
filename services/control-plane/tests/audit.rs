@@ -218,6 +218,12 @@ async fn non_allow_listed_bodies_are_400() {
         json!({"kind": "gcp.credentials.issued", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "region": "us-east-1", "duration_secs": 900}),
         json!({"kind": "gcp.credentials.denied", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7()}),
         json!({"kind": "gcp.credentials.denied", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "host": "sts.googleapis.com"}),
+        // SSH logins: signed only as `ok`, always with the server, and nothing of an HTTP call.
+        json!({"kind": "ssh.login.signed", "outcome": "denied", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "host": "web-1.example.com"}),
+        json!({"kind": "ssh.login.signed", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7()}),
+        json!({"kind": "ssh.login.signed", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "host": "web-1.example.com", "method": "GET"}),
+        json!({"kind": "ssh.login.denied", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "host": "web-1.example.com"}),
+        json!({"kind": "ssh.login.denied", "outcome": "no_grant", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7(), "host": "web-1.example.com", "refused_by": "host_key_mismatch"}),
         // Postgres refusals (D3): only denial outcomes.
         json!({"kind": "db.session.denied", "outcome": "ok", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7()}),
         json!({"kind": "db.session.denied", "outcome": "pending", "agent_id": Uuid::now_v7(), "secret_id": Uuid::now_v7()}),

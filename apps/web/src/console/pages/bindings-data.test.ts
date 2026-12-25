@@ -20,6 +20,7 @@ import {
   signInOf,
   problem,
   problems,
+  publicKeyIn,
   sourceLabel,
   specOf,
   targetOf,
@@ -455,4 +456,53 @@ describe("domain search and filters", () => {
     expect(domainMatches(d, "", { source: [sourceLabel("first_use")] }, name)).toBe(true);
     expect(domainMatches(d, "", { source: [sourceLabel("manual")] }, name)).toBe(false);
   });
+});
+
+const HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBhosthosthosthosthosthosthosthosthosthost";
+const LOGIN_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICloginloginloginloginloginloginloginlogi";
+const RSA_KEY = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDx==";
+
+test("a server's key is found in each way people have it", () => {
+  for (const pasted of [
+    HOST_KEY,
+    `${HOST_KEY} root@web-1\n`,
+    `[web-1.example.com]:2222 ${HOST_KEY}`,
+    `# web-1:22 SSH-2.0-OpenSSH_9.6\nweb-1 ${RSA_KEY}\nweb-1 ${HOST_KEY}\n`,
+  ])
+    expect(publicKeyIn(pasted)).toBe(HOST_KEY);
+  expect(publicKeyIn(RSA_KEY)).toBe(RSA_KEY);
+  for (const wrong of ["", "ssh-ed25519", "ssh-dss AAAAB3Nz", "SHA256:abc"]) expect(publicKeyIn(wrong)).toBeNull();
+});
+
+test("an SSH server's fields go to the API and back, and each wrong one says so", () => {
+  const f = {
+    ...blankFields("sec_1"),
+    kind: "ssh" as const,
+    name: "web-1",
+    host: " Web-1.example.com ",
+    port: "2222",
+    login: "deploy",
+    hostKey: `web-1 ${HOST_KEY}`,
+    publicKey: LOGIN_KEY,
+  };
+  expect(problems(f)).toEqual({});
+  const spec = {
+    secret_id: "sec_1",
+    host: "web-1.example.com",
+    port: 2222,
+    user: "deploy",
+    host_key: HOST_KEY,
+    public_key: LOGIN_KEY,
+  };
+  expect(specOf(f)).toEqual(spec);
+  const b = { id: "b", kind: "ssh" as const, name: "web-1", spec };
+  expect(specOf(fieldsOf(b))).toEqual(spec);
+  expect(targetOf(b)).toBe("deploy@web-1.example.com:2222");
+  expect(usageOf(b)).toBe("Logs in as deploy, port 2222");
+  expect(domainOf(b).label).toBe("web-1.example.com");
+
+  const wrong = { host: "root@web-1", port: "70000", login: "-l root", hostKey: "x", publicKey: RSA_KEY };
+  expect(Object.keys(problems({ ...f, ...wrong })).sort()).toEqual(["host", "hostKey", "login", "port", "publicKey"]);
+  const secret = "-----BEGIN OPENSSH PRIVATE KEY-----";
+  expect(problems({ ...f, hostKey: secret }).hostKey).toContain("private key");
 });

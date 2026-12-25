@@ -4,6 +4,7 @@
 SET LOCAL ROLE locksmith_owner;
 
 ALTER TABLE scan_findings ADD COLUMN in_use boolean NOT NULL DEFAULT false;
+CREATE INDEX scan_findings_in_use_idx ON scan_findings (org_id) WHERE in_use;
 GRANT UPDATE (in_use) ON scan_findings TO locksmith_app;
 
 RESET ROLE;

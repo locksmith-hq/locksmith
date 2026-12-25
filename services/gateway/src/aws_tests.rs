@@ -193,7 +193,18 @@ impl Harness {
         audit: MemoryAudit,
         with: impl FnOnce(Relay) -> Relay,
     ) -> Self {
-        let sealed = seal(ORG, VEND, 1, &base_json());
+        Self::start_sealing(&base_json(), bindings, grants, audit, with)
+    }
+
+    /// As [`Self::start_with`], with `value` as the secret [`VEND`].
+    fn start_sealing(
+        value: &[u8],
+        bindings: Bindings,
+        grants: Vec<Grant>,
+        audit: MemoryAudit,
+        with: impl FnOnce(Relay) -> Relay,
+    ) -> Self {
+        let sealed = seal(ORG, VEND, 1, value);
         let kms = Arc::new(FakeKms {
             dek: Some(sealed.dek),
             calls: AtomicUsize::new(0),
@@ -1074,3 +1085,6 @@ mod relayed_calls;
 
 #[path = "gcp_relay_tests.rs"]
 mod google_calls;
+
+#[path = "ssh_sign_tests.rs"]
+mod ssh_logins;

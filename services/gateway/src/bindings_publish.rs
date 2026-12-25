@@ -46,6 +46,7 @@ pub enum Kind {
     Pg,
     Aws,
     Gcp,
+    Ssh,
     Mcp,
 }
 
@@ -128,7 +129,7 @@ impl BindingSummary {
     }
 }
 
-/// The inventory of `bindings`: HTTP, Git, Postgres, AWS, Google Cloud, then MCP upstreams, each in file order.
+/// The inventory of `bindings`: HTTP, Git, Postgres, AWS, Google Cloud, SSH, then MCP upstreams, each in file order.
 pub fn summaries(bindings: &Bindings) -> Vec<BindingSummary> {
     let mut out = Vec::new();
     for b in &bindings.bindings {
@@ -174,6 +175,13 @@ pub fn summaries(bindings: &Bindings) -> Vec<BindingSummary> {
     for g in &bindings.gcp_bindings {
         let mut s = BindingSummary::new(Kind::Gcp, g.provider.clone());
         s.role = g.service_account.clone();
+        out.push(s);
+    }
+    for b in &bindings.ssh_bindings {
+        let mut s = BindingSummary::new(Kind::Ssh, format!("{}@{}", b.user, b.host));
+        s.host = Some(b.host.clone());
+        s.port = Some(b.port);
+        s.user = Some(b.user.clone());
         out.push(s);
     }
     for u in &bindings.mcp_upstreams {

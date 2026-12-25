@@ -51,6 +51,7 @@ pub enum Permission {
     AgentsGrant,
     AgentsTrust,
     AgentsOthers,
+    ServiceAccountsManage,
     McpRules,
     McpServers,
     BindingsManage,
@@ -84,6 +85,7 @@ impl Area {
     pub const WORKSPACE: Self = Self("workspace");
     pub const USERS: Self = Self("users");
     pub const AGENTS: Self = Self("agents");
+    pub const SERVICE_ACCOUNTS: Self = Self("service_accounts");
     pub const MCP: Self = Self("mcp");
     pub const SECRETS: Self = Self("secrets");
     pub const AUDIT: Self = Self("audit");
@@ -145,7 +147,7 @@ impl Spec {
 
 impl Permission {
     /// Every permission of this repository.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::WorkspaceSettings,
         Self::WorkspaceDelete,
         Self::DiagnosticsExport,
@@ -167,6 +169,7 @@ impl Permission {
         Self::AgentsGrant,
         Self::AgentsTrust,
         Self::AgentsOthers,
+        Self::ServiceAccountsManage,
         Self::McpRules,
         Self::McpServers,
         Self::BindingsManage,
@@ -287,6 +290,11 @@ impl Permission {
                 "agents.others",
                 Area::AGENTS,
                 "remove and limit the agents other users connected, and change limits an owner or admin set",
+            ),
+            Self::ServiceAccountsManage => reserved(
+                "service_accounts.manage",
+                Area::SERVICE_ACCOUNTS,
+                "create, pause and delete service accounts, the identities of CI jobs and servers",
             ),
             Self::McpRules => grantable(
                 "mcp.rules",

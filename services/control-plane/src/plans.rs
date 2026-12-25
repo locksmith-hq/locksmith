@@ -58,6 +58,9 @@ pub struct Limits {
     pub agents: Option<i64>,
     #[schema(required = true)]
     pub workload_identities: Option<i64>,
+    /// Identities of CI jobs and servers.
+    #[schema(required = true)]
+    pub service_accounts: Option<i64>,
     #[schema(required = true)]
     pub relayed_requests_per_month: Option<i64>,
     #[schema(required = true)]
@@ -84,6 +87,7 @@ impl Limits {
             Limit::EnvironmentsPerProject => self.environments_per_project,
             Limit::Agents => self.agents,
             Limit::WorkloadIdentities => self.workload_identities,
+            Limit::ServiceAccounts => self.service_accounts,
             Limit::RelayedRequestsPerMonth => self.relayed_requests_per_month,
             Limit::AuditDays => self.audit_days,
             Limit::Decoys => self.decoys,
@@ -101,6 +105,7 @@ impl Limits {
             Limit::EnvironmentsPerProject => &mut self.environments_per_project,
             Limit::Agents => &mut self.agents,
             Limit::WorkloadIdentities => &mut self.workload_identities,
+            Limit::ServiceAccounts => &mut self.service_accounts,
             Limit::RelayedRequestsPerMonth => &mut self.relayed_requests_per_month,
             Limit::AuditDays => &mut self.audit_days,
             Limit::Decoys => &mut self.decoys,
@@ -197,6 +202,7 @@ pub enum Counted {
     EnvironmentsIn(Uuid),
     Agents,
     WorkloadIdentities,
+    ServiceAccounts,
     /// Decoy secrets in the workspace.
     Decoys,
     /// Keys in the key management service.
@@ -211,6 +217,7 @@ impl Counted {
             Counted::EnvironmentsIn(_) => Limit::EnvironmentsPerProject,
             Counted::Agents => Limit::Agents,
             Counted::WorkloadIdentities => Limit::WorkloadIdentities,
+            Counted::ServiceAccounts => Limit::ServiceAccounts,
             Counted::Decoys => Limit::Decoys,
             Counted::KmsKeys => Limit::KmsKeys,
         }
@@ -327,6 +334,11 @@ pub async fn used(c: &mut PgConnection, what: Counted) -> Result<i64, ApiError> 
                 .fetch_one(c)
                 .await?
         }
+        Counted::ServiceAccounts => {
+            sql::query_scalar("SELECT count(*) FROM service_accounts")
+                .fetch_one(c)
+                .await?
+        }
         Counted::Decoys => {
             sql::query_scalar("SELECT count(*) FROM secrets WHERE kind = 'honey'")
                 .fetch_one(c)
@@ -377,6 +389,7 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
         Limit::EnvironmentsPerProject => ("environment in a project", "environments in a project"),
         Limit::Agents => ("agent", "agents"),
         Limit::WorkloadIdentities => ("workload identity", "workload identities"),
+        Limit::ServiceAccounts => ("service account", "service accounts"),
         Limit::RelayedRequestsPerMonth => ("relayed request a month", "relayed requests a month"),
         Limit::AuditDays => ("day of audit history", "days of audit history"),
         Limit::Decoys => ("decoy secret", "decoy secrets"),

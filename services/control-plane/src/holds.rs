@@ -425,6 +425,8 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         (Method::DELETE, "/v1/agents/*"),
         (Method::POST, "/v1/agents/*/enrollment-secret"),
         (Method::DELETE, "/v1/workload-identities/*"),
+        (Method::DELETE, "/v1/service-accounts/*"),
+        (Method::PUT, "/v1/service-accounts/*/pause"),
         (Method::DELETE, "/v1/gateway-bindings/*"),
         (Method::DELETE, "/v1/connections/*"),
         (Method::DELETE, "/v1/kubernetes-clusters/*"),
@@ -572,6 +574,8 @@ mod tests {
             (Method::DELETE, "/v1/agents/a1"),
             (Method::POST, "/v1/agents/a1/enrollment-secret"),
             (Method::DELETE, "/v1/workload-identities/w1"),
+            (Method::DELETE, "/v1/service-accounts/s1"),
+            (Method::PUT, "/v1/service-accounts/s1/pause"),
             (Method::DELETE, "/v1/gateway-bindings/b1"),
             (Method::DELETE, "/v1/connections/c1"),
             (Method::DELETE, "/v1/kubernetes-clusters/k1"),
@@ -586,6 +590,12 @@ mod tests {
                 "{m} {p} revokes access or signs someone in"
             );
         }
+        assert!(!open(Method::POST, "/v1/service-accounts"));
+        assert!(!open(Method::PATCH, "/v1/service-accounts/s1"));
+        assert!(
+            !open(Method::DELETE, "/v1/service-accounts/s1/pause"),
+            "resuming gives access back"
+        );
         assert!(!open(Method::PATCH, "/v1/connections/c1"));
         assert!(!open(Method::POST, "/v1/kubernetes-clusters"));
         assert!(!open(Method::PUT, "/v1/gateway-bindings/b1"));

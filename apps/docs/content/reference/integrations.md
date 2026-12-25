@@ -23,6 +23,7 @@ call `smith hook` or the Locksmith MCP server and hold no security logic of thei
 | Any MCP client | `generic-mcp` | `mcp.json`, merged by hand |
 | Claude through a gateway | `claude-gateway` | nothing local: a plugin that signs in to a gateway's MCP server |
 | GitHub Actions | `github-action` | nothing local: an action that signs a job in with its own GitHub identity (`smith login --workload github`) |
+| GitHub Actions, secret scan | `github-scan` | nothing local: an action that scans a repository in its own job and reports where keys are, never the keys (`smith scan --report`) |
 
 The hook and MCP files are generated from one source in the `smith` CLI, and a test fails when a committed file
 differs from it. Each folder's README says what is blocked and what the known gaps are.

@@ -22,14 +22,22 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 ls-connector = { path = "../../../crates/ls-connector" }
+# Seals a found key for the workspace; the KMS clients and the signer stay out.
+ls-envelope = { path = "../../../crates/ls-envelope", default-features = false }
+# The rules of `smith scan`.
+ls-hooks = { path = "../../../crates/ls-hooks" }
 ls-http = { path = "../../../crates/ls-http", features = ["blocking"] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
+# Starts the app when the user signs in to the computer (a launch agent on macOS, a desktop entry on Linux).
+tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 secrecy = "0.10"
 url = "2"
+base64 = "0.23"
+zeroize = "1.9"
 # No feature of its own: the client is `ls-http`'s (post-quantum TLS, no redirects).
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "blocking"] }
 # User sign-in: PKCE authorization code flow in the system browser; the refresh token stays in the OS keystore.
@@ -45,7 +53,7 @@ robius-authentication = "0.3.1"
 zbus = { version = "6.3", default-features = false, features = ["default-rt"] }
 
 [dev-dependencies]
-base64 = "0.23"
+ls-envelope = { path = "../../../crates/ls-envelope", default-features = false, features = ["sign"] }
 
 # A stand-in for polkit, over a socket of its own.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

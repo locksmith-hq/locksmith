@@ -122,11 +122,6 @@ apps-build: desktop-test
 apps-build-test:
     scripts/apps-build.test.sh
 
-# Regenerate packages/api-types from crates/ls-ipc (ts-rs). CI runs this one.
-api-types:
-    cargo test -p ls-ipc --features ts export_bindings
-    npx --yes oxfmt@0.79.0 -c .oxfmtrc.json packages/api-types/src
-
 tree-check:
     scripts/tree-check.sh
 

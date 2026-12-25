@@ -123,14 +123,17 @@ impl IssuerRegistry {
 
     /// The key published under `kid` by `issuer` (a stored policy's issuer URL). Discovers the
     /// issuer on first use, then defers to its [`JwksCache`] (one rate-limited refresh for an
-    /// unknown `kid`).
+    /// unknown `kid`). An issuer whose keys were never read is unavailable: nothing says the `kid` is wrong.
     pub async fn key(
         &self,
         issuer: &str,
         kid: &str,
     ) -> Result<Option<Arc<VerificationKey>>, IssuerError> {
         let jwks = self.jwks(issuer).await?;
-        Ok(jwks.key(kid).await)
+        match jwks.key(kid).await {
+            None if !jwks.loaded() => Err(IssuerError::Unavailable),
+            key => Ok(key),
+        }
     }
 
     async fn jwks(&self, issuer: &str) -> Result<Arc<JwksCache>, IssuerError> {

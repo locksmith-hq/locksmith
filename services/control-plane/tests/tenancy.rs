@@ -226,6 +226,9 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "proven_sign_ins",
             "public_ids",
             "purged_ids",
+            "scan_findings",
+            "scan_settings",
+            "scan_sources",
             "secret_changes",
             "secret_shares",
             "secret_versions",
@@ -252,7 +255,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 101);
+    assert_eq!(policies, 104);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -999,6 +1002,9 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "project_members",
             "projects",
             "proven_sign_ins",
+            "scan_findings",
+            "scan_settings",
+            "scan_sources",
             "secret_changes",
             "secret_shares",
             "secret_versions",

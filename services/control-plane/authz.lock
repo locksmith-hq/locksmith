@@ -200,6 +200,21 @@ decoys.view (Reserved)
   field Secret: decoy
   check api/secrets.rs 1
 
+scanning.view (Reserved)
+  route get_scan_finding
+  route get_scan_settings
+  route list_scan_findings
+  route list_scan_sources
+  check api/scan.rs 4
+
+scanning.manage (Reserved)
+  includes scanning.view
+  route create_scan_source
+  route decide_scan_finding
+  route delete_scan_source
+  route set_scan_settings
+  check api/scan.rs 4
+
 audit.view (Grantable)
   route get_audit_ledger
   check api/audit.rs 3

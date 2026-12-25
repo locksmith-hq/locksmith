@@ -64,6 +64,8 @@ pub enum Kind {
     OAuthFlow,
     Device,
     ServiceAccount,
+    ScanSource,
+    ScanFinding,
     ApiKey,
 }
 
@@ -81,7 +83,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 43] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -122,6 +124,8 @@ impl Kind {
         Self::OAuthFlow,
         Self::Device,
         Self::ServiceAccount,
+        Self::ScanSource,
+        Self::ScanFinding,
         Self::ApiKey,
     ];
 
@@ -168,6 +172,8 @@ impl Kind {
             Self::OAuthFlow => "oaf",
             Self::Device => "dev",
             Self::ServiceAccount => "svc",
+            Self::ScanSource => "scs",
+            Self::ScanFinding => "fnd",
             Self::ApiKey => "key",
         }
     }
@@ -216,6 +222,8 @@ impl Kind {
             Self::OAuthFlow => "integration_oauth_flows",
             Self::Device => "user_devices",
             Self::ServiceAccount => "service_accounts",
+            Self::ScanSource => "scan_sources",
+            Self::ScanFinding => "scan_findings",
             Self::ApiKey => "api_keys",
         }
     }
@@ -336,6 +344,8 @@ impl Kind {
             "environment_id" => Self::Environment,
             "share_id" => Self::Share,
             "cluster_id" => Self::KubernetesCluster,
+            "scan_source_id" => Self::ScanSource,
+            "finding_id" => Self::ScanFinding,
             "ca_id" | "parent_id" => Self::CertificateAuthority,
             "certificate_id" => Self::Certificate,
             _ => return None,
@@ -451,6 +461,7 @@ mod tests {
             include_str!("../migrations/0157_mcp_oauth.sql"),
             include_str!("../migrations/0170_user_devices.sql"),
             include_str!("../migrations/0174_service_accounts.sql"),
+            include_str!("../migrations/0175_secret_scanning.sql"),
             include_str!("../migrations/0176_api_keys.sql"),
         ];
         for k in Kind::ALL {

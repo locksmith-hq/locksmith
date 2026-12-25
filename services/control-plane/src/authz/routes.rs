@@ -54,6 +54,8 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "claim_setup",
             "create_agent_token",
             "create_oauth_token",
+            "create_scan_job",
+            "create_scan_report",
             "create_workload_token",
             "get_healthz",
             "get_jwks",
@@ -368,6 +370,24 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "pause_service_account",
             "rename_service_account",
             "resume_service_account",
+        ],
+    ),
+    (
+        Need::Permission(Permission::ScanningView),
+        &[
+            "get_scan_finding",
+            "get_scan_settings",
+            "list_scan_findings",
+            "list_scan_sources",
+        ],
+    ),
+    (
+        Need::Permission(Permission::ScanningManage),
+        &[
+            "create_scan_source",
+            "decide_scan_finding",
+            "delete_scan_source",
+            "set_scan_settings",
         ],
     ),
     (

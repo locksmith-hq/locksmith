@@ -24,3 +24,8 @@ paths = ['''(^|/)Cargo\.lock$''']
 description = "The key formats `smith scan` looks for: patterns, not keys. One begins with the fixed text every such key has."
 targetRules = ["aws-amazon-bedrock-api-key-short-lived"]
 paths = ['''^crates/ls-hooks/src/rules\.json$''']
+
+[[allowlists]]
+description = "The names of those formats, for the console: the generic rule reads a long name that ends in api-key as a key."
+targetRules = ["generic-api-key"]
+paths = ['''^apps/web/src/console/pages/scan-rules\.json$''']

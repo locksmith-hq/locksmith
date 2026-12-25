@@ -500,7 +500,10 @@ fn an_unlocked_daemon_finds_vault_values_for_scans_and_hooks() {
     assert_eq!(o.status.code(), Some(1), "{}", s(&o.stderr));
     assert_eq!(s(&o.stdout), "notes.txt:3: K\n");
     let o = e.out(&["--json", "scan", "clean.txt"]);
-    assert_eq!(s(&o.stdout).trim(), r#"{"clean":true,"findings":[]}"#);
+    assert_eq!(
+        s(&o.stdout).trim(),
+        r#"{"clean":true,"findings":[],"hidden":0}"#
+    );
 
     let hook = |event: &str, input: serde_json::Value| {
         let mut c = e.smith(&["hook", "claude-code", event]).spawn().unwrap();

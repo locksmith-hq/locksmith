@@ -213,10 +213,11 @@ export const TERMS: LegalDoc = {
       body: (
         <>
           <p>
-            You may stop using the Service at any time: delete a workspace you own in the console, and write to{" "}
-            <F name="privacyEmail" /> to have your account deleted. Either of us may end these terms if the other
-            materially breaks them and does not fix the breach within 30 days of being told. We may also end them, or
-            stop offering Locksmith Cloud, with 90 days&rsquo; notice, and refund the unused part of any prepaid fees.
+            You may stop using the Service at any time: delete a workspace you own, or your account, in the console.
+            Deleting a workspace ends its subscription at once, without a refund. Either of us may end these terms if
+            the other materially breaks them and does not fix the breach within 30 days of being told. We may also end
+            them, or stop offering Locksmith Cloud, with 90 days&rsquo; notice, and refund the unused part of any
+            prepaid fees.
           </p>
           <p>
             After the agreement ends, you have 30 days to export Your Content; then we delete it as the{" "}

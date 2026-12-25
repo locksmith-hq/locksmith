@@ -7,9 +7,10 @@ const REPO = "https://github.com/locksmith-hq/locksmith";
 // The privacy policy: what Locksmith Cloud, this website, the docs site and the open-source software collect and
 // send, and to whom. Every claim follows the code: the website's telemetry (pages.tsx, @locksmith/browser-telemetry),
 // the waiting list (join.ts), the console session cookie (services/control-plane console_sessions), sealed values
-// (packages/seal), agent sessions (migration 0040), deleted rows (migration 0028; the purge is not built), the server's
+// (packages/seal), agent sessions (migration 0040), deleted rows (migration 0028; Locksmith Cloud does not run the purge
+// yet), deleting an account or a workspace (migration 0190, erasure.rs), the server's
 // update check (update_check.rs) and MCP registry read (mcp_registry.rs), `smith self-update`, and the Enterprise usage
-// report (locksmith-cloud backend/crates/server-ee/src/usage.rs). There is no self-service account deletion yet. Providers are the
+// report (locksmith-cloud backend/crates/server-ee/src/usage.rs). Providers are the
 // sub-processors page's list. Change the page when the code changes.
 export const PRIVACY: LegalDoc = {
   id: "privacy",
@@ -154,11 +155,15 @@ export const PRIVACY: LegalDoc = {
           <ul className="legal-list">
             <li>Your account and workspace data: while your account and the workspace exist.</li>
             <li>
-              Deleted data: something you delete, and a deleted workspace&rsquo;s data, leaves every page and API at
-              once and moves to a separate store that no read can return, so a mistaken deletion can be recovered and
-              records the law requires survive. It is to be purged <F name="purgeAfter" /> after deletion. The purge
-              does not run yet: until it does, deleted data stays in that store. Write to <F name="privacyEmail" /> to
-              have your data purged sooner.
+              A deleted account or workspace: access ends at once. You can undo it for 30 days; after that we erase it.
+              Two things stay: what the workspace was billed, and its audit log, which then names you only by an
+              internal id.
+            </li>
+            <li>
+              Something you delete inside a workspace: it leaves every page and API at once and moves to a separate
+              store that no read can return, so a mistaken deletion can be recovered. It is to be purged{" "}
+              <F name="purgeAfter" /> after deletion. That purge does not run yet: until it does, the data stays in that
+              store, at most until the workspace is erased. Write to <F name="privacyEmail" /> to have it purged sooner.
             </li>
             <li>
               Database backups: <F name="backupRetention" />.
@@ -302,9 +307,10 @@ export const PRIVACY: LegalDoc = {
           <p>
             Depending on where you live, you may have the right to see the personal data we hold about you, correct it,
             have it removed, take a copy in a portable format, object to or limit how we use it, and withdraw a consent
-            you gave. Most of your workspace data can be seen, changed, exported and deleted in the console itself, and
-            a workspace owner can delete the workspace. To delete your account, or for anything else, write to{" "}
-            <F name="privacyEmail" />; we answer within one month. We may ask you to prove who you are first.
+            you gave. Most of your workspace data can be seen, changed, exported and deleted in the console itself. A
+            workspace owner can delete the workspace, and you can delete your account in your user settings; when your
+            company manages your account, ask its administrator. For anything else, write to <F name="privacyEmail" />;
+            we answer within one month. We may ask you to prove who you are first.
           </p>
           <p>
             If you are in the European Economic Area, the United Kingdom or Switzerland, you can also complain to your

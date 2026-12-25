@@ -34,6 +34,7 @@ mod precommit;
 mod run_cmd;
 mod scan_cmd;
 mod scan_history;
+mod scan_transcripts;
 mod server_cmd;
 mod session;
 mod ssh_cmd;

@@ -1,8 +1,8 @@
-//! `smith scan [--staged | --since COMMIT | --history | PATH]` (M4 task 3.1). Findings are `path:line: NAME`, with the
+//! `smith scan [--staged | --since COMMIT | --history | --transcripts | PATH]` (M4 task 3.1). Findings are `path:line: NAME`, with the
 //! commit when commits were read; values are never printed.
 
 use crate::input::Opts;
-use crate::{Fail, scan_history, vault_cmds};
+use crate::{Fail, scan_history, scan_transcripts, vault_cmds};
 use clap::Args;
 use ls_core::ExitCode;
 use ls_hooks::ignore::Ignore;
@@ -65,6 +65,9 @@ pub struct ScanArgs {
     /// Scan what every commit on every branch added: a key removed later is still in the history.
     #[arg(long, conflicts_with_all = ["staged", "path"])]
     pub history: bool,
+    /// Scan what coding agents wrote down of their sessions on this computer (Claude Code and Codex). Nothing is sent.
+    #[arg(long, conflicts_with_all = ["staged", "since", "history", "report", "path"])]
+    pub transcripts: bool,
     /// Use only the built-in key-format rules; do not open the vault.
     #[arg(long)]
     pub no_vault: bool,
@@ -102,6 +105,8 @@ pub struct Finding {
     pub confidence: Confidence,
     /// The commit that added it, when commits were scanned.
     pub commit: Option<String>,
+    /// The agent whose transcript it is in, when transcripts were scanned.
+    pub agent: Option<&'static str>,
 }
 
 /// A finding with what was found. Only a fingerprint of it, made for the workspace, leaves this process. No `Debug`.
@@ -292,9 +297,15 @@ fn value(rule: &str, text: &str, at: &Range<usize>) -> Zeroizing<Vec<u8>> {
 
 /// Findings of one file, their lines counted from 1. `within`: the path from the folder of the ignore file.
 fn scan_bytes(src: &mut Source, ignore: &Ignore, within: &str, data: &[u8]) -> Vec<Found> {
-    if !scannable(data) {
-        return vec![];
+    if scannable(data) {
+        find(src, ignore, within, data)
+    } else {
+        vec![]
     }
+}
+
+/// As [`scan_bytes`], for text that is known to be text, however long.
+fn find(src: &mut Source, ignore: &Ignore, within: &str, data: &[u8]) -> Vec<Found> {
     let found = |line, name: &str, vault, confidence, value| Found {
         finding: Finding {
             path: within.into(),
@@ -303,6 +314,7 @@ fn scan_bytes(src: &mut Source, ignore: &Ignore, within: &str, data: &[u8]) -> V
             vault,
             confidence,
             commit: None,
+            agent: None,
         },
         within: within.into(),
         value,
@@ -366,6 +378,45 @@ fn scan_commits(src: &mut Source, dir: &Path, since: Option<&str>) -> Result<Vec
         }
     })?;
     Ok(out)
+}
+
+/// What agents wrote down. A transcript repeats what the session saw, so one key in one session is one finding, at its
+/// first place and as sure as its surest.
+fn scan_agents(src: &mut Source) -> Vec<Found> {
+    let ignore = Ignore::default();
+    let hasher = RandomState::new();
+    let mut out: Vec<Found> = Vec::new();
+    for folder in scan_transcripts::folders() {
+        let mut files = Vec::new();
+        walk(&folder.path, &folder.path, &mut files);
+        files.retain(|f| f.extension().is_some_and(|e| e == "jsonl"));
+        files.sort();
+        for file in files {
+            let mut seen: HashMap<u64, usize> = HashMap::new();
+            let read = scan_transcripts::read(&file, |part| {
+                // The path says nothing about how real a key in a conversation is, so the rules get none.
+                for mut found in find(src, &ignore, "", part.text.as_bytes()) {
+                    let f = &mut found.finding;
+                    let same = hasher.hash_one((&f.name, f.vault, found.value.as_slice()));
+                    if let Some(first) = seen.get(&same) {
+                        let sure = &mut out[*first].finding.confidence;
+                        *sure = f.confidence.max(*sure);
+                        continue;
+                    }
+                    seen.insert(same, out.len());
+                    let at = f.line.saturating_sub(1);
+                    f.line = part.lines.get(at).copied().unwrap_or(0);
+                    f.path = file.to_string_lossy().into_owned();
+                    f.agent = Some(folder.agent);
+                    out.push(found);
+                }
+            });
+            if let Err(e) = read {
+                eprintln!("smith: {} not read: {e}", file.display());
+            }
+        }
+    }
+    out
 }
 
 /// The top folder of the repository `dir` is in.
@@ -502,6 +553,8 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
     let mut found = Vec::new();
     if a.history || a.since.is_some() {
         found = scan_commits(&mut src, Path::new("."), a.since.as_deref())?;
+    } else if a.transcripts {
+        found = scan_agents(&mut src);
     } else if a.staged {
         let cwd = std::env::current_dir().map_err(|e| fail(e.to_string()))?;
         let ignore = Ignore::load(&top(&cwd).unwrap_or_else(|| cwd.clone()));
@@ -606,6 +659,9 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
                 if let Some(c) = &f.commit {
                     row["commit"] = json!(c);
                 }
+                if let Some(agent) = f.agent {
+                    row["agent"] = json!(agent);
+                }
                 row
             })
             .collect();
@@ -637,8 +693,13 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
             );
         }
         if !found.is_empty() {
+            let next = if a.transcripts {
+                "Replace each key where it was issued: the agent has already seen it."
+            } else {
+                "Remove them or move them into the vault."
+            };
             eprintln!(
-                "smith: {} finding(s); values are not shown. Remove them or move them into the vault.",
+                "smith: {} finding(s); values are not shown. {next}",
                 found.len()
             );
         }
@@ -683,6 +744,7 @@ mod tests {
             vault: false,
             confidence: Confidence::High,
             commit: None,
+            agent: None,
         };
         let note = annotation(&f, true);
         assert_eq!(note.lines().count(), 1, "{note}");

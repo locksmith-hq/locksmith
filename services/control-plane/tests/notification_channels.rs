@@ -224,6 +224,14 @@ async fn what_only_one_user_is_told_never_reaches_a_channel() {
         channel::describe(&notices[0].payload).title,
         "ci-bot is waiting for approval"
     );
+    // Nor once the agent is gone, when nothing says whose it was.
+    w.exec("DELETE FROM agents WHERE id = $1", &[own]).await;
+    let titles: Vec<_> = since(&w, bob.org, start)
+        .await
+        .iter()
+        .map(|n| channel::describe(&n.payload).title)
+        .collect();
+    assert_eq!(titles, ["ci-bot is waiting for approval"]);
 }
 
 #[tokio::test]

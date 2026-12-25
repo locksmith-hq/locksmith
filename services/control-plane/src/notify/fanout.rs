@@ -304,20 +304,26 @@ async fn person_of_agent(
     org_id: Uuid,
     ev: &sql::PgRow,
 ) -> Result<Option<Uuid>, sql::Error> {
+    Ok(owner_of_agent(c, org_id, ev).await?.flatten())
+}
+
+/// The agent an event targets: `None` when there is none any more, `Some(None)` for an agent identity.
+async fn owner_of_agent(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    ev: &sql::PgRow,
+) -> Result<Option<Option<Uuid>>, sql::Error> {
     let Some(agent) = parse_ref(ev.try_get("target")?)
         .filter(|(k, _)| k == "agent")
         .and_then(|(_, id)| Uuid::try_parse(&id).ok())
     else {
         return Ok(None);
     };
-    Ok(
-        sql::query_scalar("SELECT owner_user_id FROM agents WHERE org_id = $1 AND id = $2")
-            .bind(org_id)
-            .bind(agent)
-            .fetch_optional(c)
-            .await?
-            .flatten(),
-    )
+    sql::query_scalar("SELECT owner_user_id FROM agents WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(agent)
+        .fetch_optional(c)
+        .await
 }
 
 /// Whether an owner or admin set the limit that an `agent.approval_requested` comes from.
@@ -333,14 +339,14 @@ async fn asked_by_admin(
 }
 
 /// Whether owners and admins decide the approval an `agent.approval_requested` asks for: a user's own agent asks that
-/// user alone, unless an owner or admin set the limit.
+/// user alone, unless an owner or admin set the limit. No for an agent that is gone: whose it was is not known.
 pub(super) async fn is_for_admins(
     c: &mut PgConnection,
     org_id: Uuid,
     ev: &sql::PgRow,
 ) -> Result<bool, sql::Error> {
     Ok(asked_by_admin(&mut *c, org_id, ev).await?
-        || person_of_agent(c, org_id, ev).await?.is_none())
+        || owner_of_agent(c, org_id, ev).await? == Some(None))
 }
 
 /// Who an event about one request or one agent concerns, or `None` for kinds told by the rules

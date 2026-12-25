@@ -39,6 +39,7 @@ beforeEach(() => {
       if (command === "api" && a.path!.startsWith("/v1/orgs"))
         return { status: orgs.status, body: JSON.stringify(orgs.body) };
       if (command === "api") return { status: 200, body: JSON.stringify({ items: [], email: "dana@acme.example" }) };
+      if (command.startsWith("plugin:")) return null;
       return session;
     },
     { shouldMockEvents: true },

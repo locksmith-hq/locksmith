@@ -1720,13 +1720,21 @@
             "description": "Keys one user may have at a time.",
             "format": "int64",
             "type": "integer"
+          },
+          "outlasting": {
+            "description": "For each of `max_days_presets`, how many keys that work now `shorten_existing` would make end sooner. Empty for\nwho may not set the rules.",
+            "items": {
+              "$ref": "#/components/schemas/Outlasting"
+            },
+            "type": "array"
           }
         },
         "required": [
           "enabled",
           "max_days",
           "max_days_presets",
-          "max_per_user"
+          "max_per_user",
+          "outlasting"
         ],
         "type": "object"
       },
@@ -5936,6 +5944,7 @@
           "sso.connection_changed",
           "sso.connection_removed",
           "sso.settings_changed",
+          "api_key.shortened",
           "notification.test"
         ],
         "type": "string"
@@ -9534,12 +9543,16 @@
             ]
           },
           "max_days": {
-            "description": "30, 60, 90, 180 or 365. Keys made already keep their end.",
+            "description": "30, 60, 90, 180 or 365, for keys made from now on. It never makes a key last longer.",
             "format": "int32",
             "type": [
               "integer",
               "null"
             ]
+          },
+          "shorten_existing": {
+            "description": "Also make the keys that outlast `max_days` end that many days after they were made, but no sooner than 7 days\nfrom now. Each user whose key ends sooner is told. Left out, keys made already keep their end.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -11813,6 +11826,24 @@
           "member"
         ],
         "type": "string"
+      },
+      "Outlasting": {
+        "description": "Keys that would last longer than a limit allows.",
+        "properties": {
+          "keys": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_days": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_days",
+          "keys"
+        ],
+        "type": "object"
       },
       "Paged_Agent": {
         "description": "One page of a list. `next` is absent on the last page.",
@@ -25990,7 +26021,7 @@
         ]
       },
       "put": {
-        "description": "Owners and admins. Each field is optional. `enabled: false` stops every user's key at once and keeps them, so `true` brings them back. `max_days` applies to keys made from now on.",
+        "description": "Owners and admins. Each field is optional. `enabled: false` stops every user's key at once and keeps them, so `true` brings them back. `max_days` applies to keys made from now on, and with `shorten_existing` to the ones that outlast it too: they end no sooner than 7 days from now, and their users are told.",
         "operationId": "set_api_key_settings",
         "requestBody": {
           "content": {

@@ -190,13 +190,18 @@ pub enum Kind {
     SsoConnectionRemoved,
     #[serde(rename = "sso.settings_changed")]
     SsoSettingsChanged,
+    /// A user's API key now ends sooner, because an admin made the workspace's longest expiration shorter (the ledger's
+    /// `api_key.shortened`). The key's user is told. The payload names the key (`object_name`) and the days left
+    /// (`count`).
+    #[serde(rename = "api_key.shortened")]
+    ApiKeyShortened,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 46] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -241,6 +246,7 @@ impl Kind {
         Self::SsoConnectionChanged,
         Self::SsoConnectionRemoved,
         Self::SsoSettingsChanged,
+        Self::ApiKeyShortened,
         Self::Test,
     ];
 
@@ -290,6 +296,7 @@ impl Kind {
             Self::SsoConnectionChanged => "sso.connection_changed",
             Self::SsoConnectionRemoved => "sso.connection_removed",
             Self::SsoSettingsChanged => "sso.settings_changed",
+            Self::ApiKeyShortened => "api_key.shortened",
             Self::Test => "notification.test",
         }
     }
@@ -300,7 +307,7 @@ impl Kind {
 
     /// Kinds that say who may do what in the workspace, or how its users sign in. Every owner is told of them in the inbox and by email, the one
     /// who acted included, and no rule turns that off: someone who can change the rules must not be able to hide a
-    /// change of access.
+    /// change of access. A shortened API key is told the same way, to the key's user alone.
     pub fn always_told(self) -> bool {
         matches!(
             self,
@@ -316,6 +323,7 @@ impl Kind {
                 | Self::SsoConnectionChanged
                 | Self::SsoConnectionRemoved
                 | Self::SsoSettingsChanged
+                | Self::ApiKeyShortened
         )
     }
 
@@ -346,6 +354,7 @@ impl Kind {
             | Self::SsoConnectionChanged
             | Self::SsoConnectionRemoved
             | Self::SsoSettingsChanged => "/settings/sso",
+            Self::ApiKeyShortened => "/account",
             // The console names a hold where every page shows it; the overview is its home.
             Self::WorkspaceHeld | Self::WorkspaceReleased => "/",
             // Settings > Audit, where the streams are (self-host trial 22).
@@ -957,6 +966,19 @@ pub fn describe(p: &Payload) -> Described {
                 format!("{who} changed the role of {member}. {then}"),
                 Level::Action,
                 "Security",
+            )
+        }
+        Kind::ApiKeyShortened => {
+            let key = p.object_name.as_deref().unwrap_or("An API key");
+            words(
+                match p.count {
+                    Some(1) => format!("{key} now ends tomorrow"),
+                    Some(d) => format!("{key} now ends in {d} days"),
+                    None => format!("{key} now ends sooner"),
+                },
+                "The workspace allows API keys for a shorter time than before, so yours ends sooner. Replace it in your user settings before then, and put the new key where this one is used.".into(),
+                Level::Action,
+                "API keys",
             )
         }
         Kind::ProductionAccessGiven => {

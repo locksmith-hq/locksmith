@@ -62,6 +62,16 @@ impl Ignore {
             .map_or_else(|_| Self::default(), |t| Self::parse(&t))
     }
 
+    /// The same patterns from somewhere else, for every rule.
+    pub fn paths(patterns: &[String]) -> Self {
+        Self(
+            patterns
+                .iter()
+                .filter_map(|p| Some((pattern(p.trim())?, vec![])))
+                .collect(),
+        )
+    }
+
     /// `path` is relative to the folder that holds the file.
     pub fn covers(&self, path: &str, rule: &str) -> bool {
         self.0.iter().any(|(re, rules)| {

@@ -15,6 +15,7 @@ const runtimeNames = {
   VITE_SINGLE_WORKSPACE: "singleWorkspace",
   VITE_GATEWAY_URL: "gatewayUrl",
   VITE_HUB_MCP_URL: "hubMcpUrl",
+  VITE_PUBLIC_API_URL: "publicApiUrl",
   VITE_OIDC_PROVIDERS: "oidcProviders",
   VITE_FAVICONS: "favicons",
 } as const;

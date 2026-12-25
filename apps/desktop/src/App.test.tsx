@@ -1,8 +1,9 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { mockApp, tell } from "./app-mock";
 import { App } from "./App";
 import { api, type Session } from "./lib/bridge";
 import { useRead } from "./lib/read";
@@ -24,34 +25,29 @@ beforeEach(() => {
   orgs = { status: 200, body: { items: [ACME, SIDE] } };
   refuse = {};
   calls = [];
-  mockIPC(
-    (command, args) => {
-      calls.push([command, args]);
-      if (refuse[command]) throw { kind: "unavailable", message: refuse[command] };
-      const a = args as Record<string, string>;
-      if (command === "sign_in") session = { signed_in: true, server: a.server!, workspace: null };
-      if (command === "sign_out") {
-        session = OUT;
-        void emit("signed-out");
-      }
-      if (command === "choose_workspace") session = { ...session, workspace: a.id! };
-      if (command === "plugin:findings|found") return { at: 0, files: 0, left_out: [], findings: [] };
-      if (command === "api" && a.path!.startsWith("/v1/orgs"))
-        return { status: orgs.status, body: JSON.stringify(orgs.body) };
-      if (command === "api") return { status: 200, body: JSON.stringify({ items: [], email: "dana@acme.example" }) };
-      if (command.startsWith("plugin:")) return null;
-      return session;
-    },
-    { shouldMockEvents: true },
-  );
+  mockApp((command, args) => {
+    calls.push([command, args]);
+    if (refuse[command]) throw { kind: "unavailable", message: refuse[command] };
+    const a = args as Record<string, string>;
+    if (command === "sign_in") session = { signed_in: true, server: a.server!, workspace: null };
+    if (command === "sign_out") {
+      session = OUT;
+      void emit("signed-out");
+    }
+    if (command === "choose_workspace") session = { ...session, workspace: a.id! };
+    if (command === "plugin:findings|found") return { at: 0, files: 0, left_out: [], findings: [] };
+    if (command === "api" && a.path!.startsWith("/v1/orgs"))
+      return { status: orgs.status, body: JSON.stringify(orgs.body) };
+    if (command === "api") return { status: 200, body: JSON.stringify({ items: [], email: "dana@acme.example" }) };
+    if (command.startsWith("plugin:")) return null;
+    return session;
+  });
 });
 afterEach(async () => {
   cleanup();
   await new Promise((r) => setTimeout(r)); // listeners are taken off a moment after unmount
   clearMocks();
 });
-
-const tell = (event: string, payload?: unknown) => act(() => emit(event, payload));
 
 test("signs in with only the server's address, and opens the first workspace by itself", async () => {
   session = OUT;

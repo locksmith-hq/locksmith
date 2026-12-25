@@ -6,7 +6,6 @@
 
 use crate::error::{Kind, Result, err};
 use crate::session::{Pass, Session};
-use secrecy::ExposeSecret;
 use serde::Serialize;
 use sha2::Digest;
 use std::io::Read;
@@ -82,22 +81,22 @@ pub fn send(session: &Session, method: &str, path: &str, body: Option<&str>) -> 
         let mut req = http
             .0
             .request(method, format!("{}{path}", pass.server))
-            .bearer_auth(pass.token.expose_secret())
+            .headers(pass.headers()?)
             .header("accept", "application/json");
         // Who the user is and which workspaces they have must be readable after they lost the one shown.
         let own = matches!(path.split('?').next(), Some("/v1/me" | "/v1/orgs"));
         if let Some(w) = pass.workspace.as_ref().filter(|_| !own) {
             req = req.header("x-locksmith-org", w);
         }
+        // The cloud API's edge signs each request and needs the hash of its body, an empty one too; others ignore it.
+        let hash: String = sha2::Sha256::digest(body.unwrap_or_default().as_bytes())
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect();
+        req = req.header("x-amz-content-sha256", hash);
         if let Some(b) = body {
-            // The cloud API's edge signs each request and needs the hash of its body; others ignore it.
-            let hash: String = sha2::Sha256::digest(b.as_bytes())
-                .iter()
-                .map(|x| format!("{x:02x}"))
-                .collect();
             req = req
                 .header("content-type", "application/json")
-                .header("x-amz-content-sha256", hash)
                 .body(b.to_owned());
         }
         let offline = |_| {
@@ -185,8 +184,18 @@ mod tests {
             let a = from_window(&session, "GET", path, None).unwrap();
             assert_eq!(a.status, 200);
             let seen = server.last(path);
-            assert!(seen.contains("authorization: Bearer at-1"), "{seen}");
+            // Twice: a hosted server's edge puts its own signature in `authorization`.
+            assert!(seen.contains("\r\nauthorization: Bearer at-1"), "{seen}");
+            assert!(
+                seen.contains("\r\nx-locksmith-authorization: Bearer at-1"),
+                "{seen}"
+            );
             assert_eq!(seen.contains("x-locksmith-org: org_1"), names_it, "{seen}");
+            // The hash of no body.
+            assert!(
+                seen.contains("x-amz-content-sha256: e3b0c44298fc1c14"),
+                "{seen}"
+            );
         }
     }
 

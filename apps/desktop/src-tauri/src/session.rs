@@ -14,6 +14,7 @@ use oauth2::{
     AuthUrl, AuthorizationCode, ClientId, CsrfToken, PkceCodeChallenge, RedirectUrl, RefreshToken,
     RequestTokenError, Scope, TokenResponse, TokenUrl,
 };
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -21,13 +22,20 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use url::Url;
+use zeroize::Zeroizing;
 
 const KEYSTORE_SERVICE: &str = "locksmith-desktop";
 const REFRESH_KEY: &str = "refresh-token";
 const ABOUT_KEY: &str = "sign-in";
 /// Where the app kept the access token before; only ever deleted now.
 const OLD_ACCESS_KEY: &str = "access-token";
+/// The app's client at the sign-in service, unless the server's settings name another: a hosted service makes up its own
+/// ids. Not secret.
 const CLIENT_ID: &str = "locksmith-desktop";
+
+fn default_client() -> String {
+    CLIENT_ID.into()
+}
 const CALLBACK_PATH: &str = "/callback";
 /// How long the user has to finish signing in in the browser.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -56,6 +64,9 @@ pub struct About {
     #[serde(default)]
     pub console: Option<String>,
     pub issuer: String,
+    /// The app's client at the sign-in service.
+    #[serde(default = "default_client")]
+    pub client_id: String,
     /// RFC 8707 resource the server asks its tokens to be for, if any.
     #[serde(default)]
     pub resource: Option<String>,
@@ -177,6 +188,20 @@ pub struct Pass {
     pub token: SecretString,
 }
 
+impl Pass {
+    /// The token as the server takes it. Locksmith's cloud signs each request on its way to the API, which takes the
+    /// `Authorization` header, so the token travels in a second one as well.
+    pub fn headers(&self) -> Result<HeaderMap> {
+        let bearer = Zeroizing::new(format!("Bearer {}", self.token.expose_secret()));
+        let mut value = HeaderValue::from_str(&bearer).map_err(|_| no_issuer())?;
+        value.set_sensitive(true);
+        Ok(HeaderMap::from_iter([
+            (AUTHORIZATION, value.clone()),
+            (HeaderName::from_static("x-locksmith-authorization"), value),
+        ]))
+    }
+}
+
 /// The one sign-in of this app. The lock is held through a renewal: an issuer may accept a refresh token once and end
 /// the sign-in when it sees it again.
 pub struct Session {
@@ -244,7 +269,7 @@ impl Session {
         let mut about = settings(&http, address)?;
         let found = discover(&http, &about.issuer)?;
         // The lock is not held while the user is in the browser: the window still asks for the session.
-        let answer = authorize(&http, &found, about.resource.as_deref(), browser, timeout)?;
+        let answer = authorize(&http, &found, &about, browser, timeout)?;
         let refresh = answer.refresh_token().ok_or_else(|| {
             err(
                 Kind::Unavailable,
@@ -298,7 +323,8 @@ impl Session {
         };
         let http = Http::new()?;
         let found = discover(&http, &about.issuer)?;
-        let client = BasicClient::new(ClientId::new(CLIENT_ID.into())).set_token_uri(found.token);
+        let client =
+            BasicClient::new(ClientId::new(about.client_id.clone())).set_token_uri(found.token);
         let refresh = RefreshToken::new(refresh.expose_secret().to_owned());
         let mut req = client.exchange_refresh_token(&refresh);
         if let Some(r) = &about.resource {
@@ -335,7 +361,7 @@ impl Session {
             && let Some(url) = found.revocation
         {
             let form = url::form_urlencoded::Serializer::new(String::new())
-                .append_pair("client_id", CLIENT_ID)
+                .append_pair("client_id", &about.client_id)
                 .append_pair("token_type_hint", "refresh_token")
                 .append_pair("token", refresh.expose_secret())
                 .finish();
@@ -419,6 +445,7 @@ fn settings(http: &Http, raw: &str) -> Result<About> {
         server,
         console,
         issuer,
+        client_id: text("desktopClientId").map_or_else(default_client, str::to_owned),
         resource: text("oidcResource").map(str::to_owned),
         workspace: None,
     })
@@ -460,7 +487,7 @@ fn discover(http: &Http, issuer: &str) -> Result<Endpoints> {
 fn authorize(
     http: &Http,
     found: &Endpoints,
-    resource: Option<&str>,
+    about: &About,
     browser: &dyn Browser,
     timeout: Duration,
 ) -> Result<BasicTokenResponse> {
@@ -469,7 +496,7 @@ fn authorize(
     let port = listener.local_addr().map_err(no_port)?.port();
     let redirect = RedirectUrl::new(format!("http://127.0.0.1:{port}{CALLBACK_PATH}"))
         .map_err(|_| no_issuer())?;
-    let client = BasicClient::new(ClientId::new(CLIENT_ID.into()))
+    let client = BasicClient::new(ClientId::new(about.client_id.clone()))
         .set_auth_uri(found.auth.clone())
         .set_token_uri(found.token.clone())
         .set_redirect_uri(redirect);
@@ -478,7 +505,7 @@ fn authorize(
         .authorize_url(CsrfToken::new_random)
         .set_pkce_challenge(challenge)
         .add_scopes(["openid", "email", "profile"].map(|s| Scope::new(s.into())));
-    if let Some(r) = resource {
+    if let Some(r) = &about.resource {
         req = req.add_extra_param("resource", r);
     }
     let (page, state) = req.url();
@@ -507,7 +534,7 @@ fn authorize(
     let mut req = client
         .exchange_code(AuthorizationCode::new(code))
         .set_pkce_verifier(verifier);
-    if let Some(r) = resource {
+    if let Some(r) = &about.resource {
         req = req.add_extra_param("resource", r);
     }
     req.request(http).map_err(|_| no_issuer())

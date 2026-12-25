@@ -142,6 +142,7 @@ const SECRETS_CODES: &[&str] = &[
     "share.",
     "integration.",
     "kubernetes.",
+    "scan.",
     "kms.",
 ];
 
@@ -865,6 +866,7 @@ mod tests {
             ("rotation.succeeded", "secrets"),
             ("integration.sync_ran", "secrets"),
             ("kubernetes.delivered", "secrets"),
+            ("scan.finding_decided", "secrets"),
             ("kms.used", "secrets"),
             ("kms.key_created", "secrets"),
             ("relay.attempt", "gateway"),

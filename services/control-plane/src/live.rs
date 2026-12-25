@@ -163,6 +163,10 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::KUBERNETES_CLUSTER_ADDED,
             k::KUBERNETES_CLUSTER_REMOVED,
             k::KUBERNETES_DELIVERED,
+            k::SCAN_SOURCE_ADDED,
+            k::SCAN_SOURCE_REMOVED,
+            k::SCAN_FINDING_DECIDED,
+            k::SCAN_SETTINGS_CHANGED,
         ],
     ),
     (

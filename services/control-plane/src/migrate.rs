@@ -852,6 +852,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "user_devices",
         include_str!("../migrations/0170_user_devices.sql"),
     ),
+    (
+        171,
+        "secret_scanning",
+        include_str!("../migrations/0171_secret_scanning.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

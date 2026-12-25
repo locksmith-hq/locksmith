@@ -1,0 +1,522 @@
+//! Secret scanning: the repositories of a workspace, what their CI jobs report with the token GitHub signs for them
+//! (a stub issuer here), and what users do with the findings.
+
+mod common;
+
+use std::sync::Arc;
+
+use axum::http::StatusCode;
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD};
+use common::people::{Reply, World};
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use ls_control_plane::agent_token::AgentTokenSigner;
+use ls_control_plane::auth::external::{DEFAULT_MAX_LIFETIME, ExternalVerifier};
+use ls_control_plane::auth::issuers::{IssuerAccess, IssuerRegistry};
+use ls_control_plane::authenticator::reseal_all;
+use ls_control_plane::db::{PoolSettings, sql};
+use p256::pkcs8::EncodePrivateKey as _;
+use serde_json::{Value, json};
+use sqlx_core::connection::Connection as _;
+use uuid::Uuid;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+const PRINT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const OTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// Signs with the key of the first byte, and trusts those of the others too.
+fn signer(seeds: &[u8]) -> AgentTokenSigner {
+    let seeds: Vec<String> = seeds.iter().map(|b| B64.encode([*b; 32])).collect();
+    AgentTokenSigner::from_base64_seed(&seeds.join(",")).unwrap()
+}
+
+struct Ci {
+    w: World,
+    org: Uuid,
+    issuer: MockServer,
+    key: p256::ecdsa::SigningKey,
+}
+
+impl Ci {
+    /// A workspace of alice's, and a stand-in for GitHub's token issuer.
+    async fn start() -> Self {
+        let key = p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap();
+        let point = key.verifying_key().to_sec1_point(false);
+        let jwk = json!({
+            "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": "k1",
+            "x": URL_SAFE_NO_PAD.encode(point.x().unwrap()),
+            "y": URL_SAFE_NO_PAD.encode(point.y().unwrap()),
+        });
+        let issuer = MockServer::start().await;
+        let url = issuer.uri();
+        for (at, body) in [
+            (
+                "/.well-known/openid-configuration",
+                json!({ "issuer": url, "jwks_uri": format!("{url}/jwks") }),
+            ),
+            ("/jwks", json!({ "keys": [jwk] })),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(at))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&issuer)
+                .await;
+        }
+        let w = World::start_with(|state| {
+            state
+                .with_agent_signer(signer(&[0x5a]))
+                .with_workload_verifier(ExternalVerifier::new(
+                    IssuerRegistry::new(IssuerAccess {
+                        allow_private_hosts: true,
+                    })
+                    .unwrap(),
+                    DEFAULT_MAX_LIFETIME,
+                ))
+        })
+        .await;
+        let made = w
+            .as_("alice")
+            .post("/v1/orgs", json!({ "name": "Acme" }))
+            .await
+            .expect(StatusCode::CREATED);
+        let org = w.internal_id(made.body["id"].as_str().unwrap()).await;
+        Self {
+            w,
+            org,
+            issuer,
+            key,
+        }
+    }
+
+    /// Adds a repository and has the stub sign for it. Its id and its handle.
+    async fn source(&self, name: &str) -> (String, String) {
+        let made = self
+            .w
+            .as_("alice")
+            .org(self.org)
+            .post("/v1/scan/sources", json!({ "name": name }))
+            .await
+            .expect(StatusCode::CREATED);
+        let mut c = self.w.pg.admin().await;
+        sql::query("UPDATE scan_sources SET issuer = $1")
+            .bind(self.issuer.uri())
+            .execute(&mut c)
+            .await
+            .unwrap();
+        c.close().await.unwrap();
+        let text = |key: &str| made.body[key].as_str().unwrap().to_owned();
+        (text("id"), text("handle"))
+    }
+
+    fn token(&self, audience: &str, repository: &str, repository_id: &str) -> String {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let mut header = Header::new(Algorithm::ES256);
+        header.kid = Some("k1".to_owned());
+        let der = self.key.to_pkcs8_der().unwrap();
+        jsonwebtoken::encode(
+            &header,
+            &json!({
+                "iss": self.issuer.uri(), "aud": audience, "sub": format!("repo:{repository}:ref:refs/heads/main"),
+                "repository": repository, "repository_id": repository_id, "sha": COMMIT,
+                "iat": now, "nbf": now, "exp": now + 300,
+            }),
+            &EncodingKey::from_ec_der(der.as_bytes()),
+        )
+        .unwrap()
+    }
+
+    async fn job(&self, handle: &str, token: &str) -> Reply {
+        self.w
+            .anonymous()
+            .post("/v1/scan/jobs", json!({ "source": handle, "token": token }))
+            .await
+    }
+
+    async fn report(&self, handle: &str, token: &str, findings: Value) -> Reply {
+        self.w
+            .anonymous()
+            .post(
+                "/v1/scan/reports",
+                json!({ "source": handle, "token": token, "findings": findings }),
+            )
+            .await
+    }
+
+    async fn findings(&self, query: &str) -> Vec<Value> {
+        self.w
+            .as_("alice")
+            .org(self.org)
+            .get(&format!("/v1/scan/findings{query}"))
+            .await
+            .expect(StatusCode::OK)
+            .body["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
+    async fn sources(&self) -> Vec<Value> {
+        self.w
+            .as_("alice")
+            .org(self.org)
+            .get("/v1/scan/sources")
+            .await
+            .expect(StatusCode::OK)
+            .body["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+}
+
+fn found(fingerprint: &str) -> Value {
+    json!({
+        "fingerprint": fingerprint, "rule": "aws-access-token", "path": "src/main.rs", "line": 12,
+        "commit": COMMIT, "places": 2,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_reports_what_it_found_and_a_user_closes_it() {
+    let ci = Ci::start().await;
+    let (id, handle) = ci.source("Acme/api").await;
+    assert!(handle.starts_with("lscan_"));
+    let token = ci.token(&handle, "acme/api", "42");
+
+    let job = ci.job(&handle, &token).await.expect(StatusCode::OK);
+    let key = job.body["fingerprint_key"].as_str().unwrap();
+    assert_eq!(B64.decode(key).unwrap().len(), 32);
+    assert_eq!(job.body["rules_off"], json!([]));
+
+    let first = ci
+        .report(&handle, &token, json!([found(PRINT), found(OTHER)]))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(first.body, json!({ "new": 2, "open": 2, "closed": [] }));
+    // The same scan again adds nothing.
+    let again = ci
+        .report(&handle, &token, json!([found(PRINT)]))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(again.body, json!({ "new": 0, "open": 2, "closed": [] }));
+
+    let listed = ci.findings("").await;
+    assert_eq!(listed.len(), 2);
+    let one = &listed[0];
+    assert_eq!(one["source_id"], json!(id));
+    // The name as GitHub spells it.
+    assert_eq!(one["source"], "acme/api");
+    assert_eq!(
+        (&one["rule"], &one["path"], &one["line"], &one["places"]),
+        (
+            &json!("aws-access-token"),
+            &json!("src/main.rs"),
+            &json!(12),
+            &json!(2)
+        )
+    );
+    assert!(one.get("fingerprint").is_none());
+
+    let source = &ci.sources().await[0];
+    assert_eq!(source["open_findings"], 2);
+    assert_eq!(source["last_commit"], COMMIT);
+
+    let finding = format!("/v1/scan/findings/{}", one["id"].as_str().unwrap());
+    let alice = || ci.w.as_("alice").org(ci.org);
+    for wrong in [
+        json!({ "state": "resolved" }),
+        json!({ "state": "resolved", "reason": "example" }),
+        json!({ "state": "open", "reason": "rotated" }),
+    ] {
+        alice()
+            .patch(&finding, wrong)
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+    }
+    let closed = alice()
+        .patch(
+            &finding,
+            json!({ "state": "resolved", "reason": "rotated" }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(closed.body["state"], "resolved");
+    assert!(
+        closed.body["decided_by"]
+            .as_str()
+            .unwrap()
+            .starts_with("usr_")
+    );
+    // History still holds it: another report does not open it again.
+    let after = ci
+        .report(&handle, &token, json!([found(PRINT), found(OTHER)]))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(
+        (&after.body["new"], &after.body["open"]),
+        (&json!(0), &json!(1))
+    );
+    // The job learns which of its findings need not fail it.
+    let closed = after.body["closed"].as_array().unwrap();
+    assert!(
+        closed.len() == 1 && (closed[0] == PRINT || closed[0] == OTHER),
+        "{closed:?}"
+    );
+    assert_eq!(ci.findings("?state=open").await.len(), 1);
+    assert_eq!(ci.findings("?state=resolved").await.len(), 1);
+    assert_eq!(ci.findings(&format!("?source_id={id}")).await.len(), 2);
+    alice()
+        .patch(&finding, json!({ "state": "open" }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(ci.findings("?state=open").await.len(), 2);
+
+    let ledger = ci.w.ledger(ci.org).await;
+    let kinds: Vec<&str> = ledger.iter().map(|e| e.0.as_str()).collect();
+    assert!(kinds.contains(&"scan.source_added"));
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| **k == "scan.finding_decided")
+            .count(),
+        2
+    );
+    assert!(!format!("{ledger:?}").contains("src/main.rs"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn findings_come_newest_first_a_page_at_a_time() {
+    let ci = Ci::start().await;
+    let (_, handle) = ci.source("acme/api").await;
+    let token = ci.token(&handle, "acme/api", "42");
+    for n in 0..3 {
+        ci.report(&handle, &token, json!([found(&format!("{n:064x}"))]))
+            .await
+            .expect(StatusCode::OK);
+    }
+    let all: Vec<Value> = ci.findings("").await;
+    let page =
+        ci.w.as_("alice")
+            .org(ci.org)
+            .get("/v1/scan/findings?limit=2")
+            .await
+            .expect(StatusCode::OK);
+    assert_eq!(page.body["items"], json!(all[..2]));
+    let next = page.body["next"].as_str().unwrap();
+    assert_eq!(
+        ci.findings(&format!("?limit=2&cursor={next}")).await,
+        all[2..]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_repositorys_own_job_is_believed() {
+    let ci = Ci::start().await;
+    let (id, handle) = ci.source("acme/api").await;
+    let (_, second) = ci.source("acme/web").await;
+
+    // Another repository's token, however well signed.
+    ci.report(
+        &handle,
+        &ci.token(&handle, "mallory/api", "7"),
+        json!([found(PRINT)]),
+    )
+    .await
+    .expect(StatusCode::FORBIDDEN);
+    // A token signed for another source, for something else, no token, no such source.
+    let good = ci.token(&handle, "acme/api", "42");
+    for (source, token) in [
+        (&second, good.clone()),
+        (&handle, ci.token("sts.amazonaws.com", "acme/api", "42")),
+        (&handle, "not-a-token".to_owned()),
+        (&"lscan_nope".to_owned(), good.clone()),
+        (&handle.replace("lscan_", "lsw_"), good.clone()),
+    ] {
+        ci.job(source, &token)
+            .await
+            .expect(StatusCode::UNAUTHORIZED);
+        ci.report(source, &token, json!([found(PRINT)]))
+            .await
+            .expect(StatusCode::UNAUTHORIZED);
+    }
+    assert!(ci.findings("").await.is_empty());
+
+    // The first report ties the source to the repository's id.
+    ci.report(&handle, &good, json!([]))
+        .await
+        .expect(StatusCode::OK);
+    ci.report(&handle, &ci.token(&handle, "acme/api", "43"), json!([]))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    // The same repository under a new name still is the source.
+    ci.report(&handle, &ci.token(&handle, "acme/api-2", "42"), json!([]))
+        .await
+        .expect(StatusCode::OK);
+    // A name another source has is not taken over.
+    ci.report(&handle, &ci.token(&handle, "acme/web", "42"), json!([]))
+        .await
+        .expect(StatusCode::OK);
+    let names: Vec<Value> = ci
+        .sources()
+        .await
+        .iter()
+        .map(|s| s["name"].clone())
+        .collect();
+    assert_eq!(names, ["acme/api-2", "acme/web"]);
+
+    ci.w.as_("alice")
+        .org(ci.org)
+        .delete(&format!("/v1/scan/sources/{id}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    ci.job(&handle, &good)
+        .await
+        .expect(StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_is_checked_before_anything_is_kept() {
+    let ci = Ci::start().await;
+    let (_, handle) = ci.source("acme/api").await;
+    let token = ci.token(&handle, "acme/api", "42");
+    let with = |field: &str, value: Value| {
+        let mut f = found(PRINT);
+        f[field] = value;
+        json!([found(OTHER), f])
+    };
+    for findings in [
+        with("fingerprint", json!("AKIA")),
+        with("fingerprint", json!(OTHER)),
+        with("rule", json!("Not A Rule")),
+        with("path", json!("")),
+        with("path", json!("a\nb")),
+        with("line", json!(-1)),
+        with("places", json!(0)),
+        with("commit", json!("main")),
+        // There is no field for the key itself.
+        with("secret", json!("x")),
+    ] {
+        ci.report(&handle, &token, findings)
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+    }
+    let many: Vec<Value> = (0..501).map(|n| found(&format!("{n:064x}"))).collect();
+    let r = ci.report(&handle, &token, json!(many)).await;
+    assert!(r.status.is_client_error(), "{}", r.status);
+    assert!(ci.findings("").await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_reach_the_next_job_and_bad_ones_are_refused() {
+    let ci = Ci::start().await;
+    let alice = || ci.w.as_("alice").org(ci.org);
+    let empty = alice()
+        .get("/v1/scan/settings")
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(empty.body, json!({ "rules_off": [], "ignore_paths": [] }));
+    for bad in [
+        json!({ "rules_off": ["Not A Rule"], "ignore_paths": [] }),
+        json!({ "rules_off": [], "ignore_paths": [" "] }),
+        json!({ "rules_off": [], "ignore_paths": vec!["a"; 101] }),
+    ] {
+        alice()
+            .put("/v1/scan/settings", bad)
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+    }
+    let saved = json!({ "rules_off": ["generic-api-key"], "ignore_paths": ["fixtures/"] });
+    alice()
+        .put("/v1/scan/settings", saved.clone())
+        .await
+        .expect(StatusCode::OK);
+    let (_, handle) = ci.source("acme/api").await;
+    let job = ci
+        .job(&handle, &ci.token(&handle, "acme/api", "42"))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(job.body["rules_off"], saved["rules_off"]);
+    assert_eq!(job.body["ignore_paths"], saved["ignore_paths"]);
+
+    for name in ["acme", "https://github.com/acme/api"] {
+        alice()
+            .post("/v1/scan/sources", json!({ "name": name }))
+            .await
+            .expect(StatusCode::BAD_REQUEST);
+    }
+    alice()
+        .post("/v1/scan/sources", json!({ "name": "ACME/API" }))
+        .await
+        .expect(StatusCode::CONFLICT);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_sees_and_changes_nothing() {
+    let ci = Ci::start().await;
+    let (id, _) = ci.source("acme/api").await;
+    let bob = ci.w.person("bob").await;
+    ci.w.plant(ci.org, bob.id, "member").await;
+    let bob = || ci.w.as_("bob").org(ci.org);
+    for uri in ["/v1/scan/sources", "/v1/scan/findings", "/v1/scan/settings"] {
+        bob().get(uri).await.expect(StatusCode::FORBIDDEN);
+    }
+    bob()
+        .post("/v1/scan/sources", json!({ "name": "acme/web" }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    bob()
+        .delete(&format!("/v1/scan/sources/{id}"))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    // Another workspace's source is not there.
+    ci.w.as_("carol")
+        .post("/v1/orgs", json!({ "name": "Other" }))
+        .await
+        .expect(StatusCode::CREATED);
+    ci.w.as_("carol")
+        .delete(&format!("/v1/scan/sources/{id}"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replacing_the_signing_key_keeps_the_fingerprints() {
+    let ci = Ci::start().await;
+    let (_, handle) = ci.source("acme/api").await;
+    let token = ci.token(&handle, "acme/api", "42");
+    let before = ci.job(&handle, &token).await.expect(StatusCode::OK).body;
+
+    let sealed = || async {
+        let mut c = ci.w.pg.admin().await;
+        let out: Vec<u8> = sql::query_scalar("SELECT sealed_key FROM scan_settings")
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+        c.close().await.unwrap();
+        out
+    };
+    let old = sealed().await;
+    let both = Arc::new(signer(&[0x11, 0x5a]));
+    reseal_all(&ci.w.pg.app_db(PoolSettings::default()), both)
+        .await
+        .unwrap();
+    assert_ne!(sealed().await, old);
+    // This server has only the old key, so it can no longer open it, and says what to do.
+    let r = ci
+        .job(&handle, &token)
+        .await
+        .expect(StatusCode::SERVICE_UNAVAILABLE);
+    assert!(r.text.contains("add a repository"), "{}", r.text);
+
+    // Back under the first key, the job gets the same fingerprints as before.
+    let back = Arc::new(signer(&[0x5a, 0x11]));
+    reseal_all(&ci.w.pg.app_db(PoolSettings::default()), back)
+        .await
+        .unwrap();
+    assert_eq!(
+        ci.job(&handle, &token).await.expect(StatusCode::OK).body,
+        before
+    );
+}

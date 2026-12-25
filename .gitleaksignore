@@ -100,3 +100,5 @@ a62d0ed30dcfb32b4b87d29a25592a064ae88e46:services/control-plane/src/config.rs:ge
 be7f56319a8c6dd5da0b45e16ba6554ae0242c24:apps/web/src/console/AddConnection.test.tsx:generic-api-key:84
 # A made-up public id of a KMS key in the `smith kms` test (it names a key, it is not one); renamed in a later commit.
 aad98fc04c9db5d994a7d0704c59075413ae8146:crates/smith-cli/tests/agent.rs:generic-api-key:121
+# A made-up password in the transcript test of `smith scan`; joined at run time in a later commit of the same branch.
+9387f731e37e9b88c66a360402f03b199f42e857:crates/smith-cli/tests/scan.rs:generic-api-key:497

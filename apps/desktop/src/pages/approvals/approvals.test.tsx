@@ -260,7 +260,7 @@ test("an SSH login names the server and the user, and is approved for a while", 
   const preview = { method: "CONNECT", host: "web-1.acme.example", path: "/", action };
   const login: Approval = { ...HTTP, kind: "ssh", can_approve_once: false, preview };
   expect(title(login)).toBe("Log in to web-1.acme.example as deploy");
-  await change([login]);
+  list.body = { items: [login] };
   render(<Page />);
   expect(await screen.findByText("web-1.acme.example", { selector: "dd *, dd" })).toBeVisible();
   expect(screen.getByText("2222")).toBeVisible();

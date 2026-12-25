@@ -53,6 +53,30 @@ const FORMS: Form[] = [
     },
   },
   {
+    file: "SshServer.tsx",
+    name: "Add an SSH server",
+    at: "#/secrets/acme-api/secrets/development",
+    open: ["Add SSH server"],
+    fill: async (form, _page, measure) => {
+      await next(form);
+      await measure();
+      await form.getByLabel("Name").fill("web 1");
+      await form.getByLabel("Host").fill("web-1.example.com");
+      await form.getByLabel("User").fill("deploy");
+      await next(form);
+      await next(form);
+      await measure();
+      await form
+        .getByLabel("The server's public key")
+        .fill("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBhosthosthosthosthosthosthosthosthosthost");
+      await next(form);
+      await measure();
+      await form.getByRole("radio", { name: "Existing key" }).click();
+      await form.getByLabel("Private key").fill("not a key");
+      await measure();
+    },
+  },
+  {
     file: "Grants.tsx",
     name: "Give access",
     at: "#/access/grants",

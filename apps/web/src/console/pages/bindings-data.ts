@@ -415,7 +415,7 @@ export function problems(f: Fields): Partial<Record<FieldName, string>> {
 }
 
 /** What is wrong with a server's address, user and keys. */
-function sshProblems(
+export function sshProblems(
   f: Pick<Fields, "host" | "port" | "login" | "hostKey" | "publicKey">,
 ): Partial<Record<FieldName, string>> {
   const p: Partial<Record<FieldName, string>> = {};
@@ -466,7 +466,7 @@ export function nameFromHost(host: string): string {
   return slug((parts.length >= 2 ? parts[parts.length - 2] : parts[0]) ?? "");
 }
 
-const slug = (s: string) =>
+export const slug = (s: string) =>
   s
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")

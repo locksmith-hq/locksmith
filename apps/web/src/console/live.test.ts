@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
-import type { Client } from "@locksmith/control-plane-client";
+import type { Client, NewGatewayBinding } from "@locksmith/control-plane-client";
 import * as seed from "./data";
 import { opensByGrantOnly } from "./permissions";
 import {
@@ -1155,6 +1155,7 @@ test("what a connected app makes shows without a reload, and nothing is listed w
 
 test("adding a secret seals the value in the browser; a failed seal leaves no empty secret", async () => {
   let failDelete = false;
+  let failBinding = false;
   let hold = false;
   const calls: unknown[][] = [];
   const key = {
@@ -1200,6 +1201,11 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
     deleteSecret: async (...a: unknown[]) => {
       calls.push(["deleteSecret", ...a]);
       if (failDelete) throw new Error("refused");
+    },
+    createGatewayBinding: async (b: { spec: object }) => {
+      calls.push(["createGatewayBinding", b]);
+      if (failBinding) throw new Error("That host is not allowed.");
+      return { id: "gwb1", ...b };
     },
     getSecret: async (...a: unknown[]) => (calls.push(["getSecret", ...a]), { id: a[2], seal_ref: `ref-${a[2]}` }),
   } as unknown as Client;
@@ -1294,6 +1300,37 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
     { version: 5, key_ref: "k1", ciphertext: "ct:ref-s9:5", wrapped_dek: "wd" },
   ]);
   expect(got.at(-1)).toBe(5);
+
+  // An SSH server: its key is sealed as a secret, then the binding names that secret.
+  const ssh = { name: "web", kind: "ssh", spec: { host: "web.example.com" } } as unknown as NewGatewayBinding;
+  const add = (name: string) => send((r) => r.addSshServer("shop", "prod", name, "plain-key", ssh));
+  const named = (name: string) => seed.secrets.find((s) => s.name === name);
+  calls.length = 0;
+  const added = (await add("SSH_A"))!;
+  expect(calls.map((c) => c[0])).toEqual(["createSecret", "createSealedVersion", "createGatewayBinding"]);
+  expect(calls.at(-1)![1]).toEqual({ ...ssh, spec: { host: "web.example.com", secret_id: added.id } });
+  expect(added.waits).toBe(false);
+  expect(JSON.stringify(calls)).not.toContain("plain-key");
+
+  // The key waits for approval: the server is still saved, for the key that is on its way.
+  hold = true;
+  const waiting = (await add("SSH_HELD"))!;
+  hold = false;
+  expect(waiting.waits).toBe(true);
+  expect(calls.at(-1)![1]).toMatchObject({ spec: { secret_id: waiting.id } });
+
+  // A refused server takes its key with it, so the name is free again.
+  failBinding = true;
+  calls.length = 0;
+  await expect(add("SSH_B")).rejects.toThrow(/^That host is not allowed\.$/);
+  expect(calls.map((c) => c[0]).slice(-2)).toEqual(["createGatewayBinding", "deleteSecret"]);
+  expect(named("SSH_B")).toBeUndefined();
+
+  // When the key cannot be removed either, the page says so and keeps showing it.
+  failDelete = true;
+  await expect(add("SSH_C")).rejects.toThrow(/not allowed.*The secret SSH_C with its key could not be removed/);
+  expect(named("SSH_C")).toBeDefined();
+  failDelete = failBinding = false;
   vi.unstubAllEnvs();
 });
 

@@ -431,7 +431,7 @@ function pinnedSealKey(): string {
 
 // Loaded on first use: the sealing code is WebAssembly that most pages never need. One import for the page's life.
 let sealer: Promise<typeof import("@locksmith/seal")> | undefined;
-const loadSealer = () =>
+export const loadSealer = () =>
   (sealer ??= import("@locksmith/seal").catch((e: unknown) => {
     sealer = undefined;
     throw e;
@@ -1048,6 +1048,39 @@ export const remote = {
     }
     list(1);
     return s.id;
+  },
+  /**
+   * An SSH server agents log in to: its private key as a secret, sealed in this browser, and the binding that says which
+   * server and user it is for. Without the binding the key would be of no use, so it is deleted again if that fails.
+   * `waits`: changes need approval here, so the key has no value until someone approves it.
+   */
+  async addSshServer(project: string, env: string, name: string, file: string, binding: NewGatewayBinding) {
+    let waits = false;
+    let secretId: string | undefined;
+    try {
+      secretId = await remote.addSecret(project, env, name, file);
+    } catch (e) {
+      secretId = seed.secrets.find((s) => s.project === project && s.env === env && s.name === name)?.id;
+      if (!waitsForApproval(e) || !secretId) throw e;
+      waits = true;
+    }
+    try {
+      const spec = { ...binding.spec, secret_id: secretId };
+      return { id: secretId, waits, binding: await api!.createGatewayBinding({ ...binding, spec }) };
+    } catch (e) {
+      const left = await api!.deleteSecret(id("project", project), id("env", `${project}/${env}`), secretId).then(
+        () => false,
+        () => true,
+      );
+      // The key is still stored: it stays in the list, and the user must delete it before trying the name again.
+      if (left)
+        throw new Error(
+          `${e instanceof Error ? e.message : "Saving the server failed."} The secret ${name} with its key could not be removed: delete it, then add the server again.`,
+          { cause: e },
+        );
+      seed.secrets.splice(0, seed.secrets.length, ...seed.secrets.filter((s) => s.id !== secretId));
+      throw e;
+    }
   },
   /** A cloud role: a secret with no value. Returns its id, which is also the external ID its role requires. */
   async addCloudRole(project: string, env: string, name: string) {

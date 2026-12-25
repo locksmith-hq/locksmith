@@ -60,6 +60,16 @@ test("Preview shows the console as that user sees it, and stops", async () => {
   expect(await page().findByText("acme-api")).toBeInTheDocument();
 });
 
+test("a project admin is not offered an SSH server, which only the workspace's owners and admins can save", async () => {
+  const { user } = await openConsole("#/members");
+  await pickAction(user, actionsOf("ravi@"), "Preview as Ravi");
+  await goTo("#/secrets/acme-api/secrets/development");
+  expect(await page().findByRole("button", { name: "Add secret" })).toBeInTheDocument();
+  expect(page().queryByRole("button", { name: "Add SSH server" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Stop preview" }));
+  expect(await page().findByRole("button", { name: "Add SSH server" })).toBeInTheDocument();
+});
+
 test("a row opens the user's page", async () => {
   const { user } = await openConsole("#/members");
   await user.click(within(rowOf("dana@")).getByText("dana@acme.example"));

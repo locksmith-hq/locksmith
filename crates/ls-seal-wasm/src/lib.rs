@@ -9,13 +9,18 @@
 //! The share-link functions ([`share_public_key`], [`share_seal`], [`share_open`]) take the link key: 32 random
 //! bytes the console makes and puts only after `#` in the link.
 //!
+//! The SSH key functions ([`ssh_key_new`], [`ssh_key_read`]) make or read the key agents log in to a server with. Its
+//! private half goes straight into [`seal`].
+//!
 //! Nothing here logs, and errors are fixed strings that never carry the value or key bytes.
 
 use ls_envelope::{
     KeyId, SealKey, SealTarget, SecretBytes, SecretKey32, ShareBinding, link_public_key,
     open_share, seal_for_environment, seal_share,
 };
+use ls_ssh::PrivateKey;
 use wasm_bindgen::prelude::*;
+use zeroize::Zeroizing;
 
 /// The sealed write: `ciphertext` and `wrapped_dek`, both safe to send.
 #[wasm_bindgen]
@@ -139,4 +144,51 @@ pub fn share_open(
     let v = open_share(link_key(link)?, &binding, ciphertext, wrapped_dek)
         .map_err(|_| JsError::new("this link does not open: it is wrong or was changed"))?;
     Ok(v.expose().to_vec())
+}
+
+/// An SSH key: the file to seal and the line for the server's `authorized_keys`.
+#[wasm_bindgen]
+pub struct SshKey {
+    file: Zeroizing<String>,
+    public: String,
+}
+
+#[wasm_bindgen]
+impl SshKey {
+    /// The private key in OpenSSH's format. Only to be sealed.
+    #[wasm_bindgen(getter)]
+    pub fn file(&self) -> String {
+        self.file.as_str().to_owned()
+    }
+    /// `ssh-ed25519 AAAA…`, with no comment. Not secret.
+    #[wasm_bindgen(getter)]
+    pub fn public(&self) -> String {
+        self.public.clone()
+    }
+}
+
+/// A new Ed25519 key from 36 random bytes: the seed, and the number OpenSSH's format repeats to check itself.
+#[wasm_bindgen]
+pub fn ssh_key_new(random: &[u8]) -> Result<SshKey, JsError> {
+    let random: Zeroizing<[u8; 36]> = Zeroizing::new(arr(random, "random")?);
+    let (seed, check) = random.split_at(32);
+    let mut own = Zeroizing::new([0; 32]);
+    own.copy_from_slice(seed);
+    let check = u32::from_be_bytes(arr(check, "check")?);
+    let key = PrivateKey::from_seed(&own);
+    Ok(SshKey {
+        file: key.to_openssh("locksmith", check),
+        public: key.public().to_string(),
+    })
+}
+
+/// Reads an Ed25519 key `ssh-keygen` wrote without a passphrase. The error says which of those it is not.
+#[wasm_bindgen]
+pub fn ssh_key_read(file: &str) -> Result<SshKey, JsError> {
+    let key =
+        PrivateKey::from_openssh(file.as_bytes()).map_err(|e| JsError::new(&e.to_string()))?;
+    Ok(SshKey {
+        file: Zeroizing::new(file.trim().to_owned() + "\n"),
+        public: key.public().to_string(),
+    })
 }

@@ -401,7 +401,7 @@ psql -X "host=127.0.0.1 port=$rport user=app dbname=appdb sslmode=disable" -c 's
   >"$A/11-outside-psql.out" 2>&1 && outside_rc=0 || outside_rc=$?
 python3 -I "$work/banner.py" "$rport" "$A/11-outside-banner.out" >"$A/11-outside-banner.summary" 2>&1 || true
 
-printf '%s\n' "$pw" | "$smith" --passphrase-stdin audit ls --json --limit 400 >"$A/audit.json"
+"$smith" --passphrase-stdin audit ls --json --limit 400 >"$A/audit.json" <<<"$pw"
 touch "$work/done"
 wait "$session_pid" 2>/dev/null || true
 session_pid=""

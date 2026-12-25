@@ -228,7 +228,7 @@ python3 -I "$fixture" replay "$port" "$work/replay.req" >"$A/08-outside-replay.o
 touch "$work/revoked"
 wait_for inside-done
 
-printf '%s\n' "$pw" | "$smith" --passphrase-stdin audit ls --json --limit 300 >"$A/audit.json"
+"$smith" --passphrase-stdin audit ls --json --limit 300 >"$A/audit.json" <<<"$pw"
 cp "$work/upstream.log" "$A/upstream.log"
 touch "$work/done"
 wait "$session_pid" 2>/dev/null || true

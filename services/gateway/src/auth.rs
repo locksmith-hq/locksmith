@@ -363,8 +363,8 @@ impl AgentAuth {
         self.sessions.clone()
     }
 
-    /// Note a session for the console's Sessions page: `kind` is `http`, `git`, `aws`, `pg` or
-    /// `mcp`; `slug` the secret id it uses, or `agent` for the agent MCP endpoint.
+    /// Note a session for the console's Sessions page: `kind` is `http`, `git`, `aws`, `gcp`, `ssh`,
+    /// `pg` or `mcp`; `slug` the secret id it uses, or `agent` for the agent MCP endpoint.
     /// Counts one call.
     pub fn touch(&self, agent: &AgentIdentity, kind: &'static str, slug: impl Into<String>) {
         self.sessions.touch(agent, kind, slug);

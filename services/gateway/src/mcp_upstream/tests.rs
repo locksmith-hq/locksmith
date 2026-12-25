@@ -125,6 +125,7 @@ fn harness_full(grants: StubGrants, stateless: bool) -> Harness {
         bindings: Vec::new(),
         aws_bindings: Vec::new(),
         gcp_bindings: Vec::new(),
+        ssh_bindings: Vec::new(),
         pg: Vec::new(),
         git_bindings: Vec::new(),
         mcp_upstreams: vec![upstream("github", SECRET)],

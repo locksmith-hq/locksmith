@@ -126,6 +126,10 @@ pub enum EventKind {
     GitPush(Outcome),
     /// A refused Git call (`Outcome::is_denial`).
     GitDenied(Outcome),
+    /// A login to an SSH server was signed; written before the signature is answered.
+    SshSigned,
+    /// A login that was not signed; never `ok` or `pending`.
+    SshDenied(Outcome),
     /// A refused session on the Postgres listener (D3), after the agent token verified
     /// (`Outcome::is_denial`).
     DbDenied(Outcome),
@@ -180,6 +184,8 @@ impl EventKind {
             Self::GitFetch(o) => ("git.fetch", o.as_str()),
             Self::GitPush(o) => ("git.push", o.as_str()),
             Self::GitDenied(o) => ("git.denied", o.as_str()),
+            Self::SshSigned => ("ssh.login.signed", "ok"),
+            Self::SshDenied(o) => ("ssh.login.denied", o.as_str()),
             Self::DbDenied(o) => ("db.session.denied", o.as_str()),
             Self::DbOpened => ("db.session.opened", "ok"),
             Self::DbClosed(_) => ("db.session.closed", "ok"),
@@ -256,7 +262,7 @@ pub struct RelayEvent {
     /// as `network: internal`. Only with a host.
     pub internal: bool,
     /// What refused the call when `denied` alone does not say it (a limit, an approval, a missing binding): the
-    /// answer's error slug. Only with [`EventKind::Denied`].
+    /// answer's error slug. Only with a refusal.
     pub refused_by: Option<&'static str>,
     /// The approval that let the call through (`apv_...`). Only with [`EventKind::Attempt`] and
     /// [`EventKind::Outcome`].
@@ -686,6 +692,7 @@ impl HttpAudit {
         | EventKind::GitFetch(Outcome::AuditUnavailable)
         | EventKind::GitPush(Outcome::AuditUnavailable)
         | EventKind::GitDenied(Outcome::AuditUnavailable)
+        | EventKind::SshDenied(Outcome::AuditUnavailable)
         | EventKind::DbDenied(Outcome::AuditUnavailable) = ev.kind
         {
             return Err(AuditError::Rejected);

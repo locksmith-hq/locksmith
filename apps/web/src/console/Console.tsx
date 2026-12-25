@@ -3990,7 +3990,7 @@ function Project({
             Add cloud role
           </Button>
         )}
-        {role === "Admin" && (
+        {role === "Admin" && acl.can("bindings.manage") && (
           <Button
             type="button"
             variant="outline"

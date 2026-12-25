@@ -1068,7 +1068,16 @@ export const remote = {
       const spec = { ...binding.spec, secret_id: secretId };
       return { id: secretId, waits, binding: await api!.createGatewayBinding({ ...binding, spec }) };
     } catch (e) {
-      await api!.deleteSecret(id("project", project), id("env", `${project}/${env}`), secretId).catch(() => undefined);
+      const left = await api!.deleteSecret(id("project", project), id("env", `${project}/${env}`), secretId).then(
+        () => false,
+        () => true,
+      );
+      // The key is still stored: it stays in the list, and the user must delete it before trying the name again.
+      if (left)
+        throw new Error(
+          `${e instanceof Error ? e.message : "Saving the server failed."} The secret ${name} with its key could not be removed: delete it, then add the server again.`,
+          { cause: e },
+        );
       seed.secrets.splice(0, seed.secrets.length, ...seed.secrets.filter((s) => s.id !== secretId));
       throw e;
     }

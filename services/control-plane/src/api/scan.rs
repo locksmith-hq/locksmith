@@ -1072,24 +1072,20 @@ async fn store(c: &mut PgConnection, job: &Job, found: &Columns) -> Result<ScanR
     if kept == 0 {
         return Err(ApiError::unauthenticated());
     }
-    // A long report comes in several requests, a second or so apart: owners are told once.
-    let told: bool = sql::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM scan_findings WHERE org_id = $1 AND source_id = $2 AND confidence <> 'low' \
-                        AND first_seen_at > now() - interval '10 minutes')",
-    )
-    .bind(job.org_id)
-    .bind(job.source_id)
-    .fetch_one(&mut *c)
-    .await?;
     let (new, leaked): (i64, i64) = sql::query_as(
-        "WITH kept AS ( \
+        "WITH before AS ( \
+             SELECT fingerprint, confidence FROM scan_findings WHERE source_id = $2 AND fingerprint = ANY($3)), \
+         kept AS ( \
              INSERT INTO scan_findings AS f (org_id, source_id, fingerprint, rule, path, line, commit, places, confidence) \
              SELECT $1, $2, x.* \
              FROM unnest($3::bytea[], $4::text[], $5::text[], $6::int[], $7::text[], $8::int[], $9::text[]) x \
              ON CONFLICT (org_id, source_id, fingerprint) \
              DO UPDATE SET places = excluded.places, confidence = excluded.confidence, last_seen_at = now() \
-             RETURNING f.xmax = 0 AS new, f.confidence) \
-         SELECT count(*), count(*) FILTER (WHERE confidence <> 'low') FROM kept WHERE new",
+             RETURNING f.fingerprint, f.confidence, f.state) \
+         SELECT count(*) FILTER (WHERE b.fingerprint IS NULL), \
+                count(*) FILTER (WHERE k.confidence <> 'low' AND k.state = 'open' \
+                                   AND coalesce(b.confidence, 'low') = 'low') \
+         FROM kept k LEFT JOIN before b USING (fingerprint)",
     )
     .bind(job.org_id)
     .bind(job.source_id)
@@ -1115,7 +1111,20 @@ async fn store(c: &mut PgConnection, job: &Job, found: &Columns) -> Result<ScanR
              settings, or turn off the rule that finds them",
         ));
     }
-    if leaked > 0 && !told {
+    // Owners are told once of a scan: the parts of a long report come seconds apart, for the same commit.
+    if leaked > 0
+        && sql::query(
+            "UPDATE scan_sources SET alerted_at = now(), alerted_commit = $2 \
+             WHERE id = $1 AND (alerted_at IS NULL OR alerted_at < now() - interval '10 minutes' \
+                                OR alerted_commit IS DISTINCT FROM $2)",
+        )
+        .bind(job.source_id)
+        .bind(&job.commit)
+        .execute(&mut *c)
+        .await?
+        .rows_affected()
+            > 0
+    {
         audit::append(
             c,
             job.org_id,

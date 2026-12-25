@@ -16,7 +16,7 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::mailer::InlineImage;
+use super::mailer::{InlineImage, OutboundMail};
 use super::{ActorType, Described, Kind, Level, Payload, describe};
 
 const TEMPLATE: &str = include_str!("email_template.json");
@@ -273,6 +273,26 @@ pub struct Rendered {
     pub text: String,
     /// The pictures the HTML names, sent inline with it.
     pub inline: &'static [InlineImage],
+}
+
+/// An email to one user about their own account, with the plain text its HTML says. `sort` starts its idempotency key.
+pub(crate) fn to_account(to: &str, c: Content, sort: &str) -> OutboundMail {
+    let mut text = format!("Locksmith · {}\n\n{}\n\n{}\n\n", c.product, c.title, c.body);
+    for (name, v) in &c.rows {
+        text.push_str(&format!("{name}: {v}\n"));
+    }
+    if let Some(href) = &c.href {
+        text.push_str(&format!("\nOpen in Locksmith: {href}\n"));
+    }
+    text.push_str(&format!("\n--\n{}\n", c.footer));
+    OutboundMail {
+        to: to.to_owned(),
+        html: html(&c),
+        subject: c.title,
+        text,
+        idempotency_key: format!("{sort}-{}", uuid::Uuid::now_v7()),
+        inline: inline_images(),
+    }
 }
 
 /// A console address for a payload's route, or `None` when the deployment did not say where its

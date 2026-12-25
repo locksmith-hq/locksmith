@@ -93,6 +93,14 @@ impl Permission {
     }
 }
 
+/// The API key a request came with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyInUse {
+    pub id: Uuid,
+    /// It works in every project its user opens; otherwise only in the ones listed for it (`api_key_projects`).
+    pub all_projects: bool,
+}
+
 /// What a caller holds beyond their built-in role, and their token's limit. The default is neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Held {
@@ -100,6 +108,8 @@ pub struct Held {
     extra: PermissionSet,
     /// The most the token lets its user use. `None`: the token does not limit.
     limit: Option<PermissionSet>,
+    /// The API key the request came with, if it came with one.
+    key: Option<KeyInUse>,
 }
 
 impl Held {
@@ -107,6 +117,7 @@ impl Held {
     pub const NONE: Self = Self {
         extra: PermissionSet::EMPTY,
         limit: None,
+        key: None,
     };
 
     /// The grantable ones of `permissions`, and what they include.
@@ -117,7 +128,7 @@ impl Held {
                     .into_iter()
                     .filter(|p| p.spec().holder == Holder::Grantable),
             ),
-            limit: None,
+            ..Self::NONE
         }
     }
 
@@ -127,6 +138,19 @@ impl Held {
             limit: Some(limit),
             ..self
         }
+    }
+
+    /// The same, used with an API key.
+    pub fn through(self, key: KeyInUse) -> Self {
+        Self {
+            key: Some(key),
+            ..self
+        }
+    }
+
+    /// The API key the request came with, if it came with one.
+    pub fn key(&self) -> Option<KeyInUse> {
+        self.key
     }
 
     /// Whether the user holds `permission` with the built-in `role`, whatever their token allows.

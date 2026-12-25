@@ -18,6 +18,7 @@ mod agent_sessions;
 pub(crate) mod agent_sign_in;
 pub(crate) mod agents;
 mod announcements;
+mod api_keys;
 pub(crate) mod audit;
 mod authenticator;
 pub mod aws_role;
@@ -312,6 +313,12 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(session::sign_out))
         .routes(routes!(me::get, me::patch))
         .routes(routes!(account_log::list))
+        .routes(routes!(api_keys::list, api_keys::create))
+        .routes(routes!(api_keys::current))
+        .routes(routes!(api_keys::get_settings, api_keys::set_settings))
+        .routes(routes!(api_keys::revoke_found))
+        .routes(routes!(api_keys::replace))
+        .routes(routes!(api_keys::revoke))
         .routes(routes!(devices::list))
         .routes(routes!(devices::remove))
         .routes(routes!(devices::sign_out_others))

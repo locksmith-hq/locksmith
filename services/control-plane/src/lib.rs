@@ -5,6 +5,7 @@ pub mod agent_profile;
 pub mod agent_rights;
 pub mod announcements;
 pub mod api;
+pub mod api_keys;
 pub mod app;
 pub mod audit;
 pub mod auth;

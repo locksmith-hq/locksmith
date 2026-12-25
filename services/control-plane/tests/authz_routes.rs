@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use ls_control_plane::app;
 use ls_control_plane::authz::Permission;
+use ls_control_plane::authz::key_access::RULES;
 use ls_control_plane::authz::routes::{FIELDS, Need, ROUTES, declared, need_of};
 
 /// Where a role is read or compared on purpose. Anywhere else a check asks for a [`Permission`].
@@ -188,7 +189,39 @@ fn lock() -> String {
             }
         }
     }
+    text.push_str(
+        "\n# What an API key may call, by what the key must have. `Agents` and `SendOut` are given to no key yet.\n",
+    );
+    for (rule, ops) in RULES {
+        text.push_str(&format!("\n{rule:?}\n"));
+        let mut ops = ops.to_vec();
+        ops.sort_unstable();
+        for op in ops {
+            text.push_str(&format!("  route {op}\n"));
+        }
+    }
     text
+}
+
+/// A key acts for a user in a workspace, so no rule is for a route that asks for less or for a service.
+#[test]
+fn every_rule_for_a_key_names_a_route_once() {
+    let ops: Vec<&str> = RULES
+        .iter()
+        .flat_map(|(_, ops)| ops.iter().copied())
+        .collect();
+    let once: BTreeSet<&str> = ops.iter().copied().collect();
+    assert_eq!(once.len(), ops.len(), "listed twice in RULES");
+    for op in once {
+        assert!(
+            !matches!(
+                need_of(op),
+                None | Some(Need::Public | Need::Service | Need::SignedIn)
+            ),
+            "{op}: {:?}",
+            need_of(op)
+        );
+    }
 }
 
 #[test]
@@ -209,6 +242,11 @@ fn the_lock_file_lists_what_each_permission_opens() {
 /// Fields that name an address or a device but take no permission to see, and why: they are not about a user or an
 /// agent, or the only one who can read them is the user they are about.
 const NOT_PERSONAL: &[(&str, &str, &str)] = &[
+    (
+        "ApiKey",
+        "last_used_ip",
+        "a user's own keys; everyone's only with `api_keys.manage`",
+    ),
     (
         "CertificateNames",
         "ip",
@@ -294,7 +332,9 @@ fn a_field_with_an_address_says_who_sees_it() {
 /// A permission nothing asks for would be offered to people and do nothing.
 #[test]
 fn every_permission_is_checked_somewhere() {
-    for section in lock().split("\n\n").skip(1) {
+    let lock = lock();
+    let (permissions, _) = lock.split_once("\n# What an API key").unwrap();
+    for section in permissions.split("\n\n").skip(1) {
         assert!(section.contains("  check "), "nothing asks for {section}");
     }
 }

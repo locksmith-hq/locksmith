@@ -295,6 +295,11 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::ROTATION_DUE,
             k::DIAGNOSTICS_LOGS_EXPORTED,
             k::DIAGNOSTICS_LOGS_VIEWED,
+            k::API_KEY_CREATED,
+            k::API_KEY_REPLACED,
+            k::API_KEY_REVOKED,
+            k::API_KEY_REPORTED,
+            k::API_KEY_SETTINGS_CHANGED,
         ],
     ),
 ];

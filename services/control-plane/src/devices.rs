@@ -418,33 +418,21 @@ fn new_device_mail(
     if let Some(place) = &caller.location {
         rows.push(("Location".to_owned(), place.clone()));
     }
-    let mut text = format!("Locksmith · {product}\n\n{title}\n\n{body}\n\n");
-    for (name, v) in &rows {
-        text.push_str(&format!("{name}: {v}\n"));
-    }
-    if let Some(href) = &href {
-        text.push_str(&format!("\nOpen in Locksmith: {href}\n"));
-    }
-    text.push_str(&format!("\n--\n{FOOTER}\n"));
-    let html = email::html(&Content {
-        workspace: "Locksmith".to_owned(),
-        product,
-        icon: None,
-        tone: Tone::Brand,
-        title: title.clone(),
-        body,
-        rows,
-        href,
-        footer: FOOTER.to_owned(),
-    });
-    OutboundMail {
-        to: to.to_owned(),
-        subject: title,
-        html,
-        text,
-        idempotency_key: format!("new-device-{}", Uuid::now_v7()),
-        inline: email::inline_images(),
-    }
+    email::to_account(
+        to,
+        Content {
+            workspace: "Locksmith".to_owned(),
+            product,
+            icon: None,
+            tone: Tone::Brand,
+            title,
+            body,
+            rows,
+            href,
+            footer: FOOTER.to_owned(),
+        },
+        "new-device",
+    )
 }
 
 #[cfg(test)]

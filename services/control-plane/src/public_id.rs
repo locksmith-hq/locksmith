@@ -63,6 +63,7 @@ pub enum Kind {
     McpAccount,
     OAuthFlow,
     Device,
+    ApiKey,
 }
 
 /// The kinds the API already names by public id. Each later slice adds its kinds; the audit log translates the ids
@@ -79,7 +80,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -119,6 +120,7 @@ impl Kind {
         Self::McpAccount,
         Self::OAuthFlow,
         Self::Device,
+        Self::ApiKey,
     ];
 
     /// The prefix before the underscore.
@@ -163,6 +165,7 @@ impl Kind {
             Self::McpAccount => "mca",
             Self::OAuthFlow => "oaf",
             Self::Device => "dev",
+            Self::ApiKey => "key",
         }
     }
 
@@ -209,6 +212,7 @@ impl Kind {
             Self::McpAccount => "mcp_server_accounts",
             Self::OAuthFlow => "integration_oauth_flows",
             Self::Device => "user_devices",
+            Self::ApiKey => "api_keys",
         }
     }
 
@@ -317,6 +321,7 @@ impl Kind {
             "member_id" | "user_id" => Self::User,
             "org_id" => Self::Org,
             "session_id" => Self::Session,
+            "api_key_id" | "new_api_key_id" | "via_key_id" => Self::ApiKey,
             "invite_id" => Self::Invite,
             "agent_id" => Self::Agent,
             "secret_id" => Self::Secret,
@@ -440,6 +445,7 @@ mod tests {
             include_str!("../migrations/0113_integration_oauth.sql"),
             include_str!("../migrations/0157_mcp_oauth.sql"),
             include_str!("../migrations/0170_user_devices.sql"),
+            include_str!("../migrations/0171_api_keys.sql"),
         ];
         for k in Kind::ALL {
             // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).

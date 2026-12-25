@@ -1597,6 +1597,148 @@
         ],
         "type": "object"
       },
+      "ApiKey": {
+        "description": "An API key, without its text.",
+        "properties": {
+          "access": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The most it may do in each area, by area name; an area left out is closed to it.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "all_projects": {
+            "description": "It works in every project its user opens, new ones included.",
+            "type": "boolean"
+          },
+          "allowed_cidrs": {
+            "description": "The addresses it may be used from; empty for any.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last4": {
+            "description": "Its last four characters.",
+            "type": "string"
+          },
+          "last_used_at": {
+            "description": "When it was last used, to the minute. Absent for one that never was.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_used_ip": {
+            "description": "The address it was last used from.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "description": "What the key starts with: `lsuk_`.",
+            "type": "string"
+          },
+          "project_ids": {
+            "description": "The projects it works in when `all_projects` is false.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "replaced_by": {
+            "description": "The key that takes its place, when it was replaced.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ApiKeyState"
+          },
+          "user_id": {
+            "description": "The user it acts as.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "name",
+          "prefix",
+          "last4",
+          "access",
+          "all_projects",
+          "project_ids",
+          "allowed_cidrs",
+          "state",
+          "created_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "ApiKeySettings": {
+        "description": "The workspace's rules for its users' API keys.",
+        "properties": {
+          "enabled": {
+            "description": "Users may make keys, and the ones they have work.",
+            "type": "boolean"
+          },
+          "max_days": {
+            "description": "The longest a new key may last, in days.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "max_days_presets": {
+            "description": "The values `max_days` may have.",
+            "items": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "max_per_user": {
+            "description": "Keys one user may have at a time.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "max_days",
+          "max_days_presets",
+          "max_per_user"
+        ],
+        "type": "object"
+      },
+      "ApiKeyState": {
+        "description": "Whether a key works.",
+        "enum": [
+          "active",
+          "expired",
+          "revoked"
+        ],
+        "type": "string"
+      },
       "AppendedEvent": {
         "description": "Where an event landed in the org's chain.",
         "properties": {
@@ -3450,6 +3592,25 @@
         ],
         "type": "object"
       },
+      "CreatedApiKey": {
+        "description": "The answer that shows a key, once. No `Debug`.",
+        "properties": {
+          "api_key": {
+            "$ref": "#/components/schemas/ApiKey"
+          },
+          "key": {
+            "description": "The key itself. Shown only in this answer; only its SHA-256 is stored, so it cannot be read back.",
+            "format": "password",
+            "readOnly": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_key",
+          "key"
+        ],
+        "type": "object"
+      },
       "CredentialRef": {
         "additionalProperties": false,
         "description": "One sign-in field of a connection: a token typed in and sealed in the browser, a secret of the project, or a plain\nvalue for a field that is not secret.",
@@ -4157,6 +4318,22 @@
         },
         "required": [
           "state"
+        ],
+        "type": "object"
+      },
+      "FoundApiKey": {
+        "additionalProperties": false,
+        "description": "A key somebody found. No `Debug`.",
+        "properties": {
+          "key": {
+            "description": "The whole key.",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "key"
         ],
         "type": "object"
       },
@@ -9093,6 +9270,77 @@
         },
         "type": "object"
       },
+      "NewApiKey": {
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Area to level (`none`, `view`, `change`, and `change_only` for `secrets`). At most `change` for `projects`,\n`secrets` and `agent_access`, and `view` for the other areas.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "all_projects": {
+            "description": "Every project the user opens, new ones included. The areas that cover the whole workspace need it.",
+            "type": "boolean"
+          },
+          "allowed_cidrs": {
+            "description": "The addresses it may be used from, as IP addresses or CIDR ranges; empty for any. At most 20.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expires_in_days": {
+            "description": "Days until it ends, 1 to the workspace's `max_days`. 90 when left out, or `max_days` when that is less.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_ids": {
+            "description": "The projects the key works in, when not in all.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "access"
+        ],
+        "type": "object"
+      },
+      "NewApiKeySettings": {
+        "additionalProperties": false,
+        "description": "Each field is optional; a field left out keeps its value.",
+        "properties": {
+          "enabled": {
+            "description": "`false` stops every user's key at once, until it is `true` again.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "max_days": {
+            "description": "30, 60, 90, 180 or 365. Keys made already keep their end.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "NewAuthority": {
         "additionalProperties": false,
         "properties": {
@@ -11614,6 +11862,123 @@
         ],
         "type": "object"
       },
+      "Paged_ApiKey": {
+        "description": "One page of a list. `next` is absent on the last page.",
+        "properties": {
+          "items": {
+            "items": {
+              "description": "An API key, without its text.",
+              "properties": {
+                "access": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "The most it may do in each area, by area name; an area left out is closed to it.",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "all_projects": {
+                  "description": "It works in every project its user opens, new ones included.",
+                  "type": "boolean"
+                },
+                "allowed_cidrs": {
+                  "description": "The addresses it may be used from; empty for any.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "created_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "expires_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "last4": {
+                  "description": "Its last four characters.",
+                  "type": "string"
+                },
+                "last_used_at": {
+                  "description": "When it was last used, to the minute. Absent for one that never was.",
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "last_used_ip": {
+                  "description": "The address it was last used from.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "prefix": {
+                  "description": "What the key starts with: `lsuk_`.",
+                  "type": "string"
+                },
+                "project_ids": {
+                  "description": "The projects it works in when `all_projects` is false.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "replaced_by": {
+                  "description": "The key that takes its place, when it was replaced.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "$ref": "#/components/schemas/ApiKeyState"
+                },
+                "user_id": {
+                  "description": "The user it acts as.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "user_id",
+                "name",
+                "prefix",
+                "last4",
+                "access",
+                "all_projects",
+                "project_ids",
+                "allowed_cidrs",
+                "state",
+                "created_at",
+                "expires_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Paged_Environment": {
         "description": "One page of a list. `next` is absent on the last page.",
         "properties": {
@@ -13789,6 +14154,17 @@
           "agent_id",
           "approval_id"
         ],
+        "type": "object"
+      },
+      "ReplaceApiKey": {
+        "additionalProperties": false,
+        "properties": {
+          "overlap_hours": {
+            "description": "Hours the old key goes on working: 0, 24 or 168.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "ReportedSession": {
@@ -23999,6 +24375,781 @@
         "summary": "Mark every announcement published until now as seen by the signed-in user",
         "tags": [
           "announcements"
+        ]
+      }
+    },
+    "/v1/api-keys": {
+      "get": {
+        "description": "Your own keys in this workspace, oldest first, or with `all=true` every user's (owners and admins). One that ended stays for 90 days. The keys themselves are never shown again.",
+        "operationId": "list_api_keys",
+        "parameters": [
+          {
+            "description": "Every user's keys instead of only your own (owners and admins).",
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Page size, 1 to 100 (default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor: the `next` value of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Paged_ApiKey"
+                }
+              }
+            },
+            "description": "A page of keys"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "List API keys",
+        "tags": [
+          "api-keys"
+        ]
+      },
+      "post": {
+        "description": "The key calls this API as you, in this workspace, with less than you may do: it never reads a secret's value, gives access, manages users or makes keys. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). You are emailed. `409` when you have 10.",
+        "operationId": "create_api_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewApiKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedApiKey"
+                }
+              }
+            },
+            "description": "Created. `key` is shown only here.",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "URL of the new key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create an API key",
+        "tags": [
+          "api-keys"
+        ]
+      }
+    },
+    "/v1/api-keys/current": {
+      "get": {
+        "description": "The key the request came with: who it acts as, what it may do and when it ends. `404` for a request without one.",
+        "operationId": "get_current_api_key",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKey"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get the API key in use",
+        "tags": [
+          "api-keys"
+        ]
+      }
+    },
+    "/v1/api-keys/revoke": {
+      "post": {
+        "description": "For anyone who comes across a key where it should not be: needs no sign-in, only the key. It stops working at once and its user is emailed. The answer is the same for a key that never worked.",
+        "operationId": "revoke_found_api_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FoundApiKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "If it was a key, it no longer works"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "summary": "Revoke an API key you found",
+        "tags": [
+          "api-keys"
+        ]
+      }
+    },
+    "/v1/api-keys/settings": {
+      "get": {
+        "operationId": "get_api_key_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeySettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Get the rules for users' API keys",
+        "tags": [
+          "api-keys"
+        ]
+      },
+      "put": {
+        "description": "Owners and admins. Each field is optional. `enabled: false` stops every user's key at once and keeps them, so `true` brings them back. `max_days` applies to keys made from now on.",
+        "operationId": "set_api_key_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewApiKeySettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeySettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Set the rules for users' API keys",
+        "tags": [
+          "api-keys"
+        ]
+      }
+    },
+    "/v1/api-keys/{api_key_id}": {
+      "delete": {
+        "description": "The next request with it is refused. Your own key, or any user's for owners and admins. Revoking one that ended already changes nothing.",
+        "operationId": "revoke_api_key",
+        "parameters": [
+          {
+            "description": "API key id",
+            "in": "path",
+            "name": "api_key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Revoke an API key",
+        "tags": [
+          "api-keys"
+        ]
+      }
+    },
+    "/v1/api-keys/{api_key_id}/replace": {
+      "post": {
+        "description": "Makes a key with the same name, access and length of life as one of yours. The old one ends now, or after `overlap_hours` so that you can change it where it is used. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). `409` for a key that was revoked or replaced.",
+        "operationId": "replace_api_key",
+        "parameters": [
+          {
+            "description": "API key id",
+            "in": "path",
+            "name": "api_key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceApiKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedApiKey"
+                }
+              }
+            },
+            "description": "Created. `key` is shown only here.",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "URL of the new key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Replace an API key",
+        "tags": [
+          "api-keys"
         ]
       }
     },

@@ -141,7 +141,7 @@ fn cidr(entry: &str) -> Option<String> {
 }
 
 /// The allow-list, each entry normalized to `address/prefix`; `None` when empty.
-fn allowed_cidrs(entries: &[String]) -> Result<Option<Vec<String>>, ApiError> {
+pub(super) fn allowed_cidrs(entries: &[String]) -> Result<Option<Vec<String>>, ApiError> {
     if entries.is_empty() {
         return Ok(None);
     }

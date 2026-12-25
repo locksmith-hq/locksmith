@@ -931,6 +931,7 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
         edge.clone(),
         crate::authz::refusals::record,
     ));
+    let router = router.route_layer(axum::middleware::from_fn(crate::api_keys::remember));
     let inner = router.with_state(state).layer(
         ServiceBuilder::new()
             .layer(SetRequestIdLayer::new(id_header.clone(), MakeRequestUuid))

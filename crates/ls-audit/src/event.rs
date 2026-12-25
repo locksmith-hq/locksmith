@@ -466,6 +466,16 @@ pub mod kind {
     pub const ORG_AGENT_SIGN_IN_CHANGED: Code = Code::new("org.agent_sign_in_changed");
     /// An owner or admin changed after how many idle days an MCP client's agent sign-in ends (`days`, 0: off).
     pub const ORG_AGENT_IDLE_CHANGED: Code = Code::new("org.agent_idle_changed");
+    /// A user made an API key (`api_key_id`, `expires_at`).
+    pub const API_KEY_CREATED: Code = Code::new("api_key.created");
+    /// A user replaced their API key (`api_key_id`) with a new one (`new_api_key_id`).
+    pub const API_KEY_REPLACED: Code = Code::new("api_key.replaced");
+    /// A user's (`member_id`) API key was revoked by them, or by whoever manages keys.
+    pub const API_KEY_REVOKED: Code = Code::new("api_key.revoked");
+    /// Somebody who found a user's (`member_id`) API key ended it.
+    pub const API_KEY_REPORTED: Code = Code::new("api_key.reported");
+    /// Whether users may have API keys (`enabled`) and the longest a new one lasts (`days`) changed.
+    pub const API_KEY_SETTINGS_CHANGED: Code = Code::new("api_key.settings_changed");
     /// An owner or admin changed how long an agent identity's enrollment secret lasts (`days`).
     pub const ORG_CREDENTIAL_DAYS_CHANGED: Code = Code::new("org.credential_days_changed");
 
@@ -714,6 +724,11 @@ pub mod kind {
         AGENT_SIGN_IN_ENDING,
         ORG_AGENT_SIGN_IN_CHANGED,
         ORG_AGENT_IDLE_CHANGED,
+        API_KEY_CREATED,
+        API_KEY_REPLACED,
+        API_KEY_REVOKED,
+        API_KEY_REPORTED,
+        API_KEY_SETTINGS_CHANGED,
         ORG_CREDENTIAL_DAYS_CHANGED,
         CERTIFICATE_AUTHORITY_CREATED,
         CERTIFICATE_AUTHORITY_ACTIVATED,
@@ -841,6 +856,12 @@ pub mod attr {
     pub const ROLE: Code = Code::new("role");
     /// The id of an agent session (T8), never its token or `jti`.
     pub const SESSION_ID: Code = Code::new("session_id");
+    /// The API key an event is about.
+    pub const API_KEY_ID: Code = Code::new("api_key_id");
+    /// The API key that takes the place of `api_key_id`.
+    pub const NEW_API_KEY_ID: Code = Code::new("new_api_key_id");
+    /// The API key the actor did it with.
+    pub const VIA_KEY_ID: Code = Code::new("via_key_id");
     /// How many live sessions a revoke-all ended (T8).
     pub const SESSIONS_REVOKED: Code = Code::new("sessions_revoked");
     /// The key of a workspace hold, such as `billing.suspension` (a [`Text`](super::Text)).
@@ -1008,6 +1029,9 @@ pub mod attr {
         PERMISSION,
         ROLE,
         SESSION_ID,
+        API_KEY_ID,
+        NEW_API_KEY_ID,
+        VIA_KEY_ID,
         SESSIONS_REVOKED,
         HOLD,
         STOPS,

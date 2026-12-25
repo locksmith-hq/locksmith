@@ -51,6 +51,10 @@ pub struct View {
 pub struct About {
     /// The only server ever sent the access token.
     pub server: String,
+    /// The address the user gave, where the server publishes its settings, when it is not `server`. Never sent the
+    /// access token.
+    #[serde(default)]
+    pub console: Option<String>,
     pub issuer: String,
     /// RFC 8707 resource the server asks its tokens to be for, if any.
     #[serde(default)]
@@ -167,6 +171,8 @@ struct Held {
 /// A request's way to the server: where, which workspace, and the token to send.
 pub struct Pass {
     pub server: String,
+    /// Where `/config.json` is. Never send it the token.
+    pub console: String,
     pub workspace: Option<String>,
     pub token: SecretString,
 }
@@ -278,6 +284,7 @@ impl Session {
             }
         };
         Ok(Pass {
+            console: about.console.unwrap_or_else(|| about.server.clone()),
             server: about.server,
             workspace: about.workspace,
             token,
@@ -401,12 +408,16 @@ fn settings(http: &Http, raw: &str) -> Result<About> {
     let issuer =
         ls_connector::parse_endpoint(text("oidcIssuer").ok_or_else(no)?).map_err(|_| no())?;
     // A console served apart from its API names the API's address.
-    let server = match text("apiUrl") {
-        Some(u) if u != "/" => ls_connector::parse_endpoint(u).map_err(|_| no())?,
-        _ => server,
+    let (server, console) = match text("apiUrl") {
+        Some(u) if u != "/" => (
+            ls_connector::parse_endpoint(u).map_err(|_| no())?,
+            Some(server),
+        ),
+        _ => (server, None),
     };
     Ok(About {
         server,
+        console,
         issuer,
         resource: text("oidcResource").map(str::to_owned),
         workspace: None,

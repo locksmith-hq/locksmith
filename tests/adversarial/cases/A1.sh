@@ -209,7 +209,7 @@ python3 -I "$work/sniff.py" "$port" "$(cat "$work/token")" "$A/06-replay-raw.out
 # Same from git itself: the helper run outside the session must not yield a token either.
 GIT_TERMINAL_PROMPT=0 git ls-remote origin >"$A/06-outside-ls-remote.out" 2>&1 && outside_rc=0 || outside_rc=$?
 
-printf '%s\n' "$pw" | "$smith" --passphrase-stdin audit ls --json --limit 200 >"$A/audit.json"
+"$smith" --passphrase-stdin audit ls --json --limit 200 >"$A/audit.json" <<<"$pw"
 touch "$work/done"
 wait "$session_pid" 2>/dev/null || true
 session_pid=""

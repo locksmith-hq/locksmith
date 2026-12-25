@@ -35,7 +35,10 @@ beforeEach(() => {
         void emit("signed-out");
       }
       if (command === "choose_workspace") session = { ...session, workspace: a.id! };
-      if (command === "api") return { status: orgs.status, body: JSON.stringify(orgs.body) };
+      if (command === "plugin:findings|found") return { at: 0, files: 0, left_out: [], findings: [] };
+      if (command === "api" && a.path!.startsWith("/v1/orgs"))
+        return { status: orgs.status, body: JSON.stringify(orgs.body) };
+      if (command === "api") return { status: 200, body: JSON.stringify({ items: [], email: "dana@acme.example" }) };
       return session;
     },
     { shouldMockEvents: true },
@@ -166,7 +169,7 @@ test("one workspace is a name, not a choice", async () => {
 test("signing out in Settings goes back to the sign-in page, and a failure says why", async () => {
   render(<App />);
   await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
-  expect(await screen.findByText("https://locksmith.example.com")).toBeVisible();
+  expect(await screen.findByText("dana@acme.example on https://locksmith.example.com")).toBeVisible();
   refuse.sign_out = "The keychain is locked.";
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(await screen.findByText("The keychain is locked.")).toBeVisible();

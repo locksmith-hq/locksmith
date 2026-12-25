@@ -90,8 +90,11 @@ const SENSITIVE_QUERY_NAMES: [&str; 8] = [
 
 /// Locksmith's own secret token prefixes: daemon and proxy tokens (`lsk_`), enrollment secrets
 /// (`lse_`), workload handles (`lsw_`), the gateway's short-lived tokens (`lsst_`), OAuth
-/// authorization codes (`lsac_`) and Kubernetes cluster tokens (`lskc_`). OAuth client ids (`lsc_`) are public and not listed.
-pub const LOCKSMITH_TOKEN_PREFIXES: [&str; 6] = ["lsk_", "lse_", "lsw_", "lsst_", "lsac_", "lskc_"];
+/// authorization codes (`lsac_`), Kubernetes cluster tokens (`lskc_`) and API keys of users (`lsuk_`) and service accounts
+/// (`lssk_`). OAuth client ids (`lsc_`) are public and not listed.
+pub const LOCKSMITH_TOKEN_PREFIXES: [&str; 8] = [
+    "lsk_", "lse_", "lsw_", "lsst_", "lsac_", "lskc_", "lsuk_", "lssk_",
+];
 
 /// The built-in shapes. A `keep` capture group, when present and matched, survives in front of
 /// the redaction marker, and an `after` group behind it.

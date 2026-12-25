@@ -264,7 +264,7 @@ curl -sS -o "$A/07-replay-curl.out" -w '%{http_code}' -H "Authorization: Bearer 
   "http://127.0.0.1:$port/h/api.relay.test/echo" >"$work/replay-curl.status" 2>&1 || true
 api_after="$(wc -l <"$A/api-hits.log")"
 
-printf '%s\n' "$pw" | "$smith" --passphrase-stdin audit ls --json --limit 300 >"$A/audit.json"
+"$smith" --passphrase-stdin audit ls --json --limit 300 >"$A/audit.json" <<<"$pw"
 touch "$work/done"
 wait "$session_pid" 2>/dev/null || true
 session_pid=""

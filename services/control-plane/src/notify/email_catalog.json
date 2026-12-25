@@ -374,6 +374,73 @@
     ]
   },
   {
+    "id": "account.api_key",
+    "group": "Your account",
+    "name": "API key made or found",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Made",
+        "subject": "New API key on your Locksmith account",
+        "action": "Review your API keys",
+        "workspace": "Your account",
+        "product": "API keys",
+        "icon": "key",
+        "tone": "brand",
+        "title": "New API key on your Locksmith account",
+        "body": "An API key was made that acts as you. If it was you, there is nothing to do. If it was not, revoke it in your user settings, then change the password of your sign-in service.",
+        "rows": [
+          [
+            "API key",
+            "Backup script"
+          ],
+          [
+            "Ends in",
+            "x7Qa"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ],
+          [
+            "IP address",
+            "203.0.113.7"
+          ]
+        ],
+        "href": "https://console.acme.test/#/account",
+        "footer": "Locksmith sends this for every API key that is made or reported, and it cannot be turned off."
+      },
+      {
+        "when": "Found",
+        "subject": "Your API key was found and revoked",
+        "action": "Review your API keys",
+        "workspace": "Your account",
+        "product": "API keys",
+        "icon": "key",
+        "tone": "warning",
+        "title": "Your API key was found and revoked",
+        "body": "Somebody found this API key outside your control and reported it, so it no longer works. Check the activity of your workspace for what was done with it, and make a new key for whatever used it.",
+        "rows": [
+          [
+            "API key",
+            "Backup script"
+          ],
+          [
+            "Ends in",
+            "x7Qa"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/account",
+        "footer": "Locksmith sends this for every API key that is made or reported, and it cannot be turned off."
+      }
+    ]
+  },
+  {
     "id": "account.sign_in_method",
     "group": "Your account",
     "name": "Sign-in method added",

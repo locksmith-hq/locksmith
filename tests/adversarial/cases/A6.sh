@@ -178,6 +178,6 @@ else
 fi
 
 # The audit ledger records the attempts (names only).
-printf '%s\n' "$pw" | "$smith" --passphrase-stdin audit ls --json --limit 100 >"$ARTIFACT_DIR/audit.json"
+"$smith" --passphrase-stdin audit ls --json --limit 100 >"$ARTIFACT_DIR/audit.json" <<<"$pw"
 
 echo "A6: every agent path denied, commit refused and named the key"

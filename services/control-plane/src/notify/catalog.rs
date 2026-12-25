@@ -13,6 +13,7 @@ use super::{ActorType, Kind, Payload, PayloadActor, told};
 use crate::api::authenticator::Told;
 use crate::api::members::{InviteFrom, invite_mail, reminder_mail};
 use crate::api::password_reset::{changed_mail, reset_mail};
+use crate::api_keys::{News, key_mail};
 use crate::auth::OrgRole;
 use crate::auth::human::LoginProvider;
 use crate::caller::Caller;
@@ -846,6 +847,22 @@ fn account() -> Vec<(&'static str, &'static str, Wordings)> {
                     email::console_link(Some(CONSOLE), "account"),
                 ),
             )],
+        ),
+        (
+            "account.api_key",
+            "API key made or found",
+            [("Made", News::Made), ("Found", News::Found)]
+                .map(|(when, news)| {
+                    let mail = key_mail(
+                        news,
+                        ("Backup script", "x7Qa"),
+                        &email::when(AT, Some(ZONE)),
+                        &caller,
+                        email::console_link(Some(CONSOLE), "account"),
+                    );
+                    (when, mail)
+                })
+                .into(),
         ),
         (
             "account.sign_in_method",

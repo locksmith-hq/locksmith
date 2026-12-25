@@ -44,6 +44,7 @@ export const SECTION_ICONS = {
   "Wrong codes entered": "shield",
   "Recovery code used": "shield",
   "Sign-in pass": "sign-in",
+  "API keys": "key",
   "Sign-in method added": "sign-in",
   "Authenticator app added": "phone",
   "Authenticator app removed": "phone",

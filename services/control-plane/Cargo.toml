@@ -62,6 +62,7 @@ subtle = "2.6.1"
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["alloc", "fast", "pkcs8", "zeroize"] }
 sha2 = "0.11"
+crc32fast = "1.5"
 ls-crypto = { path = "../../crates/ls-crypto" }
 # Console sessions shared by every API instance (design console-sessions-bff-redis): the Redis
 # connection shared with the gateway, an HMAC of each id as its key, async backends.

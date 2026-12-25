@@ -7,7 +7,8 @@
 //! SHA-256 of the whole text is stored.
 //!
 //! A key is sent as `Authorization: Bearer` on the management API only: the gateway, the MCP endpoints and the sign-in
-//! routes refuse it. What it may call is [`crate::authz::key_access`]. A service account's 15-minute token
+//! routes refuse it. What it may call is [`crate::authz::key_access`]. It never reads a value there: a service account's
+//! key is traded for a token that does (`POST /v1/service-account-tokens/api-key`), a user's never. A service account's 15-minute token
 //! ([`crate::service_auth`]) is let in here too, as one of its keys.
 
 use std::cell::Cell;
@@ -235,7 +236,7 @@ pub(crate) enum Through {
 }
 
 impl Through {
-    const fn id(self) -> Uuid {
+    pub(crate) const fn id(self) -> Uuid {
         match self {
             Self::Key(id) | Self::Trust(id) => id,
         }
@@ -243,20 +244,20 @@ impl Through {
 }
 
 /// A key that works, as it is stored, or a service account that signed in.
-struct Found {
-    through: Through,
-    owner: KeyOwner,
+pub(crate) struct Found {
+    pub through: Through,
+    pub owner: KeyOwner,
     access: Access,
     /// A service account may change what production protects.
     production: bool,
     /// The workspace lets users have keys, or the service account is not paused.
-    on: bool,
+    pub on: bool,
     /// The address is one the key may be used from.
-    address_ok: bool,
+    pub address_ok: bool,
 }
 
 /// The live key `key` stands for, marked as used now from `ip`. `None` for one that is unknown, ended or revoked.
-async fn find(
+pub(crate) async fn find(
     state: &AppState,
     key: Presented,
     ip: Option<IpAddr>,

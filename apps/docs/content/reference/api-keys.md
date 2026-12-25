@@ -9,7 +9,7 @@ An API key lets a script or a tool call the [HTTP API](http-api.md) as you. You 
 when. It never does more than you may do yourself, and it stops when you leave the workspace.
 
 A key is for managing Locksmith: projects, secret names, new secret versions, the audit log. It never returns a
-secret's value. An agent that needs to *use* a secret goes through the
+secret's value: only a [service account](#read-secrets-with-a-key)'s key can be used to read one. An agent that needs to *use* a secret goes through the
 [gateway](../agent-gateway/how-it-works.md), and a CI job signs in with
 [workload identity](../agent-gateway/workload-identity.md).
 
@@ -48,7 +48,7 @@ your projects. Viewing secrets shows names, versions and dates, never a value.
 
 Some things no key can do, whatever you may do yourself: make another key, give access, approve a request, change roles,
 sign-in settings, policies or holds, or decide where a value is sent. A coding agent on your computer could read a key
-you keep there, so a key is never enough to reach a value.
+you keep there, so a key of yours is never enough to reach a value.
 
 A call the key may not make answers `403`. The gateway and the MCP addresses refuse API keys.
 
@@ -73,6 +73,7 @@ access counts from the next request.
   agent access. It never touches the agents your users connected.
 - The workspace's [IP allowlist](../sign-in/ip-allowlist.md) does not cover these keys, because a pipeline rarely has an
   office address. A key works from anywhere unless you give it allowed addresses of its own, so set them when you can.
+- The API access covers no secret's value. Which values the account reads is set under its secrets, below.
 - Pausing the account stops its keys and signed-in jobs until you resume it. Deleting it ends them.
 - Its keys last a year unless you choose less, and it can have 10. Setting a limit for users' keys, or turning them off,
   does not change them.
@@ -81,7 +82,21 @@ A CI job, a server or Terraform needs no key when its platform gives it an ident
 account, and the job trades its identity token for a 15-minute one that does what the account's keys do. On GitHub,
 only a trust that names an environment changes secrets in production: a branch alone is not enough. An identity token
 that was used before cannot manage agents, so get a fresh one for each run. The trust also lets the job [read the
-secrets](../secrets/run-with-secrets.md) the account was given, which no key can.
+secrets](../secrets/run-with-secrets.md) the account was given.
+
+### Read secrets with a key
+
+A server whose platform gives it no identity token can read the account's secrets with an API key.
+[`smith run --server`](../secrets/run-with-secrets.md#on-a-server-without-an-identity-token) does it for you. The key is
+traded for a 15-minute token, and each value comes sealed to a key pair that exists only in the memory of that one run.
+Sending the key itself never returns a value.
+
+- The key reads what the account was given and nothing more.
+- It reads production secrets only when you tick **Read production secrets** as you make it. This cannot be changed
+  later: make a new key, and revoke the old one. A replacement can read what the old key could.
+- A key works for whoever copies it. Set its allowed addresses, keep it out of code, and use an OIDC trust wherever the
+  platform has one. Never keep such a key on a computer where an AI agent runs.
+- The audit log has every sign-in and every secret read, with the key that was used.
 
 Making a key and changing the access need a 2FA code. The activity shows the service account, and which of its keys was
 used, or which trust it signed in through.

@@ -55,6 +55,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "create_agent_token",
             "create_oauth_token",
             "create_service_account_token",
+            "create_service_account_token_from_key",
             "create_scan_job",
             "create_scan_report",
             "create_workload_token",

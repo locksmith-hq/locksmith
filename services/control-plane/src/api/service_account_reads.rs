@@ -25,6 +25,7 @@ use super::agents::no_store;
 use super::extract::ApiJson;
 use super::responses::InternalWriteErrors;
 use crate::agent_token::key_fingerprint;
+use crate::api_keys::Through;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::ServiceOrgBinding;
@@ -33,7 +34,7 @@ use crate::problem::{ApiError, Kind, Problem};
 use crate::public_id::to_ref;
 use crate::read_rewrap::{MAX_READ, ReadAsk, ReadVersion};
 use crate::security::decoy;
-use crate::service_auth::{ServiceCaller, standing};
+use crate::service_auth::{ServiceCaller, Standing, standing};
 use crate::share_rewrap::LINK_PUBLIC_KEY_LEN;
 
 /// Longest project, environment or secret name taken.
@@ -99,6 +100,7 @@ pub struct ServiceAccountSecrets {
 #[serde(deny_unknown_fields)]
 pub struct ReadConfirmation {
     pub service_account_id: Uuid,
+    /// What it signed in with, as its token says: a trust, or an API key.
     pub trust_id: Uuid,
     pub items: Vec<ReadVersion>,
 }
@@ -119,7 +121,8 @@ macro_rules! granted {
 struct Ask {
     org_id: Uuid,
     account: Uuid,
-    trust: Uuid,
+    /// The trust or the API key it signed in with.
+    signed_in_with: Uuid,
     run: Option<ls_audit::Text>,
     project: String,
     environment: String,
@@ -166,13 +169,13 @@ fn listed(names: &[&str]) -> String {
     operation_id = "read_service_account_secrets",
     tag = "service-accounts",
     summary = "The values a service account may read, sealed to its job's key",
-    description = "Takes a service account token from `POST /v1/service-account-tokens`: one for the first use of the identity token, made with the same `public_key`. All or nothing. Each value is as it is stored, with its data key sealed to that key, so only the job can open it. Every secret read is in the audit log.",
+    description = "Takes a service account token from `POST /v1/service-account-tokens`: one for the first use of the identity token, or for an API key, made with the same `public_key`. All or nothing. Each value is as it is stored, with its data key sealed to that key, so only the job can open it. Every secret read is in the audit log.",
     request_body = ServiceAccountRead,
     responses(
         (status = 200, description = "The secrets, sealed", body = ServiceAccountSecrets,
             headers(("Cache-Control" = String, description = "`no-store`"))),
         (status = 400, description = "Invalid request", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "No valid token, or the account is paused or its trust was removed",
+        (status = 401, description = "No valid token, or the account is paused or its trust or API key is gone",
             body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "The token cannot read, or the account was not given one of the secrets",
             body = Problem, content_type = "application/problem+json"),
@@ -193,7 +196,7 @@ pub async fn read(
     let ask = Ask {
         org_id: claims.org,
         account: claims.sub,
-        trust: claims.trust,
+        signed_in_with: claims.trust,
         run: claims
             .run
             .as_deref()
@@ -289,11 +292,12 @@ async fn look(state: &AppState, ask: &Ask) -> Result<Found, ApiError> {
         .db()
         .with_org(ask.org_id, move |c| {
             Box::pin(async move {
-                let found = resolve(c, &ask, true).await?;
+                let standing = standing(c, ask.account, ask.signed_in_with).await?;
+                let found = resolve(c, &ask, standing, true).await?;
                 if let Err(r) = &found {
                     let event = audit::service_account_read_refused(
                         ask.account,
-                        ask.trust,
+                        standing.through,
                         r.reason,
                         ask.run.clone(),
                     );
@@ -310,9 +314,9 @@ async fn look(state: &AppState, ask: &Ask) -> Result<Found, ApiError> {
 async fn resolve(
     c: &mut PgConnection,
     ask: &Ask,
+    standing: Standing,
     alert: bool,
 ) -> Result<Result<Found, Refused>, ApiError> {
-    let trusted = standing(c, ask.account, ask.trust).await?;
     let rows = sql::query(concat!(
         "SELECT s.id, s.name, s.kind, e.production, v.version, ",
         granted!(),
@@ -371,11 +375,12 @@ async fn resolve(
         };
         found.left_out.push(SecretLeftOut { name, reason });
     }
-    Ok(checked(ask, found, production && !trusted.for_production()))
+    let unfit = (production && !standing.production).then_some(standing.through);
+    Ok(checked(ask, found, unfit))
 }
 
-/// Refuses a read that would be given in part.
-fn checked(ask: &Ask, found: Found, unfit: bool) -> Result<Found, Refused> {
+/// Refuses a read that would be given in part, or of production by a sign-in that is `unfit` for it.
+fn checked(ask: &Ask, found: Found, unfit: Option<Through>) -> Result<Found, Refused> {
     let has = |n: &str| {
         found.items.iter().any(|i| i.name == n) || found.left_out.iter().any(|l| l.name == n)
     };
@@ -403,12 +408,18 @@ fn checked(ask: &Ask, found: Found, unfit: bool) -> Result<Found, Refused> {
                 .to_owned(),
         ));
     }
-    if unfit {
-        return Err(refused(
-            "production_needs_environment",
-            Kind::Forbidden,
-            "A GitHub job reads production secrets only through a GitHub environment. Name one in this service account's sign-in and in the job.".to_owned(),
-        ));
+    if let Some(through) = unfit {
+        let (reason, detail) = match through {
+            Through::Trust(_) => (
+                "production_needs_environment",
+                "A GitHub job reads production secrets only through a GitHub environment. Name one in this service account's sign-in and in the job.",
+            ),
+            Through::Key(_) => (
+                "key_not_for_production",
+                "This API key can't read production secrets. An owner or admin can make one that can, or add an OIDC trust to the service account.",
+            ),
+        };
+        return Err(refused(reason, Kind::Forbidden, detail.to_owned()));
     }
     if ask.secrets.is_some() && !found.left_out.is_empty() {
         let of = |reason: LeftOut| -> Vec<&str> {
@@ -453,7 +464,10 @@ async fn hand_out(
     found: Found,
     keys: Vec<Vec<u8>>,
 ) -> Result<ServiceAccountSecrets, ApiError> {
-    let now = resolve(c, ask, false).await?.map_err(|r| *r.error)?;
+    let standing = standing(c, ask.account, ask.signed_in_with).await?;
+    let now = resolve(c, ask, standing, false)
+        .await?
+        .map_err(|r| *r.error)?;
     if now.items != found.items || keys.len() != found.items.len() {
         return Err(try_again());
     }
@@ -475,7 +489,7 @@ async fn hand_out(
     for i in &found.items {
         let event = audit::secret_read(
             ask.account,
-            ask.trust,
+            standing.through,
             i.at.secret_id,
             i.at.version,
             ask.run.clone(),
@@ -540,7 +554,7 @@ pub async fn confirm(
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                let trusted = standing(c, input.service_account_id, input.trust_id)
+                let standing = standing(c, input.service_account_id, input.trust_id)
                     .await
                     .map_err(|e| match e.kind {
                         Kind::Unauthenticated => ApiError::not_found(),
@@ -560,7 +574,7 @@ pub async fn confirm(
                 .bind(org_id)
                 .bind(&ids)
                 .bind(&versions)
-                .bind(trusted.for_production())
+                .bind(standing.production)
                 .fetch_one(c)
                 .await?;
                 Ok::<_, ApiError>(usize::try_from(given).is_ok_and(|n| n == ids.len()))

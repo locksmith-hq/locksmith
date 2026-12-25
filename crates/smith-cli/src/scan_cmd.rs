@@ -1,4 +1,4 @@
-//! `smith scan [--staged | --since COMMIT | --history | --transcripts | PATH]` (M4 task 3.1). Findings are `path:line: NAME`, with the
+//! `smith scan [--staged | --since COMMIT | --history | --transcripts | --job-logs FOLDER | PATH]` (M4 task 3.1). Findings are `path:line: NAME`, with the
 //! commit when commits were read; values are never printed.
 
 use crate::input::Opts;
@@ -70,6 +70,9 @@ pub struct ScanArgs {
     /// Scan what coding agents wrote down of their sessions on this computer (Claude Code and Codex). Nothing is sent.
     #[arg(long, conflicts_with_all = ["staged", "since", "history", "report", "path"])]
     pub transcripts: bool,
+    /// Scan the logs of CI jobs: a folder with a `<job>.log` for each, as GitHub gives them.
+    #[arg(long, value_name = "FOLDER", conflicts_with_all = ["staged", "since", "history", "transcripts", "path"])]
+    pub job_logs: Option<PathBuf>,
     /// Use only the built-in key-format rules; do not open the vault.
     #[arg(long)]
     pub no_vault: bool,
@@ -424,43 +427,89 @@ fn scan_commits(src: &mut Source, dir: &Path, since: Option<&str>) -> Result<Vec
     Ok(out)
 }
 
-/// What agents wrote down. A transcript repeats what the session saw, so one key in one session is one finding, at its
-/// first place and as sure as its surest.
-fn scan_agents(src: &mut Source) -> Vec<Found> {
+/// Files of any length, such as transcripts and logs. They repeat what they saw, so one key in one file is one finding,
+/// at its first place and as sure as its surest. `within`: the path the workspace knows the file by.
+fn scan_long(
+    src: &mut Source,
+    file: &Path,
+    kind: scan_transcripts::Kind,
+    within: &str,
+    agent: Option<&'static str>,
+) -> Vec<Found> {
     let ignore = Ignore::default();
     let hasher = RandomState::new();
     let mut out: Vec<Found> = Vec::new();
+    let mut seen: HashMap<u64, usize> = HashMap::new();
+    let read = scan_transcripts::read(file, kind, |part| {
+        // The path says nothing about how real a key in such a file is, so the rules get none.
+        for mut found in find(src, &ignore, "", part.text.as_bytes()) {
+            let f = &mut found.finding;
+            let same = hasher.hash_one((&f.name, f.vault, found.value.as_slice()));
+            if let Some(first) = seen.get(&same) {
+                let sure = &mut out[*first].finding.confidence;
+                *sure = f.confidence.max(*sure);
+                continue;
+            }
+            seen.insert(same, out.len());
+            let at = f.line.saturating_sub(1);
+            f.line = part.lines.get(at).copied().unwrap_or(0);
+            f.path = file.to_string_lossy().into_owned();
+            f.agent = agent;
+            found.within = within.into();
+            out.push(found);
+        }
+    });
+    if let Err(e) = read {
+        eprintln!("smith: {} not read: {e}", file.display());
+    }
+    out
+}
+
+/// The files under `dir`, in order.
+fn files_of(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files);
+    files.sort();
+    files
+}
+
+/// What agents wrote down.
+fn scan_agents(src: &mut Source) -> Vec<Found> {
+    let mut out = Vec::new();
     for folder in scan_transcripts::folders() {
-        let mut files = Vec::new();
-        walk(&folder.path, &folder.path, &mut files);
-        files.retain(|f| scan_transcripts::kind(f).is_some());
-        files.sort();
-        for file in files {
-            let mut seen: HashMap<u64, usize> = HashMap::new();
-            let read = scan_transcripts::read(&file, |part| {
-                // The path says nothing about how real a key in a conversation is, so the rules get none.
-                for mut found in find(src, &ignore, "", part.text.as_bytes()) {
-                    let f = &mut found.finding;
-                    let same = hasher.hash_one((&f.name, f.vault, found.value.as_slice()));
-                    if let Some(first) = seen.get(&same) {
-                        let sure = &mut out[*first].finding.confidence;
-                        *sure = f.confidence.max(*sure);
-                        continue;
-                    }
-                    seen.insert(same, out.len());
-                    let at = f.line.saturating_sub(1);
-                    f.line = part.lines.get(at).copied().unwrap_or(0);
-                    f.path = file.to_string_lossy().into_owned();
-                    f.agent = Some(folder.agent);
-                    out.push(found);
-                }
-            });
-            if let Err(e) = read {
-                eprintln!("smith: {} not read: {e}", file.display());
+        for file in files_of(&folder.path) {
+            if let Some(kind) = scan_transcripts::kind(&file) {
+                out.extend(scan_long(src, &file, kind, "", Some(folder.agent)));
             }
         }
     }
     out
+}
+
+/// What the place of a finding in a job's log starts with; the job's name follows.
+const JOB_LOG: &str = "job-log/";
+
+/// The logs in `dir`, one `<job>.log` for each job. A log is no file of the repository, so its path says what it is.
+fn scan_job_logs(src: &mut Source, dir: &Path) -> Result<Vec<Found>, Fail> {
+    if !dir.is_dir() {
+        return Err(Fail(
+            ExitCode::NotFound,
+            format!("{}: not a folder", dir.display()),
+        ));
+    }
+    let mut out = Vec::new();
+    for file in files_of(dir) {
+        if file.extension().is_none_or(|e| e != "log") {
+            continue;
+        }
+        let job = file.file_stem().unwrap_or_default().to_string_lossy();
+        let within = format!("{JOB_LOG}{job}");
+        for mut found in scan_long(src, &file, scan_transcripts::Kind::JobLog, &within, None) {
+            found.finding.path.clone_from(&within);
+            out.push(found);
+        }
+    }
+    Ok(out)
 }
 
 /// The top folder of the repository `dir` is in.
@@ -505,7 +554,7 @@ fn walk(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
 
 /// A finding as a note on its line in GitHub (a workflow command). A path can hold any character, so what could end the
 /// command or start another one is escaped.
-fn annotation(f: &Finding, fails: bool) -> String {
+fn annotation(f: &Finding, fails: bool, log: bool) -> String {
     let text = |s: &str| {
         s.replace('%', "%25")
             .replace('\r', "%0D")
@@ -516,7 +565,10 @@ fn annotation(f: &Finding, fails: bool) -> String {
         format!(" (commit {})", &c[..c.len().min(12)])
     });
     let level = if fails { "error" } else { "warning" };
-    let what = if f.confidence == Confidence::High {
+    let what = if f.confidence == Confidence::High && log {
+        "This is a key. Create a new one where it was issued and turn this one off: whoever can read the repository can \
+         read its logs."
+    } else if f.confidence == Confidence::High {
         "This is a key. Create a new one where it was issued and turn this one off: deleting the line leaves it in the \
          history."
     } else {
@@ -537,10 +589,13 @@ fn annotation(f: &Finding, fails: bool) -> String {
 
 /// Reports `found` to the workspace and takes out what it leaves out or a user closed there. The outer error is one the
 /// owner of the workflow has to fix; the inner one says why nothing was reported, and the scan stands without it.
+/// `job_logs`: the findings stand in logs, where a path left out counts only when it names [`JOB_LOG`]. The others are
+/// folders of the repository, and a job is often named like one (`test`, `docs`).
 fn report(
     server: &str,
     source: &str,
     seal_key: Option<&str>,
+    job_logs: bool,
     found: &mut Vec<Found>,
 ) -> Result<Result<ls_connector::ScanReported, String>, Fail> {
     let later = |e: ls_connector::Error| match e.kind {
@@ -558,7 +613,11 @@ fn report(
              Sources in the console"
         );
     }
-    let ignore = Ignore::paths(&job.ignore_paths);
+    let mut left_out = job.ignore_paths.clone();
+    if job_logs {
+        left_out.retain(|p| p.trim_start_matches('/').starts_with(JOB_LOG));
+    }
+    let ignore = Ignore::paths(&left_out);
     found.retain(|f| {
         !job.rules_off.contains(&f.finding.name) && !ignore.covers(&f.within, &f.finding.name)
     });
@@ -611,6 +670,8 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
         found = scan_commits(&mut src, Path::new("."), a.since.as_deref())?;
     } else if a.transcripts {
         found = scan_agents(&mut src);
+    } else if let Some(dir) = &a.job_logs {
+        found = scan_job_logs(&mut src, dir)?;
     } else if a.staged {
         let cwd = std::env::current_dir().map_err(|e| fail(e.to_string()))?;
         let ignore = Ignore::load(&top(&cwd).unwrap_or_else(|| cwd.clone()));
@@ -683,14 +744,20 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
         a.confidence.shows(sure) || a.fail_on.is_some_and(|least| least.shows(sure))
     });
     let hidden = all - found.len();
-    // A scan of new commits that finds nothing changes nothing the workspace knows.
-    let new_commits = a.since.is_some();
+    // A scan of new commits or of logs that finds nothing changes nothing the workspace knows.
+    let only_new = a.since.is_some() || a.job_logs.is_some();
     let mut reported = None;
     let mut refused = None;
     if let (Some(source), Some(server)) = (&a.report, &a.control_plane_url)
-        && !(new_commits && found.is_empty())
+        && !(only_new && found.is_empty())
     {
-        match report(server, source, a.seal_key.as_deref(), &mut found) {
+        match report(
+            server,
+            source,
+            a.seal_key.as_deref(),
+            a.job_logs.is_some(),
+            &mut found,
+        ) {
             Ok(Ok(r)) => reported = Some(r),
             Ok(Err(why)) => eprintln!("smith: not reported: {why}"),
             Err(e) => refused = Some(e),
@@ -733,7 +800,7 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
     } else {
         for f in &found {
             if on_github {
-                println!("{}", annotation(f, fails(f)));
+                println!("{}", annotation(f, fails(f), a.job_logs.is_some()));
                 continue;
             }
             let commit = f
@@ -751,6 +818,8 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
         if !found.is_empty() {
             let next = if a.transcripts {
                 "Replace each key where it was issued: the agent has already seen it."
+            } else if a.job_logs.is_some() {
+                "Replace each key where it was issued: whoever can read the repository can read its logs."
             } else {
                 "Remove them or move them into the vault."
             };
@@ -802,7 +871,7 @@ mod tests {
             commit: None,
             agent: None,
         };
-        let note = annotation(&f, true);
+        let note = annotation(&f, true, false);
         assert_eq!(note.lines().count(), 1, "{note}");
         assert!(
             note.starts_with("::error file=a%25%0D%0A%3A%3Aadd-mask%3A%3Ab%2Cc,line=1,title="),

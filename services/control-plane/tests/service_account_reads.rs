@@ -24,6 +24,7 @@ use zeroize::Zeroizing;
 
 const URL: &str = "/v1/service-accounts";
 const READ: &str = "/v1/service-account-reads";
+const KEY_TOKENS: &str = "/v1/service-account-tokens/api-key";
 const CONFIRM: &str = "/internal/v1/service-account-reads/confirm";
 const GATEWAY: &str = "test-only-gateway-service-token-0123456789";
 
@@ -230,6 +231,32 @@ impl Setup {
             .post(CONFIRM, body)
             .await
             .status
+    }
+
+    /// A new API key of the account: its id and its text.
+    async fn key(&self, more: Value) -> (Uuid, String) {
+        let mut body = json!({ "name": "server" });
+        for (k, v) in more.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        let url = format!("{URL}/{}/api-keys", self.account);
+        let made = self.call("alice", Method::POST, &url, Some(body)).await;
+        let made = made.expect(StatusCode::CREATED);
+        let id = made.body["api_key"]["id"].as_str().unwrap();
+        let text = made.body["key"].as_str().unwrap();
+        (id.parse().unwrap(), text.to_owned())
+    }
+
+    async fn trade(&self, key: &str) -> Reply {
+        let body = json!({ "api_key": key, "public_key": B64.encode(public_key(5)) });
+        self.w.anonymous().post(KEY_TOKENS, body).await
+    }
+
+    /// The token `key` is traded for.
+    async fn traded(&self, key: &str) -> String {
+        let r = self.trade(key).await.expect(StatusCode::OK);
+        assert_eq!(r.body["first_use"], true);
+        r.body["access_token"].as_str().unwrap().to_owned()
     }
 
     fn asked(&self) -> usize {
@@ -689,4 +716,144 @@ async fn a_hold_on_the_workspace_stops_no_read() {
         s.confirm(GATEWAY, s.trust, &[(s.db_url, 1)]).await,
         StatusCode::NO_CONTENT
     );
+}
+
+#[tokio::test]
+async fn a_key_that_may_not_sign_in_gets_the_same_refusal_and_never_reads_by_itself() {
+    let s = Setup::new().await;
+    s.give(s.staging, json!({}))
+        .await
+        .expect(StatusCode::CREATED);
+    let (key_id, key) = s.key(json!({})).await;
+    let (_, elsewhere) = s.key(json!({ "allowed_cidrs": ["203.0.113.0/24"] })).await;
+    let (revoked_id, revoked) = s.key(json!({})).await;
+    let url = format!("/v1/api-keys/{revoked_id}");
+    s.call("alice", Method::DELETE, &url, None)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    // A user's key acts as a user, and a user reads no value this way.
+    let own = json!({ "name": "mine", "access": { "secrets": "change" }, "all_projects": true });
+    let own = s
+        .call("alice", Method::POST, "/v1/api-keys", Some(own))
+        .await;
+    let own = own.expect(StatusCode::CREATED).body["key"].clone();
+
+    // The key itself is no token for the read.
+    s.read_with(&key, ask("staging", None))
+        .await
+        .expect(StatusCode::UNAUTHORIZED);
+    let mut texts = std::collections::BTreeSet::new();
+    let unknown = format!("{}x", &key[..key.len() - 1]);
+    for bad in [&elsewhere, &revoked, own.as_str().unwrap(), &unknown, ""] {
+        texts
+            .insert(s.trade(bad).await.expect(StatusCode::UNAUTHORIZED).body["detail"].to_string());
+    }
+    let pause = format!("{URL}/{}/pause", s.account);
+    s.call("alice", Method::PUT, &pause, None)
+        .await
+        .expect(StatusCode::OK);
+    texts.insert(s.trade(&key).await.expect(StatusCode::UNAUTHORIZED).body["detail"].to_string());
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    // Only the owners can tell them apart, and only for a key that is right.
+    let refused = s.events("service_account.sign_in_refused").await;
+    let reasons: Vec<_> = refused
+        .iter()
+        .map(|e| e.2["reason"]["code"].clone())
+        .collect();
+    assert_eq!(reasons, ["address", "paused"]);
+    assert_eq!(refused[1].2["via_key_id"], json!({ "id": key_id }));
+    assert!(s.events("service_account.signed_in").await.is_empty());
+    // Without a public key to seal to there is no token at all.
+    for body in [
+        json!({ "api_key": key }),
+        json!({ "api_key": key, "public_key": "AAAA" }),
+    ] {
+        let r = s.w.anonymous().post(KEY_TOKENS, body).await;
+        r.expect(StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(s.asked(), 0);
+}
+
+#[tokio::test]
+async fn a_key_reads_what_the_account_was_given_and_production_only_when_made_for_it() {
+    let s = Setup::new().await;
+    for env in [s.staging, s.production] {
+        s.give(env, json!({})).await.expect(StatusCode::CREATED);
+    }
+    let (plain_id, plain) = s.key(json!({})).await;
+    let token = s.traded(&plain).await;
+    let r = s.read_with(&token, ask("staging", None)).await;
+    assert_eq!(
+        names(&r.expect(StatusCode::OK), "items"),
+        ["API_KEY", "DB_URL"]
+    );
+    let read = s.events("secret.read").await;
+    assert_eq!(read.len(), 2);
+    assert_eq!(read[0].2["via_key_id"], json!({ "id": plain_id }));
+    assert!(read[0].2.get("trust_id").is_none());
+
+    let r = s.read_with(&token, ask("production", None)).await;
+    let r = r.expect(StatusCode::FORBIDDEN);
+    assert!(
+        r.text.contains("This API key can't read production"),
+        "{}",
+        r.text
+    );
+    let refused = s.events("service_account.read_refused").await;
+    assert_eq!(refused[0].2["reason"]["code"], "key_not_for_production");
+    // The gateway is told the same, whatever the API asked it.
+    let prod = [(s.prod_key, 1)];
+    assert_eq!(
+        s.confirm(GATEWAY, plain_id, &prod).await,
+        StatusCode::NOT_FOUND
+    );
+    let staging = [(s.api_key, 2)];
+    assert_eq!(
+        s.confirm(GATEWAY, plain_id, &staging).await,
+        StatusCode::NO_CONTENT
+    );
+
+    let (id, key) = s.key(json!({ "reads_production": true })).await;
+    let r = s
+        .read_with(&s.traded(&key).await, ask("production", None))
+        .await;
+    assert_eq!(names(&r.expect(StatusCode::OK), "items"), ["PROD_KEY"]);
+    assert_eq!(s.confirm(GATEWAY, id, &prod).await, StatusCode::NO_CONTENT);
+    let made = s.events("api_key.created").await;
+    let modes: Vec<_> = made.iter().map(|e| e.2.get("mode").cloned()).collect();
+    assert_eq!(modes, [None, Some(json!({ "code": "reads_production" }))]);
+
+    // What takes its place reads the same places. The old key's token ends with the key.
+    let old = s.traded(&key).await;
+    let url = format!("/v1/api-keys/{id}/replace");
+    let new = s.call("alice", Method::POST, &url, Some(json!({}))).await;
+    let new = new.expect(StatusCode::CREATED);
+    assert_eq!(new.body["api_key"]["reads_production"], true);
+    let new = s.traded(new.body["key"].as_str().unwrap()).await;
+    s.read_with(&new, ask("production", None))
+        .await
+        .expect(StatusCode::OK);
+    s.read_with(&old, ask("production", None))
+        .await
+        .expect(StatusCode::UNAUTHORIZED);
+    assert_eq!(s.confirm(GATEWAY, id, &prod).await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_token_traded_for_a_key_only_reads() {
+    let s = Setup::new().await;
+    let access = json!({ "access": { "projects": "view" }, "all_projects": true });
+    let url = format!("{URL}/{}/access", s.account);
+    s.call("alice", Method::PUT, &url, Some(access))
+        .await
+        .expect(StatusCode::OK);
+    let (_, key) = s.key(json!({})).await;
+    let projects = async |bearer: &str| {
+        let auth = format!("Bearer {bearer}");
+        let r = s.w.anonymous().header("authorization", &auth);
+        r.get("/v1/projects").await.status
+    };
+    assert_eq!(projects(&key).await, StatusCode::OK);
+    let token = s.traded(&key).await;
+    assert_eq!(projects(&token).await, StatusCode::UNAUTHORIZED);
 }

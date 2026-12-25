@@ -2219,6 +2219,8 @@ export interface ApiKeyView {
   all_projects: boolean;
   project_ids: string[];
   allowed_cidrs: string[];
+  /** A service account's key that also reads secrets in production environments. */
+  reads_production?: boolean;
   state: "active" | "expired" | "revoked";
   replaced_by?: string;
   created_at: string;
@@ -2291,7 +2293,7 @@ export async function serviceAccountKeys(id: string, cursor: string | null) {
 }
 export const createServiceAccountKey = (
   id: string,
-  input: Pick<NewApiKeyInput, "name" | "allowed_cidrs" | "expires_in_days">,
+  input: Pick<NewApiKeyInput, "name" | "allowed_cidrs" | "expires_in_days"> & { reads_production: boolean },
 ) => api!.send<{ api_key: ApiKeyView; key: string }>("POST", accountPath(id, "api-keys"), input);
 
 /** Agents' calls that wait, or waited, for a person's yes, newest first; none on sample data. */

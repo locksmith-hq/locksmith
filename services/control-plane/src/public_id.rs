@@ -479,7 +479,7 @@ mod tests {
             include_str!("../migrations/0175_secret_scanning.sql"),
             include_str!("../migrations/0176_api_keys.sql"),
             include_str!("../migrations/0182_service_account_grants.sql"),
-            include_str!("../migrations/0187_workspace_exports.sql"),
+            include_str!("../migrations/0188_workspace_exports.sql"),
         ];
         for k in Kind::ALL {
             // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).

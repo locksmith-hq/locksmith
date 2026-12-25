@@ -4864,7 +4864,7 @@ export interface paths {
         put?: never;
         /**
          * The values a service account may read, sealed to its job's key
-         * @description Takes a service account token from `POST /v1/service-account-tokens`: one for the first use of the identity token, made with the same `public_key`. All or nothing. Each value is as it is stored, with its data key sealed to that key, so only the job can open it. Every secret read is in the audit log.
+         * @description Takes a service account token from `POST /v1/service-account-tokens`: one for the first use of the identity token, or for an API key, made with the same `public_key`. All or nothing. Each value is as it is stored, with its data key sealed to that key, so only the job can open it. Every secret read is in the audit log.
          */
         post: operations["read_service_account_secrets"];
         delete?: never;
@@ -4887,6 +4887,26 @@ export interface paths {
          * @description Verifies the identity token against the trust's issuer and this server's own address, checks the claims the trust pins, and returns a 15-minute token. An unknown trust, a token that is invalid or does not match, a paused account and an unreachable issuer are all the same `401`.
          */
         post: operations["create_service_account_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-account-tokens/api-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in as a service account with its API key, to read secrets
+         * @description For a server whose platform gives it no identity token. Returns a 15-minute token for `POST /v1/service-account-reads` and nothing else: on the other routes send the key itself. It reads production environments only if the key was made for that. An unknown, ended or revoked key, a user's key, an address the key may not be used from and a paused account are all the same `401`.
+         */
+        post: operations["create_service_account_token_from_key"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4944,7 +4964,7 @@ export interface paths {
         get: operations["get_service_account_access"];
         /**
          * Set what a service account may do
-         * @description Replaces the account's access in this API. All its API keys have it from their next request. It never lets the account read a secret's value, manage users or approve anything; it gives access only with `manage_agents`. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required).
+         * @description Replaces the account's access in this API. All its API keys have it from their next request. It never lets the account read a secret's value (grants do), manage users or approve anything; it gives access only with `manage_agents`. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required).
          */
         put: operations["set_service_account_access"];
         post?: never;
@@ -4969,7 +4989,7 @@ export interface paths {
         put?: never;
         /**
          * Create an API key for a service account
-         * @description The key calls this API as the service account, with the account's access. It goes on working when whoever made it leaves the workspace. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). You are emailed. `409` when the account has 10.
+         * @description The key calls this API as the service account, with the account's access, and trades itself at `POST /v1/service-account-tokens/api-key` for a token that reads the secrets the account was given. It goes on working when whoever made it leaves the workspace. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). You are emailed. `409` when the account has 10.
          */
         post: operations["create_service_account_api_key"];
         delete?: never;
@@ -6029,6 +6049,11 @@ export interface components {
             prefix: string;
             /** @description The projects it works in when `all_projects` is false. */
             project_ids: string[];
+            /**
+             * @description A service account's key may read, in production environments too, the secrets its account was given. Always
+             *     `false` for a user's key, which reads no secret anywhere.
+             */
+            reads_production: boolean;
             /** @description The key that takes its place, when it was replaced. */
             replaced_by?: string | null;
             /**
@@ -9506,6 +9531,11 @@ export interface components {
             expires_in_days?: number | null;
             /** @description Where the key is used, such as `deploy pipeline`. */
             name: string;
+            /**
+             * @description It may read secrets of production environments too, where the account was given them. Without it the key reads
+             *     only outside production, because a copied key works anywhere.
+             */
+            reads_production?: boolean;
         };
         NewServiceAccountGrant: {
             environment_id: string;
@@ -9979,6 +10009,11 @@ export interface components {
                 prefix: string;
                 /** @description The projects it works in when `all_projects` is false. */
                 project_ids: string[];
+                /**
+                 * @description A service account's key may read, in production environments too, the secrets its account was given. Always
+                 *     `false` for a user's key, which reads no secret anywhere.
+                 */
+                reads_production: boolean;
                 /** @description The key that takes its place, when it was replaced. */
                 replaced_by?: string | null;
                 /**
@@ -10696,7 +10731,10 @@ export interface components {
             items: components["schemas"]["ReadVersion"][];
             /** Format: uuid */
             service_account_id: string;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description What it signed in with, as its token says: a trust, or an API key.
+             */
             trust_id: string;
         };
         /** @description One secret's newest value. Only the holder of the private key can open it. */
@@ -11367,6 +11405,16 @@ export interface components {
         ServiceAccountGrants: {
             items: components["schemas"]["ServiceAccountGrant"][];
         };
+        /** @description What a server without an identity token sends to sign in. No `Debug`. */
+        ServiceAccountKeyTokenRequest: {
+            /**
+             * Format: password
+             * @description The service account's API key (`lssk_...`). Never stored or logged.
+             */
+            api_key: string;
+            /** @description The X-Wing public key, in base64, of a key pair the caller made and keeps in memory. Values are sealed only to it. */
+            public_key: string;
+        };
         /** @description The one thing a caller chooses about the account itself. */
         ServiceAccountName: {
             /** @description Unique in the workspace, at most 200 characters. */
@@ -11400,7 +11448,7 @@ export interface components {
              */
             expires_in: number;
             /**
-             * @description Whether this was the first use of the identity token. A token given on a repeat can never read a secret's value
+             * @description Whether this was the first use of the identity token; always `true` for an API key. A token given on a repeat can never read a secret's value
              *     or send one out.
              */
             first_use: boolean;
@@ -35631,7 +35679,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description No valid token, or the account is paused or its trust was removed */
+            /** @description No valid token, or the account is paused or its trust or API key is gone */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -35679,6 +35727,86 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ServiceAccountTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description A token */
+            200: {
+                headers: {
+                    /** @description `no-store` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountToken"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid, unknown or replaced enrollment secret */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable or token signing not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_service_account_token_from_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceAccountKeyTokenRequest"];
             };
         };
         responses: {

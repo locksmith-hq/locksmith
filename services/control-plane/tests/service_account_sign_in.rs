@@ -635,3 +635,57 @@ async fn a_server_that_does_not_know_its_address_takes_no_trust() {
     let r = w.anonymous().post(SIGN_IN, body).await;
     r.expect(StatusCode::SERVICE_UNAVAILABLE);
 }
+
+/// A trust's handle is no secret: it stands in workflow files.
+#[tokio::test]
+async fn whoever_knows_a_handle_cannot_keep_its_jobs_out_or_fill_the_audit_log() {
+    let s = Setup::new().await;
+    let trust = s.trust(production()).await;
+    for _ in 0..70 {
+        s.sign_in(&trust["handle"], "not-a-token")
+            .await
+            .expect(StatusCode::UNAUTHORIZED);
+    }
+    let r = s.sign_in(&trust["handle"], &s.identity(json!({}))).await;
+    assert_eq!(r.expect(StatusCode::OK).body["first_use"], true);
+
+    let events = s.w.ledger(s.org).await;
+    let refusals = events
+        .iter()
+        .filter(|(kind, ..)| kind == "service_account.sign_in_refused");
+    assert_eq!(refusals.count(), 60);
+}
+
+#[tokio::test]
+async fn behind_a_proxy_each_caller_has_its_own_attempts() {
+    let s = Setup::new().await;
+    let trust = s.trust(production()).await;
+    let from = async |ip: &str, token: String| {
+        let body = json!({ "trust": trust["handle"], "token": token });
+        let call = s.w.anonymous().header("x-forwarded-for", ip);
+        call.post(SIGN_IN, body).await.status
+    };
+    for _ in 0..30 {
+        let status = from("203.0.113.9", "not-a-token".into()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let used_up = from("203.0.113.9", s.identity(json!({}))).await;
+    assert_eq!(used_up, StatusCode::UNAUTHORIZED);
+    let other = from("203.0.113.10", s.identity(json!({}))).await;
+    assert_eq!(other, StatusCode::OK);
+}
+
+/// A job that proved who it is hears that it came too often, not that it is refused.
+#[tokio::test]
+async fn a_trust_that_lets_in_too_many_jobs_says_so() {
+    let s = Setup::new().await;
+    let trust = s.trust(production()).await;
+    for _ in 0..60 {
+        s.sign_in(&trust["handle"], &s.identity(json!({})))
+            .await
+            .expect(StatusCode::OK);
+    }
+    s.sign_in(&trust["handle"], &s.identity(json!({})))
+        .await
+        .expect(StatusCode::TOO_MANY_REQUESTS);
+}

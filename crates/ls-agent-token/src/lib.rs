@@ -90,9 +90,9 @@ pub struct ServiceClaims {
     pub iat: i64,
     pub exp: i64,
     pub jti: Uuid,
-    /// The trust it signed in through.
+    /// What it signed in with: one of the account's trusts, or one of its API keys. No id is ever in both tables.
     pub trust: Uuid,
-    /// Whether this was the first use of the platform's identity token. A token given on a repeat never reads a value
+    /// Whether this was the first use of the platform's identity token; always so with an API key. A token given on a repeat never reads a value
     /// or sends one out, whatever the account may do.
     pub first: bool,
     /// The base64url SHA-256 of the public key values may be sealed to. Without one no value can be read.
@@ -408,7 +408,7 @@ impl AgentTokenSigner {
         })
     }
 
-    /// Mint a token for a service account that signed in through `grant.trust`, with the same lifetime.
+    /// Mint a token for a service account that signed in with `grant.trust`, with the same lifetime.
     pub fn mint_service(
         &self,
         grant: ServiceGrant,

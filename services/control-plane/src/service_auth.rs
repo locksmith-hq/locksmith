@@ -6,7 +6,7 @@
 //! [`standing`] in the transaction that answers. A user's token and an agent's are refused here.
 //!
 //! On the management routes the token does what the account's own API keys do, and no more
-//! ([`crate::api_keys::bind_service`]). The gateway, the MCP endpoints and the sign-in routes refuse it.
+//! ([`crate::api_keys::bind_service`]). A token traded for a key only reads: there the key itself is the way. The gateway, the MCP endpoints and the sign-in routes refuse it.
 
 use axum::http::header;
 use axum::http::request::Parts;
@@ -14,6 +14,7 @@ use secrecy::SecretString;
 use uuid::Uuid;
 
 use crate::agent_token::{ServiceClaims, verify_service};
+use crate::api_keys::Through;
 use crate::app::AppState;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::problem::ApiError;
@@ -53,23 +54,45 @@ impl axum::extract::FromRequestParts<AppState> for ServiceCaller {
     }
 }
 
-/// `401` unless the account still exists and works, and the trust it signed in through is still there. Returns that
-/// trust. The caller has bound the token's org.
-pub async fn standing(
+/// How a service account that may still read signed in.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Standing {
+    pub through: Through,
+    /// It may read in production environments what the account was given there.
+    pub production: bool,
+}
+
+/// `401` unless the account still exists and works, and what it signed in with, a trust or an API key, still does. The
+/// caller has bound the token's org.
+pub(crate) async fn standing(
     c: &mut PgConnection,
     account: Uuid,
-    trust: Uuid,
-) -> Result<Trusted, ApiError> {
+    signed_in_with: Uuid,
+) -> Result<Standing, ApiError> {
     let row = sql::query(
-        "SELECT t.spec::text AS spec FROM service_account_trusts t \
-         JOIN service_accounts a ON a.id = t.service_account_id \
-         WHERE t.id = $1 AND a.id = $2 AND a.paused_at IS NULL",
+        "SELECT t.spec::text AS spec, k.reads_production FROM service_accounts a \
+         LEFT JOIN service_account_trusts t ON t.service_account_id = a.id AND t.id = $1 \
+         LEFT JOIN api_keys k ON k.service_account_id = a.id AND k.id = $1 \
+              AND k.revoked_at IS NULL AND k.expires_at > now() \
+         WHERE a.id = $2 AND a.paused_at IS NULL AND (t.id IS NOT NULL OR k.id IS NOT NULL)",
     )
-    .bind(trust)
+    .bind(signed_in_with)
     .bind(account)
     .fetch_optional(c)
     .await?
     .ok_or_else(ApiError::unauthenticated)?;
-    let spec: &str = row.try_get("spec")?;
-    serde_json::from_str(spec).map_err(|e| sql::Error::Decode(e.into()).into())
+    Ok(match row.try_get::<Option<&str>, _>("spec")? {
+        Some(spec) => {
+            let trusted: Trusted =
+                serde_json::from_str(spec).map_err(|e| sql::Error::Decode(e.into()))?;
+            Standing {
+                through: Through::Trust(signed_in_with),
+                production: trusted.for_production(),
+            }
+        }
+        None => Standing {
+            through: Through::Key(signed_in_with),
+            production: row.try_get("reads_production")?,
+        },
+    })
 }

@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Share links and exports: values that leave sealed to a key the server never has</h1>
-    <p class="note">Read from <code>services/control-plane/migrations</code> (0051, 0187). Each row carries <code>org_id</code> under forced row-level security. The link key never reaches the server: it keeps only a hash to find the row, the sealed value and, for a saved secret, the data key re-wrapped by the gateway to the link key. A workspace export works the same way: it keeps only the public key of the command that asked, and the gateway seals each value to it after the user approves.</p>
+    <p class="note">Read from <code>services/control-plane/migrations</code> (0051, 0188). Each row carries <code>org_id</code> under forced row-level security. The link key never reaches the server: it keeps only a hash to find the row, the sealed value and, for a saved secret, the data key re-wrapped by the gateway to the link key. A workspace export works the same way: it keeps only the public key of the command that asked, and the gateway seals each value to it after the user approves.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>

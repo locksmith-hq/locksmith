@@ -54,6 +54,8 @@ struct Variant {
     when: &'static str,
     subject: String,
     action: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
     #[serde(flatten)]
     content: Content,
 }
@@ -655,6 +657,7 @@ fn variant(when: &'static str, m: Message) -> Variant {
         when,
         subject: m.subject,
         action: m.button,
+        code: m.code,
         content: m.content,
     }
 }
@@ -888,7 +891,7 @@ fn email_catalog_emails_are_whole() {
         for m in messages {
             let (title, footer) = (m.content.title.clone(), m.content.footer.clone());
             let (href, button) = (m.content.href.clone(), m.button);
-            let rows = m.content.rows.clone();
+            let (rows, code) = (m.content.rows.clone(), m.code.clone());
             let mail = m.rendered();
             let at = format!("{}: {title}", entry.id);
             assert!(!mail.html.contains("@@LS_"), "{at}: a placeholder is left");
@@ -901,6 +904,11 @@ fn email_catalog_emails_are_whole() {
             }
             for (label, value) in rows {
                 assert!(mail.text.contains(&format!("{label}: {value}\n")), "{at}");
+            }
+            if let Some(code) = code {
+                assert!(mail.text.contains(&format!("Enter {code} in ")), "{at}");
+                assert!(mail.html.contains(&format!(">{code}</p>")), "{at}");
+                assert!(!mail.subject.contains(&code), "{at}: a code in the subject");
             }
             if let Some(href) = href {
                 assert!(href.starts_with("https://"), "{at}: {href}");

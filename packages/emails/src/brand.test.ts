@@ -26,7 +26,7 @@ describe("brand", () => {
     const html = await render(
       h(
         Layout,
-        { preview: "Preview line", tag: "Acme", footer: "Why you get this." },
+        { preview: "Preview line", footer: "Why you get this." },
         h(Eyebrow, { tone: "urgent" }, "Security"),
         h(Title, null, "All agents are paused"),
         h(Paragraph, null, "Body <b>text</b>"),

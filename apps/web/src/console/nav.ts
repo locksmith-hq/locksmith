@@ -204,6 +204,7 @@ export function navModel({
   const wsPages = [
     ws("mcp", "Connect AI tools", "s_terminal"),
     ...(can("members.view") || opensPaid("members/groups") ? [ws("members", "User Management", "sessions")] : []),
+    ...(can("service_accounts.manage") ? [ws("service-accounts", "Service accounts", "relay")] : []),
     ...(can("workspace.settings") ? [ws("environments", "Environments", "s_layers")] : []),
     ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "card")] : []),
     ...(can("api_keys.manage") ? [ws("api-keys", "API keys", "key")] : []),

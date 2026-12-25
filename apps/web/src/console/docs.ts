@@ -15,6 +15,7 @@ const TOPICS = {
   grants: "agent-gateway/agent-policy",
   mcp: "agent-gateway/mcp-servers",
   connect: "get-started/connect-an-agent",
+  "service-accounts": "secrets/run-with-secrets#in-a-ci-job-or-on-a-server",
   certificates: "self-hosting/certificates",
   "sign-in": "sign-in/two-factor-authentication",
   sso: "sign-in/single-sign-on",

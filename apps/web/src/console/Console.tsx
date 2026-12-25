@@ -210,6 +210,7 @@ const ProjectEnvironments = whenShown(() => import("./ProjectEnvironments").then
 const ProjectProductionAccess = whenShown(() => import("./ProjectEnvironments").then((m) => m.ProjectProductionAccess));
 const ProjectOverview = whenShown(() => import("./ProjectOverview").then((m) => m.ProjectOverview));
 const CompareEnvironments = whenShown(() => import("./CompareEnvironments").then((m) => m.CompareEnvironments));
+const ServiceAccounts = whenShown(() => import("./ServiceAccounts").then((m) => m.ServiceAccounts));
 const Environments = whenShown(() => import("./Environments").then((m) => m.Environments));
 const Settings = whenShown(() => import("./Settings").then((m) => m.Settings));
 const MyApiKeys = whenShown(() => import("./ApiKeys").then((m) => m.MyApiKeys));
@@ -1723,6 +1724,8 @@ export function Console() {
                       <Projects db={db} acl={acl} all startNaming={route[1] === "new"} />
                     ) : page === "environments" ? (
                       <Environments env={route[1]} tab={route[2]} secrets={db.secrets} setSecrets={db.setSecrets} />
+                    ) : page === "service-accounts" && acl.can("service_accounts.manage") ? (
+                      <ServiceAccounts id={route[1]} secrets={db.secrets} say={say} />
                     ) : page === "settings" ? (
                       <Settings
                         key={ws.name}

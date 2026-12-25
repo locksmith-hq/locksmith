@@ -4908,7 +4908,7 @@ export interface components {
             secret_public_id: string;
         };
         /** @enum {string} */
-        ActorType: "user" | "agent" | "serviceaccount" | "service";
+        ActorType: "user" | "agent" | "service";
         /** @description A registered agent. Never carries its enrollment secret or the secret's hash. */
         Agent: {
             /** Format: date-time */

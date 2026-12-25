@@ -146,7 +146,12 @@ async fn a_notice_names_the_service_account_that_acted() {
     let page = inbox(&w, "bob").await;
     let mut names: Vec<&str> = items(&page)
         .iter()
-        .filter(|i| i["payload"]["actor"]["type"] == "serviceaccount")
+        .filter(|i| i["payload"]["actor"]["type"] == "service")
+        .inspect(|i| {
+            let name = i["payload"]["actor"]["name"].as_str().unwrap();
+            let body = i["body"].as_str().unwrap();
+            assert!(body.contains(name), "{body}");
+        })
         .map(|i| i["payload"]["actor"]["name"].as_str().unwrap())
         .collect();
     names.sort_unstable();

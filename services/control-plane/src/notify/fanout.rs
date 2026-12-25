@@ -1045,7 +1045,7 @@ async fn actor(
             .fetch_optional(c)
             .await?;
             Some(PayloadActor {
-                kind: ActorType::ServiceAccount,
+                kind: ActorType::Service,
                 id,
                 name: name.unwrap_or_else(|| "A service account".to_owned()),
             })

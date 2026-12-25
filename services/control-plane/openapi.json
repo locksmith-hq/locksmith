@@ -482,7 +482,6 @@
         "enum": [
           "user",
           "agent",
-          "serviceaccount",
           "service"
         ],
         "type": "string"

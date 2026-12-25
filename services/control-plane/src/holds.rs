@@ -22,7 +22,7 @@
 //! Any other name is checked by the feature that owns it, with [`Holds::stopping`].
 //!
 //! A hold never stops signing in, reading, export or unlock: nothing in a held workspace is lost or
-//! hidden. One check, [`gate`], runs in the org extractors ([`crate::auth::OrgBinding`],
+//! hidden. Nor does it stop an owner from deleting the workspace; its audit log outlives the erasure. One check, [`gate`], runs in the org extractors ([`crate::auth::OrgBinding`],
 //! [`crate::auth::ServiceOrgBinding`]), so every route that acts in a workspace is covered by
 //! default; a lookup that fails refuses the request.
 
@@ -581,8 +581,8 @@ mod tests {
         assert!(!open(Method::PATCH, "/v1/orgs/current/members/u1"));
         assert!(!open(Method::PATCH, "/v1/orgs/o1"));
         assert!(
-            !open(Method::DELETE, "/v1/orgs/o1"),
-            "deleting the workspace stays refused"
+            open(Method::DELETE, "/v1/orgs/o1"),
+            "a hold never keeps an owner from deleting their workspace"
         );
         for (m, p) in [
             (Method::DELETE, "/v1/agents/a1"),

@@ -513,7 +513,7 @@ export const settings = [
     group: "server",
     default: "unset: kept",
     meaning:
-      "Once a day, remove for good what was deleted or replaced more than this many days ago; 30 is the least. Until you set it, the database keeps every deleted row. A workspace whose plan includes point-in-time recovery keeps its history for as far back as that goes when that is longer, up to a year. Audit events, and the contents of a deleted workspace, are not removed. It cannot be undone, so take a backup before you turn it on.",
+      "Once a day, remove for good what was deleted or replaced more than this many days ago; 30 is the least. Until you set it, the database keeps every deleted row. A workspace whose plan includes point-in-time recovery keeps its history for as far back as that goes when that is longer, up to a year. Audit events are not removed. A deleted workspace or account does not wait for this setting: it is erased [30 days after](../sign-in/delete-your-account.md) it was deleted. It cannot be undone, so take a backup before you turn it on.",
   },
   {
     name: "LOCKSMITH_MAX_OWNED_WORKSPACES",

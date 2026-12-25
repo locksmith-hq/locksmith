@@ -406,6 +406,8 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         // A service account is not an agent, and what it signs in for is reading, which no hold stops. Its changes
         // still pass this gate.
         "/v1/service-account-tokens",
+        // Reading, which no hold stops.
+        "/v1/service-account-reads",
     ];
     const SHAPED: &[(Method, &str)] = &[
         (Method::POST, "/v1/orgs"),
@@ -432,6 +434,7 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         (Method::DELETE, "/v1/workload-identities/*"),
         (Method::DELETE, "/v1/service-accounts/*"),
         (Method::DELETE, "/v1/service-accounts/*/trusts/*"),
+        (Method::DELETE, "/v1/service-accounts/*/grants/*"),
         (Method::PUT, "/v1/service-accounts/*/pause"),
         (Method::DELETE, "/v1/gateway-bindings/*"),
         (Method::DELETE, "/v1/connections/*"),
@@ -463,6 +466,7 @@ fn changes_internal_exempt(path: &str) -> bool {
         "/internal/v1/mcp/upstream-calls",
         "/internal/v1/mcp/agent-clients",
         "/internal/v1/secrets",
+        "/internal/v1/service-account-reads",
     ]
     .iter()
     .any(|p| under(path, p))

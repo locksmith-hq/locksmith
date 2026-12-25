@@ -60,6 +60,8 @@ pub enum Permission {
     CertificatesManage,
     SharesManage,
     DecoysView,
+    ScanningView,
+    ScanningManage,
     AuditView,
     ProjectsAll,
     /// One that another build adds ([`roles::RoleSource::permissions`]).
@@ -147,7 +149,7 @@ impl Spec {
 
 impl Permission {
     /// Every permission of this repository.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 34] = [
         Self::WorkspaceSettings,
         Self::WorkspaceDelete,
         Self::DiagnosticsExport,
@@ -178,6 +180,8 @@ impl Permission {
         Self::CertificatesManage,
         Self::SharesManage,
         Self::DecoysView,
+        Self::ScanningView,
+        Self::ScanningManage,
         Self::AuditView,
         Self::ProjectsAll,
     ];
@@ -337,6 +341,17 @@ impl Permission {
             Self::DecoysView => {
                 reserved("decoys.view", Area::SECRETS, "see which secrets are decoys")
             }
+            Self::ScanningView => reserved(
+                "scanning.view",
+                Area::SECRETS,
+                "see where secret scanning found a key",
+            ),
+            Self::ScanningManage => reserved(
+                "scanning.manage",
+                Area::SECRETS,
+                "choose which repositories are scanned and close findings",
+            )
+            .with(&[Self::ScanningView]),
             Self::AuditView => grantable(
                 "audit.view",
                 Area::AUDIT,

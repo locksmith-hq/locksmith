@@ -1838,6 +1838,50 @@ pub fn cluster_delivered(f: &ClusterFacts, secret_id: Uuid, version: i32) -> Eve
     )
 }
 
+/// `scan.source_added` or `scan.source_removed` (`kind`): the id, never the repository's name.
+pub fn scan_source_event(kind: Code, actor: Actor, org_id: Uuid, source_id: Uuid) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().id(attr::SCAN_SOURCE_ID, source_id),
+    )
+}
+
+/// `scan.finding_decided`: what a user made of a finding. Never where it is.
+pub fn scan_finding_decided(
+    actor: Actor,
+    org_id: Uuid,
+    source_id: Uuid,
+    finding_id: Uuid,
+    state: Code,
+    reason: Option<Code>,
+) -> Event {
+    let mut attrs = Attrs::new()
+        .id(attr::SCAN_SOURCE_ID, source_id)
+        .id(attr::FINDING_ID, finding_id)
+        .code(attr::STATE, state);
+    if let Some(reason) = reason {
+        attrs = attrs.code(attr::REASON, reason);
+    }
+    admin(
+        kind::SCAN_FINDING_DECIDED,
+        actor,
+        Target::Org(org_id),
+        attrs,
+    )
+}
+
+/// `scan.settings_changed`.
+pub fn scan_settings_changed(actor: Actor, org_id: Uuid) -> Event {
+    admin(
+        kind::SCAN_SETTINGS_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new(),
+    )
+}
+
 /// What an integration event records: ids and the provider, never a name, a key or a value.
 #[derive(Debug, Clone)]
 pub struct IntegrationFacts {

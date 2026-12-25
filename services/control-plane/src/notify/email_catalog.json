@@ -163,13 +163,13 @@
       {
         "when": "Deleted",
         "subject": "The Acme workspace was deleted",
-        "action": "Open in Locksmith",
+        "action": "Open User settings",
         "workspace": "Acme",
         "product": "Workspace",
         "icon": "building",
         "tone": "urgent",
         "title": "The Acme workspace was deleted",
-        "body": "olivia@acme.test deleted it. Its agents are stopped and nobody can open it. If this was a mistake, write to support@withlocksmith.com now, while its data is still kept.",
+        "body": "olivia@acme.test deleted it. Its agents are stopped and nobody can open it. Any owner can restore it in User settings until Sat, 02 Jan 2027 10:30:00 EST. After that, its data is erased for good.",
         "rows": [
           [
             "Workspace",
@@ -184,8 +184,77 @@
             "Thu, 03 Dec 2026 10:30:00 EST"
           ]
         ],
-        "href": null,
+        "href": "https://console.acme.test/#/account",
         "footer": "You get this email because you owned this workspace in Locksmith. Every owner gets it, and it cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "account.deletion",
+    "group": "Your account",
+    "name": "Account deleted",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Deleted",
+        "subject": "Your Locksmith account is deleted",
+        "action": "Undo",
+        "workspace": "Your account",
+        "product": "Your account",
+        "icon": "invite",
+        "tone": "urgent",
+        "title": "Your Locksmith account is deleted",
+        "body": "You are signed out everywhere, and your agents are stopped. If this was not you, or you change your mind, sign in before the date below and undo it. After that, your data is erased for good.",
+        "rows": [
+          [
+            "Account",
+            "mia@acme.test"
+          ],
+          [
+            "Erased on",
+            "Sat, 02 Jan 2027 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/",
+        "footer": "Locksmith sent this about your own account."
+      },
+      {
+        "when": "A week left",
+        "subject": "Your Locksmith account is erased in a week",
+        "action": "Undo",
+        "workspace": "Your account",
+        "product": "Your account",
+        "icon": "invite",
+        "tone": "warning",
+        "title": "Your Locksmith account is erased in a week",
+        "body": "You deleted it, and this is the last week to change your mind: sign in and undo it. After the date below, your data is erased for good.",
+        "rows": [
+          [
+            "Account",
+            "mia@acme.test"
+          ],
+          [
+            "Erased on",
+            "Sat, 02 Jan 2027 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/",
+        "footer": "Locksmith sent this about your own account."
+      },
+      {
+        "when": "Erased",
+        "subject": "Your Locksmith account is erased",
+        "action": "Open in Locksmith",
+        "workspace": "Your account",
+        "product": "Your account",
+        "icon": "invite",
+        "tone": "brand",
+        "title": "Your Locksmith account is erased",
+        "body": "Your data is gone for good, and this is the last email about it. What you did in workspaces that still exist stays in their audit log, without your name or address.",
+        "rows": [],
+        "href": null,
+        "footer": "Locksmith sent this about your own account."
       }
     ]
   },

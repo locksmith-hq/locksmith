@@ -212,15 +212,12 @@ async fn run(
         return Err(Denial::NotConfigured);
     };
     let abuse = state.workload_abuse();
-    // Limits run before any database or issuer work. A refusal is not written to the ledger: a
-    // flood must not turn into ledger writes. The span and a warn-free info event carry it.
+    // The caller's own limit runs before any database or issuer work. A refusal by a limit is not
+    // written to the ledger: a flood must not turn into ledger writes. The span carries it.
     if source.is_some_and(|ip| !abuse.allow_source(ip)) {
         return Err(Denial::RateLimited("rate_limit_source"));
     }
     let (org_id, policy_id) = workload::parse_handle(&input.policy).ok_or(Denial::Malformed)?;
-    if !abuse.allow_policy(policy_id) {
-        return Err(Denial::RateLimited("rate_limit_policy"));
-    }
     let span = tracing::Span::current();
     span.record("policy_id", tracing::field::display(policy_id));
     span.record("org_id", tracing::field::display(org_id));
@@ -259,6 +256,11 @@ async fn run(
                 &claims.as_value(),
             ) =>
         {
+            // Counted once the token is checked, and refusals apart: the policy's handle is no
+            // secret, so whoever knows it could otherwise keep the real jobs out.
+            if !abuse.allow_policy(policy_id) {
+                return Err(Denial::RateLimited("rate_limit_policy"));
+            }
             recorded = named_claim_pairs(&policy.conditions, &claims.0);
             // Only the claims the policy names are ever recorded.
             tracing::info!(
@@ -288,15 +290,17 @@ async fn run(
             Ok(minted)
         }
         Err(denial) => {
-            record_denied(
-                state,
-                org_id,
-                policy_id,
-                &policy,
-                denial.reason(),
-                &recorded,
-            )
-            .await;
+            if abuse.allow_refusal(policy_id) {
+                record_denied(
+                    state,
+                    org_id,
+                    policy_id,
+                    &policy,
+                    denial.reason(),
+                    &recorded,
+                )
+                .await;
+            }
             Err(denial)
         }
     }

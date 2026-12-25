@@ -222,15 +222,6 @@ async fn run(
     let Some(&(_, first)) = candidates.first() else {
         return Err(grant("unknown_issuer", UNTRUSTED).into());
     };
-    // One bucket per issuer (its first registration): bounds verification work per platform.
-    if !state.workload_abuse().allow_policy(first) {
-        return Err(grant(
-            "rate_limit_issuer",
-            "too many grants from this issuer; retry later",
-        )
-        .into());
-    }
-
     let claims = verifier
         .verify_wag(
             &assertion,
@@ -243,6 +234,15 @@ async fn run(
         .map_err(|refused| grant(refused.0, UNTRUSTED))?;
     drop(assertion);
     let claims = claims.0;
+    // One bucket per issuer (its first registration): bounds what one platform may ask for. Counted
+    // once the grant is checked: the issuer is no secret, so an outsider could otherwise use it up.
+    if !state.workload_abuse().allow_policy(first) {
+        return Err(grant(
+            "rate_limit_issuer",
+            "too many grants from this issuer; retry later",
+        )
+        .into());
+    }
 
     let org_id = workspace(state, &candidates, &claims).await?;
     let span = tracing::Span::current();

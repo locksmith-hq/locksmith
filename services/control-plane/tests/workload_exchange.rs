@@ -926,12 +926,30 @@ async fn workload_abuse_per_policy_rate_limit_is_the_same_401() {
     let over = exchange(&f.app, &f.handle(), &f.token("refs/heads/main")).await;
     assert_eq!(over.status, StatusCode::UNAUTHORIZED);
     let other = exchange(&f.app, &f.handle(), "not-a-jwt").await;
-    // `not-a-jwt` is also over the limit; compare against another policy's failure instead.
     assert_eq!(over.raw, other.raw);
     let down = insert_policy(&f.pg, f.org, f.agent, "http://127.0.0.1:9", "down").await;
     let unrelated = exchange(&f.app, &encode_handle(f.org, down), "not-a-jwt").await;
     assert_eq!(unrelated.status, StatusCode::UNAUTHORIZED);
     assert_eq!(over.raw, unrelated.raw);
+}
+
+/// A policy's handle is no secret: it stands in workflow files.
+#[tokio::test]
+async fn workload_abuse_a_flood_of_bad_tokens_neither_keeps_jobs_out_nor_fills_the_ledger() {
+    let f = Fixture::start_with(AbuseLimits {
+        per_policy: 3,
+        per_source: 0,
+        jti_entries: 1000,
+    })
+    .await;
+    let before = f.ledger().await.len();
+    for _ in 0..6 {
+        let r = exchange(&f.app, &f.handle(), "not-a-jwt").await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(f.ledger().await.len() - before, 3);
+    let job = exchange(&f.app, &f.handle(), &f.token("refs/heads/main")).await;
+    assert_eq!(job.status, StatusCode::OK, "{}", job.raw);
 }
 
 #[tokio::test]

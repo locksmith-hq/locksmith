@@ -2262,6 +2262,33 @@ pub fn leaked_keys(org_id: Uuid, source_id: Uuid, count: i64) -> Event {
     }
 }
 
+/// A finding that is the current value of a stored secret: ids only.
+#[derive(Debug, Clone, Copy)]
+pub struct StoredSecretFacts {
+    pub source_id: Uuid,
+    pub finding_id: Uuid,
+    pub project_id: Uuid,
+    pub environment_id: Uuid,
+    pub secret_id: Uuid,
+    pub version: i32,
+}
+
+/// `scan.stored_secret_found`: a scan found the value a stored secret has now.
+pub fn scan_stored_secret_found(f: &StoredSecretFacts) -> Event {
+    admin(
+        kind::SCAN_STORED_SECRET_FOUND,
+        Actor::Service(ls_audit::service::SECURITY),
+        Target::Secret(f.secret_id),
+        Attrs::new()
+            .id(attr::SCAN_SOURCE_ID, f.source_id)
+            .id(attr::FINDING_ID, f.finding_id)
+            .id(attr::PROJECT_ID, f.project_id)
+            .id(attr::ENVIRONMENT_ID, f.environment_id)
+            .id(attr::SECRET_ID, f.secret_id)
+            .int(attr::VERSION, i64::from(f.version)),
+    )
+}
+
 /// `scan.settings_changed`.
 pub fn scan_settings_changed(actor: Actor, org_id: Uuid) -> Event {
     admin(

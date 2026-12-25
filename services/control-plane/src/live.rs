@@ -180,6 +180,7 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::SCAN_SOURCE_REMOVED,
             k::SCAN_FINDING_DECIDED,
             k::SCAN_SETTINGS_CHANGED,
+            k::SCAN_STORED_SECRET_FOUND,
         ],
     ),
     (

@@ -134,6 +134,7 @@ const KIND_LABEL: Record<string, string> = {
   "scan.source_removed": "Repository removed from secret scanning",
   "scan.finding_decided": "Secret scanning finding reviewed",
   "scan.settings_changed": "Secret scanning settings changed",
+  "scan.stored_secret_found": "Secret in use found by a scan",
   "certificate_authority.created": "Certificate authority made",
   "certificate_authority.activated": "Certificate authority activated",
   "certificate_authority.disabled": "Certificate authority turned off",

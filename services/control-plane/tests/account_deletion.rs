@@ -1,4 +1,4 @@
-//! Deleting an account or a workspace, undoing it, and erasing what nobody brought back (migration 0189), against a
+//! Deleting an account or a workspace, undoing it, and erasing what nobody brought back (migration 0190), against a
 //! real Postgres as the app role.
 
 mod common;

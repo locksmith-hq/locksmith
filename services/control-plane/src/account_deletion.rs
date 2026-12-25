@@ -1,4 +1,4 @@
-//! Deleting an account and a workspace, and undoing it (owner, 2026-12-25, AD-1 to AD-8; migration 0189).
+//! Deleting an account and a workspace, and undoing it (owner, 2026-12-25, AD-1 to AD-8; migration 0190).
 //!
 //! Deleting an account ends its access at once and erases it [`UNDO_DAYS`] days later ([`crate::erasure`]); until then
 //! signing in and undoing it brings it back.
@@ -18,7 +18,7 @@ use crate::db::bind_org;
 use crate::db::sql::{self, PgConnection};
 use crate::problem::ApiError;
 
-/// Days a deleted account or workspace can be brought back. The erase functions of migration 0189 have the same number
+/// Days a deleted account or workspace can be brought back. The erase functions of migration 0190 have the same number
 /// as the fewest they accept.
 pub const UNDO_DAYS: i32 = 30;
 

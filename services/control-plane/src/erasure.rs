@@ -5,7 +5,7 @@
 //! job of its own. What each pass finds is in the database, so a pass that fails or runs twice does no harm: the next
 //! one goes on where it stopped.
 //!
-//! The database functions of migration 0189 do the erasing. They check the dates themselves, and refuse a workspace
+//! The database functions of migration 0190 do the erasing. They check the dates themselves, and refuse a workspace
 //! while any table has no rule for it.
 
 use std::future::Future;

@@ -5,6 +5,7 @@
 import { render } from "@react-email/components";
 import { createElement as h } from "react";
 import { Action, Code, Details, Eyebrow, Layout, Paragraph, Title } from "./brand.js";
+import type { IconName } from "./icon.js";
 
 /** How loud the line above the title is: `urgent` needs someone now, `warning` may need someone. */
 export type NotificationTone = "brand" | "warning" | "urgent";
@@ -15,8 +16,8 @@ export interface NotificationEmailProps {
   workspace: string;
   /** The product area, above the title. */
   product: string;
-  /** A small picture before the product: the shield beside "Security". */
-  icon?: "shield" | null;
+  /** A small picture before the product: a card beside "Billing". */
+  icon?: IconName | null;
   tone: NotificationTone;
   title: string;
   /** One or two sentences; also the line an inbox shows next to the subject, after the code when there is one. */

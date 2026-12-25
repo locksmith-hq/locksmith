@@ -894,6 +894,17 @@ fn email_catalog_emails_are_whole() {
             let (rows, code) = (m.content.rows.clone(), m.code.clone());
             let mail = m.rendered();
             let at = format!("{}: {title}", entry.id);
+            // The logo, and the icon beside the section's name.
+            assert_eq!(
+                mail.inline.len(),
+                2,
+                "{at}: no icon for its section (SECTION_ICONS in packages/emails)"
+            );
+            assert!(
+                mail.html
+                    .contains(&format!("cid:{}", mail.inline[1].content_id)),
+                "{at}"
+            );
             assert!(!mail.html.contains("@@LS_"), "{at}: a placeholder is left");
             assert!(mail.html.len() < GMAIL_CLIP, "{at}: Gmail would cut it off");
             assert!(mail.subject.contains(&title), "{at}: {}", mail.subject);

@@ -665,12 +665,9 @@ export const remote = {
   async comparison(project: string): Promise<seed.Comparison> {
     const { environments } = await api!.getEnvironmentComparison(id("project", project));
     const named = environments.map((e) => ({ ...e, env: envName(project, e.environment_id)! }));
-    return {
-      leftOut: named.filter((e) => !e.compared).map((e) => e.env),
-      notNeeded: Object.fromEntries(named.map((e) => [e.env, e.not_needed])),
-    };
+    return { notNeeded: Object.fromEntries(named.map((e) => [e.env, e.not_needed])) };
   },
-  /** Leaves an environment out of the comparison, or says which secrets it does without on purpose. */
+  /** Says which secrets an environment does without on purpose. */
   async setComparison(project: string, env: string, change: Parameters<Client["updateEnvironmentComparison"]>[2]) {
     await api!.updateEnvironmentComparison(id("project", project), id("env", `${project}/${env}`), change);
   },

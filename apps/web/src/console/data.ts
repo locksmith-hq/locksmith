@@ -72,18 +72,16 @@ export interface Project {
   agentLimits?: Record<string, EnvironmentLimits>;
   /** The project's picture (an image data URL); without one its initials show. */
   avatar?: string;
-  /** Sample data only: with an API, the Compare tab reads it. */
+  /** Sample data only: with an API, a comparison reads it. */
   comparison?: Comparison;
 }
 
 /** Which differences between a project's environments are on purpose. */
 export interface Comparison {
-  /** The environments that are not compared. */
-  leftOut: string[];
   /** The secrets each environment does without, by name. */
   notNeeded: Record<string, string[]>;
 }
-export const comparisonOf = (p: Project): Comparison => p.comparison ?? { leftOut: [], notNeeded: {} };
+export const comparisonOf = (p: Project): Comparison => p.comparison ?? { notNeeded: {} };
 
 /** What agents may do without asking with an environment's secrets. */
 export interface EnvironmentLimits {
@@ -228,7 +226,7 @@ const without = (gone: string) => defaults.envs.filter((e) => e.name !== gone);
 export const projects: Project[] = [
   {
     ...project("acme-api", "Public REST API and background workers"),
-    comparison: { leftOut: [], notNeeded: { development: ["GITHUB_DEPLOY_TOKEN"], staging: ["GITHUB_DEPLOY_TOKEN"] } },
+    comparison: { notNeeded: { development: ["GITHUB_DEPLOY_TOKEN"], staging: ["GITHUB_DEPLOY_TOKEN"] } },
   },
   project("acme-web", "Customer web app", without("staging")),
   project("billing", "Invoices, payouts and the Stripe integration", without("development")),
@@ -809,7 +807,6 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
   secrets: [
     ["secrets", "Secrets", "key", "Secrets"],
     ["dynamic", "Dynamic secrets", "power", "Secrets"],
-    ["compare", "Compare", "s_layers", "Secrets"],
     ["history", "History", "clock", "Secrets"],
     ["sharing", "Secret sharing", "arrow", "Secrets"],
     ["rotation", "Rotation", "rotate", "Lifecycle"],

@@ -124,6 +124,12 @@ const FORMS: Form[] = [
     at: "#/secrets/acme-api/secrets/production",
     open: ["Actions for STRIPE_SECRET_KEY", "New version"],
   },
+  {
+    file: "CompareEnvironments.tsx",
+    name: "Compare environments",
+    at: "#/secrets/acme-api/secrets/production",
+    open: ["Compare"],
+  },
   { file: "Console.tsx", name: "New project", at: "#/projects", open: ["New project"] },
   {
     file: "pages/bindings.tsx",

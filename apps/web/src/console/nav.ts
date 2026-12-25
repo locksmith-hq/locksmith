@@ -95,7 +95,7 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
     ["settings", "Policies", ["settings"]],
   ],
   secrets: [
-    ["secrets", "Secrets", ["secrets", "compare", "history", "activity"]],
+    ["secrets", "Secrets", ["secrets", "history", "activity"]],
     ["lifecycle", "Lifecycle", ["rotation", "dynamic"]],
     ["sharing", "Secret sharing", ["sharing"]],
     ["access", "Access", ["access", "mcp", "members", "production", "machines", "approvals"]],

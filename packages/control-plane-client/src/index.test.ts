@@ -300,7 +300,7 @@ describe("console client", () => {
   });
 
   it("reads and changes which differences between environments are on purpose", async () => {
-    const dev = { environment_id: "e1", compared: true, not_needed: ["KEY"] };
+    const dev = { environment_id: "e1", not_needed: ["KEY"] };
     const f = stub(json({ environments: [dev] }), json(dev));
     const c = createClient("org", "http://x", () => "tok");
     expect(await c.getEnvironmentComparison("p1")).toEqual({ environments: [dev] });

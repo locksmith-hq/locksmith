@@ -695,8 +695,8 @@ test("write calls the API with the API's ids and changes the page only when the 
 
   // Which differences between environments are on purpose, by the names the page knows them by.
   const comparison = [
-    { environment_id: "e1", compared: false, not_needed: [] },
-    { environment_id: "e2", compared: true, not_needed: ["KEY"] },
+    { environment_id: "e1", not_needed: [] },
+    { environment_id: "e2", not_needed: ["KEY"] },
   ];
   env.getEnvironmentComparison = async () => ({ environments: comparison });
   env.updateEnvironmentComparison = async (...a: unknown[]) => void calls.push(["updateEnvironmentComparison", ...a]);
@@ -712,7 +712,7 @@ test("write calls the API with the API's ids and changes the page only when the 
   );
   await settle();
   expect(calls).toEqual([["updateEnvironmentComparison", "p1", "e2", { not_needed: ["KEY"] }]]);
-  expect(marks).toMatchObject({ leftOut: [expect.any(String)], notNeeded: { dev: ["KEY"] } });
+  expect(marks).toMatchObject({ notNeeded: { dev: ["KEY"] } });
 
   // A refused call and an action with no endpoint leave the page as it was and say why.
   write(

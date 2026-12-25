@@ -509,7 +509,7 @@ export interface Client {
   updateEnvironment(projectId: string, envId: string, body: EnvironmentPatch): Promise<Environment>;
   /** Which differences between a project's environments are on purpose (whoever has a role on the project). */
   getEnvironmentComparison(projectId: string): Promise<Comparison>;
-  /** Names are for whoever may add a secret there, `compared` for the project's admins. */
+  /** For whoever may add a secret to the environment. */
   updateEnvironmentComparison(projectId: string, envId: string, body: ComparisonPatch): Promise<EnvironmentComparison>;
   /** Deletes the environment with its secrets and their grants. */
   deleteEnvironment(projectId: string, envId: string): Promise<void>;

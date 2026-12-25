@@ -1,14 +1,14 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { compareRows, CompareEnvironments } from "./CompareEnvironments";
 import * as seed from "./data";
-import { send } from "./live";
+import { send, write } from "./live";
 import { openConsole, page, pickAction, rowOf } from "./test-console";
 
 vi.mock(import("./live"), async (actual) => {
   const live = await actual();
-  return { ...live, send: vi.fn(live.send) as typeof live.send };
+  return { ...live, send: vi.fn(live.send) as typeof live.send, write: vi.fn(live.write) as typeof live.write };
 });
 
 const cellsOf = (name: string) =>
@@ -135,4 +135,22 @@ test("with an API the marks are read first, and a failure is said instead of gue
   read.mockRejectedValueOnce(new Error("The API is not reachable"));
   only();
   expect(await screen.findByText("The API is not reachable")).toBeTruthy();
+});
+
+test("saves that overlap keep each other's change", async () => {
+  const answers: (() => void)[] = [];
+  const later = (_: unknown, done: () => void) => void answers.push(done);
+  vi.mocked(write).mockImplementationOnce(later).mockImplementationOnce(later).mockImplementationOnce(later);
+  only({ p: { ...project, envs: ["dev", "qa", "staging", "prod"] }, canAdd: () => true, canManage: true });
+  const user = userEvent.setup();
+  for (const env of ["qa", "staging"])
+    await pickAction(user, screen.getByRole("button", { name: `Actions for ${env}` }), "Leave out of the comparison");
+  await user.click(screen.getByRole("button", { name: "KEY in prod: Missing" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Not needed in prod" }));
+  expect(answers).toHaveLength(3);
+  // The mark is answered first, then the two environments.
+  act(() => answers.reverse().forEach((answer) => answer()));
+  expect(screen.getByRole("button", { name: "Compare qa" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Compare staging" })).toBeTruthy();
+  expect(screen.getByText("No differences")).toBeTruthy();
 });

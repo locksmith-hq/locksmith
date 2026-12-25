@@ -99,23 +99,20 @@ export function CompareEnvironments({
     );
   if (!marks) return <Loader />;
 
-  const save = (next: seed.Comparison, said: string) => {
-    if (!seed.live.on) p.comparison = next;
-    setMarks(next);
-    toast.success(said);
-  };
+  // Two saves can overlap, so each answer changes what is on screen then, not what was there at the click.
+  const change = (to: (now: seed.Comparison) => seed.Comparison) =>
+    setMarks((now) => {
+      const next = to(now ?? marks);
+      if (!seed.live.on) p.comparison = next;
+      return next;
+    });
   const mark = (env: string, name: string, notNeeded: boolean) =>
     write(
       (r) => r.setComparison(p.id, env, notNeeded ? { not_needed: [name] } : { needed: [name] }),
       () =>
-        setMarks((now) => {
-          const others = (now?.notNeeded[env] ?? []).filter((n) => n !== name);
-          const next = {
-            leftOut: now?.leftOut ?? [],
-            notNeeded: { ...now?.notNeeded, [env]: notNeeded ? [...others, name] : others },
-          };
-          if (!seed.live.on) p.comparison = next;
-          return next;
+        change((now) => {
+          const others = (now.notNeeded[env] ?? []).filter((n) => n !== name);
+          return { ...now, notNeeded: { ...now.notNeeded, [env]: notNeeded ? [...others, name] : others } };
         }),
       warn,
     );
@@ -123,11 +120,12 @@ export function CompareEnvironments({
     write(
       (r) => r.setComparison(p.id, env, { compared }),
       () => {
-        if (show === env) setShow(DIFFERENT);
-        save(
-          { ...marks, leftOut: compared ? marks.leftOut.filter((e) => e !== env) : [...marks.leftOut, env] },
-          compared ? `${env} is compared again` : `${env} is left out of the comparison`,
-        );
+        setShow((s) => (s === env ? DIFFERENT : s));
+        change((now) => {
+          const others = now.leftOut.filter((e) => e !== env);
+          return { ...now, leftOut: compared ? others : [...others, env] };
+        });
+        toast.success(compared ? `${env} is compared again` : `${env} is left out of the comparison`);
       },
       warn,
     );

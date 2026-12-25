@@ -29,7 +29,9 @@ export interface MenuPage {
 export interface Paid {
   /** Pages by the same key the open pages use ("secrets/rotation"), plus "members/groups", "members/group" (one
    * group's page, given its `id`), "members/roles" (the Roles tab, given the workspace's `users`; it shows on every
-   * plan and says itself what a plan adds), "projects/members" and "notifications/channels". */
+   * plan and says itself what a plan adds), "projects/members", "notifications/channels" and
+   * "environments/approvers" (a window over a project's Environments, for owners and admins: who approves agents' calls
+   * in one, given the `project`, the `env` and `onClose`). */
   // Each page declares its own props; the place that renders it passes what that page takes.
   pages: Record<string, ComponentType<any>>; // eslint-disable-line @typescript-eslint/no-explicit-any
   /**

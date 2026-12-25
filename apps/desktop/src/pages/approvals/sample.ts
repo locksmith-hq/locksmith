@@ -12,6 +12,7 @@ const request = (a: Pick<Approval, "id" | "agent_name" | "kind" | "preview"> & P
   can_approve: true,
   can_approve_once: true,
   can_approve_for_a_while: true,
+  chosen_approvers: false,
   created_at: at(-0.1),
   expires_at: at(23.9),
   ...a,

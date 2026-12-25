@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { choiceName, LimitsModal } from "./AgentLimits";
 import * as seed from "./data";
 import { write } from "./live";
+import { paid } from "./paid";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { envName } from "./Environments";
 import { Head, warn } from "./kit";
@@ -30,6 +31,7 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
   // Taking the tag off a production environment asks first: its guards go with it.
   const [untag, setUntag] = useState<string | null>(null);
   const [limiting, setLimiting] = useState<string | null>(null);
+  const [routing, setRouting] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   // Who may give production access also decides the production tag (owners, admins, the project's admins): the
   // server refuses anyone else, so the console offers them neither the tag nor removing a production environment.
@@ -42,6 +44,10 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
       () => setAccess({ canManage: false, items: [] }),
     );
   }, [p.id]);
+  // Choosing who approves is a paid page's, and its API takes only an owner or admin.
+  const Approvers = paid.pages["environments/approvers"];
+  const role = seed.viewer()?.role;
+  const choosesApprovers = Approvers !== undefined && (role === "Owner" || role === "Admin");
   const managesProduction = !seed.live.on || (access?.canManage ?? false);
   const change = (f: () => void) => {
     f();
@@ -128,6 +134,7 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
                         run: () => (location.hash = `#/secrets/${part(p.id)}/secrets/${part(e)}`),
                       },
                       ...(managesProduction ? [{ label: "Limit agents", run: () => setLimiting(e) }] : []),
+                      ...(choosesApprovers ? [{ label: "Agent approvers", run: () => setRouting(e) }] : []),
                       ...(!managesProduction
                         ? []
                         : prod
@@ -171,6 +178,7 @@ export function ProjectEnvironments({ p, embedded }: { p: seed.Project; embedded
           onClose={() => setLimiting(null)}
         />
       )}
+      {routing && Approvers && <Approvers project={p.id} env={routing} onClose={() => setRouting(null)} />}
       {untag && (
         <ConfirmDialog
           open
@@ -250,7 +258,8 @@ function EnvironmentLimits({
             </label>
             <p className="m-0 text-[13px] text-muted-foreground">
               These limits apply to every agent that uses this environment's secrets. Users can't approve past them for
-              their own agents: an owner or admin does.
+              their own agents: an owner or admin does{paid.pages["environments/approvers"] ? ", or its approvers" : ""}
+              .
             </p>
           </>
         ),

@@ -2645,7 +2645,7 @@
     "id": "agent.approval_requested",
     "group": "Agent Gateway",
     "name": "Agent waits for approval",
-    "to": "The agent's user, or owners and admins",
+    "to": "The agent's user, or owners, admins and chosen approvers",
     "sent": "on",
     "variants": [
       {

@@ -942,6 +942,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "account_deletion",
         include_str!("../migrations/0190_account_deletion.sql"),
     ),
+    (
+        191,
+        "agent_call_approvers",
+        include_str!("../migrations/0191_agent_call_approvers.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

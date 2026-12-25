@@ -20,6 +20,7 @@ const row = (over: Partial<AgentApproval> = {}): AgentApproval => ({
   decided_at: null,
   decision_note: "",
   can_approve: true,
+  chosen_approvers: false,
   can_approve_once: true,
   can_approve_for_a_while: true,
   pass_until: null,
@@ -65,6 +66,13 @@ test("the window shows a server for an agent identity and a bot for a user's age
 test("a call an owner's or admin's limit holds can only be refused by the agent's own user", async () => {
   render(<Approvals say={vi.fn()} load={async () => [row({ can_approve: false })]} />);
   await waitFor(() => expect(screen.getByText(/An owner or admin set this limit/)).toBeTruthy());
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+});
+
+test("a call sent to chosen approvers says so to the agent's own user, who can still refuse it", async () => {
+  render(<Approvals say={vi.fn()} load={async () => [row({ can_approve: false, chosen_approvers: true })]} />);
+  await waitFor(() => expect(screen.getByText(/This environment's approvers, or an owner or admin/)).toBeTruthy());
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
 });

@@ -162,6 +162,12 @@ export function passLine(a: AgentApproval): string | null {
   return a.spent_at ? `${once}: used` : `${once}, until ${localDateTime(a.pass_until)}`;
 }
 
+/** Who approves a call that the reader may only refuse. */
+const whoApproves = (a: Pick<AgentApproval, "chosen_approvers">) =>
+  a.chosen_approvers
+    ? "This environment's approvers, or an owner or admin, approve it."
+    : "An owner or admin set this limit and approves it.";
+
 /** Rows that match a search of the agent, the key and the call. */
 export function matching(rows: readonly AgentApproval[], q: string): AgentApproval[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -302,7 +308,7 @@ export function Approvals({
                   <span className="truncate font-mono text-[13px]">{callLine(a)}</span>
                   <span className="text-[13px] text-muted-foreground">
                     {a.secret_name ? `With ${a.secret_name}, ` : ""}asked {ago(Date.parse(a.created_at) / 1000)}
-                    {a.state === "open" && !a.can_approve && ". An owner or admin set this limit and approves it."}
+                    {a.state === "open" && !a.can_approve && `. ${whoApproves(a)}`}
                   </span>
                 </button>
                 {a.state === "open" && (

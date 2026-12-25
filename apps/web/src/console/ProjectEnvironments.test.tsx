@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { afterEach, expect, test, vi } from "vitest";
 import * as seed from "./data";
 import * as live from "./live";
+import { paid } from "./paid";
 import { ProjectEnvironments, ProjectProductionAccess } from "./ProjectEnvironments";
 
 const project = (): seed.Project => ({
@@ -31,6 +32,7 @@ function connect(api: Record<string, unknown>) {
 
 afterEach(() => {
   seed.live.on = false;
+  delete paid.pages["environments/approvers"];
   vi.restoreAllMocks();
 });
 
@@ -172,4 +174,22 @@ test("production access is given to a member and taken away", async () => {
 test("a project with no production environment says where to tag one", () => {
   render(<ProjectProductionAccess p={{ ...project(), prod: [] }} />);
   expect(screen.getByText("shop has no production environment")).toBeInTheDocument();
+});
+
+test("a build that has it lets an owner or admin choose who approves agents' calls in an environment", async () => {
+  const user = setup();
+  const p = project();
+  const { rerender } = render(<ProjectEnvironments key="open" p={p} />);
+  await user.click(within(screen.getByRole("link", { name: "production" }).closest("li")!).getByRole("button"));
+  await screen.findByRole("menuitem", { name: "Limit agents" });
+  expect(screen.queryByRole("menuitem", { name: "Agent approvers" })).toBeNull();
+  await user.keyboard("{Escape}");
+
+  paid.pages["environments/approvers"] = ({ project, env, onClose }) => (
+    <button type="button" onClick={onClose}>{`${project} ${env}`}</button>
+  );
+  rerender(<ProjectEnvironments key="paid" p={p} />);
+  await pick(user, "production", "Agent approvers");
+  await user.click(await screen.findByRole("button", { name: "shop production" }));
+  expect(screen.queryByRole("button", { name: "shop production" })).toBeNull();
 });

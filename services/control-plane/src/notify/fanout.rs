@@ -343,15 +343,34 @@ async fn asked_by_admin(
     }
 }
 
+/// The users chosen to approve what an `agent.approval_requested` asks for, or `None` where nobody was chosen.
+async fn chosen_approvers(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    ev: &sql::PgRow,
+) -> Result<Option<Vec<Uuid>>, sql::Error> {
+    match id_attr(ev.try_get("attrs")?, "request_id") {
+        Some(approval) => crate::api::agent_approvals::chosen_approvers(c, org_id, approval).await,
+        None => Ok(None),
+    }
+}
+
 /// Whether owners and admins decide the approval an `agent.approval_requested` asks for: a user's own agent asks that
-/// user alone, unless an owner or admin set the limit. No for an agent that is gone: whose it was is not known.
+/// user alone, unless an owner or admin set the limit or approvers were chosen for it. No for an agent that is gone: whose it was is not known.
 pub(super) async fn is_for_admins(
     c: &mut PgConnection,
     org_id: Uuid,
     ev: &sql::PgRow,
 ) -> Result<bool, sql::Error> {
     Ok(asked_by_admin(&mut *c, org_id, ev).await?
+        || chosen_approvers(&mut *c, org_id, ev).await?.is_some()
         || owner_of_agent(c, org_id, ev).await? == Some(None))
+}
+
+fn each_once(mut people: Vec<Uuid>) -> Vec<Uuid> {
+    people.sort_unstable();
+    people.dedup();
+    people
 }
 
 /// Who an event about one request or one agent concerns, or `None` for kinds told by the rules
@@ -361,7 +380,7 @@ pub(super) async fn is_for_admins(
 /// * `mcp.request_decided`: the people who asked (the requester and everyone who joined).
 /// * `agent.sign_in_ending`: the person who connected the agent.
 /// * `agent.approval_requested`: a user's agent's person, and owners and admins when one of them set the limit that
-///   asks; for an agent identity, owners and admins.
+///   asks; for an agent identity, owners and admins. Where approvers were chosen, all of these and the approvers.
 /// * `agent.approval_decided`: a user's agent's person.
 /// * `secret.change_requested`: who may decide it (owners, admins and `secret_change_deciders`: the project's admins,
 ///   unless a private build says otherwise).
@@ -415,6 +434,12 @@ async fn scoped_audience(
         }
         Kind::AgentApprovalRequested | Kind::AgentApprovalDecided => {
             let person = person_of_agent(&mut *c, org_id, ev).await?;
+            if kind == Kind::AgentApprovalRequested
+                && let Some(chosen) = chosen_approvers(&mut *c, org_id, ev).await?
+            {
+                let all = owners_and_admins.iter().copied().chain(chosen);
+                return Ok(Some(each_once(all.chain(person).collect())));
+            }
             let asked_by_admin =
                 kind == Kind::AgentApprovalRequested && asked_by_admin(c, org_id, ev).await?;
             match (kind, person) {
@@ -489,8 +514,7 @@ async fn scoped_audience(
         }
         _ => return Ok(None),
     };
-    people.sort_unstable();
-    people.dedup();
+    people = each_once(people);
     // An admin who shortens keys saw how many there are, not that one is theirs, so they are told of their own.
     if kind != Kind::ApiKeyShortened {
         people.retain(|u| Some(*u) != actor);

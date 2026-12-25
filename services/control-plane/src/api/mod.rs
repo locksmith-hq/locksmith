@@ -85,6 +85,8 @@ mod shares;
 mod sign_in_code;
 mod version_restore;
 pub(crate) mod versions;
+/// Ends passes that approvers just chosen would not have given: a private build calls it when it saves them.
+pub use agent_approvals::end_passes_after_choosing;
 /// Seals a value as a secret version: a paid build plants decoys with it.
 pub use versions::seal_and_wrap;
 mod workload_identities;

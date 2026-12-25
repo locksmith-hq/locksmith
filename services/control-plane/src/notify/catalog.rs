@@ -466,7 +466,7 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
         Kind::AgentApprovalRequested => (
             GATEWAY,
             "Agent waits for approval",
-            "The agent's user, or owners and admins",
+            "The agent's user, or owners, admins and chosen approvers",
             On,
             vec![
                 case("Waiting")

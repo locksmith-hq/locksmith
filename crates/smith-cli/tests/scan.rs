@@ -36,7 +36,26 @@ fn ready() -> (Home, Repo) {
 }
 
 fn token() -> String {
-    format!("{}{}", "ghp_", "A".repeat(36))
+    github(&"A".repeat(30))
+}
+
+/// A GitHub token over `body` (30 characters), with the checksum GitHub ends its tokens with: one without it is no token.
+fn github(body: &str) -> String {
+    const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let mut crc = u32::MAX;
+    for b in body.bytes() {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    let mut left = !crc;
+    let mut end = [0; 6];
+    for place in end.iter_mut().rev() {
+        *place = DIGITS[(left % 62) as usize];
+        left /= 62;
+    }
+    format!("{}{body}{}", "ghp_", s(&end))
 }
 
 #[test]
@@ -97,7 +116,7 @@ fn generic_rule_and_no_vault() {
 fn a_key_known_by_the_name_beside_it_is_found() {
     let h = Home::new();
     let r = Repo::new();
-    let key = "9f2c4e7a1b".repeat(4);
+    let key = format!("{}{}", "9f2c4e7a1b3d5068c7e1", "f4a29b8d60357ca1e2f4");
     r.write(".env", &format!("# {key}\nGITEA_TOKEN={key}\n"));
     // One format with a word of a placeholder in it, and without.
     let docker = |body: &str| format!("dckr_{}_{body}\n", "pat");
@@ -109,6 +128,35 @@ fn a_key_known_by_the_name_beside_it_is_found() {
         ".env:2: gitea-access-token\nreal.md:1: dockerhub-personal-access-token\n"
     );
     assert!(!s(&o.stdout).contains(&key) && !s(&o.stderr).contains(&key));
+}
+
+#[test]
+fn less_sure_findings_are_counted_and_shown_when_asked_for() {
+    let h = Home::new();
+    let r = Repo::new();
+    let key = &format!("{}{}", "Vb7Qp2xLzT", "9dKe3MwR5s");
+    r.write("app.py", &format!("billing_api_key = \"{key}\"\n"));
+    r.write("tests/app.py", &format!("billing_api_key = \"{key}\"\n"));
+    let o = scan(&h, &r, &[]);
+    assert_eq!(s(&o.stdout), "app.py:1: hard-coded-secret\n");
+    assert!(
+        s(&o.stderr).contains("1 less sure finding(s) not shown"),
+        "{}",
+        s(&o.stderr)
+    );
+    let o = scan(&h, &r, &["--confidence", "low", "--json"]);
+    assert!(!s(&o.stdout).contains(key));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["findings"][0]["confidence"], "medium");
+    assert_eq!(v["findings"][1]["confidence"], "low");
+    // Nothing is left to show, so nothing stops the commit.
+    let o = scan(&h, &r, &["--confidence", "high", "--json"]);
+    assert_eq!(o.status.code(), Some(0));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(
+        (v["clean"].clone(), v["hidden"].clone()),
+        (true.into(), 2.into())
+    );
 }
 
 #[test]
@@ -190,7 +238,11 @@ fn zero_false_positives_on_realistic_corpus() {
 
 /// A GitHub-shaped token ending in `n` repeated, so two are told apart.
 fn numbered(n: char) -> String {
-    format!("ghp_{}{}", "Zq7Rt2Lm9XbV4cKd", n.to_string().repeat(20))
+    github(&format!(
+        "{}{}",
+        "Zq7Rt2Lm9XbV4cKd",
+        n.to_string().repeat(14)
+    ))
 }
 
 fn commit(r: &Repo, message: &str) -> String {

@@ -156,18 +156,19 @@ jobs:
       RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - run: |
-          open=$(gh issue list --state open --author app/github-actions --limit 100 --json number,title \
-            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
+          # `gh issue list --author app/github-actions` finds none of these issues, so ask the API by the bot's login.
+          open=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq '.[] | select(.pull_request == null and .title == env.TITLE) | .number')
           case "$RESULT" in
             failure)
               body="The \`$SUITE\` run of ${GITHUB_SHA:0:9} failed: $RUN"
               if [ -n "$open" ]; then
-                gh issue comment "$open" --body "$body"
+                gh issue comment "${open%%$'\n'*}" --body "$body"
               else
                 gh issue create --title "$TITLE" --assignee "$OWNER" --body "$body"
               fi ;;
             success)
-              if [ -n "$open" ]; then
-                gh issue close "$open" --comment "Green again: $RUN"
-              fi ;;
+              for issue in $open; do
+                gh issue close "$issue" --comment "Green again: $RUN"
+              done ;;
           esac

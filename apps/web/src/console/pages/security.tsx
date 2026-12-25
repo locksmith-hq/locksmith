@@ -312,11 +312,16 @@ const Findings = (p: PageProps) =>
 function Workflow({ source, onClose }: { source: ScanSource; onClose: () => void }) {
   // The key found keys are sealed to; "" when they are not compared.
   const [sealKey, setSealKey] = useState<string>();
+  const [off, setOff] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     let gone = false;
-    call(async (r) => ((await r.getScanSettings()).match_stored === false ? "" : r.scanSealKeyDigest())).then(
-      (k) => !gone && setSealKey(k),
+    call(async (r) => ((await r.getScanSettings()).match_stored === false ? null : r.scanSealKeyDigest())).then(
+      (k) => {
+        if (gone) return;
+        setOff(k === null);
+        setSealKey(k ?? "");
+      },
       (e: unknown) => {
         if (gone) return;
         setError(message(e));
@@ -341,8 +346,16 @@ function Workflow({ source, onClose }: { source: ScanSource; onClose: () => void
         {error && (
           <Alert variant="destructive">
             <AlertDescription>
-              This file scans, but its found keys are not compared with your stored secrets, because the
-              workspace&apos;s key could not be checked: {error} Open it again to retry.
+              This file scans, but does not send found keys to be compared with your stored secrets. Setting that up
+              failed: {error} Open this again to retry.
+            </AlertDescription>
+          </Alert>
+        )}
+        {off && (
+          <Alert>
+            <AlertDescription>
+              Comparing found keys with stored secrets is off in Rules, so this file does not send them. If you turn it
+              on, replace this file with a new copy.
             </AlertDescription>
           </Alert>
         )}
@@ -403,8 +416,8 @@ function AddSource({ onClose, onAdded }: { onClose: () => void; onAdded: (s: Sca
         <ModalHeader>
           <ModalTitle>Add a repository</ModalTitle>
           <ModalDescription>
-            Its own CI job scans it, and Locksmith gets no access to the code. Keys it finds are sent sealed, compared
-            with your stored secrets in the gateway, and not kept.
+            Its own CI job scans it, and Locksmith gets no access to the code. While comparing with stored secrets is on
+            in Rules, found keys are sent sealed, compared in the gateway, and not kept.
           </ModalDescription>
         </ModalHeader>
         <ModalBody>
@@ -625,7 +638,7 @@ function Rules({ say }: PageProps) {
           <h2 id="sc-stored">Stored secrets</h2>
           <SettingRow
             title="Compare found keys with stored secrets"
-            about="Shows which secret leaked and whether it is still in use. Scans send the keys sealed, so only the gateway can open them, and it keeps none. After turning it on, copy each workflow file from Sources again."
+            about="Shows which secret leaked and whether it is still in use. Scans send the keys sealed, so only the gateway can open them, and it keeps none. It needs a workflow file copied from Sources while this is on, so replace older ones."
           >
             <Switch
               label="Compare found keys with stored secrets"
@@ -634,7 +647,9 @@ function Rules({ say }: PageProps) {
               onChange={(on) =>
                 void save(
                   (now) => ({ ...now, match_stored: on }),
-                  on ? "Found keys are compared from the next scan" : "Found keys are not compared any more",
+                  on
+                    ? "Comparing is on. Copy each workflow file from Sources again"
+                    : "Found keys are not compared any more",
                 )
               }
             />

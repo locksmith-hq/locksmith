@@ -198,13 +198,17 @@ test("the workflow names the workspace's key only while found keys are compared 
     unmount();
     return text;
   };
-  expect(await show(false)).not.toContain("seal-key-sha256");
+  const off = await show(false);
+  expect(off).not.toContain("seal-key-sha256");
+  expect(off).toContain("is off in Rules, so this file does not send them");
   expect(digest).not.toHaveBeenCalled();
-  expect(await show(true)).toContain(`seal-key-sha256: "${"cd".repeat(32)}"`);
+  const on = await show(true);
+  expect(on).toContain(`seal-key-sha256: "${"cd".repeat(32)}"`);
+  expect(on).not.toContain("is off in Rules");
   digest.mockImplementation(() => failed(400, "The key is not signed."));
   const unchecked = await show(true);
   expect(unchecked).not.toContain("seal-key-sha256");
-  expect(unchecked).toContain("could not be checked: The key is not signed.");
+  expect(unchecked).toContain("Setting that up failed: The key is not signed.");
 });
 
 test("a rule is found and turned off, and a path is ignored and scanned again", async () => {
@@ -416,6 +420,7 @@ test("a key that is a stored secret says which one, and whether it is in use", a
     finding(2, { stored: "old", matches: [match("OLD_KEY", false)] }),
     finding(3, { stored: "current" }),
     finding(4),
+    finding(5, { stored: "current", matches: [match("SEEN", false)] }),
   ];
   api = {
     listScanSources: async () => [pay],
@@ -445,8 +450,12 @@ test("a key that is a stored secret says which one, and whether it is in use", a
     "A newer value is stored already",
   );
   second.unmount();
-  open("findings", "fnd_3");
+  const third = open("findings", "fnd_3");
   expect(await screen.findByText("You do not have access to it.")).toBeInTheDocument();
+  third.unmount();
+  // The one in use is hidden, and only an old one shows.
+  open("findings", "fnd_5");
+  expect(await screen.findByText(/current version of a secret you do not have access to/)).toBeInTheDocument();
 });
 
 test("comparing with stored secrets is on until it is turned off, and only that changes", async () => {
@@ -460,4 +469,7 @@ test("comparing with stored secrets is on until it is turned off, and only that 
   await waitFor(() => expect(say).toHaveBeenCalledWith("Found keys are not compared any more"));
   expect(setScanSettings).toHaveBeenCalledWith({ ...saved, match_stored: false });
   expect(compare).not.toBeChecked();
+  // Files copied before do not name the key, so the next step is said.
+  await user.click(compare);
+  await waitFor(() => expect(say).toHaveBeenLastCalledWith(expect.stringContaining("Copy each workflow file")));
 });

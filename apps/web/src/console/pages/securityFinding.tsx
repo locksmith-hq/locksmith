@@ -257,8 +257,12 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
                               </span>
                             </div>
                           ))}
-                          {f.matches.length === 0 && (
-                            <div className="small text-muted-foreground">You do not have access to it.</div>
+                          {!f.matches.some((m) => m.current === (f.stored === "current")) && (
+                            <div className="small text-muted-foreground">
+                              {f.matches.length === 0
+                                ? "You do not have access to it."
+                                : "It is also the current version of a secret you do not have access to."}
+                            </div>
                           )}
                         </>
                       ),

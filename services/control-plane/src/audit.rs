@@ -1103,6 +1103,72 @@ pub fn service_account_changed(kind: Code, actor: Actor, id: Uuid) -> Event {
     admin(kind, actor, Target::ServiceAccount(id), Attrs::new())
 }
 
+/// `service_account.trust_added` and `.trust_removed`: the account, the trust and the issuer's host.
+pub fn service_account_trust_changed(
+    kind: Code,
+    actor: Actor,
+    id: Uuid,
+    trust: Uuid,
+    issuer: &str,
+) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::ServiceAccount(id),
+        trust_attrs(trust, issuer),
+    )
+}
+
+/// `service_account.signed_in`: a CI job or a server became the account, with the claims its trust names and which run
+/// it was, all from the verified identity token.
+pub fn service_account_signed_in(
+    id: Uuid,
+    trust: Uuid,
+    issuer: &str,
+    claims: &[(String, String)],
+) -> Event {
+    let mut attrs = trust_attrs(trust, issuer);
+    if let Some(t) = claims_text(claims) {
+        attrs = attrs.text(attr::CLAIMS, t);
+    }
+    admin(
+        kind::SERVICE_ACCOUNT_SIGNED_IN,
+        Actor::ServiceAccount(id),
+        Target::ServiceAccount(id),
+        attrs,
+    )
+}
+
+/// `service_account.sign_in_refused`: the actor is the control plane, because nobody was authenticated. `claims` is
+/// empty unless the token had verified.
+pub fn service_account_sign_in_refused(
+    id: Uuid,
+    trust: Uuid,
+    issuer: &str,
+    reason: Code,
+    claims: &[(String, String)],
+) -> Event {
+    let mut attrs = trust_attrs(trust, issuer).code(attr::REASON, reason);
+    if let Some(t) = claims_text(claims) {
+        attrs = attrs.text(attr::CLAIMS, t);
+    }
+    Event {
+        kind: kind::SERVICE_ACCOUNT_SIGN_IN_REFUSED,
+        actor: Actor::Service(Code::new("control_plane")),
+        target: Some(Target::ServiceAccount(id)),
+        outcome: outcome::DENIED,
+        attrs,
+    }
+}
+
+fn trust_attrs(trust: Uuid, issuer: &str) -> Attrs {
+    let attrs = Attrs::new().id(attr::TRUST_ID, trust);
+    match issuer_host(issuer) {
+        Some(h) => attrs.host(attr::ISSUER, h),
+        None => attrs,
+    }
+}
+
 /// `name=value` pairs joined by single spaces, for the ledger's bounded text attribute. A pair is
 /// kept only when its name is `[A-Za-z0-9_.:-]+` and its value is non-empty printable ASCII
 /// without spaces (so the encoding is unambiguous); pairs that do not fit in

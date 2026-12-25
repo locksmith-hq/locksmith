@@ -892,6 +892,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "invite_reminders",
         include_str!("../migrations/0179_invite_reminders.sql"),
     ),
+    (
+        180,
+        "service account trusts",
+        include_str!("../migrations/0180_service_account_trusts.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

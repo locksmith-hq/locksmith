@@ -34,7 +34,7 @@ use crate::audit;
 use crate::auth::external::ExternalToken;
 use crate::db::sql::{self, Row};
 use crate::problem::{ApiError, Kind};
-use crate::workload::{self, Condition};
+use crate::workload::{self, Condition, IssuerKind};
 
 /// A `last_used_at` write is skipped when the stored value is newer than this many seconds.
 const LAST_USED_THROTTLE_SECS: i64 = 300;
@@ -186,6 +186,7 @@ impl Denial {
 
 /// The stored policy fields the exchange needs.
 struct Policy {
+    kind: IssuerKind,
     issuer: String,
     audience: String,
     agent_id: Uuid,
@@ -246,7 +247,14 @@ async fn run(
     let mut recorded: Vec<(String, String)> = Vec::new();
     let outcome = match verified {
         Err(refused) => Err(Denial::Token(refused.0)),
-        Ok(claims) if workload::matches(&policy.conditions, &claims.as_value()) => {
+        Ok(claims)
+            if workload::admits(
+                policy.kind,
+                &policy.issuer,
+                &policy.conditions,
+                &claims.as_value(),
+            ) =>
+        {
             recorded = named_claim_pairs(&policy.conditions, &claims.0);
             // Only the claims the policy names are ever recorded.
             tracing::info!(
@@ -298,7 +306,7 @@ async fn load_policy(state: &AppState, org_id: Uuid, policy_id: Uuid) -> Result<
                 sql::query(
                     // The trust from the policy, the mapping from its live `workload` credential (agent data
                     // model v2): no live credential, no exchange.
-                    "SELECT w.issuer, w.audience, cr.agent_id, cr.conditions::text AS conditions, \
+                    "SELECT w.issuer_kind, w.issuer, w.audience, cr.agent_id, cr.conditions::text AS conditions, \
                        coalesce((SELECT a.expires_at <= now() FROM agents a WHERE a.id = cr.agent_id), false) \
                          OR coalesce(cr.expires_at <= now(), false) AS agent_expired \
                      FROM workload_identities w \
@@ -318,6 +326,8 @@ async fn load_policy(state: &AppState, org_id: Uuid, policy_id: Uuid) -> Result<
         let stored: Vec<Condition> = serde_json::from_str(r.try_get::<&str, _>("conditions")?)
             .map_err(|e| sql::Error::Decode(e.into()))?;
         Ok(Policy {
+            kind: IssuerKind::parse(r.try_get("issuer_kind")?)
+                .ok_or_else(|| sql::Error::Decode("unknown issuer kind".into()))?,
             issuer: r.try_get("issuer")?,
             audience: r.try_get("audience")?,
             agent_id: r.try_get("agent_id")?,

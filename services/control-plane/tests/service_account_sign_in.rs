@@ -315,6 +315,25 @@ async fn a_job_signs_in_and_a_repeat_of_its_identity_token_gets_a_lesser_token()
 }
 
 #[tokio::test]
+async fn a_hold_stops_new_trusts_but_not_signing_in_to_read() {
+    let s = Setup::new().await;
+    let trust = s.trust(production()).await;
+    // Placed through the API, so it holds from now on.
+    let hold = json!({ "stops": ["agents", "changes"], "reason": "Incident review." });
+    let freeze = "/v1/orgs/current/holds/admin.freeze";
+    s.call("alice", Method::PUT, freeze, Some(hold))
+        .await
+        .expect(StatusCode::OK);
+    let r = s
+        .call("alice", Method::POST, &s.trusts(), Some(production()))
+        .await;
+    r.expect(StatusCode::LOCKED);
+    s.sign_in(&trust["handle"], &s.identity(json!({})))
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
 async fn two_sign_ins_at_once_get_one_full_token() {
     let s = Setup::new().await;
     let trust = s.trust(production()).await;

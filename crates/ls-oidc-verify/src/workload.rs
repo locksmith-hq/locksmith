@@ -171,11 +171,7 @@ pub fn validate(
     for i in inputs {
         conditions.push(parse_condition(i)?);
     }
-    let pinned = kind == IssuerKind::Wag
-        || conditions
-            .iter()
-            .any(|c| kind.subject_claims().contains(&c.claim.as_str()) && pins_subject(&issuer, c));
-    if !pinned {
+    if !names_one_owner(kind, &issuer, &conditions) {
         return Err(PolicyError::NoSubjectPin);
     }
     Ok(ValidatedPolicy {
@@ -219,6 +215,20 @@ fn pins_subject(issuer: &str, c: &Condition) -> bool {
         c.value.as_str()
     };
     matches!(owner_and_rest.split_once(end), Some((owner, _)) if !owner.is_empty())
+}
+
+/// Whether the conditions hold the caller to one owner. Asked when a policy is made and at every exchange, so a policy
+/// stored before this rule cannot let another owner in.
+fn names_one_owner(kind: IssuerKind, issuer: &str, conditions: &[Condition]) -> bool {
+    kind == IssuerKind::Wag
+        || conditions
+            .iter()
+            .any(|c| kind.subject_claims().contains(&c.claim.as_str()) && pins_subject(issuer, c))
+}
+
+/// Whether a stored policy lets a caller with these verified `claims` in.
+pub fn admits(kind: IssuerKind, issuer: &str, conditions: &[Condition], claims: &Value) -> bool {
+    names_one_owner(kind, issuer, conditions) && matches(conditions, claims)
 }
 
 /// `raw` without a trailing slash, when it is a plain https URL.
@@ -333,6 +343,37 @@ mod tests {
             claim: claim.into(),
             value: value.into(),
         }
+    }
+
+    #[test]
+    fn a_policy_stored_before_the_owner_rule_lets_nobody_in() {
+        let prefix = |claim: &str, value: &str| Condition {
+            claim: claim.into(),
+            op: Op::Prefix,
+            value: value.into(),
+        };
+        let gitlab = "https://gitlab.com";
+        let evil = json!({ "sub": "project_path:acme-evil/shop:ref_type:branch:ref:main" });
+        let ours = json!({ "sub": "project_path:acme/shop:ref_type:branch:ref:main" });
+        let loose = [prefix("sub", "project_path:acme")];
+        assert!(
+            matches(&loose, &evil),
+            "the conditions alone would let it in"
+        );
+        assert!(!admits(IssuerKind::Oidc, gitlab, &loose, &evil));
+        assert!(!admits(IssuerKind::Oidc, gitlab, &loose, &ours));
+        let whole = [prefix("sub", "project_path:acme/")];
+        assert!(admits(IssuerKind::Oidc, gitlab, &whole, &ours));
+        assert!(!admits(IssuerKind::Oidc, gitlab, &whole, &evil));
+        // A cluster of their own has one owner, so its older policies stay good.
+        let cluster = [prefix("sub", "system:serviceaccount:ci")];
+        let pod = json!({ "sub": "system:serviceaccount:ci:runner" });
+        assert!(admits(
+            IssuerKind::Oidc,
+            "https://oidc.example.com",
+            &cluster,
+            &pod
+        ));
     }
 
     #[test]

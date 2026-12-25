@@ -403,6 +403,8 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         // Access, not a change: governed by `agents`.
         "/v1/agent-tokens",
         "/v1/workload-tokens",
+        // A service account is not an agent, and what it signs in for is reading, which no hold stops. Its changes
+        // still pass this gate.
         "/v1/service-account-tokens",
     ];
     const SHAPED: &[(Method, &str)] = &[

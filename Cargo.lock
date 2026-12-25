@@ -3497,7 +3497,9 @@ name = "ls-hooks"
 version = "0.1.1"
 dependencies = [
  "aho-corasick",
+ "base64 0.23.1",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_json",
  "tree-sitter",

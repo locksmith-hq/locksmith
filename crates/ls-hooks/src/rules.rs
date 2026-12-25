@@ -1,11 +1,15 @@
-//! The larger set of key formats behind `smith scan`: `rules.json`, taken from the Betterleaks rule file (MIT, see
-//! `THIRD_PARTY.md`) by `scripts/gen-scan-rules.py`, and our own few in [`generic`]. The prompt guard uses only
-//! the latter: it must answer at once and never stop an ordinary prompt.
+//! What `smith scan` finds: the key formats of `rules.json`, taken from three open catalogs (see `THIRD_PARTY.md`) by
+//! `scripts/gen-scan-rules.py`, our own few in [`generic`], and secrets known only by the name they are assigned to, in
+//! [`crate::guess`]. The prompt guard uses only the second: it must answer at once and never stop an ordinary prompt.
+//!
+//! Text in base64 is decoded and read too. Nobody is asked whether a key works: a key that carries its own checksum is
+//! checked against that, and the rest by how it looks.
 //!
 //! A rule is tried only on text that holds one of its keywords, and compiled the first time that happens, so a scan
 //! pays for the formats a repository mentions.
 
-use crate::generic;
+use crate::random::{looks_random, made_up};
+use crate::{generic, guess};
 use aho_corasick::AhoCorasick;
 use regex::bytes::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 use serde::Deserialize;
@@ -34,6 +38,18 @@ struct Rule {
     require: Vec<String>,
     #[serde(default)]
     refuse: Vec<String>,
+    /// The value must look drawn at random, not like words.
+    #[serde(default)]
+    random: bool,
+    #[serde(default)]
+    confidence: Confidence,
+    /// The other half of the credential, each within so many lines (0: anywhere in the file). Without it the finding is
+    /// less sure.
+    #[serde(default)]
+    near: Vec<(String, usize)>,
+    /// Only the other half of a rule with `near`, such as an account id: never reported.
+    #[serde(default)]
+    part: bool,
     /// The capture group with the value; without it the first one that matched, else the whole match.
     group: Option<usize>,
     #[serde(skip)]
@@ -55,11 +71,25 @@ struct Rules {
     rules: Vec<Rule>,
 }
 
+/// How sure a finding is a live secret.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Confidence {
+    /// A password that may be a sample, or anything but a sure format in a test or a document.
+    Low,
+    /// Looks like a secret and stands beside a name that says so.
+    Medium,
+    /// A format only that kind of key has.
+    #[default]
+    High,
+}
+
 /// One value in a text: which format it has and where it is. Never the value itself.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Hit {
     pub rule: &'static str,
     pub at: Range<usize>,
+    pub confidence: Confidence,
 }
 
 /// The patterns are written for Go, where `\w`, `\d` and `\b` are ASCII only.
@@ -117,6 +147,41 @@ fn entropy(value: &[u8]) -> f64 {
         .sum()
 }
 
+/// GitHub and npm end a token with a checksum of the rest, so a made-up one is known without asking anyone.
+/// <https://github.blog/engineering/behind-githubs-new-authentication-token-formats/>
+fn checksum_fails(value: &[u8]) -> bool {
+    let own = [b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_", b"npm_"];
+    value.len() == 40
+        && own.iter().any(|p| value.starts_with(*p))
+        && value[34..] != checksum(&value[4..34])
+}
+
+/// CRC-32 in six digits of base 62.
+fn checksum(body: &[u8]) -> [u8; 6] {
+    const DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let mut crc = u32::MAX;
+    for b in body {
+        crc ^= u32::from(*b);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    let mut left = !crc;
+    let mut out = [b'0'; 6];
+    for place in out.iter_mut().rev() {
+        *place = DIGITS[(left % 62) as usize];
+        left /= 62;
+    }
+    out
+}
+
+/// The number of line breaks between two places.
+fn lines_between(text: &[u8], a: &Range<usize>, b: &Range<usize>) -> usize {
+    let (from, to) = (a.end.min(b.end), a.start.max(b.start));
+    text.get(from..to)
+        .map_or(0, |t| t.iter().filter(|c| **c == b'\n').count())
+}
+
 impl Rule {
     fn find(&'static self, all: &Rules, text: &[u8], out: &mut Vec<Hit>) {
         let ready = self.ready.get_or_init(|| Ready {
@@ -134,6 +199,8 @@ impl Rule {
             };
             let value = m.as_bytes();
             if entropy(value) > self.entropy
+                && !made_up(value)
+                && (!self.random || looks_random(value))
                 && !all.refuse.is_match(value)
                 && !ready.refuse.is_match(value)
                 && ready.require.iter().all(|r| r.is_match(value))
@@ -141,33 +208,101 @@ impl Rule {
                 out.push(Hit {
                     rule: &self.id,
                     at: m.range(),
+                    confidence: self.confidence,
                 });
             }
         }
     }
 }
 
-/// Every key format found in `text`, in order. `path` decides only whether the larger set applies: a lock file or a
-/// vendored library is full of long random strings that are no secret.
-pub fn find(path: &str, text: &str) -> Vec<Hit> {
-    let all = rules();
-    let mut out: Vec<Hit> = generic::spans(text)
-        .map(|(rule, at)| Hit { rule, at })
-        .collect();
-    if !all.skip_paths.is_match(path.as_bytes()) {
-        let mut hit = vec![false; all.rules.len()];
-        for k in all.keywords.find_overlapping_iter(text) {
-            hit[all.owner[k.pattern().as_usize()]] = true;
+/// Adds what no hit before it covers: one value, one finding, named by the surest rule.
+fn add(out: &mut Vec<Hit>, found: Vec<Hit>) {
+    for f in found {
+        if !out
+            .iter()
+            .any(|o| o.at.start < f.at.end && f.at.start < o.at.end)
+        {
+            out.push(f);
         }
-        for (rule, _) in all.rules.iter().zip(hit).filter(|(_, hit)| *hit) {
+    }
+}
+
+fn imported(text: &str, out: &mut Vec<Hit>) {
+    let all = rules();
+    let bytes = text.as_bytes();
+    let mut named = vec![false; all.rules.len()];
+    for k in all.keywords.find_overlapping_iter(text) {
+        named[all.owner[k.pattern().as_usize()]] = true;
+    }
+    let found: Vec<(&Rule, Vec<Hit>)> = all
+        .rules
+        .iter()
+        .zip(named)
+        .filter(|(_, named)| *named)
+        .map(|(rule, _)| {
             let mut found = Vec::new();
-            rule.find(all, text.as_bytes(), &mut found);
-            // One value, one finding: the first rule that names it, ours before the imported ones.
-            found.retain(|f| {
-                !out.iter()
-                    .any(|o| o.at.start < f.at.end && f.at.start < o.at.end)
+            rule.find(all, bytes, &mut found);
+            (rule, found)
+        })
+        .collect();
+    let beside = |hit: &Hit, (id, lines): &(String, usize)| {
+        found.iter().filter(|(r, _)| r.id == *id).any(|(_, other)| {
+            other
+                .iter()
+                .any(|o| *lines == 0 || lines_between(bytes, &hit.at, &o.at) <= *lines)
+        })
+    };
+    for (rule, hits) in found.iter().filter(|(r, _)| !r.part) {
+        let hits = hits.iter().map(|h| Hit {
+            confidence: if rule.near.iter().all(|n| beside(h, n)) {
+                h.confidence
+            } else {
+                h.confidence.min(Confidence::Medium)
+            },
+            ..h.clone()
+        });
+        add(out, hits.collect());
+    }
+}
+
+/// How often text inside text is decoded.
+const DEPTH: usize = 3;
+
+fn read(path: &str, text: &str, depth: usize) -> Vec<Hit> {
+    let mut out: Vec<Hit> = generic::spans(text)
+        .filter(|(_, at)| !checksum_fails(&text.as_bytes()[at.clone()]))
+        .map(|(rule, at)| Hit {
+            rule,
+            at,
+            confidence: Confidence::High,
+        })
+        .collect();
+    if !rules().skip_paths.is_match(path.as_bytes()) {
+        imported(text, &mut out);
+        out.retain(|h| !checksum_fails(&text.as_bytes()[h.at.clone()]));
+        add(&mut out, guess::find(path, text.as_bytes()));
+    }
+    if depth > 0 {
+        for (at, inner) in guess::encoded(text) {
+            let hits = read(path, &inner, depth - 1).into_iter().map(|h| Hit {
+                at: at.clone(),
+                ..h
             });
-            out.extend(found);
+            add(&mut out, hits.collect());
+        }
+    }
+    out
+}
+
+/// Every secret found in `text`, in order. `path` decides whether anything but our own formats is looked for (a lock
+/// file or a vendored library is full of long random strings that are no secret), and how sure the rest can be.
+pub fn find(path: &str, text: &str) -> Vec<Hit> {
+    let mut out = read(path, text, DEPTH);
+    if guess::sample_file(path) {
+        for h in &mut out {
+            if h.confidence == Confidence::Medium {
+                h.confidence = Confidence::Low;
+            }
         }
     }
     out.sort_by_key(|h| h.at.start);
@@ -196,6 +331,13 @@ mod tests {
     const HEX: &str = "0123456789abcdef";
     const ALNUM: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
+    /// A token as GitHub makes them, with the checksum at its end.
+    fn github() -> String {
+        let body = noise(ALNUM, 30);
+        let end = checksum(body.as_bytes());
+        format!("ghp_{body}{}", String::from_utf8_lossy(&end))
+    }
+
     fn names(path: &str, text: &str) -> Vec<&'static str> {
         find(path, text).into_iter().map(|h| h.rule).collect()
     }
@@ -203,12 +345,15 @@ mod tests {
     #[test]
     fn every_committed_rule_compiles_and_can_be_reached() {
         let all = rules();
-        assert!(all.rules.len() > 300, "{}", all.rules.len());
+        assert!(all.rules.len() > 600, "{}", all.rules.len());
         for r in &all.rules {
             compile(&r.regex);
             r.require.iter().for_each(|p| drop(compile(p)));
             set(&r.refuse);
             assert!(!r.keywords.is_empty(), "{} has no keyword", r.id);
+            for (id, _) in &r.near {
+                assert!(all.rules.iter().any(|o| o.id == *id), "{}: no {id}", r.id);
+            }
             assert!(
                 r.keywords.iter().all(|k| *k == k.to_lowercase()),
                 "{}",
@@ -250,7 +395,7 @@ mod tests {
 
     #[test]
     fn our_own_name_wins_over_an_imported_one() {
-        let text = format!("t = \"ghp_{}\"", noise(ALNUM, 36));
+        let text = format!("t = \"{}\"", github());
         assert_eq!(names("a.py", &text), ["github-token"]);
     }
 
@@ -268,9 +413,32 @@ mod tests {
     }
 
     #[test]
+    fn a_token_whose_checksum_is_wrong_was_made_up() {
+        let good = github();
+        let last = if good.ends_with('0') { "1" } else { "0" };
+        let bad = format!("{}{last}", &good[..39]);
+        assert_eq!(names("a.txt", &good), ["github-token"]);
+        assert!(names("a.txt", &bad).is_empty());
+    }
+
+    #[test]
+    fn half_a_credential_is_less_sure_than_both() {
+        let half = format!("algolia_key = \"{}\"\n", noise(HEX, 32));
+        let both = format!("{half}algolia_app_id = \"{}\"\n", "Q7ZP2LXW9V");
+        let sure = |text: &str| {
+            let hits = find("a.py", text);
+            assert_eq!(hits.len(), 1, "{hits:?}");
+            assert_eq!(hits[0].rule, "algolia-api-key");
+            hits[0].confidence
+        };
+        assert_eq!(sure(&half), Confidence::Medium);
+        assert_eq!(sure(&both), Confidence::High);
+    }
+
+    #[test]
     fn a_lock_file_is_read_only_for_our_own_formats() {
         let key = noise(HEX, 40);
-        let text = format!("GITEA_TOKEN={key}\nghp_{}\n", noise(ALNUM, 36));
+        let text = format!("GITEA_TOKEN={key}\n{}\n", github());
         assert_eq!(names("web/package-lock.json", &text), ["github-token"]);
         assert_eq!(names("web/package.json", &text).len(), 2);
     }

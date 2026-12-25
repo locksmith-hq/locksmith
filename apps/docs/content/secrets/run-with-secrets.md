@@ -16,8 +16,8 @@ smith run --env staging -- ./migrate.sh
 Use `--only KEY1,KEY2` to inject fewer keys, and `smith run --explain` for the security model of `run`.
 
 The repository's `.locksmith.toml` says which project and environment to use, and its `keys` list says which secrets
-`smith run` injects. `smith init` writes it, with the keys of the `.env` it imports; `smith init --binding-only`
-writes only that file. Add a key's name to the list when you add a secret the command needs:
+a command gets. `smith init` writes it, with the keys of the `.env` it imports into your workspace: those are used with
+[`smith run --server`](#in-your-terminal-without-the-values). `smith init --binding-only` writes only that file. Add a key's name to the list when you add a secret the command needs:
 
 ```toml
 project = "default"

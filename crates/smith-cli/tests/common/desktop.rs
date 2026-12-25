@@ -117,7 +117,7 @@ impl Item {
 /// A desktop session's bus with a keystore on it.
 pub struct Desktop {
     bus: Child,
-    address: String,
+    pub address: String,
     pub items: Items,
     _serving: zbus::Connection,
 }
@@ -160,7 +160,23 @@ pub async fn desktop() -> Option<Desktop> {
 impl Desktop {
     /// One `smith` run on that desktop, with `input` on stdin. Every word it says is checked for tokens and values.
     pub async fn smith(&self, home: &Home, args: &[&str], input: &str) -> (i32, String, String) {
+        self.run(home.cmd(args), args, input).await
+    }
+
+    /// The same, in a folder.
+    pub async fn smith_in(
+        &self,
+        home: &Home,
+        dir: &std::path::Path,
+        args: &[&str],
+        input: &str,
+    ) -> (i32, String, String) {
         let mut c = home.cmd(args);
+        c.current_dir(dir);
+        self.run(c, args, input).await
+    }
+
+    async fn run(&self, mut c: Command, args: &[&str], input: &str) -> (i32, String, String) {
         c.env("DBUS_SESSION_BUS_ADDRESS", &self.address)
             .env("LOCKSMITH_ENROLLMENT_SECRET", "not-for-the-command")
             .env_remove("LOCKSMITH_CONTROL_PLANE_URL")

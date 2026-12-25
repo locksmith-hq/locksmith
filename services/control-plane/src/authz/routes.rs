@@ -352,6 +352,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
     (
         Need::Permission(Permission::ScanningView),
         &[
+            "get_scan_finding",
             "get_scan_settings",
             "list_scan_findings",
             "list_scan_sources",

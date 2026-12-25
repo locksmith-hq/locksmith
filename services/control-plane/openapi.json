@@ -44903,6 +44903,31 @@
             }
           },
           {
+            "description": "Only findings the scan was this sure of.",
+            "in": "query",
+            "name": "confidence",
+            "required": false,
+            "schema": {
+              "description": "How sure `smith scan` is that it found a live secret.",
+              "enum": [
+                "high",
+                "medium",
+                "low"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only findings whose file or rule has this text in it, whatever the case.",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
             "description": "Page size, 1 to 100 (default 50).",
             "in": "query",
             "name": "limit",
@@ -45000,6 +45025,84 @@
       }
     },
     "/v1/scan/findings/{finding_id}": {
+      "get": {
+        "operationId": "get_scan_finding",
+        "parameters": [
+          {
+            "description": "Finding id",
+            "in": "path",
+            "name": "finding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanFinding"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "One finding",
+        "tags": [
+          "scanning"
+        ]
+      },
       "patch": {
         "operationId": "decide_scan_finding",
         "parameters": [

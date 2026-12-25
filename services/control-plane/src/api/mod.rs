@@ -309,7 +309,7 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(scan::create_source, scan::list_sources))
         .routes(routes!(scan::delete_source))
         .routes(routes!(scan::list_findings))
-        .routes(routes!(scan::decide))
+        .routes(routes!(scan::decide, scan::get_finding))
         .routes(routes!(scan::get_settings, scan::set_settings))
         .routes(routes!(scan::start_job))
         .routes(routes!(scan::report))

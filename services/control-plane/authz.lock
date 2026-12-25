@@ -191,10 +191,11 @@ decoys.view (Reserved)
   check api/secrets.rs 1
 
 scanning.view (Reserved)
+  route get_scan_finding
   route get_scan_settings
   route list_scan_findings
   route list_scan_sources
-  check api/scan.rs 3
+  check api/scan.rs 4
 
 scanning.manage (Reserved)
   includes scanning.view

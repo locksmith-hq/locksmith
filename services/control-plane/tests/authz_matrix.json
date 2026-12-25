@@ -139,6 +139,7 @@
   "get_project_integration_seal_key real": [503,503,403,503],
   "get_project_roles missing": [200,200,200,200],
   "get_readyz missing": [200,200,200,200],
+  "get_scan_finding missing": [404,404,403,404],
   "get_scan_settings missing": [200,200,403,200],
   "get_seal_key missing": [404,404,404,404],
   "get_seal_key real": [503,503,503,503],

@@ -4464,7 +4464,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One finding */
+        get: operations["get_scan_finding"];
         put?: never;
         post?: never;
         delete?: never;
@@ -32331,6 +32332,10 @@ export interface operations {
                 state?: "open" | "resolved" | "not_a_secret";
                 /** @description Only findings of this source. */
                 source_id?: string;
+                /** @description Only findings the scan was this sure of. */
+                confidence?: "high" | "medium" | "low";
+                /** @description Only findings whose file or rule has this text in it, whatever the case. */
+                search?: string;
                 /** @description Page size, 1 to 100 (default 50). */
                 limit?: number;
                 /** @description Opaque cursor: the `next` value of the previous page. */
@@ -32358,6 +32363,65 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_scan_finding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Finding id */
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanFinding"];
                 };
             };
             /** @description Missing or invalid org binding */

@@ -222,6 +222,12 @@ pub struct FindingFilter {
     /// Only findings of this source.
     #[param(value_type = Option<String>)]
     source_id: Option<Uuid>,
+    /// Only findings the scan was this sure of.
+    #[param(inline)]
+    confidence: Option<FindingConfidence>,
+    /// Only findings whose file or rule has this text in it, whatever the case.
+    #[param(max_length = 200)]
+    search: Option<String>,
     /// Page size, 1 to 100 (default 50).
     limit: Option<u32>,
     /// Opaque cursor: the `next` value of the previous page.
@@ -544,6 +550,15 @@ pub async fn list_findings(
 ) -> Result<Json<Paged<ScanFinding>>, ApiError> {
     org.require(Permission::ScanningView)?;
     let page: Page = PageParams::of(filter.limit, filter.cursor).resolve()?;
+    let search = filter
+        .search
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty());
+    if search.as_ref().is_some_and(|s| s.chars().count() > 200) {
+        return Err(ApiError::validation(
+            "`search` must be at most 200 characters",
+        ));
+    }
     let rows = state
         .db()
         .with_org(org, move |c| {
@@ -553,11 +568,15 @@ pub async fn list_findings(
                     finding_cols!(),
                     " FROM scan_findings f JOIN scan_sources s ON s.org_id = f.org_id AND s.id = f.source_id \
                      WHERE ($1::uuid IS NULL OR f.id < $1) AND ($2::text IS NULL OR f.state = $2) \
-                       AND ($3::uuid IS NULL OR f.source_id = $3) ORDER BY f.id DESC LIMIT $4"
+                       AND ($3::uuid IS NULL OR f.source_id = $3) AND ($4::text IS NULL OR f.confidence = $4) \
+                       AND ($5::text IS NULL OR strpos(lower(f.path), $5) > 0 OR strpos(f.rule, $5) > 0) \
+                     ORDER BY f.id DESC LIMIT $6"
                 ))
                 .bind(page.after)
                 .bind(filter.state.map(FindingState::as_str))
                 .bind(filter.source_id)
+                .bind(filter.confidence.map(FindingConfidence::as_str))
+                .bind(search)
                 .bind(page.fetch())
                 .fetch_all(c)
                 .await?;
@@ -566,6 +585,45 @@ pub async fn list_findings(
         })
         .await?;
     Ok(Json(Paged::new(rows, page, |f| f.id)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/scan/findings/{finding_id}",
+    operation_id = "get_scan_finding",
+    tag = "scanning",
+    summary = "One finding",
+    params(("finding_id" = Uuid, Path, description = "Finding id")),
+    responses(
+        (status = 200, description = "OK", body = ScanFinding),
+        ReadErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn get_finding(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath(finding_id): ApiPath<Uuid>,
+) -> Result<Json<ScanFinding>, ApiError> {
+    org.require(Permission::ScanningView)?;
+    let found = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                let row = sql::query(concat!(
+                    "SELECT ",
+                    finding_cols!(),
+                    " FROM scan_findings f JOIN scan_sources s ON s.org_id = f.org_id AND s.id = f.source_id \
+                     WHERE f.id = $1"
+                ))
+                .bind(finding_id)
+                .fetch_optional(c)
+                .await?;
+                one(row, finding_of)
+            })
+        })
+        .await?;
+    Ok(Json(found))
 }
 
 #[utoipa::path(

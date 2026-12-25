@@ -326,6 +326,45 @@ async fn findings_come_newest_first_a_page_at_a_time() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_finding_is_found_by_its_file_its_rule_and_how_sure_it_is() {
+    let ci = Ci::start().await;
+    let (_, handle) = ci.source("acme/api").await;
+    let token = ci.token(&handle, "acme/api", "42");
+    let mut sure = found(PRINT);
+    sure["confidence"] = json!("high");
+    sure["path"] = json!("deploy/Prod_100%.env");
+    ci.report(&handle, &token, json!([sure, found(OTHER)]))
+        .await
+        .expect(StatusCode::OK);
+    let count = async |query: &str| ci.findings(query).await.len();
+    assert_eq!(count("?confidence=high").await, 1);
+    assert_eq!(count("?confidence=low").await, 0);
+    assert_eq!(count("?search=PROD_1").await, 1);
+    // No character of it is a pattern.
+    assert_eq!(count("?search=prod%25100").await, 0);
+    assert_eq!(count("?search=aws-access").await, 2);
+    assert_eq!(count("?search=%20").await, 2);
+    assert_eq!(count("?search=main.rs&confidence=medium").await, 1);
+    let alice = || ci.w.as_("alice").org(ci.org);
+    alice()
+        .get(&format!("/v1/scan/findings?search={}", "a".repeat(201)))
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+
+    let listed = &ci.findings("?confidence=high").await[0];
+    let one = format!("/v1/scan/findings/{}", listed["id"].as_str().unwrap());
+    assert_eq!(&alice().get(&one).await.expect(StatusCode::OK).body, listed);
+    ci.w.as_("carol")
+        .post("/v1/orgs", json!({ "name": "Other" }))
+        .await
+        .expect(StatusCode::CREATED);
+    ci.w.as_("carol")
+        .get(&one)
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_the_repositorys_own_job_is_believed() {
     let ci = Ci::start().await;
     let (id, handle) = ci.source("acme/api").await;
@@ -529,6 +568,13 @@ async fn a_member_sees_and_changes_nothing() {
     let bob = || ci.w.as_("bob").org(ci.org);
     for uri in ["/v1/scan/sources", "/v1/scan/findings", "/v1/scan/settings"] {
         bob().get(uri).await.expect(StatusCode::FORBIDDEN);
+    }
+    let listed = ci.findings("").await;
+    for f in &listed {
+        bob()
+            .get(&format!("/v1/scan/findings/{}", f["id"].as_str().unwrap()))
+            .await
+            .expect(StatusCode::FORBIDDEN);
     }
     bob()
         .post("/v1/scan/sources", json!({ "name": "acme/web" }))

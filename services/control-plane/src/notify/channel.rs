@@ -12,7 +12,7 @@
 use uuid::Uuid;
 
 use super::fanout::{self, Users};
-use super::{ActorType, Described, Kind, Payload, email};
+use super::{ActorType, Described, Kind, Payload, PayloadActor, email};
 use crate::db::sql::{self, PgConnection, Row};
 
 /// What a channel's events are chosen by.
@@ -117,10 +117,7 @@ impl Notice {
     pub fn without_names(mut self) -> Self {
         let p = &mut self.payload;
         // Locksmith itself is nobody's name.
-        if p.actor
-            .as_ref()
-            .is_some_and(|a| a.kind != ActorType::Service)
-        {
+        if p.actor.as_ref().is_some_and(|a| !is_locksmith(a)) {
             p.actor = None;
         }
         p.object_name = match p.kind {
@@ -137,6 +134,11 @@ impl Notice {
         p.host = None;
         self
     }
+}
+
+/// Whether Locksmith itself acted, not a service account, which has a row.
+fn is_locksmith(a: &PayloadActor) -> bool {
+    a.kind == ActorType::Service && Uuid::try_parse(&a.id).is_err()
 }
 
 /// What one [`read`] found.
@@ -287,7 +289,8 @@ pub fn details(p: &Payload) -> Vec<(&'static str, &str)> {
     let actor = p.actor.as_ref().and_then(|a| match a.kind {
         ActorType::Agent => Some(("Agent", a.name.as_str())),
         ActorType::User => Some(("By", a.name.as_str())),
-        ActorType::Service => None,
+        ActorType::Service if is_locksmith(a) => None,
+        ActorType::Service => Some(("Service account", a.name.as_str())),
     });
     let object = p
         .object_name
@@ -310,7 +313,6 @@ pub fn action(p: &Payload, console_url: Option<&str>) -> Option<(&'static str, S
 
 #[cfg(test)]
 mod tests {
-    use super::super::PayloadActor;
     use super::*;
 
     fn notice(kind: Kind) -> Notice {
@@ -402,10 +404,22 @@ mod tests {
     #[test]
     fn locksmith_is_named_even_when_names_are_not() {
         let mut n = notice(Kind::AgentsPaused);
-        n.payload.actor.as_mut().unwrap().kind = ActorType::Service;
+        n.payload.actor = Some(PayloadActor {
+            kind: ActorType::Service,
+            id: "system".into(),
+            name: "Locksmith".into(),
+        });
         let p = n.without_names().payload;
         assert!(describe(&p).body.starts_with("Locksmith paused"));
         assert!(details(&p).is_empty());
+
+        // A service account has a name of its own.
+        let mut n = notice(Kind::AgentsPaused);
+        let account = n.payload.actor.as_mut().unwrap();
+        account.kind = ActorType::Service;
+        account.id = Uuid::now_v7().to_string();
+        assert_eq!(details(&n.payload)[0], ("Service account", "NAME-actor"));
+        assert_eq!(n.without_names().payload.actor, None);
     }
 
     #[test]

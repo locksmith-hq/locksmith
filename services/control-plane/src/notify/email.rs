@@ -17,7 +17,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::mailer::{InlineImage, OutboundMail};
-use super::{ActorType, Described, Kind, Level, Payload, describe};
+use super::{Described, Kind, Level, Payload, describe};
 
 const TEMPLATE: &str = include_str!("email_template.json");
 /// What the button says when nothing more exact fits.
@@ -604,10 +604,7 @@ fn message_for(
     } = describe(p);
     let href = console_link(console_url, &p.link);
     let when = when(&p.occurred_at, time_zone);
-    let by = p.actor.as_ref().map(|a| match a.kind {
-        ActorType::Service => "Locksmith",
-        _ => a.name.as_str(),
-    });
+    let by = p.actor.as_ref().map(|a| a.name.as_str());
     let mut rows: Vec<(String, String)> = workspace_row
         .map(|w| ("Workspace".to_owned(), w.to_owned()))
         .into_iter()
@@ -670,7 +667,7 @@ fn message_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notify::PayloadActor;
+    use crate::notify::{ActorType, PayloadActor};
 
     #[derive(Deserialize)]
     struct Input {

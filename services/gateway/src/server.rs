@@ -337,6 +337,13 @@ pub async fn prepare_with(
         unwrapper: shared.unwrapper.clone(),
         fixed_org: config.bindings.as_ref().map(|b| b.org_id),
     });
+    // Service accounts: the control plane asks this gateway to seal the secrets a CI job reads to that job.
+    let read_rewrap = crate::read_rewrap::router(crate::read_rewrap::ReadRewrapState {
+        control_plane: control_plane.clone(),
+        unwrapper: shared.unwrapper.clone(),
+        tokens: Arc::new(AgentAuth::any_org(jwks.clone(), JwksSettings::default())),
+        fixed_org: config.bindings.as_ref().map(|b| b.org_id),
+    });
     // Restore this version: the control plane asks this gateway to re-seal an older value as the newest version.
     let restores = crate::version_restore::router(crate::version_restore::RestoreState {
         control_plane: control_plane.clone(),
@@ -485,6 +492,7 @@ pub async fn prepare_with(
             router
                 .merge(rewrap)
                 .merge(cluster_rewrap)
+                .merge(read_rewrap)
                 .merge(restores)
                 .merge(scan_match)
                 .merge(pki)

@@ -48,6 +48,8 @@ fields = [
 [native]
 # No picker for the environment: a picker runs before the repository it belongs to is known.
 options = ["repository"]
+# For a service account's trust: the repositories by their number, and one repository's environments.
+lists = ["repository_id", "environment"]
 
 [limits]
 # GitHub allows about 80 content-creating requests a minute; writes are kept a second apart.

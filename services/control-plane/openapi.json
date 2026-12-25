@@ -6551,6 +6551,14 @@
         ],
         "type": "object"
       },
+      "LeftOut": {
+        "enum": [
+          "no_value",
+          "cloud_role",
+          "dynamic"
+        ],
+        "type": "string"
+      },
       "Level": {
         "description": "How urgent an item reads: `urgent` needs someone now, `action` may need someone, `info` is\nfor the record.",
         "enum": [
@@ -10948,6 +10956,41 @@
         ],
         "type": "object"
       },
+      "NewServiceAccountGrant": {
+        "additionalProperties": false,
+        "properties": {
+          "environment_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When it ends (RFC 3339): in the future, and at most 6 months from now, which is also what an omitted one means.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "includes_restricted": {
+            "description": "Also the environment's restricted secrets, which are left out otherwise. Only without `secret_id`: a secret that\nis named is always covered.",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "secret_id": {
+            "description": "One secret of the environment. Omit for every secret of it, later ones included.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "project_id",
+          "environment_id"
+        ],
+        "type": "object"
+      },
       "NewShare": {
         "additionalProperties": false,
         "properties": {
@@ -14371,6 +14414,84 @@
         ],
         "type": "object"
       },
+      "ReadConfirmation": {
+        "additionalProperties": false,
+        "description": "Which versions the gateway is about to seal, for whom.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReadVersion"
+            },
+            "type": "array"
+          },
+          "service_account_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "trust_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_account_id",
+          "trust_id",
+          "items"
+        ],
+        "type": "object"
+      },
+      "ReadSecret": {
+        "description": "One secret's newest value. Only the holder of the private key can open it.",
+        "properties": {
+          "bind_ref": {
+            "description": "What the value is bound to, for the envelope. Not a public id.",
+            "type": "string"
+          },
+          "ciphertext": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wrapped_dek": {
+            "description": "The value's data key, sealed to the job's public key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "bind_ref",
+          "version",
+          "ciphertext",
+          "wrapped_dek"
+        ],
+        "type": "object"
+      },
+      "ReadVersion": {
+        "additionalProperties": false,
+        "description": "One version of a secret.",
+        "properties": {
+          "secret_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "version": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "secret_id",
+          "version"
+        ],
+        "type": "object"
+      },
       "RecoveryCodes": {
         "description": "The recovery codes of an authenticator just turned on. No `Debug`.",
         "properties": {
@@ -15424,6 +15545,22 @@
         ],
         "type": "object"
       },
+      "SecretLeftOut": {
+        "description": "A secret the account may read but which has nothing to give.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/LeftOut"
+          }
+        },
+        "required": [
+          "name",
+          "reason"
+        ],
+        "type": "object"
+      },
       "SecretUsage": {
         "properties": {
           "breaks": {
@@ -15789,6 +15926,75 @@
         ],
         "type": "object"
       },
+      "ServiceAccountGrant": {
+        "description": "The values of one secret, or of every secret of one environment, which a service account may read.",
+        "properties": {
+          "active": {
+            "description": "Not expired.",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "example": "sag_4Hq2Lm8Xw1Zt9B",
+            "type": "string"
+          },
+          "includes_restricted": {
+            "description": "Whether the environment's restricted secrets come with it.",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "secret_id": {
+            "description": "The one secret; null for every secret of the environment, later ones included.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "environment_id",
+          "includes_restricted",
+          "created_at",
+          "expires_at",
+          "active"
+        ],
+        "type": "object"
+      },
+      "ServiceAccountGrants": {
+        "description": "Every grant of a service account on the projects the caller manages.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountGrant"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ServiceAccountName": {
         "additionalProperties": false,
         "description": "The one thing a caller chooses about the account itself.",
@@ -15800,6 +16006,66 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "ServiceAccountRead": {
+        "additionalProperties": false,
+        "properties": {
+          "environment": {
+            "description": "The environment's name or its id (`env_...`).",
+            "type": "string"
+          },
+          "project": {
+            "description": "The project's name or its id (`prj_...`).",
+            "type": "string"
+          },
+          "public_key": {
+            "description": "The X-Wing public key, in base64, that the token was made for.",
+            "type": "string"
+          },
+          "secrets": {
+            "description": "The names of the secrets, at most 100. Omit for every secret of the environment the account may read.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "project",
+          "environment",
+          "public_key"
+        ],
+        "type": "object"
+      },
+      "ServiceAccountSecrets": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReadSecret"
+            },
+            "type": "array"
+          },
+          "left_out": {
+            "description": "Only for a whole environment: a secret asked for by name that has no value to give refuses the read.",
+            "items": {
+              "$ref": "#/components/schemas/SecretLeftOut"
+            },
+            "type": "array"
+          },
+          "org_ref": {
+            "description": "What the values are bound to, for the envelope. Not a public id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "org_ref",
+          "items",
+          "left_out"
         ],
         "type": "object"
       },
@@ -17394,6 +17660,12 @@
         "in": "header",
         "name": "x-locksmith-dev-org",
         "type": "apiKey"
+      },
+      "service_account": {
+        "bearerFormat": "JWT",
+        "description": "A service account token from POST /v1/service-account-tokens: a CI job or a server, for 15 minutes.",
+        "scheme": "bearer",
+        "type": "http"
       },
       "service_token": {
         "description": "Gateway service token (LOCKSMITH_GATEWAY_SERVICE_TOKEN); the org is named in the X-Locksmith-Org header.",
@@ -21770,6 +22042,127 @@
           }
         ],
         "summary": "Store a data key re-sealed to the environment's X-Wing key (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/service-account-reads/confirm": {
+      "post": {
+        "operationId": "confirm_service_account_read",
+        "parameters": [
+          {
+            "description": "The org the gateway acts for",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "It may read every one of them"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It may not read one of them, or it is paused or gone"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Whether a service account may read these versions, before the gateway seals them to it (gateway only)",
         "tags": [
           "internal"
         ]
@@ -27586,10 +27979,19 @@
             }
           },
           {
-            "description": "A scope field the provider lists in `options`",
+            "description": "A scope field the provider lists in `options`. For GitHub also `repository_id` (each repository by its number) and `environment` (those of `repository`)",
             "in": "path",
             "name": "field",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`owner/name`. Needed for `environment`, and for nothing else.",
+            "in": "query",
+            "name": "repository",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -27655,7 +28057,7 @@
             "dev_org": []
           }
         ],
-        "summary": "List what a sync's target field may name, through the connection (those who manage the project)",
+        "summary": "List what a sync's target field or a service account's trust may name, through the connection (those who manage the project)",
         "tags": [
           "integrations"
         ]
@@ -48095,6 +48497,101 @@
         ]
       }
     },
+    "/v1/service-account-reads": {
+      "post": {
+        "description": "Takes a service account token from `POST /v1/service-account-tokens`: one for the first use of the identity token, made with the same `public_key`. All or nothing. Each value is as it is stored, with its data key sealed to that key, so only the job can open it. Every secret read is in the audit log.",
+        "operationId": "read_service_account_secrets",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceAccountRead"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountSecrets"
+                }
+              }
+            },
+            "description": "The secrets, sealed",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No valid token, or the account is paused or its trust was removed"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The token cannot read, or the account was not given one of the secrets"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A named secret has no value to give, or the environment has more than 100"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The secrets could not be prepared; try again"
+          }
+        },
+        "security": [
+          {
+            "service_account": []
+          }
+        ],
+        "summary": "The values a service account may read, sealed to its job's key",
+        "tags": [
+          "service-accounts"
+        ]
+      }
+    },
     "/v1/service-account-tokens": {
       "post": {
         "description": "Verifies the identity token against the trust's issuer and this server's own address, checks the claims the trust pins, and returns a 15-minute token. An unknown trust, a token that is invalid or does not match, a paused account and an unreachable issuer are all the same `401`.",
@@ -48691,6 +49188,314 @@
         ]
       }
     },
+    "/v1/service-accounts/{service_account_id}/grants": {
+      "get": {
+        "operationId": "list_service_account_grants",
+        "parameters": [
+          {
+            "description": "Service account id",
+            "in": "path",
+            "name": "service_account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountGrants"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "What a service account may read, on the projects the caller manages (expired grants included)",
+        "tags": [
+          "service-accounts"
+        ]
+      },
+      "post": {
+        "description": "Takes a user signed in to the console, with a recent second step. Giving the same secret or environment again renews it and replaces what it allows.",
+        "operationId": "give_service_account_grant",
+        "parameters": [
+          {
+            "description": "Service account id",
+            "in": "path",
+            "name": "service_account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewServiceAccountGrant"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountGrant"
+                }
+              }
+            },
+            "description": "Given"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such account, project, environment or secret"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The account has too many grants"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Let a service account read one secret or a whole environment (workspace owners and admins, project admins)",
+        "tags": [
+          "service-accounts"
+        ]
+      }
+    },
+    "/v1/service-accounts/{service_account_id}/grants/{grant_id}": {
+      "delete": {
+        "operationId": "remove_service_account_grant",
+        "parameters": [
+          {
+            "description": "Service account id",
+            "in": "path",
+            "name": "service_account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Grant id",
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Stop a service account reading a secret or an environment (workspace owners and admins, project admins)",
+        "tags": [
+          "service-accounts"
+        ]
+      }
+    },
     "/v1/service-accounts/{service_account_id}/pause": {
       "delete": {
         "operationId": "resume_service_account",
@@ -48989,7 +49794,7 @@
         ]
       },
       "post": {
-        "description": "Every value is exact: a pattern is refused. A trust for a CI platform names an environment or one branch, never a repository alone.",
+        "description": "Takes a user signed in to the console, with a recent second step. Every value is exact: a pattern is refused. A trust for a CI platform names an environment or one branch, never a repository alone.",
         "operationId": "create_service_account_trust",
         "parameters": [
           {
@@ -49097,9 +49902,6 @@
         "security": [
           {
             "bearer": []
-          },
-          {
-            "dev_org": []
           }
         ],
         "summary": "Let a CI job, run or workload sign in as a service account",

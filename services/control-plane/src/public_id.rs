@@ -68,6 +68,7 @@ pub enum Kind {
     ScanSource,
     ScanFinding,
     ApiKey,
+    ServiceAccountGrant,
 }
 
 /// The kinds the API already names by public id. Each later slice adds its kinds; the audit log translates the ids
@@ -84,7 +85,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -129,6 +130,7 @@ impl Kind {
         Self::ScanSource,
         Self::ScanFinding,
         Self::ApiKey,
+        Self::ServiceAccountGrant,
     ];
 
     /// The prefix before the underscore.
@@ -178,6 +180,7 @@ impl Kind {
             Self::ScanSource => "scs",
             Self::ScanFinding => "fnd",
             Self::ApiKey => "key",
+            Self::ServiceAccountGrant => "sag",
         }
     }
 
@@ -229,6 +232,7 @@ impl Kind {
             Self::ScanSource => "scan_sources",
             Self::ScanFinding => "scan_findings",
             Self::ApiKey => "api_keys",
+            Self::ServiceAccountGrant => "service_account_grants",
         }
     }
 
@@ -469,6 +473,7 @@ mod tests {
             include_str!("../migrations/0180_service_account_trusts.sql"),
             include_str!("../migrations/0175_secret_scanning.sql"),
             include_str!("../migrations/0176_api_keys.sql"),
+            include_str!("../migrations/0182_service_account_grants.sql"),
         ];
         for k in Kind::ALL {
             // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).

@@ -902,6 +902,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "ssh_servers",
         include_str!("../migrations/0181_ssh_servers.sql"),
     ),
+    (
+        182,
+        "service account read grants",
+        include_str!("../migrations/0182_service_account_grants.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

@@ -26,7 +26,7 @@ use crate::db::Database;
 use crate::db::sql::{self, PgConnection};
 use crate::notify::email::Message;
 use crate::notify::mailer::OutboundMail;
-use crate::problem::ApiError;
+use crate::problem::{ApiError, Kind};
 
 /// Digits in a code (MF-2).
 pub const CODE_DIGITS: usize = 6;
@@ -540,6 +540,24 @@ pub async fn proven_within(
         })
     })
     .await
+}
+
+/// `403` with `why` for a session that is not the console's: a token `smith login` got sits where an agent can use it.
+/// One whose issuer does not say who it was made for passes, and still needs the code.
+pub fn from_console(
+    state: &crate::app::AppState,
+    s: &crate::auth::HumanSession,
+    why: &'static str,
+) -> Result<(), ApiError> {
+    let other = match (s.client_id.as_deref(), state.console_sessions()) {
+        (Some(id), Some(console)) => id != console.client_id(),
+        (Some(id), None) => id == "smith-cli",
+        (None, _) => false,
+    };
+    if other {
+        return Err(ApiError::new(Kind::Forbidden, why));
+    }
+    Ok(())
 }
 
 /// A step-up: `Ok` when this sign-in entered a code in the last [`STEP_UP_WITHIN`], otherwise `403`

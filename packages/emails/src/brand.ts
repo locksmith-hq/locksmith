@@ -234,15 +234,15 @@ export const imagesIn = (html: string): InlineImage[] => [
   ),
 ];
 
-const iconImg = (icon: IconName, tone: Tone) =>
+const iconImg = (icon: IconName, tone: Tone, size = ICON_SIZE) =>
   h(Img, {
     src: `cid:locksmith-${icon}-${tone}`,
-    width: ICON_SIZE,
-    height: ICON_SIZE,
+    width: size,
+    height: size,
     alt: "",
     // Without this React asks for the picture in the head as well, which means nothing in an email.
     fetchPriority: "low",
-    style: { display: "inline-block", verticalAlign: "-3px", marginRight: 6 },
+    style: { display: "inline-block", verticalAlign: "-3px", marginRight: size === ICON_SIZE ? 6 : 8 },
   });
 
 /** The small line over a title: what kind of message this is. */
@@ -276,7 +276,14 @@ export function Eyebrow({
   );
 }
 
-export function Title({ children }: { children?: ReactNode }) {
+export function Title({
+  failed = false,
+  children,
+}: {
+  /** Puts a red warning sign before the title: something is broken and stays so until someone acts. */
+  failed?: boolean | undefined;
+  children?: ReactNode;
+}) {
   return h(
     Text,
     {
@@ -290,6 +297,7 @@ export function Title({ children }: { children?: ReactNode }) {
         color: c.foreground,
       },
     },
+    failed ? iconImg("alert", "urgent", 20) : null,
     children,
   );
 }

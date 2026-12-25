@@ -31,6 +31,8 @@ const SUBJECT_MAX: usize = 200;
 #[derive(Deserialize)]
 struct Template {
     preview: Preview,
+    /// The warning sign before the title of an email about something broken.
+    failed: String,
     /// The icon of each product.
     sections: BTreeMap<String, String>,
     tones: Tones,
@@ -88,30 +90,39 @@ pub fn inline_images() -> &'static [InlineImage] {
 
 /// The pictures one email names: the logo, and its icon in its tone when it has one.
 pub fn inline_images_for(c: &Content) -> &'static [InlineImage] {
-    static WITH_ICON: OnceLock<BTreeMap<String, Vec<InlineImage>>> = OnceLock::new();
+    images(c, false)
+}
+
+/// The same, with the warning sign of an email about something broken.
+fn images(c: &Content, failed: bool) -> &'static [InlineImage] {
+    static WITH_ICON: OnceLock<BTreeMap<(String, bool), Vec<InlineImage>>> = OnceLock::new();
     let Some(icon) = &c.icon else {
         return inline_images();
     };
+    let image = |icon: &str, tone: Tone| {
+        tone.parts().icons.get(icon).map(|png| InlineImage {
+            filename: format!("{icon}-{}.png", tone.name()),
+            content_type: "image/png".to_owned(),
+            content: png.clone(),
+            content_id: icon_id(icon, tone),
+        })
+    };
     WITH_ICON
         .get_or_init(|| {
-            [Tone::Brand, Tone::Warning, Tone::Urgent]
-                .into_iter()
-                .flat_map(|tone| {
-                    tone.parts().icons.iter().map(move |(icon, png)| {
-                        let id = icon_id(icon, tone);
-                        let mut images = inline_images().to_vec();
-                        images.push(InlineImage {
-                            filename: format!("{icon}-{}.png", tone.name()),
-                            content_type: "image/png".to_owned(),
-                            content: png.clone(),
-                            content_id: id.clone(),
-                        });
-                        (id, images)
-                    })
-                })
-                .collect()
+            let mut all = BTreeMap::new();
+            for tone in [Tone::Brand, Tone::Warning, Tone::Urgent] {
+                for icon in tone.parts().icons.keys() {
+                    for failed in [false, true] {
+                        let mut v = inline_images().to_vec();
+                        v.extend(image(icon, tone));
+                        v.extend(failed.then(|| image("alert", Tone::Urgent)).flatten());
+                        all.insert((icon_id(icon, tone), failed), v);
+                    }
+                }
+            }
+            all
         })
-        .get(&icon_id(icon, c.tone))
+        .get(&(icon_id(icon, c.tone), failed))
         .map_or(inline_images(), Vec::as_slice)
 }
 
@@ -240,11 +251,11 @@ fn preview(body: &str, p: &Preview) -> (String, String) {
 
 /// The HTML of one email, with the button "Open in Locksmith".
 pub fn html(c: &Content) -> String {
-    html_with(c, OPEN, None)
+    html_with(c, OPEN, None, false)
 }
 
 /// The HTML of one email whose button says `button`, with a one-time code shown large when it has one.
-fn html_with(c: &Content, button: &str, code: Option<&str>) -> String {
+fn html_with(c: &Content, button: &str, code: Option<&str>, failed: bool) -> String {
     let t = template();
     let parts = c.tone.parts();
     let mut code_block = String::new();
@@ -277,6 +288,7 @@ fn html_with(c: &Content, button: &str, code: Option<&str>) -> String {
             ("@@LS_PREVIEW@@", &line),
             ("@@LS_ICON@@", &icon),
             ("@@LS_PRODUCT@@", &escape(&c.product)),
+            ("@@LS_FAILED@@", if failed { &t.failed } else { "" }),
             ("@@LS_TITLE@@", &escape(&c.title)),
             ("@@LS_BODY@@", &escape(&c.body)),
             ("@@LS_CODE@@", &code_block),
@@ -320,6 +332,8 @@ pub struct Message {
     pub button: &'static str,
     /// A one-time code, shown large under the body.
     pub code: Option<String>,
+    /// Something is broken and stays so until someone acts: a red warning sign before the title.
+    pub failed: bool,
 }
 
 impl Message {
@@ -330,6 +344,7 @@ impl Message {
             content,
             button,
             code: None,
+            failed: false,
         }
     }
 
@@ -397,9 +412,14 @@ impl Message {
 
     pub fn rendered(self) -> Rendered {
         Rendered {
-            html: html_with(&self.content, self.button, self.code.as_deref()),
+            html: html_with(
+                &self.content,
+                self.button,
+                self.code.as_deref(),
+                self.failed,
+            ),
             text: self.text(),
-            inline: inline_images_for(&self.content),
+            inline: images(&self.content, self.failed),
             subject: self.subject,
         }
     }
@@ -607,6 +627,18 @@ fn footer(p: &Payload) -> String {
     )
 }
 
+/// Whether an email says that something stopped working and stays so until someone acts.
+fn is_failure(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::SyncFailing
+            | Kind::RotationFailed
+            | Kind::LeaseCleanupFailed
+            | Kind::AuditStreamFailing
+            | Kind::McpServerNeedsAttention
+    )
+}
+
 fn message_for(
     p: &Payload,
     workspace: &str,
@@ -622,10 +654,12 @@ fn message_for(
     } = describe(p);
     let href = console_link(console_url, &p.link);
     let when = when(&p.occurred_at, time_zone);
-    let by = p.actor.as_ref().map(|a| match a.kind {
-        ActorType::Service => "Locksmith",
-        _ => a.name.as_str(),
-    });
+    // What Locksmith did itself needs no "By": the email comes from Locksmith.
+    let by = p
+        .actor
+        .as_ref()
+        .filter(|a| a.kind != ActorType::Service)
+        .map(|a| a.name.as_str());
     let mut rows: Vec<(String, String)> = workspace_row
         .map(|w| ("Workspace".to_owned(), w.to_owned()))
         .into_iter()
@@ -666,11 +700,12 @@ fn message_for(
         .take(SUBJECT_MAX)
         .collect();
 
+    let failed = is_failure(p.kind);
     let content = Content {
         workspace: workspace.to_owned(),
         product: product.to_owned(),
         icon: icon_for(product),
-        tone: level.into(),
+        tone: if failed { Tone::Urgent } else { level.into() },
         title,
         body,
         rows,
@@ -682,6 +717,7 @@ fn message_for(
         content,
         button: button(p.kind),
         code: None,
+        failed,
     }
 }
 
@@ -698,6 +734,8 @@ mod tests {
         action: Option<String>,
         #[serde(default)]
         code: Option<String>,
+        #[serde(default)]
+        failed: bool,
     }
 
     #[derive(Deserialize)]
@@ -713,7 +751,12 @@ mod tests {
         assert!(samples.len() >= 4);
         for s in samples {
             let button = s.input.action.as_deref().unwrap_or(OPEN);
-            let ours = html_with(&s.input.content, button, s.input.code.as_deref());
+            let ours = html_with(
+                &s.input.content,
+                button,
+                s.input.code.as_deref(),
+                s.input.failed,
+            );
             assert!(
                 ours == s.html,
                 "the filled template differs from react-email's render of {:?}",
@@ -743,6 +786,45 @@ mod tests {
         assert!(mail.inline[1].content.starts_with("iVBOR"));
         assert!(mail.html.contains("cid:locksmith-relay-urgent"));
         assert!(!mail.html.contains("@@LS_"));
+    }
+
+    #[test]
+    fn a_failure_shows_a_red_sign_and_what_locksmith_did_names_nobody() {
+        let failing = Payload {
+            kind: Kind::SyncFailing,
+            actor: Some(PayloadActor {
+                kind: ActorType::Service,
+                id: "s1".into(),
+                name: "Locksmith".into(),
+            }),
+            object_name: Some("Vercel".into()),
+            ..paused()
+        };
+        let mail = message(&failing, "Acme", None, None);
+        assert_eq!(mail.content.tone, Tone::Urgent);
+        assert!(mail.content.rows.iter().all(|(label, _)| label != "By"));
+        // Red, but not a call to act at once: the subject stays as it is.
+        assert_eq!(mail.subject, "A sync to Vercel is failing");
+        let mail = mail.rendered();
+        let ids: Vec<&str> = mail.inline.iter().map(|i| i.content_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "locksmith-logo",
+                "locksmith-key-urgent",
+                "locksmith-alert-urgent"
+            ]
+        );
+        assert_eq!(mail.html.matches("cid:locksmith-alert-urgent").count(), 1);
+
+        let paused = message(&paused(), "Acme", None, None);
+        assert!(
+            paused
+                .content
+                .rows
+                .contains(&("By".into(), "dana@acme.test".into()))
+        );
+        assert!(!paused.rendered().html.contains("locksmith-alert"));
     }
 
     #[test]

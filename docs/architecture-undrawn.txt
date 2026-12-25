@@ -17,3 +17,4 @@ packages/emails             react-email templates rendered by the mailer
 packages/integrations       catalog of how each IDE and agent framework connects over MCP (drawn as integrations/*)
 packages/service-catalog    known services: a saved key's prefix picks its relay binding before sealing
 packages/tsconfig           shared TypeScript compiler settings
+crates/ls-ssh               SSH logins for agents: key formats and the checks before one is signed; no binary links it yet, drawn with the gateway route that will

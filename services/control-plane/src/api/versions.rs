@@ -25,6 +25,7 @@ use crate::auth::OrgBinding;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::kms::DekWrapper;
 use crate::problem::{ApiError, Kind};
+use crate::project_access::Access;
 use crate::secret_changes::{self, Ask, Place, Written};
 
 /// Metadata of one stored version. Never carries the value or any key material.
@@ -138,6 +139,42 @@ async fn require_secret(
     .await
 }
 
+/// `404` unless the caller may see that the secret exists.
+pub(super) async fn require_readable(
+    c: &mut PgConnection,
+    access: &Access,
+    project_id: Uuid,
+    environment_id: Uuid,
+    secret_id: Uuid,
+) -> Result<(), ApiError> {
+    let reach = access.require_open(c, project_id).await?;
+    // Through grants only, just the granted secrets exist (PK-2).
+    if reach.granted_only(project_id)
+        && reach
+            .granted(project_id, environment_id, secret_id)
+            .is_none()
+    {
+        return Err(ApiError::not_found());
+    }
+    require_secret(c, project_id, environment_id, secret_id, false).await
+}
+
+/// The secret's version a client named `client_ref` when it wrote it.
+pub(super) async fn named(
+    c: &mut PgConnection,
+    secret_id: Uuid,
+    client_ref: &str,
+) -> Result<Option<SecretVersion>, ApiError> {
+    let row = sql::query(
+        "SELECT version, key_id, created_at FROM secret_versions WHERE secret_id = $1 AND client_ref = $2",
+    )
+    .bind(secret_id)
+    .bind(client_ref)
+    .fetch_optional(c)
+    .await?;
+    Ok(row.map(|r| from_row(secret_id, &r)).transpose()?)
+}
+
 /// A dynamic secret and a cloud role have no stored value, so they take no version (`409`). The caller holds the
 /// secret's row lock; the trigger of migrations 0136 and 0161 is the guard behind this one.
 pub(crate) async fn refuse_valueless(
@@ -165,6 +202,8 @@ pub(crate) struct Sealed {
     pub ciphertext: Vec<u8>,
     pub wrapped_dek: Vec<u8>,
     pub key_id: String,
+    /// The client's own name for this write, checked by [`super::sealed::check`].
+    pub client_ref: Option<String>,
 }
 
 /// Store a secret's next version and say in the ledger who saved it, in the caller's transaction: a failed append rolls
@@ -179,8 +218,8 @@ pub(crate) async fn store(
 ) -> Result<SecretVersion, ApiError> {
     let number = u32::try_from(sealed.version).map_err(|_| ApiError::bare(Kind::Internal))?;
     let row = sql::query(
-        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id) \
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING version, key_id, created_at",
+        "INSERT INTO secret_versions (org_id, secret_id, version, ciphertext, wrapped_dek, key_id, client_ref) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING version, key_id, created_at",
     )
     .bind(org_id)
     .bind(secret_id)
@@ -188,6 +227,7 @@ pub(crate) async fn store(
     .bind(sealed.ciphertext)
     .bind(sealed.wrapped_dek)
     .bind(sealed.key_id)
+    .bind(sealed.client_ref)
     .fetch_one(&mut *c)
     .await?;
     let version = from_row(secret_id, &row)?;
@@ -311,6 +351,7 @@ pub async fn create(
                         wrapped_dek,
                         key_id,
                         service: None,
+                        client_ref: None,
                     };
                     return Ok(Written::Held(secret_changes::hold(c, org, at, ask).await?));
                 }
@@ -319,6 +360,7 @@ pub async fn create(
                     ciphertext,
                     wrapped_dek,
                     key_id,
+                    client_ref: None,
                 };
                 let version = store(c, org_id, actor, secret_id, sealed).await?;
                 Ok::<_, ApiError>(Written::Done(version))
@@ -365,16 +407,7 @@ pub async fn list(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let reach = access.require_open(c, project_id).await?;
-                // Through grants only, just the granted secrets exist (PK-2).
-                if reach.granted_only(project_id)
-                    && reach
-                        .granted(project_id, environment_id, secret_id)
-                        .is_none()
-                {
-                    return Err(ApiError::not_found());
-                }
-                require_secret(c, project_id, environment_id, secret_id, false).await?;
+                require_readable(c, &access, project_id, environment_id, secret_id).await?;
                 // The newest first, so a cut keeps the newest; answered oldest first.
                 let mut rows = sql::query(
                     "SELECT version, key_id, created_at \

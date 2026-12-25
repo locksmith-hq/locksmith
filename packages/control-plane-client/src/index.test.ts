@@ -299,6 +299,18 @@ describe("console client", () => {
     for (const [, url] of sent) expect(url).not.toContain(inviteCreated.token);
   });
 
+  it("reads and changes which differences between environments are on purpose", async () => {
+    const dev = { environment_id: "e1", compared: true, not_needed: ["KEY"] };
+    const f = stub(json({ environments: [dev] }), json(dev));
+    const c = createClient("org", "http://x", () => "tok");
+    expect(await c.getEnvironmentComparison("p1")).toEqual({ environments: [dev] });
+    expect(await c.updateEnvironmentComparison("p1", "e1", { not_needed: ["KEY"] })).toEqual(dev);
+    expect(f.mock.calls.map((a) => [(a[1] as RequestInit).method, a[0], (a[1] as RequestInit).body])).toEqual([
+      ["GET", "http://x/v1/projects/p1/comparison", undefined],
+      ["PATCH", "http://x/v1/projects/p1/environments/e1/comparison", '{"not_needed":["KEY"]}'],
+    ]);
+  });
+
   it("turns a refused member action into an ApiError with the status", async () => {
     stub(json(forbidden, 403), json(notFound, 404), json(lastOwner, 409));
     const c = createClient("org", "http://x", () => "tok");

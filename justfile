@@ -358,7 +358,7 @@ e2e *args:
     #!/usr/bin/env bash
     set -euo pipefail
     stack=dev
-    case "${1:-}" in dev|selfhost|upgrade|docs|sample) stack=$1; shift ;; esac
+    case "${1:-}" in dev|selfhost|upgrade|docs|sample|emails) stack=$1; shift ;; esac
     on=()
     if [ "$stack:${1:-}" = dev:on ]; then on=(--on "${2:?cloud, onprem or dev}"); shift 2; set -- "${@:-quick}"; fi
     case "$stack:${1:-}" in
@@ -370,6 +370,7 @@ e2e *args:
       upgrade) exec bash scripts/upgrade-smoke.sh --from "${1:?release to upgrade from}" --to "${2:-smoke}" ;;
       docs) cd tests/playwright && E2E_STACK=docs exec npx playwright test --project=docs "$@" ;;
       sample) cd tests/playwright && E2E_STACK=sample exec npx playwright test --project=forms "$@" ;;
+      emails) cd tests/playwright && E2E_STACK=emails exec npx playwright test --project=emails "$@" ;;
     esac
 
 # Fetch and build everything `just e2e` needs (images, crates, Chromium) while online, so later runs work offline.
@@ -392,6 +393,14 @@ e2e-docs *args:
 # Every form modal of the console fits without scrolling (AGENTS.md, UI rules).
 e2e-forms *args:
     just e2e sample "$@"
+
+# Every email the API sends, each wording, in a browser: computer and phone, light and dark.
+e2e-emails *args:
+    just e2e emails "$@"
+
+# Write every email as a page to look at (target/emails/index.html). Extra catalogs add a private build's emails.
+emails *args:
+    npm run -s preview -w @locksmith/emails -- "$@"
 
 e2e-upgrade from to="smoke":
     just e2e upgrade {{from}} {{to}}

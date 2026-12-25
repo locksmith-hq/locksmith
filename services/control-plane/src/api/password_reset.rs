@@ -31,8 +31,7 @@ use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row as _};
 use crate::invite_token::{InviteToken, PresentedInvite, TokenHash};
 use crate::issuer_admin::IssuerAdminError;
-use crate::notify::email::{self, Content, Tone};
-use crate::notify::mailer::OutboundMail;
+use crate::notify::email::Message;
 use crate::problem::{ApiError, Kind};
 
 /// How long a link an owner or admin made works.
@@ -358,7 +357,8 @@ async fn email_link(
     if !stored {
         return Ok(());
     }
-    let mail = reset_mail(&to, console, token.link_text());
+    let mail = reset_mail(console, token.link_text())
+        .to(&to, format!("password-reset-{}", Uuid::now_v7()));
     mailer
         .send(&mail)
         .await
@@ -476,7 +476,11 @@ pub async fn reset(
         .await?;
     // Tell the user, so a password changed through a link someone else made does not go unnoticed.
     if let (Some(mailer), Some(to)) = (state.mailer().cloned(), email)
-        && let Err(e) = mailer.send(&changed_mail(&to, user_id)).await
+        && let mail = changed_mail().to(
+            &to,
+            format!("password-changed-{user_id}-{}", Uuid::now_v7()),
+        )
+        && let Err(e) = mailer.send(&mail).await
     {
         tracing::warn!(user_id = %user_id, error.type = e.code.as_str(), "password changed email not sent");
     }
@@ -494,63 +498,28 @@ const FOOTER: &str = "Locksmith sent this because someone asked to reset the pas
                       not you, ignore this email: your password stays as it is.";
 
 /// The email with the reset link, in the branded template.
-fn reset_mail(to: &str, console: &str, token: &str) -> OutboundMail {
+pub(crate) fn reset_mail(console: &str, token: &str) -> Message {
     let link = format!("{}/#/reset/{token}", console.trim_end_matches('/'));
     let minutes = EMAILED_LINK_LIFE.whole_minutes();
-    let title = "Reset your Locksmith password".to_owned();
-    let body =
-        format!("Open this link to choose a new password. It works once, for {minutes} minutes.");
-    let html = email::html(&Content {
-        workspace: "Locksmith".to_owned(),
-        product: "Password reset".to_owned(),
-        icon: None,
-        tone: Tone::Brand,
-        title: title.clone(),
-        body: body.clone(),
-        rows: Vec::new(),
-        href: Some(link.clone()),
-        footer: FOOTER.to_owned(),
-    });
-    let text =
-        format!("Locksmith · Password reset\n\n{title}\n\n{body}\n\n{link}\n\n--\n{FOOTER}\n");
-    OutboundMail {
-        to: to.to_owned(),
-        subject: title,
-        html,
-        text,
-        idempotency_key: format!("password-reset-{}", Uuid::now_v7()),
-        inline: email::inline_images(),
-    }
+    Message::account(
+        "Password reset",
+        "Reset your Locksmith password",
+        &format!("Open this link to choose a new password. It works once, for {minutes} minutes."),
+        FOOTER,
+    )
+    .with_button("Choose a new password", Some(link))
 }
 
 const CHANGED_FOOTER: &str = "Locksmith sent this because the password of this account was changed with a reset link. \
                               If it was not you, ask your workspace owner to make you a new reset link at once.";
 
 /// The email that tells a member their password was changed.
-fn changed_mail(to: &str, user: Uuid) -> OutboundMail {
-    let title = "Your Locksmith password was changed".to_owned();
-    let body = "The password of your Locksmith account was just changed with a reset link, and you were signed out \
-                everywhere."
-        .to_owned();
-    let html = email::html(&Content {
-        workspace: "Locksmith".to_owned(),
-        product: "Password changed".to_owned(),
-        icon: None,
-        tone: Tone::Brand,
-        title: title.clone(),
-        body: body.clone(),
-        rows: Vec::new(),
-        href: None,
-        footer: CHANGED_FOOTER.to_owned(),
-    });
-    let text =
-        format!("Locksmith · Password changed\n\n{title}\n\n{body}\n\n--\n{CHANGED_FOOTER}\n");
-    OutboundMail {
-        to: to.to_owned(),
-        subject: title,
-        html,
-        text,
-        idempotency_key: format!("password-changed-{user}-{}", Uuid::now_v7()),
-        inline: email::inline_images(),
-    }
+pub(crate) fn changed_mail() -> Message {
+    Message::account(
+        "Password changed",
+        "Your Locksmith password was changed",
+        "The password of your Locksmith account was just changed with a reset link, and you were signed out \
+         everywhere.",
+        CHANGED_FOOTER,
+    )
 }

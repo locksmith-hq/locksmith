@@ -541,7 +541,10 @@ pub async fn give_pass(
         .await?;
     // The member hears of it too, so a pass they did not ask for does not go unnoticed.
     if let (Some(mailer), Some(to)) = (state.mailer().cloned(), email) {
-        let mail = second_step::pass_mail(&to, member);
+        let mail = second_step::pass_mail().to(
+            &to,
+            format!("sign-in-pass-{member}-{}", uuid::Uuid::now_v7()),
+        );
         if let Err(e) = mailer.send(&mail).await {
             tracing::warn!(error.type = e.code.as_str(), "sign-in pass email not sent");
         }

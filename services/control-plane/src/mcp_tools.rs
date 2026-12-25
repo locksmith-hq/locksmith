@@ -776,6 +776,7 @@ async fn create_project(
         crate::api::extract::ApiJson(projects::NewProject {
             name: a.name,
             description: a.description,
+            with_default_environments: true,
         }),
     )
     .await?;
@@ -985,15 +986,14 @@ async fn may_hand_on(
     }
 }
 
-/// Register an agent identity as the person. Its enrollment secret is dropped here: a user makes a new one in the
-/// console.
+/// Register an agent identity as the person, with no enrollment secret: a user makes one in the console.
 async fn create_agent(
     state: &AppState,
     principal: &McpPrincipal,
     a: NewAgentArgs,
 ) -> Result<Value, ApiError> {
     let org = org_of(state, principal).await?;
-    let (agent, _dropped) = agents::register(
+    let (agent, _none) = agents::register(
         state,
         org,
         agents::NewAgent {
@@ -1001,6 +1001,7 @@ async fn create_agent(
             description: a.description,
             expires_at: None,
             allowed_cidrs: Vec::new(),
+            with_enrollment_secret: false,
         },
     )
     .await?;

@@ -6,7 +6,7 @@ use regex::Regex;
 use std::ops::Range;
 use std::sync::OnceLock;
 
-const RULES: &[(&str, &str)] = &[
+pub(crate) const RULES: &[(&str, &str)] = &[
     ("aws-access-key-id", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
     ("github-token", r"\bgh[pousr]_[A-Za-z0-9]{36,255}\b"),
     (

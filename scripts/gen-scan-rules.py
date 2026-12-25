@@ -73,6 +73,15 @@ LEAVE_OUT = {
     "kingfisher.pubnub.1": "made to be public",
 }
 
+# What stands after a command or a name, whatever it looks like: a value with no format cannot be a sure find.
+ANY_VALUE = {
+    "cisco-enable-password", "cisco-pac-key", "curl-auth-user", "netrc-credentials", "snmp-read-write-community-string",
+    "sql-account-creation-with-password", "windows-unattend-xml-administrator-password",
+    "windows-unattend-xml-autologon-password",
+}
+# "enable password authentication" is prose.
+REFUSE = {"cisco-enable-password": ["^[A-Za-z][a-z]+[.,:;]?$"]}
+
 
 def for_rust(pattern):
     """Go reads a `{` that starts no repetition as itself; Rust wants it escaped."""
@@ -244,6 +253,9 @@ def main():
         r["keywords"] = f["words"]
         rules.append(r)
     for r in rules:
+        if r["id"] in ANY_VALUE:
+            r["confidence"] = "medium"
+        r["refuse"] = REFUSE.get(r["id"], []) + r.get("refuse", [])
         for k in ("entropy", "require", "refuse"):
             if not r.get(k):
                 r.pop(k, None)

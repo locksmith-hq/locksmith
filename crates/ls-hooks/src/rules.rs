@@ -215,13 +215,20 @@ impl Rule {
     }
 }
 
-/// Adds what no hit before it covers: one value, one finding, named by the surest rule.
+impl Hit {
+    pub(crate) fn overlaps(&self, other: &Hit) -> bool {
+        self.at.start < other.at.end && other.at.start < self.at.end
+    }
+}
+
+/// Adds each of `found`: one value, one finding, named by the surest rule, and by the first of two as sure.
 fn add(out: &mut Vec<Hit>, found: Vec<Hit>) {
     for f in found {
-        if !out
+        if out
             .iter()
-            .any(|o| o.at.start < f.at.end && f.at.start < o.at.end)
+            .all(|o| !o.overlaps(&f) || o.confidence < f.confidence)
         {
+            out.retain(|o| !o.overlaps(&f));
             out.push(f);
         }
     }
@@ -400,6 +407,32 @@ mod tests {
     }
 
     #[test]
+    fn a_guess_does_not_hide_a_surer_rule() {
+        use base64::Engine;
+        let coded = base64::engine::general_purpose::STANDARD.encode(github());
+        let text = format!("data:\n  password: {coded}\n");
+        for path in ["k8s/secret.yaml", "tests/secret.yaml"] {
+            let hits = find(path, &text);
+            assert_eq!(hits.len(), 1, "{hits:?}");
+            assert_eq!(hits[0].rule, "github-token");
+            assert_eq!(hits[0].confidence, Confidence::High, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_word_after_a_command_is_prose() {
+        for text in [
+            "enable password authentication",
+            "enable secret scanning",
+            "enable password Protection.",
+        ] {
+            assert!(names("README.md", text).is_empty(), "{text}");
+        }
+        let real = format!("enable secret 9 $9${}\n", noise(ALNUM, 40));
+        assert_eq!(names("router.conf", &real), ["cisco-enable-password"]);
+    }
+
+    #[test]
     fn a_value_that_only_looks_the_part_is_left_out() {
         // Too regular, no digit, a template.
         for v in [
@@ -441,5 +474,36 @@ mod tests {
         let text = format!("GITEA_TOKEN={key}\n{}\n", github());
         assert_eq!(names("web/package-lock.json", &text), ["github-token"]);
         assert_eq!(names("web/package.json", &text).len(), 2);
+    }
+
+    /// The console's Rules page lists what `smith scan` can report. `UPDATE_RULES=1` writes the list.
+    #[test]
+    fn the_console_lists_every_rule() {
+        let known: std::collections::BTreeSet<&str> = rules()
+            .rules
+            .iter()
+            .filter(|r| !r.part)
+            .map(|r| r.id.as_str())
+            .chain(generic::RULES.iter().map(|(id, _)| *id))
+            .chain([
+                guess::PASSWORD,
+                guess::SECRET,
+                guess::URL,
+                guess::HEADER,
+                guess::JWT,
+            ])
+            .collect();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../apps/web/src/console/pages/scan-rules.json"
+        );
+        let list = format!("[\n  \"{}\"\n]\n", Vec::from_iter(known).join("\",\n  \""));
+        if std::env::var_os("UPDATE_RULES").is_some() {
+            std::fs::write(path, &list).unwrap();
+        }
+        assert!(
+            std::fs::read_to_string(path).unwrap_or_default() == list,
+            "run UPDATE_RULES=1 cargo test -p ls-hooks the_console_lists_every_rule"
+        );
     }
 }

@@ -370,7 +370,11 @@ impl Rule {
                 .iter()
                 .any(|m| m.eq_ignore_ascii_case(call.method)))
             && (self.hosts.is_empty() || self.hosts.iter().any(|h| host_matches(h, call.host)))
-            && (self.paths.is_empty() || self.paths.iter().any(|p| path_matches(p, call.path)))
+            && (self.paths.is_empty()
+                || self
+                    .paths
+                    .iter()
+                    .any(|p| path_matches(p, call.path, self.effect)))
     }
 }
 
@@ -411,8 +415,8 @@ fn host_matches(pattern: &str, host: &str) -> bool {
 }
 
 /// `path` is already canonical (see [`canonical_path`]); the pattern is put in the same form here.
-fn path_matches(pattern: &str, path: &str) -> bool {
-    match canonical_pattern(pattern) {
+fn path_matches(pattern: &str, path: &str, effect: Effect) -> bool {
+    match canonical_pattern(pattern).or_else(|| stored_pattern(pattern, effect)) {
         Some(Pattern::Exact(p)) => path == p,
         Some(Pattern::Prefix(prefix)) => {
             // `/v1/charges/*` also covers `/v1/charges`, which a trailing `/` would otherwise lose.
@@ -429,6 +433,20 @@ fn path_matches(pattern: &str, path: &str) -> bool {
 enum Pattern {
     Exact(String),
     Prefix(String),
+}
+
+/// How a pattern [`path_pattern_ok`] refuses today, but once saved, is read: a rule that protects something never stops.
+fn stored_pattern(pattern: &str, effect: Effect) -> Option<Pattern> {
+    let Some(prefix) = pattern.strip_suffix('*') else {
+        // Up to its `?` or `#`, as the path of a call is.
+        return canonical_path(pattern).map(Pattern::Exact);
+    };
+    // Cut inside an escape (`/a/%2*`): everything before it is held back, and nothing more is allowed.
+    let cut = prefix.rfind('%').filter(|at| prefix.len() - at < 3)?;
+    match effect {
+        Effect::Allow => None,
+        Effect::Approve | Effect::Deny => canonical_pattern(&format!("{}*", &prefix[..cut])),
+    }
 }
 
 /// `None` for a pattern no call can match: a `?` or `#`, or a path [`canonical_path`] refuses.
@@ -654,6 +672,40 @@ mod tests {
             .unwrap();
             assert!(l.validate().is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_stored_rule_that_can_no_longer_be_saved_still_protects() {
+        for (rule, path) in [
+            ("/files/%2*", "/files/%20x"),
+            ("/files/%2*", "/files/+x"),
+            ("/files/%*", "/files/%C3%A9"),
+            ("/files?x=1", "/files"),
+            ("/files#x", "/files/"),
+        ] {
+            for effect in ["deny", "approve"] {
+                let l = limits(serde_json::json!({"v": 1, "rules": [
+                    {"paths": [rule], "effect": effect},
+                    {"effect": "allow"},
+                ]}));
+                assert!(l.validate().is_err(), "{rule}");
+                assert!(
+                    !matches!(
+                        l.decide(call("GET", "h.example.com", path)),
+                        Decision::Allow { .. }
+                    ),
+                    "{effect} {rule} {path}"
+                );
+            }
+        }
+        // What such a rule allows grows by nothing.
+        let l = limits(serde_json::json!({"v": 1, "rules": [
+            {"paths": ["/files/%2*"], "effect": "allow"},
+        ]}));
+        assert_eq!(
+            l.decide(call("GET", "h.example.com", "/files/x")),
+            Decision::Deny { rule: None }
+        );
     }
 
     #[test]

@@ -52,6 +52,17 @@ Neither prints a secret, a key's name, a header, a body or an address.
 | `smith run -- <cmd>` | Run a command with project secrets in its environment; output is redacted. |
 | `smith env-template` | Print `KEY=` lines (names only) for the keys the binding lists, or for every key of the project and environment you name with `-p` and `-e`. |
 | `smith scan` | Scan files for vault secrets and more than 300 key formats (names only, never values). |
+| `smith scan --since <commit>` | Scan only what the commits after this one added, for a CI job. |
+| `smith scan --history` | Scan what every commit added. A key that was removed later is still in the history, so replace it. |
+
+A `.locksmithignore` file at the top of the repository names the places where a key format is expected, such as test
+fixtures: one path per line, written as in `.gitignore`, and after it the rules it is for (none: every rule). It never
+hides a value that is in the vault.
+
+```text
+tests/fixtures/
+docs/**/*.md aws-access-key-id
+```
 
 ## Sessions
 

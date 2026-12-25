@@ -7,6 +7,7 @@
 
 pub mod adapters;
 pub mod generic;
+pub mod ignore;
 pub mod rules;
 pub mod shell;
 

@@ -171,3 +171,167 @@ fn zero_false_positives_on_realistic_corpus() {
     assert_eq!(hits, 0, "false positives:\n{}", s(&o.stdout));
     assert_eq!(o.status.code(), Some(0));
 }
+
+/// A GitHub-shaped token ending in `n` repeated, so two are told apart.
+fn numbered(n: char) -> String {
+    format!("ghp_{}{}", "Zq7Rt2Lm9XbV4cKd", n.to_string().repeat(20))
+}
+
+fn commit(r: &Repo, message: &str) -> String {
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-q", "-m", message]);
+    head(r)
+}
+
+fn head(r: &Repo) -> String {
+    let o = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(&r.0)
+        .output()
+        .unwrap();
+    s(&o.stdout).trim().to_owned()
+}
+
+#[test]
+fn history_finds_a_key_that_a_later_commit_removed() {
+    let (h, r) = ready();
+    r.write("a.txt", "one\n");
+    commit(&r, "start");
+    r.write(
+        "a.txt",
+        &format!("one\n++ b/two\nt = {}\nu = {SECRET}\n", numbered('1')),
+    );
+    let added = commit(&r, "leak");
+    // Moved down, then removed: still one leak, where it first was.
+    r.write("a.txt", &format!("one\n\n\nt = {}\n", numbered('1')));
+    commit(&r, "move");
+    r.write("a.txt", "one\n");
+    commit(&r, "clean");
+    assert_eq!(scan(&h, &r, &[]).status.code(), Some(0));
+    let o = scan(&h, &r, &["--history"]);
+    assert_eq!(o.status.code(), Some(1));
+    let short = &added[..12];
+    assert_eq!(
+        s(&o.stdout),
+        format!("a.txt:3: github-token (commit {short})\na.txt:4: DATABASE_URL (commit {short})\n")
+    );
+    let j = scan(&h, &r, &["--history", "--no-vault", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&j.stdout).unwrap();
+    assert_eq!(v["findings"][0]["commit"], added);
+    assert_eq!(v["findings"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn since_reads_only_the_commits_after_it() {
+    let h = Home::new();
+    let r = Repo::new();
+    r.write("old.txt", &numbered('1'));
+    let base = commit(&r, "old leak");
+    r.write("new.txt", "fine\n");
+    commit(&r, "new");
+    assert_eq!(scan(&h, &r, &["--since", &base]).status.code(), Some(0));
+    r.write(
+        "dir with space/new.txt",
+        &format!("fine\n{}\n", numbered('2')),
+    );
+    commit(&r, "new leak");
+    let o = scan(&h, &r, &["--since", &base]);
+    assert!(
+        s(&o.stdout).starts_with("dir with space/new.txt:2: github-token"),
+        "{}",
+        s(&o.stdout)
+    );
+    assert_eq!(s(&o.stdout).lines().count(), 1);
+}
+
+#[test]
+fn a_merge_counts_only_for_what_it_adds_itself() {
+    let h = Home::new();
+    let r = Repo::new();
+    r.write("a.txt", "a\n");
+    commit(&r, "start");
+    r.git(&["checkout", "-q", "-b", "work"]);
+    r.write("a.txt", "mine\n");
+    let mine = commit(&r, "mine");
+    r.git(&["checkout", "-q", "-b", "other", "HEAD~1"]);
+    r.write("a.txt", "theirs\n");
+    r.write("theirs.txt", &numbered('1'));
+    let theirs = commit(&r, "theirs, with an old leak");
+    r.git(&["checkout", "-q", "work"]);
+    // The conflict is solved with a key in it.
+    let _ = std::process::Command::new("git")
+        .args(["merge", "-q", "other"])
+        .current_dir(&r.0)
+        .output();
+    r.write("a.txt", &format!("mine\ntheirs\n{}\n", numbered('2')));
+    commit(&r, "merge");
+    let o = scan(&h, &r, &["--since", &theirs]);
+    assert!(
+        s(&o.stdout).starts_with("a.txt:3: github-token"),
+        "{}",
+        s(&o.stdout)
+    );
+    assert_eq!(s(&o.stdout).lines().count(), 1);
+    // Without the merge's parent the other branch's own commit counts too.
+    let o = scan(&h, &r, &["--since", &mine]);
+    assert_eq!(s(&o.stdout).lines().count(), 2, "{}", s(&o.stdout));
+}
+
+#[test]
+fn a_scan_that_cannot_see_the_commits_says_so() {
+    let h = Home::new();
+    let r = Repo::new();
+    for n in ["1", "2"] {
+        r.write("a.txt", n);
+        commit(&r, n);
+    }
+    let base = head(&r);
+    let o = scan(&h, &r, &["--since", "--output=x"]);
+    assert_ne!(o.status.code(), Some(0));
+    let o = scan(&h, &r, &["--since", "nowhere"]);
+    assert!(
+        s(&o.stderr).contains("no commit nowhere"),
+        "{}",
+        s(&o.stderr)
+    );
+    let shallow = Repo::new();
+    std::fs::remove_dir_all(&shallow.0).unwrap();
+    let done = std::process::Command::new("git")
+        .args(["clone", "-q", "--depth", "1"])
+        .arg(format!("file://{}", r.0.display()))
+        .arg(&shallow.0)
+        .status()
+        .unwrap();
+    assert!(done.success());
+    let o = scan(&h, &shallow, &["--history"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(s(&o.stderr).contains("fetch-depth: 0"), "{}", s(&o.stderr));
+    assert_eq!(
+        scan(&h, &shallow, &["--since", &base]).status.code(),
+        Some(0)
+    );
+}
+
+#[test]
+fn the_ignore_file_hides_formats_but_never_a_vault_value() {
+    let (h, r) = ready();
+    r.write(".locksmithignore", "fixtures/\nREADME.md npm-token\n");
+    r.write("web/fixtures.txt", "fine\n");
+    r.write("fixtures/a.txt", &format!("{}\n{SECRET}\n", numbered('1')));
+    r.write("README.md", &format!("{}\n", numbered('1')));
+    let both = "README.md:1: github-token\nfixtures/a.txt:2: DATABASE_URL\n";
+    assert_eq!(s(&scan(&h, &r, &[]).stdout), both);
+    // The patterns count from the top, wherever the scan starts.
+    assert_eq!(
+        s(&scan(&h, &r, &["fixtures"]).stdout),
+        "fixtures/a.txt:2: DATABASE_URL\n"
+    );
+    assert_eq!(
+        s(&scan(&h, &r, &["fixtures/a.txt", "--no-vault"]).stdout),
+        ""
+    );
+    r.git(&["add", "-A"]);
+    assert_eq!(s(&scan(&h, &r, &["--staged"]).stdout), both);
+    commit(&r, "all");
+    assert_eq!(s(&scan(&h, &r, &["--history"]).stdout).lines().count(), 2);
+}

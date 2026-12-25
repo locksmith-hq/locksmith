@@ -13,7 +13,7 @@
 //!
 //! The people who may decide are the people who may change the agent's limits: workspace owners and admins, and the
 //! agent's own people (whoever can take a limit off can let one call through). Where an owner or admin set a limit
-//! that asks first, the agent's own people may only refuse ([`may_approve`]): nobody approves past a control that
+//! that asks first, the agent's own people may only refuse ([`Standing::may_approve`]): nobody approves past a control that
 //! somebody else put on them. Approving a `DELETE` in production takes a fresh two-factor code from a user who has
 //! two-factor authentication on ([`fresh_code`]). A user's agent asks its person, and owners and admins too when the
 //! limit is theirs; an agent identity's ask goes to owners and admins. Where users or groups were chosen for an

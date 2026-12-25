@@ -209,7 +209,7 @@ async fn an_owner_exports_every_value_after_approving_it_with_a_fresh_code() {
     let s = Setup::new().await;
     let at = s.started("alice").await;
     let seen = s.as_("alice").get(&at).await.expect(StatusCode::OK);
-    assert_eq!(seen.body["secrets"], 2);
+    assert_eq!(seen.body["item_count"], 2);
 
     // Not yet approved, and approving takes a fresh code.
     s.read("alice", &at, None)

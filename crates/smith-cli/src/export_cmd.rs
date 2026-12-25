@@ -21,6 +21,7 @@ use zeroize::Zeroizing;
 use crate::Fail;
 use crate::input::agent_detected;
 use crate::server_cmd::{self, Api, text};
+use crate::session;
 use crate::util::plain;
 use crate::vault_cmds::{Format, env_line, new_file};
 
@@ -37,7 +38,9 @@ fn fail(msg: impl Into<String>) -> Fail {
 }
 
 pub fn run(json: bool, org: Option<&str>, format: Format, out: &Path) -> Result<(), Fail> {
-    if let Some(agent) = agent_detected() {
+    let agent =
+        agent_detected().or_else(|| session::in_session().then(|| "an agent session".into()));
+    if let Some(agent) = agent {
         return Err(Fail(
             ExitCode::Blocked,
             format!(
@@ -97,7 +100,7 @@ fn approved(api: &mut Api, key: &ExportKey) -> Result<String, Fail> {
         e,
         "This exports the value of all {} secrets of the workspace {}.\nTo approve it, open\n  {}/#/export/{}/{}\n\
          and check that it shows this code:\n  {}\nWaiting for approval...",
-        made["secrets"].as_u64().unwrap_or_default(),
+        made["item_count"].as_u64().unwrap_or_default(),
         plain(text(&org, "name")),
         api.server(),
         plain(text(&org, "id")),

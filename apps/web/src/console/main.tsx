@@ -26,7 +26,7 @@ import { Loader } from "@locksmith-hq/ui/loader";
 import { createAuth, createCookieAuth, csrfFetch, parseProviders } from "./auth";
 import { previewInvite } from "./invite";
 import { refusedSignIn, refusedSignInPage, SignIn } from "./SignIn";
-import { chooseOrg, load, rememberOrg, openableOrgs } from "./live";
+import { chooseOrg, linkedOrg, load, rememberOrg, openableOrgs } from "./live";
 import { signedOriginFetch } from "./signed-origin";
 import { TermsPage } from "./Terms";
 import {
@@ -302,7 +302,9 @@ async function open(): Promise<boolean> {
       return undefined;
     }
   };
-  const chosen = chooseOrg(mine, ssoWorkspace);
+  // A link that names its workspace opens that one, when the user is in it.
+  const linked = linkedOrg(location.hash);
+  const chosen = mine.find((o) => o.id === linked) ?? chooseOrg(mine, ssoWorkspace);
   // The workspace's sign-in rules: a code by email first when it (or the user) asks for one, and a page saying how to
   // sign in when it does not accept this sign-in's method.
   const gate = chosen ? client(chosen.id) : account;

@@ -78,7 +78,7 @@ pub struct WorkspaceExport {
     pub code: String,
     pub state: ExportState,
     /// How many secrets with a value it would export now.
-    pub secrets: i64,
+    pub item_count: i64,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
@@ -195,7 +195,7 @@ async fn find(
             "denied" => ExportState::Denied,
             _ => ExportState::Expired,
         },
-        secrets,
+        item_count: secrets,
         created_at: r.try_get("created_at")?,
         expires_at: r.try_get("expires_at")?,
     })

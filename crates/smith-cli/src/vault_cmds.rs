@@ -244,7 +244,14 @@ pub(crate) fn unlock(o: &Opts) -> Result<Vault, Fail> {
 }
 
 pub fn run(cmd: VaultCmds, o: &Opts) -> Result<ExitCode, Fail> {
-    if matches!(cmd, VaultCmds::Reveal(_)) {
+    if matches!(
+        cmd,
+        VaultCmds::Reveal(_)
+            | VaultCmds::Export(ExportArgs {
+                workspace: true,
+                ..
+            })
+    ) {
         // Asked (and cached) while the daemon can still identify this process: on Linux a
         // non-dumpable process hides its executable.
         crate::session::in_session();

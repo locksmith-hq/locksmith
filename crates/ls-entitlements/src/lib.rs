@@ -159,10 +159,12 @@ pub enum Limit {
     SsoConnections,
     /// How far back a project can be restored to an earlier moment (point-in-time recovery), in days.
     RestoreDays,
+    /// Repositories scanned for secrets.
+    ScanRepositories,
 }
 
 impl Limit {
-    pub const ALL: [Limit; 12] = [
+    pub const ALL: [Limit; 13] = [
         Limit::Users,
         Limit::Projects,
         Limit::EnvironmentsPerProject,
@@ -175,6 +177,7 @@ impl Limit {
         Limit::KmsOperationsPerMonth,
         Limit::SsoConnections,
         Limit::RestoreDays,
+        Limit::ScanRepositories,
     ];
 
     pub fn key(self) -> &'static str {
@@ -191,6 +194,7 @@ impl Limit {
             Limit::KmsOperationsPerMonth => "kms_operations_per_month",
             Limit::SsoConnections => "sso_connections",
             Limit::RestoreDays => "restore_days",
+            Limit::ScanRepositories => "scan_repositories",
         }
     }
 

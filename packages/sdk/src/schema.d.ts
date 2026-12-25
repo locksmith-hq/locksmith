@@ -7254,6 +7254,11 @@ export interface components {
             restore_days: number | null;
             /**
              * Format: int64
+             * @description Repositories scanned for secrets.
+             */
+            scan_repositories: number | null;
+            /**
+             * Format: int64
              * @description Single sign-on connections (counted by the paid build, which has them).
              */
             sso_connections: number | null;
@@ -10765,6 +10770,11 @@ export interface components {
             kms_operations_this_month: number;
             /** Format: int64 */
             projects: number;
+            /**
+             * Format: int64
+             * @description Repositories scanned for secrets.
+             */
+            scan_repositories: number;
             /**
              * Format: int64
              * @description Members, and invites still open.

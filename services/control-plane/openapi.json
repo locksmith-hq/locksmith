@@ -6505,6 +6505,14 @@
               "null"
             ]
           },
+          "scan_repositories": {
+            "description": "Repositories scanned for secrets.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "sso_connections": {
             "description": "Single sign-on connections (counted by the paid build, which has them).",
             "format": "int64",
@@ -6540,7 +6548,8 @@
           "kms_keys",
           "kms_operations_per_month",
           "sso_connections",
-          "restore_days"
+          "restore_days",
+          "scan_repositories"
         ],
         "type": "object"
       },
@@ -16206,6 +16215,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "scan_repositories": {
+            "description": "Repositories scanned for secrets.",
+            "format": "int64",
+            "type": "integer"
+          },
           "users": {
             "description": "Members, and invites still open.",
             "format": "int64",
@@ -16222,7 +16236,8 @@
           "agents",
           "workload_identities",
           "kms_keys",
-          "kms_operations_this_month"
+          "kms_operations_this_month",
+          "scan_repositories"
         ],
         "type": "object"
       },

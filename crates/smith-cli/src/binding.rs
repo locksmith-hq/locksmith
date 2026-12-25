@@ -38,12 +38,15 @@ pub fn bound() -> Result<Option<(Binding, Vec<u8>)>, Fail> {
     find(&cwd).map(|p| load(&p)).transpose()
 }
 
-/// A new binding for the vault's default project that lets `smith run` inject `keys`.
-pub fn body(keys: &[String]) -> String {
-    let new = "# Names only. Never put secret values in this file.\n\
-               # `smith run` injects these keys.\n\
-               project = \"default\"\nenv = \"development\"\nkeys = []\n";
-    with_keys(new, keys).unwrap_or_else(|_| new.to_owned())
+/// A new binding for `project`, whose name is a workspace's (letters, digits and dashes), that lets `smith run`
+/// use `keys`.
+pub fn body(project: &str, keys: &[String]) -> String {
+    let new = format!(
+        "# Names only. Never put secret values in this file.\n\
+         # `smith run` injects these keys.\n\
+         project = \"{project}\"\nenv = \"development\"\nkeys = []\n"
+    );
+    with_keys(&new, keys).unwrap_or(new)
 }
 
 /// `text` with every one of `names` in its `keys` list; comments and the rest stay as they are.
@@ -65,7 +68,7 @@ pub fn with_keys(text: &str, names: &[String]) -> Result<String, String> {
 /// `smith init --binding-only`: writes a binding for `dir` using the vault's default project.
 pub fn init(dir: &Path) -> Result<PathBuf, Fail> {
     let f = dir.join(FILE);
-    let body = body(&[]);
+    let body = body("default", &[]);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -88,7 +91,7 @@ mod tests {
     #[test]
     fn keys_are_added_once_and_the_file_is_kept() {
         let names = ["A".to_owned(), "B.C".to_owned()];
-        assert_eq!(parse(body(&names).as_bytes()).unwrap().keys, names);
+        assert_eq!(parse(body("shop", &names).as_bytes()).unwrap().keys, names);
         let old = "# mine\nkeys = [\"A\"] # note\n\n[git]\nrepos = []\n";
         assert_eq!(
             with_keys(old, &names).unwrap(),

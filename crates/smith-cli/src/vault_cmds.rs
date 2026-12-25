@@ -3,7 +3,7 @@
 
 use crate::input::{self, Opts};
 use crate::vault_move::MoveArgs;
-use crate::{Fail, audit_cmds, dotenv, util};
+use crate::{Fail, audit_cmds, util};
 use clap::{Args, Subcommand};
 use ls_core::ExitCode;
 use ls_crypto::recovery::RecoveryPhrase;
@@ -118,18 +118,8 @@ pub enum EnvCmd {
 
 #[derive(Subcommand)]
 pub enum ImportCmd {
-    /// Move the values of a .env file into the vault, then offer to delete the file.
-    Dotenv {
-        file: PathBuf,
-        #[command(flatten)]
-        t: Target,
-        /// Delete the file without asking.
-        #[arg(long, conflicts_with = "keep")]
-        yes: bool,
-        /// Keep the file without asking.
-        #[arg(long)]
-        keep: bool,
-    },
+    /// Move the values of a .env file to a workspace, then offer to delete the file.
+    Dotenv(crate::import_cmd::DotenvArgs),
 }
 
 #[derive(Args)]
@@ -285,16 +275,8 @@ pub fn run(cmd: VaultCmds, o: &Opts) -> Result<ExitCode, Fail> {
         VaultCmds::Reveal(a) => reveal(o, a)?,
         VaultCmds::Export(a) => export(o, a)?,
         VaultCmds::Import {
-            cmd: ImportCmd::Dotenv { file, t, yes, keep },
-        } => {
-            let (names, deleted) = import_dotenv(o, &file, &t, yes, keep)?;
-            out(
-                o,
-                &imported_text(names.len(), &t, deleted),
-                json!({ "imported": names.len(), "project": t.project, "environment": t.env,
-                        "names": names, "file_deleted": deleted }),
-            );
-        }
+            cmd: ImportCmd::Dotenv(a),
+        } => crate::import_cmd::run(o, a)?,
     }
     Ok(ExitCode::Ok)
 }
@@ -807,72 +789,4 @@ fn export(o: &Opts, a: ExportArgs) -> Result<(), Fail> {
         None => print!("{}", body.as_str()),
     }
     Ok(())
-}
-
-/// What an import did, in words.
-pub(crate) fn imported_text(count: usize, t: &Target, deleted: bool) -> String {
-    format!(
-        "imported {count} secret(s) into {}/{}{}",
-        t.project,
-        t.env,
-        if deleted { "; file deleted" } else { "" }
-    )
-}
-
-/// Moves the file's entries into the vault. Returns the key names and whether the file was
-/// deleted; the caller says so.
-pub(crate) fn import_dotenv(
-    o: &Opts,
-    file: &Path,
-    t: &Target,
-    yes: bool,
-    keep: bool,
-) -> Result<(Vec<String>, bool), Fail> {
-    let src = Zeroizing::new(std::fs::read_to_string(file).map_err(|e| {
-        Fail(
-            ExitCode::Failure,
-            format!("cannot read {}: {e}", file.display()),
-        )
-    })?);
-    let items = dotenv::parse(&src)
-        .map_err(|m| Fail(ExitCode::Usage, format!("{}: {m}", file.display())))?;
-    if items.is_empty() {
-        return Err(Fail(
-            ExitCode::Usage,
-            format!("{} contains no entries", file.display()),
-        ));
-    }
-    let mut v = unlock(o)?;
-    let vers = v.put_secrets(&t.project, &t.env, &items).map_err(fail)?;
-    for ((k, _), ver) in items.iter().zip(vers) {
-        audit_write(&v, t, k, ver)?;
-    }
-    let names: Vec<String> = items.into_iter().map(|(k, _)| k).collect();
-    let delete = if keep {
-        false
-    } else if yes {
-        true
-    } else if std::io::stdin().is_terminal() {
-        input::tty_line(&format!(
-            "Imported {} secret(s). Delete {}? [y/N] ",
-            names.len(),
-            file.display()
-        ))
-        .is_some_and(|a| a.eq_ignore_ascii_case("y"))
-    } else {
-        eprintln!(
-            "not deleting {} (non-interactive; pass --yes to delete)",
-            file.display()
-        );
-        false
-    };
-    if delete {
-        std::fs::remove_file(file).map_err(|e| {
-            Fail(
-                ExitCode::Failure,
-                format!("imported, but cannot delete {}: {e}", file.display()),
-            )
-        })?;
-    }
-    Ok((names, delete))
 }

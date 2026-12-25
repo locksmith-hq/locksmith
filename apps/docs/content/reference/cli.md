@@ -29,7 +29,7 @@ Neither prints a secret, a key's name, a header, a body or an address.
 
 | Command | What it does |
 |---|---|
-| `smith init` | Set up this repository: binding, `.env` import, `.gitignore`, pre-commit scanner, agent hooks. The keys of an imported `.env` go into the binding, so `smith run` injects them. `--dry-run` prints the plan, `--yes` applies it without asking, `--binding-only` writes only `.locksmith.toml`. |
+| `smith init` | Set up this repository: binding, `.env` import, `.gitignore`, pre-commit scanner, agent hooks. A `.env` goes to the workspace you are signed in to (`smith login --user`), and its keys go into the binding, so `smith run --server` uses them. Without a sign-in the file stays. `--dry-run` prints the plan, `--yes` applies it without asking, `--binding-only` writes only `.locksmith.toml`. |
 | `smith doctor` | Check that Locksmith is healthy on this machine. |
 | `smith support-bundle` | Write a `.tar.gz` on this machine for a support request: recent logs (`--server <url>` reads them through the export API as an owner or admin signed in to that same server with `smith login --user --control-plane-url <url>`; the stored sign-in is never sent to any other address; `--log-dir` reads the server's log files), the `smith doctor` report, versions, and settings (`--env-file` adds a `.env`) with every secret removed. `--since 24h` sets how far back logs go. A `manifest.json` lists every file and how many values the bundle's own scan redacted. Nothing is uploaded: look through it, then send it yourself. |
 | `smith daemon install / uninstall / status` | Start the background daemon, `locksmithd`, at login, or stop that, or show whether it runs. smith also starts it when a command needs it. |
@@ -50,7 +50,7 @@ Neither prints a secret, a key's name, a header, a body or an address.
 | `smith reveal <name>` | Copy a value to the clipboard. Refused to an AI agent, and without a terminal. |
 | `smith export --out <file>` | Write a project's secrets to a new file only you can read (`--format env` or `json`). |
 | `smith export --workspace --out <file>` | Write every value of your workspace to a new file only you can read, after you approve it in the console. See [Export a workspace](#export-a-workspace). |
-| `smith import dotenv <file>` | Move the values of a `.env` file into the vault. |
+| `smith import dotenv <file>` | Move the values of a `.env` file to the workspace you are signed in to (`smith login --user`), each encrypted on this computer first. They go to `-p` and `-e`, else to the project and environment in `.locksmith.toml`. A name the workspace already has stays as it is, unless you give `--new-version`. The file is deleted only when the workspace has every value in it and you say yes or give `--yes`. `--dry-run` prints the plan. |
 | `smith run -- <cmd>` | Run a command with project secrets in its environment; output is redacted. |
 | `smith run --server -- <cmd>` | The same with secrets of a Locksmith server, for CI jobs and servers. `--files` gives files instead of values. |
 | `smith env-template` | Print `KEY=` lines (names only) for the keys the binding lists, or for every key of the project and environment you name with `-p` and `-e`. |

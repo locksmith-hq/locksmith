@@ -178,17 +178,6 @@ fn deleting_asks_for_the_name_and_a_wrong_one_deletes_nothing() {
     t.sees("Type its name to confirm: ").types("shop");
     assert_eq!(t.ends().0, 0);
     assert!(!list().contains("shop"));
-
-    // An imported file is deleted only after a yes.
-    let env = home.0.join(".env");
-    for (says, left) in [("n", true), ("y", false)] {
-        std::fs::write(&env, "FROM_FILE=abc\n").unwrap();
-        let mut t = smith(&["import", "dotenv", ".env"]);
-        t.sees("Passphrase: ").types(PW);
-        t.sees("[y/N]").types(says);
-        assert_eq!(t.ends().0, 0);
-        assert_eq!(env.exists(), left, "{says}");
-    }
 }
 
 #[test]

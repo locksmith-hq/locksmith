@@ -1,10 +1,11 @@
 //! `smith init` (M4 task 3.3): binding, `.env` import, .gitignore, pre-commit scanner and agent
 //! hooks and MCP server, with a preview of every change, idempotent, `--yes` for CI.
 
+use crate::import_cmd::{self, Import};
 use crate::input::{self, Opts};
 use crate::precommit::{self, Change};
-use crate::vault_cmds::{self, Target};
-use crate::{Fail, agents, binding, dotenv, util};
+use crate::server_cmd::{self, Api};
+use crate::{Fail, agents, binding, util};
 use ls_core::ExitCode;
 use serde_json::json;
 use std::io::IsTerminal;
@@ -18,15 +19,9 @@ const IGNORE: [&str; 4] = [
     ".locksmith/",
 ];
 
-/// `.env` to move into the vault: file, target project/env and entry count (never values).
-struct Import {
-    file: PathBuf,
-    target: (String, String),
-    count: usize,
-}
-
 struct Plan {
-    import: Option<Import>,
+    /// `.env` to move to the workspace of whoever is signed in.
+    import: Option<(Api, Import)>,
     changes: Vec<Change>,
     notes: Vec<String>,
 }
@@ -60,24 +55,45 @@ fn build(root: &Path, hub: Option<&str>, gateway: Option<&[String]>) -> Result<P
         notes: vec![],
     };
 
-    // 1. binding, with the names of the `.env` it replaces: `smith run` injects only listed keys.
+    // 1. The binding, with the names of the `.env` it replaces: `smith run` uses only listed keys.
     let env = root.join(".env");
-    let entries = env.is_file().then(|| {
-        std::fs::read_to_string(&env)
-            .map_err(|e| e.to_string())
-            .and_then(|s| dotenv::parse(&s))
-    });
-    let names: Vec<String> = match &entries {
-        Some(Ok(items)) => items.iter().map(|(k, _)| k.clone()).collect(),
-        _ => vec![],
-    };
+    let entries = env.is_file().then(|| import_cmd::read(&env));
     let bind = root.join(binding::FILE);
     let before = read(&bind);
+    let bound = if bind.is_file() {
+        Some(binding::load(&bind)?.0)
+    } else {
+        None
+    };
+    // `.env` itself is imported, into the binding's one place. Other secret-bearing `.env.*` files stay put and are
+    // listed.
+    let mut names = vec![];
+    let mut home = "default".to_owned();
+    match entries {
+        Some(Ok(items)) if !items.is_empty() => {
+            let (project, name) = bound.map_or((None, None), |b| (b.project, b.env));
+            let project = project.unwrap_or_else(|| import_cmd::project_of(root));
+            let name = name.unwrap_or_else(|| "development".into());
+            let mut import = Import::new(env, items, &project, &name);
+            names = import.names();
+            home = project;
+            let planned = server_cmd::as_user(None, "")
+                .and_then(|mut api| import.plan(&mut api, false).map(|()| api));
+            match planned {
+                Ok(api) => p.import = Some((api, import)),
+                Err(Fail(_, why)) => p.notes.push(format!(
+                    ".env left in place: {why}. Then run `smith init` again"
+                )),
+            }
+        }
+        Some(Err(Fail(_, why))) => p.notes.push(format!(".env not imported: {why}")),
+        _ => {}
+    }
     let after = match &before {
         Some(old) if names.is_empty() => old.clone(),
         Some(old) => binding::with_keys(old, &names)
             .map_err(|e| usage(format!("invalid {}: {e}", bind.display())))?,
-        None => binding::body(&names),
+        None => binding::body(&home, &names),
     };
     if before.as_deref() != Some(after.as_str()) {
         p.changes.push(Change {
@@ -86,35 +102,6 @@ fn build(root: &Path, hub: Option<&str>, gateway: Option<&[String]>) -> Result<P
             after,
             exec: false,
         });
-    }
-    let target = if bind.is_file() {
-        let (b, _) = binding::load(&bind)?;
-        (
-            b.project.unwrap_or("default".into()),
-            b.env.unwrap_or("development".into()),
-        )
-    } else {
-        ("default".into(), "development".into())
-    };
-
-    // 2. .env import. Only `.env` itself: one unlock, one target. Other secret-bearing
-    // `.env.*` files stay put and are listed.
-    if let Some(entries) = entries {
-        if !ls_vault::exists(&vault_cmds::dir()) {
-            p.notes.push(".env left in place: no vault yet (run `smith vault init`, then re-run `smith init`)".into());
-        } else {
-            match entries {
-                Ok(items) if !items.is_empty() => {
-                    p.import = Some(Import {
-                        file: env,
-                        target,
-                        count: items.len(),
-                    });
-                }
-                Ok(_) => {}
-                Err(e) => p.notes.push(format!(".env not imported: {e}")),
-            }
-        }
     }
     if let Ok(rd) = std::fs::read_dir(root) {
         let mut others: Vec<String> = rd
@@ -328,14 +315,17 @@ fn diff(c: &Change) -> String {
 
 fn preview(p: &Plan) -> String {
     let mut s = String::new();
-    if let Some(i) = &p.import {
+    if let Some((api, i)) = &p.import {
         s.push_str(&format!(
-            "import {} ({} entries) into the vault ({}/{}), then delete it\n\n",
-            i.file.file_name().unwrap_or_default().to_string_lossy(),
-            i.count,
-            i.target.0,
-            i.target.1
+            "import .env ({} entries) into {} at {}, then delete it\n",
+            i.len(),
+            i.to(),
+            api.server()
         ));
+        for l in i.lines(false) {
+            s.push_str(&format!("  {l}\n"));
+        }
+        s.push('\n');
     }
     for c in &p.changes {
         s.push_str(&diff(c));
@@ -374,12 +364,13 @@ pub fn run(
     } else {
         None
     };
-    let plan = build(&root, hub, upstreams.as_deref())?;
-    let done = |status: &str, text: &str| {
+    let mut plan = build(&root, hub, upstreams.as_deref())?;
+    let done = |plan: &Plan, status: &str, text: &str| {
         let changed: Vec<&Path> = plan.changes.iter().map(|c| c.path.as_path()).collect();
-        let import = plan.import.as_ref().map(
-            |i| json!({ "entries": i.count, "project": i.target.0, "environment": i.target.1 }),
-        );
+        let import = plan.import.as_ref().map(|(_, i)| {
+            let (project, environment) = i.target();
+            json!({ "entries": i.len(), "project": project, "environment": environment })
+        });
         util::answer(
             o.json,
             text,
@@ -394,10 +385,10 @@ pub fn run(
         eprint!("{}", preview(&plan));
     }
     if plan.import.is_none() && plan.changes.is_empty() {
-        return done("already_set_up", "already set up");
+        return done(&plan, "already_set_up", "already set up");
     }
     if dry_run {
-        return done("dry_run", "dry run: nothing changed");
+        return done(&plan, "dry_run", "dry run: nothing changed");
     }
     if !yes {
         if !std::io::stdin().is_terminal() {
@@ -414,15 +405,25 @@ pub fn run(
             ));
         }
     }
-    // Import first: it needs the passphrase, and a failure must leave the rest untouched.
-    if let Some(i) = &plan.import {
-        let t = Target {
-            project: i.target.0.clone(),
-            env: i.target.1.clone(),
-        };
-        let (names, deleted) = vault_cmds::import_dotenv(o, &i.file, &t, true, false)?;
+    // Import first: a failure must leave the rest untouched.
+    if let Some((api, i)) = &mut plan.import {
+        i.send(api)?;
+        let whole = i.whole();
+        if whole {
+            i.delete_file(api)?;
+        }
         if !o.json {
-            println!("{}", vault_cmds::imported_text(names.len(), &t, deleted));
+            println!(
+                "imported {} of {} secret(s) into {}. `smith run --server -- <command>` gives a command access to them",
+                i.saved(),
+                i.len(),
+                i.to()
+            );
+        }
+        if !whole {
+            let note = ".env is kept: the workspace does not have every value in it (`smith import dotenv .env --dry-run` says why)";
+            eprintln!("note: {note}");
+            plan.notes.push(note.to_owned());
         }
     }
     for c in &plan.changes {
@@ -433,5 +434,5 @@ pub fn run(
             )
         })?;
     }
-    done("done", "smith init done")
+    done(&plan, "done", "smith init done")
 }

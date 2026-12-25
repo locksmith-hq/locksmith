@@ -28,6 +28,7 @@ mod gcp_cmd;
 mod git_cmd;
 mod hook_cmd;
 mod http_cmd;
+mod import_cmd;
 mod init_cmd;
 mod input;
 mod mcp_bridge;

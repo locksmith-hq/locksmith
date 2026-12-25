@@ -17,9 +17,9 @@ use uuid::Uuid;
 
 use crate::share_rewrap::ORG_HEADER;
 
-/// No further batch of stored versions is asked for after this long: a CI job is waiting for its answer. The next
-/// report goes on.
-const MARKING: Duration = Duration::from_secs(8);
+/// What one batch of stored versions may take. The gateway stops opening them after 3 s and stores the marks it made; a
+/// call that is cut off before that has done nothing.
+const BATCH_TIME: Duration = Duration::from_millis(3500);
 const MAX_ANSWER: usize = 128 * 1024;
 
 /// Why there are no marks. A static label per case, never response text.
@@ -71,10 +71,14 @@ pub trait ScanMarks: Send + Sync {
     fn secrets(&self, org_id: Uuid) -> MarkFuture<'_, bool>;
 }
 
-/// Marks what the workspace has stored, for as long as [`MARKING`] allows.
-pub async fn mark_secrets(marks: &dyn ScanMarks, org_id: Uuid) -> Result<(), MarkError> {
-    let started = Instant::now();
-    while marks.secrets(org_id).await? && started.elapsed() < MARKING {}
+/// Marks what the workspace has stored, a batch at a time while one more can be done before `until`. The next report
+/// goes on.
+pub async fn mark_secrets(
+    marks: &dyn ScanMarks,
+    org_id: Uuid,
+    until: Instant,
+) -> Result<(), MarkError> {
+    while marks.secrets(org_id).await? && Instant::now() + BATCH_TIME <= until {}
     Ok(())
 }
 
@@ -129,7 +133,7 @@ impl GatewayScanMarks {
         let client = ls_http::builder()
             .map_err(|_| MarkError::Setup)?
             .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(12))
+            .timeout(Duration::from_secs(5))
             .build()
             .map_err(|_| MarkError::Setup)?;
         Ok(Self {
@@ -295,6 +299,16 @@ mod tests {
                 .await;
         }
         let marks = GatewayScanMarks::new(&server.uri(), &SecretString::from("test-only")).unwrap();
-        assert_eq!(mark_secrets(&marks, ORG).await, Ok(()));
+        let until = Instant::now() + Duration::from_secs(60);
+        assert_eq!(mark_secrets(&marks, ORG, until).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn no_batch_is_started_that_could_not_be_finished() {
+        let answer = ResponseTemplate::new(200).set_body_json(serde_json::json!({ "left": true }));
+        let (server, marks) = gateway("scan-secrets", answer).await;
+        let until = Instant::now() + Duration::from_secs(3);
+        assert_eq!(mark_secrets(&marks, ORG, until).await, Ok(()));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 }

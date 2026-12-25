@@ -215,6 +215,14 @@ impl Reach {
             .max()
     }
 
+    /// Whether the caller sees the secret's name: any role on its project, or a grant on it.
+    pub fn sees(&self, project_id: Uuid, environment_id: Uuid, secret_id: Uuid) -> bool {
+        self.scope.role_on(project_id).is_some()
+            || self
+                .granted(project_id, environment_id, secret_id)
+                .is_some()
+    }
+
     /// The grant on a whole environment: `Some(can_write)`.
     pub fn granted_environment(&self, project_id: Uuid, environment_id: Uuid) -> Option<bool> {
         self.grants

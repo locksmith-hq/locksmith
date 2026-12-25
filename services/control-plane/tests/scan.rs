@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
@@ -16,8 +17,9 @@ use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::auth::external::{DEFAULT_MAX_LIFETIME, ExternalVerifier};
 use ls_control_plane::auth::issuers::{IssuerAccess, IssuerRegistry};
 use ls_control_plane::authenticator::reseal_all;
-use ls_control_plane::db::{PoolSettings, sql};
+use ls_control_plane::db::{PoolSettings, sql, sql::PgConnection};
 use ls_control_plane::live::{LiveBus, Topic};
+use ls_control_plane::project_access::{AccessFuture, Caller, ProjectAccessSource, ProjectScope};
 use ls_control_plane::scan_marks::{FoundMarks, MarkError, MarkFuture, ScanMarks, SealedFound};
 use ls_control_plane::seal_keys::{ProvisionedSealKey, SealKeyFuture, SealKeySource};
 use p256::pkcs8::EncodePrivateKey as _;
@@ -732,6 +734,8 @@ struct Marks {
     found: Mutex<Option<Vec<Mark>>>,
     asked: Mutex<Vec<(Uuid, SealedFound)>>,
     stored: Mutex<usize>,
+    /// Never answers.
+    stalled: AtomicBool,
 }
 
 impl Marks {
@@ -748,7 +752,11 @@ impl ScanMarks for Marks {
     fn found(&self, org_id: Uuid, sealed: SealedFound) -> MarkFuture<'_, FoundMarks> {
         self.asked.lock().unwrap().push((org_id, sealed));
         let items = self.found.lock().unwrap().clone();
+        let stalled = self.stalled.load(Ordering::Relaxed);
         Box::pin(async move {
+            if stalled {
+                std::future::pending::<()>().await;
+            }
             let items = items.ok_or(MarkError::Unavailable)?;
             Ok(FoundMarks { key_id: KEY, items })
         })
@@ -756,16 +764,26 @@ impl ScanMarks for Marks {
 
     fn secrets(&self, _: Uuid) -> MarkFuture<'_, bool> {
         *self.stored.lock().unwrap() += 1;
-        Box::pin(async { Ok(false) })
+        let stalled = self.stalled.load(Ordering::Relaxed);
+        Box::pin(async move {
+            if stalled {
+                std::future::pending::<()>().await;
+            }
+            Ok(false)
+        })
     }
 }
 
 impl Ci {
     async fn matching() -> (Self, Arc<Marks>) {
+        Self::matching_with(|state| state).await
+    }
+
+    async fn matching_with(configure: impl FnOnce(AppState) -> AppState) -> (Self, Arc<Marks>) {
         let marks = Arc::new(Marks::default());
         let source: Arc<dyn ScanMarks> = marks.clone();
         let ci = Self::start_with(|state| {
-            state
+            configure(state)
                 .with_scan_marks(source)
                 .with_seal_keys(Arc::new(Core))
                 .with_service_token(ServiceToken::new(SecretString::from(GATEWAY_TOKEN)))
@@ -932,6 +950,87 @@ async fn a_found_key_is_named_as_the_stored_secret_it_is_until_that_secret_chang
     ci.sealed_report(&handle, &token, json!([found(PRINT)]))
         .await;
     assert_eq!(marks.asked.lock().unwrap().len(), 1);
+}
+
+/// Gives nobody a role on a project, so grants alone decide.
+struct NoRoles;
+
+impl ProjectAccessSource for NoRoles {
+    fn scope<'a>(&'a self, _: &'a mut PgConnection, _: Caller) -> AccessFuture<'a, ProjectScope> {
+        Box::pin(async {
+            Ok(ProjectScope {
+                everywhere: None,
+                projects: Default::default(),
+                only: None,
+            })
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_found_key_names_only_the_secrets_the_reader_may_see() {
+    let (ci, marks) = Ci::matching_with(|state| state.with_project_access(Arc::new(NoRoles))).await;
+    let (_, handle) = ci.source("acme/api").await;
+    let token = ci.token(&handle, "acme/api", "42");
+    // The first job makes the workspace's key.
+    ci.job(&handle, &token).await.expect(StatusCode::OK);
+    let mut m = ci.w.pg.make(ci.org).await;
+    let place = m.place("shop", "development").await;
+    let mut items = Vec::new();
+    let mut last = Uuid::nil();
+    // More than one finding names, and the one the reader may see comes last.
+    for i in 0..22 {
+        last = m.secret(place.env, &format!("KEY_{i:02}")).await;
+        m.version(last, 1).await;
+        items.push(json!({ "secret_id": last, "version": 1, "mark": B64.encode([1; 32]) }));
+    }
+    ci.gateway(ci.org)
+        .put(
+            "/internal/v1/scan-marks",
+            json!({ "key_id": KEY, "items": items }),
+        )
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    marks.answer(&[(PRINT, Some(1))]);
+    ci.sealed_report(&handle, &token, json!([found(PRINT)]))
+        .await;
+
+    // Without a grant: that the key is in use, not which secret it is.
+    let seen = ci.findings("").await;
+    assert_eq!(seen[0]["stored"], "current");
+    assert_eq!(seen[0]["matches"], json!([]));
+
+    // A read-only grant on one of them names that one alone.
+    let alice = ci.w.person("alice").await.id;
+    ci.w.exec(
+        "INSERT INTO access_grants (org_id, project_id, environment_id, secret_id, user_id, can_write) \
+         SELECT org_id, project_id, environment_id, id, $2, false FROM secrets WHERE id = $1",
+        &[last, alice],
+    )
+    .await;
+    let seen = ci.findings("").await;
+    let names: Vec<_> = seen[0]["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["KEY_21"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_is_answered_in_time_when_the_gateway_stalls() {
+    let (ci, marks) = Ci::matching().await;
+    let (_, handle) = ci.source("acme/api").await;
+    let token = ci.token(&handle, "acme/api", "42");
+    marks.stalled.store(true, Ordering::Relaxed);
+    let kept = ci
+        .sealed_report(&handle, &token, json!([found(PRINT)]))
+        .await;
+    assert_eq!(kept.body["new"], 1);
+    // One slow answer does not keep the other from being asked for.
+    assert_eq!(marks.asked.lock().unwrap().len(), 1);
+    assert_eq!(*marks.stored.lock().unwrap(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -18,6 +18,7 @@
 //! ids only.
 
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::State;
@@ -49,7 +50,7 @@ use crate::live::{self, Topic};
 use crate::problem::{ApiError, Kind};
 use crate::project_access::Reach;
 use crate::scan;
-use crate::scan_marks::{self, FoundMarks, SealedFound};
+use crate::scan_marks::{self, FoundMarks, MarkError, SealedFound};
 use crate::workload::{GITHUB_ISSUER, encode_ids, parse_ids};
 
 /// The start of a source's handle: what a job names its source by. Not a secret.
@@ -582,9 +583,12 @@ macro_rules! finding_cols {
                  WHERE m.org_id = f.org_id AND m.mark = f.mark AND m.key_id = f.mark_key_id \
                    AND EXISTS (SELECT 1 FROM scan_settings WHERE match_secrets) \
                  ORDER BY k.id, m.version DESC) every \
-             ORDER BY current DESC, project, environment, name LIMIT 20) m)::text AS matches"
+             ORDER BY current DESC, project, environment, name) m)::text AS matches"
     };
 }
+
+/// The most stored secrets named for one finding.
+const MAX_MATCHES: usize = 20;
 
 fn finding_of(r: &PgRow, reach: &Reach) -> sql::Result<ScanFinding> {
     let mut matches: Vec<FoundSecret> = r
@@ -598,10 +602,8 @@ fn finding_of(r: &PgRow, reach: &Reach) -> sql::Result<ScanFinding> {
         true => StoredMatch::Current,
         false => StoredMatch::Old,
     });
-    matches.retain(|s| {
-        reach.opens(s.project_id)
-            && reach.granted(s.project_id, s.environment_id, s.secret_id) != Some(false)
-    });
+    matches.retain(|s| reach.sees(s.project_id, s.environment_id, s.secret_id));
+    matches.truncate(MAX_MATCHES);
     Ok(ScanFinding {
         stored,
         matches,
@@ -1169,8 +1171,12 @@ pub async fn report(
     Ok(Json(answer))
 }
 
-/// Has the gateway mark what was found, and what is stored and has no mark yet. Whatever goes wrong here is tried again
-/// with the next report, and the report itself is already kept.
+/// How long a report waits for the comparison. The request itself has 10 s, or 5 s after the longest wait for a paused
+/// database.
+const COMPARING: Duration = Duration::from_millis(4500);
+
+/// Has the gateway mark what was found, and what is stored and has no mark yet. Whatever goes wrong or takes too long
+/// here is tried again with the next report, and the report itself is already kept.
 async fn compare(
     state: &AppState,
     org_id: Uuid,
@@ -1189,21 +1195,34 @@ async fn compare(
         ciphertext: sealed.ciphertext,
         wrapped_dek: sealed.wrapped_dek,
     };
-    let found = match marks.found(org_id, sealed).await {
-        Ok(found) => found,
-        Err(e) => return failed(e.reason()),
+    let until = Instant::now() + COMPARING;
+    let found = async {
+        let found = marks
+            .found(org_id, sealed)
+            .await
+            .map_err(MarkError::reason)?;
+        state
+            .db()
+            .with_org(org_id, move |c| {
+                Box::pin(async move { keep_marks(c, source_id, found).await })
+            })
+            .await
+            .map_err(|_| "not_kept")
     };
-    let kept = state
-        .db()
-        .with_org(org_id, move |c| {
-            Box::pin(async move { keep_marks(c, source_id, found).await })
-        })
-        .await;
-    if kept.is_err() {
-        return failed("not_kept");
-    }
-    if let Err(e) = scan_marks::mark_secrets(marks.as_ref(), org_id).await {
-        failed(e.reason());
+    let stored = async {
+        scan_marks::mark_secrets(marks.as_ref(), org_id, until)
+            .await
+            .map_err(MarkError::reason)
+    };
+    // At the same time, so a slow answer to one does not leave the other undone at every report.
+    let (found, stored) = tokio::join!(
+        tokio::time::timeout_at(until.into(), found),
+        tokio::time::timeout_at(until.into(), stored),
+    );
+    for done in [found, stored] {
+        if let Err(reason) = done.unwrap_or(Err("too_slow")) {
+            failed(reason);
+        }
     }
     // The comparison is made when findings are read, so an open console reads them again.
     let _ = state

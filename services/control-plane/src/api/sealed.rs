@@ -11,7 +11,7 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::response::Response;
+use axum::response::{IntoResponse as _, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde::{Deserialize, Serialize};
@@ -88,6 +88,20 @@ pub struct NewSealedVersion {
     #[serde(default)]
     #[schema(max_length = 32)]
     pub service: Option<String>,
+    /// The client's own name for this write, such as `2026-12`: letters, digits and `._:-`. A repeat of a name that was
+    /// saved, or that still waits for approval, answers that write and saves nothing. Never derive it from the value.
+    #[serde(default)]
+    #[schema(min_length = 1, max_length = 64, pattern = "^[A-Za-z0-9._:-]{1,64}$")]
+    pub client_ref: Option<String>,
+}
+
+const MAX_CLIENT_REF: usize = 64;
+
+/// Whether a client may name a write so: what the column's check allows.
+fn is_client_ref(s: &str) -> bool {
+    (1..=MAX_CLIENT_REF).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
 }
 
 /// The key id inside an A0-7 blob of algorithm `alg`.
@@ -105,6 +119,7 @@ pub(crate) struct Checked {
     pub(crate) ciphertext: Vec<u8>,
     pub(crate) wrapped_dek: Vec<u8>,
     service: Option<&'static service_catalog::Service>,
+    client_ref: Option<String>,
 }
 
 pub(crate) fn check(input: NewSealedVersion) -> Result<Checked, ApiError> {
@@ -141,12 +156,18 @@ pub(crate) fn check(input: NewSealedVersion) -> Result<Checked, ApiError> {
                 .ok_or_else(|| ApiError::validation("`service` is not a known service"))?,
         ),
     };
+    if !input.client_ref.as_deref().is_none_or(is_client_ref) {
+        return Err(ApiError::validation(
+            "`client_ref` must be 1 to 64 letters, digits, `.`, `_`, `:` or `-`",
+        ));
+    }
     Ok(Checked {
         version: input.version,
         key_id,
         ciphertext,
         wrapped_dek,
         service,
+        client_ref: input.client_ref,
     })
 }
 
@@ -449,6 +470,7 @@ pub(crate) async fn store_provisioned(
     request_body = NewSealedVersion,
     responses(
         (status = 201, description = "Created; version metadata only", body = SecretVersion, headers(("Location" = String, description = "URL of the secret's versions"))),
+        (status = 200, description = "A write with this `client_ref` was already saved: that version. Nothing new was stored", body = SecretVersion),
         VersionWriteErrors,
         (status = 403, description = "Email verification required, not allowed, or `approval-required`: the environment's changes need approval, so this one was saved and waits (`change_id`)", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "The seal key changed or `version` is not the next one: re-seal; or a dynamic secret, which has no stored value", body = Problem, content_type = "application/problem+json"),
@@ -486,6 +508,17 @@ pub async fn create(
                 )
                 .await?;
                 versions::refuse_valueless(c, secret_id).await?;
+                // A repeat of a write this secret already has: its answer, whatever was sealed this time.
+                if let Some(client_ref) = input.client_ref.as_deref() {
+                    if let Some(saved) = versions::named(c, secret_id, client_ref).await? {
+                        return Ok(Written::Done((saved, false)));
+                    }
+                    if let Some(id) =
+                        secret_changes::waiting(c, &org, secret_id, client_ref).await?
+                    {
+                        return Ok(Written::Held(id));
+                    }
+                }
                 let key = active(c, environment_id).await?;
                 let active_ref = key.map(|a| a.key.key_ref);
                 if active_ref.as_deref() != Some(crate::public_id::to_ref(input.key_id).as_str()) {
@@ -519,6 +552,7 @@ pub async fn create(
                         wrapped_dek: input.wrapped_dek,
                         key_id,
                         service: input.service.as_ref().map(|s| s.id.as_str()),
+                        client_ref: input.client_ref,
                     };
                     return Ok(Written::Held(secret_changes::hold(c, org, at, ask).await?));
                 }
@@ -527,20 +561,24 @@ pub async fn create(
                     ciphertext: input.ciphertext,
                     wrapped_dek: input.wrapped_dek,
                     key_id,
+                    client_ref: input.client_ref,
                 };
                 let version = versions::store(c, org_id, org.actor(), secret_id, sealed).await?;
                 // A known service's relay binding, in the same transaction as the version.
                 if let Some(service) = input.service {
                     gateway_bindings::bind_catalog(c, org, secret_id, service).await?;
                 }
-                Ok::<_, ApiError>(Written::Done(version))
+                Ok::<_, ApiError>(Written::Done((version, true)))
             })
         })
         .instrument(flow.span().clone())
         .await
         .and_then(Written::or_refuse);
     crate::flows::end_api(flow, &version);
-    let version = version?;
+    let (version, stored) = version?;
+    if !stored {
+        return Ok(Json(version).into_response());
+    }
     tracing::info!(
         secret_id = %secret_id,
         version = version.version,
@@ -552,6 +590,93 @@ pub async fn create(
         ),
         version,
     ))
+}
+
+/// What became of a write a client named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretWriteState {
+    /// It is a version of the secret, the newest or an older one.
+    Saved,
+    /// It waits for another user's approval.
+    WaitingForApproval,
+    /// It was held for approval and never applied: denied, withdrawn, expired, or overtaken by another change.
+    NotApplied,
+}
+
+/// A write of a secret's value, by the name the client gave it. Never the value.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SecretWrite {
+    pub client_ref: String,
+    pub state: SecretWriteState,
+    /// The version it became. Only when `saved`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
+    /// The change that holds or held it. Only when not `saved`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change_id: Option<String>,
+}
+
+/// For a client that names its writes (`client_ref`) and has to know whether one of them is saved, still waits for
+/// approval, or has to be made again.
+#[utoipa::path(
+    get,
+    path = "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/writes/{client_ref}",
+    operation_id = "get_secret_write",
+    tag = "secrets",
+    summary = "What became of a write the client named (never the value)",
+    params(("project_id" = Uuid, Path, description = "Project id"), ("environment_id" = Uuid, Path, description = "Environment id"), ("secret_id" = Uuid, Path, description = "Secret id"), ("client_ref" = String, Path, description = "The `client_ref` the write was sent with")),
+    responses(
+        (status = 200, description = "OK", body = SecretWrite),
+        ReadErrors,
+    ),
+    security(("bearer" = []), ("dev_org" = []))
+)]
+pub async fn written(
+    State(state): State<AppState>,
+    org: OrgBinding,
+    ApiPath((project_id, environment_id, secret_id, client_ref)): ApiPath<(
+        Uuid,
+        Uuid,
+        Uuid,
+        String,
+    )>,
+) -> Result<Json<SecretWrite>, ApiError> {
+    if !is_client_ref(&client_ref) {
+        return Err(ApiError::not_found());
+    }
+    let access = state.access(org);
+    let write = state
+        .db()
+        .with_org(org, move |c| {
+            Box::pin(async move {
+                versions::require_readable(c, &access, project_id, environment_id, secret_id)
+                    .await?;
+                if let Some(v) = versions::named(c, secret_id, &client_ref).await? {
+                    return Ok(SecretWrite {
+                        client_ref,
+                        state: SecretWriteState::Saved,
+                        version: Some(v.version),
+                        change_id: None,
+                    });
+                }
+                let (change_id, waits) = secret_changes::last_named(c, secret_id, &client_ref)
+                    .await?
+                    .ok_or_else(ApiError::not_found)?;
+                Ok::<_, ApiError>(SecretWrite {
+                    client_ref,
+                    state: if waits {
+                        SecretWriteState::WaitingForApproval
+                    } else {
+                        SecretWriteState::NotApplied
+                    },
+                    version: None,
+                    change_id: Some(change_id),
+                })
+            })
+        })
+        .await?;
+    Ok(Json(write))
 }
 
 #[cfg(test)]
@@ -572,6 +697,7 @@ mod tests {
             ciphertext: blob(ALG_AES_256_GCM, Uuid::from_u128(5), 64),
             wrapped_dek: blob(ALG_HPKE_XWING, key, HPKE_WRAP_LEN),
             service: None,
+            client_ref: None,
         }
     }
 

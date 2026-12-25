@@ -59,6 +59,14 @@ pub struct NewProject {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// `false` makes the project without the workspace's default environments, for a client that creates its own.
+    /// The default is `true`.
+    #[serde(default = "yes")]
+    pub with_default_environments: bool,
+}
+
+pub(super) fn yes() -> bool {
+    true
 }
 
 pub(super) fn from_row(r: &sql::PgRow) -> sql::Result<Project> {
@@ -108,7 +116,7 @@ pub async fn create(
                 .fetch_one(&mut *c)
                 .await?;
                 let project = from_row(&row)?;
-                // Every project starts with the workspace's environments, in the same
+                // Every project starts with the workspace's environments, unless the caller said not to, in the same
                 // transaction, so it can hold a secret at once. One insert each, in list order:
                 // uuidv7 ids keep that order, which is the order the console shows them in.
                 // Only as many as the plan allows in one project: the first ones of the list.
@@ -119,7 +127,11 @@ pub async fn create(
                     .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
                 let event = audit::project_created(org.actor(), org.org_id, project.id);
                 audit::append(c, org.org_id, &event).await?;
-                let defaults = default_environments::current(c).await?;
+                let defaults = if input.with_default_environments {
+                    default_environments::current(c).await?
+                } else {
+                    Vec::new()
+                };
                 // Users' agents ask before they change anything in production (AP-1). Agent identities don't: nobody
                 // may be there to answer.
                 let asks_first = limits_json(Some(&Limits::ask_before_changes()))?;

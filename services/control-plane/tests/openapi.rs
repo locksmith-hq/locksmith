@@ -254,6 +254,7 @@ fn no_secret_field_in_any_response_schema() {
     for expected in [
         "Agent",
         "AgentEnrollment",
+        "CreatedAgent",
         "AgentGrant",
         "AgentGrantSet",
         "ActiveGrant",
@@ -275,8 +276,9 @@ fn no_secret_field_in_any_response_schema() {
         );
     }
 
-    const ALLOWED: [(&str, &str); 6] = [
+    const ALLOWED: [(&str, &str); 7] = [
         ("AgentEnrollment", "enrollment_secret"),
+        ("CreatedAgent", "enrollment_secret"),
         ("AgentToken", "access_token"),
         // The agent sign-in's token response (RFC 6749): the agent token and its refresh token.
         ("OAuthToken", "access_token"),
@@ -343,20 +345,23 @@ fn no_secret_field_in_any_response_schema() {
         }
     }
     // The credential fields are explicitly marked read-only and say they are shown once.
-    let enrollment =
-        &spec["components"]["schemas"]["AgentEnrollment"]["properties"]["enrollment_secret"];
-    assert_eq!(enrollment["readOnly"], true);
-    assert!(
-        enrollment["description"]
-            .as_str()
-            .unwrap()
-            .contains("Shown only in this response")
-    );
+    for name in ["AgentEnrollment", "CreatedAgent"] {
+        let enrollment = &spec["components"]["schemas"][name]["properties"]["enrollment_secret"];
+        assert_eq!(enrollment["readOnly"], true, "{name}");
+        assert!(
+            enrollment["description"]
+                .as_str()
+                .unwrap()
+                .contains("Shown only in this response"),
+            "{name}"
+        );
+    }
     // Only registration and rotation return the enrollment secret.
     let mut returning: Vec<String> = Vec::new();
     for (path, item) in spec["paths"].as_object().unwrap() {
         for (method, op) in item.as_object().unwrap() {
-            if op["responses"].to_string().contains("AgentEnrollment") {
+            let responses = op["responses"].to_string();
+            if responses.contains("AgentEnrollment") || responses.contains("CreatedAgent") {
                 returning.push(format!("{method} {path}"));
             }
         }

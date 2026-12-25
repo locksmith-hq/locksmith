@@ -76,6 +76,7 @@ pub async fn store(
             ciphertext,
             wrapped_dek,
             key_id: format!("seal:{}", v.key_id),
+            client_ref: None,
         };
         versions::store(c, org_id, actor, v.secret_id, version).await?;
     }

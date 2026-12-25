@@ -568,6 +568,7 @@ pub(super) async fn store_token_set(
         ciphertext: t.ciphertext,
         wrapped_dek: t.wrapped_dek,
         service: None,
+        client_ref: None,
     })?;
     if t.credential_id.is_nil() {
         return Err(ApiError::validation("`credential_id` is not a fresh id"));

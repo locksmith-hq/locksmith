@@ -431,7 +431,8 @@ export class ApiError extends LocksmithError {
 
 export interface Client {
   listAgents(): Promise<Agent[]>;
-  createAgent(body: NewAgent): Promise<AgentEnrollment>;
+  /** With its enrollment secret, always: this client never asks for an agent without one. */
+  createAgent(body: Omit<NewAgent, "with_enrollment_secret">): Promise<AgentEnrollment>;
   deleteAgent(id: string): Promise<void>;
   rotateEnrollment(id: string): Promise<AgentEnrollment>;
   listGrants(agentId: string): Promise<AgentGrant[]>;
@@ -963,7 +964,7 @@ export function createClient(
   const inOrg = (org_id: string) => ({ "x-locksmith-org": org_id });
   return {
     listAgents: () => all((cursor) => run(c.GET("/v1/agents", { params: { query: q(cursor) } }))),
-    createAgent: (body) => run(c.POST("/v1/agents", { body })),
+    createAgent: async (body) => (await run(c.POST("/v1/agents", { body }))) as AgentEnrollment,
     deleteAgent: (agent_id) => run(c.DELETE("/v1/agents/{agent_id}", { params: { path: { agent_id } } })),
     rotateEnrollment: (agent_id) =>
       run(

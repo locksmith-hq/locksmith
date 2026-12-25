@@ -174,6 +174,11 @@ impl Setup {
     }
 
     async fn save(&self, who: &str, secret: Uuid, version: i32) -> Reply {
+        self.save_as(who, secret, version, None).await
+    }
+
+    /// A write its client names, or not.
+    async fn save_as(&self, who: &str, secret: Uuid, version: i32, name: Option<&str>) -> Reply {
         let k = self
             .call(who)
             .get(&format!("{}/seal-key", self.env_path))
@@ -186,6 +191,7 @@ impl Setup {
             "key_ref": k["key_ref"],
             "ciphertext": blob(1, Uuid::now_v7(), 72),
             "wrapped_dek": blob(4, key, 1188),
+            "client_ref": name,
         });
         self.call(who)
             .post(&format!("{}/sealed-versions", self.path(secret)), body)
@@ -314,6 +320,45 @@ async fn a_new_value_waits_until_another_user_approves_it() {
         actor_of("secret.version_created").contains(&s.carol.id.to_string()),
         "the change is made in the name of the user who asked"
     );
+}
+
+#[tokio::test]
+async fn a_named_write_that_waits_is_asked_for_once_and_tells_what_became_of_it() {
+    let s = setup().await;
+    let secret = s.secret("API_KEY").await;
+    let became = async |name: &str| {
+        let path = format!("{}/writes/{name}", s.path(secret));
+        let r = s.call("carol").get(&path).await.expect(StatusCode::OK);
+        (r.body["state"].as_str().unwrap().to_owned(), r.body)
+    };
+    let first = s.save_as("carol", secret, 1, Some("a")).await;
+    let shown = first.body["change_id"].clone();
+    let change = s.held(first).await;
+    assert_eq!(
+        s.held(s.save_as("carol", secret, 1, Some("a")).await).await,
+        change,
+        "a repeat finds the change that waits instead of asking again"
+    );
+    let (state, body) = became("a").await;
+    assert_eq!(state, "waiting_for_approval");
+    assert_eq!(body["change_id"], shown);
+    // Another user's write under the same name is theirs, not a repeat.
+    s.save_as("dave", secret, 1, Some("a"))
+        .await
+        .expect(StatusCode::CONFLICT);
+
+    s.decide(s.dave, change, false).await.unwrap();
+    assert_eq!(became("a").await.0, "not_applied");
+    // A denied one may be asked for again, and once approved the name belongs to the version.
+    let again = s.held(s.save_as("carol", secret, 1, Some("a")).await).await;
+    assert_ne!(again, change);
+    s.decide(s.dave, again, true).await.unwrap();
+    let (state, body) = became("a").await;
+    assert_eq!((state.as_str(), &body["version"]), ("saved", &json!(1)));
+    s.save_as("carol", secret, 2, Some("a"))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(s.versions(secret).await, 1);
 }
 
 #[tokio::test]

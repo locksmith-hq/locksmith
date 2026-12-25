@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@locksmith-hq/ui/dialog";
+import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Field, FieldGroup, FieldLabel } from "@locksmith-hq/ui/field";
 import { KeyNameField, keyName } from "@locksmith-hq/ui/key-name-field";
 import { Loader } from "@locksmith-hq/ui/loader";
@@ -130,7 +131,11 @@ function Form(p: { finding: Finding; change: Change; onDone: (d: Done) => void; 
           {kindOf(finding.rule)} in {finding.file}, line {finding.line}
         </DialogDescription>
       </DialogHeader>
-      {projects.data ? (
+      {projects.data?.length === 0 ? (
+        <EmptyState size="compact" title="No projects yet">
+          Create one in the console, or ask to be added to one. The key stays in the file until then.
+        </EmptyState>
+      ) : projects.data ? (
         <Fields
           // Another project starts its environments over.
           key={project?.id}

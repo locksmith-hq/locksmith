@@ -67,7 +67,7 @@ web:
 # The desktop app's Rust side: its own crate and the crates it is built on (path dependencies of
 # apps/desktop/src-tauri/Cargo.toml and theirs). Its window is a web package, so `web` covers that.
 desktop:
-  - '{apps/desktop/src-tauri/**,crates/{ls-connector,ls-core,ls-http,ls-platform,ls-redact}/**,rust-toolchain.toml,justfile,scripts/apt-install.sh,.github/workflows/ci.yml}'
+  - '{apps/desktop/src-tauri/**,packages/service-catalog/**,crates/{ls-connector,ls-core,ls-crypto,ls-envelope,ls-hooks,ls-http,ls-platform,ls-redact}/**,rust-toolchain.toml,justfile,scripts/apt-install.sh,.github/workflows/ci.yml}'
 
 # The Windows check, paused until the repository variable WINDOWS_CI is true.
 windows:

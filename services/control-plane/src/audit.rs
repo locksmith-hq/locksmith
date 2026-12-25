@@ -1509,10 +1509,31 @@ pub fn authenticator_removed_by_server(user: Uuid) -> Event {
     }
 }
 
-/// `org.sign_in_rules_changed`: the methods the org now accepts and whether it requires a code.
+/// What a change of the sign-in rules did, as `org.sign_in_rules_changed` says it: the loosest part of it, because the
+/// owners are told of one.
+pub const RULE_CHANGES: [&str; 4] = ["code_off", "method_on", "code_on", "method_off"];
+
+fn rule_change(before: &crate::users::SignInRules, after: &crate::users::SignInRules) -> Code {
+    let on = |was: bool, is: bool| is && !was;
+    if on(after.require_email_code, before.require_email_code) {
+        Code::new("code_off")
+    } else if on(before.allow_password, after.allow_password)
+        || on(before.allow_google, after.allow_google)
+        || on(before.allow_github, after.allow_github)
+    {
+        Code::new("method_on")
+    } else if on(before.require_email_code, after.require_email_code) {
+        Code::new("code_on")
+    } else {
+        Code::new("method_off")
+    }
+}
+
+/// `org.sign_in_rules_changed`: the methods the org now accepts, whether it requires a code, and what changed.
 pub fn org_sign_in_rules_changed(
     user: Uuid,
     org_id: Uuid,
+    before: &crate::users::SignInRules,
     rules: &crate::users::SignInRules,
 ) -> Event {
     let allow = match (rules.allow_github, rules.allow_google, rules.allow_password) {
@@ -1531,7 +1552,8 @@ pub fn org_sign_in_rules_changed(
         Target::Org(org_id),
         Attrs::new()
             .code(attr::ALLOW, allow)
-            .code(attr::ENABLED, on_off(rules.require_email_code)),
+            .code(attr::ENABLED, on_off(rules.require_email_code))
+            .code(attr::CHANGE, rule_change(before, rules)),
     )
 }
 

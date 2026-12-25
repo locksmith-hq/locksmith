@@ -870,6 +870,11 @@ async fn payload(
         let role = text_attr(ev.try_get("attrs")?, "role")
             .filter(|r| WORKSPACE_ROLES.contains(&r.as_str()));
         (None, None, role)
+    } else if kind == Kind::SignInRulesChanged {
+        // What changed, as a code the words switch on.
+        let change = code_attr(ev.try_get("attrs")?, "change")
+            .filter(|c| crate::audit::RULE_CHANGES.contains(&c.as_str()));
+        (None, None, change)
     } else if kind == Kind::SyncFailing {
         // Why, as a code the words switch on.
         (None, None, code_attr(ev.try_get("attrs")?, "reason"))
@@ -886,8 +891,14 @@ async fn payload(
             None => None,
         };
         (secret, None, code_attr(ev.try_get("attrs")?, "reason"))
-    } else if kind == Kind::AuditStreamFailing {
-        // The destination, by host only.
+    } else if matches!(
+        kind,
+        Kind::AuditStreamFailing
+            | Kind::SsoConnectionAdded
+            | Kind::SsoConnectionChanged
+            | Kind::SsoConnectionRemoved
+    ) {
+        // The destination or the sign-in provider, by host only.
         (None, host_attr(ev.try_get("attrs")?, "host"), None)
     } else if matches!(kind, Kind::SecurityAlert | Kind::AgentQuarantined) {
         // The rule, as a code the words switch on.

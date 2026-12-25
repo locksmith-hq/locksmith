@@ -39,6 +39,7 @@ use crate::app::AppState;
 use crate::auth::human::{HumanIdentity, LoginProvider};
 use crate::db::Database;
 use crate::db::sql::PgConnection;
+use crate::notify::told;
 use crate::problem::ApiError;
 use crate::users::{self, Admission, ResolvedUser};
 
@@ -241,6 +242,14 @@ pub async fn resolve(
     )
     .await?;
     policy.signed_in(state.db(), identity, &user).await?;
+    // Someone who signed up on their own, and not one who was invited, hears how to start.
+    if user.org_created
+        && state.welcomes()
+        && let Some(to) = identity.email.as_deref()
+    {
+        let mail = told::welcome_mail(state.emailed_console_url());
+        told::send(state, mail.to(to, format!("welcome-{}", user.user_id))).await;
+    }
     // A new way into the account must not go unnoticed: tell the person at the address it was linked by.
     if user.linked
         && let (Some(mailer), Some(to)) = (state.mailer(), identity.email.as_deref())

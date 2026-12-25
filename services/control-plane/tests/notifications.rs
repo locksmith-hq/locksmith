@@ -1442,3 +1442,55 @@ async fn a_new_workspace_gets_the_emails_the_catalog_says() {
         );
     }
 }
+
+#[tokio::test]
+async fn every_owner_hears_that_the_sign_in_rules_changed_and_what_that_means() {
+    let Setup {
+        w,
+        outbox,
+        bob,
+        alice,
+    } = setup().await;
+    w.plant(bob.org, alice.id, "owner").await;
+    let before = ls_control_plane::users::SignInRules {
+        allow_password: true,
+        allow_google: true,
+        allow_github: false,
+        require_email_code: true,
+    };
+    let rules = |code: bool, github: bool| ls_control_plane::users::SignInRules {
+        allow_password: true,
+        allow_google: true,
+        allow_github: github,
+        require_email_code: code,
+    };
+    let mailer: Arc<dyn Mailer> = outbox.clone();
+    for (after, title) in [
+        (
+            // The looser half of a change is what the owners are told.
+            rules(false, true),
+            "Two-factor authentication is no longer required",
+        ),
+        (rules(true, true), "Users can sign in another way"),
+    ] {
+        let event = audit::org_sign_in_rules_changed(bob.id, bob.org, &before, &after);
+        ledger(&w, bob.org, event).await;
+        ls_control_plane::notify::catch_up(
+            &w.pg.app_db(Default::default()),
+            bob.org,
+            Some(&mailer),
+            Some("https://console.example.test"),
+        )
+        .await;
+        let sent = std::mem::take(&mut *outbox.sent.lock().unwrap());
+        let told: Vec<_> = sent.iter().filter(|m| m.subject.contains(title)).collect();
+        assert_eq!(told.len(), 2, "{title}: {}", sent.len());
+        assert!(
+            told[0]
+                .text
+                .contains("https://console.example.test/#/settings/sign-in"),
+            "{}",
+            told[0].text
+        );
+    }
+}

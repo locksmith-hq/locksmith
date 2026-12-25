@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { render } from "@react-email/components";
 import { createElement as h } from "react";
 import { describe, expect, it } from "vitest";
-import { ACTION_DARK, Action, Eyebrow, LOGO_IMAGES, Layout, Paragraph, Title, brand } from "./brand.js";
+import { ACTION_DARK, Action, Eyebrow, LOGO_IMAGES, Layout, Paragraph, Steps, Title, brand } from "./brand.js";
 
 const tokens = readFileSync(new URL("../../../design-system/ui/styles/tokens.css", import.meta.url), "utf8");
 // The first block is light (`:root, [data-theme]`), the `:root[data-theme="dark"]` block is dark.
@@ -43,6 +43,27 @@ describe("brand", () => {
     expect(html).toContain(brand.light.destructiveText);
     expect(html).toContain("Body &lt;b&gt;text&lt;/b&gt;");
     expect(html).toContain('href="https://console.example.test/#/access/agents"');
+  });
+
+  it("sets each step right beside its number", async () => {
+    const html = await render(
+      h(Steps, {
+        rows: [
+          ["1", "Create a project"],
+          ["2", "Connect your agent"],
+        ],
+      }),
+    );
+    const cells = [...html.matchAll(/<td([^>]*)>([^<]*)</g)].map(([, attrs, text]) => [
+      text,
+      /width="24"/.test(attrs!),
+    ]);
+    expect(cells).toEqual([
+      ["1", true],
+      ["Create a project", false],
+      ["2", true],
+      ["Connect your agent", false],
+    ]);
   });
 
   it("ships the logo as one PNG: the wordmark on its white cover", () => {

@@ -729,6 +729,30 @@ export function Details({ rows }: { rows: readonly (readonly [string, ReactNode]
   );
 }
 
+/** What to do first, second and third: the text sits right beside its number. */
+export function Steps({ rows }: { rows: readonly (readonly [string, ReactNode])[] }) {
+  const line = { borderTop: `1px solid ${c.border}`, verticalAlign: "top", fontSize: 14, lineHeight: "22px" } as const;
+  return table(
+    { marginTop: 18 },
+    ...rows.map(([number, text], i) =>
+      h(
+        "tr",
+        { key: i },
+        h(
+          "td",
+          {
+            className: "ls-tone-brand ls-rule",
+            width: 24,
+            style: { ...line, width: 24, padding: "9px 0", fontWeight: 700, color: c.brandText },
+          },
+          number,
+        ),
+        h("td", { className: "ls-fg ls-rule", style: { ...line, padding: "9px 0", color: c.foreground } }, text),
+      ),
+    ),
+  );
+}
+
 /** A quieter link under a list, for example "4 more in the hub". */
 export function MoreLink({ href, children }: { href: string; children?: ReactNode }) {
   return h(

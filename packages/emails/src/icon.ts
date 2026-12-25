@@ -34,6 +34,9 @@ export const SECTION_ICONS = {
   Organization: "building",
   Certificates: "certificate",
   Billing: "card",
+  Licence: "certificate",
+  Legal: "document",
+  "Service status": "alert",
   Invite: "invite",
   "Password reset": "lock",
   "Password changed": "lock",
@@ -45,6 +48,9 @@ export const SECTION_ICONS = {
   "Authenticator app added": "phone",
   "Authenticator app removed": "phone",
   "New device": "monitor",
+  Welcome: "invite",
+  "Your account": "invite",
+  Workspace: "building",
 } as const satisfies Record<string, IconName>;
 
 const CRC = Array.from({ length: 256 }, (_, n) => {

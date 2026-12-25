@@ -13,6 +13,7 @@ pub mod delivery;
 pub mod email;
 pub mod fanout;
 pub mod mailer;
+pub mod told;
 
 use std::sync::Arc;
 
@@ -165,13 +166,31 @@ pub enum Kind {
     /// told, whatever the rules say. The payload names the user or the group (`object_name`).
     #[serde(rename = "production_access.given")]
     ProductionAccessGiven,
+    /// The workspace's sign-in rules changed (the ledger's `org.sign_in_rules_changed`). Every owner is told, whatever
+    /// the rules say, like the five below. The payload says what changed (`reason`: `code_off`, `code_on`,
+    /// `method_on` or `method_off`; none on an event from before it was recorded).
+    #[serde(rename = "org.sign_in_rules_changed")]
+    SignInRulesChanged,
+    /// Someone on the server put the sign-in rules back (`locksmith sign-in-rules reset`).
+    #[serde(rename = "org.sign_in_rules_reset")]
+    SignInRulesReset,
+    /// A single sign-on connection was added, changed or removed, or the rules about using it changed (the ledger's
+    /// `sso.*`, which a paid build writes). The payload names the provider's host when it is known.
+    #[serde(rename = "sso.connection_added")]
+    SsoConnectionAdded,
+    #[serde(rename = "sso.connection_changed")]
+    SsoConnectionChanged,
+    #[serde(rename = "sso.connection_removed")]
+    SsoConnectionRemoved,
+    #[serde(rename = "sso.settings_changed")]
+    SsoSettingsChanged,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 44] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -209,6 +228,12 @@ impl Kind {
         Self::MemberCustomRoleChanged,
         Self::MemberRoleChanged,
         Self::ProductionAccessGiven,
+        Self::SignInRulesChanged,
+        Self::SignInRulesReset,
+        Self::SsoConnectionAdded,
+        Self::SsoConnectionChanged,
+        Self::SsoConnectionRemoved,
+        Self::SsoSettingsChanged,
         Self::Test,
     ];
 
@@ -251,6 +276,12 @@ impl Kind {
             Self::MemberCustomRoleChanged => "member.custom_role_changed",
             Self::MemberRoleChanged => "member.role_changed",
             Self::ProductionAccessGiven => "production_access.given",
+            Self::SignInRulesChanged => "org.sign_in_rules_changed",
+            Self::SignInRulesReset => "org.sign_in_rules_reset",
+            Self::SsoConnectionAdded => "sso.connection_added",
+            Self::SsoConnectionChanged => "sso.connection_changed",
+            Self::SsoConnectionRemoved => "sso.connection_removed",
+            Self::SsoSettingsChanged => "sso.settings_changed",
             Self::Test => "notification.test",
         }
     }
@@ -259,7 +290,7 @@ impl Kind {
         Self::ALL.into_iter().find(|k| k.as_str() == s)
     }
 
-    /// Kinds that say who may do what in the workspace. Every owner is told of them in the inbox and by email, the one
+    /// Kinds that say who may do what in the workspace, or how its users sign in. Every owner is told of them in the inbox and by email, the one
     /// who acted included, and no rule turns that off: someone who can change the rules must not be able to hide a
     /// change of access.
     pub fn always_told(self) -> bool {
@@ -271,6 +302,12 @@ impl Kind {
                 | Self::MemberCustomRoleChanged
                 | Self::MemberRoleChanged
                 | Self::ProductionAccessGiven
+                | Self::SignInRulesChanged
+                | Self::SignInRulesReset
+                | Self::SsoConnectionAdded
+                | Self::SsoConnectionChanged
+                | Self::SsoConnectionRemoved
+                | Self::SsoSettingsChanged
         )
     }
 
@@ -296,6 +333,11 @@ impl Kind {
             | Self::MemberRoleChanged => "/members",
             // The project's Access page: the fan-out names the project in the link.
             Self::ProductionAccessGiven => "/projects",
+            Self::SignInRulesChanged | Self::SignInRulesReset => "/settings/sign-in",
+            Self::SsoConnectionAdded
+            | Self::SsoConnectionChanged
+            | Self::SsoConnectionRemoved
+            | Self::SsoSettingsChanged => "/settings/sso",
             // The console names a hold where every page shows it; the overview is its home.
             Self::WorkspaceHeld | Self::WorkspaceReleased => "/",
             // Settings > Audit, where the streams are (self-host trial 22).
@@ -536,6 +578,72 @@ pub fn describe(p: &Payload) -> Described {
             "The gateway refused it, so no credential left Locksmith. Check the agent's grants if it should have worked.".into(),
             Level::Info,
             GATEWAY,
+        ),
+        Kind::SignInRulesChanged => {
+            let (title, effect, level) = match p.reason.as_deref() {
+                Some("code_off") => (
+                    "Two-factor authentication is no longer required",
+                    "Users can now sign in without a second factor.",
+                    Level::Action,
+                ),
+                Some("code_on") => (
+                    "Two-factor authentication is now required",
+                    "Every user now needs a second factor to sign in.",
+                    Level::Info,
+                ),
+                Some("method_on") => (
+                    "Users can sign in another way",
+                    "A sign-in method that was off is on again.",
+                    Level::Action,
+                ),
+                Some("method_off") => (
+                    "A sign-in method was turned off",
+                    "Users who sign in that way need another one.",
+                    Level::Info,
+                ),
+                _ => (
+                    "The sign-in rules changed",
+                    "If nobody planned it, check them now.",
+                    Level::Action,
+                ),
+            };
+            words(
+                title.into(),
+                format!("{who} changed the sign-in rules of this workspace. {effect}"),
+                level,
+                "Security",
+            )
+        }
+        Kind::SignInRulesReset => words(
+            "The sign-in rules were reset".into(),
+            "Someone with access to the server reset them: every sign-in method is on, and two-factor \
+             authentication is no longer required. If nobody planned it, check who can reach the server."
+                .into(),
+            Level::Action,
+            "Security",
+        ),
+        Kind::SsoConnectionAdded | Kind::SsoConnectionChanged | Kind::SsoConnectionRemoved => {
+            let (title, did) = match p.kind {
+                Kind::SsoConnectionAdded => ("Single sign-on was added", "added a"),
+                Kind::SsoConnectionRemoved => ("Single sign-on was removed", "removed the"),
+                _ => ("Single sign-on changed", "changed the"),
+            };
+            words(
+                title.into(),
+                format!(
+                    "{who} {did} single sign-on connection of this workspace. If nobody planned it, check it now."
+                ),
+                Level::Action,
+                "Security",
+            )
+        }
+        Kind::SsoSettingsChanged => words(
+            "The single sign-on rules changed".into(),
+            format!(
+                "{who} changed who has to use single sign-on in this workspace. If nobody planned it, check it now."
+            ),
+            Level::Action,
+            "Security",
         ),
         Kind::SignInPassGiven => words(
             format!(
@@ -1157,6 +1265,7 @@ pub async fn catch_up(
 ) -> fanout::Reached {
     let reached = fanout::run_org(db, org_id, mailer.is_some()).await;
     if let (Some(mailer), true) = (mailer, reached != fanout::Reached::Deleted) {
+        crate::api::members::remind_invited(db, org_id, mailer.as_ref(), console_url).await;
         delivery::deliver_org(db, org_id, mailer.as_ref(), console_url).await;
     }
     reached

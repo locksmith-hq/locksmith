@@ -61,8 +61,11 @@ fn fail(msg: impl Into<String>) -> Fail {
 
 /// Names this write after the vault's own version, whose id is random. Never after the value.
 fn client_ref(m: &SecretMeta) -> String {
-    let id: String = m.version_id.iter().map(|b| format!("{b:02x}")).collect();
-    format!("vault:{id}")
+    format!("vault:{}", hex(&m.version_id))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Which place and name each secret gets. Two of the vault's secrets that would share a name there both stay.
@@ -98,7 +101,8 @@ fn arrange(a: &MoveArgs, found: &[SecretMeta]) -> Result<(Vec<Place>, Vec<Item>)
     Ok((places, items))
 }
 
-/// The vault's audit log as a file of its own: it is a record, and holds names and never values.
+/// The vault's audit log as a file of its own: it is a record, and holds names and never values. Every field goes with
+/// it, the hash chain's and the MACs too, so that the recovery phrase can still show whether a line was changed.
 fn keep_audit_log(vault: &Vault) -> Result<PathBuf, Fail> {
     let events = vault.audit_list(u32::MAX).map_err(vault_fail)?;
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
@@ -112,8 +116,9 @@ fn keep_audit_log(vault: &Vault) -> Result<PathBuf, Fail> {
         let r = e.record;
         let line = json!({
             "seq": e.seq, "ts": r.ts, "session_id": r.session_id, "actor_pid": r.actor_pid,
-            "actor_exe": r.actor_exe, "action": r.action, "target": r.target,
-            "policy_rule": r.policy_rule, "decision": r.decision,
+            "actor_start": r.actor_start, "actor_exe": r.actor_exe, "actor_exe_hash": r.actor_exe_hash,
+            "action": r.action, "target": r.target, "policy_rule": r.policy_rule, "decision": r.decision,
+            "prev_hash": hex(&e.prev_hash), "mac": hex(&e.mac),
         });
         writeln!(f, "{line}").map_err(bad)?;
     }
@@ -139,9 +144,10 @@ fn delete(vault: Vault, d: &Path, items: &[Item]) -> Result<PathBuf, Fail> {
     if let Ok(mut daemon) = session::connect(false) {
         session::call(&mut daemon, &Request::Lock)?;
     }
+    precheck(d)?;
+    audit_cmds::record(&vault, "DELETE_VAULT", d.display().to_string(), "cli")?;
     let log = keep_audit_log(&vault)?;
     drop(vault);
-    precheck(d)?;
     std::fs::remove_dir_all(d).map_err(|e| {
         fail(format!(
             "the workspace has every secret, but {} could not be deleted: {e}",
@@ -184,7 +190,7 @@ pub fn run(o: &Opts, a: MoveArgs) -> Result<(), Fail> {
     let (mut places, mut items) = arrange(&a, &found)?;
     api.keep_signed_in()?;
     locate(&api, &mut places)?;
-    compare(&api, &places, &mut items, a.new_version)?;
+    compare(&mut api, &places, &mut items, a.new_version)?;
 
     let to_move = |items: &[Item]| count(items, |s| matches!(s, State::Moves(_)));
     if !o.json {
@@ -196,14 +202,19 @@ pub fn run(o: &Opts, a: MoveArgs) -> Result<(), Fail> {
             eprintln!("{l}");
         }
         if older > 0 {
+            let theirs = if a.delete_vault {
+                "are deleted with the vault"
+            } else {
+                "stay in the vault"
+            };
             eprintln!(
-                "Only current versions move. {older} secret(s) also have older versions, which stay in the vault."
+                "Only current versions move. {older} secret(s) also have older versions, which {theirs}."
             );
         }
     }
     let n = to_move(&items);
     if a.dry_run {
-        report(o, &api, &found, &places, &items, None);
+        report(o, &api, &found, older, &places, &items, None);
         return Ok(());
     }
     if n > 0 {
@@ -213,6 +224,9 @@ pub fn run(o: &Opts, a: MoveArgs) -> Result<(), Fail> {
                 "not confirmed; nothing moved (use --yes in scripts)".into(),
             ));
         }
+        let is_moved = |s| matches!(s, State::Moved(_));
+        let is_waiting = |s| s == State::Waits;
+        let before = (count(&items, is_moved), count(&items, is_waiting));
         let sent = make_places(&mut api, &mut places, &items).and_then(|()| {
             let value = |n: usize| {
                 let m = &found[n];
@@ -226,12 +240,15 @@ pub fn run(o: &Opts, a: MoveArgs) -> Result<(), Fail> {
             send(&mut api, &places, &mut items, value, saved)
         });
         if let Err(Fail(code, why)) = sent {
-            let left = to_move(&items);
+            let moved = count(&items, is_moved) - before.0;
+            let waits = match count(&items, is_waiting) - before.1 {
+                0 => String::new(),
+                n => format!(", {n} wait(s) for another user's approval"),
+            };
             return Err(Fail(
                 code,
                 format!(
-                    "{why}. {} of {n} secret(s) moved; the vault is unchanged, and running the command again goes on from here",
-                    n - left
+                    "{why}. {moved} of {n} secret(s) moved{waits}; the vault is unchanged, and running the command again goes on from here"
                 ),
             ));
         }
@@ -258,7 +275,7 @@ pub fn run(o: &Opts, a: MoveArgs) -> Result<(), Fail> {
     } else {
         None
     };
-    report(o, &api, &found, &places, &items, log.as_deref());
+    report(o, &api, &found, older, &places, &items, log.as_deref());
     if a.delete_vault && log.is_none() {
         return Err(fail(
             "the vault was not deleted: the workspace does not have every secret in it",
@@ -271,6 +288,7 @@ fn report(
     o: &Opts,
     api: &Api,
     found: &[SecretMeta],
+    older: usize,
     places: &[Place],
     items: &[Item],
     log: Option<&Path>,
@@ -329,6 +347,7 @@ fn report(
         json!({
             "server": api.server(), "workspace": api.org, "secrets": rows,
             "vault_deleted": log.is_some(), "audit_log": log,
+            "with_older_versions": older,
         }),
     );
 }

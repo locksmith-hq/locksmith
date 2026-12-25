@@ -62,27 +62,6 @@ Neither prints a secret, a key's name, a header, a body or an address.
 | `smith scan --confidence <level>` | Show findings from this level up: `high`, `medium` (the default) or `low`. |
 | `smith scan --fail-on <level>` | Fail only on findings from this level up; less sure ones are shown all the same. |
 
-### Move the local vault to a workspace
-
-`smith vault move` sends the vault's secrets to the workspace you are signed in to, each encrypted on this computer to
-the environment's public key before it leaves. Projects and environments keep their names and are made when the
-workspace lacks them. Start with `--dry-run`: it prints the plan and changes nothing.
-
-```sh
-smith login --user
-smith vault move --dry-run
-smith vault move
-```
-
-- A secret name is written with capitals, digits and underscores in a workspace, so `db.password` moves as
-  `DB_PASSWORD`. The plan shows every name that changes.
-- A secret the workspace already has stays as it is there. `--new-version` saves the vault's value as its next version.
-- Only current versions move. Older ones stay in the vault.
-- A move that stops halfway goes on when you run it again. Nothing is saved twice.
-- `-p` and `-e` move one project or environment; `--to-project` and `--to-env` give it another place.
-- The vault is deleted only after the workspace confirms every secret, and only when you say yes or give
-  `--delete-vault`. Its audit log is kept in a file.
-
 How sure a finding is:
 
 | Level | What it means |
@@ -102,6 +81,27 @@ hides a value that is in the vault.
 tests/fixtures/
 docs/**/*.md aws-access-key-id
 ```
+
+### Move the local vault to a workspace
+
+`smith vault move` sends the vault's secrets to the workspace you are signed in to, each encrypted on this computer to
+the environment's public key before it leaves. Projects and environments keep their names and are made when the
+workspace lacks them. Start with `--dry-run`: it prints the plan and changes nothing.
+
+```sh
+smith login --user
+smith vault move --dry-run
+smith vault move
+```
+
+- A secret name is written with capitals, digits and underscores in a workspace, so `db.password` moves as
+  `DB_PASSWORD`. The plan shows every name that changes.
+- A secret the workspace already has stays as it is there. `--new-version` saves the vault's value as its next version.
+- Only current versions move. Older ones stay in the vault, and are deleted with it when you delete it.
+- A move that stops halfway goes on when you run it again. Nothing is saved twice.
+- `-p` and `-e` move one project or environment; `--to-project` and `--to-env` give it another place.
+- The vault is deleted only after the workspace confirms every secret, and only when you say yes or give
+  `--delete-vault`. Its audit log is kept in a file, with the hashes that show whether a line was changed.
 
 ## Sessions
 

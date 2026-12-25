@@ -170,7 +170,7 @@ pub fn locate(api: &Api, places: &mut [Place]) -> Result<(), Fail> {
 
 /// What the workspace has of `items` already.
 pub fn compare(
-    api: &Api,
+    api: &mut Api,
     places: &[Place],
     items: &mut [Item],
     new_version: bool,
@@ -188,6 +188,7 @@ pub fn compare(
             let id = text(s, "id").to_owned();
             let versions = s["version_count"].as_u64().unwrap_or(0);
             let next = u32::try_from(versions + 1).unwrap_or(u32::MAX);
+            api.keep_signed_in()?;
             i.state = match workspace::written(api, &path, &id, &i.client_ref)? {
                 Some(Written::Saved(v)) => State::Moved(v),
                 Some(Written::Waits) => State::Waits,

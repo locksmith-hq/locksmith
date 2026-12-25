@@ -318,8 +318,11 @@ impl Scene {
     }
 }
 
+/// Made up, with the start that says which service it is for.
+const LIVE: &str = "sk_live_CANARY1";
+
 const TWO: &[(&str, &str, &str, &str)] = &[
-    ("shop", "development", "STRIPE_KEY", "sk_live_CANARY1"),
+    ("shop", "development", "STRIPE_KEY", LIVE),
     ("shop", "prod", "db.password", "CANARY2 with spaces"),
 ];
 
@@ -350,8 +353,8 @@ async fn every_secret_moves_encrypted_and_then_the_vault_goes() {
         "{out}"
     );
     let all = [
-        "shop/development/STRIPE_KEY=sk_live_CANARY1",
-        "shop/prod/DB_PASSWORD=CANARY2 with spaces",
+        format!("shop/development/STRIPE_KEY={LIVE}"),
+        "shop/prod/DB_PASSWORD=CANARY2 with spaces".to_owned(),
     ];
     assert_eq!(s.holds(), all);
     // An environment with that name gets the production safeguards.
@@ -386,6 +389,52 @@ async fn every_secret_moves_encrypted_and_then_the_vault_goes() {
     let log = std::fs::read_to_string(said["audit_log"].as_str().unwrap()).unwrap();
     assert!(log.contains("MOVE") && log.contains("shop/prod/db.password"));
     assert!(!log.contains("CANARY"));
+    // The chain can still be checked, up to the vault's own end.
+    let events: Vec<Value> = log
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(events.last().unwrap()["action"], "DELETE_VAULT");
+    for two in events.windows(2) {
+        assert_eq!(two[0]["seq"].as_u64().unwrap() + 1, two[1]["seq"]);
+    }
+    for e in &events {
+        assert_eq!(e["mac"].as_str().unwrap().len(), 64);
+        assert_eq!(e["prev_hash"].as_str().unwrap().len(), 64);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_value_that_is_too_large_is_not_counted_as_moved_and_older_versions_are_named() {
+    let large = "x".repeat(80 * 1024);
+    let secrets = [
+        ("shop", "development", "A_LARGE", large.as_str()),
+        ("shop", "development", "B_SMALL", "CANARY3"),
+    ];
+    let Some(s) = Scene::new(&secrets).await else {
+        return;
+    };
+    s.server().writes_left = Some(0);
+    let (code, _, err) = s.go(&["--yes"]).await;
+    assert!(code != 0 && err.contains("0 of 2 secret(s) moved"), "{err}");
+
+    let again = [
+        "add",
+        "B_SMALL",
+        "--stdin",
+        "-p",
+        "shop",
+        "-e",
+        "development",
+    ];
+    let o = s.home.run(&again, "CANARY4");
+    assert!(o.status.success(), "{o:?}");
+    s.server().writes_left = None;
+    let (_, _, err) = s.go(&["--yes"]).await;
+    assert!(err.contains("which stay in the vault"), "{err}");
+    let (_, out, _) = s.go(&["--dry-run", "--json"]).await;
+    let said: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(said["with_older_versions"], 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

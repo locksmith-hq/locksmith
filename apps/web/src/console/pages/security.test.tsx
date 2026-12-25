@@ -371,3 +371,66 @@ test("a user who only views changes nothing, and one without the permission sees
   open("findings");
   expect(screen.getByText("You do not have access to this page")).toBeInTheDocument();
 });
+
+const match = (name: string, current: boolean, version = 3) => ({
+  secret_id: `sec_${name}`,
+  name,
+  project_id: "prj_1",
+  project: "Web App",
+  environment_id: "env_1",
+  environment: "production",
+  current,
+  version,
+});
+
+test("a key that is a stored secret says which one, and whether it is in use", async () => {
+  const items = [
+    finding(1, { stored: "current", matches: [match("PAY_KEY", true), match("PAY_COPY", true), match("WAS", false)] }),
+    finding(2, { stored: "old", matches: [match("OLD_KEY", false)] }),
+    finding(3, { stored: "current" }),
+    finding(4),
+  ];
+  api = {
+    listScanSources: async () => [pay],
+    listScanFindings: async () => ({ items, next: null }),
+    getScanFinding: async (id: string) => items.find((f) => f.id === id),
+  };
+  const list = open("findings");
+  const [one, two, three, four] = await rows();
+  expect(one).toHaveTextContent("In use: PAY_KEY and 1 more");
+  expect(two).toHaveTextContent("Old value of OLD_KEY");
+  // One this user may not open has no name here.
+  expect(three).toHaveTextContent("In use: a stored secret");
+  expect(four).not.toHaveTextContent(/In use|Old value/);
+  list.unmount();
+
+  const first = open("findings", "fnd_1");
+  const where = await screen.findByRole("region", { name: "Where it is" });
+  expect(within(where).getByRole("link", { name: "Web App / production / PAY_KEY" })).toHaveAttribute(
+    "href",
+    "#/secrets/Web%20App/secrets/production",
+  );
+  expect(where).toHaveTextContent("version 3, replaced since");
+  expect(screen.getByRole("region", { name: "What to do" })).toHaveTextContent("new version of the secret");
+  first.unmount();
+  const second = open("findings", "fnd_2");
+  expect(await screen.findByRole("region", { name: "What to do" })).toHaveTextContent(
+    "A newer value is stored already",
+  );
+  second.unmount();
+  open("findings", "fnd_3");
+  expect(await screen.findByText("You do not have access to it.")).toBeInTheDocument();
+});
+
+test("comparing with stored secrets is on until it is turned off, and only that changes", async () => {
+  const setScanSettings = vi.fn(async (body: object) => body);
+  const saved = { rules_off: ["a-rule"], ignore_paths: ["x/"], match_stored: true };
+  api = { getScanSettings: async () => saved, setScanSettings: setScanSettings as never };
+  const { user, say } = open("rules");
+  const compare = await screen.findByRole("switch", { name: "Compare found keys with stored secrets" });
+  expect(compare).toBeChecked();
+  await user.click(compare);
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Found keys are not compared any more"));
+  expect(setScanSettings).toHaveBeenCalledWith({ ...saved, match_stored: false });
+  expect(compare).not.toBeChecked();
+});

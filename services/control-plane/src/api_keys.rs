@@ -1,7 +1,7 @@
-//! API keys: a user's scripts call the management API as them, with less access than they have (locksmith-roadmap
-//! docs/design/api-keys.md).
+//! API keys: scripts call the management API as the user who made the key, with less access than they have, or as a
+//! service account (locksmith-roadmap docs/design/api-keys.md).
 //!
-//! Format: `lsuk_`, then 65 characters for `org_id(16) || random(32)`, then 6 characters for the CRC-32 of all that
+//! Format: `lsuk_` for a user's key and `lssk_` for a service account's, then 65 characters for `org_id(16) || random(32)`, then 6 characters for the CRC-32 of all that
 //! stands before them, all of `[0-9A-Za-z]`. The workspace id is routing data, not a secret: it says under which
 //! workspace's row-level security to look. The checksum lets a scanner drop a lookalike; it proves nothing. Only the
 //! SHA-256 of the whole text is stored.
@@ -29,7 +29,7 @@ use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, bearer};
 use crate::authz::key_access::{Access, Rule};
-use crate::authz::roles::KeyInUse;
+use crate::authz::roles::{Held, KeyInUse};
 use crate::caller::Caller;
 use crate::db::sql::{self, PgConnection, Row as _};
 use crate::notify::email::{self, Message, Tone};
@@ -37,11 +37,45 @@ use crate::problem::{ApiError, Kind};
 
 /// What a user's key starts with.
 pub const USER_PREFIX: &str = "lsuk_";
+/// What a service account's key starts with. As long as [`USER_PREFIX`].
+pub const SERVICE_PREFIX: &str = "lssk_";
 const RAW_BYTES: usize = 16 + 32;
 /// 62^65 is the first power of 62 above 2^384.
 const BODY_CHARS: usize = 65;
 const CHECKSUM_CHARS: usize = 6;
 const DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/// Who a key belongs to and acts as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyOwner {
+    User(Uuid),
+    ServiceAccount(Uuid),
+}
+
+impl KeyOwner {
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::User(_) => USER_PREFIX,
+            Self::ServiceAccount(_) => SERVICE_PREFIX,
+        }
+    }
+
+    /// The owner of an `api_keys` row, which has exactly one.
+    pub(crate) fn of(row: &sql::PgRow) -> sql::Result<Self> {
+        Ok(match row.try_get("user_id")? {
+            Some(user) => Self::User(user),
+            None => Self::ServiceAccount(row.try_get("service_account_id")?),
+        })
+    }
+
+    /// Its value for the `user_id` and `service_account_id` columns.
+    pub(crate) const fn columns(self) -> (Option<Uuid>, Option<Uuid>) {
+        match self {
+            Self::User(id) => (Some(id), None),
+            Self::ServiceAccount(id) => (None, Some(id)),
+        }
+    }
+}
 
 /// A new key, to be shown once. No `Debug`, `Display` or `Clone`; `Serialize` only for the one answer that carries it.
 pub struct NewKey(SecretString);
@@ -54,7 +88,7 @@ pub struct Stored {
 }
 
 impl NewKey {
-    pub fn generate(org_id: Uuid) -> Result<(Self, Stored), ApiError> {
+    pub fn generate(org_id: Uuid, prefix: &str) -> Result<(Self, Stored), ApiError> {
         let random =
             ls_crypto::SecretKey32::random().map_err(|_| ApiError::bare(Kind::Internal))?;
         let mut raw = Zeroizing::new([0u8; RAW_BYTES]);
@@ -62,9 +96,9 @@ impl NewKey {
         raw[16..].copy_from_slice(random.expose());
         // Its whole size at once: growing would leave a copy behind.
         let mut text = Zeroizing::new(String::with_capacity(
-            USER_PREFIX.len() + BODY_CHARS + CHECKSUM_CHARS,
+            prefix.len() + BODY_CHARS + CHECKSUM_CHARS,
         ));
-        text.push_str(USER_PREFIX);
+        text.push_str(prefix);
         push_body(&raw, &mut text);
         let sum = checksum(&text);
         text.push_str(&sum);
@@ -121,7 +155,9 @@ pub struct Presented {
 
 impl Presented {
     pub fn parse(text: &str) -> Option<Self> {
-        let body = text.strip_prefix(USER_PREFIX)?;
+        let body = text
+            .strip_prefix(USER_PREFIX)
+            .or_else(|| text.strip_prefix(SERVICE_PREFIX))?;
         if body.len() != BODY_CHARS + CHECKSUM_CHARS || !body.is_ascii() {
             return None;
         }
@@ -184,15 +220,17 @@ fn checksum(text: &str) -> String {
 pub fn sent(authorization: &[u8]) -> Option<&str> {
     bearer(authorization)
         .and_then(|t| std::str::from_utf8(t).ok())
-        .filter(|t| t.starts_with(USER_PREFIX))
+        .filter(|t| t.starts_with(USER_PREFIX) || t.starts_with(SERVICE_PREFIX))
 }
 
 /// A key that works, as it is stored.
 struct Found {
     id: Uuid,
-    user_id: Uuid,
+    owner: KeyOwner,
     access: Access,
-    /// The workspace lets users have keys.
+    /// A service account may change what production protects.
+    production: bool,
+    /// The workspace lets users have keys, or the service account is not paused.
     on: bool,
     /// The address is one the key may be used from.
     address_ok: bool,
@@ -209,9 +247,14 @@ async fn find(
         .with_org(key.org_id, move |c| {
             Box::pin(async move {
                 let row = sql::query(
-                    "SELECT k.id, k.user_id, k.access::text AS access, k.all_projects, o.user_api_keys, \
+                    "SELECT k.id, k.user_id, k.service_account_id, coalesce(s.access, k.access)::text AS access, \
+                       coalesce(s.all_projects, k.all_projects) AS all_projects, \
+                       coalesce(s.production, false) AS production, \
+                       coalesce(s.manage_agents, false) AS manage_agents, \
+                       CASE WHEN s.id IS NULL THEN o.user_api_keys ELSE s.paused_at IS NULL END AS works, \
                        k.allowed_cidrs IS NULL OR coalesce($2::inet <<= ANY(k.allowed_cidrs), false) AS address_ok \
                      FROM api_keys k JOIN orgs o ON o.id = k.org_id \
+                       LEFT JOIN service_accounts s ON s.org_id = k.org_id AND s.id = k.service_account_id \
                      WHERE k.org_id = $1 AND k.token_hash = $3 AND k.revoked_at IS NULL AND k.expires_at > now()",
                 )
                 .bind(key.org_id)
@@ -223,14 +266,16 @@ async fn find(
                 let access: String = row.try_get("access")?;
                 let found = Found {
                     id: row.try_get("id")?,
-                    user_id: row.try_get("user_id")?,
+                    owner: KeyOwner::of(&row)?,
                     access: Access {
                         levels: crate::hub_connections::levels_from(
                             &serde_json::from_str(&access).unwrap_or_default(),
                         ),
                         all_projects: row.try_get("all_projects")?,
+                        agents: row.try_get("manage_agents")?,
                     },
-                    on: row.try_get("user_api_keys")?,
+                    production: row.try_get("production")?,
+                    on: row.try_get("works")?,
                     address_ok: row.try_get("address_ok")?,
                 };
                 if found.on && found.address_ok {
@@ -244,6 +289,15 @@ async fn find(
                     .bind(ip.map(|i| i.to_string()))
                     .execute(&mut *c)
                     .await?;
+                    if let KeyOwner::ServiceAccount(account) = found.owner {
+                        sql::query(
+                            "UPDATE service_accounts SET last_used_at = now() WHERE id = $1 \
+                             AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+                        )
+                        .bind(account)
+                        .execute(&mut *c)
+                        .await?;
+                    }
                 }
                 Ok::<_, ApiError>(Some(found))
             })
@@ -270,7 +324,7 @@ pub(crate) async fn end(c: &mut PgConnection, id: Uuid) -> sql::Result<bool> {
 /// A key that somebody found and that was ended for it.
 pub(crate) struct Ended {
     pub id: Uuid,
-    pub user_id: Uuid,
+    pub owner: KeyOwner,
     pub name: String,
     pub last4: String,
 }
@@ -283,7 +337,7 @@ pub(crate) async fn end_found(state: &AppState, key: Presented) -> Result<Option
             Box::pin(async move {
                 let row = sql::query(
                     "UPDATE api_keys SET revoked_at = now() WHERE org_id = $1 AND token_hash = $2 \
-                     AND revoked_at IS NULL AND expires_at > now() RETURNING id, user_id, name, last4",
+                     AND revoked_at IS NULL AND expires_at > now() RETURNING id, user_id, service_account_id, name, last4",
                 )
                 .bind(key.org_id)
                 .bind(key.hash.as_slice())
@@ -292,11 +346,11 @@ pub(crate) async fn end_found(state: &AppState, key: Presented) -> Result<Option
                 let Some(row) = row else { return Ok(None) };
                 let ended = Ended {
                     id: row.try_get("id")?,
-                    user_id: row.try_get("user_id")?,
+                    owner: KeyOwner::of(&row)?,
                     name: row.try_get("name")?,
                     last4: row.try_get("last4")?,
                 };
-                let event = audit::api_key_reported(key.org_id, ended.id, ended.user_id);
+                let event = audit::api_key_reported(key.org_id, ended.owner, ended.id);
                 audit::append(c, key.org_id, &event).await?;
                 Ok::<_, ApiError>(Some(ended))
             })
@@ -308,18 +362,49 @@ pub(crate) async fn end_found(state: &AppState, key: Presented) -> Result<Option
     }
 }
 
-/// What a user is emailed about their key.
+/// What a user is emailed about a key: their own, or a service account's.
 #[derive(Clone, Copy)]
 pub(crate) enum News {
     Made,
     Found,
+    ServiceMade,
+    ServiceFound,
 }
 
 const MAIL_TIMEOUT: Duration = Duration::from_secs(5);
 const FOOTER: &str =
     "Locksmith sends this for every API key that is made or reported, and it cannot be turned off.";
 
-/// Email the user about their key. A mail that cannot be sent never undoes what was done.
+/// Email whoever has to know that `ended` was found: its user, or for a service account every owner and admin.
+pub(crate) async fn tell_found(state: &AppState, org_id: Uuid, ended: &Ended, from: &Caller) {
+    let (users, news) = match ended.owner {
+        KeyOwner::User(id) => (vec![id], News::Found),
+        KeyOwner::ServiceAccount(_) => {
+            let managers: Result<Vec<Uuid>, sql::Error> = state
+                .db()
+                .with_org(org_id, move |c| {
+                    Box::pin(async move {
+                        sql::query_scalar(
+                            "SELECT user_id FROM memberships WHERE org_id = $1 AND role IN ('owner', 'admin')",
+                        )
+                        .bind(org_id)
+                        .fetch_all(c)
+                        .await
+                    })
+                })
+                .await;
+            if managers.is_err() {
+                tracing::warn!(org_id = %org_id, api_key_id = %ended.id, "nobody told of a found API key");
+            }
+            (managers.unwrap_or_default(), News::ServiceFound)
+        }
+    };
+    for user in users {
+        tell(state, user, news, &ended.name, &ended.last4, from).await;
+    }
+}
+
+/// Email the user about a key. A mail that cannot be sent never undoes what was done.
 pub(crate) async fn tell(
     state: &AppState,
     user_id: Uuid,
@@ -349,7 +434,11 @@ pub(crate) async fn tell(
     };
     let now = crate::notify::iso_millis(time::OffsetDateTime::now_utc());
     let when = email::when(&now, time_zone.as_deref());
-    let href = email::console_link(state.emailed_console_url(), "account");
+    let page = match news {
+        News::Made | News::Found => "account",
+        News::ServiceMade | News::ServiceFound => "api-keys",
+    };
+    let href = email::console_link(state.emailed_console_url(), page);
     let mail = key_mail(news, (name, last4), &when, from, href)
         .to(&to, format!("api-key-{}", Uuid::now_v7()));
     if !matches!(
@@ -372,19 +461,29 @@ pub(crate) fn key_mail(
         ("Ends in".to_owned(), last4.to_owned()),
         ("When".to_owned(), when.to_owned()),
     ];
+    // For a found key it would be the address of whoever reported it.
+    if let (News::Made | News::ServiceMade, Some(ip)) = (news, &from.ip) {
+        rows.push(("IP address".to_owned(), ip.clone()));
+    }
     let (title, body, tone) = match news {
-        News::Made => {
-            // For a found key it would be the address of whoever reported it.
-            if let Some(ip) = &from.ip {
-                rows.push(("IP address".to_owned(), ip.clone()));
-            }
-            (
-                "New API key on your Locksmith account",
-                "An API key was made that acts as you. If it was you, there is nothing to do. If it was not, revoke it in \
-                 your user settings, then change the password of your sign-in service.",
-                Tone::Brand,
-            )
-        }
+        News::Made => (
+            "New API key on your Locksmith account",
+            "An API key was made that acts as you. If it was you, there is nothing to do. If it was not, revoke it in \
+             your user settings, then change the password of your sign-in service.",
+            Tone::Brand,
+        ),
+        News::ServiceMade => (
+            "You made an API key for a service account",
+            "The key works until it expires or is revoked, also after you leave the workspace. If you did not make it, \
+             revoke it, then change the password of your sign-in service.",
+            Tone::Brand,
+        ),
+        News::ServiceFound => (
+            "A service account's API key was found and revoked",
+            "Somebody found this API key outside your control and reported it, so it no longer works. Whatever used it \
+             has stopped: make a new key for it, and check the activity of your workspace for what was done with this one.",
+            Tone::Warning,
+        ),
         News::Found => (
             "Your API key was found and revoked",
             "Somebody found this API key outside your control and reported it, so it no longer works. Check the activity \
@@ -431,6 +530,9 @@ pub struct Asked(pub Option<Rule>);
 /// Binds a request that carries a key to the key's workspace, as its user, with what the user holds now cut down to what
 /// the key allows. `401` for a key that does not work, `403` for a route or an address it may not use.
 ///
+/// A service account's key acts as the account, which is no user and has no role: the request holds what the account's
+/// access gives, and the workspace's network rule, which is about users, does not ask. The key has addresses of its own.
+///
 /// How the user signs in to the console (their method, a 2FA code) is not asked again: they did it to make the key. That
 /// they are still a member, and the workspace's network rule, are.
 pub(crate) async fn bind(
@@ -443,12 +545,24 @@ pub(crate) async fn bind(
     let found = find(state, key, ip)
         .await?
         .ok_or_else(ApiError::unauthenticated)?;
-    let user = crate::users::access_in(state, found.user_id, key.org_id).await?;
-    let role = user.role.ok_or_else(ApiError::unauthenticated)?;
+    let user = match found.owner {
+        KeyOwner::User(id) => {
+            let user = crate::users::access_in(state, id, key.org_id).await?;
+            Some((
+                id,
+                user.role.ok_or_else(ApiError::unauthenticated)?,
+                user.held,
+            ))
+        }
+        KeyOwner::ServiceAccount(_) => None,
+    };
     if !found.on {
         return Err(ApiError::new(
             Kind::Forbidden,
-            "API keys of users are turned off in this workspace.",
+            match found.owner {
+                KeyOwner::User(_) => "API keys of users are turned off in this workspace.",
+                KeyOwner::ServiceAccount(_) => "This service account is paused.",
+            },
         ));
     }
     if !found.address_ok {
@@ -457,13 +571,15 @@ pub(crate) async fn bind(
             "This API key may not be used from your network address.",
         ));
     }
-    crate::auth::network_gate(state, key.org_id, found.user_id, ip).await?;
+    if let Some((user, ..)) = user {
+        crate::auth::network_gate(state, key.org_id, user, ip).await?;
+    }
     let rule = parts.extensions.get::<Asked>().and_then(|a| a.0);
     let Some(rule) = rule else {
         return Err(ApiError::not_with_api_key());
     };
     if !found.access.allows(rule) {
-        return Err(refused(rule));
+        return Err(refused(rule, found.owner));
     }
     // A self-hosted install serves its one workspace only.
     if state.single_workspace().is_some()
@@ -473,27 +589,43 @@ pub(crate) async fn bind(
     }
     let span = tracing::Span::current();
     span.record("org_id", tracing::field::display(key.org_id));
-    span.record("user_id", tracing::field::display(found.user_id));
+    if let Some((user, ..)) = user {
+        span.record("user_id", tracing::field::display(user));
+    }
     let in_use = KeyInUse {
         id: found.id,
         all_projects: found.access.all_projects,
+        service_account: found.owner.columns().1,
+    };
+    let (held, limit) = match user {
+        Some((.., held)) => (held, found.access.permissions()),
+        None => (
+            Held::NONE,
+            found.access.service_permissions(found.production),
+        ),
     };
     let _ = IN_USE.try_with(|k| k.set(Some(found.id)));
+    let id = user.map(|(id, ..)| id);
     Ok(OrgBinding {
         org_id: key.org_id,
-        role: Some(role),
-        member: Some(found.user_id),
-        user: Some(found.user_id),
+        role: user.map(|(_, role, _)| role),
+        member: id,
+        user: id,
         dev: false,
-        held: user
-            .held
-            .limited_to(found.access.permissions())
-            .through(in_use),
+        held: held.limited_to(limit).through(in_use),
     })
 }
 
-fn refused(rule: Rule) -> ApiError {
+fn refused(rule: Rule, owner: KeyOwner) -> ApiError {
+    let who = match owner {
+        KeyOwner::User(_) => "API key",
+        KeyOwner::ServiceAccount(_) => "service account",
+    };
     match rule {
+        Rule::Agents if matches!(owner, KeyOwner::ServiceAccount(_)) => ApiError::new(
+            Kind::Forbidden,
+            "This service account may not do this: it needs `manage_agents`.",
+        ),
         Rule::Any | Rule::Agents | Rule::SendOut => ApiError::not_with_api_key(),
         Rule::Area(area, need) | Rule::EveryProject(area, need) => {
             let what = match need {
@@ -507,7 +639,7 @@ fn refused(rule: Rule) -> ApiError {
             ApiError::new(
                 Kind::Forbidden,
                 format!(
-                    "This API key may not do this: it needs `{}: {what}`{all}.",
+                    "This {who} may not do this: it needs `{}: {what}`{all}.",
                     area.as_str()
                 ),
             )
@@ -515,12 +647,62 @@ fn refused(rule: Rule) -> ApiError {
     }
 }
 
+/// `account` as a caller, with what its access gives it now. `None` when it is paused or gone.
+pub(crate) async fn account_caller(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    account: Uuid,
+) -> Result<Option<crate::project_access::Caller>, ApiError> {
+    let row = sql::query(
+        "SELECT access::text AS access, all_projects, production, manage_agents FROM service_accounts \
+         WHERE id = $1 AND paused_at IS NULL",
+    )
+    .bind(account)
+    .fetch_optional(c)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let levels: String = row.try_get("access")?;
+    let access = Access {
+        levels: crate::hub_connections::levels_from(
+            &serde_json::from_str(&levels).unwrap_or_default(),
+        ),
+        all_projects: row.try_get("all_projects")?,
+        agents: row.try_get("manage_agents")?,
+    };
+    if !access.allows(crate::authz::key_access::Rule::Area(
+        ls_mcp_server::access::Area::Secrets,
+        ls_mcp_server::access::Need::Change,
+    )) {
+        return Ok(None);
+    }
+    Ok(Some(crate::project_access::Caller {
+        org_id,
+        user: None,
+        org_role: None,
+        dev: false,
+        held: Held::NONE
+            .limited_to(access.service_permissions(row.try_get("production")?))
+            .through(KeyInUse {
+                // No key: only the account decides here.
+                id: account,
+                all_projects: access.all_projects,
+                service_account: Some(account),
+            }),
+    }))
+}
+
 /// The projects a key for chosen projects works in.
-pub(crate) async fn projects_of(c: &mut PgConnection, key: Uuid) -> sql::Result<Vec<Uuid>> {
-    sql::query_scalar("SELECT project_id FROM api_key_projects WHERE api_key_id = $1")
-        .bind(key)
-        .fetch_all(c)
-        .await
+pub(crate) async fn projects_of(c: &mut PgConnection, key: KeyInUse) -> sql::Result<Vec<Uuid>> {
+    match key.service_account {
+        Some(account) => sql::query_scalar(
+            "SELECT project_id FROM service_account_projects WHERE service_account_id = $1",
+        )
+        .bind(account),
+        None => sql::query_scalar("SELECT project_id FROM api_key_projects WHERE api_key_id = $1")
+            .bind(key.id),
+    }
+    .fetch_all(c)
+    .await
 }
 
 tokio::task_local! {
@@ -544,10 +726,15 @@ mod tests {
 
     #[test]
     fn a_key_reads_back_to_its_workspace_and_its_hash() {
-        for org in [Uuid::now_v7(), Uuid::nil(), Uuid::max()] {
-            let (key, stored) = NewKey::generate(org).unwrap();
+        for (org, prefix) in [
+            (Uuid::now_v7(), USER_PREFIX),
+            (Uuid::nil(), USER_PREFIX),
+            (Uuid::max(), SERVICE_PREFIX),
+        ] {
+            let (key, stored) = NewKey::generate(org, prefix).unwrap();
             let text = key.expose();
             assert_eq!(text.len(), 5 + 65 + 6);
+            assert!(text.starts_with(prefix));
             assert!(text[5..].bytes().all(|b| b.is_ascii_alphanumeric()));
             assert!(text.ends_with(&stored.last4));
             let read = Presented::parse(text).unwrap();
@@ -557,7 +744,7 @@ mod tests {
 
     #[test]
     fn a_changed_cut_or_foreign_text_is_no_key() {
-        let (key, _) = NewKey::generate(Uuid::now_v7()).unwrap();
+        let (key, _) = NewKey::generate(Uuid::now_v7(), USER_PREFIX).unwrap();
         let text = key.expose();
         let other = if text.as_bytes()[20] == b'x' {
             "y"
@@ -587,6 +774,7 @@ mod tests {
     #[test]
     fn only_a_bearer_with_the_prefix_is_a_key() {
         assert_eq!(sent(b"Bearer lsuk_abc"), Some("lsuk_abc"));
+        assert_eq!(sent(b"Bearer lssk_abc"), Some("lssk_abc"));
         assert_eq!(sent(b"Basic lsuk_abc"), None);
         assert_eq!(sent(b"Bearer eyJhbGciOiJFUzI1NiJ9"), None);
     }

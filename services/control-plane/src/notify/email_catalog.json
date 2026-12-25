@@ -437,6 +437,64 @@
         ],
         "href": "https://console.acme.test/#/account",
         "footer": "Locksmith sends this for every API key that is made or reported, and it cannot be turned off."
+      },
+      {
+        "when": "Made for a service account",
+        "subject": "You made an API key for a service account",
+        "action": "Review your API keys",
+        "workspace": "Your account",
+        "product": "API keys",
+        "icon": "key",
+        "tone": "brand",
+        "title": "You made an API key for a service account",
+        "body": "The key works until it expires or is revoked, also after you leave the workspace. If you did not make it, revoke it, then change the password of your sign-in service.",
+        "rows": [
+          [
+            "API key",
+            "Backup script"
+          ],
+          [
+            "Ends in",
+            "x7Qa"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ],
+          [
+            "IP address",
+            "203.0.113.7"
+          ]
+        ],
+        "href": "https://console.acme.test/#/account",
+        "footer": "Locksmith sends this for every API key that is made or reported, and it cannot be turned off."
+      },
+      {
+        "when": "Service account's found",
+        "subject": "A service account's API key was found and revoked",
+        "action": "Review your API keys",
+        "workspace": "Your account",
+        "product": "API keys",
+        "icon": "key",
+        "tone": "warning",
+        "title": "A service account's API key was found and revoked",
+        "body": "Somebody found this API key outside your control and reported it, so it no longer works. Whatever used it has stopped: make a new key for it, and check the activity of your workspace for what was done with this one.",
+        "rows": [
+          [
+            "API key",
+            "Backup script"
+          ],
+          [
+            "Ends in",
+            "x7Qa"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/account",
+        "footer": "Locksmith sends this for every API key that is made or reported, and it cannot be turned off."
       }
     ]
   },

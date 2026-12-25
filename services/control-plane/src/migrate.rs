@@ -897,6 +897,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "service account trusts",
         include_str!("../migrations/0180_service_account_trusts.sql"),
     ),
+    (
+        184,
+        "service account keys",
+        include_str!("../migrations/0184_service_account_keys.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

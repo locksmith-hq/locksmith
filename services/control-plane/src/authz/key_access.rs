@@ -9,7 +9,11 @@
 //!
 //! A user's key is often kept on a laptop where a coding agent runs. So it never gives access, makes an agent or changes
 //! its limits ([`Rule::Agents`]), never sends a value somewhere ([`Rule::SendOut`]), and never approves, signs in, or
-//! makes another key (not listed). Those two rules mark what a service account could be given; no key has them yet.
+//! makes another key (not listed). A service account can be given the first ([`Access::agents`]), off until an admin turns it on;
+//! no key has the second yet.
+//!
+//! A service account's key acts as the account, which holds what its access gives and nothing else
+//! ([`Access::service_permissions`]).
 
 use std::collections::BTreeMap;
 
@@ -28,7 +32,7 @@ pub enum Rule {
     Area(Area, Need),
     /// A level in an area, and every project: the operation is about no single one.
     EveryProject(Area, Need),
-    /// Giving access, making agents and changing their limits.
+    /// Giving access, making agents and changing their limits: a service account with [`Access::agents`], never a user's key.
     Agents,
     /// Deciding where a value goes: whoever controls that can get the value.
     SendOut,
@@ -113,6 +117,8 @@ pub const RULES: &[(Rule, &[&str])] = &[
             "list_agent_sessions",
             "list_agents",
             "list_all_agent_grants",
+            "get_workload_identity",
+            "list_workload_identities",
         ],
     ),
     // Only what stops an agent. Removing a grant is not here: a grant can carry limits that hold the agent back.
@@ -148,13 +154,18 @@ pub const RULES: &[(Rule, &[&str])] = &[
         &[
             "create_agent",
             "create_agent_grant",
+            "create_workload_identity",
             "delete_agent",
             "delete_agent_grant",
+            "delete_workload_identity",
             "give_grants",
             "revoke_agent_scope_grant",
             "rotate_agent_enrollment_secret",
             "set_agent_grant_limits",
             "set_agent_limits",
+            // A grant on a whole environment leaves out what is restricted, so ending that gives access.
+            "set_environment_restricted",
+            "set_secret_restricted",
         ],
     ),
     (
@@ -201,17 +212,29 @@ const fn by_project(area: Area) -> bool {
     matches!(area, Area::Projects | Area::Secrets)
 }
 
-/// What a user gave their key.
+/// What a user gave their key, or an admin a service account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Access {
     pub levels: BTreeMap<Area, Level>,
     pub all_projects: bool,
+    /// [`Rule::Agents`]. For a service account only.
+    pub agents: bool,
 }
 
 impl Access {
-    /// `400` for a level no key may have, for an area of the whole workspace on a key for chosen projects, and for a key
-    /// that could do nothing.
+    /// [`Self::check_levels`], and `400` for a key that could do nothing.
     pub fn check(&self) -> Result<(), ApiError> {
+        self.check_levels()?;
+        if self.levels.values().all(|l| *l == Level::None) {
+            return Err(ApiError::validation(
+                "`access` must give the key at least one area",
+            ));
+        }
+        Ok(())
+    }
+
+    /// `400` for a level no key may have, and for an area of the whole workspace with chosen projects.
+    pub fn check_levels(&self) -> Result<(), ApiError> {
         for (area, level) in &self.levels {
             if *level == Level::None {
                 continue;
@@ -236,9 +259,9 @@ impl Access {
                 )));
             }
         }
-        if self.levels.values().all(|l| *l == Level::None) {
+        if self.agents && !(self.all_projects && self.level(Area::AgentAccess) == Level::Change) {
             return Err(ApiError::validation(
-                "`access` must give the key at least one area",
+                "`manage_agents` needs every project and `access.agent_access` at `change`",
             ));
         }
         Ok(())
@@ -256,8 +279,21 @@ impl Access {
                 (self.all_projects || by_project(area)) && self.level(area).allows(need)
             }
             Rule::EveryProject(area, need) => self.all_projects && self.level(area).allows(need),
-            Rule::Agents | Rule::SendOut => false,
+            Rule::Agents => self.agents,
+            Rule::SendOut => false,
         }
+    }
+
+    /// What a service account with this access holds. It opens its projects without [`Permission::ProjectsAll`], which
+    /// here only lets it change what production protects.
+    pub fn service_permissions(&self, production: bool) -> PermissionSet {
+        let given = self.permissions();
+        PermissionSet::of(Permission::ALL.into_iter().filter(|p| match p {
+            Permission::ProjectsAll => production && given.contains(*p),
+            // Agent identities only: never an agent a user connected (`agents.others`, `agents.grant`).
+            Permission::AgentsManage => self.agents,
+            _ => given.contains(*p),
+        }))
     }
 
     /// The most the key may use of what its user holds.
@@ -289,6 +325,7 @@ mod tests {
         Access {
             levels: levels.iter().copied().collect(),
             all_projects,
+            agents: false,
         }
     }
 
@@ -314,6 +351,36 @@ mod tests {
         ] {
             assert!(!key.permissions().contains(never), "{}", never.key());
         }
+    }
+
+    #[test]
+    fn a_service_account_manages_agents_only_with_the_right_for_it() {
+        let mut account = access(true, &[(Area::AgentAccess, Level::Change)]);
+        let manages = |a: &Access| {
+            a.service_permissions(true)
+                .contains(Permission::AgentsManage)
+        };
+        assert!(!account.allows(Rule::Agents) && !manages(&account));
+        account.agents = true;
+        account.check_levels().unwrap();
+        assert!(account.allows(Rule::Agents) && manages(&account));
+        assert!(!account.allows(Rule::SendOut));
+        for never in [
+            Permission::AgentsOthers,
+            Permission::AgentsGrant,
+            Permission::AgentsApprove,
+        ] {
+            assert!(
+                !account.service_permissions(true).contains(never),
+                "{}",
+                never.key()
+            );
+        }
+        account.all_projects = false;
+        assert!(account.check_levels().is_err());
+        let mut viewer = access(true, &[(Area::AgentAccess, Level::View)]);
+        viewer.agents = true;
+        assert!(viewer.check_levels().is_err());
     }
 
     #[test]

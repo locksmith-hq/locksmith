@@ -133,6 +133,8 @@ pub mod kind {
     /// A CI job or a server signed in as a service account, or was refused.
     pub const SERVICE_ACCOUNT_SIGNED_IN: Code = Code::new("service_account.signed_in");
     pub const SERVICE_ACCOUNT_SIGN_IN_REFUSED: Code = Code::new("service_account.sign_in_refused");
+    /// What an account may do in the management API changed: `access` is what it is now.
+    pub const SERVICE_ACCOUNT_ACCESS_CHANGED: Code = Code::new("service_account.access_changed");
     /// A human signed in (T1 task 5.1). Actor `user:<id>`.
     pub const AUTH_SIGN_IN: Code = Code::new("auth.sign_in");
     pub const AUTH_SIGN_OUT: Code = Code::new("auth.sign_out");
@@ -486,7 +488,7 @@ pub mod kind {
     pub const ORG_AGENT_SIGN_IN_CHANGED: Code = Code::new("org.agent_sign_in_changed");
     /// An owner or admin changed after how many idle days an MCP client's agent sign-in ends (`days`, 0: off).
     pub const ORG_AGENT_IDLE_CHANGED: Code = Code::new("org.agent_idle_changed");
-    /// A user made an API key (`api_key_id`, `expires_at`).
+    /// An API key was made, for a user or, when the target is one, a service account (`api_key_id`, `expires_at`).
     pub const API_KEY_CREATED: Code = Code::new("api_key.created");
     /// A user replaced their API key (`api_key_id`) with a new one (`new_api_key_id`).
     pub const API_KEY_REPLACED: Code = Code::new("api_key.replaced");
@@ -710,6 +712,7 @@ pub mod kind {
         SERVICE_ACCOUNT_TRUST_REMOVED,
         SERVICE_ACCOUNT_SIGNED_IN,
         SERVICE_ACCOUNT_SIGN_IN_REFUSED,
+        SERVICE_ACCOUNT_ACCESS_CHANGED,
         KUBERNETES_CLUSTER_ADDED,
         KUBERNETES_CLUSTER_REMOVED,
         KUBERNETES_DELIVERED,
@@ -900,6 +903,8 @@ pub mod attr {
     /// The `name=value` pairs of the verified external-token claims a workload identity policy
     /// names (a [`Text`](super::Text)); nothing else from the token.
     pub const CLAIMS: Code = Code::new("claims");
+    /// The levels of a service account as `area=level` pairs (a [`Text`](super::Text)).
+    pub const ACCESS: Code = Code::new("access");
     /// The user a member event is about (T6).
     pub const MEMBER_ID: Code = Code::new("member_id");
     /// The id of an invite (never its token).
@@ -1086,6 +1091,7 @@ pub mod attr {
         UPSTREAM,
         DECISION,
         CLAIMS,
+        ACCESS,
         MEMBER_ID,
         INVITE_ID,
         ROLE_ID,

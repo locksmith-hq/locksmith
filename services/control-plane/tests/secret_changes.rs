@@ -519,6 +519,89 @@ async fn a_change_of_a_user_who_lost_access_is_not_applied() {
 }
 
 /// Approval may be turned off while a change waits, and then the secret changes directly.
+/// A service account's change waits like a user's, is made in the account's name, and only while it may still make it.
+#[tokio::test]
+async fn a_service_accounts_change_waits_for_a_user_and_is_made_in_its_name() {
+    let s = setup().await;
+    let alice = || s.w.as_with("alice", json!({ "sid": "alice" })).org(s.org);
+    let made = alice()
+        .post("/v1/service-accounts", json!({ "name": "deploy" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let public = made.body["id"].as_str().unwrap();
+    let account = s.w.internal_id(public).await;
+    let at = format!("/v1/service-accounts/{public}");
+    let give = async |level: &str| {
+        let access = json!({ "access": { "secrets": level }, "project_ids": [s.project] });
+        alice()
+            .put(&format!("{at}/access"), access)
+            .await
+            .expect(StatusCode::OK);
+    };
+    give("change").await;
+    let key = alice()
+        .post(&format!("{at}/api-keys"), json!({ "name": "ci" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let bearer = format!("Bearer {}", key.body["key"].as_str().unwrap());
+    let call = || s.w.anonymous().header("authorization", &bearer);
+
+    let secret = s.valued_secret("OLD").await;
+    let rename = async |name: &str| {
+        let r = call().patch(&s.path(secret), json!({ "name": name })).await;
+        s.held(r).await
+    };
+    let first = rename("FIRST").await;
+    // Its newer change takes the place of its open one, and a user's does not.
+    let change = rename("NEW").await;
+    assert_eq!(s.stored(first).await.0, "withdrawn");
+    let r = s
+        .call("carol")
+        .patch(&s.path(secret), json!({ "name": "MINE" }))
+        .await
+        .expect(StatusCode::CONFLICT);
+    assert!(r.text.contains("a service account"), "{}", r.text);
+
+    // Approving gives it nothing it lost.
+    give("view").await;
+    assert_eq!(
+        s.decide(s.bob, change, true).await,
+        Err(StatusCode::CONFLICT)
+    );
+    give("change").await;
+    alice()
+        .put(&format!("{at}/pause"), Value::Null)
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(
+        s.decide(s.bob, change, true).await,
+        Err(StatusCode::CONFLICT)
+    );
+    alice()
+        .delete(&format!("{at}/pause"))
+        .await
+        .expect(StatusCode::OK);
+    s.decide(s.bob, change, true).await.unwrap();
+    let now = call().get(&s.path(secret)).await.expect(StatusCode::OK);
+    assert_eq!(now.body["name"], "NEW");
+
+    // It may delete only as a user may, and that too is in its name.
+    let change = {
+        let r = call().delete(&s.path(secret)).await;
+        s.held(r).await
+    };
+    s.decide(s.alice, change, true).await.unwrap();
+    let ledger = s.w.ledger(s.org).await;
+    for kind in ["secret.change_requested", "secret.deleted"] {
+        let event = ledger.iter().rfind(|e| e.0 == kind).expect(kind);
+        assert!(
+            event.1.contains(&account.to_string()),
+            "{kind}: {}",
+            event.1
+        );
+    }
+}
+
 #[tokio::test]
 async fn an_old_delete_or_rename_does_not_undo_what_came_after() {
     let s = setup().await;

@@ -1461,7 +1461,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke an API key you found
-         * @description For anyone who comes across a key where it should not be: needs no sign-in, only the key. It stops working at once and its user is emailed. The answer is the same for a key that never worked.
+         * @description For anyone who comes across a key where it should not be: needs no sign-in, only the key. It stops working at once and its user is emailed, or the owners and admins for a service account's. The answer is the same for a key that never worked.
          */
         post: operations["revoke_found_api_key"];
         delete?: never;
@@ -1503,7 +1503,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke an API key
-         * @description The next request with it is refused. Your own key, or any user's for owners and admins. Revoking one that ended already changes nothing.
+         * @description The next request with it is refused. Your own key, or for owners and admins any user's or service account's. Revoking one that ended already changes nothing.
          */
         delete: operations["revoke_api_key"];
         options?: never;
@@ -1522,7 +1522,7 @@ export interface paths {
         put?: never;
         /**
          * Replace an API key
-         * @description Makes a key with the same name and access as one of yours, for `expires_in_days` or as long as the old one lasted. The old one ends now, or after `overlap_hours` so that you can change it where it is used. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). `409` for a key that was revoked or replaced.
+         * @description Makes a key with the same name and access as one of yours, or for owners and admins as a service account's, for `expires_in_days` or as long as the old one lasted. The old one ends now, or after `overlap_hours` so that you can change it where it is used. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). `409` for a key that was revoked or replaced.
          */
         post: operations["replace_api_key"];
         delete?: never;
@@ -4842,6 +4842,51 @@ export interface paths {
         patch: operations["rename_service_account"];
         trace?: never;
     };
+    "/v1/service-accounts/{service_account_id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get what a service account may do */
+        get: operations["get_service_account_access"];
+        /**
+         * Set what a service account may do
+         * @description Replaces the account's access in this API. All its API keys have it from their next request. It never lets the account read a secret's value, manage users or approve anything; it gives access only with `manage_agents`. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required).
+         */
+        put: operations["set_service_account_access"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-accounts/{service_account_id}/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a service account's API keys
+         * @description Oldest first. One that ended stays for 90 days. The keys themselves are never shown again.
+         */
+        get: operations["list_service_account_api_keys"];
+        put?: never;
+        /**
+         * Create an API key for a service account
+         * @description The key calls this API as the service account, with the account's access. It goes on working when whoever made it leaves the workspace. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). You are emailed. `409` when the account has 10.
+         */
+        post: operations["create_service_account_api_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/service-accounts/{service_account_id}/pause": {
         parameters: {
             query?: never;
@@ -5725,7 +5770,10 @@ export interface components {
         };
         /** @description An API key, without its text. */
         ApiKey: {
-            /** @description The most it may do in each area, by area name; an area left out is closed to it. */
+            /**
+             * @description The most it may do in each area, by area name; an area left out is closed to it. A service account's key has the
+             *     access of its account.
+             */
             access: {
                 [key: string]: string;
             };
@@ -5748,15 +5796,20 @@ export interface components {
             /** @description The address it was last used from. */
             last_used_ip?: string | null;
             name: string;
-            /** @description What the key starts with: `lsuk_`. */
+            /** @description What the key starts with: `lsuk_` for a user's, `lssk_` for a service account's. */
             prefix: string;
             /** @description The projects it works in when `all_projects` is false. */
             project_ids: string[];
             /** @description The key that takes its place, when it was replaced. */
             replaced_by?: string | null;
+            /**
+             * @description The service account it acts as. Absent for a user's key.
+             * @example svc_4Hq2Lm8Xw1Zt9B
+             */
+            service_account_id?: string | null;
             state: components["schemas"]["ApiKeyState"];
-            /** @description The user it acts as. */
-            user_id: string;
+            /** @description The user it acts as. Absent for a service account's key. */
+            user_id?: string | null;
         };
         /** @description The workspace's rules for its users' API keys. */
         ApiKeySettings: {
@@ -9149,6 +9202,17 @@ export interface components {
              */
             value: string;
         };
+        NewServiceAccountApiKey: {
+            /** @description The addresses it may be used from, as IP addresses or CIDR ranges; empty for any. At most 20. */
+            allowed_cidrs?: string[];
+            /**
+             * Format: int32
+             * @description Days until it ends, 1 to 365. 365 when left out.
+             */
+            expires_in_days?: number | null;
+            /** @description Where the key is used, such as `deploy pipeline`. */
+            name: string;
+        };
         NewShare: {
             /**
              * Format: int64
@@ -9567,7 +9631,10 @@ export interface components {
         /** @description One page of a list. `next` is absent on the last page. */
         Paged_ApiKey: {
             items: {
-                /** @description The most it may do in each area, by area name; an area left out is closed to it. */
+                /**
+                 * @description The most it may do in each area, by area name; an area left out is closed to it. A service account's key has the
+                 *     access of its account.
+                 */
                 access: {
                     [key: string]: string;
                 };
@@ -9590,15 +9657,20 @@ export interface components {
                 /** @description The address it was last used from. */
                 last_used_ip?: string | null;
                 name: string;
-                /** @description What the key starts with: `lsuk_`. */
+                /** @description What the key starts with: `lsuk_` for a user's, `lssk_` for a service account's. */
                 prefix: string;
                 /** @description The projects it works in when `all_projects` is false. */
                 project_ids: string[];
                 /** @description The key that takes its place, when it was replaced. */
                 replaced_by?: string | null;
+                /**
+                 * @description The service account it acts as. Absent for a user's key.
+                 * @example svc_4Hq2Lm8Xw1Zt9B
+                 */
+                service_account_id?: string | null;
                 state: components["schemas"]["ApiKeyState"];
-                /** @description The user it acts as. */
-                user_id: string;
+                /** @description The user it acts as. Absent for a service account's key. */
+                user_id?: string | null;
             }[];
             next?: string | null;
         };
@@ -10870,6 +10942,28 @@ export interface components {
              * @description Since when it is paused; null while it works.
              */
             paused_at: string | null;
+        };
+        /** @description What a service account may do in this API. */
+        ServiceAccountAccess: {
+            /**
+             * @description Area to level (`none`, `view`, `change`, and `change_only` for `secrets`); an area left out is closed to it. At
+             *     most `change` for `projects`, `secrets` and `agent_access`, and `view` for the other areas. Never a secret's
+             *     value.
+             */
+            access: {
+                [key: string]: string;
+            };
+            /** @description Every project of the workspace, new ones included. The areas that cover the whole workspace need it. */
+            all_projects?: boolean;
+            /**
+             * @description It may also make and remove agent identities and their trusted workloads, give and end access, and restrict
+             *     secrets. Needs every project, and `agent_access` at `change`. Never the agents users connected.
+             */
+            manage_agents?: boolean;
+            /** @description It may also change secrets in production environments and restricted ones. */
+            production?: boolean;
+            /** @description The projects it works in, when not in all. */
+            project_ids?: string[];
         };
         /** @description The one thing a caller chooses about the account itself. */
         ServiceAccountName: {
@@ -35053,6 +35147,313 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_service_account_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Service account id */
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountAccess"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_service_account_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Service account id */
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceAccountAccess"];
+            };
+        };
+        responses: {
+            /** @description Set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountAccess"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_service_account_api_keys: {
+        parameters: {
+            query?: {
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Service account id */
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of keys */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_ApiKey"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_service_account_api_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Service account id */
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewServiceAccountApiKey"];
+            };
+        };
+        responses: {
+            /** @description Created. `key` is shown only here. */
+            201: {
+                headers: {
+                    /** @description `no-store` */
+                    "Cache-Control"?: string;
+                    /** @description URL of the new key */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiKey"];
                 };
             };
             /** @description Invalid request */

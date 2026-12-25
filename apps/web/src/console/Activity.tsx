@@ -221,6 +221,7 @@ const KIND_LABEL: Record<string, string> = {
   "service_account.paused": "Service account paused",
   "service_account.resumed": "Service account resumed",
   "service_account.deleted": "Service account deleted",
+  "service_account.access_changed": "Service account access changed",
   "service_account.trust_added": "Service account sign-in added",
   "service_account.trust_removed": "Service account sign-in removed",
   "service_account.signed_in": "Service account signed in",

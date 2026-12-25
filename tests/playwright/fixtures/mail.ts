@@ -15,13 +15,25 @@ async function newest(to: string, after: number): Promise<{ ID: string; Subject:
   return undefined;
 }
 
-/** The sign-in code in the newest email the API sent to `to` ("Enter 123456 in Locksmith…"; not in the subject). */
+/**
+ * The sign-in code the API emailed to `to` at or after `after` (ms): "Enter 123456 in Locksmith…", never in the subject.
+ * Other emails may arrive around it, such as the one that tells owners their sign-in rules changed, so this reads the
+ * newest email that has a code, waiting up to 15 seconds for it.
+ */
 export async function mailedCode(to: string, after: number): Promise<string> {
-  const m = await newest(to, after);
-  const text = m && ((await (await fetch(`${DEV.mail}/message/${m.ID}`)).json()) as { Text: string }).Text;
-  const code = text && /Enter (\d{6}) in Locksmith/.exec(text)?.[1];
-  if (!code) throw new Error(`No sign-in code reached ${to}`);
-  return code;
+  const mail = DEV.mail;
+  for (let i = 0; i < 30; i++) {
+    const found = (await (await fetch(`${mail}/search?query=${encodeURIComponent(`to:${to}`)}&limit=10`)).json()) as {
+      messages: { ID: string; Created: string }[];
+    };
+    for (const m of found.messages.filter((m) => Date.parse(m.Created) >= after)) {
+      const { Text } = (await (await fetch(`${mail}/message/${m.ID}`)).json()) as { Text: string };
+      const code = /Enter (\d{6}) in Locksmith/.exec(Text)?.[1];
+      if (code) return code;
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`No sign-in code reached ${to}`);
 }
 
 /** The link in the newest email to `to` that Keycloak sent through mailpit (compose), waiting for it to arrive. */

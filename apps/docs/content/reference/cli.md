@@ -113,8 +113,9 @@ docs/**/*.md aws-access-key-id
 
 ## Server workspace
 
-These work on a workspace of a Locksmith server, as the user signed in with `smith login --user`. They show names, ids
-and times, never a secret's value.
+These work on a workspace of a Locksmith server, as the user signed in with `smith login --user`, or with an
+[API key](api-keys.md) in `LOCKSMITH_API_KEY` and the server's address in `LOCKSMITH_CONTROL_PLANE_URL`. They show names,
+ids and times, never a secret's value.
 
 | Command | What it does |
 |---|---|
@@ -124,7 +125,8 @@ and times, never a secret's value.
 | `smith server sessions` | List the live agent sessions; `--all` adds the ones that expired or were revoked in the last day. |
 | `smith server revoke <id>` / `--all` | Revoke one agent session, or every live one in the workspace (asks first, or `--yes`). |
 
-Give a project or an environment by name or id. In more than one workspace, name one with `--org org_…`.
+Give a project or an environment by name or id. In more than one workspace, name one with `--org org_…`. A key has
+one workspace, so it takes no `--org`.
 
 ## Agents and audit
 

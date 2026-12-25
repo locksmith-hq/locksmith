@@ -1481,7 +1481,7 @@ export interface paths {
         get: operations["get_api_key_settings"];
         /**
          * Set the rules for users' API keys
-         * @description Owners and admins. Each field is optional. `enabled: false` stops every user's key at once and keeps them, so `true` brings them back. `max_days` applies to keys made from now on.
+         * @description Owners and admins. Each field is optional. `enabled: false` stops every user's key at once and keeps them, so `true` brings them back. `max_days` applies to keys made from now on, and with `shorten_existing` to the ones that outlast it too: they end no sooner than 7 days from now, and their users are told.
          */
         put: operations["set_api_key_settings"];
         post?: never;
@@ -5774,6 +5774,11 @@ export interface components {
              * @description Keys one user may have at a time.
              */
             max_per_user: number;
+            /**
+             * @description For each of `max_days_presets`, how many keys that work now `shorten_existing` would make end sooner. Empty for
+             *     who may not set the rules.
+             */
+            outlasting: components["schemas"]["Outlasting"][];
         };
         /**
          * @description Whether a key works.
@@ -7274,7 +7279,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "notification_channel.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "rotation.failed" | "rotation.old_value_kept" | "rotation.due" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "member.role_changed" | "production_access.given" | "org.sign_in_rules_changed" | "org.sign_in_rules_reset" | "sso.connection_added" | "sso.connection_changed" | "sso.connection_removed" | "sso.settings_changed" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "notification_channel.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "rotation.failed" | "rotation.old_value_kept" | "rotation.due" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "member.role_changed" | "production_access.given" | "org.sign_in_rules_changed" | "org.sign_in_rules_reset" | "sso.connection_added" | "sso.connection_changed" | "sso.connection_removed" | "sso.settings_changed" | "api_key.shortened" | "notification.test";
         /** @description What a new key and a deletion start with when the request leaves them out. */
         KmsDefaults: {
             /**
@@ -8602,9 +8607,14 @@ export interface components {
             enabled?: boolean | null;
             /**
              * Format: int32
-             * @description 30, 60, 90, 180 or 365. Keys made already keep their end.
+             * @description 30, 60, 90, 180 or 365, for keys made from now on. It never makes a key last longer.
              */
             max_days?: number | null;
+            /**
+             * @description Also make the keys that outlast `max_days` end that many days after they were made, but no sooner than 7 days
+             *     from now. Each user whose key ends sooner is told. Left out, keys made already keep their end.
+             */
+            shorten_existing?: boolean;
         };
         NewAuthority: {
             /** @description Default `ml-dsa-65`. */
@@ -9453,6 +9463,13 @@ export interface components {
          * @enum {string}
          */
         OrgRole: "owner" | "admin" | "member";
+        /** @description Keys that would last longer than a limit allows. */
+        Outlasting: {
+            /** Format: int64 */
+            keys: number;
+            /** Format: int32 */
+            max_days: number;
+        };
         /** @description One page of a list. `next` is absent on the last page. */
         Paged_Agent: {
             items: {

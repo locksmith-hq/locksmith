@@ -4612,6 +4612,77 @@
     ]
   },
   {
+    "id": "api_key.shortened",
+    "group": "Workspace",
+    "name": "API key ends sooner",
+    "to": "The key's user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "In 7 days",
+        "subject": "Backup script now ends in 7 days",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "API keys",
+        "icon": "key",
+        "tone": "warning",
+        "title": "Backup script now ends in 7 days",
+        "body": "The workspace allows API keys for a shorter time than before, so yours ends sooner. Replace it in your user settings before then, and put the new key where this one is used.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "API key",
+            "Backup script"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/account",
+        "footer": "You get this email because this API key is yours, and it cannot be turned off."
+      },
+      {
+        "when": "Tomorrow",
+        "subject": "Backup script now ends tomorrow",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "API keys",
+        "icon": "key",
+        "tone": "warning",
+        "title": "Backup script now ends tomorrow",
+        "body": "The workspace allows API keys for a shorter time than before, so yours ends sooner. Replace it in your user settings before then, and put the new key where this one is used.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "API key",
+            "Backup script"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/account",
+        "footer": "You get this email because this API key is yours, and it cannot be turned off."
+      }
+    ]
+  },
+  {
     "id": "notification.test",
     "group": "Workspace",
     "name": "Test email",

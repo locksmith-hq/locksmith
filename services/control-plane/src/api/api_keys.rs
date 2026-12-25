@@ -148,7 +148,7 @@ pub struct FoundApiKey {
 }
 
 /// The workspace's rules for its users' API keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct ApiKeySettings {
     /// Users may make keys, and the ones they have work.
     pub enabled: bool,
@@ -158,6 +158,23 @@ pub struct ApiKeySettings {
     pub max_days_presets: [i32; 5],
     /// Keys one user may have at a time.
     pub max_per_user: i64,
+    /// For each of `max_days_presets`, how many keys that work now `shorten_existing` would make end sooner. Empty for
+    /// who may not set the rules.
+    pub outlasting: Vec<Outlasting>,
+}
+
+/// Keys that would last longer than a limit allows.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Outlasting {
+    pub max_days: i32,
+    pub keys: i64,
+}
+
+/// What `orgs` says of its users' API keys.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Rules {
+    enabled: bool,
+    max_days: i32,
 }
 
 /// Each field is optional; a field left out keeps its value.
@@ -167,9 +184,13 @@ pub struct NewApiKeySettings {
     /// `false` stops every user's key at once, until it is `true` again.
     #[serde(default)]
     pub enabled: Option<bool>,
-    /// 30, 60, 90, 180 or 365. Keys made already keep their end.
+    /// 30, 60, 90, 180 or 365, for keys made from now on. It never makes a key last longer.
     #[serde(default)]
     pub max_days: Option<i32>,
+    /// Also make the keys that outlast `max_days` end that many days after they were made, but no sooner than 7 days
+    /// from now. Each user whose key ends sooner is told. Left out, keys made already keep their end.
+    #[serde(default)]
+    pub shorten_existing: bool,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -237,18 +258,63 @@ async fn read(c: &mut PgConnection, id: Uuid) -> Result<ApiKey, ApiError> {
     one(row, from_row)
 }
 
-async fn settings(c: &mut PgConnection, org_id: Uuid) -> Result<ApiKeySettings, ApiError> {
+async fn settings(c: &mut PgConnection, org_id: Uuid) -> Result<Rules, ApiError> {
     let (enabled, max_days): (bool, i32) =
         sql::query_as("SELECT user_api_keys, user_api_key_max_days FROM orgs WHERE id = $1")
             .bind(org_id)
             .fetch_one(c)
             .await?;
+    Ok(Rules { enabled, max_days })
+}
+
+/// The end `api_keys` rows get under a limit of `$2` days: a week from now at the soonest.
+const SHORTENED: &str =
+    "greatest(created_at + make_interval(days => $2), now() + interval '7 days')";
+
+/// The rules as `org` may see them.
+async fn shown(
+    c: &mut PgConnection,
+    org: OrgBinding,
+    rules: Rules,
+) -> Result<ApiKeySettings, ApiError> {
+    let mut outlasting = Vec::new();
+    if org.has(Permission::ApiKeysManage) {
+        for max_days in MAX_DAYS_PRESETS {
+            let keys = sql::query_scalar(sqlx_core::sql_str::AssertSqlSafe(format!(
+                "SELECT count(*) FROM api_keys WHERE org_id = $1 AND revoked_at IS NULL AND expires_at > {SHORTENED}"
+            )))
+            .bind(org.org_id)
+            .bind(max_days)
+            .fetch_one(&mut *c)
+            .await?;
+            outlasting.push(Outlasting { max_days, keys });
+        }
+    }
     Ok(ApiKeySettings {
-        enabled,
-        max_days,
+        enabled: rules.enabled,
+        max_days: rules.max_days,
         max_days_presets: MAX_DAYS_PRESETS,
         max_per_user: MAX_LIVE,
+        outlasting,
     })
+}
+
+/// Makes the keys that outlast `max_days` end sooner, and writes each to the ledger, which tells its user.
+async fn shorten(c: &mut PgConnection, org: OrgBinding, max_days: i32) -> Result<(), ApiError> {
+    let ended: Vec<(Uuid, Uuid, i64)> = sql::query_as(sqlx_core::sql_str::AssertSqlSafe(format!(
+        "UPDATE api_keys SET expires_at = {SHORTENED} \
+         WHERE org_id = $1 AND revoked_at IS NULL AND expires_at > {SHORTENED} \
+         RETURNING id, user_id, ceil(extract(epoch FROM expires_at - now()) / 86400)::bigint"
+    )))
+    .bind(org.org_id)
+    .bind(max_days)
+    .fetch_all(&mut *c)
+    .await?;
+    for (key, user, days_left) in ended {
+        let event = audit::api_key_shortened(org.actor(), org.org_id, key, user, days_left);
+        audit::append(c, org.org_id, &event).await?;
+    }
+    Ok(())
 }
 
 /// `GET /v1/api-keys`: the caller's keys, or everyone's.
@@ -712,7 +778,10 @@ pub async fn get_settings(
     let found = state
         .db()
         .with_org(org, move |c| {
-            Box::pin(async move { settings(c, org.org_id).await })
+            Box::pin(async move {
+                let rules = settings(c, org.org_id).await?;
+                shown(c, org, rules).await
+            })
         })
         .await?;
     Ok(Json(found))
@@ -725,7 +794,7 @@ pub async fn get_settings(
     operation_id = "set_api_key_settings",
     tag = "api-keys",
     summary = "Set the rules for users' API keys",
-    description = "Owners and admins. Each field is optional. `enabled: false` stops every user's key at once and keeps them, so `true` brings them back. `max_days` applies to keys made from now on.",
+    description = "Owners and admins. Each field is optional. `enabled: false` stops every user's key at once and keeps them, so `true` brings them back. `max_days` applies to keys made from now on, and with `shorten_existing` to the ones that outlast it too: they end no sooner than 7 days from now, and their users are told.",
     request_body = NewApiKeySettings,
     responses((status = 200, description = "OK", body = ApiKeySettings), WriteErrors),
     security(("bearer" = []), ("dev_org" = []))
@@ -749,10 +818,9 @@ pub async fn set_settings(
         .with_org(org, move |c| {
             Box::pin(async move {
                 let before = settings(c, org.org_id).await?;
-                let after = ApiKeySettings {
+                let after = Rules {
                     enabled: input.enabled.unwrap_or(before.enabled),
                     max_days: input.max_days.unwrap_or(before.max_days),
-                    ..before
                 };
                 if after != before {
                     sql::query(
@@ -771,7 +839,10 @@ pub async fn set_settings(
                     );
                     audit::append(c, org.org_id, &event).await?;
                 }
-                Ok::<_, ApiError>(after)
+                if input.shorten_existing {
+                    shorten(c, org, after.max_days).await?;
+                }
+                shown(c, org, after).await
             })
         })
         .await?;

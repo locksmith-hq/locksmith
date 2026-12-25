@@ -206,6 +206,7 @@ export function navModel({
     ...(can("members.view") || opensPaid("members/groups") ? [ws("members", "User Management", "sessions")] : []),
     ...(can("workspace.settings") ? [ws("environments", "Environments", "s_layers")] : []),
     ...(billing ? [ws("billing", selfHosted ? "Licence" : "Plan and billing", "card")] : []),
+    ...(can("api_keys.manage") ? [ws("api-keys", "API keys", "key")] : []),
     ...(can("audit.view") ? [ws("activity", "Activity", "doc")] : []),
     // The server's own logs: only a self-hosted install serves them (one process, one workspace).
     ...(selfHosted && can("diagnostics.export") ? [ws("diagnostics", "Diagnostics", "monitor")] : []),

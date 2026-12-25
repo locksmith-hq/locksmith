@@ -2020,6 +2020,68 @@ export const myDevices = async () => (await api!.send<{ items: DeviceView[] }>("
 export const signOutDevice = (id: string) => api!.send<unknown>("DELETE", `/v1/me/devices/${encodeURIComponent(id)}`);
 export const signOutOtherDevices = () => api!.send<unknown>("POST", "/v1/me/devices/sign-out-others", {});
 
+/** A user's API key, as `GET /v1/api-keys` lists it: never its text. */
+export interface ApiKeyView {
+  id: string;
+  user_id: string;
+  name: string;
+  prefix: string;
+  last4: string;
+  /** Area to level; an area left out is closed to the key. */
+  access: Record<string, string>;
+  all_projects: boolean;
+  project_ids: string[];
+  allowed_cidrs: string[];
+  state: "active" | "expired" | "revoked";
+  replaced_by?: string;
+  created_at: string;
+  expires_at: string;
+  last_used_at?: string;
+  last_used_ip?: string;
+}
+/** The workspace's rules for its users' API keys. */
+export interface ApiKeyRules {
+  enabled: boolean;
+  max_days: number;
+  max_days_presets: number[];
+  max_per_user: number;
+  /** For each shorter limit, how many keys would outlast it. Empty for a user who cannot change the limit. */
+  outlasting: { max_days: number; keys: number }[];
+}
+export interface NewApiKeyInput {
+  name: string;
+  access: Record<string, string>;
+  all_projects: boolean;
+  project_ids: string[];
+  allowed_cidrs: string[];
+  expires_in_days: number;
+}
+/** A page of API keys: the signed-in user's, or everyone's for whoever may manage them. */
+export async function apiKeys(
+  all: boolean,
+  cursor: string | null,
+): Promise<{ items: ApiKeyView[]; next: string | null }> {
+  const query = new URLSearchParams({ ...(all ? { all: "true" } : {}), ...(cursor ? { cursor } : {}) }).toString();
+  const page = await api!.send<{ items: ApiKeyView[]; next?: string }>(
+    "GET",
+    `/v1/api-keys${query ? `?${query}` : ""}`,
+  );
+  return { items: page.items, next: page.next ?? null };
+}
+/** Makes a key. Its text is in this answer and in no other. */
+export const createApiKey = (input: NewApiKeyInput) =>
+  api!.send<{ api_key: ApiKeyView; key: string }>("POST", "/v1/api-keys", input);
+export const replaceApiKey = (id: string, overlapHours: number, expiresInDays: number) =>
+  api!.send<{ api_key: ApiKeyView; key: string }>("POST", `/v1/api-keys/${encodeURIComponent(id)}/replace`, {
+    overlap_hours: overlapHours,
+    expires_in_days: expiresInDays,
+  });
+export const revokeApiKey = (id: string) => api!.send<unknown>("DELETE", `/v1/api-keys/${encodeURIComponent(id)}`);
+export const apiKeyRules = () => api!.send<ApiKeyRules>("GET", "/v1/api-keys/settings");
+export type ApiKeyRulesChange = { enabled?: boolean; max_days?: number; shorten_existing?: boolean };
+export const setApiKeyRules = (change: ApiKeyRulesChange) =>
+  api!.send<ApiKeyRules>("PUT", "/v1/api-keys/settings", change);
+
 /** Agents' calls that wait, or waited, for a person's yes, newest first; none on sample data. */
 export const agentApprovals = async (state?: AgentApproval["state"]): Promise<AgentApproval[]> =>
   api ? api.listAgentApprovals(state ? { state } : {}) : [];

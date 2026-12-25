@@ -62,6 +62,8 @@ export function eachFits(forms: Form[]) {
         await page
           .getByRole("button", { name, exact: true })
           .or(page.getByRole("menuitem", { name, exact: true }))
+          .or(page.getByRole("combobox", { name, exact: true }))
+          .or(page.getByRole("option", { name, exact: true }))
           .first()
           .click();
       const form = page.getByRole("dialog").last();

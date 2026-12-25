@@ -714,10 +714,12 @@ pub(crate) fn code_mail(code: &str) -> Message {
     Message::account(
         "Security code",
         "Your Locksmith code",
-        &format!("Enter {code} in Locksmith to confirm it is you. It works for {minutes} minutes."),
+        &format!(
+            "Enter this code in Locksmith to confirm it is you. It works for {minutes} minutes."
+        ),
         FOOTER,
     )
-    .with_rows(vec![("Code".to_owned(), code.to_owned())])
+    .with_code(code)
 }
 
 fn mail(to: &str, code: &str, id: Uuid) -> OutboundMail {

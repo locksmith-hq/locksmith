@@ -143,6 +143,18 @@ impl Modify for DevOrgSecurity {
             ))),
         );
         components.add_security_scheme(
+            "service_account",
+            SecurityScheme::Http(
+                Http::builder()
+                    .scheme(HttpAuthScheme::Bearer)
+                    .bearer_format("JWT")
+                    .description(Some(
+                        "A service account token from POST /v1/service-account-tokens: a CI job or a server, for 15 minutes.",
+                    ))
+                    .build(),
+            ),
+        );
+        components.add_security_scheme(
             "service_token",
             SecurityScheme::Http(
                 Http::builder()
@@ -169,9 +181,20 @@ pub struct AgentOAuth {
     /// grant may ask for as its `resource`. Unset: the issuer's origin when the issuer is
     /// `<gateway>/v1/oauth`.
     pub gateway_url: Option<String>,
+    /// The address scripts call this API at (`LOCKSMITH_PUBLIC_API_URL`), when it is neither the console's nor the
+    /// issuer's. Without a trailing slash.
+    pub public_api_url: Option<String>,
 }
 
 impl AgentOAuth {
+    /// What an identity token of a CI job must be made for: `/v1/oauth` at the address the job calls, which is how
+    /// `smith` and the Terraform provider ask for it.
+    pub fn job_audience(&self) -> String {
+        self.public_api_url
+            .as_ref()
+            .map_or_else(|| self.issuer.clone(), |url| format!("{url}/v1/oauth"))
+    }
+
     /// From `LOCKSMITH_CONSOLE_URL` and the optional `LOCKSMITH_OAUTH_ISSUER`.
     pub fn new(console_url: &str, issuer: Option<&str>) -> Self {
         let console_url = console_url.trim().trim_end_matches('/').to_owned();
@@ -183,6 +206,7 @@ impl AgentOAuth {
             console_url,
             issuer,
             gateway_url: None,
+            public_api_url: None,
         }
     }
 }
@@ -209,6 +233,7 @@ pub struct AppState {
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
     scan_marks: Option<Arc<dyn crate::scan_marks::ScanMarks>>,
     cluster_rewrap: Option<Arc<dyn ClusterRewrap>>,
+    read_rewrap: Option<Arc<dyn crate::read_rewrap::ReadRewrap>>,
     version_reseal: Option<Arc<dyn crate::version_restore::VersionReseal>>,
     mcp_check: Option<Arc<dyn McpCheck>>,
     mcp_registry: Option<Arc<crate::mcp_registry_live::Live>>,
@@ -262,6 +287,7 @@ impl AppState {
             share_rewrap: None,
             scan_marks: None,
             cluster_rewrap: None,
+            read_rewrap: None,
             version_reseal: None,
             mcp_check: None,
             mcp_registry: None,
@@ -555,6 +581,16 @@ impl AppState {
 
     pub fn cluster_rewrap(&self) -> Option<&Arc<dyn ClusterRewrap>> {
         self.cluster_rewrap.as_ref()
+    }
+
+    /// Where the secrets a service account reads are sealed to its job (the gateway). Without one, a read answers `503`.
+    pub fn with_read_rewrap(mut self, source: Arc<dyn crate::read_rewrap::ReadRewrap>) -> Self {
+        self.read_rewrap = Some(source);
+        self
+    }
+
+    pub fn read_rewrap(&self) -> Option<&Arc<dyn crate::read_rewrap::ReadRewrap>> {
+        self.read_rewrap.as_ref()
     }
 
     /// Where "Restore this version" re-seals an older value as a new version (the gateway). Without one, restoring

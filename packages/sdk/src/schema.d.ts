@@ -849,6 +849,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/service-account-reads/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Whether a service account may read these versions, before the gateway seals them to it (gateway only) */
+        post: operations["confirm_service_account_read"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/shares/{share_id}": {
         parameters: {
             query?: never;
@@ -1801,7 +1818,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List what a sync's target field may name, through the connection (those who manage the project) */
+        /** List what a sync's target field or a service account's trust may name, through the connection (those who manage the project) */
         get: operations["connection_options"];
         put?: never;
         post?: never;
@@ -4819,6 +4836,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/service-account-reads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The values a service account may read, sealed to its job's key
+         * @description Takes a service account token from `POST /v1/service-account-tokens`: one for the first use of the identity token, made with the same `public_key`. All or nothing. Each value is as it is stored, with its data key sealed to that key, so only the job can open it. Every secret read is in the audit log.
+         */
+        post: operations["read_service_account_secrets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/service-account-tokens": {
         parameters: {
             query?: never;
@@ -4879,6 +4916,44 @@ export interface paths {
         patch: operations["rename_service_account"];
         trace?: never;
     };
+    "/v1/service-accounts/{service_account_id}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a service account may read, on the projects the caller manages (expired grants included) */
+        get: operations["list_service_account_grants"];
+        put?: never;
+        /**
+         * Let a service account read one secret or a whole environment (workspace owners and admins, project admins)
+         * @description Takes a user signed in to the console, with a recent second step. Giving the same secret or environment again renews it and replaces what it allows.
+         */
+        post: operations["give_service_account_grant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/service-accounts/{service_account_id}/grants/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop a service account reading a secret or an environment (workspace owners and admins, project admins) */
+        delete: operations["remove_service_account_grant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/service-accounts/{service_account_id}/pause": {
         parameters: {
             query?: never;
@@ -4909,7 +4984,7 @@ export interface paths {
         put?: never;
         /**
          * Let a CI job, run or workload sign in as a service account
-         * @description Every value is exact: a pattern is refused. A trust for a CI platform names an environment or one branch, never a repository alone.
+         * @description Takes a user signed in to the console, with a recent second step. Every value is exact: a pattern is refused. A trust for a CI platform names an environment or one branch, never a repository alone.
          */
         post: operations["create_service_account_trust"];
         delete?: never;
@@ -7580,6 +7655,8 @@ export interface components {
         KubernetesClusterList: {
             items: components["schemas"]["KubernetesCluster"][];
         };
+        /** @enum {string} */
+        LeftOut: "no_value" | "cloud_role" | "dynamic";
         /**
          * @description How urgent an item reads: `urgent` needs someone now, `action` may need someone, `info` is
          *     for the record.
@@ -9203,6 +9280,22 @@ export interface components {
              */
             value: string;
         };
+        NewServiceAccountGrant: {
+            environment_id: string;
+            /**
+             * Format: date-time
+             * @description When it ends (RFC 3339): in the future, and at most 6 months from now, which is also what an omitted one means.
+             */
+            expires_at?: string | null;
+            /**
+             * @description Also the environment's restricted secrets, which are left out otherwise. Only without `secret_id`: a secret that
+             *     is named is always covered.
+             */
+            includes_restricted?: boolean;
+            project_id: string;
+            /** @description One secret of the environment. Omit for every secret of it, later ones included. */
+            secret_id?: string | null;
+        };
         NewShare: {
             /**
              * Format: int64
@@ -10355,6 +10448,32 @@ export interface components {
             /** @description Names what this answer holds; it changes with any secret's name or version. */
             state: string;
         };
+        /** @description Which versions the gateway is about to seal, for whom. */
+        ReadConfirmation: {
+            items: components["schemas"]["ReadVersion"][];
+            /** Format: uuid */
+            service_account_id: string;
+            /** Format: uuid */
+            trust_id: string;
+        };
+        /** @description One secret's newest value. Only the holder of the private key can open it. */
+        ReadSecret: {
+            /** @description What the value is bound to, for the envelope. Not a public id. */
+            bind_ref: string;
+            ciphertext: string;
+            name: string;
+            /** Format: int32 */
+            version: number;
+            /** @description The value's data key, sealed to the job's public key. */
+            wrapped_dek: string;
+        };
+        /** @description One version of a secret. */
+        ReadVersion: {
+            /** Format: uuid */
+            secret_id: string;
+            /** Format: int32 */
+            version: number;
+        };
         /** @description The recovery codes of an authenticator just turned on. No `Debug`. */
         RecoveryCodes: {
             /** @description Each works once, in place of the app's code. Shown once. */
@@ -10808,6 +10927,11 @@ export interface components {
              */
             version_count: number;
         };
+        /** @description A secret the account may read but which has nothing to give. */
+        SecretLeftOut: {
+            name: string;
+            reason: components["schemas"]["LeftOut"];
+        };
         SecretUsage: {
             /** @description Whether it stops working (rather than just being removed) when the secret is deleted. */
             breaks: boolean;
@@ -10952,10 +11076,49 @@ export interface components {
              */
             paused_at: string | null;
         };
+        /** @description The values of one secret, or of every secret of one environment, which a service account may read. */
+        ServiceAccountGrant: {
+            /** @description Not expired. */
+            active: boolean;
+            /** Format: date-time */
+            created_at: string;
+            created_by?: string | null;
+            environment_id: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @example sag_4Hq2Lm8Xw1Zt9B */
+            id: string;
+            /** @description Whether the environment's restricted secrets come with it. */
+            includes_restricted: boolean;
+            project_id: string;
+            /** @description The one secret; null for every secret of the environment, later ones included. */
+            secret_id?: string | null;
+        };
+        /** @description Every grant of a service account on the projects the caller manages. */
+        ServiceAccountGrants: {
+            items: components["schemas"]["ServiceAccountGrant"][];
+        };
         /** @description The one thing a caller chooses about the account itself. */
         ServiceAccountName: {
             /** @description Unique in the workspace, at most 200 characters. */
             name: string;
+        };
+        ServiceAccountRead: {
+            /** @description The environment's name or its id (`env_...`). */
+            environment: string;
+            /** @description The project's name or its id (`prj_...`). */
+            project: string;
+            /** @description The X-Wing public key, in base64, that the token was made for. */
+            public_key: string;
+            /** @description The names of the secrets, at most 100. Omit for every secret of the environment the account may read. */
+            secrets?: string[] | null;
+        };
+        ServiceAccountSecrets: {
+            items: components["schemas"]["ReadSecret"][];
+            /** @description Only for a whole environment: a secret asked for by name that has no value to give refuses the read. */
+            left_out: components["schemas"]["SecretLeftOut"][];
+            /** @description What the values are bound to, for the envelope. Not a public id. */
+            org_ref: string;
         };
         /** @description A 15-minute token of a service account. */
         ServiceAccountToken: {
@@ -14944,6 +15107,103 @@ export interface operations {
             };
             /** @description Already re-sealed, or the key is not the environment's active X-Wing key */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirm_service_account_read: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The org the gateway acts for */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadConfirmation"];
+            };
+        };
+        responses: {
+            /** @description It may read every one of them */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It may not read one of them, or it is paused or gone */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19286,12 +19546,15 @@ export interface operations {
     };
     connection_options: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `owner/name`. Needed for `environment`, and for nothing else. */
+                repository?: string;
+            };
             header?: never;
             path: {
                 /** @description Connection id */
                 connection_id: string;
-                /** @description A scope field the provider lists in `options` */
+                /** @description A scope field the provider lists in `options`. For GitHub also `repository_id` (each repository by its number) and `environment` (those of `repository`) */
                 field: string;
             };
             cookie?: never;
@@ -34929,6 +35192,77 @@ export interface operations {
             };
         };
     };
+    read_service_account_secrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceAccountRead"];
+            };
+        };
+        responses: {
+            /** @description The secrets, sealed */
+            200: {
+                headers: {
+                    /** @description `no-store` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountSecrets"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No valid token, or the account is paused or its trust was removed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token cannot read, or the account was not given one of the secrets */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A named secret has no value to give, or the environment has more than 100 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The secrets could not be prepared; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     create_service_account_token: {
         parameters: {
             query?: never;
@@ -35326,6 +35660,241 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_service_account_grants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Service account id */
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountGrants"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    give_service_account_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Service account id */
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewServiceAccountGrant"];
+            };
+        };
+        responses: {
+            /** @description Given */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountGrant"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such account, project, environment or secret */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account has too many grants */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_service_account_grant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Service account id */
+                service_account_id: string;
+                /** @description Grant id */
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Missing or invalid org binding */
             401: {

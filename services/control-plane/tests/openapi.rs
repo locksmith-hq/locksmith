@@ -538,6 +538,9 @@ fn every_operation_declares_how_it_is_signed_in() {
                 names == ["service_token"]
             } else if NO_TOKEN.contains(&id) {
                 names.is_empty()
+            } else if id == "read_service_account_secrets" {
+                // The one route for a service account's token, which no person's or agent's token opens.
+                names == ["service_account"]
             } else {
                 names.contains(&"bearer") && !names.contains(&"service_token")
             };

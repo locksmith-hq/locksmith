@@ -17,7 +17,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -32,7 +32,7 @@ use super::extract::SecretJson;
 use super::responses::TokenErrors;
 use super::service_account_trusts::{audience, spec};
 use super::workload_tokens::Peer;
-use crate::agent_token::{MintedToken, ServiceGrant};
+use crate::agent_token::{MintedToken, ServiceGrant, key_fingerprint};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::external::{ExternalToken, LEEWAY_SECS, TrustAnchor};
@@ -130,7 +130,7 @@ fn fingerprint(public_key: &str) -> Result<String, ApiError> {
         .ok()
         .filter(|k| k.len() == LINK_PUBLIC_KEY_LEN)
         .ok_or_else(|| ApiError::validation("`public_key` is not an X-Wing public key"))?;
-    Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(&key)))
+    Ok(key_fingerprint(&key))
 }
 
 /// Why a sign-in failed: on the span and in the audit log, never in the answer.
@@ -216,7 +216,7 @@ async fn run(
     let trust = load(state, org_id, id).await?;
     let anchor = TrustAnchor {
         issuer: &trust.issuer,
-        audience,
+        audience: &audience,
     };
     let verified = verifier.verify_external(&input.token, anchor).await;
     drop(input);
@@ -249,6 +249,7 @@ async fn run(
         trust: trust.id,
         first,
         key,
+        run: audit::claims_text(&named).map(|t| t.as_str().to_owned()),
     };
     let minted = signer
         .mint_service(grant, OffsetDateTime::now_utc())

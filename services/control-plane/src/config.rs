@@ -156,6 +156,9 @@ pub const ENV_CONSOLE_URL: &str = "LOCKSMITH_CONSOLE_URL";
 /// The agent sign-in's issuer when MCP clients reach it through another front door than the
 /// console (default `<console>/v1/oauth`).
 pub const ENV_OAUTH_ISSUER: &str = "LOCKSMITH_OAUTH_ISSUER";
+/// The address scripts call this API at, when it is another than the console's (Locksmith Cloud, where the console's
+/// address cannot take a script's `Authorization` header). CI jobs sign in with an identity token made for it.
+pub const ENV_PUBLIC_API_URL: &str = "LOCKSMITH_PUBLIC_API_URL";
 /// The core's base URL (seal keys, t7). Unset: an environment without a seal key cannot get one.
 pub const ENV_CORE_URL: &str = "LOCKSMITH_CORE_URL";
 /// The gateway's public base URL, as agents and MCP clients reach it (the workload authorization resource). Also
@@ -920,7 +923,13 @@ fn agent_oauth_from(
     if issuer.as_deref().is_some_and(|i| !is_http_url(i)) {
         return Err(ConfigError::Invalid(ENV_OAUTH_ISSUER));
     }
-    Ok(Some(AgentOAuth::new(&console, issuer.as_deref())))
+    let api = value(ENV_PUBLIC_API_URL);
+    if api.as_deref().is_some_and(|u| !is_http_url(u)) {
+        return Err(ConfigError::Invalid(ENV_PUBLIC_API_URL));
+    }
+    let mut oauth = AgentOAuth::new(&console, issuer.as_deref());
+    oauth.public_api_url = api.map(|u| u.trim_end_matches('/').to_owned());
+    Ok(Some(oauth))
 }
 
 /// The mail transport: SMTP when `SMTP_HOST`, `SMTP_PORT` and `SMTP_FROM` are all set, else the
@@ -1473,10 +1482,21 @@ mod tests {
             .ok()
             .unwrap();
         assert_eq!(c.agent_oauth.unwrap().issuer, "https://gw.example/v1/oauth");
+        let api = (ENV_PUBLIC_API_URL, "https://api.example/");
+        let c = Config::from_lookup(lookup(&with(&[console, gateway, api])))
+            .ok()
+            .unwrap();
+        let oauth = c.agent_oauth.unwrap();
+        assert_eq!(oauth.issuer, "https://gw.example/v1/oauth");
+        assert_eq!(oauth.job_audience(), "https://api.example/v1/oauth");
         // An issuer alone serves nothing.
         let c = Config::from_lookup(lookup(&with(&[gateway]))).ok().unwrap();
         assert!(c.agent_oauth.is_none());
-        for (var, bad) in [(ENV_CONSOLE_URL, "console"), (ENV_OAUTH_ISSUER, "gw")] {
+        for (var, bad) in [
+            (ENV_CONSOLE_URL, "console"),
+            (ENV_OAUTH_ISSUER, "gw"),
+            (ENV_PUBLIC_API_URL, "api"),
+        ] {
             let err = Config::from_lookup(lookup(&with(&[console, (var, bad)])));
             assert_eq!(err.err().unwrap(), ConfigError::Invalid(var));
         }

@@ -43,6 +43,11 @@ struct Setup {
 impl Setup {
     /// Alice's workspace, with an admin, a member and one service account.
     async fn new() -> Self {
+        Self::at(None).await
+    }
+
+    /// [`Setup::new`] on a server that scripts call at `public_api`.
+    async fn at(public_api: Option<&str>) -> Self {
         let platform = MockServer::start().await;
         let key = p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap();
         let point = key.verifying_key().to_sec1_point(false);
@@ -68,9 +73,11 @@ impl Setup {
         let access = IssuerAccess {
             allow_private_hosts: true,
         };
+        let mut oauth = AgentOAuth::new("https://console.example.test", None);
+        oauth.public_api_url = public_api.map(str::to_owned);
         let w = World::start_with(|s| {
             s.with_agent_signer(signer())
-                .with_agent_oauth(AgentOAuth::new("https://console.example.test", None))
+                .with_agent_oauth(oauth)
                 .with_workload_verifier(ExternalVerifier::new(
                     IssuerRegistry::new(access).unwrap(),
                     DEFAULT_MAX_LIFETIME,
@@ -421,6 +428,22 @@ async fn the_token_opens_no_other_route() {
             .await
             .expect(StatusCode::UNAUTHORIZED);
     }
+}
+
+#[tokio::test]
+async fn a_server_with_an_address_for_scripts_takes_tokens_made_for_that_address() {
+    let s = Setup::at(Some("https://api.example.test")).await;
+    let trust = s.trust(production()).await;
+    let audience = "https://api.example.test/v1/oauth";
+    assert_eq!(trust["audience"], audience);
+    let to_console = s.identity(json!({ "aud": SERVER, "jti": "one" }));
+    s.sign_in(&trust["handle"], &to_console)
+        .await
+        .expect(StatusCode::UNAUTHORIZED);
+    let to_api = s.identity(json!({ "aud": audience, "jti": "two" }));
+    s.sign_in(&trust["handle"], &to_api)
+        .await
+        .expect(StatusCode::OK);
 }
 
 #[tokio::test]

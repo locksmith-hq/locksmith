@@ -71,6 +71,8 @@ pub(crate) mod scan_marks;
 mod sealed;
 pub mod sealed_versions;
 pub(crate) mod secrets;
+mod service_account_grants;
+mod service_account_reads;
 mod service_account_tokens;
 mod service_account_trusts;
 mod service_accounts;
@@ -327,6 +329,13 @@ fn router_part_3() -> OpenApiRouter<AppState> {
             service_account_trusts::list
         ))
         .routes(routes!(service_account_trusts::delete))
+        .routes(routes!(
+            service_account_grants::give,
+            service_account_grants::list
+        ))
+        .routes(routes!(service_account_grants::remove))
+        .routes(routes!(service_account_reads::read))
+        .routes(routes!(service_account_reads::confirm))
         .routes(routes!(service_account_tokens::exchange))
         .routes(routes!(workload_tokens::exchange))
         .routes(routes!(scan::create_source, scan::list_sources))

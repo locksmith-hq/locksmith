@@ -1,0 +1,404 @@
+//! Scans of a made-up home folder, and moves to a server on this computer.
+
+use super::*;
+use crate::session::tests::Server;
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use ls_envelope::{
+    Binding, DataKey, Header, KeyId, Purpose, SealKeySigner, SealPrivateKey, SecretKey32,
+    open_dek_hpke, open_version, seal_key_message,
+};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// A home folder that is deleted at the end.
+struct Home(PathBuf);
+
+impl Home {
+    fn new() -> Self {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("ls-findings-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir.canonicalize().unwrap())
+    }
+    fn write(&self, path: &str, text: &str) {
+        let p = self.0.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    fn read(&self, path: &str) -> String {
+        std::fs::read_to_string(self.0.join(path)).unwrap()
+    }
+    fn scan(&self) -> Scan {
+        let mut s = Scan::default();
+        s.run(&self.0);
+        s
+    }
+    fn found(&self) -> Vec<(String, usize)> {
+        let report = self.scan().report(&self.0);
+        report
+            .findings
+            .into_iter()
+            .map(|f| (f.file, f.line))
+            .collect()
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+// Built at run time, so a scanner of this repository finds no key in it.
+fn stripe() -> String {
+    format!("sk_{}_{}", "live", "9aZ3kQ7mLw2Rb4XcV8tY1pNd")
+}
+
+#[test]
+fn keys_are_found_where_they_are_kept_and_nowhere_else() {
+    let home = Home::new();
+    let line = format!("A=1\nSTRIPE_SECRET_KEY={}\n", stripe());
+    for path in [
+        ".zshrc",
+        ".aws/credentials",
+        "code/shop/.env",
+        "code/shop/.cursor/mcp.json",
+        "code/shop/infra/prod.tfvars",
+    ] {
+        home.write(path, &line);
+    }
+    for path in [
+        "code/shop/.env.example",
+        "code/shop/src/main.rs",
+        "code/shop/node_modules/x/.env",
+        ".cache/x/.env",
+        "Library/x/.env",
+        ".claude/projects/chat.jsonl",
+    ] {
+        home.write(path, &line);
+    }
+    let found = home.found();
+    let files: Vec<_> = found.iter().map(|(f, _)| f.as_str()).collect();
+    assert_eq!(
+        files,
+        [
+            "~/.aws/credentials",
+            "~/.zshrc",
+            "~/code/shop/.cursor/mcp.json",
+            "~/code/shop/.env",
+            "~/code/shop/infra/prod.tfvars",
+        ]
+    );
+    assert!(found.iter().all(|(_, line)| *line == 2));
+}
+
+#[test]
+fn samples_ignored_places_and_binaries_are_left_alone() {
+    let home = Home::new();
+    let line = format!("K={}\n", stripe());
+    home.write("a/.env", "K=sk_live_your_key_goes_here_1234\n");
+    home.write("b/.git/HEAD", "");
+    home.write("b/.locksmithignore", "local/\n");
+    home.write("b/local/.env", &line);
+    home.write("c/.env", &format!("\0{line}"));
+    assert_eq!(home.found(), []);
+    home.write("b/.env", &line);
+    let report = home.scan().report(&home.0);
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.findings[0].repository.as_deref(), Some("b"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_profile_is_read_once_at_its_real_place() {
+    let home = Home::new();
+    home.write("dotfiles/zshrc", &format!("export K={}\n", stripe()));
+    std::os::unix::fs::symlink(home.0.join("dotfiles/zshrc"), home.0.join(".zshrc")).unwrap();
+    assert_eq!(home.found(), [("~/dotfiles/zshrc".to_owned(), 1)]);
+}
+
+#[test]
+fn the_window_never_gets_the_key() {
+    let home = Home::new();
+    let key = stripe();
+    home.write("a/.env", &format!("K={key} # was {key}\n"));
+    home.write("a/.mcp.json", &format!("{{\"apiKey\": \"{key}\"}}"));
+    home.write("a/b.env", &format!("{key}\n"));
+    let json = serde_json::to_string(&home.scan().report(&home.0)).unwrap();
+    assert!(json.contains("K=••••"), "{json}");
+    assert!(!json.contains(&key[8..]), "{json}");
+}
+
+const ENVIRONMENT: &str = "/v1/projects/prj_1/environments/env_1";
+const IDS: [[u8; 16]; 4] = [[1; 16], [2; 16], [3; 16], [9; 16]];
+
+/// A server that takes sealed keys, and the private key that opens them.
+fn workspace() -> (Server, SealPrivateKey) {
+    let server = Server::start();
+    let signer = SealKeySigner::from_seed(SecretKey32::from_bytes([7; 32]));
+    let private = SealPrivateKey::generate().unwrap();
+    let [org, env, secret, key] = IDS;
+    let public = private.public_key();
+    let signature = signer.sign(&seal_key_message(&org, &env, &KeyId(key), &public));
+    let r = |b: [u8; 16]| URL_SAFE_NO_PAD.encode(b);
+    let config = serde_json::json!({ "sealVerifyingKey": STANDARD.encode(signer.verifying_key()) });
+    server.answer("/config.json", &[(200, &config.to_string())]);
+    let seal_key = serde_json::json!({
+        "key_ref": r(key), "org_ref": r(org), "environment_id": "env_1", "environment_ref": r(env),
+        "signing_key_id": "x", "public_key": STANDARD.encode(public.to_bytes()),
+        "signature": STANDARD.encode(signature),
+    });
+    server.answer(
+        &format!("{ENVIRONMENT}/seal-key"),
+        &[(200, &seal_key.to_string())],
+    );
+    let made = serde_json::json!({ "id": "sec_1", "seal_ref": r(secret) }).to_string();
+    server.answer(&format!("{ENVIRONMENT}/secrets"), &[(201, &made)]);
+    server.answer(&format!("{ENVIRONMENT}/secrets/sec_1"), &[(204, "")]);
+    (server, private)
+}
+
+fn versions() -> String {
+    format!("{ENVIRONMENT}/secrets/sec_1/sealed-versions")
+}
+
+fn target(name: &str) -> Target {
+    Target {
+        project: "prj_1".into(),
+        environment: "env_1".into(),
+        name: name.into(),
+    }
+}
+
+fn open(private: &SealPrivateKey, request: &str) -> Vec<u8> {
+    let body: serde_json::Value =
+        serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let blob = |k: &str| STANDARD.decode(body[k].as_str().unwrap()).unwrap();
+    let payload = Binding {
+        org_id: IDS[0],
+        secret_id: IDS[2],
+        version: 1,
+        purpose: Purpose::SecretPayload,
+    };
+    let wrap = Binding {
+        purpose: Purpose::DekWrap,
+        ..payload
+    };
+    let dek = open_dek_hpke(private, &wrap, &blob("wrapped_dek")).unwrap();
+    let sealed = blob("ciphertext");
+    let dek = DataKey::from_parts(Header::parse(&sealed).unwrap().key_id, dek);
+    open_version(&dek, &payload, &sealed)
+        .unwrap()
+        .expose()
+        .to_vec()
+}
+
+/// A home with one key on line 2 of `.env`, between two other lines.
+fn one_key() -> (Home, String) {
+    let home = Home::new();
+    let text = format!("A=1\nSTRIPE={}\nB=2\n", stripe());
+    home.write("shop/.env", &text);
+    (home, text)
+}
+
+#[test]
+fn a_moved_key_is_sealed_for_the_workspace_and_gone_from_the_file() {
+    let (server, private) = workspace();
+    server.answer(&versions(), &[(201, "{}")]);
+    let (home, _) = one_key();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::Permissions::from_mode(0o640);
+        std::fs::set_permissions(home.0.join("shop/.env"), mode).unwrap();
+    }
+    let mut scan = home.scan();
+    let id = scan.findings[0].id;
+    let outcome = scan
+        .move_key(&server.signed_in(), id, &target("STRIPE"))
+        .unwrap();
+    assert_eq!(outcome, Outcome::Moved);
+    assert_eq!(home.read("shop/.env"), "A=1\nB=2\n");
+    assert!(scan.findings.is_empty());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(home.0.join("shop/.env"))
+            .unwrap()
+            .permissions();
+        assert_eq!(mode.mode() & 0o777, 0o640);
+    }
+    assert_eq!(std::fs::read_dir(home.0.join("shop")).unwrap().count(), 1);
+
+    let sent = server.last(&versions());
+    assert_eq!(open(&private, &sent), stripe().as_bytes());
+    assert!(sent.contains(r#""service":"stripe""#));
+    let made = server.last(&format!("{ENVIRONMENT}/secrets"));
+    assert!(made.ends_with(r#"{"name":"STRIPE"}"#), "{made}");
+    for request in [sent, made] {
+        assert!(!request.contains(&stripe()));
+    }
+}
+
+#[test]
+fn a_console_apart_from_its_api_proves_the_key_and_never_gets_the_token() {
+    let (api, private) = workspace();
+    api.answer("/config.json", &[(404, "")]);
+    api.answer(&versions(), &[(201, "{}")]);
+    let console = Server::start();
+    let signer = SealKeySigner::from_seed(SecretKey32::from_bytes([7; 32]));
+    let session = console.signed_in_for(&api, &STANDARD.encode(signer.verifying_key()));
+    let (home, _) = one_key();
+    let mut scan = home.scan();
+    let id = scan.findings[0].id;
+    let outcome = scan.move_key(&session, id, &target("STRIPE")).unwrap();
+    assert_eq!(outcome, Outcome::Moved);
+    assert_eq!(open(&private, &api.last(&versions())), stripe().as_bytes());
+    let asked = console.last("/config.json").to_lowercase();
+    assert!(asked.starts_with("get /config.json"));
+    assert!(!asked.contains("authorization"), "{asked}");
+}
+
+#[test]
+fn a_key_that_waits_for_approval_stays_in_the_file() {
+    let (server, _) = workspace();
+    let waits = r#"{"type":"https://x/problems/approval-required","change_id":"chg_1"}"#;
+    server.answer(&versions(), &[(403, waits)]);
+    let (home, text) = one_key();
+    let mut scan = home.scan();
+    let id = scan.findings[0].id;
+    let outcome = scan
+        .move_key(&server.signed_in(), id, &target("STRIPE"))
+        .unwrap();
+    assert_eq!(outcome, Outcome::WaitsForApproval);
+    assert_eq!(home.read("shop/.env"), text);
+    assert_eq!(server.last(&format!("{ENVIRONMENT}/secrets/sec_1")), "");
+}
+
+#[test]
+fn a_refused_key_changes_neither_the_file_nor_the_workspace() {
+    let taken = format!("{ENVIRONMENT}/secrets");
+    let (home, text) = one_key();
+    for (path, status, says) in [
+        (taken.clone(), 409, "STRIPE already exists"),
+        (taken, 403, "You may not add secrets"),
+        (format!("{ENVIRONMENT}/seal-key"), 404, "no longer there"),
+        (versions(), 423, "hold"),
+        (versions(), 409, "try again"),
+        (versions(), 500, "could not save"),
+    ] {
+        let (server, _) = workspace();
+        server.answer(&path, &[(status, r#"{"detail":"from the server"}"#)]);
+        let mut scan = home.scan();
+        let id = scan.findings[0].id;
+        let e = scan
+            .move_key(&server.signed_in(), id, &target("STRIPE"))
+            .unwrap_err();
+        assert!(e.message.contains(says), "{status}: {}", e.message);
+        assert!(!e.message.contains("from the server"));
+        assert_eq!(home.read("shop/.env"), text);
+        assert_eq!(scan.findings.len(), 1);
+        // The empty secret made for it is deleted again.
+        let undone = server.last(&format!("{ENVIRONMENT}/secrets/sec_1"));
+        assert_eq!(undone.starts_with("DELETE"), path == versions(), "{status}");
+    }
+}
+
+#[test]
+fn an_empty_secret_that_could_not_be_deleted_is_named() {
+    let (server, _) = workspace();
+    server.answer(&versions(), &[(500, "")]);
+    server.answer(&format!("{ENVIRONMENT}/secrets/sec_1"), &[(500, "")]);
+    let (home, _) = one_key();
+    let mut scan = home.scan();
+    let id = scan.findings[0].id;
+    let e = scan
+        .move_key(&server.signed_in(), id, &target("STRIPE"))
+        .unwrap_err();
+    assert!(
+        e.message.contains("A secret named STRIPE may be left"),
+        "{}",
+        e.message
+    );
+}
+
+#[test]
+fn nothing_is_sent_to_a_key_the_server_cannot_prove() {
+    let (home, text) = one_key();
+    let other = SealKeySigner::from_seed(SecretKey32::from_bytes([8; 32])).verifying_key();
+    let other = format!(r#"{{"sealVerifyingKey":"{}"}}"#, STANDARD.encode(other));
+    for (config, says) in [
+        (other.as_str(), "could not be verified"),
+        ("{}", "cannot take keys"),
+    ] {
+        let (server, _) = workspace();
+        server.answer("/config.json", &[(200, config)]);
+        let mut scan = home.scan();
+        let id = scan.findings[0].id;
+        let e = scan
+            .move_key(&server.signed_in(), id, &target("STRIPE"))
+            .unwrap_err();
+        assert!(e.message.contains(says), "{}", e.message);
+        assert_eq!(server.last(&versions()), "");
+        assert_eq!(home.read("shop/.env"), text);
+    }
+}
+
+#[test]
+fn a_name_or_a_place_that_is_none_sends_nothing() {
+    let (server, _) = workspace();
+    let (home, _) = one_key();
+    let mut scan = home.scan();
+    let id = scan.findings[0].id;
+    let session = server.signed_in();
+    let odd = Target {
+        project: "prj_1/../x".into(),
+        ..target("OK")
+    };
+    for to in [target(""), target("lower"), target("A B"), odd] {
+        let e = scan.move_key(&session, id, &to).unwrap_err();
+        assert_eq!(e.kind, Kind::BadRequest);
+    }
+    assert_eq!(server.last(&format!("{ENVIRONMENT}/secrets")), "");
+}
+
+#[test]
+fn a_file_changed_since_the_scan_is_read_again_and_not_touched() {
+    let (server, _) = workspace();
+    let (home, text) = one_key();
+    let mut scan = home.scan();
+    let id = scan.findings[0].id;
+    let new = format!("NEW=1\n{text}");
+    home.write("shop/.env", &new);
+    let e = scan
+        .move_key(&server.signed_in(), id, &target("STRIPE"))
+        .unwrap_err();
+    assert!(e.message.contains("changed since the scan"));
+    assert_eq!(home.read("shop/.env"), new);
+    assert_eq!(scan.findings[0].key.line, 3);
+    assert_ne!(scan.findings[0].id, id);
+    assert!(
+        scan.move_key(&server.signed_in(), id, &target("STRIPE"))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_file_written_during_the_move_keeps_what_was_written() {
+    let (home, text) = one_key();
+    let path = home.0.join("shop/.env");
+    assert!(remove(&path, b"something else", 0..1).is_err());
+    assert_eq!(home.read("shop/.env"), text);
+    assert_eq!(std::fs::read_dir(home.0.join("shop")).unwrap().count(), 1);
+}
+
+#[test]
+fn a_scan_is_kept_for_half_a_day() {
+    let home = Home::new();
+    let mut scan = home.scan();
+    assert!(scan.is_fresh());
+    assert!(!Scan::default().is_fresh());
+    scan.at = SystemTime::now().checked_sub(FRESH);
+    assert!(!scan.is_fresh());
+}

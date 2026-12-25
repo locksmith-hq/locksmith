@@ -46,7 +46,7 @@ const same = (what, got, want) => {
   console.error(`affected-check: ${what}: got "${got}", want "${want}"`);
 };
 
-// `desktop` is left out: it runs only while DESKTOP_CI is true.
+// `windows` is left out: it runs only while WINDOWS_CI is true.
 const EXPECTED = {
   // Nothing but the hygiene job.
   "README.md": "",
@@ -69,26 +69,29 @@ const EXPECTED = {
   "knip.json": "web",
   "package-lock.json": "web,image",
   "scripts/web-coverage.ts": "web",
-  "Cargo.lock": "rust,api_types,adversarial,image,platform",
+  "Cargo.lock": "rust,adversarial,image,platform",
   "deny.toml": "rust",
   "scripts/coverage.toml": "rust",
   "crates/ls-kms/src/lib.rs": "rust,adversarial",
-  "crates/ls-ipc/src/lib.rs": "rust,api_types,adversarial,platform",
+  "crates/ls-ipc/src/lib.rs": "rust,adversarial,platform",
   "tests/adversarial/run.sh": "adversarial",
   "tests/kit/leak_scan_test.sh": "adversarial",
   "tests/kit/oracle.py": "rust,adversarial",
   "tests/adversarial/gateway/residuals.toml": "rust,adversarial",
   "services/control-plane/openapi.json": "rust,web,adversarial",
   "integrations/claude-gateway/.mcp.json": "rust,web,adversarial",
+  "apps/desktop/src/App.tsx": "web,platform",
+  "apps/desktop/src-tauri/src/main.rs": "web,desktop,platform",
+  "crates/ls-connector/src/lib.rs": "rust,desktop,adversarial",
   // Everything they are part of, and a file nobody has heard of.
-  ".github/workflows/ci.yml": "rust,web,api_types",
-  justfile: "rust,web,api_types,adversarial",
+  ".github/workflows/ci.yml": "rust,web,desktop",
+  justfile: "rust,web,desktop,adversarial",
   "new-folder/file": "rust,web,adversarial",
 };
 for (const [file, want] of Object.entries(EXPECTED))
   same(
     file,
-    jobs(file).filter((j) => j !== "desktop"),
+    jobs(file).filter((j) => j !== "windows"),
     want,
   );
 
@@ -112,8 +115,7 @@ const ignored = new Set(
   run("python3", ["-I", "scripts/affected-crates.py", "--ignored"], tracked.join("\n")).split("\n"),
 );
 for (const f of tracked)
-  if (!f.startsWith("apps/desktop/"))
-    same(`${f} (skips the rust jobs, ignored by affected-crates.py)`, !jobs(f).includes("rust"), ignored.has(f));
+  same(`${f} (skips the rust jobs, ignored by affected-crates.py)`, !jobs(f).includes("rust"), ignored.has(f));
 
 // A file outside its crate that Rust code compiles in or a test opens still runs that crate's tests: a relative path in
 // include_str! or join(), or any string that is the path of a file of this repository.
@@ -135,8 +137,7 @@ for (const rs of tracked.filter((f) => /^(crates|services)\/.*\.rs$/.test(f))) {
   for (const f of found.map(normalize)) {
     // For a folder, one file of it that some crate reads (its README may be read by none).
     const inside = tracked.find((t) => t === f || (t.startsWith(`${f}/`) && !ignored.has(t)));
-    // packages/api-types is written by ls-ipc; the desktop job checks it.
-    if (!inside || crateOf(dirname(inside)) !== "." || f.startsWith("packages/api-types")) continue;
+    if (!inside || crateOf(dirname(inside)) !== ".") continue;
     const name = /^name = "(.+)"/m.exec(readFileSync(`${crateOf(rs)}/Cargo.toml`, "utf8"))[1];
     if (!seen.has(inside)) seen.set(inside, crates(inside));
     const got = seen.get(inside).split(" ");

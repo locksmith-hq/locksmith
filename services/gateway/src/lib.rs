@@ -63,6 +63,7 @@ pub mod server;
 pub mod share_rewrap;
 pub mod short_lived;
 pub mod short_lived_redis;
+pub mod ssh_sign;
 pub mod ssm_env;
 pub mod sync_import;
 pub mod sync_run;

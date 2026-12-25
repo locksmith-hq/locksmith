@@ -247,6 +247,9 @@ pub mod kind {
     /// A secret was created (its name and description only; a value is a version). Targets the secret and records
     /// `project_id` and `environment_id`; never its name.
     pub const SECRET_CREATED: Code = Code::new("secret.created");
+    /// A secret got another name, which breaks whatever reads the old one. Targets the secret and records `project_id`
+    /// and `environment_id`; never the old or the new name.
+    pub const SECRET_RENAMED: Code = Code::new("secret.renamed");
     /// A new version of a secret's value was saved: sealed in the person's browser from the console (T7), or sent to
     /// the API and encrypted there. Targets the secret and records the version number; never the value or its
     /// ciphertext.
@@ -349,6 +352,11 @@ pub mod kind {
     pub const KUBERNETES_CLUSTER_REMOVED: Code = Code::new("kubernetes.cluster_removed");
     /// A cluster got a secret version for the first time: the ids above, `secret_id` and `version`. Never the value.
     pub const KUBERNETES_DELIVERED: Code = Code::new("kubernetes.delivered");
+    /// Secret scanning: a repository was added or removed, a user closed or reopened a finding, the settings changed.
+    pub const SCAN_SOURCE_ADDED: Code = Code::new("scan.source_added");
+    pub const SCAN_SOURCE_REMOVED: Code = Code::new("scan.source_removed");
+    pub const SCAN_FINDING_DECIDED: Code = Code::new("scan.finding_decided");
+    pub const SCAN_SETTINGS_CHANGED: Code = Code::new("scan.settings_changed");
     /// A connection to another system (secrets-provider integrations) was added, changed or removed. Targets the
     /// org and records `project_id`, `connection_id` and `provider`; never a sign-in value or the secrets it names.
     pub const INTEGRATION_CONNECTION_CREATED: Code = Code::new("integration.connection_created");
@@ -472,6 +480,16 @@ pub mod kind {
     pub const ORG_AGENT_SIGN_IN_CHANGED: Code = Code::new("org.agent_sign_in_changed");
     /// An owner or admin changed after how many idle days an MCP client's agent sign-in ends (`days`, 0: off).
     pub const ORG_AGENT_IDLE_CHANGED: Code = Code::new("org.agent_idle_changed");
+    /// A user made an API key (`api_key_id`, `expires_at`).
+    pub const API_KEY_CREATED: Code = Code::new("api_key.created");
+    /// A user replaced their API key (`api_key_id`) with a new one (`new_api_key_id`).
+    pub const API_KEY_REPLACED: Code = Code::new("api_key.replaced");
+    /// A user's (`member_id`) API key was revoked by them, or by whoever manages keys.
+    pub const API_KEY_REVOKED: Code = Code::new("api_key.revoked");
+    /// Somebody who found a user's (`member_id`) API key ended it.
+    pub const API_KEY_REPORTED: Code = Code::new("api_key.reported");
+    /// Whether users may have API keys (`enabled`) and the longest a new one lasts (`days`) changed.
+    pub const API_KEY_SETTINGS_CHANGED: Code = Code::new("api_key.settings_changed");
     /// An owner or admin changed how long an agent identity's enrollment secret lasts (`days`).
     pub const ORG_CREDENTIAL_DAYS_CHANGED: Code = Code::new("org.credential_days_changed");
 
@@ -505,6 +523,18 @@ pub mod kind {
     /// (`stream_id`, `host`). A paused one resumes from where it stopped.
     pub const AUDIT_STREAM_PAUSED: Code = Code::new("audit_stream.paused");
     pub const AUDIT_STREAM_RECOVERED: Code = Code::new("audit_stream.recovered");
+    /// A chat channel that gets the workspace's alerts was connected, changed (`change`: `events`, `paused`, `resumed`
+    /// or `reconnected`), removed, or sent a test message. Targets the org and records `channel_id` and `channel` (the
+    /// app: `slack` or `teams`); never the channel's name or its address.
+    pub const NOTIFICATION_CHANNEL_ADDED: Code = Code::new("notification_channel.added");
+    pub const NOTIFICATION_CHANNEL_CHANGED: Code = Code::new("notification_channel.changed");
+    pub const NOTIFICATION_CHANNEL_REMOVED: Code = Code::new("notification_channel.removed");
+    pub const NOTIFICATION_CHANNEL_TESTED: Code = Code::new("notification_channel.tested");
+    /// Alerts no longer reach a chat channel (`channel_id`, `channel` and `reason`, a static code), written once until
+    /// one gets through again. A channel that failed for a week is paused.
+    pub const NOTIFICATION_CHANNEL_FAILING: Code = Code::new("notification_channel.failing");
+    pub const NOTIFICATION_CHANNEL_PAUSED: Code = Code::new("notification_channel.paused");
+    pub const NOTIFICATION_CHANNEL_RECOVERED: Code = Code::new("notification_channel.recovered");
     /// A dynamic secret (one whose credential is made when it is used) was set up, changed or deleted. Targets the
     /// secret and records `project_id` and `environment_id`; never the connection it uses.
     pub const DYNAMIC_SECRET_CREATED: Code = Code::new("dynamic_secret.created");
@@ -623,6 +653,7 @@ pub mod kind {
         SECRET_CREATED,
         SECRET_VERSION_CREATED,
         SECRET_DELETED,
+        SECRET_RENAMED,
         SECRET_CHANGE_REQUESTED,
         SECRET_CHANGE_DECIDED,
         AGENT_REFUSED,
@@ -670,6 +701,10 @@ pub mod kind {
         KUBERNETES_CLUSTER_ADDED,
         KUBERNETES_CLUSTER_REMOVED,
         KUBERNETES_DELIVERED,
+        SCAN_SOURCE_ADDED,
+        SCAN_SOURCE_REMOVED,
+        SCAN_FINDING_DECIDED,
+        SCAN_SETTINGS_CHANGED,
         INTEGRATION_CONNECTION_CREATED,
         INTEGRATION_CONNECTION_CHANGED,
         INTEGRATION_CONNECTION_DELETED,
@@ -725,6 +760,11 @@ pub mod kind {
         AGENT_SIGN_IN_ENDING,
         ORG_AGENT_SIGN_IN_CHANGED,
         ORG_AGENT_IDLE_CHANGED,
+        API_KEY_CREATED,
+        API_KEY_REPLACED,
+        API_KEY_REVOKED,
+        API_KEY_REPORTED,
+        API_KEY_SETTINGS_CHANGED,
         ORG_CREDENTIAL_DAYS_CHANGED,
         CERTIFICATE_AUTHORITY_CREATED,
         CERTIFICATE_AUTHORITY_ACTIVATED,
@@ -739,6 +779,13 @@ pub mod kind {
         AUDIT_STREAM_FAILING,
         AUDIT_STREAM_PAUSED,
         AUDIT_STREAM_RECOVERED,
+        NOTIFICATION_CHANNEL_ADDED,
+        NOTIFICATION_CHANNEL_CHANGED,
+        NOTIFICATION_CHANNEL_REMOVED,
+        NOTIFICATION_CHANNEL_TESTED,
+        NOTIFICATION_CHANNEL_FAILING,
+        NOTIFICATION_CHANNEL_PAUSED,
+        NOTIFICATION_CHANNEL_RECOVERED,
         DYNAMIC_SECRET_CREATED,
         DYNAMIC_SECRET_CHANGED,
         DYNAMIC_SECRET_DELETED,
@@ -852,14 +899,22 @@ pub mod attr {
     pub const ROLE: Code = Code::new("role");
     /// The id of an agent session (T8), never its token or `jti`.
     pub const SESSION_ID: Code = Code::new("session_id");
+    /// The API key an event is about.
+    pub const API_KEY_ID: Code = Code::new("api_key_id");
+    /// The API key that takes the place of `api_key_id`.
+    pub const NEW_API_KEY_ID: Code = Code::new("new_api_key_id");
+    /// The API key the actor did it with.
+    pub const VIA_KEY_ID: Code = Code::new("via_key_id");
     /// How many live sessions a revoke-all ended (T8).
     pub const SESSIONS_REVOKED: Code = Code::new("sessions_revoked");
     /// The key of a workspace hold, such as `billing.suspension` (a [`Text`](super::Text)).
     pub const HOLD: Code = Code::new("hold");
     /// What a workspace hold stops, comma separated (a [`Text`](super::Text)).
     pub const STOPS: Code = Code::new("stops");
-    /// A notification channel (`inbox`, `email`, `slack`) (N1).
+    /// A notification channel (`inbox`, `email`, `slack`, `teams`) (N1).
     pub const CHANNEL: Code = Code::new("channel");
+    /// One of the org's chat channels for alerts.
+    pub const CHANNEL_ID: Code = Code::new("channel_id");
     /// A group of an org's members (Team).
     pub const GROUP_ID: Code = Code::new("group_id");
     /// A project, for events about access to it (project roles).
@@ -878,6 +933,9 @@ pub mod attr {
     pub const SHARE_ID: Code = Code::new("share_id");
     /// A Kubernetes cluster that pulls an environment's secrets.
     pub const CLUSTER_ID: Code = Code::new("cluster_id");
+    /// Secret scanning: a repository, and one key found in it.
+    pub const SCAN_SOURCE_ID: Code = Code::new("scan_source_id");
+    pub const FINDING_ID: Code = Code::new("finding_id");
     /// A certificate authority, its parent, and a certificate it issued.
     pub const CA_ID: Code = Code::new("ca_id");
     pub const PARENT_ID: Code = Code::new("parent_id");
@@ -1019,6 +1077,9 @@ pub mod attr {
         PERMISSION,
         ROLE,
         SESSION_ID,
+        API_KEY_ID,
+        NEW_API_KEY_ID,
+        VIA_KEY_ID,
         SESSIONS_REVOKED,
         HOLD,
         STOPS,
@@ -1032,6 +1093,8 @@ pub mod attr {
         ENVIRONMENT_ID,
         SHARE_ID,
         CLUSTER_ID,
+        SCAN_SOURCE_ID,
+        FINDING_ID,
         CA_ID,
         PARENT_ID,
         CERTIFICATE_ID,
@@ -1083,6 +1146,7 @@ pub mod attr {
         EFFECT,
         RISK,
         STREAM_ID,
+        CHANNEL_ID,
         FROM_SEQ,
         TO_SEQ,
         FORMAT,
@@ -1116,6 +1180,8 @@ pub mod service {
     pub const SECURITY: Code = Code::new("security");
     /// Audit streaming: the sender that delivers the ledger to a workspace's destinations.
     pub const AUDIT_STREAM: Code = Code::new("audit_stream");
+    /// Chat channels: the sender that posts the workspace's alerts to Slack and Microsoft Teams.
+    pub const NOTIFICATIONS: Code = Code::new("notifications");
 
     /// Every service code: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -1125,6 +1191,7 @@ pub mod service {
         SERVER_COMMAND,
         SECURITY,
         AUDIT_STREAM,
+        NOTIFICATIONS,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.

@@ -69,7 +69,13 @@ pub async fn append(
     );
     // audit.append (ls-flows): every failed append alerts.
     let flow = span.in_scope(|| ls_flows::catalog::AUDIT_APPEND.start());
-    let appended = match append_in_tx(c, org_id, event)
+    // Done with an API key: the event says which, beside its user.
+    let through = crate::api_keys::in_use().map(|key| {
+        let mut event = event.clone();
+        event.attrs = event.attrs.id(attr::VIA_KEY_ID, key);
+        event
+    });
+    let appended = match append_in_tx(c, org_id, through.as_ref().unwrap_or(event))
         .instrument(flow.span().clone())
         .instrument(span.clone())
         .await
@@ -556,6 +562,23 @@ pub fn secret_created(
     )
 }
 
+/// `secret.renamed`: ids only, never the old or the new name.
+pub fn secret_renamed(
+    actor: Actor,
+    project_id: Uuid,
+    environment_id: Uuid,
+    secret_id: Uuid,
+) -> Event {
+    admin(
+        kind::SECRET_RENAMED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::ENVIRONMENT_ID, environment_id),
+    )
+}
+
 /// `secret.version_created` for a restore: who brought an older version's value back as `version`. Ids and
 /// version numbers only, never the material.
 pub fn secret_version_restored(actor: Actor, secret_id: Uuid, version: u32, from: u32) -> Event {
@@ -934,6 +957,58 @@ pub fn org_agent_sign_in_changed(actor: Actor, org_id: Uuid, days: i64) -> Event
         actor,
         Target::Org(org_id),
         Attrs::new().int(attr::DAYS, days),
+    )
+}
+
+fn api_key(kind: Code, actor: Actor, org_id: Uuid, key: Uuid, attrs: Attrs) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        attrs.id(attr::API_KEY_ID, key),
+    )
+}
+
+/// `api_key.created`: a user made an API key. Never its name.
+pub fn api_key_created(user: Uuid, org_id: Uuid, key: Uuid, ends: OffsetDateTime) -> Event {
+    let attrs = Attrs::new().int(attr::EXPIRES_AT, ends.unix_timestamp());
+    api_key(kind::API_KEY_CREATED, Actor::User(user), org_id, key, attrs)
+}
+
+/// `api_key.replaced`: `new` took the place of `old`.
+pub fn api_key_replaced(user: Uuid, org_id: Uuid, old: Uuid, new: Uuid) -> Event {
+    let attrs = Attrs::new().id(attr::NEW_API_KEY_ID, new);
+    api_key(
+        kind::API_KEY_REPLACED,
+        Actor::User(user),
+        org_id,
+        old,
+        attrs,
+    )
+}
+
+/// `api_key.revoked`: `member`'s key was ended by them, or by whoever manages keys.
+pub fn api_key_revoked(actor: Actor, org_id: Uuid, key: Uuid, member: Uuid) -> Event {
+    let attrs = Attrs::new().id(attr::MEMBER_ID, member);
+    api_key(kind::API_KEY_REVOKED, actor, org_id, key, attrs)
+}
+
+/// `api_key.reported`: somebody who found `member`'s key ended it. Who is not known.
+pub fn api_key_reported(org_id: Uuid, key: Uuid, member: Uuid) -> Event {
+    let attrs = Attrs::new().id(attr::MEMBER_ID, member);
+    let actor = Actor::Service(ls_audit::service::CONTROL_PLANE);
+    api_key(kind::API_KEY_REPORTED, actor, org_id, key, attrs)
+}
+
+/// `api_key.settings_changed`: whether users may have API keys, and the longest a new one lasts.
+pub fn api_key_settings_changed(actor: Actor, org_id: Uuid, on: bool, days: i64) -> Event {
+    admin(
+        kind::API_KEY_SETTINGS_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .code(attr::ENABLED, on_off(on))
+            .int(attr::DAYS, days),
     )
 }
 
@@ -1835,6 +1910,50 @@ pub fn cluster_delivered(f: &ClusterFacts, secret_id: Uuid, version: i32) -> Eve
         cluster_attrs(f)
             .id(attr::SECRET_ID, secret_id)
             .int(attr::VERSION, i64::from(version)),
+    )
+}
+
+/// `scan.source_added` or `scan.source_removed` (`kind`): the id, never the repository's name.
+pub fn scan_source_event(kind: Code, actor: Actor, org_id: Uuid, source_id: Uuid) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        Attrs::new().id(attr::SCAN_SOURCE_ID, source_id),
+    )
+}
+
+/// `scan.finding_decided`: what a user made of a finding. Never where it is.
+pub fn scan_finding_decided(
+    actor: Actor,
+    org_id: Uuid,
+    source_id: Uuid,
+    finding_id: Uuid,
+    state: Code,
+    reason: Option<Code>,
+) -> Event {
+    let mut attrs = Attrs::new()
+        .id(attr::SCAN_SOURCE_ID, source_id)
+        .id(attr::FINDING_ID, finding_id)
+        .code(attr::STATE, state);
+    if let Some(reason) = reason {
+        attrs = attrs.code(attr::REASON, reason);
+    }
+    admin(
+        kind::SCAN_FINDING_DECIDED,
+        actor,
+        Target::Org(org_id),
+        attrs,
+    )
+}
+
+/// `scan.settings_changed`.
+pub fn scan_settings_changed(actor: Actor, org_id: Uuid) -> Event {
+    admin(
+        kind::SCAN_SETTINGS_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new(),
     )
 }
 

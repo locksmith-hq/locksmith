@@ -142,6 +142,7 @@ const SECRETS_CODES: &[&str] = &[
     "share.",
     "integration.",
     "kubernetes.",
+    "scan.",
     "kms.",
 ];
 
@@ -858,6 +859,7 @@ mod tests {
     fn every_code_is_in_one_area() {
         for (kind, area) in [
             ("secret.version_created", "secrets"),
+            ("secret.renamed", "secrets"),
             ("access_grant.given", "secrets"),
             ("restriction.changed", "secrets"),
             ("share.opened", "secrets"),
@@ -866,6 +868,7 @@ mod tests {
             ("rotation.succeeded", "secrets"),
             ("integration.sync_ran", "secrets"),
             ("kubernetes.delivered", "secrets"),
+            ("scan.finding_decided", "secrets"),
             ("kms.used", "secrets"),
             ("kms.key_created", "secrets"),
             ("relay.attempt", "gateway"),

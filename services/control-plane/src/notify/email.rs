@@ -10,6 +10,7 @@
 //! Every value is HTML-escaped the way React escapes text, and the template is filled in one
 //! pass, so a value that looks like a placeholder stays text.
 
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -17,7 +18,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::mailer::{InlineImage, OutboundMail};
-use super::{Described, Kind, Level, Payload, describe};
+use super::{ActorType, Described, Kind, Level, Payload, describe};
 
 const TEMPLATE: &str = include_str!("email_template.json");
 /// What the button says when nothing more exact fits.
@@ -30,6 +31,10 @@ const SUBJECT_MAX: usize = 200;
 #[derive(Deserialize)]
 struct Template {
     preview: Preview,
+    /// The warning sign before the title of an email about something broken.
+    failed: String,
+    /// The icon of each product.
+    sections: BTreeMap<String, String>,
     tones: Tones,
     inline: Vec<InlineImage>,
 }
@@ -59,28 +64,15 @@ struct Parts {
     middle: String,
     action: String,
     tail: String,
-    icons: Icons,
+    /// The picture before the product.
+    icon: String,
+    /// Per icon, its PNG in this tone.
+    icons: BTreeMap<String, String>,
 }
 
-/// Per icon, what fills the icon slots in one tone, and the picture they name.
-#[derive(Deserialize)]
-struct Icons {
-    shield: IconParts,
-}
-
-#[derive(Deserialize)]
-struct IconParts {
-    preload: String,
-    html: String,
-    image: InlineImage,
-}
-
-/// A small picture before the product, above the title.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Icon {
-    /// Beside "Security".
-    Shield,
+/// The icon before a product's name, above the title: a card beside "Billing". None for a product with no icon.
+pub fn icon_for(product: &str) -> Option<String> {
+    template().sections.get(product).cloned()
 }
 
 fn template() -> &'static Template {
@@ -98,23 +90,45 @@ pub fn inline_images() -> &'static [InlineImage] {
 
 /// The pictures one email names: the logo, and its icon in its tone when it has one.
 pub fn inline_images_for(c: &Content) -> &'static [InlineImage] {
-    static WITH_SHIELD: OnceLock<[Vec<InlineImage>; 3]> = OnceLock::new();
-    let Some(Icon::Shield) = c.icon else {
+    images(c, false)
+}
+
+/// The same, with the warning sign of an email about something broken.
+fn images(c: &Content, failed: bool) -> &'static [InlineImage] {
+    static WITH_ICON: OnceLock<BTreeMap<(String, bool), Vec<InlineImage>>> = OnceLock::new();
+    let Some(icon) = &c.icon else {
         return inline_images();
     };
-    let with = WITH_SHIELD.get_or_init(|| {
-        let t = template();
-        [&t.tones.brand, &t.tones.warning, &t.tones.urgent].map(|parts| {
-            let mut v = t.inline.clone();
-            v.push(parts.icons.shield.image.clone());
-            v
+    let image = |icon: &str, tone: Tone| {
+        tone.parts().icons.get(icon).map(|png| InlineImage {
+            filename: format!("{icon}-{}.png", tone.name()),
+            content_type: "image/png".to_owned(),
+            content: png.clone(),
+            content_id: icon_id(icon, tone),
         })
-    });
-    match c.tone {
-        Tone::Brand => &with[0],
-        Tone::Warning => &with[1],
-        Tone::Urgent => &with[2],
-    }
+    };
+    WITH_ICON
+        .get_or_init(|| {
+            let mut all = BTreeMap::new();
+            for tone in [Tone::Brand, Tone::Warning, Tone::Urgent] {
+                for icon in tone.parts().icons.keys() {
+                    for failed in [false, true] {
+                        let mut v = inline_images().to_vec();
+                        v.extend(image(icon, tone));
+                        v.extend(failed.then(|| image("alert", Tone::Urgent)).flatten());
+                        all.insert((icon_id(icon, tone), failed), v);
+                    }
+                }
+            }
+            all
+        })
+        .get(&(icon_id(icon, c.tone), failed))
+        .map_or(inline_images(), Vec::as_slice)
+}
+
+/// What the HTML names an icon's picture as.
+fn icon_id(icon: &str, tone: Tone) -> String {
+    format!("locksmith-{icon}-{}", tone.name())
 }
 
 /// How loud the line above the title is.
@@ -124,6 +138,25 @@ pub enum Tone {
     Brand,
     Warning,
     Urgent,
+}
+
+impl Tone {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Brand => "brand",
+            Self::Warning => "warning",
+            Self::Urgent => "urgent",
+        }
+    }
+
+    fn parts(self) -> &'static Parts {
+        let tones = &template().tones;
+        match self {
+            Self::Brand => &tones.brand,
+            Self::Warning => &tones.warning,
+            Self::Urgent => &tones.urgent,
+        }
+    }
 }
 
 impl From<Level> for Tone {
@@ -142,8 +175,9 @@ pub struct Content {
     /// Only the plain-text form starts with it; the HTML names a workspace in a row.
     pub workspace: String,
     pub product: String,
+    /// The small picture before the product, by name: `icon_for(product)`.
     #[serde(default)]
-    pub icon: Option<Icon>,
+    pub icon: Option<String>,
     pub tone: Tone,
     pub title: String,
     pub body: String,
@@ -217,17 +251,13 @@ fn preview(body: &str, p: &Preview) -> (String, String) {
 
 /// The HTML of one email, with the button "Open in Locksmith".
 pub fn html(c: &Content) -> String {
-    html_with(c, OPEN, None)
+    html_with(c, OPEN, None, false)
 }
 
 /// The HTML of one email whose button says `button`, with a one-time code shown large when it has one.
-fn html_with(c: &Content, button: &str, code: Option<&str>) -> String {
+fn html_with(c: &Content, button: &str, code: Option<&str>, failed: bool) -> String {
     let t = template();
-    let parts = match c.tone {
-        Tone::Brand => &t.tones.brand,
-        Tone::Warning => &t.tones.warning,
-        Tone::Urgent => &t.tones.urgent,
-    };
+    let parts = c.tone.parts();
     let mut code_block = String::new();
     let (line, pad) = match code {
         Some(code) => {
@@ -240,13 +270,15 @@ fn html_with(c: &Content, button: &str, code: Option<&str>) -> String {
         }
         None => preview(&c.body, &t.preview),
     };
-    let (icon_preload, icon) = match c.icon {
-        Some(Icon::Shield) => (
-            parts.icons.shield.preload.as_str(),
-            parts.icons.shield.html.as_str(),
-        ),
-        None => ("", ""),
-    };
+    let mut icon = String::new();
+    // Only a picture that travels with the email is named in it.
+    if let Some(name) = c.icon.as_ref().filter(|i| parts.icons.contains_key(*i)) {
+        fill(
+            &mut icon,
+            &parts.icon,
+            &[("@@LS_ICON_ID@@", &icon_id(name, c.tone))],
+        );
+    }
     let mut out = String::with_capacity(parts.head.len() + parts.tail.len() + 4096);
     fill(
         &mut out,
@@ -254,9 +286,9 @@ fn html_with(c: &Content, button: &str, code: Option<&str>) -> String {
         &[
             ("@@LS_PREVIEW_PAD@@", &pad),
             ("@@LS_PREVIEW@@", &line),
-            ("@@LS_ICON_PRELOAD@@", icon_preload),
-            ("@@LS_ICON@@", icon),
+            ("@@LS_ICON@@", &icon),
             ("@@LS_PRODUCT@@", &escape(&c.product)),
+            ("@@LS_FAILED@@", if failed { &t.failed } else { "" }),
             ("@@LS_TITLE@@", &escape(&c.title)),
             ("@@LS_BODY@@", &escape(&c.body)),
             ("@@LS_CODE@@", &code_block),
@@ -300,6 +332,8 @@ pub struct Message {
     pub button: &'static str,
     /// A one-time code, shown large under the body.
     pub code: Option<String>,
+    /// Something is broken and stays so until someone acts: a red warning sign before the title.
+    pub failed: bool,
 }
 
 impl Message {
@@ -310,6 +344,7 @@ impl Message {
             content,
             button,
             code: None,
+            failed: false,
         }
     }
 
@@ -319,7 +354,7 @@ impl Message {
             Content {
                 workspace: ACCOUNT_HEADER.to_owned(),
                 product: product.to_owned(),
-                icon: None,
+                icon: icon_for(product),
                 tone: Tone::Brand,
                 title: title.to_owned(),
                 body: body.to_owned(),
@@ -377,9 +412,14 @@ impl Message {
 
     pub fn rendered(self) -> Rendered {
         Rendered {
-            html: html_with(&self.content, self.button, self.code.as_deref()),
+            html: html_with(
+                &self.content,
+                self.button,
+                self.code.as_deref(),
+                self.failed,
+            ),
             text: self.text(),
-            inline: inline_images_for(&self.content),
+            inline: images(&self.content, self.failed),
             subject: self.subject,
         }
     }
@@ -495,7 +535,7 @@ pub(super) fn account_message(
 const ACCOUNT_HEADER: &str = "Your account";
 
 /// What a notification's `object_name` is, as its row in the details is labelled.
-fn object_label(p: &Payload) -> &'static str {
+pub(super) fn object_label(p: &Payload) -> &'static str {
     match p.kind {
         Kind::HoneyTriggered => "Secret",
         Kind::SignInPassGiven | Kind::MemberCustomRoleChanged | Kind::MemberRoleChanged => "User",
@@ -517,6 +557,7 @@ fn object_label(p: &Payload) -> &'static str {
         Kind::SyncFailing => "Connection",
         Kind::RoleCreated | Kind::RoleChanged | Kind::RoleDeleted => "Role",
         Kind::AuditStreamFailing => "Destination",
+        Kind::NotificationChannelFailing => "App",
         Kind::SecretChangeRequested
         | Kind::SecretChangeDecided
         | Kind::LeaseCleanupFailed
@@ -542,7 +583,7 @@ fn object_label(p: &Payload) -> &'static str {
 }
 
 /// What the button of a notification's email says.
-fn button(kind: Kind) -> &'static str {
+pub(super) fn button(kind: Kind) -> &'static str {
     match kind {
         Kind::McpRequestOpened | Kind::AgentApprovalRequested => "Review the request",
         Kind::SecretChangeRequested => "Review the change",
@@ -568,6 +609,7 @@ fn footer(p: &Payload) -> String {
         Kind::McpServerNeedsAttention
         | Kind::McpServerReconnected
         | Kind::SyncFailing
+        | Kind::NotificationChannelFailing
         | Kind::LeaseCleanupFailed => "you are an owner or admin of this workspace in Locksmith",
         Kind::McpRequestOpened => "you can approve this request",
         // The agent's own user may only refuse when an admin set the limit that asks.
@@ -587,6 +629,18 @@ fn footer(p: &Payload) -> String {
     )
 }
 
+/// Whether an email says that something stopped working and stays so until someone acts.
+fn is_failure(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::SyncFailing
+            | Kind::RotationFailed
+            | Kind::LeaseCleanupFailed
+            | Kind::AuditStreamFailing
+            | Kind::McpServerNeedsAttention
+    )
+}
+
 fn message_for(
     p: &Payload,
     workspace: &str,
@@ -602,7 +656,13 @@ fn message_for(
     } = describe(p);
     let href = console_link(console_url, &p.link);
     let when = when(&p.occurred_at, time_zone);
-    let by = p.actor.as_ref().map(|a| a.name.as_str());
+    // What Locksmith did itself needs no "By": the email comes from Locksmith. A service account, which is a service
+    // here too, is named: its id is a UUID and never a service's code.
+    let by = p
+        .actor
+        .as_ref()
+        .filter(|a| a.kind != ActorType::Service || uuid::Uuid::try_parse(&a.id).is_ok())
+        .map(|a| a.name.as_str());
     let mut rows: Vec<(String, String)> = workspace_row
         .map(|w| ("Workspace".to_owned(), w.to_owned()))
         .into_iter()
@@ -643,11 +703,12 @@ fn message_for(
         .take(SUBJECT_MAX)
         .collect();
 
+    let failed = is_failure(p.kind);
     let content = Content {
         workspace: workspace.to_owned(),
         product: product.to_owned(),
-        icon: (product == "Security").then_some(Icon::Shield),
-        tone: level.into(),
+        icon: icon_for(product),
+        tone: if failed { Tone::Urgent } else { level.into() },
         title,
         body,
         rows,
@@ -659,13 +720,14 @@ fn message_for(
         content,
         button: button(p.kind),
         code: None,
+        failed,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notify::{ActorType, PayloadActor};
+    use crate::notify::PayloadActor;
 
     #[derive(Deserialize)]
     struct Input {
@@ -675,6 +737,8 @@ mod tests {
         action: Option<String>,
         #[serde(default)]
         code: Option<String>,
+        #[serde(default)]
+        failed: bool,
     }
 
     #[derive(Deserialize)]
@@ -690,7 +754,12 @@ mod tests {
         assert!(samples.len() >= 4);
         for s in samples {
             let button = s.input.action.as_deref().unwrap_or(OPEN);
-            let ours = html_with(&s.input.content, button, s.input.code.as_deref());
+            let ours = html_with(
+                &s.input.content,
+                button,
+                s.input.code.as_deref(),
+                s.input.failed,
+            );
             assert!(
                 ours == s.html,
                 "the filled template differs from react-email's render of {:?}",
@@ -713,35 +782,86 @@ mod tests {
     }
 
     #[test]
-    fn a_security_email_shows_the_shield_and_sends_it_and_others_do_not() {
-        let alert = Payload {
-            kind: Kind::SecurityAlert,
-            actor: None,
-            object_name: Some("deploy-bot".into()),
-            count: Some(12),
-            secret_name: None,
-            host: None,
-            reason: Some("denied_burst".into()),
-            occurred_at: "2026-12-03T10:00:00.000Z".into(),
-            link: "/app/scan/detections".into(),
-            hold: None,
-            stops: None,
-        };
-        let mail = render(&alert, "Acme", None, None);
-        let shield = mail
-            .inline
-            .iter()
-            .find(|i| i.content_id.starts_with("locksmith-shield-"))
-            .expect("the shield travels with a security email");
-        assert!(shield.content.starts_with("iVBOR"));
-        assert!(mail.html.contains(&format!("cid:{}", shield.content_id)));
+    fn the_icon_beside_the_product_travels_with_the_email() {
+        let mail = render(&paused(), "Acme", None, None);
+        let ids: Vec<&str> = mail.inline.iter().map(|i| i.content_id.as_str()).collect();
+        assert_eq!(ids, ["locksmith-logo", "locksmith-relay-urgent"]);
+        assert!(mail.inline[1].content.starts_with("iVBOR"));
+        assert!(mail.html.contains("cid:locksmith-relay-urgent"));
         assert!(!mail.html.contains("@@LS_"));
+    }
 
-        let other = render(&paused(), "Acme", None, None);
-        let ids: Vec<&str> = other.inline.iter().map(|i| i.content_id.as_str()).collect();
-        assert_eq!(ids, ["locksmith-logo"]);
-        assert!(!other.html.contains("locksmith-shield"));
-        assert!(!other.html.contains("@@LS_"));
+    #[test]
+    fn a_failure_shows_a_red_sign_and_what_locksmith_did_names_nobody() {
+        let failing = Payload {
+            kind: Kind::SyncFailing,
+            actor: Some(PayloadActor {
+                kind: ActorType::Service,
+                id: "s1".into(),
+                name: "Locksmith".into(),
+            }),
+            object_name: Some("Vercel".into()),
+            ..paused()
+        };
+        let mail = message(&failing, "Acme", None, None);
+        assert_eq!(mail.content.tone, Tone::Urgent);
+        assert!(mail.content.rows.iter().all(|(label, _)| label != "By"));
+        // Red, but not a call to act at once: the subject stays as it is.
+        assert_eq!(mail.subject, "A sync to Vercel is failing");
+        let mail = mail.rendered();
+        let ids: Vec<&str> = mail.inline.iter().map(|i| i.content_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "locksmith-logo",
+                "locksmith-key-urgent",
+                "locksmith-alert-urgent"
+            ]
+        );
+        assert_eq!(mail.html.matches("cid:locksmith-alert-urgent").count(), 1);
+
+        let paused = message(&paused(), "Acme", None, None);
+        assert!(
+            paused
+                .content
+                .rows
+                .contains(&("By".into(), "dana@acme.test".into()))
+        );
+        assert!(!paused.rendered().html.contains("locksmith-alert"));
+
+        // A service account is a service here too, but not Locksmith: it is named.
+        let by_ci = Payload {
+            actor: Some(PayloadActor {
+                kind: ActorType::Service,
+                id: "0b8e4c5a-7f1d-4a7e-9d8b-3f6f0f1c2d3e".into(),
+                name: "deploy-ci".into(),
+            }),
+            ..failing
+        };
+        let rows = message(&by_ci, "Acme", None, None).content.rows;
+        assert!(
+            rows.contains(&("By".into(), "deploy-ci".into())),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn a_product_with_no_icon_names_no_picture() {
+        assert_eq!(icon_for("Something new"), None);
+        let mail = Message::account("Something new", "Title", "Body", "Footer").content;
+        assert_eq!(inline_images_for(&mail).len(), 1);
+        assert_eq!(
+            html(&mail).matches("cid:").count(),
+            2,
+            "only the logo and its preload"
+        );
+        // Nor does an icon this build does not have.
+        let odd = Content {
+            icon: Some("nope".to_owned()),
+            ..mail
+        };
+        assert_eq!(inline_images_for(&odd).len(), 1);
+        assert_eq!(html(&odd).matches("cid:").count(), 2);
     }
 
     fn paused() -> Payload {

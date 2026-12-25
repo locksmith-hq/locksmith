@@ -1,0 +1,406 @@
+//! The sign-in against a server and an issuer in one, on this computer. The other modules' tests use them too.
+
+use super::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The keystore, in memory.
+#[derive(Default, Clone)]
+pub struct Mem(Arc<Mutex<Option<(String, About)>>>);
+
+impl Store for Mem {
+    fn save(&self, refresh: &SecretString, about: &About) -> Result<()> {
+        *self.0.lock().unwrap() = Some((refresh.expose_secret().into(), about.clone()));
+        Ok(())
+    }
+    fn save_about(&self, about: &About) -> Result<()> {
+        if let Some(s) = self.0.lock().unwrap().as_mut() {
+            s.1 = about.clone();
+        }
+        Ok(())
+    }
+    fn load(&self) -> Result<Option<(SecretString, About)>> {
+        let held = self.0.lock().unwrap().clone();
+        Ok(held.map(|(r, a)| (SecretString::from(r), a)))
+    }
+    fn clear(&self) -> Result<()> {
+        *self.0.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+type Answers = HashMap<String, Vec<(u16, String)>>;
+
+#[derive(Default)]
+struct Script {
+    /// What each path answers, in order; the last one stays.
+    answers: Answers,
+    /// Every request, whole.
+    seen: Vec<String>,
+}
+
+/// A Locksmith server and its sign-in service. The token endpoint hands out `at-1`, `rt-1`, then `at-2`, `rt-2`...
+pub struct Server {
+    pub url: String,
+    script: Arc<Mutex<Script>>,
+}
+
+impl Server {
+    pub fn start() -> Self {
+        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let url = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let script = Arc::new(Mutex::new(Script::default()));
+        let server = Self {
+            url: url.clone(),
+            script: script.clone(),
+        };
+        server.answer("/v1/me", &[(200, r#"{"ok":true}"#)]);
+        let config = format!(r#"{{"apiUrl":"/","oidcIssuer":"{url}/realm"}}"#);
+        server.answer("/config.json", &[(200, &config)]);
+        let discovery = format!(
+            r#"{{"issuer":"{url}/realm","authorization_endpoint":"{url}/auth","token_endpoint":"{url}/token","revocation_endpoint":"{url}/revoke"}}"#
+        );
+        server.answer(
+            "/realm/.well-known/openid-configuration",
+            &[(200, &discovery)],
+        );
+        std::thread::spawn(move || {
+            let mut tokens = 0;
+            for stream in l.incoming() {
+                let mut s = stream.unwrap();
+                let request = read_request(&mut s);
+                let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
+                let path = path.split('?').next().unwrap().to_owned();
+                let mut script = script.lock().unwrap();
+                script.seen.push(request);
+                let (status, body) = match script.answers.get_mut(&path) {
+                    Some(a) if a.len() > 1 => a.remove(0),
+                    Some(a) => a[0].clone(),
+                    None if path == "/token" => {
+                        tokens += 1;
+                        (
+                            200,
+                            format!(
+                                r#"{{"access_token":"at-{tokens}","refresh_token":"rt-{tokens}","token_type":"Bearer","expires_in":300}}"#
+                            ),
+                        )
+                    }
+                    None => (200, "{}".into()),
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        server
+    }
+
+    pub fn answer(&self, path: &str, answers: &[(u16, &str)]) {
+        let list = answers.iter().map(|(s, b)| (*s, (*b).to_owned())).collect();
+        self.script
+            .lock()
+            .unwrap()
+            .answers
+            .insert(path.into(), list);
+    }
+
+    fn all(&self, path: &str) -> Vec<String> {
+        let at = |r: &&String| {
+            r.split_whitespace()
+                .nth(1)
+                .is_some_and(|p| p.split('?').next() == Some(path))
+        };
+        self.script
+            .lock()
+            .unwrap()
+            .seen
+            .iter()
+            .filter(at)
+            .cloned()
+            .collect()
+    }
+
+    /// The last request for `path`, whole.
+    pub fn last(&self, path: &str) -> String {
+        self.all(path).pop().unwrap_or_default()
+    }
+
+    fn about(&self) -> About {
+        About {
+            server: self.url.clone(),
+            console: None,
+            issuer: format!("{}/realm", self.url),
+            resource: None,
+            workspace: None,
+        }
+    }
+
+    fn store(&self) -> Mem {
+        stored(&self.about())
+    }
+
+    /// Signed in on an earlier run of the app: only the refresh token is there.
+    pub fn signed_in(&self) -> Session {
+        Session::new(self.store())
+    }
+
+    /// Signed in at this address, which serves only the console: its settings name the API's address.
+    pub fn signed_in_for(&self, api: &Self, seal_key: &str) -> Session {
+        let config = serde_json::json!({
+            "apiUrl": api.url, "oidcIssuer": format!("{}/realm", api.url), "sealVerifyingKey": seal_key,
+        });
+        self.answer("/config.json", &[(200, &config.to_string())]);
+        let about = settings(&Http::new().unwrap(), &self.url).unwrap();
+        Session::new(stored(&about))
+    }
+}
+
+fn stored(about: &About) -> Mem {
+    let mem = Mem::default();
+    mem.save(&SecretString::from("rt-0".to_owned()), about)
+        .unwrap();
+    mem
+}
+
+fn read_request(s: &mut TcpStream) -> String {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = s.read(&mut buf).unwrap_or(0);
+        data.extend_from_slice(&buf[..n]);
+        let text = String::from_utf8_lossy(&data).into_owned();
+        let done = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+            let len = head.lines().find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.eq_ignore_ascii_case("content-length")
+                    .then(|| v.trim().parse::<usize>().unwrap())
+            });
+            body.len() >= len.unwrap_or(0)
+        });
+        if done || n == 0 {
+            return text;
+        }
+    }
+}
+
+/// Plays the browser: goes back to the app with `query`, where `{state}` is the real state.
+struct Back(&'static str, Mutex<Option<Url>>);
+
+fn back(query: &'static str) -> Back {
+    Back(query, Mutex::default())
+}
+
+impl Browser for Back {
+    fn open(&self, url: &str) -> Result<()> {
+        let u = Url::parse(url).unwrap();
+        let get = |k: &str| {
+            u.query_pairs()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.into_owned())
+                .unwrap()
+        };
+        let to = Url::parse(&get("redirect_uri")).unwrap();
+        let query = self.0.replace("{state}", &get("state"));
+        *self.1.lock().unwrap() = Some(u);
+        std::thread::spawn(move || {
+            // A browser asks for the icon too; it must not end the wait.
+            for path in ["/favicon.ico".to_owned(), format!("{}?{query}", to.path())] {
+                let mut s = TcpStream::connect(("127.0.0.1", to.port().unwrap())).unwrap();
+                write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+                let _ = s.read_to_string(&mut String::new());
+            }
+        });
+        Ok(())
+    }
+}
+
+const SOON: Duration = Duration::from_secs(10);
+
+#[test]
+fn signs_in_with_only_the_servers_address() {
+    let server = Server::start();
+    let mem = Mem::default();
+    let session = Session::new(mem.clone());
+    assert!(!session.view().unwrap().signed_in);
+    let browser = back("code=the-code&state={state}");
+    let view = session.sign_in_within(&server.url, &browser, SOON).unwrap();
+    assert_eq!(
+        serde_json::to_value(&view).unwrap(),
+        serde_json::json!({"signed_in": true, "server": server.url, "workspace": null})
+    );
+
+    let page = browser.1.lock().unwrap().clone().unwrap();
+    let q: HashMap<_, _> = page.query_pairs().into_owned().collect();
+    assert_eq!(page.path(), "/auth");
+    assert_eq!(q["client_id"], CLIENT_ID);
+    assert_eq!(q["code_challenge_method"], "S256");
+    assert!(q["redirect_uri"].starts_with("http://127.0.0.1:"));
+
+    let asked = server.last("/token");
+    assert!(asked.contains("grant_type=authorization_code"));
+    assert!(asked.contains("code=the-code"));
+    assert!(asked.contains("code_verifier="));
+    assert_eq!(mem.load().unwrap().unwrap().0.expose_secret(), "rt-1");
+    assert_eq!(session.pass(false).unwrap().token.expose_secret(), "at-1");
+}
+
+#[test]
+fn a_refused_or_forged_answer_signs_nobody_in() {
+    let server = Server::start();
+    for (query, kind) in [
+        ("error=access_denied&state={state}", Kind::Denied),
+        ("error=server_error&state={state}", Kind::Unavailable),
+        ("code=c&state=forged", Kind::BadRequest),
+    ] {
+        let session = Session::new(Mem::default());
+        let e = session
+            .sign_in_within(&server.url, &back(query), SOON)
+            .unwrap_err();
+        assert_eq!(e.kind, kind, "{query}");
+        assert!(!session.view().unwrap().signed_in);
+    }
+    assert!(server.all("/token").is_empty(), "no code was exchanged");
+}
+
+#[test]
+fn a_browser_that_never_comes_back_times_out() {
+    struct Closed;
+    impl Browser for Closed {
+        fn open(&self, _: &str) -> Result<()> {
+            Ok(())
+        }
+    }
+    let server = Server::start();
+    let e = Session::new(Mem::default())
+        .sign_in_within(&server.url, &Closed, Duration::from_millis(100))
+        .unwrap_err();
+    assert_eq!(e.kind, Kind::Unavailable);
+}
+
+#[test]
+fn an_address_must_be_a_locksmith_server_over_https() {
+    assert_eq!(
+        address("locksmith.example.com").unwrap(),
+        "https://locksmith.example.com"
+    );
+    assert_eq!(
+        address(" https://x.example/ ").unwrap(),
+        "https://x.example"
+    );
+    for bad in [
+        "",
+        "http://locksmith.example.com",
+        "ftp://x",
+        "https://u:p@x.example",
+    ] {
+        assert_eq!(address(bad).unwrap_err().kind, Kind::BadRequest, "{bad}");
+    }
+    let server = Server::start();
+    let http = Http::new().unwrap();
+    for doc in ["{}", "not json", r#"{"oidcIssuer":"http://evil.example"}"#] {
+        server.answer("/config.json", &[(200, doc)]);
+        assert_eq!(
+            settings(&http, &server.url).unwrap_err().kind,
+            Kind::BadRequest
+        );
+    }
+    let gone = settings(&http, "http://127.0.0.1:1").unwrap_err();
+    assert_eq!(gone.kind, Kind::Unavailable);
+}
+
+#[test]
+fn another_issuers_discovery_document_is_refused() {
+    let server = Server::start();
+    let doc = r#"{"issuer":"https://evil.example","token_endpoint":"https://evil.example/t"}"#;
+    server.answer("/realm/.well-known/openid-configuration", &[(200, doc)]);
+    let e = server.signed_in().pass(false).err().unwrap();
+    assert_eq!(e.kind, Kind::Unavailable);
+    assert!(
+        server.all("/token").is_empty(),
+        "the refresh token stayed here"
+    );
+}
+
+#[test]
+fn an_access_token_is_used_until_it_ends_and_the_new_refresh_token_is_kept() {
+    let server = Server::start();
+    let mem = server.store();
+    let session = Session::new(mem.clone());
+    assert_eq!(session.pass(false).unwrap().token.expose_secret(), "at-1");
+    assert_eq!(session.pass(false).unwrap().token.expose_secret(), "at-1");
+    assert!(server.last("/token").contains("refresh_token=rt-0"));
+    assert_eq!(session.pass(true).unwrap().token.expose_secret(), "at-2");
+    assert!(server.last("/token").contains("refresh_token=rt-1"));
+    assert_eq!(mem.load().unwrap().unwrap().0.expose_secret(), "rt-2");
+}
+
+#[test]
+fn a_sign_in_the_issuer_ended_is_forgotten_and_an_outage_is_not() {
+    let server = Server::start();
+    let mem = server.store();
+    let session = Session::new(mem.clone());
+    server.answer("/token", &[(503, "down")]);
+    assert_eq!(session.pass(false).err().unwrap().kind, Kind::Unavailable);
+    assert!(session.view().unwrap().signed_in);
+    server.answer("/token", &[(400, r#"{"error":"invalid_grant"}"#)]);
+    assert_eq!(session.pass(false).err().unwrap().kind, Kind::SignedOut);
+    assert!(!session.view().unwrap().signed_in);
+    assert!(mem.load().unwrap().is_none());
+}
+
+#[test]
+fn signing_out_forgets_the_sign_in_and_ends_it_at_the_issuer() {
+    let server = Server::start();
+    let session = server.signed_in();
+    assert!(!session.sign_out().unwrap().signed_in);
+    assert!(server.last("/revoke").contains("token=rt-0"));
+    assert_eq!(session.pass(false).err().unwrap().kind, Kind::SignedOut);
+    assert!(!session.sign_out().unwrap().signed_in);
+}
+
+#[test]
+fn the_workspace_is_kept_over_a_restart_and_a_new_sign_in() {
+    let server = Server::start();
+    let mem = server.store();
+    let session = Session::new(mem.clone());
+    for bad in ["", "acme", "org_1\r\nx: y", "org_é"] {
+        assert_eq!(
+            session.choose_workspace(bad).unwrap_err().kind,
+            Kind::BadRequest
+        );
+    }
+    session.choose_workspace("org_1").unwrap();
+    let again = Session::new(mem);
+    assert_eq!(again.view().unwrap().workspace.as_deref(), Some("org_1"));
+    let browser = back("code=c&state={state}");
+    let view = again.sign_in_within(&server.url, &browser, SOON).unwrap();
+    assert_eq!(view.workspace.as_deref(), Some("org_1"));
+    let nobody = Session::new(Mem::default());
+    assert_eq!(
+        nobody.choose_workspace("org_1").unwrap_err().kind,
+        Kind::SignedOut
+    );
+}
+
+#[test]
+fn only_web_pages_are_opened() {
+    let e = SystemBrowser.open("file:///etc/passwd").unwrap_err();
+    assert_eq!(e.kind, Kind::BadRequest);
+}
+
+#[test]
+fn the_address_the_settings_came_from_is_kept_beside_the_apis() {
+    let (api, console) = (Server::start(), Server::start());
+    let pass = console.signed_in_for(&api, "").pass(false).unwrap();
+    assert_eq!((pass.server, pass.console), (api.url.clone(), console.url));
+    // One address for both, and a sign-in stored before the app kept the second.
+    let old = format!(r#"{{"server":"{0}","issuer":"{0}/realm"}}"#, api.url);
+    let old = Session::new(stored(&serde_json::from_str(&old).unwrap()));
+    for session in [api.signed_in(), old] {
+        let pass = session.pass(false).unwrap();
+        assert_eq!(pass.console, api.url);
+        assert_eq!(pass.server, api.url);
+    }
+}

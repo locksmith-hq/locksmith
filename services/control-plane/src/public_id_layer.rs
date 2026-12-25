@@ -44,6 +44,8 @@ pub fn applies(path: &str) -> bool {
         && !path.starts_with("/v1/oauth")
         && path != "/v1/agent-tokens"
         && path != "/v1/workload-tokens"
+        && path != "/v1/scan/jobs"
+        && path != "/v1/scan/reports"
         // The ledger copy: its digests cover the ledger's own ids, so they stay as they are.
         && path != "/v1/audit/ledger"
         // Diagnostics logs: operational text, with the install's own ids in it, and exports far
@@ -52,15 +54,17 @@ pub fn applies(path: &str) -> bool {
 }
 
 /// Whether a request carries a credential that holds: a human bearer token that verifies against the issuer's keys,
-/// the gateway's service token, or the dev-only org header where dev auth is on. None of these checks reads the
-/// database, so a stranger's request, with or without a made-up token, never reaches it here. The `/v1` routes that
-/// take no credential (an invite preview, a share link, a password reset, the setup claim) name nothing by public id.
+/// the gateway's service token, a live API key, or the dev-only org header where dev auth is on. Only a well-formed API
+/// key is looked up in the database, by its hash; none of the other checks reads it, so a stranger's request, with or
+/// without a made-up token, does not reach it here. The `/v1` routes that take no credential (an invite preview, a share
+/// link, a password reset, the setup claim) name nothing by public id.
 async fn credentialed(state: &AppState, headers: &axum::http::HeaderMap) -> bool {
     if let Some(value) = headers.get(header::AUTHORIZATION) {
         let service = state.service_token().is_some_and(|expected| {
             ls_service::auth::bearer(value.as_bytes()).is_some_and(|t| expected.matches(t))
         });
         return service
+            || crate::api_keys::holds(state, headers).await
             || crate::auth::human_identity(state, value.as_bytes())
                 .await
                 .is_ok();
@@ -423,8 +427,9 @@ const FREE_TEXT: &[&str] = &[
 ];
 
 /// Keys whose values are another system's own: where a sync writes on the provider's side, and the provider's examples.
-/// A provider may name its things by uuid (a Netlify site), which is not a row of ours.
-const PROVIDER_TEXT: &[&str] = &["scope", "example"];
+/// A provider may name its things by uuid (a Netlify site), which is not a row of ours. `install_url` is the provider's
+/// page that adds our app to a company's account, and names both by the provider's ids.
+const PROVIDER_TEXT: &[&str] = &["scope", "example", "install_url"];
 
 /// The keys left as written in the answer to `path`: free text, a provider's own values, and the choices a provider
 /// lists for a picker (`/v1/connections/{id}/options/{field}`, whose `value` is the provider's id).
@@ -591,6 +596,7 @@ mod tests {
         let ours: Uuid = "0198c0de-0000-7000-8000-000000000001".parse().unwrap();
         let found = HashMap::from([(ours, "cnx_AAAAAAAAAAAAAA".to_owned())]);
         let mut v = serde_json::json!({ "connection_id": ours, "scope": { "site_id": site } });
+        v["install_url"] = format!("https://provider.example/install?tenant={site}").into();
         let mut ids = BTreeSet::new();
         collect_uuids(&v, &kept("/v1/syncs"), &mut ids);
         assert_eq!(ids, BTreeSet::from([ours]));
@@ -598,6 +604,7 @@ mod tests {
         swap_uuids(&mut v, &kept("/v1/syncs"), &found, &mut leaks, "$".into());
         assert!(leaks.is_empty());
         assert_eq!(v["scope"]["site_id"], site);
+        assert!(v["install_url"].as_str().unwrap().ends_with(site));
         assert_eq!(v["connection_id"], "cnx_AAAAAAAAAAAAAA");
         // A picker's choices keep the provider's ids; elsewhere a `value` is still checked.
         let choices = serde_json::json!({ "items": [{ "value": site, "label": "web" }] });

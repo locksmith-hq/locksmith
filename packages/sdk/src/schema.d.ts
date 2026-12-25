@@ -1406,6 +1406,131 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List API keys
+         * @description Your own keys in this workspace, oldest first, or with `all=true` every user's (owners and admins). One that ended stays for 90 days. The keys themselves are never shown again.
+         */
+        get: operations["list_api_keys"];
+        put?: never;
+        /**
+         * Create an API key
+         * @description The key calls this API as you, in this workspace, with less than you may do: it never reads a secret's value, gives access, manages users or makes keys. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). You are emailed. `409` when you have 10.
+         */
+        post: operations["create_api_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/api-keys/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the API key in use
+         * @description The key the request came with: who it acts as, what it may do and when it ends. `404` for a request without one.
+         */
+        get: operations["get_current_api_key"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/api-keys/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke an API key you found
+         * @description For anyone who comes across a key where it should not be: needs no sign-in, only the key. It stops working at once and its user is emailed. The answer is the same for a key that never worked.
+         */
+        post: operations["revoke_found_api_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/api-keys/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the rules for users' API keys */
+        get: operations["get_api_key_settings"];
+        /**
+         * Set the rules for users' API keys
+         * @description Owners and admins. Each field is optional. `enabled: false` stops every user's key at once and keeps them, so `true` brings them back. `max_days` applies to keys made from now on.
+         */
+        put: operations["set_api_key_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/api-keys/{api_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an API key
+         * @description The next request with it is refused. Your own key, or any user's for owners and admins. Revoking one that ended already changes nothing.
+         */
+        delete: operations["revoke_api_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/api-keys/{api_key_id}/replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace an API key
+         * @description Makes a key with the same name and access as one of yours, for `expires_in_days` or as long as the old one lasted. The old one ends now, or after `overlap_hours` so that you can change it where it is used. Made in the console only, and needs a code entered in the last 10 minutes (`403` step-up-required). `409` for a key that was revoked or replaced.
+         */
+        post: operations["replace_api_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit/events": {
         parameters: {
             query?: never;
@@ -2830,6 +2955,26 @@ export interface paths {
         get: operations["list_my_account_events"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/agent-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a token for an agent on the user's computer, from the user's own sign-in
+         * @description For the Locksmith app. The first call for an agent on a computer makes the agent: it belongs to the user and can use what the user may use. Later calls answer a token for the same agent. There is no refresh token: the app asks again with the user's sign-in.
+         */
+        post: operations["create_my_agent_token"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4477,6 +4622,146 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scan/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The keys scans found, newest first
+         * @description Where each is, never the key itself: Locksmith does not have it.
+         */
+        get: operations["list_scan_findings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scan/findings/{finding_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One finding */
+        get: operations["get_scan_finding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Close a finding, or open it again */
+        patch: operations["decide_scan_finding"];
+        trace?: never;
+    };
+    "/v1/scan/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a scan in CI: what to scan with
+         * @description Called by `smith scan --report` in the repository's own workflow, with the OIDC token GitHub Actions signs for the job.
+         */
+        post: operations["create_scan_job"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scan/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report what a scan in CI found
+         * @description Called by `smith scan --report`. It says where each key is and sends a fingerprint in place of the key. Safe to repeat.
+         */
+        post: operations["create_scan_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scan/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What scans leave out */
+        get: operations["get_scan_settings"];
+        /**
+         * Choose what scans leave out
+         * @description Every repository's next scan uses it. A finding already reported stays.
+         */
+        put: operations["set_scan_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scan/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The repositories that are scanned for secrets */
+        get: operations["list_scan_sources"];
+        put?: never;
+        /**
+         * Add a GitHub repository to scan
+         * @description Nothing is read from the repository: its own workflow scans it, with the handle this answers.
+         */
+        post: operations["create_scan_source"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scan/sources/{source_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Stop scanning a repository
+         * @description Its findings go with it, and its job's reports are refused.
+         */
+        delete: operations["delete_scan_source"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/secrets": {
         parameters: {
             query?: never;
@@ -5380,6 +5665,63 @@ export interface components {
             /** Format: date-time */
             seen_at: string;
         };
+        /** @description An API key, without its text. */
+        ApiKey: {
+            /** @description The most it may do in each area, by area name; an area left out is closed to it. */
+            access: {
+                [key: string]: string;
+            };
+            /** @description It works in every project its user opens, new ones included. */
+            all_projects: boolean;
+            /** @description The addresses it may be used from; empty for any. */
+            allowed_cidrs: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            id: string;
+            /** @description Its last four characters. */
+            last4: string;
+            /**
+             * Format: date-time
+             * @description When it was last used, to the minute. Absent for one that never was.
+             */
+            last_used_at?: string | null;
+            /** @description The address it was last used from. */
+            last_used_ip?: string | null;
+            name: string;
+            /** @description What the key starts with: `lsuk_`. */
+            prefix: string;
+            /** @description The projects it works in when `all_projects` is false. */
+            project_ids: string[];
+            /** @description The key that takes its place, when it was replaced. */
+            replaced_by?: string | null;
+            state: components["schemas"]["ApiKeyState"];
+            /** @description The user it acts as. */
+            user_id: string;
+        };
+        /** @description The workspace's rules for its users' API keys. */
+        ApiKeySettings: {
+            /** @description Users may make keys, and the ones they have work. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description The longest a new key may last, in days.
+             */
+            max_days: number;
+            /** @description The values `max_days` may have. */
+            max_days_presets: number[];
+            /**
+             * Format: int64
+             * @description Keys one user may have at a time.
+             */
+            max_per_user: number;
+        };
+        /**
+         * @description Whether a key works.
+         * @enum {string}
+         */
+        ApiKeyState: "active" | "expired" | "revoked";
         /** @description Where an event landed in the org's chain. */
         AppendedEvent: {
             /** Format: uuid */
@@ -6060,6 +6402,15 @@ export interface components {
             id: string;
             name: string;
         };
+        /** @description The answer that shows a key, once. No `Debug`. */
+        CreatedApiKey: {
+            api_key: components["schemas"]["ApiKey"];
+            /**
+             * Format: password
+             * @description The key itself. Shown only in this answer; only its SHA-256 is stored, so it cannot be read back.
+             */
+            readonly key: string;
+        };
         /**
          * @description One sign-in field of a connection: a token typed in and sealed in the browser, a secret of the project, or a plain
          *     value for a field that is not secret.
@@ -6245,6 +6596,21 @@ export interface components {
              */
             require_approval?: boolean | null;
         };
+        /**
+         * @description How sure `smith scan` is that it found a live secret.
+         * @enum {string}
+         */
+        FindingConfidence: "high" | "medium" | "low";
+        /** @description What a user makes of a finding. */
+        FindingDecision: {
+            reason?: components["schemas"]["FindingReason"] | null;
+            /** @description `open` opens it again. */
+            state: components["schemas"]["FindingState"];
+        };
+        /** @enum {string} */
+        FindingReason: "rotated" | "revoked" | "test_data" | "example" | "wrong_match";
+        /** @enum {string} */
+        FindingState: "open" | "resolved" | "not_a_secret";
         /** @description The app's first code. No `Debug`: it is a credential while it is live. */
         FirstCode: {
             /**
@@ -6313,6 +6679,14 @@ export interface components {
         /** @description The state the popup carried back to the gateway. */
         FlowState: {
             state: string;
+        };
+        /** @description A key somebody found. No `Debug`. */
+        FoundApiKey: {
+            /**
+             * Format: password
+             * @description The whole key.
+             */
+            key: string;
         };
         GatewayBinding: {
             /** Format: date-time */
@@ -6842,7 +7216,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "rotation.failed" | "rotation.old_value_kept" | "rotation.due" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "member.role_changed" | "production_access.given" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "notification_channel.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "rotation.failed" | "rotation.old_value_kept" | "rotation.due" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "member.role_changed" | "production_access.given" | "notification.test";
         /** @description What a new key and a deletion start with when the request leaves them out. */
         KmsDefaults: {
             /**
@@ -8001,6 +8375,21 @@ export interface components {
             project_id: string;
             role: components["schemas"]["ProjectRole"] | null;
         };
+        MyAgentToken: {
+            /** @description A 15-minute agent token (ML-DSA-44 + Ed25519 JWT, audience `gateway`). */
+            access_token: string;
+            /** @description Public id of the agent. */
+            agent_id: string;
+            /** @description The agent's name in the workspace. */
+            agent_name: string;
+            /**
+             * Format: int64
+             * @description Seconds until it expires (900).
+             */
+            expires_in: number;
+            /** @description Where the agent uses the token. Absent when this install names no gateway. */
+            gateway_url?: string | null;
+        };
         NewAccessGrant: {
             /** @description Also write new versions (default: see it and let their agents use it). */
             can_write?: boolean;
@@ -8127,6 +8516,37 @@ export interface components {
              * @description 14, 30, 60 or 90; 0 turns idle sign-out off.
              */
             idle_days?: number | null;
+        };
+        NewApiKey: {
+            /**
+             * @description Area to level (`none`, `view`, `change`, and `change_only` for `secrets`). At most `change` for `projects`,
+             *     `secrets` and `agent_access`, and `view` for the other areas.
+             */
+            access: {
+                [key: string]: string;
+            };
+            /** @description Every project the user opens, new ones included. The areas that cover the whole workspace need it. */
+            all_projects?: boolean;
+            /** @description The addresses it may be used from, as IP addresses or CIDR ranges; empty for any. At most 20. */
+            allowed_cidrs?: string[];
+            /**
+             * Format: int32
+             * @description Days until it ends, 1 to the workspace's `max_days`. 90 when left out, or `max_days` when that is less.
+             */
+            expires_in_days?: number | null;
+            name: string;
+            /** @description The projects the key works in, when not in all. */
+            project_ids?: string[];
+        };
+        /** @description Each field is optional; a field left out keeps its value. */
+        NewApiKeySettings: {
+            /** @description `false` stops every user's key at once, until it is `true` again. */
+            enabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description 30, 60, 90, 180 or 365. Keys made already keep their end.
+             */
+            max_days?: number | null;
         };
         NewAuthority: {
             /** @description Default `ml-dsa-65`. */
@@ -8464,6 +8884,14 @@ export interface components {
             /** @description The upstream's configured name. */
             upstream: string;
         };
+        NewMyAgentToken: {
+            /** @description Which agent it is, such as `claude-code`: lower-case letters, digits and hyphens, at most 48. */
+            client: string;
+            /** @description A random id the app made for this computer: 16 to 64 letters, digits, hyphens and underscores. Kept only as a hash. */
+            device: string;
+            /** @description What to call it, such as `Claude Code`: at most 64 characters. Used when the agent is made. */
+            name: string;
+        };
         NewNotificationChannels: {
             email: components["schemas"]["NewEmailChannel"];
         };
@@ -8598,6 +9026,13 @@ export interface components {
             token_jti?: string | null;
             /** Format: int32 */
             version?: number | null;
+        };
+        NewScanSource: {
+            /**
+             * @description `owner/name` on GitHub.
+             * @example acme/api
+             */
+            name: string;
         };
         /**
          * @description A version sealed in the browser: the A0-7 payload under a fresh data key, and that data key
@@ -9055,6 +9490,44 @@ export interface components {
             next?: string | null;
         };
         /** @description One page of a list. `next` is absent on the last page. */
+        Paged_ApiKey: {
+            items: {
+                /** @description The most it may do in each area, by area name; an area left out is closed to it. */
+                access: {
+                    [key: string]: string;
+                };
+                /** @description It works in every project its user opens, new ones included. */
+                all_projects: boolean;
+                /** @description The addresses it may be used from; empty for any. */
+                allowed_cidrs: string[];
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                expires_at: string;
+                id: string;
+                /** @description Its last four characters. */
+                last4: string;
+                /**
+                 * Format: date-time
+                 * @description When it was last used, to the minute. Absent for one that never was.
+                 */
+                last_used_at?: string | null;
+                /** @description The address it was last used from. */
+                last_used_ip?: string | null;
+                name: string;
+                /** @description What the key starts with: `lsuk_`. */
+                prefix: string;
+                /** @description The projects it works in when `all_projects` is false. */
+                project_ids: string[];
+                /** @description The key that takes its place, when it was replaced. */
+                replaced_by?: string | null;
+                state: components["schemas"]["ApiKeyState"];
+                /** @description The user it acts as. */
+                user_id: string;
+            }[];
+            next?: string | null;
+        };
+        /** @description One page of a list. `next` is absent on the last page. */
         Paged_Environment: {
             items: {
                 agent_limits: components["schemas"]["EnvironmentAgentLimits"];
@@ -9188,6 +9661,42 @@ export interface components {
                 name: string;
                 /** Format: date-time */
                 updated_at: string;
+            }[];
+            next?: string | null;
+        };
+        /** @description One page of a list. `next` is absent on the last page. */
+        Paged_ScanFinding: {
+            items: {
+                /** @description The oldest commit that holds it, when it was found in history. */
+                commit?: string | null;
+                /** @description How sure the scan was: `high`, `medium` or `low`. */
+                confidence: string;
+                /** Format: date-time */
+                decided_at?: string | null;
+                decided_by?: string | null;
+                /** Format: date-time */
+                first_seen_at: string;
+                /** @example fnd_4Hq2Lm8Xw1Zt9B */
+                id: string;
+                /** Format: date-time */
+                last_seen_at: string;
+                /** Format: int32 */
+                line: number;
+                /** @description Where it was first reported. */
+                path: string;
+                /**
+                 * Format: int32
+                 * @description How many places of the repository the last report found it in.
+                 */
+                places: number;
+                reason?: string | null;
+                /** @description The rule that found it, such as `aws-access-token`. */
+                rule: string;
+                /** @description The repository. */
+                source: string;
+                /** @example scs_4Hq2Lm8Xw1Zt9B */
+                source_id: string;
+                state: string;
             }[];
             next?: string | null;
         };
@@ -9801,6 +10310,33 @@ export interface components {
             /** @description The approval `pass` named (`apv_...`). */
             approval_id: string;
         };
+        ReplaceApiKey: {
+            /**
+             * Format: int32
+             * @description Days until the new key ends, 1 to the workspace's `max_days`. Left out, it lasts as long as the old one did.
+             */
+            expires_in_days?: number | null;
+            /**
+             * Format: int64
+             * @description Hours the old key goes on working: 0, 24 or 168.
+             */
+            overlap_hours?: number;
+        };
+        ReportedFinding: {
+            commit?: string | null;
+            confidence: components["schemas"]["FindingConfidence"];
+            /** @description HMAC-SHA-256 of the key found, 64 hex characters. */
+            fingerprint: string;
+            /** Format: int32 */
+            line: number;
+            path: string;
+            /**
+             * Format: int32
+             * @description How many places it is in.
+             */
+            places: number;
+            rule: string;
+        };
         /** @description One session the gateway saw since its last report. */
         ReportedSession: {
             /**
@@ -9915,6 +10451,117 @@ export interface components {
         RuleEffect: "allow" | "approve" | "deny";
         /** @enum {string} */
         RuleRisk: "read" | "write" | "destructive";
+        /** @description One key found in one repository. Never the key. */
+        ScanFinding: {
+            /** @description The oldest commit that holds it, when it was found in history. */
+            commit?: string | null;
+            /** @description How sure the scan was: `high`, `medium` or `low`. */
+            confidence: string;
+            /** Format: date-time */
+            decided_at?: string | null;
+            decided_by?: string | null;
+            /** Format: date-time */
+            first_seen_at: string;
+            /** @example fnd_4Hq2Lm8Xw1Zt9B */
+            id: string;
+            /** Format: date-time */
+            last_seen_at: string;
+            /** Format: int32 */
+            line: number;
+            /** @description Where it was first reported. */
+            path: string;
+            /**
+             * Format: int32
+             * @description How many places of the repository the last report found it in.
+             */
+            places: number;
+            reason?: string | null;
+            /** @description The rule that found it, such as `aws-access-token`. */
+            rule: string;
+            /** @description The repository. */
+            source: string;
+            /** @example scs_4Hq2Lm8Xw1Zt9B */
+            source_id: string;
+            state: string;
+        };
+        /** @description What a job scans with. No `Debug`. */
+        ScanJob: {
+            /** @description The key this repository's fingerprints are made with (HMAC-SHA-256), base64. It opens nothing. */
+            fingerprint_key: string;
+            ignore_paths: string[];
+            rules_off: string[];
+        };
+        /** @description A job's proof of the repository it runs in. No `Debug`. */
+        ScanJobRequest: {
+            /** @description The source's handle (`lscan_...`). */
+            source: string;
+            /**
+             * Format: password
+             * @description The OIDC token GitHub Actions signed for this job, with the handle as its audience. Never stored or logged.
+             */
+            token: string;
+        };
+        /** @description What a scan found. No `Debug`. */
+        ScanReport: {
+            /** @description Up to 250, each key once, in a request of at most 100 KB. Empty when the scan found nothing. */
+            findings: components["schemas"]["ReportedFinding"][];
+            /** @description The source's handle (`lscan_...`). */
+            source: string;
+            /**
+             * Format: password
+             * @description As in `POST /v1/scan/jobs`.
+             */
+            token: string;
+        };
+        ScanReported: {
+            /** @description Fingerprints of this report that a user closed: they need not fail the job. */
+            closed: string[];
+            /**
+             * Format: int64
+             * @description How many of them are new.
+             */
+            new: number;
+            /**
+             * Format: int64
+             * @description How many findings of the repository are open now.
+             */
+            open: number;
+        };
+        ScanSettings: {
+            /** @description Path patterns no scan reports, written as in `.gitignore`. */
+            ignore_paths: string[];
+            /** @description Ids of the rules that are off, such as `generic-api-key`. */
+            rules_off: string[];
+        };
+        /** @description A repository whose CI job scans it. */
+        ScanSource: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description What the repository's workflow names this source by. Not a secret. */
+            handle: string;
+            /** @example scs_4Hq2Lm8Xw1Zt9B */
+            id: string;
+            /** @description The commit the last report was for. */
+            last_commit?: string | null;
+            /**
+             * Format: date-time
+             * @description Absent until its job reports for the first time.
+             */
+            last_report_at?: string | null;
+            /**
+             * @description `owner/name` on GitHub.
+             * @example acme/api
+             */
+            name: string;
+            /**
+             * Format: int64
+             * @description Findings nobody closed yet.
+             */
+            open_findings: number;
+        };
+        ScanSourceList: {
+            items: components["schemas"]["ScanSource"][];
+        };
         /**
          * @description An environment's seal key: the public half and the core's hybrid signature over
          *     (org, environment, key id, public key). Public data only: the wrapped private key is never
@@ -16594,6 +17241,604 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnnouncementsSeen"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_api_keys: {
+        parameters: {
+            query?: {
+                /** @description Every user's keys instead of only your own (owners and admins). */
+                all?: boolean;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of keys */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_ApiKey"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_api_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewApiKey"];
+            };
+        };
+        responses: {
+            /** @description Created. `key` is shown only here. */
+            201: {
+                headers: {
+                    /** @description `no-store` */
+                    "Cache-Control"?: string;
+                    /** @description URL of the new key */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiKey"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_current_api_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revoke_found_api_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoundApiKey"];
+            };
+        };
+        responses: {
+            /** @description If it was a key, it no longer works */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_api_key_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKeySettings"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_api_key_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewApiKeySettings"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKeySettings"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revoke_api_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description API key id */
+                api_key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    replace_api_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description API key id */
+                api_key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceApiKey"];
+            };
+        };
+        responses: {
+            /** @description Created. `key` is shown only here. */
+            201: {
+                headers: {
+                    /** @description `no-store` */
+                    "Cache-Control"?: string;
+                    /** @description URL of the new key */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiKey"];
                 };
             };
             /** @description Invalid request */
@@ -23405,6 +24650,95 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_my_agent_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMyAgentToken"];
+            };
+        };
+        responses: {
+            /** @description The token */
+            200: {
+                headers: {
+                    /** @description `no-store` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyAgentToken"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -32304,6 +33638,770 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_scan_findings: {
+        parameters: {
+            query?: {
+                /** @description Only findings in this state. */
+                state?: "open" | "resolved" | "not_a_secret";
+                /** @description Only findings of this source. */
+                source_id?: string;
+                /** @description Only findings the scan was this sure of. */
+                confidence?: "high" | "medium" | "low";
+                /** @description Only findings whose file or rule has this text in it, whatever the case. */
+                search?: string;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of findings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_ScanFinding"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_scan_finding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Finding id */
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanFinding"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    decide_scan_finding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Finding id */
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FindingDecision"];
+            };
+        };
+        responses: {
+            /** @description As it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanFinding"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_scan_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanJobRequest"];
+            };
+        };
+        responses: {
+            /** @description What to scan with */
+            200: {
+                headers: {
+                    /** @description `no-store` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanJob"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_scan_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanReport"];
+            };
+        };
+        responses: {
+            /** @description Kept */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanReported"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_scan_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanSettings"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_scan_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanSettings"];
+            };
+        };
+        responses: {
+            /** @description As they are now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanSettings"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_scan_sources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanSourceList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_scan_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewScanSource"];
+            };
+        };
+        responses: {
+            /** @description Added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanSource"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_scan_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Source id */
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

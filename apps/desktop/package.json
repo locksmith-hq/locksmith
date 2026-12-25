@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "npm run build --workspace @locksmith-hq/ui && tsc --noEmit && vite build",
-    "test": "vitest run",
+    "test": "vitest run --coverage",
     "tauri": "tauri",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "format:check": "oxfmt --check -c ../../.oxfmtrc.json .",
@@ -15,8 +15,7 @@
   },
   "dependencies": {
     "@locksmith-hq/ui": "*",
-    "@locksmith/api-types": "*",
-    "@locksmith/control-plane-client": "*",
+    "@locksmith/sdk": "*",
     "@tauri-apps/api": "^2.0.0",
     "lucide-react": "^1.82.0",
     "react": "^19.0.0",

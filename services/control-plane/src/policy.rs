@@ -805,7 +805,7 @@ mod tests {
         let p = Uuid::from_u128(7);
         let open = ProjectScope {
             everywhere: Some(ProjectRole::Admin),
-            projects: BTreeMap::new(),
+            ..ProjectScope::default()
         };
         assert_eq!(
             not_a_project_manager(&open, p, "manage this project's keys").detail,
@@ -814,6 +814,7 @@ mod tests {
         let own = ProjectScope {
             everywhere: None,
             projects: BTreeMap::from([(p, ProjectRole::Developer)]),
+            only: None,
         };
         assert_eq!(
             not_a_project_manager(&own, p, "manage this project's keys").detail,
@@ -857,18 +858,20 @@ mod tests {
         let project_admin = ProjectScope {
             everywhere: None,
             projects: [(p, ProjectRole::Admin)].into_iter().collect(),
+            only: None,
         };
         assert!(manages_production(&member, &project_admin, p));
         assert!(!manages_production(&member, &project_admin, Uuid::now_v7()));
         // The open build's "admin of every project" is not a project admin role.
         let everyone_admin = ProjectScope {
             everywhere: Some(ProjectRole::Admin),
-            projects: BTreeMap::new(),
+            ..ProjectScope::default()
         };
         assert!(!manages_production(&member, &everyone_admin, p));
         let developer = ProjectScope {
             everywhere: None,
             projects: [(p, ProjectRole::Developer)].into_iter().collect(),
+            only: None,
         };
         assert!(!manages_production(&member, &developer, p));
     }

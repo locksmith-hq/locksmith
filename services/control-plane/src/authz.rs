@@ -18,6 +18,7 @@
 //!
 //! These checks never gate unlock, export, or reading and writing secrets.
 
+pub mod key_access;
 pub mod refusals;
 pub mod roles;
 pub mod routes;
@@ -60,8 +61,11 @@ pub enum Permission {
     CertificatesManage,
     SharesManage,
     DecoysView,
+    ScanningView,
+    ScanningManage,
     AuditView,
     ProjectsAll,
+    ApiKeysManage,
     /// One that another build adds ([`roles::RoleSource::permissions`]).
     Registered(&'static roles::Registered),
 }
@@ -147,7 +151,7 @@ impl Spec {
 
 impl Permission {
     /// Every permission of this repository.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 35] = [
         Self::WorkspaceSettings,
         Self::WorkspaceDelete,
         Self::DiagnosticsExport,
@@ -178,8 +182,11 @@ impl Permission {
         Self::CertificatesManage,
         Self::SharesManage,
         Self::DecoysView,
+        Self::ScanningView,
+        Self::ScanningManage,
         Self::AuditView,
         Self::ProjectsAll,
+        Self::ApiKeysManage,
     ];
 
     pub const fn spec(self) -> Spec {
@@ -337,6 +344,17 @@ impl Permission {
             Self::DecoysView => {
                 reserved("decoys.view", Area::SECRETS, "see which secrets are decoys")
             }
+            Self::ScanningView => reserved(
+                "scanning.view",
+                Area::SECRETS,
+                "see where secret scanning found a key",
+            ),
+            Self::ScanningManage => reserved(
+                "scanning.manage",
+                Area::SECRETS,
+                "choose which repositories are scanned and close findings",
+            )
+            .with(&[Self::ScanningView]),
             Self::AuditView => grantable(
                 "audit.view",
                 Area::AUDIT,
@@ -346,6 +364,11 @@ impl Permission {
                 "projects.all",
                 Area::SECRETS,
                 "manage every project, production included",
+            ),
+            Self::ApiKeysManage => reserved(
+                "api_keys.manage",
+                Area::USERS,
+                "see and revoke every user's API keys, and set whether users may have them",
             ),
         }
     }
@@ -404,7 +427,10 @@ impl OrgBinding {
     /// The `403` for a caller who does not hold `permission`, with its trace.
     pub fn refuse(&self, permission: Permission) -> ApiError {
         let error = if self.user.is_some() && !self.held.allows(permission) {
-            ApiError::new(Kind::Forbidden, "This app is not authorized to do this.")
+            match self.held.key() {
+                Some(_) => ApiError::not_with_api_key(),
+                None => ApiError::new(Kind::Forbidden, "This app is not authorized to do this."),
+            }
         } else {
             permission.refusal()
         };

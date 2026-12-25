@@ -442,10 +442,13 @@ pub async fn patch(
                 .bind(environment_id)
                 .bind(input.name)
                 .bind(input.description)
-                .fetch_optional(c)
+                .fetch_optional(&mut *c)
                 .await?;
                 if renamed {
-                    // No audit event says so, and a sync sends the secret under its name.
+                    let event =
+                        audit::secret_renamed(org.actor(), project_id, environment_id, secret_id);
+                    audit::append(c, org.org_id, &event).await?;
+                    // A sync sends the secret under its name.
                     live::note_syncs_due(org.org_id);
                 }
                 one(row, from_row).map(Written::Done)

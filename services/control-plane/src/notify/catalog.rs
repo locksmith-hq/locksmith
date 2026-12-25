@@ -13,6 +13,7 @@ use super::{ActorType, Kind, Payload, PayloadActor};
 use crate::api::authenticator::Told;
 use crate::api::members::{InviteFrom, invite_mail};
 use crate::api::password_reset::{changed_mail, reset_mail};
+use crate::api_keys::{News, key_mail};
 use crate::auth::human::LoginProvider;
 use crate::caller::Caller;
 use crate::devices::{Facts, new_device_mail};
@@ -56,6 +57,8 @@ struct Variant {
     action: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    failed: bool,
     #[serde(flatten)]
     content: Content,
 }
@@ -334,6 +337,20 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
             OWNERS,
             On,
             vec![case("Failing for an hour").host("siem.acme.test")],
+        ),
+        Kind::NotificationChannelFailing => (
+            WORKSPACE,
+            "Alert channel failing",
+            MANAGERS,
+            On,
+            each(
+                &[
+                    ("removed", "Channel or app removed"),
+                    ("refused", "Messages refused"),
+                    ("failing", "Failing for an hour"),
+                ],
+                &|c| c.object("Slack"),
+            ),
         ),
         Kind::AgentQuarantined => (
             SECURITY,
@@ -658,6 +675,7 @@ fn variant(when: &'static str, m: Message) -> Variant {
         subject: m.subject,
         action: m.button,
         code: m.code,
+        failed: m.failed,
         content: m.content,
     }
 }
@@ -732,6 +750,22 @@ fn account() -> Vec<(&'static str, &'static str, Wordings)> {
                     email::console_link(Some(CONSOLE), "account"),
                 ),
             )],
+        ),
+        (
+            "account.api_key",
+            "API key made or found",
+            [("Made", News::Made), ("Found", News::Found)]
+                .map(|(when, news)| {
+                    let mail = key_mail(
+                        news,
+                        ("Backup script", "x7Qa"),
+                        &email::when(AT, Some(ZONE)),
+                        &caller,
+                        email::console_link(Some(CONSOLE), "account"),
+                    );
+                    (when, mail)
+                })
+                .into(),
         ),
         (
             "account.sign_in_method",
@@ -891,9 +925,20 @@ fn email_catalog_emails_are_whole() {
         for m in messages {
             let (title, footer) = (m.content.title.clone(), m.content.footer.clone());
             let (href, button) = (m.content.href.clone(), m.button);
-            let (rows, code) = (m.content.rows.clone(), m.code.clone());
+            let (rows, code, failed) = (m.content.rows.clone(), m.code.clone(), m.failed);
             let mail = m.rendered();
             let at = format!("{}: {title}", entry.id);
+            // The logo, and the icon beside the section's name.
+            assert_eq!(
+                mail.inline.len(),
+                2 + usize::from(failed),
+                "{at}: no icon for its section (SECTION_ICONS in packages/emails)"
+            );
+            assert!(
+                mail.html
+                    .contains(&format!("cid:{}", mail.inline[1].content_id)),
+                "{at}"
+            );
             assert!(!mail.html.contains("@@LS_"), "{at}: a placeholder is left");
             assert!(mail.html.len() < GMAIL_CLIP, "{at}: Gmail would cut it off");
             assert!(mail.subject.contains(&title), "{at}: {}", mail.subject);

@@ -11,7 +11,8 @@
 // and dark everywhere.
 import { Body, Button, Container, Head, Html, Img, Preview, Section, Text } from "@react-email/components";
 import { createElement as h, type CSSProperties, type ReactNode } from "react";
-import { ICON_SIZE, shieldPng } from "./icon.js";
+import { ICON_SIZE, type IconName, iconPng } from "./icon.js";
+import { ICON_SHAPES } from "./icons.generated.js";
 import { LOGO } from "./logo.js";
 
 /** The design system's tokens (design-system/ui/styles/tokens.css) that email uses. A test keeps them equal. */
@@ -205,15 +206,46 @@ export function Layout({ preview, footer, children }: LayoutProps) {
   );
 }
 
-/** The small line over a title: what kind of message this is. */
-/** The PNG of the shield in a tone's solid colour, for an eyebrow's icon. */
-export const shieldImage = (tone: Tone): InlineImage => ({
-  filename: `shield-${tone}.png`,
+/**
+ * A tone's colour for an icon. No client recolours a picture for dark mode, so it is a shade between the tone's light
+ * and dark text colours that reads on both cards.
+ */
+export function iconColour(tone: Tone): string {
+  const [light, dark] = [c[TONE[tone]], d[TONE[tone]]].map((hex) =>
+    [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)),
+  );
+  const mixed = light!.map((v, i) => Math.round(v * 0.55 + dark![i]! * 0.45));
+  return `#${mixed.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** The PNG of an icon in a tone's colour. An email that shows the icon has to send it. */
+export const iconImage = (icon: IconName, tone: Tone): InlineImage => ({
+  filename: `${icon}-${tone}.png`,
   contentType: "image/png",
-  content: shieldPng(c[SOLID[tone]]),
-  contentId: `locksmith-shield-${tone}`,
+  content: iconPng(icon, iconColour(tone)),
+  contentId: `locksmith-${icon}-${tone}`,
 });
 
+/** The pictures an email's HTML names, for a sender to put beside it: the logo and the icons it shows. */
+export const imagesIn = (html: string): InlineImage[] => [
+  ...LOGO_IMAGES,
+  ...(Object.keys(ICON_SHAPES) as IconName[]).flatMap((icon) =>
+    TONES.filter((tone) => html.includes(`"cid:locksmith-${icon}-${tone}"`)).map((tone) => iconImage(icon, tone)),
+  ),
+];
+
+const iconImg = (icon: IconName, tone: Tone, size = ICON_SIZE) =>
+  h(Img, {
+    src: `cid:locksmith-${icon}-${tone}`,
+    width: size,
+    height: size,
+    alt: "",
+    // Without this React asks for the picture in the head as well, which means nothing in an email.
+    fetchPriority: "low",
+    style: { display: "inline-block", verticalAlign: "-3px", marginRight: size === ICON_SIZE ? 6 : 8 },
+  });
+
+/** The small line over a title: what kind of message this is. */
 export function Eyebrow({
   tone = "brand",
   icon = null,
@@ -221,7 +253,7 @@ export function Eyebrow({
 }: {
   tone?: Tone | undefined;
   /** A small picture before the words, sent inline as `cid:locksmith-<icon>-<tone>`. */
-  icon?: "shield" | null | undefined;
+  icon?: IconName | null | undefined;
   children?: ReactNode;
 }) {
   return h(
@@ -239,20 +271,19 @@ export function Eyebrow({
         color: c[TONE[tone]],
       },
     },
-    icon
-      ? h(Img, {
-          src: `cid:locksmith-${icon}-${tone}`,
-          width: ICON_SIZE,
-          height: ICON_SIZE,
-          alt: "",
-          style: { display: "inline-block", verticalAlign: "-2px", marginRight: 6 },
-        })
-      : null,
+    icon ? iconImg(icon, tone) : null,
     children,
   );
 }
 
-export function Title({ children }: { children?: ReactNode }) {
+export function Title({
+  failed = false,
+  children,
+}: {
+  /** Puts a red warning sign before the title: something is broken and stays so until someone acts. */
+  failed?: boolean | undefined;
+  children?: ReactNode;
+}) {
   return h(
     Text,
     {
@@ -266,6 +297,7 @@ export function Title({ children }: { children?: ReactNode }) {
         color: c.foreground,
       },
     },
+    failed ? iconImg("alert", "urgent", 20) : null,
     children,
   );
 }
@@ -324,7 +356,6 @@ export function linkStyle(strong = false): { className: string; style: CSSProper
   };
 }
 
-/** The one button of an email: the console's primary button. */
 /** A code to type in or copy: large, on its own, and selected whole by one click. Its spacing is not part of the text. */
 export function Code({ children }: { children: string }) {
   return h(
@@ -356,6 +387,7 @@ export function Code({ children }: { children: string }) {
   );
 }
 
+/** The one button of an email: the console's primary button. */
 export function Action({ href, children }: { href: string; children?: ReactNode }) {
   return h(
     Section,
@@ -408,7 +440,16 @@ const label: CSSProperties = {
 };
 
 /** A small tag in a tone: a kind, a state, a count. */
-export function Badge({ tone = "muted", children }: { tone?: Tone | undefined; children?: ReactNode }) {
+export function Badge({
+  tone = "muted",
+  icon = null,
+  children,
+}: {
+  tone?: Tone | undefined;
+  /** A small picture before the words, sent inline as an eyebrow's is. */
+  icon?: IconName | null | undefined;
+  children?: ReactNode;
+}) {
   return h(
     "span",
     {
@@ -423,6 +464,7 @@ export function Badge({ tone = "muted", children }: { tone?: Tone | undefined; c
         backgroundColor: c[WEAK[tone]],
       },
     },
+    icon ? iconImg(icon, tone) : null,
     children,
   );
 }
@@ -574,7 +616,7 @@ export interface ListItem {
   /** The colour of the dot before the title. */
   tone?: Tone | undefined;
   /** A tag on the right, for example the kind. */
-  badge?: { text: string; tone?: Tone | undefined } | undefined;
+  badge?: { text: string; tone?: Tone | undefined; icon?: IconName | undefined } | undefined;
 }
 
 /** Rows with a dot, a tag, a title (a link when it has one) and a muted second line, split by hairlines. */
@@ -616,7 +658,7 @@ export function List({ items }: { items: readonly ListItem[] }) {
             ? h(
                 "div",
                 { style: { marginBottom: 4, lineHeight: "18px" } },
-                h(Badge, { tone: it.badge.tone }, it.badge.text),
+                h(Badge, { tone: it.badge.tone, icon: it.badge.icon }, it.badge.text),
               )
             : null,
           h(

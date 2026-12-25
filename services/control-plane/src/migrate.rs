@@ -922,6 +922,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "scan_secret_marks",
         include_str!("../migrations/0186_scan_secret_marks.sql"),
     ),
+    (
+        187,
+        "workspace_exports",
+        include_str!("../migrations/0187_workspace_exports.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

@@ -70,6 +70,10 @@ impl ReadRewrap for FakeGateway {
             Ok(keys)
         })
     }
+
+    fn rewrap_export(&self, _: Uuid, _: Uuid, _: Vec<ReadVersion>) -> RewrapFuture<'_> {
+        unreachable!("a service account never exports")
+    }
 }
 
 struct Setup {

@@ -42,7 +42,7 @@ pub enum VaultCmds {
     History(NameArgs),
     /// Copy a secret to the clipboard (humans only: needs a terminal, fresh passphrase).
     Reveal(RevealArgs),
-    /// Write secrets to a 0600 file.
+    /// Write secrets to a 0600 file: the local vault's, or with --workspace every value of your workspace.
     Export(ExportArgs),
     /// Import secrets from another format.
     Import {
@@ -188,9 +188,17 @@ pub enum Format {
 
 #[derive(Args)]
 pub struct ExportArgs {
-    #[arg(long, value_enum, default_value = "env")]
-    format: Format,
-    /// Output file (mode 0600). Without it, stdout is used only when it is a terminal.
+    /// Every value of the workspace you are signed in to, not the local vault. For owners and admins; you approve it in
+    /// the console. Needs --out.
+    #[arg(long, requires = "out", conflicts_with_all = ["project", "env"])]
+    workspace: bool,
+    /// The workspace's id (`org_…`), when you are in more than one.
+    #[arg(long, value_name = "ID", requires = "workspace")]
+    org: Option<String>,
+    /// `env`, or `json` (the default with --workspace).
+    #[arg(long, value_enum)]
+    format: Option<Format>,
+    /// Output file (mode 0600), which must not exist yet. Without it, stdout is used only when it is a terminal.
     #[arg(long, value_name = "FILE")]
     out: Option<PathBuf>,
     #[arg(short, long, default_value = "default")]
@@ -694,7 +702,7 @@ fn utf8(name: &str, v: &SecretBytes) -> Result<Zeroizing<String>, Fail> {
         })
 }
 
-fn env_line(out: &mut String, k: &str, v: &str) {
+pub(crate) fn env_line(out: &mut String, k: &str, v: &str) {
     if v.chars()
         .all(|c| c.is_ascii_alphanumeric() || "_./:@%+=,-".contains(c))
     {
@@ -718,7 +726,24 @@ fn env_line(out: &mut String, k: &str, v: &str) {
     out.push_str("\"\n");
 }
 
+/// A new file only the user can read.
+pub(crate) fn new_file(p: &Path) -> Result<std::fs::File, Fail> {
+    ls_platform::fs::PrivateFile::new()
+        .create_new(true)
+        .open(p)
+        .map_err(|e| {
+            Fail(
+                ExitCode::Failure,
+                format!("cannot create {} (it must not exist yet): {e}", p.display()),
+            )
+        })
+}
+
 fn export(o: &Opts, a: ExportArgs) -> Result<(), Fail> {
+    if let (true, Some(out)) = (a.workspace, &a.out) {
+        let format = a.format.unwrap_or(Format::Json);
+        return crate::export_cmd::run(o.json, a.org.as_deref(), format, out);
+    }
     if a.out.is_none() && !std::io::stdout().is_terminal() {
         return Err(blocked(
             "refusing to write secrets to a non-terminal stdout; use --out FILE",
@@ -727,7 +752,7 @@ fn export(o: &Opts, a: ExportArgs) -> Result<(), Fail> {
     let v = unlock(o)?;
     let items = v.get_all(&a.project, a.env.as_deref()).map_err(fail)?;
     let mut body = Zeroizing::new(String::new());
-    match a.format {
+    match a.format.unwrap_or(Format::Env) {
         Format::Env => {
             let mut last = None;
             for (e, n, val) in &items {
@@ -754,15 +779,7 @@ fn export(o: &Opts, a: ExportArgs) -> Result<(), Fail> {
     }
     match &a.out {
         Some(p) => {
-            let mut f = ls_platform::fs::PrivateFile::new()
-                .create_new(true)
-                .open(p)
-                .map_err(|e| {
-                    Fail(
-                        ExitCode::Failure,
-                        format!("cannot create {} (it must not exist yet): {e}", p.display()),
-                    )
-                })?;
+            let mut f = new_file(p)?;
             f.write_all(body.as_bytes()).map_err(|e| {
                 Fail(
                     ExitCode::Failure,

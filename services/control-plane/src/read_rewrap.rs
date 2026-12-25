@@ -50,6 +50,20 @@ pub type RewrapFuture<'a> =
 /// Seals the data key of every version asked for, in the order asked. All or nothing.
 pub trait ReadRewrap: Send + Sync {
     fn rewrap(&self, ask: ReadAsk) -> RewrapFuture<'_>;
+
+    /// The same for an approved export of a workspace. The request names no key: the gateway reads it back from this
+    /// API (`POST /internal/v1/workspace-exports/{export_id}/confirm`).
+    fn rewrap_export(
+        &self,
+        org_id: Uuid,
+        export: Uuid,
+        items: Vec<ReadVersion>,
+    ) -> RewrapFuture<'_>;
+}
+
+#[derive(Serialize)]
+struct WireExport<'a> {
+    items: &'a [ReadVersion],
 }
 
 #[derive(Serialize)]
@@ -93,7 +107,7 @@ pub fn parse(body: &[u8], items: &[ReadVersion]) -> Result<Vec<Vec<u8>>, RewrapE
 /// Asks the gateway over HTTP. No `Debug`/`Clone`: it holds the service token.
 pub struct GatewayReadRewrap {
     client: reqwest::Client,
-    url: Url,
+    base: Url,
     token: SecretString,
 }
 
@@ -106,59 +120,85 @@ impl GatewayReadRewrap {
             .timeout(Duration::from_secs(20))
             .build()
             .map_err(|_| RewrapError::Setup)?;
-        let mut url = Url::parse(url).map_err(|_| RewrapError::Setup)?;
-        url.path_segments_mut()
+        let mut base = Url::parse(url).map_err(|_| RewrapError::Setup)?;
+        base.path_segments_mut()
             .map_err(|_| RewrapError::Setup)?
             .pop_if_empty()
-            .extend(["internal", "v1", "service-account-reads", "rewrap"]);
+            .extend(["internal", "v1"]);
         Ok(Self {
             client,
-            url,
+            base,
             token: SecretString::from(token.expose_secret().to_owned()),
         })
+    }
+
+    /// `call` names the request in telemetry.
+    async fn ask(
+        &self,
+        call: &'static str,
+        path: &[&str],
+        org_id: Uuid,
+        body: &impl Serialize,
+        items: &[ReadVersion],
+    ) -> Result<Vec<Vec<u8>>, RewrapError> {
+        let unanswered = |e: reqwest::Error| {
+            ls_service::telemetry::call_unanswered("gateway", call, ls_http::error_type(&e));
+            RewrapError::Unavailable
+        };
+        let mut url = self.base.clone();
+        url.path_segments_mut()
+            .map_err(|()| RewrapError::Setup)?
+            .extend(path);
+        let mut resp = self
+            .client
+            .post(url)
+            .bearer_auth(self.token.expose_secret())
+            .header(ORG_HEADER, org_id.to_string())
+            .json(body)
+            .send()
+            .await
+            .map_err(unanswered)?;
+        if resp.status() != StatusCode::OK {
+            ls_service::telemetry::call_refused("gateway", call, resp.status().as_u16());
+            return Err(RewrapError::Unavailable);
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(unanswered)? {
+            if body.len() + chunk.len() > MAX_ANSWER {
+                return Err(RewrapError::Malformed);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        parse(&body, items)
     }
 }
 
 impl ReadRewrap for GatewayReadRewrap {
     fn rewrap(&self, ask: ReadAsk) -> RewrapFuture<'_> {
         Box::pin(async move {
-            let unanswered = |e: reqwest::Error| {
-                ls_service::telemetry::call_unanswered(
-                    "gateway",
-                    "read_rewrap",
-                    ls_http::error_type(&e),
-                );
-                RewrapError::Unavailable
+            let body = WireAsk {
+                token: ask.token.expose_secret(),
+                public_key: &ask.public_key,
+                items: &ask.items,
             };
-            let mut resp = self
-                .client
-                .post(self.url.clone())
-                .bearer_auth(self.token.expose_secret())
-                .header(ORG_HEADER, ask.org_id.to_string())
-                .json(&WireAsk {
-                    token: ask.token.expose_secret(),
-                    public_key: &ask.public_key,
-                    items: &ask.items,
-                })
-                .send()
+            let path = ["service-account-reads", "rewrap"];
+            self.ask("read_rewrap", &path, ask.org_id, &body, &ask.items)
                 .await
-                .map_err(unanswered)?;
-            if resp.status() != StatusCode::OK {
-                ls_service::telemetry::call_refused(
-                    "gateway",
-                    "read_rewrap",
-                    resp.status().as_u16(),
-                );
-                return Err(RewrapError::Unavailable);
-            }
-            let mut body = Vec::new();
-            while let Some(chunk) = resp.chunk().await.map_err(unanswered)? {
-                if body.len() + chunk.len() > MAX_ANSWER {
-                    return Err(RewrapError::Malformed);
-                }
-                body.extend_from_slice(&chunk);
-            }
-            parse(&body, &ask.items)
+        })
+    }
+
+    fn rewrap_export(
+        &self,
+        org_id: Uuid,
+        export: Uuid,
+        items: Vec<ReadVersion>,
+    ) -> RewrapFuture<'_> {
+        Box::pin(async move {
+            let id = export.to_string();
+            let path = ["workspace-exports", id.as_str(), "rewrap"];
+            let body = WireExport { items: &items };
+            self.ask("export_rewrap", &path, org_id, &body, &items)
+                .await
         })
     }
 }
@@ -238,5 +278,31 @@ mod tests {
             gateway.rewrap(ask("b3RoZXI")).await.unwrap_err(),
             RewrapError::Unavailable
         );
+    }
+
+    #[tokio::test]
+    async fn an_export_names_itself_and_its_versions_and_never_a_key() {
+        let server = MockServer::start().await;
+        let (org, export) = (Uuid::from_u128(7), Uuid::from_u128(9));
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/internal/v1/workspace-exports/{export}/rewrap"
+            )))
+            .and(header("authorization", "Bearer service-token"))
+            .and(header(ORG_HEADER, org.to_string().as_str()))
+            .and(wiremock::matchers::body_json(
+                serde_json::json!({ "items": [item(1)] }),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(answer(&[item(1)], LINK_WRAP_LEN)),
+            )
+            .mount(&server)
+            .await;
+        let gateway =
+            GatewayReadRewrap::new(&server.uri(), &SecretString::from("service-token")).unwrap();
+        let keys = gateway.rewrap_export(org, export, vec![item(1)]).await;
+        assert_eq!(keys.unwrap().len(), 1);
+        let other = gateway.rewrap_export(org, org, vec![item(1)]).await;
+        assert!(matches!(other, Err(RewrapError::Unavailable)));
     }
 }

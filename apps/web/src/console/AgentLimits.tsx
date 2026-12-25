@@ -82,13 +82,13 @@ export const PRESETS: Record<Preset, { name: string; about: string; rules: Limit
   },
   deletes: {
     name: "Ask before deletes",
-    about: "DELETE calls, deleting or forced pushes, databases, SSH logins and cloud credentials wait.",
+    about: "DELETE calls, deleting or forced pushes, databases, SSH and cloud access wait.",
     rules: [{ effect: "approve", methods: ["DELETE"] }, { effect: "allow" }],
     access: { git: "approve_delete", databases: "approve", cloud: "approve", mcp: "rules" },
   },
   every_time: {
     name: "Ask every time",
-    about: "Every HTTP call, push, database connection, SSH login and cloud credential waits for approval.",
+    about: "Every call, push, database, SSH login and cloud credential waits for approval.",
     rules: [{ effect: "approve" }],
     access: { git: "approve_push", databases: "approve", cloud: "approve", mcp: "rules" },
   },

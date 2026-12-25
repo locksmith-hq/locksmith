@@ -278,7 +278,7 @@ async fn only_who_manages_the_project_gives_a_read_and_it_always_ends() {
             .org(s.org)
             .post(&url, whole.clone())
             .await;
-    own.expect(StatusCode::UNAUTHORIZED);
+    own.expect(StatusCode::FORBIDDEN);
     // The token `smith login` keeps sits where an agent can use it: it makes no reader, and lets nobody in as one.
     let trust =
         json!({ "platform": "oidc", "issuer": "https://idp.example.test", "subject": "me" });
@@ -504,14 +504,14 @@ async fn only_a_first_token_made_for_this_key_reads() {
     s.read_with(&s.token(|_| ()), short)
         .await
         .expect(StatusCode::BAD_REQUEST);
-    // The token opens nothing else.
+    // The right to read secrets opens no management route.
     let elsewhere =
         s.w.anonymous()
             .header("authorization", &format!("Bearer {}", s.token(|_| ())))
             .org(s.org)
             .get("/v1/projects")
             .await;
-    elsewhere.expect(StatusCode::UNAUTHORIZED);
+    elsewhere.expect(StatusCode::FORBIDDEN);
     assert_eq!(s.asked(), 0);
 }
 

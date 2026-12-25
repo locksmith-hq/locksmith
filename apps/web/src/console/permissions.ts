@@ -35,6 +35,8 @@ export type PermissionKey =
   | "service_accounts.manage"
   | "audit.view"
   | "certificates.manage"
+  | "scanning.view"
+  | "scanning.manage"
   | "api_keys.manage"
   | "projects.all";
 

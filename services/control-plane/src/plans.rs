@@ -77,6 +77,9 @@ pub struct Limits {
     /// How far back a project can be restored, in days (point-in-time recovery, paid build).
     #[schema(required = true)]
     pub restore_days: Option<i64>,
+    /// Repositories scanned for secrets.
+    #[schema(required = true)]
+    pub scan_repositories: Option<i64>,
 }
 
 impl Limits {
@@ -95,6 +98,7 @@ impl Limits {
             Limit::KmsOperationsPerMonth => self.kms_operations_per_month,
             Limit::SsoConnections => self.sso_connections,
             Limit::RestoreDays => self.restore_days,
+            Limit::ScanRepositories => self.scan_repositories,
         }
     }
 
@@ -113,6 +117,7 @@ impl Limits {
             Limit::KmsOperationsPerMonth => &mut self.kms_operations_per_month,
             Limit::SsoConnections => &mut self.sso_connections,
             Limit::RestoreDays => &mut self.restore_days,
+            Limit::ScanRepositories => &mut self.scan_repositories,
         }
     }
 
@@ -207,6 +212,8 @@ pub enum Counted {
     Decoys,
     /// Keys in the key management service.
     KmsKeys,
+    /// Repositories scanned for secrets.
+    ScanRepositories,
 }
 
 impl Counted {
@@ -220,6 +227,7 @@ impl Counted {
             Counted::ServiceAccounts => Limit::ServiceAccounts,
             Counted::Decoys => Limit::Decoys,
             Counted::KmsKeys => Limit::KmsKeys,
+            Counted::ScanRepositories => Limit::ScanRepositories,
         }
     }
 }
@@ -353,6 +361,11 @@ pub async fn used(c: &mut PgConnection, what: Counted) -> Result<i64, ApiError> 
             .fetch_one(c)
             .await?
         }
+        Counted::ScanRepositories => {
+            sql::query_scalar("SELECT count(*) FROM scan_sources")
+                .fetch_one(c)
+                .await?
+        }
     };
     Ok(n)
 }
@@ -400,6 +413,7 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
             "day of project history to restore",
             "days of project history to restore",
         ),
+        Limit::ScanRepositories => ("scanned repository", "scanned repositories"),
     };
     let noun = if max == 1 { one } else { many };
     // Users and open invites share the limit, and a licence's limit can be above its seats (the

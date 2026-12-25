@@ -197,9 +197,15 @@ impl OrgBinding {
         // A bearer token is a human credential: it is verified, and a bad one is never
         // downgraded to the dev header. Without human auth configured it is refused too.
         if let Some(value) = parts.headers.get(header::AUTHORIZATION) {
-            // An API key names its workspace, so a header may only name the same one.
-            if let Some(key) = crate::api_keys::sent(value.as_bytes()) {
-                let org = crate::api_keys::bind(state, parts, key).await?;
+            // An API key and a service account token name their workspace, so a header may only name the same one.
+            let bound = if let Some(key) = crate::api_keys::sent(value.as_bytes()) {
+                Some(crate::api_keys::bind(state, parts, key).await?)
+            } else if let Some(claims) = crate::service_auth::sent(state, value.as_bytes()) {
+                Some(crate::api_keys::bind_service(state, parts, &claims).await?)
+            } else {
+                None
+            };
+            if let Some(org) = bound {
                 if let Some(named) = selected_org(parts)? {
                     let id = org.org_id;
                     let own: Option<String> = state

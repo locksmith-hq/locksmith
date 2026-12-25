@@ -563,7 +563,7 @@ export const products: Product[] = [
     icon: "shield",
     tint: "d",
     group: "Products",
-    blurb: "Scan repositories, builds and agent transcripts for exposed secrets, and trace each finding to its source.",
+    blurb: "Find keys that leaked into your repositories, and where each one is.",
   },
 ];
 // Organization pages that are named in the sidebar but not built in the console yet.
@@ -860,7 +860,6 @@ export const spaces: Record<string, [tab: string, label: string, icon: IconName,
     ["findings", "Findings", "alert", "Scanning"],
     ["sources", "Sources", "git", "Scanning"],
     ["rules", "Rules", "shield", "Scanning"],
-    ["settings", "Settings", "s_window", "Scanning"],
   ],
 };
 

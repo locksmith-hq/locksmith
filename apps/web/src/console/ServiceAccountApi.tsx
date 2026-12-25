@@ -1,6 +1,7 @@
 /**
  * What a service account may do in the API (`ServiceAccountAccess`) and the API keys it signs in with
- * (`ServiceAccountKeys`), as two sections of the account's page. The access is the account's: all its keys have it.
+ * (`ServiceAccountKeys`), as two sections of the account's page. The access is the account's: all its keys
+ * have it, and so does a job that signs in through one of its OIDC trusts.
  */
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
@@ -129,7 +130,7 @@ export function ServiceAccountAccess({ account, say }: { account: Account; say: 
         <Spinner />
       ) : none ? (
         <Empty icon="shield">
-          <b>No API access.</b> Its API keys can do nothing until you give it access.
+          <b>No API access.</b> Its API keys and signed-in jobs can manage nothing until you give it access.
         </Empty>
       ) : (
         <>
@@ -209,7 +210,8 @@ function ChangeAccess({
           <>
             <ModalTitle>API access of {account.name}</ModalTitle>
             <ModalDescription>
-              All its API keys have this access from their next request. It never includes a secret's value.
+              Its API keys and signed-in jobs have this access from their next request. It never includes a secret's
+              value.
             </ModalDescription>
           </>
         }

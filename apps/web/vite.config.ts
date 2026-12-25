@@ -34,6 +34,8 @@ export default defineConfig({
     exclude: ["node_modules/**"],
     environment: "jsdom",
     setupFiles: ["./src/setup.ts"],
+    // A test that opens a console page waits up to 10 seconds for the page's code (src/console/test-console.tsx).
+    testTimeout: 30_000,
     globals: true,
     coverage,
   },

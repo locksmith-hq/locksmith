@@ -11,7 +11,7 @@ import { pages as security } from "./security";
 
 /** Opens the ⋮ menu named `Actions for <name>` and chooses `item`. */
 async function choose(name: RegExp, item: string) {
-  const kebab = screen.getAllByRole("button", { name })[0]!;
+  const kebab = (await screen.findAllByRole("button", { name }))[0]!;
   fireEvent.keyDown(kebab, { key: "Enter" });
   fireEvent.click(await screen.findByRole("menuitem", { name: item }));
 }

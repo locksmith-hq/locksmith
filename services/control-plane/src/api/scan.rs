@@ -47,6 +47,7 @@ use crate::auth::issuers::IssuerError;
 use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::live::{self, Topic};
+use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind};
 use crate::project_access::Reach;
 use crate::scan;
@@ -490,6 +491,7 @@ pub async fn create_source(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
+                plans::room(c, org_id, Counted::ScanRepositories).await?;
                 scan::ensure_key(c, &signer, org_id).await?;
                 let sources: i64 = sql::query_scalar("SELECT count(*) FROM scan_sources")
                     .fetch_one(&mut *c)
@@ -1281,15 +1283,20 @@ async fn store(c: &mut PgConnection, job: &Job, found: &Columns) -> Result<ScanR
     if kept == 0 {
         return Err(ApiError::unauthenticated());
     }
-    let new: i64 = sql::query_scalar(
-        "WITH kept AS ( \
+    let (new, leaked): (i64, i64) = sql::query_as(
+        "WITH before AS ( \
+             SELECT fingerprint, confidence FROM scan_findings WHERE source_id = $2 AND fingerprint = ANY($3)), \
+         kept AS ( \
              INSERT INTO scan_findings AS f (org_id, source_id, fingerprint, rule, path, line, commit, places, confidence) \
              SELECT $1, $2, x.* \
              FROM unnest($3::bytea[], $4::text[], $5::text[], $6::int[], $7::text[], $8::int[], $9::text[]) x \
              ON CONFLICT (org_id, source_id, fingerprint) \
              DO UPDATE SET places = excluded.places, confidence = excluded.confidence, last_seen_at = now() \
-             RETURNING f.xmax = 0 AS new) \
-         SELECT count(*) FROM kept WHERE new",
+             RETURNING f.fingerprint, f.confidence, f.state) \
+         SELECT count(*) FILTER (WHERE b.fingerprint IS NULL), \
+                count(*) FILTER (WHERE k.confidence <> 'low' AND k.state = 'open' \
+                                   AND coalesce(b.confidence, 'low') = 'low') \
+         FROM kept k LEFT JOIN before b USING (fingerprint)",
     )
     .bind(job.org_id)
     .bind(job.source_id)
@@ -1314,6 +1321,27 @@ async fn store(c: &mut PgConnection, job: &Job, found: &Columns) -> Result<ScanR
             "this repository has more than 10000 open findings: close some, or leave paths out in the scanning \
              settings, or turn off the rule that finds them",
         ));
+    }
+    // Owners are told once of a scan: the parts of a long report come seconds apart, for the same commit.
+    if leaked > 0
+        && sql::query(
+            "UPDATE scan_sources SET alerted_at = now(), alerted_commit = $2 \
+             WHERE id = $1 AND (alerted_at IS NULL OR alerted_at < now() - interval '10 minutes' \
+                                OR alerted_commit IS DISTINCT FROM $2)",
+        )
+        .bind(job.source_id)
+        .bind(&job.commit)
+        .execute(&mut *c)
+        .await?
+        .rows_affected()
+            > 0
+    {
+        audit::append(
+            c,
+            job.org_id,
+            &audit::leaked_keys(job.org_id, job.source_id, leaked),
+        )
+        .await?;
     }
     let closed: Vec<Vec<u8>> = sql::query_scalar(
         "SELECT fingerprint FROM scan_findings \

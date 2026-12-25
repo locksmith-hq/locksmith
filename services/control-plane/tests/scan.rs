@@ -130,6 +130,16 @@ impl Ci {
     }
 
     fn token(&self, audience: &str, repository: &str, repository_id: &str) -> String {
+        self.token_at(audience, repository, repository_id, COMMIT)
+    }
+
+    fn token_at(
+        &self,
+        audience: &str,
+        repository: &str,
+        repository_id: &str,
+        commit: &str,
+    ) -> String {
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let mut header = Header::new(Algorithm::ES256);
         header.kid = Some("k1".to_owned());
@@ -138,7 +148,7 @@ impl Ci {
             &header,
             &json!({
                 "iss": self.issuer.uri(), "aud": audience, "sub": format!("repo:{repository}:ref:refs/heads/main"),
-                "repository": repository, "repository_id": repository_id, "sha": COMMIT,
+                "repository": repository, "repository_id": repository_id, "sha": commit,
                 "iat": now, "nbf": now, "exp": now + 300,
             }),
             &EncodingKey::from_ec_der(der.as_bytes()),
@@ -466,6 +476,68 @@ async fn a_token_that_cannot_be_checked_now_is_not_called_wrong() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_owner_is_told_once_of_the_keys_a_scan_found() {
+    let ci = Ci::start().await;
+    let (_, handle) = ci.source("acme/api").await;
+    let token = ci.token(&handle, "acme/api", "42");
+    let alerts = async || -> Vec<Value> {
+        let page =
+            ci.w.as_("alice")
+                .org(ci.org)
+                .get("/v1/notifications")
+                .await
+                .expect(StatusCode::OK);
+        let items = page.body["items"].as_array().unwrap().clone();
+        items
+            .into_iter()
+            .filter(|i| i["kind"] == "security.alert")
+            .collect()
+    };
+    // Likely no secret: listed, and nobody is woken for it.
+    let mut low = found(&"c".repeat(64));
+    low["confidence"] = json!("low");
+    ci.report(&handle, &token, json!([low]))
+        .await
+        .expect(StatusCode::OK);
+    assert!(alerts().await.is_empty());
+
+    ci.report(&handle, &token, json!([found(PRINT)]))
+        .await
+        .expect(StatusCode::OK);
+    // The rest of the same scan.
+    ci.report(&handle, &token, json!([found(OTHER)]))
+        .await
+        .expect(StatusCode::OK);
+    let told = alerts().await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["title"], "A key was found in acme/api");
+    assert_eq!(told[0]["payload"]["link"], "/app/scan/findings");
+    // Where it is stays on its page.
+    assert!(!told[0].to_string().contains("src/main.rs"));
+
+    // A push right after it: nothing new says nothing, another key does.
+    let push = |n: &str| ci.token_at(&handle, "acme/api", "42", &n.repeat(40));
+    ci.report(&handle, &push("2"), json!([found(PRINT)]))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(alerts().await.len(), 1);
+    ci.report(&handle, &push("2"), json!([found(&"d".repeat(64))]))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(alerts().await.len(), 2);
+
+    // The one that was likely no secret turns out to be a key.
+    ci.report(&handle, &push("3"), json!([found(&"c".repeat(64))]))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(alerts().await.len(), 3);
+    ci.report(&handle, &push("4"), json!([found(&"c".repeat(64))]))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(alerts().await.len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_report_is_checked_before_anything_is_kept() {
     let ci = Ci::start().await;
     let (_, handle) = ci.source("acme/api").await;
@@ -596,6 +668,47 @@ async fn settings_reach_the_next_job_and_bad_ones_are_refused() {
         .post("/v1/scan/sources", json!({ "name": "ACME/API" }))
         .await
         .expect(StatusCode::CONFLICT);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_limit_stops_one_more_repository_and_no_report() {
+    let ci = Ci::start().await;
+    let alice = || ci.w.as_("alice").org(ci.org);
+    let (id, handle) = ci.source("acme/api").await;
+    ci.source("acme/web").await;
+    // The plan now includes fewer than there are: both go on, and no other is added.
+    ci.w.exec(
+        r#"UPDATE plans SET limits = '{"scan_repositories": 1}'"#,
+        &[],
+    )
+    .await;
+    let more = || alice().post("/v1/scan/sources", json!({ "name": "acme/docs" }));
+    let refused = more().await.expect(StatusCode::FORBIDDEN);
+    assert_eq!(refused.body["type"], "urn:locksmith:problem:plan-limit");
+    let detail = refused.body["detail"].as_str().unwrap();
+    assert!(
+        detail.ends_with("plan includes 1 scanned repository"),
+        "{detail}"
+    );
+    ci.report(
+        &handle,
+        &ci.token(&handle, "acme/api", "42"),
+        json!([found(PRINT)]),
+    )
+    .await
+    .expect(StatusCode::OK);
+    let plan = alice().get("/v1/entitlements").await.expect(StatusCode::OK);
+    assert_eq!(plan.body["limits"]["scan_repositories"], 1);
+    assert_eq!(plan.body["usage"]["scan_repositories"], 2);
+
+    // One fewer still fills the plan.
+    alice()
+        .delete(&format!("/v1/scan/sources/{id}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    more().await.expect(StatusCode::FORBIDDEN);
+    ci.w.exec("UPDATE plans SET limits = '{}'", &[]).await;
+    more().await.expect(StatusCode::CREATED);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -346,7 +346,7 @@ impl Kind {
             "member_id" | "user_id" => Self::User,
             "org_id" => Self::Org,
             "session_id" => Self::Session,
-            "trust_id" => Self::ServiceAccountTrust,
+            "trust_id" | "via_trust_id" => Self::ServiceAccountTrust,
             "api_key_id" | "new_api_key_id" | "via_key_id" => Self::ApiKey,
             "invite_id" => Self::Invite,
             "agent_id" => Self::Agent,

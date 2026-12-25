@@ -51,6 +51,9 @@ import {
   type Sync,
   type GatewayBinding,
   type GatewayBindingUpdate,
+  type FindingDecision,
+  type FindingFilter,
+  type ScanSettings,
   type McpAccessScope,
   type McpRule,
   type McpServerPatch,
@@ -811,6 +814,30 @@ export const remote = {
   listMcpRegistry(search?: string, cursor?: string) {
     return api!.listMcpRegistry(search, cursor);
   },
+  listScanSources() {
+    return api!.listScanSources();
+  },
+  createScanSource(name: string) {
+    return api!.createScanSource(name);
+  },
+  deleteScanSource(sourceId: string) {
+    return api!.deleteScanSource(sourceId);
+  },
+  listScanFindings(filter: FindingFilter) {
+    return api!.listScanFindings(filter);
+  },
+  getScanFinding(findingId: string) {
+    return api!.getScanFinding(findingId);
+  },
+  decideScanFinding(findingId: string, body: FindingDecision) {
+    return api!.decideScanFinding(findingId, body);
+  },
+  getScanSettings() {
+    return api!.getScanSettings();
+  },
+  setScanSettings(body: ScanSettings) {
+    return api!.setScanSettings(body);
+  },
   listMcpServers() {
     return api!.listMcpServers();
   },
@@ -1220,6 +1247,16 @@ export const remote = {
     });
     const body = { credential_ref: credentialRef, key_ref: key.key_ref, ...sealed };
     return pid === null ? api!.createWorkspaceIntegrationCredential(body) : api!.createIntegrationCredential(pid, body);
+  },
+  /**
+   * The hash of the workspace's seal key, which a scan workflow names so its job seals found keys to that key and to no
+   * other. Rejects when the key is not the workspace's or the pinned signer did not sign it.
+   */
+  async scanSealKeyDigest(): Promise<string> {
+    const verifyingKey = pinnedSealKey();
+    const [{ sealKeyDigest }, key] = await Promise.all([loadSealer(), api!.getWorkspaceSealKey()]);
+    if (key.environment_ref !== key.org_ref) throw new Error("This is not the workspace's seal key.");
+    return sealKeyDigest(verifyingKey, key);
   },
   /** The providers a connection can sign in to with OAuth here (an OAuth app is set up on the gateway). */
   listOAuthApps(): Promise<string[]> {

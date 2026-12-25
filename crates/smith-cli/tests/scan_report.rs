@@ -67,10 +67,12 @@ impl Ci {
         args.extend_from_slice(how);
         let mut c = self.home.cmd(&args);
         c.current_dir(&self.repo.0)
+            .env_remove("GITHUB_ACTIONS")
             .env_remove("ACTIONS_ID_TOKEN_REQUEST_URL")
             .env_remove("ACTIONS_ID_TOKEN_REQUEST_TOKEN");
         if identity {
-            c.env("ACTIONS_ID_TOKEN_REQUEST_URL", format!("{uri}/idtoken?v=2"))
+            c.env("GITHUB_ACTIONS", "true")
+                .env("ACTIONS_ID_TOKEN_REQUEST_URL", format!("{uri}/idtoken?v=2"))
                 .env("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "runner");
         }
         tokio::task::spawn_blocking(move || c.spawn().unwrap().wait_with_output().unwrap())
@@ -187,7 +189,11 @@ async fn a_scan_that_cannot_report_still_finds_keys() {
     for identity in [true, false] {
         let o = ci.scan(&["--history"], identity).await;
         assert_eq!(o.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&o.stdout).contains("a.txt:1: github-token"));
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(
+            out.contains("github-token") && out.contains("a.txt:1"),
+            "{out}"
+        );
         assert!(err(&o).contains("not reported"), "{}", err(&o));
         assert_eq!(err(&o).contains("fork"), !identity, "{}", err(&o));
     }
@@ -235,4 +241,35 @@ async fn only_what_is_shown_is_reported_at_its_surest() {
         of(&sent[1]),
         [(json!("medium"), json!(2)), (json!("low"), json!(1))]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_sure_find_stops_the_merge_and_each_is_noted_on_its_line() {
+    let ci = Ci::new(json!({}), ok(json!({ "new": 1, "open": 1 }))).await;
+    let value = format!("{}{}", "Vb7Qp2xLzT", "9dKe3MwR5s");
+    ci.commit("app.py", &format!("billing_api_key = \"{value}\"\n"));
+    let how = ["--history", "--fail-on", "high"];
+    let o = ci.scan(&how, true).await;
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert_eq!(o.status.code(), Some(0), "{out}{}", err(&o));
+    assert!(
+        out.starts_with("::warning file=app.py,line=1,title="),
+        "{out}"
+    );
+    assert!(err(&o).contains("not sure enough to fail"), "{}", err(&o));
+    // It is in the workspace all the same.
+    assert_eq!(ci.reports().await[0]["findings"][0]["confidence"], "medium");
+
+    // A file name cannot start a command of its own (git writes its line break as `\n`).
+    ci.commit("b\n::notice::x,y.txt", &format!("t = {}\n", key('A')));
+    let o = ci.scan(&how, true).await;
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert_eq!(o.status.code(), Some(1), "{out}");
+    assert_eq!(out.lines().count(), 2, "{out}");
+    let error = out.lines().find(|l| l.starts_with("::error ")).unwrap();
+    assert!(
+        error.starts_with(r"::error file=b\n%3A%3Anotice%3A%3Ax%2Cy.txt,line=1,title="),
+        "{error}"
+    );
+    assert!(!out.contains(&key('A')) && !out.contains(&value));
 }

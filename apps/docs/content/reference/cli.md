@@ -56,6 +56,7 @@ Neither prints a secret, a key's name, a header, a body or an address.
 | `smith scan --history` | Scan what every commit added. A key that was removed later is still in the history, so replace it. |
 | `smith scan --report <source>` | In a GitHub Actions job: also tell the workspace where keys were found, never the keys. |
 | `smith scan --confidence <level>` | Show findings from this level up: `high`, `medium` (the default) or `low`. |
+| `smith scan --fail-on <level>` | Fail only on findings from this level up; less sure ones are shown all the same. |
 
 How sure a finding is:
 

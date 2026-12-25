@@ -953,7 +953,8 @@ pub(crate) async fn make_invite(
     // it on, and does when no email went (T6 decision 4).
     let mut emailed = false;
     if let (Some(mailer), Some(console)) = (state.mailer().cloned(), state.emailed_console_url()) {
-        let mail = invite_mail(&invite.email, console, token.link_text(), invite.key, &from);
+        let mail = invite_mail(console, token.link_text(), &from)
+            .to(&invite.email, format!("invite-{}", invite.key));
         match mailer.send(&mail).await {
             Ok(()) => emailed = true,
             Err(e) => {
@@ -1566,20 +1567,18 @@ const INVITE_FOOTER: &str = "Locksmith sent this because an owner or admin of a 
 
 /// Who sent an invite and to which workspace, as the email names them. Either may be missing.
 #[derive(Default)]
-struct InviteFrom {
-    workspace: Option<String>,
-    inviter: Option<String>,
+pub(crate) struct InviteFrom {
+    pub workspace: Option<String>,
+    pub inviter: Option<String>,
 }
 
 /// The email with an invite link, in the branded template: it names who invited and the workspace.
-fn invite_mail(
-    to: &str,
+pub(crate) fn invite_mail(
     console: &str,
     token: &str,
-    invite: Uuid,
     from: &InviteFrom,
-) -> crate::notify::mailer::OutboundMail {
-    use crate::notify::email::{self, Content, Tone};
+) -> crate::notify::email::Message {
+    use crate::notify::email::{Content, Message, Tone};
     let link = format!("{}/#/invite/{token}", console.trim_end_matches('/'));
     let title = match &from.workspace {
         Some(w) => format!("Join {w} on Locksmith"),
@@ -1594,30 +1593,23 @@ fn invite_mail(
         "{who}Open this link and create your account with this email address to join the workspace. It works \
          once, for 7 days."
     );
-    let html = email::html(&Content {
-        workspace: from
-            .workspace
-            .clone()
-            .unwrap_or_else(|| "Locksmith".to_owned()),
-        product: "Invite".to_owned(),
-        icon: None,
-        tone: Tone::Brand,
-        title: title.clone(),
-        body: body.clone(),
-        rows: Vec::new(),
-        href: Some(link.clone()),
-        footer: INVITE_FOOTER.to_owned(),
-    });
-    let text =
-        format!("Locksmith · Invite\n\n{title}\n\n{body}\n\n{link}\n\n--\n{INVITE_FOOTER}\n");
-    crate::notify::mailer::OutboundMail {
-        to: to.to_owned(),
-        subject: title,
-        html,
-        text,
-        idempotency_key: format!("invite-{invite}"),
-        inline: email::inline_images(),
-    }
+    Message::new(
+        Content {
+            workspace: from
+                .workspace
+                .clone()
+                .unwrap_or_else(|| "Locksmith".to_owned()),
+            product: "Invite".to_owned(),
+            icon: None,
+            tone: Tone::Brand,
+            title,
+            body,
+            rows: Vec::new(),
+            href: Some(link),
+            footer: INVITE_FOOTER.to_owned(),
+        },
+        "Join the workspace",
+    )
 }
 
 #[cfg(test)]
@@ -1631,26 +1623,14 @@ mod tests {
             workspace: Some("Acme".to_owned()),
             inviter: Some("Olivia Owner".to_owned()),
         };
-        let mail = invite_mail(
-            "mia@acme.test",
-            "https://ls.acme.test/",
-            "tok",
-            Uuid::nil(),
-            &from,
-        );
+        let mail = invite_mail("https://ls.acme.test/", "tok", &from).rendered();
         assert_eq!(mail.subject, "Join Acme on Locksmith");
         assert!(
             mail.text
                 .contains("Olivia Owner invited you to the Acme workspace on Locksmith.")
         );
         assert!(mail.text.contains("https://ls.acme.test/#/invite/tok"));
-        let plain = invite_mail(
-            "mia@acme.test",
-            "https://ls.acme.test",
-            "tok",
-            Uuid::nil(),
-            &InviteFrom::default(),
-        );
+        let plain = invite_mail("https://ls.acme.test", "tok", &InviteFrom::default()).rendered();
         assert_eq!(plain.subject, "You are invited to Locksmith");
         assert!(plain.text.contains("\n\nOpen this link"));
     }

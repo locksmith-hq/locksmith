@@ -512,6 +512,44 @@ async fn each_saved_version_is_in_the_ledger_with_ids_and_the_version_only() {
     assert!(!text.contains(key));
 }
 
+/// A client that stopped before it heard the answer sends the write again: it gets the first one's version, and an old
+/// write never comes back over a newer value.
+#[tokio::test]
+async fn a_write_repeated_under_its_own_name_is_saved_once() {
+    let s = setup("sealed-named").await;
+    let key = &key_uuid(&s.key().await);
+    let named = |version, name: &str| with(sealed(key, version), "client_ref", json!(name));
+    let write = async |org, name: &str| {
+        let path = format!("{}/secrets/{}/writes/{name}", s.env, s.secret);
+        s.w.anonymous().dev(org).get(&path).await
+    };
+    write(s.org, "2026-12").await.expect(StatusCode::NOT_FOUND);
+
+    let first = s.post(named(1, "2026-12")).await;
+    let first = first.expect(StatusCode::CREATED).body;
+    s.post(sealed(key, 2)).await.expect(StatusCode::CREATED);
+    for version in [1, 3] {
+        let again = s.post(named(version, "2026-12")).await;
+        assert_eq!(again.expect(StatusCode::OK).body, first);
+    }
+    assert_eq!(s.w.count("secret_versions", s.org, "true").await, 2);
+    let r = write(s.org, "2026-12").await.expect(StatusCode::OK);
+    assert_eq!(
+        r.body,
+        json!({ "client_ref": "2026-12", "state": "saved", "version": 1 })
+    );
+    write(s.other, "2026-12")
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    s.post(named(3, "2027-01"))
+        .await
+        .expect(StatusCode::CREATED);
+    for bad in ["", "two words", "é", &"x".repeat(65)] {
+        s.post(named(4, bad)).await.expect(StatusCode::BAD_REQUEST);
+    }
+}
+
 #[tokio::test]
 async fn a_plaintext_value_malformed_blobs_and_another_key_are_refused() {
     let s = setup("sealed-refused").await;

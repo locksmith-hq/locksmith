@@ -1442,6 +1442,96 @@
     ]
   },
   {
+    "id": "notification_channel.failing",
+    "group": "Workspace",
+    "name": "Alert channel failing",
+    "to": "Owners and admins",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Channel or app removed",
+        "subject": "Alerts no longer reach Slack",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": "building",
+        "tone": "warning",
+        "title": "Alerts no longer reach Slack",
+        "body": "The channel, or the Locksmith app in it, was removed. Connect it again to get alerts there. The inbox and email alerts still work. Notifications > Channels shows which channel it is.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "App",
+            "Slack"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/notifications/channels",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Messages refused",
+        "subject": "Alerts no longer reach Slack",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": "building",
+        "tone": "warning",
+        "title": "Alerts no longer reach Slack",
+        "body": "It refuses messages from Locksmith. The channel may be archived, or an admin may have limited who can post in it. The inbox and email alerts still work. Notifications > Channels shows which channel it is.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "App",
+            "Slack"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/notifications/channels",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Failing for an hour",
+        "subject": "Alerts no longer reach Slack",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Organization",
+        "icon": "building",
+        "tone": "warning",
+        "title": "Alerts no longer reach Slack",
+        "body": "For an hour, no message got through. Locksmith keeps trying, and pauses the channel after a week. The inbox and email alerts still work. Notifications > Channels shows which channel it is.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "App",
+            "Slack"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/notifications/channels",
+        "footer": "You get this email because you are an owner or admin of this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
     "id": "agent.quarantined",
     "group": "Security",
     "name": "Agent quarantined",

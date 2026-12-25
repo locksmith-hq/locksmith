@@ -5700,6 +5700,7 @@
           "workspace.held",
           "workspace.released",
           "audit_stream.failing",
+          "notification_channel.failing",
           "agent.quarantined",
           "certificate.expiring",
           "mcp.server_needs_attention",

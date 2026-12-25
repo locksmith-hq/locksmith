@@ -426,8 +426,9 @@ const FREE_TEXT: &[&str] = &[
 ];
 
 /// Keys whose values are another system's own: where a sync writes on the provider's side, and the provider's examples.
-/// A provider may name its things by uuid (a Netlify site), which is not a row of ours.
-const PROVIDER_TEXT: &[&str] = &["scope", "example"];
+/// A provider may name its things by uuid (a Netlify site), which is not a row of ours. `install_url` is the provider's
+/// page that adds our app to a company's account, and names both by the provider's ids.
+const PROVIDER_TEXT: &[&str] = &["scope", "example", "install_url"];
 
 /// The keys left as written in the answer to `path`: free text, a provider's own values, and the choices a provider
 /// lists for a picker (`/v1/connections/{id}/options/{field}`, whose `value` is the provider's id).
@@ -594,6 +595,7 @@ mod tests {
         let ours: Uuid = "0198c0de-0000-7000-8000-000000000001".parse().unwrap();
         let found = HashMap::from([(ours, "cnx_AAAAAAAAAAAAAA".to_owned())]);
         let mut v = serde_json::json!({ "connection_id": ours, "scope": { "site_id": site } });
+        v["install_url"] = format!("https://provider.example/install?tenant={site}").into();
         let mut ids = BTreeSet::new();
         collect_uuids(&v, &kept("/v1/syncs"), &mut ids);
         assert_eq!(ids, BTreeSet::from([ours]));
@@ -601,6 +603,7 @@ mod tests {
         swap_uuids(&mut v, &kept("/v1/syncs"), &found, &mut leaks, "$".into());
         assert!(leaks.is_empty());
         assert_eq!(v["scope"]["site_id"], site);
+        assert!(v["install_url"].as_str().unwrap().ends_with(site));
         assert_eq!(v["connection_id"], "cnx_AAAAAAAAAAAAAA");
         // A picker's choices keep the provider's ids; elsewhere a `value` is still checked.
         let choices = serde_json::json!({ "items": [{ "value": site, "label": "web" }] });

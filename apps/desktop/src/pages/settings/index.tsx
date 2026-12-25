@@ -1,30 +1,51 @@
 import { useState } from "react";
+import { unwrap } from "@locksmith/sdk";
+import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { AppearanceToggle, useAppearance } from "@locksmith-hq/ui/appearance";
 import { Button } from "@locksmith-hq/ui/button";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
-import { messageOf, session, signOut } from "../../lib/bridge";
+import { Switch } from "@locksmith-hq/ui/switch";
+import { api, call, messageOf, session, signOut } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 
 export const useCount = (): number | undefined => undefined;
 
+const COMMAND = "plugin:settings|";
+
 export function Page() {
   const [appearance, setAppearance] = useAppearance({ storageKey: "locksmith.appearance" });
-  const { data } = useRead(session, []);
+  const server = useRead(session, []).data?.server;
+  const email = useRead(async () => unwrap(await api.GET("/v1/me")).email, []).data;
+  const login = useRead(() => call<boolean>(`${COMMAND}starts_at_login`), []);
   const [error, setError] = useState("");
+  const run = (action: Promise<unknown>) => {
+    setError("");
+    action.then(login.again, (e: unknown) => setError(messageOf(e)));
+  };
+  const problem = error || login.error;
   return (
     <div className="max-w-2xl">
-      <SettingRow title="Appearance">
-        <AppearanceToggle labels value={appearance} onValueChange={setAppearance} />
-      </SettingRow>
-      <SettingRow title="Server" about={error || data?.server}>
+      {problem && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{problem}</AlertDescription>
+        </Alert>
+      )}
+      <SettingRow title="Account" about={[email, server].filter(Boolean).join(" on ")}>
         {/* The shell shows the sign-in page once Rust says that nobody is signed in. */}
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => void signOut().catch((e: unknown) => setError(messageOf(e)))}
-        >
+        <Button type="button" variant="outline" onClick={() => run(signOut())}>
           Sign out
         </Button>
+      </SettingRow>
+      <SettingRow title="Open at login" about="Starts in the menu bar when you sign in to this computer.">
+        <Switch
+          aria-label="Open at login"
+          checked={login.data ?? false}
+          disabled={login.data === undefined}
+          onCheckedChange={(on) => run(call(`${COMMAND}set_starts_at_login`, { on }))}
+        />
+      </SettingRow>
+      <SettingRow title="Appearance">
+        <AppearanceToggle labels value={appearance} onValueChange={setAppearance} />
       </SettingRow>
     </div>
   );

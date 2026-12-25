@@ -314,32 +314,11 @@ fn event(e: StoredEvent) -> AuditEvent {
     }
 }
 
-/// What each caller role may ask. `smith` gets everything except `SecretPut` (an agent can
-/// reach an attested `smith`; writing vault values without the passphrase is the desktop
-/// app's job only) and `AgentSessionStart` (the passphrase-less grant is the MCP server's). The desktop app gets an explicit allowlist (M14); everything else, `Ping`.
+/// What each caller role may ask. `smith` gets everything except `AgentSessionStart` (the passphrase-less
+/// grant is the MCP server's); everything else, `Ping`.
 fn allowed(role: Role, req: &Request) -> bool {
     match role {
-        Role::Smith => !matches!(
-            req,
-            Request::SecretPut { .. } | Request::AgentSessionStart { .. }
-        ),
-        Role::Desktop => matches!(
-            req,
-            Request::Ping
-                | Request::Unlock { .. }
-                | Request::Lock
-                | Request::Status
-                | Request::Revoke { .. }
-                | Request::AuditList { .. }
-                | Request::AuditVerify
-                | Request::KeyNames { .. }
-                | Request::TokenList
-                | Request::TokenRevoke { .. }
-                | Request::GitInfo
-                | Request::HttpInfo
-                | Request::AwsInfo
-                | Request::SecretPut { .. }
-        ),
+        Role::Smith => !matches!(req, Request::AgentSessionStart { .. }),
         // The agent-facing MCP server: discovery and opaque tokens under the caller's lease only.
         Role::Mcp => matches!(
             req,
@@ -350,39 +329,6 @@ fn allowed(role: Role, req: &Request) -> bool {
                 | Request::AgentSessionStart { .. }
         ),
         Role::Unknown => matches!(req, Request::Ping),
-    }
-}
-
-/// `SecretPut`: a new version of the key, audited `SECRET_PUT` with the target only.
-fn secret_put(
-    st: &mut State,
-    actor: &Actor,
-    project: &str,
-    env: &str,
-    name: &str,
-    value: &[u8],
-) -> Response {
-    let Some(v) = st.vault.as_mut() else {
-        return err(ErrorCode::Locked, "vault is locked");
-    };
-    // The vault validates the name (as for `smith add`); its errors never echo the value.
-    let ver = match v.put_secret(project, env, name, value) {
-        Ok(ver) => ver,
-        Err(e @ VErr::Invalid(_)) => return err(ErrorCode::BadRequest, e.to_string()),
-        Err(e @ VErr::NotFound(_)) => return err(ErrorCode::NotFound, e.to_string()),
-        Err(e) => return err(ErrorCode::Internal, e.to_string()),
-    };
-    let target = format!("{project}/{env}/{name}");
-    match st.audit(rec(
-        actor,
-        "SECRET_PUT",
-        Some(target),
-        &format!("desktop v{ver}"),
-        "ALLOW",
-        None,
-    )) {
-        Ok(()) => Response::Ok,
-        Err(e) => err(ErrorCode::Internal, e),
     }
 }
 
@@ -481,7 +427,7 @@ fn serve(d: Arc<Daemon>, mut s: DefaultTransport) {
             }
             continue;
         }
-        // The desktop tray polls Status every few seconds; that must not hold off idle lock.
+        // A client may poll Status every few seconds; that must not hold off idle lock.
         if !matches!(req, Request::Ping | Request::Status) {
             d.state().last = Instant::now();
         }
@@ -748,12 +694,6 @@ fn handle(d: &Arc<Daemon>, peer: &Peer, actor: &Actor, req: Request) -> Response
                 },
             }
         }
-        Request::SecretPut {
-            project,
-            env,
-            name,
-            value,
-        } => secret_put(&mut d.state(), actor, &project, &env, &name, value.expose()),
         Request::ScanText { text } => scan::scan_text(d, &text),
         Request::ScanPath { path } => scan::scan_path(d, &path),
         Request::HookAudit {

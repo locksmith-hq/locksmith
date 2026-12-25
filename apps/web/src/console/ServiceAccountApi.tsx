@@ -166,10 +166,13 @@ function ChangeAccess({
   had: ServiceAccountAccessView;
   onClose: (now: ServiceAccountAccessView | null) => void;
 }) {
-  // A new account has no access and no projects: the form starts it with all of them.
-  const [everywhere, setEverywhere] = useState(had.all_projects || had.project_ids.length === 0);
+  // A new account has no access and no projects: the form starts it with all of them. One that has access and no
+  // projects was limited to projects that are now deleted, so its admin chooses again.
+  const isNew = Object.keys(had.access).length === 0 && had.project_ids.length === 0;
+  const [everywhere, setEverywhere] = useState(had.all_projects || isNew);
   const [chosen, setChosen] = useState(() => had.project_ids.flatMap((id) => projectNameOf(id) ?? []));
-  // The ones this admin cannot open stay: leaving them out would take them away unseen.
+  // Projects this console does not know, such as one made since it loaded, stay: leaving them out would take them
+  // away unseen.
   const unseen = had.project_ids.filter((id) => projectNameOf(id) === undefined);
   const [production, setProduction] = useState(had.production);
   const [levels, setLevels] = useState(had.access);

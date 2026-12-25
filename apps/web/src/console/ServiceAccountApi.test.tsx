@@ -208,6 +208,16 @@ test("a key is replaced and revoked, and older ones are a page away", async () =
   expect(api.replaceApiKey).toHaveBeenCalledWith("key_0", 24, 365);
 });
 
+test("an account whose projects were all deleted is not widened to every project", async () => {
+  api.serviceAccountAccess.mockResolvedValue({ ...nothing, access: { secrets: "change" } });
+  render(<ServiceAccountAccess account={account} say={say} />);
+  await press("Change access");
+  expect(await screen.findByRole("radio", { name: "Chosen projects" })).toBeChecked();
+  await press("Save access");
+  expect(await screen.findByText("Choose at least one project.")).toBeVisible();
+  expect(api.setServiceAccountAccess).not.toHaveBeenCalled();
+});
+
 test("without an API the sections show sample data and make nothing real", async () => {
   state.live = false;
   const show = (id: string) => (

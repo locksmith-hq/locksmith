@@ -110,7 +110,8 @@ A user's key starts with `lsuk_` and a service account's with `lssk_`, so secret
 
 ## For admins
 
-**Administration > API keys** lists every key of the workspace, with what each may do and when it was last used. There you can
-revoke any of them, set the longest a new key may last, or turn API keys off. Turning them off stops every key
-immediately; turning them on again brings back the ones that have not ended. Making, replacing and revoking a key are in
+**Administration > API keys** lists every key of the workspace, with what each may do and when it was last used. There
+you can revoke any of them, set the longest a user's new key may last, or turn users' API keys off. Turning them off
+stops every user's key immediately; turning them on again brings back the ones that have not ended. A service account's
+keys go on working: revoke them, or pause the account. Making, replacing and revoking a key are in
 the [audit log](../agent-gateway/audit-log.md).

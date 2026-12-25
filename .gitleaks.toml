@@ -19,3 +19,10 @@ regexes = ['''[0-9a-f]{7}\.\.[0-9a-f]{7}''']
 description = "Cargo.lock holds only crate names, versions, sources and checksums: the generic rule reads the crate after `crypto_secretbox` (curve25519-dalek) as a key."
 targetRules = ["generic-api-key"]
 paths = ['''(^|/)Cargo\.lock$''']
+
+[[allowlists]]
+description = "The email template's icon named `key`: its value is the icon's PNG in base64, not a key. Only a value that starts as a PNG does is let through."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^services/control-plane/src/notify/email_template\.json$''']
+regexes = ['''^iVBORw0KGgo''']

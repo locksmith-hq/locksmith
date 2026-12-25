@@ -1,5 +1,6 @@
-//! What coding agents wrote down of their sessions on this computer, for `smith scan --transcripts`. A key an agent read
-//! or printed stays there in clear text long after the session. Nothing of a transcript leaves this process.
+//! Files that a program wrote line by line and that can be of any length: what coding agents wrote down of their sessions
+//! on this computer (`smith scan --transcripts`), where a key an agent read or printed stays in clear text long after the
+//! session, and the logs of CI jobs (`--job-logs`).
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
@@ -10,6 +11,15 @@ const PART: usize = 1 << 20;
 
 /// Fields that hold no words of a session: pictures, and text only the model's maker can open.
 const SKIPPED: [&str; 3] = ["data", "signature", "encrypted_content"];
+
+/// How a file is written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// One JSON value per line.
+    Transcript,
+    /// GitHub's log of a job: a time before each line, and colours.
+    JobLog,
+}
 
 /// One agent's folder of transcripts.
 pub struct Folder {
@@ -89,8 +99,29 @@ impl Part {
     }
 }
 
-/// Hands over the text of the transcript at `path`, a part at a time. A record is never split over two parts.
-pub fn read(path: &Path, mut each: impl FnMut(&Part)) -> std::io::Result<()> {
+/// A line of a job's log without its time and colours, either of which can stand in the middle of a key's text.
+fn log_line(line: &str) -> String {
+    let line = line.trim_start_matches('\u{feff}');
+    let is_time = |s: &str| s.len() >= 20 && s.ends_with('Z') && s.as_bytes()[10] == b'T';
+    let line = match line.split_once(' ') {
+        Some((time, rest)) if is_time(time) => rest,
+        _ => line,
+    };
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line.chars();
+    while let Some(c) = rest.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+        } else if rest.as_str().starts_with('[') {
+            // An escape sequence ends with a letter.
+            rest.by_ref().find(char::is_ascii_alphabetic);
+        }
+    }
+    out
+}
+
+/// Hands over the text of the file at `path`, a part at a time. A record is never split over two parts.
+pub fn read(path: &Path, format: Format, mut each: impl FnMut(&Part)) -> std::io::Result<()> {
     let mut file = BufReader::new(std::fs::File::open(path)?);
     let mut part = Part::default();
     let mut line = Vec::new();
@@ -99,10 +130,13 @@ pub fn read(path: &Path, mut each: impl FnMut(&Part)) -> std::io::Result<()> {
         if file.read_until(b'\n', &mut line)? == 0 {
             break;
         }
-        match serde_json::from_slice::<Value>(&line) {
-            Ok(record) => part.read(at, "", &record),
+        if format == Format::JobLog {
+            part.add(at, &log_line(&String::from_utf8_lossy(&line)));
+        } else if let Ok(record) = serde_json::from_slice::<Value>(&line) {
+            part.read(at, "", &record);
+        } else {
             // The last line of a session that is still open can be half written.
-            Err(_) => part.add(at, &String::from_utf8_lossy(&line)),
+            part.add(at, &String::from_utf8_lossy(&line));
         }
         if part.text.len() >= PART {
             each(&part);

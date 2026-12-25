@@ -22,6 +22,11 @@ inputs:
       The least sure finding that fails the job: high (a known key format), medium (also passwords and keys without a
       known format) or low. The others are noted on their lines and reported.
     default: high
+  job-logs:
+    description: >-
+      "true": scan the logs of this run's finished jobs instead of the repository. For a last job, with `needs` and
+      `if: always()`. Requires `permissions: actions: read`; no checkout.
+    default: "false"
 
 runs:
   using: composite
@@ -54,6 +59,7 @@ runs:
 
     # A pull request or a push is about its own commits. A scheduled run, or one started by hand, reads every commit.
     - name: Scan for keys
+      if: inputs.job-logs != 'true'
       shell: bash
       env:
         SOURCE: ${{ inputs.source }}
@@ -80,3 +86,36 @@ runs:
         # After a force push the commit before is gone: everything is read then.
         if [ -n "$since" ] && git cat-file -e "$since^{commit}" 2>/dev/null; then how=(--since "$since"); fi
         "${RUNNER_TEMP:?}/locksmith-smith/smith" scan --report "$SOURCE" --fail-on "$FAIL_ON" "${how[@]}"
+
+    # GitHub gives the log of a job once it is finished, so the job that runs this one is never read.
+    - name: Scan the logs of the run
+      if: inputs.job-logs == 'true'
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        LOCKSMITH_CONTROL_PLANE_URL: ${{ inputs.control-plane-url }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        logs="$(mktemp -d "${RUNNER_TEMP:?}/locksmith-logs.XXXXXX")"
+        trap 'rm -rf "$logs"' EXIT
+        ask() {
+          # The token goes in on stdin, so no other process sees it, and curl does not pass it on to where the log is kept.
+          printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" |
+            curl -fsSL --retry 3 -K - -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/$1"
+        }
+        page=1
+        while :; do
+          jobs="$(ask "runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100&page=$page")" ||
+            { echo "cannot list the jobs of this run: the job needs 'permissions: actions: read'" >&2; exit 1; }
+          while IFS=$'\t' read -r id name; do
+            [ -n "$id" ] || continue
+            [ ! -e "$logs/$name.log" ] || name="$name $id"
+            ask "jobs/$id/logs" > "$logs/$name.log" || { echo "::warning::the log of $name could not be read"; rm -f "$logs/$name.log"; }
+          done < <(jq -r '.jobs[] | select(.status == "completed" and .conclusion != "skipped")
+            | [.id, (.name | gsub("[^A-Za-z0-9._ ()-]"; "-") | .[0:120])] | @tsv' <<< "$jobs")
+          [ "$(jq '.jobs | length' <<< "$jobs")" -eq 100 ] || break
+          page=$((page + 1))
+        done
+        "${RUNNER_TEMP:?}/locksmith-smith/smith" scan --report "$SOURCE" --fail-on "$FAIL_ON" --job-logs "$logs"

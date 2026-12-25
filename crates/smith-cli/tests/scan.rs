@@ -39,25 +39,6 @@ fn token() -> String {
     github(&"A".repeat(30))
 }
 
-/// A GitHub token over `body` (30 characters), with the checksum GitHub ends its tokens with: one without it is no token.
-fn github(body: &str) -> String {
-    const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    let mut crc = u32::MAX;
-    for b in body.bytes() {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
-        }
-    }
-    let mut left = !crc;
-    let mut end = [0; 6];
-    for place in end.iter_mut().rev() {
-        *place = DIGITS[(left % 62) as usize];
-        left /= 62;
-    }
-    format!("{}{body}{}", "ghp_", s(&end))
-}
-
 #[test]
 fn vault_value_reports_file_line_key_never_value() {
     let (h, r) = ready();
@@ -287,6 +268,27 @@ fn history_finds_a_key_that_a_later_commit_removed() {
     let v: serde_json::Value = serde_json::from_slice(&j.stdout).unwrap();
     assert_eq!(v["findings"][0]["commit"], added);
     assert_eq!(v["findings"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_key_is_as_sure_as_its_surest_commit() {
+    let (h, r) = (Home::new(), Repo::new());
+    // Joined at run time: a scanner reading this file finds no password.
+    let url = |host: &str| {
+        format!(
+            "url: amqps://app:{}@{host}/v\n",
+            ["tR9kq2", "Lw7zP"].concat()
+        )
+    };
+    r.write("config.yaml", &url("localhost"));
+    let first = commit(&r, "local");
+    assert_eq!(scan(&h, &r, &["--history"]).status.code(), Some(0));
+    r.write("config.yaml", &url("mq.acme.net"));
+    commit(&r, "production");
+    let o = scan(&h, &r, &["--history"]);
+    assert_eq!(o.status.code(), Some(1));
+    let found = format!("config.yaml:1: password-in-url (commit {})", &first[..12]);
+    assert_eq!(s(&o.stdout).trim(), found);
 }
 
 #[test]

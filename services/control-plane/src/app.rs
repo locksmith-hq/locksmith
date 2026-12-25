@@ -222,6 +222,7 @@ pub struct AppState {
     deliverer: Option<Arc<dyn crate::delivery::Deliverer>>,
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
+    welcomes: bool,
     single: Option<Arc<crate::install::SingleWorkspace>>,
     /// The most workspaces one user may create and still own (decision WA-3); `None` is no limit.
     max_owned_workspaces: Option<u32>,
@@ -274,6 +275,7 @@ impl AppState {
             deliverer: None,
             agent_oauth: None,
             mailer: None,
+            welcomes: false,
             single: None,
             max_owned_workspaces: None,
             update_check: None,
@@ -719,6 +721,17 @@ impl AppState {
     pub fn with_mailer(mut self, mailer: Arc<dyn Mailer>) -> Self {
         self.mailer = Some(mailer);
         self
+    }
+
+    /// Email a user who signs up on their own how to start. A self-hosted install does not: its people are invited.
+    pub fn with_welcome_email(mut self) -> Self {
+        self.welcomes = true;
+        self
+    }
+
+    /// Whether a user who signs up gets the welcome email.
+    pub fn welcomes(&self) -> bool {
+        self.welcomes
     }
 
     /// Read release toggles from `flags` (a hosted build's store). Without one, every flag answers with the

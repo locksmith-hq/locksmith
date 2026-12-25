@@ -32,7 +32,8 @@ use crate::authz::Permission;
 use crate::authz::roles::{Held, Roles};
 use crate::db::bind_org;
 use crate::db::sql::{self, PgConnection, Row};
-use crate::invite_token::{InviteToken, PresentedInvite};
+use crate::invite_token::{InviteToken, PresentedInvite, TokenHash};
+use crate::notify::told;
 use crate::plans::{self, Counted};
 use crate::problem::{ApiError, Kind};
 use crate::project_access::{Access, Caller, InviteAccess, InviteProjectRole, ProjectRole};
@@ -650,7 +651,7 @@ pub async fn set_role(
     } else {
         second_step::require_step_up(&state, &session).await
     };
-    let member = state
+    let (member, change) = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
@@ -665,9 +666,13 @@ pub async fn set_role(
                 if raises(theirs, next) {
                     confirmed?;
                 }
+                let mut change = None;
                 if theirs != next {
                     if theirs == OrgRole::Owner && l.owners <= 1 {
                         return Err(last_owner());
+                    }
+                    if target != me {
+                        change = Some(told::change(c, org_id, me, &[target]).await?);
                     }
                     sql::query(
                         "UPDATE memberships SET role = $3 WHERE org_id = $1 AND user_id = $2",
@@ -692,10 +697,17 @@ pub async fn set_role(
                 .await?;
                 let mut member = one(row, member_from_row)?;
                 with_groups(c, std::slice::from_mut(&mut member)).await?;
-                Ok(member)
+                Ok::<_, ApiError>((member, change))
             })
         })
         .await?;
+    if let Some(change) = change {
+        let console = state.emailed_console_url();
+        told::tell(&state, &change, "role-changed", |c, when| {
+            told::role_mail(c, next, when, console)
+        })
+        .await;
+    }
     Ok(Json(member))
 }
 
@@ -725,7 +737,7 @@ pub async fn remove(
     let org_id = org.org_id;
     let actor = org.actor();
     let roles = state.roles().clone();
-    state
+    let change = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
@@ -741,6 +753,12 @@ pub async fn remove(
                 if theirs.role == OrgRole::Owner && l.owners <= 1 {
                     return Err(last_owner());
                 }
+                // Someone who leaves knows it; someone removed is told by email.
+                let change = if leaving {
+                    None
+                } else {
+                    Some(told::change(c, org_id, me, &[target]).await?)
+                };
                 sql::query("DELETE FROM memberships WHERE org_id = $1 AND user_id = $2")
                     .bind(org_id)
                     .bind(target)
@@ -755,10 +773,13 @@ pub async fn remove(
                 // Their agents end with the membership (owner decision 2026-12-14): deleted, not
                 // only hidden, so adding the person again does not bring them back.
                 agent_rights::delete_person_agents(c, org_id, target, actor).await?;
-                Ok(())
+                Ok::<_, ApiError>(change)
             })
         })
         .await?;
+    if let Some(change) = change {
+        told::tell(&state, &change, "member-removed", told::removed_mail).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1203,7 +1224,7 @@ pub async fn preview(
     State(state): State<AppState>,
     ApiJson(input): ApiJson<AcceptInvite>,
 ) -> Result<Response, ApiError> {
-    let token_hash = input.token.hash().ok_or_else(ApiError::not_found)?;
+    let token_hash = invite_hash(&state, &input.token).await?;
     let policy = state.sign_in_policy();
     let preview = state
         .db()
@@ -1276,7 +1297,7 @@ pub async fn accept(
     org: Result<OrgBinding, ApiError>,
     ApiJson(input): ApiJson<AcceptInvite>,
 ) -> Result<Json<AcceptedInvite>, ApiError> {
-    let token_hash = input.token.hash().ok_or_else(ApiError::not_found)?;
+    let token_hash = invite_hash(&state, &input.token).await?;
     let single_workspace = state.single_workspace().is_some();
     // Who is accepting, and the identity a policy may vouch for. The acceptance runs in the user's own account
     // (migration 0121), so someone in no workspace yet (an invited user, decision WA-2) can accept too.
@@ -1570,6 +1591,129 @@ const INVITE_FOOTER: &str = "Locksmith sent this because an owner or admin of a 
 pub(crate) struct InviteFrom {
     pub workspace: Option<String>,
     pub inviter: Option<String>,
+}
+
+/// The stored hash of the invite a presented link opens, whether it is the link of the invite or of its reminder.
+async fn invite_hash(state: &AppState, presented: &PresentedInvite) -> Result<TokenHash, ApiError> {
+    let hash = presented.hash().ok_or_else(ApiError::not_found)?;
+    let stored: Vec<u8> = state
+        .db()
+        .without_org(move |c| {
+            Box::pin(async move {
+                sql::query_scalar("SELECT invite_hash_of($1)")
+                    .bind(hash.as_slice())
+                    .fetch_one(&mut *c)
+                    .await
+                    .map_err(ApiError::from)
+            })
+        })
+        .await?;
+    stored
+        .try_into()
+        .map_err(|_| ApiError::bare(Kind::Internal))
+}
+
+/// How many invites of a workspace one pass reminds; the next pass takes the rest.
+const REMINDERS_PER_PASS: i64 = 20;
+
+/// An invite whose reminder is this pass's to send.
+struct Reminder {
+    id: Uuid,
+    email: String,
+    token: InviteToken,
+    from: InviteFrom,
+}
+
+/// Emails each user whose invite to `org_id` ends within two days, once ([`crate::notify::catch_up`]). Marked before
+/// it is sent, so two servers never send two, and one that fails to go out is not tried again: the inviter still sees
+/// the invite in the console. Nothing is marked while the links would not open for the reader.
+pub(crate) async fn remind_invited(
+    db: &crate::db::Database,
+    org_id: Uuid,
+    mailer: &dyn crate::notify::mailer::Mailer,
+    console_url: Option<&str>,
+) {
+    let Some(console) = console_url.filter(|c| !crate::app::is_loopback_url(c)) else {
+        return;
+    };
+    let due = db
+        .with_org(org_id, move |c| {
+            Box::pin(async move { claim_reminders(c, org_id).await })
+        })
+        .await;
+    let due = match due {
+        Ok(due) => due,
+        Err(e) => {
+            tracing::error!(org_id = %org_id, error.type = %crate::problem::db_error_type(&e), "invite reminders not read");
+            return;
+        }
+    };
+    for r in due {
+        let mail = reminder_mail(console, r.token.link_text(), &r.from)
+            .to(&r.email, format!("invite-reminder-{}", r.id));
+        if let Err(e) = mailer.send(&mail).await {
+            tracing::warn!(org_id = %org_id, error.type = e.code.as_str(), "invite reminder not sent");
+        }
+    }
+}
+
+async fn claim_reminders(c: &mut PgConnection, org_id: Uuid) -> sql::Result<Vec<Reminder>> {
+    let rows = sql::query(
+        "SELECT i.id, i.email, o.name AS workspace, coalesce(nullif(u.display_name, ''), u.email) AS inviter \
+           FROM invites i JOIN orgs o ON o.id = i.org_id LEFT JOIN users u ON u.id = i.invited_by \
+          WHERE i.org_id = $1 AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.reminded_at IS NULL \
+            AND i.expires_at > now() AND i.expires_at <= now() + interval '2 days' \
+          ORDER BY i.expires_at LIMIT $2 FOR UPDATE OF i SKIP LOCKED",
+    )
+    .bind(org_id)
+    .bind(REMINDERS_PER_PASS)
+    .fetch_all(&mut *c)
+    .await?;
+    let mut due = Vec::with_capacity(rows.len());
+    for r in rows {
+        // No random source: left unmarked for the next pass.
+        let Some((token, hash)) = InviteToken::mint() else {
+            break;
+        };
+        let id: Uuid = r.try_get("id")?;
+        sql::query("UPDATE invites SET reminder_hash = $2, reminded_at = now() WHERE id = $1")
+            .bind(id)
+            .bind(hash.as_slice())
+            .execute(&mut *c)
+            .await?;
+        due.push(Reminder {
+            id,
+            email: r.try_get("email")?,
+            token,
+            from: InviteFrom {
+                workspace: r.try_get("workspace")?,
+                inviter: r.try_get("inviter")?,
+            },
+        });
+    }
+    Ok(due)
+}
+
+/// The one reminder of an invite that ends within two days, with a link of its own to the same invite.
+pub(crate) fn reminder_mail(
+    console: &str,
+    token: &str,
+    from: &InviteFrom,
+) -> crate::notify::email::Message {
+    let mut mail = invite_mail(console, token, from);
+    let workspace = from.workspace.as_deref().unwrap_or("Locksmith");
+    let title = format!("Your invite to {workspace} ends soon");
+    let who = match &from.inviter {
+        Some(i) => format!("{i} invited you to the {workspace} workspace on Locksmith. "),
+        None => String::new(),
+    };
+    mail.content.body = format!(
+        "{who}The invite works for less than two more days. Create your account with this email address to join. \
+         This is the only reminder."
+    );
+    mail.subject.clone_from(&title);
+    mail.content.title = title;
+    mail
 }
 
 /// The email with an invite link, in the branded template: it names who invited and the workspace.

@@ -5945,6 +5945,12 @@
           "member.custom_role_changed",
           "member.role_changed",
           "production_access.given",
+          "org.sign_in_rules_changed",
+          "org.sign_in_rules_reset",
+          "sso.connection_added",
+          "sso.connection_changed",
+          "sso.connection_removed",
+          "sso.settings_changed",
           "notification.test"
         ],
         "type": "string"

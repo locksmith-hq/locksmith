@@ -45,6 +45,14 @@ const ROLE_FILES: &[(&str, &str)] = &[
         "project_access.rs",
         "hands the role to the project role source",
     ),
+    (
+        "notify/told.rs",
+        "says in an email what a user's new role may do, gives no access",
+    ),
+    (
+        "notify/catalog.rs",
+        "writes sample emails, one for each role",
+    ),
 ];
 
 fn root() -> PathBuf {

@@ -434,3 +434,94 @@ async fn a_name_two_servers_share_and_an_unusable_answer_are_refused() {
     let o = w.smith(&["ssh", "run", "--", "echo", "ran"]).await;
     assert!(err(&o).contains("no server to log in to"), "{}", err(&o));
 }
+
+/// Gives the user a key of their own that the server lets in, and a `~/.ssh/config` that offers it everywhere.
+fn users_own_config(w: &World, more: &str) {
+    let home = &w.home.0;
+    let own = seeded(3);
+    write(&home.join("own"), &own.to_openssh("own", 8), 0o600);
+    let both = format!("{}\n{}\n", login_key().public(), own.public());
+    write(&home.join("allowed"), &both, 0o600);
+    std::fs::create_dir(home.join(".ssh")).unwrap();
+    let (at, user, port) = (home.display(), me(), w.sshd.port);
+    let config = format!(
+        "{more}Host mine prod\n  HostName 127.0.0.1\n  Port {port}\n  User {user}\n\
+         Host *\n  IdentityFile {at}/own\n  UserKnownHostsFile {at}/own_hosts\n  StrictHostKeyChecking no\n"
+    );
+    write(&home.join(".ssh/config"), &config, 0o600);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_login_does_not_go_through_with_the_user_s_own_key() {
+    let w = World::new().await;
+    users_own_config(&w, "");
+    w.servers(&[w.server("web-1")]).await;
+    w.refuses(403, "approval_required").await;
+    // The user's key does log in to the same server, under a name that is not Locksmith's.
+    let o = w
+        .smith(&["ssh", "run", "--", "ssh", "mine", "echo in"])
+        .await;
+    assert_eq!(out(&o), "in\n", "{}", err(&o));
+    assert_eq!(w.logins().await, 0);
+
+    for args in [
+        vec!["ssh", "connect", "web-1", "--", "echo in"],
+        vec!["ssh", "run", "--", "ssh", "web-1", "echo in"],
+        vec!["ssh", "run", "--", "ssh", "127.0.0.1", "echo in"],
+    ] {
+        let o = w.smith(&args).await;
+        assert_eq!(o.status.code(), Some(255), "{args:?}: {}", err(&o));
+        assert_eq!(out(&o), "", "{args:?}");
+    }
+    assert_eq!(w.logins().await, 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_s_way_to_reach_a_server_is_kept() {
+    let w = World::new().await;
+    // The jump logs in with the user's key, the server behind it with Locksmith's.
+    users_own_config(&w, "Host 127.0.0.1\n  ProxyJump mine\n");
+    w.servers(&[w.server("web-1")]).await;
+    w.signs().await;
+    let o = w.smith(&["ssh", "connect", "web-1", "--", "echo in"]).await;
+    assert_eq!(out(&o), "in\n", "{}", err(&o));
+    assert_eq!(w.logins().await, 1);
+    let log = std::fs::read_to_string(w.home.0.join("sshd.log")).unwrap();
+    assert_eq!(log.matches("Accepted publickey").count(), 2, "{log}");
+
+    write(&w.home.0.join(".ssh/config"), "NoSuchSetting 1\n", 0o600);
+    let o = w.smith(&["ssh", "connect", "web-1", "--", "echo in"]).await;
+    assert!(err(&o).contains("your own ssh config"), "{}", err(&o));
+    assert_eq!(out(&o), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_two_servers_share_stays_the_user_s_own() {
+    let w = World::new().await;
+    users_own_config(&w, "");
+    let (mut one, mut other) = (w.server("prod"), w.server("prod"));
+    one["host"] = "one.invalid".into();
+    other["secret_id"] = "01a25c6d-0000-7000-8000-000000000002".into();
+    other["public_id"] = "sec_other".into();
+    other["host"] = "other.invalid".into();
+    w.servers(&[one, other]).await;
+    let o = w
+        .smith(&["ssh", "run", "--", "ssh", "prod", "echo in"])
+        .await;
+    assert_eq!(out(&o), "in\n", "{}", err(&o));
+    assert_eq!(w.logins().await, 0, "it is not Locksmith's server");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_saved_with_capitals_is_reached_as_listed() {
+    let w = World::new().await;
+    let mut server = w.server("web-1");
+    server["host"] = "LocalHost".into();
+    w.servers(&[server]).await;
+    w.signs().await;
+    for name in ["LocalHost", "localhost", "web-1"] {
+        let o = w.smith(&["ssh", "run", "--", "ssh", name, "echo in"]).await;
+        assert_eq!(out(&o), "in\n", "{name}: {}", err(&o));
+    }
+    assert_eq!(w.logins().await, 3);
+}

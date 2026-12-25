@@ -151,7 +151,7 @@ mod login {
     use std::io::{Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     use std::sync::{Arc, OnceLock};
     use std::time::Duration;
 
@@ -329,69 +329,142 @@ mod login {
             .map_err(|_| fail("cannot write ssh's config file"))
     }
 
-    /// Writes the config file and what it points to. OpenSSH takes the first value it finds for each setting, so these
-    /// come before the user's own.
-    fn configure(dir: &Path, servers: &[Server]) -> Result<PathBuf, Fail> {
+    /// The settings of the user's own that a saved server keeps: how to reach it, and which algorithms are allowed. The
+    /// rest stays out. OpenSSH tries every `IdentityFile` it finds, so one of the user's keys could log in where the
+    /// gateway refused.
+    const KEPT: [&str; 14] = [
+        "proxyjump",
+        "proxycommand",
+        "proxyusefdpass",
+        "addressfamily",
+        "bindaddress",
+        "bindinterface",
+        "connecttimeout",
+        "serveraliveinterval",
+        "serveralivecountmax",
+        "tcpkeepalive",
+        "compression",
+        "ciphers",
+        "macs",
+        "kexalgorithms",
+    ];
+
+    /// What the config file `own` says of reaching `server`.
+    fn kept(ssh: &Path, own: &Path, server: &SshServer) -> Result<String, Fail> {
+        let out = Command::new(ssh)
+            .args(["-G", "-T", "-F"])
+            .arg(own)
+            .args(["-l", &server.user, "-p", &server.port.to_string(), "--"])
+            .arg(server.host.to_ascii_lowercase())
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(|_| no_ssh())?;
+        if !out.status.success() {
+            return Err(fail(
+                "ssh cannot read your own ssh config; correct it and try again",
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| {
+                l.split_once(' ')
+                    .is_some_and(|(name, _)| KEPT.contains(&name))
+            })
+            .map(|l| format!("  {l}\n"))
+            .collect())
+    }
+
+    /// Writes a config file with the user's own and the machine's, which `-F` leaves out.
+    fn own_config(dir: &Path) -> Result<Option<PathBuf>, Fail> {
+        let home = std::env::var_os("HOME").filter(|h| !h.is_empty());
+        let mut text = String::new();
+        for file in home
+            .map(|h| PathBuf::from(h).join(".ssh/config"))
+            .into_iter()
+            .chain([PathBuf::from("/etc/ssh/ssh_config")])
+        {
+            if file.is_file() {
+                text.push_str(&format!("Include {}\n", quoted(&file, false)?));
+            }
+        }
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let path = dir.join("own");
+        write(&path, &text)?;
+        Ok(Some(path))
+    }
+
+    /// Writes the config file and what it points to. The user's own config is for every other host.
+    fn configure(ssh: &Path, dir: &Path, servers: &[Server]) -> Result<PathBuf, Fail> {
         let known = dir.join("known_hosts");
         let mut pins = BTreeSet::new();
+        // `Host` minds capitals, so a host saved with them goes by both.
         let mut hosts = BTreeSet::new();
         for s in servers {
             let host = s.saved.host.to_ascii_lowercase();
             pins.insert(format!("{host} {}\n", s.host_key));
-            hosts.insert(host);
+            hosts.extend([host, s.saved.host.clone()]);
         }
         write(&known, &pins.into_iter().collect::<String>())?;
+        let own = own_config(dir)?;
 
         let mut names: BTreeMap<&str, u32> = BTreeMap::new();
         for s in servers {
             *names.entry(s.saved.name.as_str()).or_default() += 1;
         }
+        let mut ours = hosts.clone();
         let mut text = String::new();
         for (n, s) in servers.iter().enumerate() {
             let key = dir.join(format!("{n}.pub"));
             write(&key, &format!("{}\n", s.key))?;
             let host = s.saved.host.to_ascii_lowercase();
-            let settings = format!(
-                "  HostKeyAlias {host}\n  User {}\n  Port {}\n  IdentityFile {}\n",
-                s.saved.user,
-                s.saved.port,
-                quoted(&key, true)?
-            );
+            let mut patterns = BTreeSet::from([host.clone(), s.saved.host.clone()]);
             // A name two servers share, or that is another's host, names neither.
             if let Some(name) = s
                 .alias()
                 .filter(|n| names.get(n) == Some(&1) && !hosts.contains(&n.to_ascii_lowercase()))
             {
-                text.push_str(&format!("Host {name}\n  HostName {host}\n{settings}"));
+                patterns.insert(name.to_owned());
+                ours.insert(name.to_owned());
             }
-            text.push_str(&format!("Host {host}\n{settings}"));
+            text.push_str(&format!(
+                "Host {}\n  HostName {host}\n  HostKeyAlias {host}\n  User {}\n  Port {}\n  IdentityFile {}\n",
+                words(&patterns, ""),
+                s.saved.user,
+                s.saved.port,
+                quoted(&key, true)?
+            ));
+            if let Some(own) = &own {
+                text.push_str(&kept(ssh, own, &s.saved)?);
+            }
         }
-        let all: Vec<&str> = (hosts.iter().map(String::as_str))
-            .chain(servers.iter().filter_map(Server::alias))
-            .collect();
         text.push_str(&format!(
             "Host {}\n  IdentityAgent {}\n  IdentitiesOnly yes\n  UserKnownHostsFile {}\n  \
              GlobalKnownHostsFile /dev/null\n  KnownHostsCommand none\n  StrictHostKeyChecking yes\n  \
              UpdateHostKeys no\n  ForwardAgent no\n  AddKeysToAgent no\n  PreferredAuthentications publickey\n  \
              ControlMaster no\n  ControlPath none\n",
-            all.join(" "),
+            words(&ours, ""),
             quoted(&dir.join("agent"), true)?,
             quoted(&known, true)?,
         ));
-        // `-F` leaves out both of the usual files.
-        text.push_str("Host *\n");
-        if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
-            let own = PathBuf::from(home).join(".ssh/config");
-            if own.is_file() {
-                text.push_str(&format!("  Include {}\n", quoted(&own, false)?));
-            }
-        }
-        if Path::new("/etc/ssh/ssh_config").is_file() {
-            text.push_str("  Include /etc/ssh/ssh_config\n");
+        if let Some(own) = &own {
+            text.push_str(&format!(
+                "Host * {}\n  Include {}\n",
+                words(&ours, "!"),
+                quoted(own, false)?
+            ));
         }
         let config = dir.join("config");
         write(&config, &text)?;
         Ok(config)
+    }
+
+    /// The patterns of a `Host` line, each after `before`.
+    fn words(patterns: &BTreeSet<String>, before: &str) -> String {
+        let all: Vec<String> = patterns.iter().map(|p| format!("{before}{p}")).collect();
+        all.join(" ")
     }
 
     /// Where the command would find `name`.
@@ -415,7 +488,7 @@ mod login {
     pub fn connect(server: SshServer, cmd: Vec<String>) -> Result<ExitCode, Fail> {
         let ssh = on_path("ssh").ok_or_else(no_ssh)?;
         let host = server.host.to_ascii_lowercase();
-        with_socket(vec![server], |_, config| {
+        with_socket(&ssh, vec![server], |_, config| {
             let mut c = Command::new(&ssh);
             c.arg("-F").arg(config).arg(&host);
             if !cmd.is_empty() {
@@ -426,8 +499,8 @@ mod login {
     }
 
     pub fn run(servers: Vec<SshServer>, cmd: Vec<String>) -> Result<ExitCode, Fail> {
-        on_path("ssh").ok_or_else(no_ssh)?;
-        with_socket(servers, |dir, config| {
+        let ssh = on_path("ssh").ok_or_else(no_ssh)?;
+        with_socket(&ssh, servers, |dir, config| {
             let bin = dir.join("bin");
             std::fs::create_dir(&bin).map_err(|_| fail("cannot make a private folder for ssh"))?;
             for name in PROGRAMS {
@@ -459,6 +532,7 @@ mod login {
 
     /// Runs the command `make` builds from the folder and the config file, with the socket open for as long as it runs.
     fn with_socket(
+        ssh: &Path,
         servers: Vec<SshServer>,
         make: impl FnOnce(&Path, &Path) -> Result<Command, Fail>,
     ) -> Result<ExitCode, Fail> {
@@ -474,7 +548,7 @@ mod login {
                 "the path of the folder Locksmith uses is too long for a socket: set LOCKSMITH_HOME to a shorter one",
             ));
         }
-        let config = configure(folder.path(), &servers)?;
+        let config = configure(ssh, folder.path(), &servers)?;
         let listener =
             UnixListener::bind(&path).map_err(|_| fail("cannot open a socket for ssh"))?;
         let socket = Arc::new(Socket {

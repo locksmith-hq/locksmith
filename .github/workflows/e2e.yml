@@ -3,7 +3,7 @@ name: e2e
 # Playwright end-to-end tests on the dev stack (tests/playwright, E2E_STACK=dev, `just e2e`): the console in Chromium,
 # the API, and agents on the gateway. The services are real (compose and the Rust API); only what we do not run in
 # production is faked (upstream services, MCP servers, agents). One workflow, tiered by trigger:
-#   - main (after every merge), nightly, by hand: every project and every test;
+#   - main (the newest merge), nightly, by hand: every project and every test;
 #   - a pull request with the `e2e` label: the fast tier, the console and the API (no `gateway` project, no `@slow`).
 #   - nightly and by hand, also `frameworks`: the code the console shows for each agent framework, with the newest
 #     release of each, and the official MCP conformance tests.

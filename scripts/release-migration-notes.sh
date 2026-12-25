@@ -37,9 +37,12 @@ trap 'rm -f "$out"' EXIT
   printf '[Back up](%s/backup/) the database first. What each one needs:\n\n' "$DOCS"
   declare -A seen=()
   while read -r f; do
-    sha="$(git log --diff-filter=A --format=%H -1 "$FROM..$TO" -- "$f")"
-    n="$(gh api "repos/$REPO/commits/$sha/pulls" --jq '.[0].number // empty' 2>/dev/null || true)"
-    if [ -z "$n" ]; then
+    # -m --first-parent: a file renumbered while its branch merged main is added by a merge, not by a plain commit.
+    sha="$(git log -m --first-parent --diff-filter=A --format=%H -1 "$FROM..$TO" -- "$f")"
+    n=""
+    [ -z "$sha" ] || n="$(gh api "repos/$REPO/commits/$sha/pulls" --jq '.[0].number // empty' 2>/dev/null || true)"
+    # A refused lookup prints GitHub's error as JSON, so only a number counts.
+    if ! [[ "$n" =~ ^[0-9]+$ ]]; then
       printf -- '- `%s`\n' "$(basename "$f")"
       continue
     fi
@@ -48,7 +51,8 @@ trap 'rm -f "$out"' EXIT
       continue
     fi
     seen[$n]=1
-    note="$(gh api "repos/$REPO/pulls/$n" --jq '.body // ""' 2>/dev/null | tr -d '\r' | section | tr '\n' ' ' | sed 's/ *$//')"
+    body="$(gh api "repos/$REPO/pulls/$n" --jq '.body // ""' 2>/dev/null)" || body=""
+    note="$(tr -d '\r' <<<"$body" | section | tr '\n' ' ' | sed 's/ *$//')"
     printf -- '- `%s` ([#%s](https://github.com/%s/pull/%s)): %s\n' "$(basename "$f")" "$n" "$REPO" "$n" \
       "${note:-runs at start-up; its pull request has no downtime note.}"
   done <<<"$added"

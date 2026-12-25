@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Upgrade test of the self-hosted bundle (infra/docker/compose.yaml): install the previous release, save a secret,
 # switch the same volumes to the new images, and check that everything made before still works.
-#   scripts/upgrade-smoke.sh --from <version> --to <tag> [--from-compose <file>]
+#   scripts/upgrade-smoke.sh --from <version> --to <tag> [--from-compose <file>] [--version-only]
 #     --from          the release installed first (image tag, `v` prefix optional: v1.4.0 and 1.4.0 are the same)
 #     --to            the images upgraded to (default: smoke, as the `image` workflow builds them)
 #     --from-compose  the compose.yaml published with --from (default: this checkout's); the upgrade then copies
 #                     this checkout's compose.yaml over it, as the upgrade docs tell a user to
+#     --version-only  change only LOCKSMITH_VERSION and keep the old compose.yaml, the other way a user upgrades
 # Steps: 1. the old release starts and the `upgrade-before` Playwright project makes the owner (setup link), a
 # project, an environment and a secret with a random value, and an invite; 2. the new images start on the same
 # volumes: the database is migrated, no newer-schema error, the key files in /data/keys are unchanged, and the
@@ -18,12 +19,14 @@ set -euo pipefail
 FROM=""
 TO=smoke
 FROM_COMPOSE=""
+VERSION_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --from) FROM="${2:?--from needs a version}"; shift 2 ;;
     --to) TO="${2:?--to needs a tag}"; shift 2 ;;
     --from-compose) FROM_COMPOSE="${2:?--from-compose needs a file}"; shift 2 ;;
-    *) echo "usage: $0 --from <version> [--to <tag>] [--from-compose <file>]" >&2; exit 2 ;;
+    --version-only) VERSION_ONLY=1; shift ;;
+    *) echo "usage: $0 --from <version> [--to <tag>] [--from-compose <file>] [--version-only]" >&2; exit 2 ;;
   esac
 done
 [ -n "$FROM" ] || { echo "usage: $0 --from <version> [--to <tag>] [--from-compose <file>]" >&2; exit 2; }
@@ -108,7 +111,7 @@ key_hashes "$DIR/keys-before"
 echo "installed $FROM: database at migration $before_migration, $(wc -l < "$DIR/keys-before") key files"
 
 step "2. upgrade to $TO"
-cp "$NEW_COMPOSE" "$DIR/compose.yaml"
+[ "$VERSION_ONLY" = 1 ] || cp "$NEW_COMPOSE" "$DIR/compose.yaml"
 set_version "$TO"
 compose up -d --quiet-pull
 wait_up "$TO"

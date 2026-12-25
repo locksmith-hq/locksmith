@@ -154,7 +154,7 @@ screenshots (`pages/`). A failed test keeps its trace and screenshot in
 
 ## CI
 
-The `e2e` workflow runs the dev stack: everything after every merge to main, nightly and by hand; on a pull request with
+The `e2e` workflow runs the dev stack: everything on the newest merge to main, nightly and by hand; on a pull request with
 the `e2e` label, only the fast tier (the console and API projects, no `@slow` test).
 The `image` workflow runs the selfhost stack when it builds the self-hosted image, then the upgrade stack from the
 latest published release (skipped while there is none).

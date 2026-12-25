@@ -31,7 +31,8 @@ use futures_util::StreamExt as _;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use ls_envelope::{
     Binding, DataKey, Header, MAX_FOUND, MAX_FOUND_TOTAL, Purpose, SealKeyKind, SealPrivateKey,
-    SealedShare, SecretKey32, WrapError, WrappedDek, comparable, open_found, open_version,
+    SealedShare, SecretKey32, WrapError, WrappedDek, canonical, comparable, open_found,
+    open_version,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -79,9 +80,10 @@ impl Marker {
         ))
     }
 
-    /// `None` for a value too short or too long to compare. Spaces and line ends around it do not count.
+    /// `None` for a value too short or too long to compare.
     fn mark(&self, value: &[u8]) -> Option<String> {
-        let value = value.trim_ascii();
+        let value = canonical(value);
+        let value = value.expose();
         if !comparable(value.len()) {
             return None;
         }

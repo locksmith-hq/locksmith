@@ -293,3 +293,53 @@ async fn a_guess_can_fail_the_scan_and_is_still_called_a_guess() {
         "{out}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_found_goes_along_sealed_when_the_workspace_compares_it() {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let private = ls_envelope::SealPrivateKey::generate().unwrap();
+    let public = b64.encode(private.public_key().to_bytes());
+    let ci = Ci::new(
+        json!({ "seal_key": { "public_key": public, "key_ref": "sk_x" } }),
+        ok(json!({ "new": 1, "open": 1 })),
+    )
+    .await;
+    ci.commit("a.txt", &format!("t = {}\nu = {}\n", key('A'), key('A')));
+    ci.scan(&[], true).await;
+
+    let sent = ci.reports().await.remove(0);
+    assert!(!sent.to_string().contains(&key('A')));
+    let blob = |name: &str| b64.decode(sent["sealed"][name].as_str().unwrap()).unwrap();
+    let sealed = ls_envelope::SealedShare {
+        ciphertext: blob("ciphertext"),
+        wrapped_dek: blob("wrapped_dek"),
+    };
+    // Bound to the source, and named as the finding is.
+    assert!(ls_envelope::open_found("lscan_other", &private, &sealed).is_err());
+    let found = ls_envelope::open_found(SOURCE, &private, &sealed).unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(found[0].value.expose() == key('A').as_bytes());
+    let print: String = found[0]
+        .fingerprint
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(sent["findings"][0]["fingerprint"], json!(print));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workspace_that_does_not_compare_is_sent_no_value() {
+    for seal_key in [json!(null), json!({ "public_key": "bm90IGEga2V5" })] {
+        let ci = Ci::new(
+            json!({ "seal_key": seal_key }),
+            ok(json!({ "new": 1, "open": 1 })),
+        )
+        .await;
+        ci.commit("a.txt", &format!("t = {}\n", key('A')));
+        ci.scan(&[], true).await;
+        let sent = ci.reports().await.remove(0);
+        assert!(sent.get("sealed").is_none());
+        assert_eq!(sent["findings"].as_array().unwrap().len(), 1);
+    }
+}

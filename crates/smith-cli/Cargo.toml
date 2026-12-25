@@ -64,6 +64,8 @@ portable-pty = "0.9.0"
 signal-hook = "0.4.6"
 
 [dev-dependencies]
+# Opens what `smith scan --report` sealed, as the gateway does.
+ls-envelope = { path = "../ls-envelope", default-features = false }
 wiremock = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

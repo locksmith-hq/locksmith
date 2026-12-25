@@ -45,6 +45,32 @@ pub fn comparable(len: usize) -> bool {
     (MIN_FOUND_LEN..=MAX_FOUND_LEN).contains(&len)
 }
 
+/// `value` as it is compared: without the spaces and line ends around it, and a private key in PEM from its first line to
+/// its last without any, since the same key is written with line breaks, with `\\n` or on one line.
+pub fn canonical(value: &[u8]) -> SecretBytes {
+    let find = |what: &[u8]| value.windows(what.len()).position(|w| w == what);
+    if let Some(start) = find(b"-----BEGIN")
+        && find(b"PRIVATE").is_some_and(|at| at > start)
+    {
+        let end = find(b"-----END").filter(|e| *e > start);
+        let key = &value[start..end.unwrap_or(value.len())];
+        let mut out = Vec::with_capacity(key.len());
+        let mut rest = key;
+        while let Some((first, after)) = rest.split_first() {
+            if let Some(after) = rest.strip_prefix(b"\\n") {
+                rest = after;
+                continue;
+            }
+            if !first.is_ascii_whitespace() {
+                out.push(*first);
+            }
+            rest = after;
+        }
+        return SecretBytes::new(out);
+    }
+    SecretBytes::new(value.trim_ascii().to_vec())
+}
+
 /// Seals what a scan of `source` (its handle) found to the workspace's public key.
 pub fn seal_found(
     source: &str,
@@ -120,6 +146,30 @@ mod tests {
             fingerprint: [7; 32],
             value: SecretBytes::new(value.to_vec()),
         }
+    }
+
+    #[test]
+    fn a_private_key_is_the_same_however_it_is_written() {
+        let (begin, end) = (
+            "-----BEGIN PRIV\u{41}TE KEY-----",
+            "-----END PRIV\u{41}TE KEY-----",
+        );
+        let forms = [
+            format!("{begin}\nMIIB\nCdEf\n{end}\n"),
+            format!("  {begin}\r\nMIIB\r\nCdEf\r\n{end}"),
+            format!("{begin}\\nMIIB\\nCdEf\\n{end}\\n"),
+            // As the scan sends it.
+            format!("{}MIIBCdEf", begin.replace(' ', "")),
+        ];
+        for form in &forms {
+            assert!(canonical(form.as_bytes()).expose() == canonical(forms[0].as_bytes()).expose());
+        }
+        assert!(canonical(b" a b\\n ").expose() == b"a b\\n");
+        assert!(
+            canonical(b"-----BEGIN CERTIFICATE-----\nMI")
+                .expose()
+                .contains(&b'\n')
+        );
     }
 
     #[test]

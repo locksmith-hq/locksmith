@@ -1,8 +1,12 @@
 # Locksmith secret scan for GitHub Actions
 
 Scans a repository for keys inside its own job. Locksmith gets no access to the code: the job reports the rule, the file,
-the line, the commit and a fingerprint for each key it finds, never the key or the code around it. There is no stored
-secret either: the job proves which repository it is with its GitHub OIDC identity.
+the line, the commit and a fingerprint for each key it finds, never the code around it. There is no stored secret either:
+the job proves which repository it is with its GitHub OIDC identity.
+
+To tell you which of your stored secrets leaked, the job also sends the keys it found, sealed in the job to your
+workspace's public key. The server that takes the report cannot open them; only the gateway can, which compares them and
+keeps none. A workspace can turn this off, and then no key leaves the job in any form.
 
 The job fails when it is sure of a key that nobody closed in the console, so with a required check it stops the merge.
 What only looks like a secret does not fail it. In a pull request, GitHub shows each finding on its line.

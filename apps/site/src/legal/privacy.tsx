@@ -155,9 +155,15 @@ export const PRIVACY: LegalDoc = {
           <ul className="legal-list">
             <li>Your account and workspace data: while your account and the workspace exist.</li>
             <li>
-              A deleted account or workspace: access ends at once. You can undo it for 30 days; after that we erase it.
-              Two things stay: what the workspace was billed, and its audit log, which then names you only by an
-              internal id.
+              A deleted workspace: access ends at once. An owner can undo it for 30 days; after that we erase it. What
+              it was billed and its audit log stay.
+            </li>
+            <li>
+              A deleted account: access ends at once, and each workspace where you are the only member is deleted with
+              it. You can undo it for 30 days; after that we erase your name, email, picture, devices and sign-in
+              methods. Audit logs then name you only by an internal id. A workspace you shared carries on without you
+              and keeps what you added to it, and an invite it has open to your address until that ends; an undo does
+              not bring you back to it, so ask for a new invite.
             </li>
             <li>
               Something you delete inside a workspace: it leaves every page and API at once and moves to a separate

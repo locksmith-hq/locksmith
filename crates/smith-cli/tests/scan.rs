@@ -78,6 +78,21 @@ fn generic_rule_and_no_vault() {
 }
 
 #[test]
+fn a_key_known_by_the_name_beside_it_is_found() {
+    let h = Home::new();
+    let r = Repo::new();
+    let key = "9f2c4e7a1b".repeat(4);
+    r.write(".env", &format!("# {key}\nGITEA_TOKEN={key}\n"));
+    r.write(
+        "docs.md",
+        "GITEA_TOKEN=your-token-1234567890abcdef1234567890\n",
+    );
+    let o = scan(&h, &r, &[]);
+    assert_eq!(s(&o.stdout).trim(), ".env:2: gitea-access-token");
+    assert!(!s(&o.stdout).contains(&key) && !s(&o.stderr).contains(&key));
+}
+
+#[test]
 fn staged_reads_the_index_and_gitignore_is_respected() {
     let (h, r) = ready();
     r.write("a.txt", SECRET);

@@ -8,6 +8,7 @@ use ls_core::ExitCode;
 use ls_ipc::{Client, Request, Response};
 use ls_redact::{Redactor, Secret};
 use serde_json::json;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -152,12 +153,12 @@ fn scannable(data: &[u8]) -> bool {
 /// Documentation-style tokens (`AKIAXXXX...`, `xoxb-your-token`) in `.env.example` and READMEs.
 /// shortcut: a word list on the matched token, so a real key containing one is missed
 /// (random keys essentially never do); tighten the rules in ls-hooks if this proves too loose.
-fn placeholder(rest: &str) -> bool {
-    let tok: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-        .collect::<String>()
-        .to_ascii_lowercase();
+fn placeholder(text: &[u8], at: &Range<usize>) -> bool {
+    let word = text[at.end..]
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        .count();
+    let tok = String::from_utf8_lossy(&text[at.start..at.end + word]).to_ascii_lowercase();
     [
         "xxxx",
         "example",
@@ -183,14 +184,14 @@ fn scan_bytes(src: &mut Source, path: &str, data: &[u8], out: &mut Vec<Finding>)
         });
     }
     let text = String::from_utf8_lossy(data);
-    for (rule, off) in ls_hooks::generic::find(&text) {
-        if rule != "private-key" && placeholder(&text[off..]) {
+    for hit in ls_hooks::rules::find(path, &text) {
+        if hit.rule != "private-key" && placeholder(text.as_bytes(), &hit.at) {
             continue;
         }
         out.push(Finding {
             path: path.into(),
-            line: line_of(text.as_bytes(), off),
-            name: rule.into(),
+            line: line_of(text.as_bytes(), hit.at.start),
+            name: hit.rule.into(),
             vault: false,
         });
     }

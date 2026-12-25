@@ -51,7 +51,7 @@ Neither prints a secret, a key's name, a header, a body or an address.
 | `smith import dotenv <file>` | Move the values of a `.env` file into the vault. |
 | `smith run -- <cmd>` | Run a command with project secrets in its environment; output is redacted. |
 | `smith env-template` | Print `KEY=` lines (names only) for the keys the binding lists, or for every key of the project and environment you name with `-p` and `-e`. |
-| `smith scan` | Scan files for vault secrets and well-known key formats (names only, never values). |
+| `smith scan` | Scan files for vault secrets and more than 300 key formats (names only, never values). |
 
 ## Sessions
 

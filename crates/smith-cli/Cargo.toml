@@ -69,6 +69,9 @@ signal-hook = "0.4.6"
 [dev-dependencies]
 # `smith ssh`: a stand-in gateway that checks and signs a login.
 ls-ssh = { path = "../ls-ssh", features = ["verify"] }
+sha2 = "0.11"
+# Opens what `smith scan --report` sealed, as the gateway does.
+ls-envelope = { path = "../ls-envelope", default-features = false }
 wiremock = { workspace = true }
 # Seals the values the stand-in server gives (`tests/run_server.rs`).
 ls-envelope = { path = "../ls-envelope", default-features = false }

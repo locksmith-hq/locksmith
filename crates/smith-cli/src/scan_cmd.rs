@@ -79,9 +79,9 @@ pub struct ScanArgs {
     /// Fail only on findings this sure; less sure ones are shown all the same (default: fail on everything shown).
     #[arg(long, value_enum, value_name = "LEVEL")]
     pub fail_on: Option<Least>,
-    /// In a GitHub Actions job of a repository added under Security > Sources: tell the workspace where keys were found,
-    /// never the keys (the source's handle, `lscan_...`). The vault is not opened. A scan of new commits that finds
-    /// nothing sends nothing.
+    /// In a GitHub Actions job of a repository added under Security > Sources: tell the workspace where keys were found
+    /// (the source's handle, `lscan_...`). The server never sees a key. The vault is not opened. A scan of new commits
+    /// that finds nothing sends nothing.
     #[arg(
         long,
         value_name = "SOURCE",
@@ -89,6 +89,11 @@ pub struct ScanArgs {
         requires = "control_plane_url"
     )]
     pub report: Option<String>,
+    /// Send the found keys along, sealed to the workspace's key with this SHA-256, so its gateway can tell which stored
+    /// secret each one is. The console writes it into the workflow. Without it, or when the server has another key, no
+    /// key leaves the job.
+    #[arg(long, value_name = "SHA256", requires = "report")]
+    pub seal_key: Option<String>,
     /// The server to report to (`https`, or `http` on loopback only).
     #[arg(long, env = ls_connector::CONTROL_PLANE_ENV)]
     pub control_plane_url: Option<String>,
@@ -111,7 +116,8 @@ pub struct Finding {
     pub agent: Option<&'static str>,
 }
 
-/// A finding with what was found. Only a fingerprint of it, made for the workspace, leaves this process. No `Debug`.
+/// A finding with what was found. It leaves this process only sealed to the workspace's key; what
+/// the server sees is a fingerprint. No `Debug`.
 struct Found {
     finding: Finding,
     /// From the top of the repository.
@@ -534,37 +540,45 @@ fn annotation(f: &Finding, fails: bool) -> String {
 fn report(
     server: &str,
     source: &str,
+    seal_key: Option<&str>,
     found: &mut Vec<Found>,
 ) -> Result<Result<ls_connector::ScanReported, String>, Fail> {
     let later = |e: ls_connector::Error| match e.kind {
         ls_connector::ErrorKind::Usage => Err(Fail::from(e)),
         ls_connector::ErrorKind::Failure => Ok(Err(e.message)),
     };
-    let job = match ls_connector::scan_job(server, source) {
+    let job = match ls_connector::scan_job(server, source, seal_key) {
         Ok(job) => job,
         Err(e) => return later(e),
     };
+    if job.other_seal_key {
+        eprintln!(
+            "smith: the server's key is not the one this workflow names, so the found keys were not sent to be \
+             compared with the stored secrets. If the workspace has a new key, copy the workflow again from Security > \
+             Sources in the console"
+        );
+    }
     let ignore = Ignore::paths(&job.ignore_paths);
     found.retain(|f| {
         !job.rules_off.contains(&f.finding.name) && !ignore.covers(&f.within, &f.finding.name)
     });
     let prints: Vec<String> = found.iter().map(|f| job.fingerprint(&f.value)).collect();
-    let mut keys: Vec<ls_connector::ScanFinding> = Vec::new();
+    let mut keys: Vec<ls_connector::FoundKey> = Vec::new();
     let mut known: HashMap<&str, usize> = HashMap::new();
     let mut surest: Vec<Confidence> = Vec::new();
     for (f, print) in found.iter().zip(&prints) {
         if let Some(at) = known.get(print.as_str()) {
-            keys[*at].places += 1;
+            keys[*at].finding.places += 1;
             // Named by its surest place: a key in a test can be in use elsewhere.
             if f.finding.confidence > surest[*at] {
                 surest[*at] = f.finding.confidence;
-                keys[*at].confidence = word(f.finding.confidence);
+                keys[*at].finding.confidence = word(f.finding.confidence);
             }
             continue;
         }
         known.insert(print, keys.len());
         surest.push(f.finding.confidence);
-        keys.push(ls_connector::ScanFinding {
+        let finding = ls_connector::ScanFinding {
             fingerprint: print.clone(),
             rule: f.finding.name.clone(),
             path: f.within.clone(),
@@ -572,9 +586,13 @@ fn report(
             commit: f.finding.commit.clone(),
             places: 1,
             confidence: word(f.finding.confidence),
+        };
+        keys.push(ls_connector::FoundKey {
+            finding,
+            value: f.value.clone(),
         });
     }
-    let reported = match ls_connector::scan_report(server, source, &keys) {
+    let reported = match ls_connector::scan_report(server, source, &job, &keys) {
         Ok(r) => r,
         Err(e) => return later(e),
     };
@@ -672,7 +690,7 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
     if let (Some(source), Some(server)) = (&a.report, &a.control_plane_url)
         && !(new_commits && found.is_empty())
     {
-        match report(server, source, &mut found) {
+        match report(server, source, a.seal_key.as_deref(), &mut found) {
             Ok(Ok(r)) => reported = Some(r),
             Ok(Err(why)) => eprintln!("smith: not reported: {why}"),
             Err(e) => refused = Some(e),

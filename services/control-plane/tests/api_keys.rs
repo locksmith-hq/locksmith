@@ -9,6 +9,7 @@ use common::people::{Call, Person, Reply, World};
 use ls_control_plane::app;
 use ls_control_plane::authz::key_access::{Rule, rule_of};
 use ls_control_plane::authz::routes::{Need, need_of};
+use ls_control_plane::db::sql;
 use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -597,4 +598,27 @@ async fn making_a_key_takes_a_code_and_a_found_one_can_be_ended_by_anyone() {
     // Again: the same answer, and nobody is told twice.
     report(&key.text).await;
     assert!(outbox.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_hold_on_changes_stops_a_key_from_changing_but_not_from_reading() {
+    let w = World::start().await;
+    let alice = w.person("alice").await;
+    let key = full(&w, "alice", alice.org).await;
+    sql::query(
+        "INSERT INTO workspace_holds (org_id, key, stops, reason, placed_by) \
+         VALUES ($1, 'billing.suspension', ARRAY['changes'], 'under review', 'service:control_plane')",
+    )
+    .bind(alice.org)
+    .execute(&mut w.pg.admin().await)
+    .await
+    .unwrap();
+    // The API keeps a workspace's holds for a few seconds.
+    tokio::time::sleep(std::time::Duration::from_millis(5_200)).await;
+    let refused = key
+        .on(&w)
+        .post("/v1/projects", json!({ "name": "shop" }))
+        .await;
+    assert_eq!(refused.status, StatusCode::LOCKED, "{:?}", refused.body);
+    key.on(&w).get("/v1/projects").await.expect(StatusCode::OK);
 }

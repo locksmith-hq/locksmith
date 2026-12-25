@@ -332,7 +332,8 @@ pub(crate) async fn tell(
     let Some(mailer) = state.mailer() else {
         return;
     };
-    let to: Result<Option<(Option<String>, Option<String>)>, sql::Error> = state
+    type Address = (Option<String>, Option<String>);
+    let to: Result<Option<Address>, sql::Error> = state
         .db()
         .with_account(user_id, move |c| {
             Box::pin(async move {

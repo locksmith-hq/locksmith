@@ -190,8 +190,8 @@ export function DeleteAccount({ say }: { say: (note: string) => void }) {
         confirmLabel="Delete account"
         confirmText={confirm}
       >
-        You lose access at once, on every device. Export any secrets you still need first, with smith export
-        --workspace.
+        You lose access at once, on every device. Export any secrets you still need first, with{" "}
+        <code className="whitespace-nowrap">smith export --workspace</code>.
         {it && it.workspaces.length > 0 && <Outcomes workspaces={it.workspaces} />}
       </ConfirmDialog>
     </Card>

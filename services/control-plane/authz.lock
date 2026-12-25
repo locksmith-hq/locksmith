@@ -133,6 +133,16 @@ agents.others (Reserved)
   check api/agent_approvals.rs 1
   check api/workload_identities.rs 2
 
+service_accounts.manage (Reserved)
+  route create_service_account
+  route delete_service_account
+  route get_service_account
+  route list_service_accounts
+  route pause_service_account
+  route rename_service_account
+  route resume_service_account
+  check api/service_accounts.rs 6
+
 mcp.rules (Grantable)
   route update_mcp_tool_setting
   field McpServer: header, secret_id, secret_version, template

@@ -124,6 +124,40 @@ fn kinds(ledger: &[(String, String, Option<String>, String)], kind: &str) -> usi
     ledger.iter().filter(|e| e.0 == kind).count()
 }
 
+/// A notice names the service account that acted, and says what it was once the account is gone.
+#[tokio::test]
+async fn a_notice_names_the_service_account_that_acted() {
+    let Setup { w, bob, .. } = setup().await;
+    let as_bob = || w.as_("bob").org(bob.org);
+    let mut last = Uuid::nil();
+    for name in ["deploy", "gone"] {
+        let made = as_bob()
+            .post("/v1/service-accounts", json!({ "name": name }))
+            .await
+            .expect(StatusCode::CREATED);
+        last = made.body["id"].as_str().unwrap().parse().unwrap();
+        let event = audit::agents_paused(Actor::ServiceAccount(last), bob.org, true);
+        ledger(&w, bob.org, event).await;
+    }
+    as_bob()
+        .delete(&format!("/v1/service-accounts/{last}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let page = inbox(&w, "bob").await;
+    let mut names: Vec<&str> = items(&page)
+        .iter()
+        .filter(|i| i["payload"]["actor"]["type"] == "service")
+        .inspect(|i| {
+            let name = i["payload"]["actor"]["name"].as_str().unwrap();
+            let body = i["body"].as_str().unwrap();
+            assert!(body.contains(name), "{body}");
+        })
+        .map(|i| i["payload"]["actor"]["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["A service account", "deploy"], "{page}");
+}
+
 #[tokio::test]
 async fn a_pause_reaches_the_owners_inbox_and_email_with_the_same_words_and_nobody_else() {
     let Setup { w, outbox, bob, .. } = setup().await;

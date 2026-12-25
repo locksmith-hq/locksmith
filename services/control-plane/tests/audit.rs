@@ -1542,6 +1542,18 @@ async fn audit_read_api_filters() {
         .await
         .unwrap();
 
+    // What a service account did, as the ledger holds it.
+    let account = Some(json!({ "name": "deploy" }));
+    let account = made(dev(&f.app, "POST", "/v1/service-accounts", a, account).await);
+    let event =
+        ls_control_plane::audit::agents_paused(ls_audit::Actor::ServiceAccount(account), a, true);
+    f.pg.app_db(PoolSettings::default())
+        .with_org(a, move |c| {
+            Box::pin(async move { ls_control_plane::audit::append(c, a, &event).await })
+        })
+        .await
+        .unwrap();
+
     // The events the creates above appended come first; read what the filters return.
     let kinds = async |q: &str| -> Vec<String> {
         let r = dev(&f.app, "GET", &format!("/v1/audit/events?{q}"), a, None).await;
@@ -1562,6 +1574,12 @@ async fn audit_read_api_filters() {
         ["auth.sign_in", "relay.denied"]
     );
     assert_eq!(kinds("actor_type=user").await, ["auth.sign_in"]);
+    let by_account = kinds("actor_type=serviceaccount").await;
+    assert_eq!(by_account, ["agents.paused"]);
+    assert_eq!(
+        kinds(&format!("actor=serviceaccount:{account}")).await,
+        by_account
+    );
     assert_eq!(
         kinds(&format!("actor=agent:{agent}&result=failed")).await,
         ["relay.denied"]
@@ -1603,7 +1621,12 @@ async fn audit_read_api_filters() {
     // `workspace`; they combine with the other filters.
     assert_eq!(
         kinds("category=gateway").await,
-        ["relay.denied", "relay.attempt"]
+        [
+            "agents.paused",
+            "service_account.created",
+            "relay.denied",
+            "relay.attempt"
+        ]
     );
     assert_eq!(
         kinds("category=workspace&kind=auth.*").await,

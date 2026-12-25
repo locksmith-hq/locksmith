@@ -209,6 +209,11 @@ const KIND_LABEL: Record<string, string> = {
   "agents.resumed": "Agents resumed",
   "workspace.held": "Workspace activity paused",
   "workspace.released": "Workspace activity resumed",
+  "service_account.created": "Service account created",
+  "service_account.renamed": "Service account renamed",
+  "service_account.paused": "Service account paused",
+  "service_account.resumed": "Service account resumed",
+  "service_account.deleted": "Service account deleted",
   "workload.login": "Machine signed in",
   "access_grant.given": "Secret access given",
   "access_grant.changed": "Secret access changed",
@@ -273,6 +278,7 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
   ["Bindings", ["binding.*"], "gateway"],
   ["Policies", ["policy.*", "production_access.*"], "gateway"],
   ["Machines", ["workload.*", "workload_identity.*"], "gateway"],
+  ["Service accounts", ["service_account.*"], "gateway"],
   ["Sign-ins", ["auth.*"], "workspace"],
   ["Certificates", ["certificate_authority.*", "certificate.*"], "workspace"],
   [
@@ -300,9 +306,10 @@ const OUTCOMES: [label: string, result: "ok" | "failed" | "pending"][] = [
   ["Refused or failed", "failed"],
   ["In progress", "pending"],
 ];
-const ACTOR_TYPES: [label: string, type: "user" | "agent" | "service"][] = [
+const ACTOR_TYPES: [label: string, type: "user" | "agent" | "serviceaccount" | "service"][] = [
   ["Users", "user"],
   ["Agents", "agent"],
+  ["Service accounts", "serviceaccount"],
   ["Locksmith", "service"],
 ];
 const AGENT_TYPES = AGENT_TYPE;

@@ -47,18 +47,14 @@
         "when": "Code",
         "subject": "Your Locksmith code",
         "action": "Open in Locksmith",
+        "code": "042917",
         "workspace": "Your account",
         "product": "Security code",
         "icon": null,
         "tone": "brand",
         "title": "Your Locksmith code",
-        "body": "Enter 042917 in Locksmith to confirm it is you. It works for 10 minutes.",
-        "rows": [
-          [
-            "Code",
-            "042917"
-          ]
-        ],
+        "body": "Enter this code in Locksmith to confirm it is you. It works for 10 minutes.",
+        "rows": [],
         "href": null,
         "footer": "Locksmith sent this because someone signed in with your account or changed a setting that needs a code. If it was not you, change your password and tell your workspace admin."
       }

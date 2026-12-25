@@ -4,14 +4,14 @@
 //   npm run templates -w @locksmith/emails
 import { render } from "@react-email/components";
 import { createElement as h } from "react";
-import { Action, Details, Eyebrow, Layout, Paragraph, Title } from "./brand.js";
+import { Action, Code, Details, Eyebrow, Layout, Paragraph, Title } from "./brand.js";
 
 /** How loud the line above the title is: `urgent` needs someone now, `warning` may need someone. */
 export type NotificationTone = "brand" | "warning" | "urgent";
 export const NOTIFICATION_TONES: readonly NotificationTone[] = ["brand", "warning", "urgent"];
 
 export interface NotificationEmailProps {
-  /** The workspace's name, beside the logo. */
+  /** The workspace's name. Only the plain-text form starts with it: here a row says it where it matters. */
   workspace: string;
   /** The product area, above the title. */
   product: string;
@@ -19,8 +19,12 @@ export interface NotificationEmailProps {
   icon?: "shield" | null;
   tone: NotificationTone;
   title: string;
-  /** One or two sentences; also the line an inbox shows next to the subject. */
+  /** One or two sentences; also the line an inbox shows next to the subject, after the code when there is one. */
   body: string;
+  /** A one-time code, shown large under the body. */
+  code?: string | null;
+  /** The line an inbox shows next to the subject, when it is not the body. */
+  preview?: string;
   /** The facts of the event, as label and value. */
   rows: readonly (readonly [string, string])[];
   /** Where the button goes, or null for no button. */
@@ -34,10 +38,11 @@ export interface NotificationEmailProps {
 export function NotificationEmail(p: NotificationEmailProps) {
   return h(
     Layout,
-    { preview: p.body, tag: p.workspace, footer: p.footer },
+    { preview: p.preview ?? (p.code ? `${p.code} is your code. ${p.body}` : p.body), footer: p.footer },
     h(Eyebrow, { tone: p.tone, icon: p.icon ?? null }, p.product),
     h(Title, null, p.title),
     h(Paragraph, null, p.body),
+    p.code ? h(Code, null, p.code) : null,
     h(Details, { rows: p.rows }),
     p.href ? h(Action, { href: p.href }, p.action ?? "Open in Locksmith") : null,
   );

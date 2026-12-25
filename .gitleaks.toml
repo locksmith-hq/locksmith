@@ -19,3 +19,8 @@ regexes = ['''[0-9a-f]{7}\.\.[0-9a-f]{7}''']
 description = "Cargo.lock holds only crate names, versions, sources and checksums: the generic rule reads the crate after `crypto_secretbox` (curve25519-dalek) as a key."
 targetRules = ["generic-api-key"]
 paths = ['''(^|/)Cargo\.lock$''']
+
+[[allowlists]]
+description = "The key formats `smith scan` looks for: patterns, not keys. One begins with the fixed text every such key has."
+targetRules = ["aws-amazon-bedrock-api-key-short-lived"]
+paths = ['''^crates/ls-hooks/src/rules\.json$''']

@@ -58,11 +58,12 @@ Your own key stops when you leave the workspace. For a pipeline or a server, use
 **service account**: it belongs to the workspace, so it goes on working whoever leaves. Owners and admins manage them.
 
 1. Open **Administration > Service accounts** and select the account, or make one.
-2. Under **API access**, select **Change access** and choose what its keys may do.
+2. Under **API access**, select **Change access** and choose what it may do.
 3. Under **API keys**, select **New API key** and copy the key. It is shown once.
 
-The access is set on the account, and all its keys have it. A new account can do nothing. You choose the levels in the
-table above, for all projects or for chosen ones. Changing the access counts from the next request of every key.
+The access is set on the account: all its keys have it, and so does a job that signs in with an OIDC trust. A new
+account can do nothing. You choose the levels in the table above, for all projects or for chosen ones. Changing the
+access counts from the next request.
 
 - An account changes secrets in production and restricted environments only when you allow it.
 - Where a change needs approval, the account's change waits until a user approves it. The answer is `403` with the type
@@ -72,7 +73,7 @@ table above, for all projects or for chosen ones. Changing the access counts fro
   agent access. It never touches the agents your users connected.
 - The workspace's [IP allowlist](../sign-in/ip-allowlist.md) does not cover these keys, because a pipeline rarely has an
   office address. A key works from anywhere unless you give it allowed addresses of its own, so set them when you can.
-- Pausing the account stops its keys until you resume it. Deleting it ends them.
+- Pausing the account stops its keys and signed-in jobs until you resume it. Deleting it ends them.
 - Its keys last a year unless you choose less, and it can have 10. Setting a limit for users' keys, or turning them off,
   does not change them.
 

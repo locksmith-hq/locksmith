@@ -26,7 +26,9 @@ use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
 pub mod identity;
+mod service_account;
 mod workload;
+pub use service_account::*;
 pub use workload::*;
 mod scan;
 pub use scan::*;
@@ -40,8 +42,9 @@ pub const CONTROL_PLANE_ENV: &str = "LOCKSMITH_CONTROL_PLANE_URL";
 pub const GATEWAY_ENV: &str = "LOCKSMITH_GATEWAY_URL";
 /// State file name under the config dir.
 pub const STATE_FILE: &str = "agent.json";
-/// Largest response read from the gateway or control plane (gateway caps upstream at 10 MiB).
-const MAX_RESPONSE: u64 = 12 * 1024 * 1024;
+/// Largest response read from the gateway or control plane. The gateway caps an upstream answer at 10 MiB, which is 14 in
+/// base64, and as text grows with every character JSON escapes.
+const MAX_RESPONSE: u64 = 24 * 1024 * 1024;
 /// Request headers a caller may not set on a relayed request: the gateway injects the credential,
 /// so a caller-supplied one is either a leak or a confused-deputy attempt.
 pub const CREDENTIAL_HEADERS: &[&str] = &["authorization", "proxy-authorization", "cookie"];
@@ -579,6 +582,11 @@ pub fn grants(st: &State) -> Result<Value> {
                     {
                         row["public_id"] = p.into();
                     }
+                    for name in ["project", "environment"] {
+                        if let Some(n) = r.get(name).filter(|n| n.is_string()) {
+                            row[name] = n.clone();
+                        }
+                    }
                     // A version number only: anything else the server put there is dropped.
                     if let Some(v) = r.get("current_version").and_then(Value::as_u64) {
                         row["current_version"] = v.into();
@@ -694,7 +702,8 @@ pub enum RelayBody {
 /// One relayed upstream request. Carries no credential: the gateway injects it.
 pub struct RelayRequest {
     pub secret_id: String,
-    pub version: u32,
+    /// The gateway uses the newest when absent.
+    pub version: Option<u32>,
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
@@ -750,11 +759,13 @@ pub fn relay(st: &State, req: RelayRequest) -> Result<RelayOutput> {
     let secret_id = uuid_like(&req.secret_id)?;
     let mut body = json!({
         "secret_id": secret_id,
-        "version": req.version,
         "method": req.method,
         "url": req.url,
         "headers": req.headers,
     });
+    if let Some(version) = req.version {
+        body["version"] = version.into();
+    }
     match req.body {
         Some(RelayBody::Text(s)) => body["body"] = s.into(),
         Some(RelayBody::Bytes(b)) => match String::from_utf8(b) {
@@ -1287,7 +1298,7 @@ mod tests {
     fn relay_of(body: Option<RelayBody>) -> RelayRequest {
         RelayRequest {
             secret_id: SECRET_ID.into(),
-            version: 1,
+            version: Some(1),
             method: "POST".into(),
             url: "https://api.example.com/".into(),
             headers: vec![],

@@ -300,7 +300,7 @@ fn relay_args(args: &Value) -> Result<RelayRequest, ls_connector::Error> {
     };
     Ok(RelayRequest {
         secret_id,
-        version,
+        version: Some(version),
         method,
         url: url.to_owned(),
         headers,
@@ -552,7 +552,7 @@ mod tests {
         let r = relay_args(&json!({"secret_id": ID, "url": "https://a.example/",
             "method": "post", "headers": {"x-a": "b"}, "body": "{}"}))
         .unwrap();
-        assert_eq!((r.version, r.method.as_str()), (1, "POST"));
+        assert_eq!((r.version, r.method.as_str()), (Some(1), "POST"));
         assert_eq!(r.headers, [("x-a".to_owned(), "b".to_owned())]);
     }
 }

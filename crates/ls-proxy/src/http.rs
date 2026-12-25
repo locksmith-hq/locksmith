@@ -337,6 +337,77 @@ pub fn parse_route(target: &str) -> Option<(String, String)> {
     Some((host, path))
 }
 
+/// One whole request, for a caller that passes it on itself.
+pub struct Request {
+    pub method: String,
+    /// Path and query, as sent.
+    pub target: String,
+    pub headers: Vec<(String, Vec<u8>)>,
+    pub body: Vec<u8>,
+}
+
+/// Reads one request with a body of at most `max` bytes. `Err(status)` means answer with that status.
+pub fn read_request<S: Read + Write>(c: &mut S, max: usize) -> io::Result<Result<Request, u16>> {
+    let (head, mut raw) = match read_head(c)? {
+        Ok(h) => h,
+        Err(status) => return Ok(Err(status)),
+    };
+    let chunked = head.count("transfer-encoding") > 0;
+    let lengths = head.count("content-length");
+    if chunked
+        && (lengths > 0
+            || head.count("transfer-encoding") > 1
+            || !head
+                .header("transfer-encoding")
+                .is_some_and(|v| v.eq_ignore_ascii_case(b"chunked")))
+        || lengths > 1
+    {
+        return Ok(Err(400));
+    }
+    let length = match head.header("content-length") {
+        None => 0,
+        Some(v) => match std::str::from_utf8(v).ok().and_then(|v| v.parse().ok()) {
+            Some(n) => n,
+            None => return Ok(Err(400)),
+        },
+    };
+    if length > max as u64 {
+        return Ok(Err(413));
+    }
+    let mut body = Framer::new(chunked, length, true);
+    if !body.done()
+        && raw.is_empty()
+        && head
+            .header("expect")
+            .is_some_and(|v| v.eq_ignore_ascii_case(b"100-continue"))
+    {
+        c.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+    }
+    let mut buf = [0u8; 8192];
+    loop {
+        if body.feed(&raw).is_err() {
+            return Ok(Err(400));
+        }
+        if body.decoded.len() > max {
+            return Ok(Err(413));
+        }
+        if body.done() {
+            break;
+        }
+        let n = c.read(&mut buf)?;
+        if n == 0 {
+            return Ok(Err(400));
+        }
+        raw = buf[..n].to_vec();
+    }
+    Ok(Ok(Request {
+        method: head.method,
+        target: head.path,
+        headers: head.headers,
+        body: body.decoded,
+    }))
+}
+
 fn reply(c: &mut dyn Io, status: u16, msg: &str) -> io::Result<()> {
     write!(
         c,
@@ -1055,6 +1126,51 @@ mod tests {
         assert!(
             !valid_host("a..b") && !valid_host("-a") && !valid_host("a:0") && valid_host("a:1")
         );
+    }
+
+    /// What a client sent, and what it was told while it was sending.
+    struct Client(std::io::Cursor<Vec<u8>>, Vec<u8>);
+    impl Read for Client {
+        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+            self.0.read(b)
+        }
+    }
+    impl Write for Client {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.1.write(b)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_whole_request_is_read_and_an_unclear_or_large_one_refused() {
+        let read = |raw: &str| {
+            let mut c = Client(std::io::Cursor::new(raw.into()), Vec::new());
+            read_request(&mut c, 8).unwrap()
+        };
+        let body = |raw: &str| read(raw).map(|r| r.body);
+        assert_eq!(body("GET /a?b HTTP/1.1\r\n\r\n"), Ok(vec![]));
+        let post = |h: &str| body(&format!("POST / HTTP/1.1\r\n{h}"));
+        assert_eq!(post("Content-Length: 2\r\n\r\nhi"), Ok(b"hi".to_vec()));
+        let chunked = "Transfer-Encoding: chunked\r\n";
+        assert_eq!(
+            post(&format!("{chunked}\r\n2\r\nhi\r\n0\r\n\r\n")),
+            Ok(b"hi".to_vec())
+        );
+        assert_eq!(
+            post(&format!("{chunked}\r\n9\r\n123456789\r\n0\r\n\r\n")),
+            Err(413)
+        );
+        assert_eq!(post("Content-Length: 9\r\n\r\n123456789"), Err(413));
+        assert_eq!(post("Content-Length: 5\r\n\r\nhi"), Err(400));
+        assert_eq!(post("Content-Length: x\r\n\r\n"), Err(400));
+        assert_eq!(
+            post(&format!("Content-Length: 2\r\n{chunked}\r\nhi")),
+            Err(400)
+        );
+        assert_eq!(post("Transfer-Encoding: gzip\r\n\r\nhi"), Err(400));
     }
 
     #[test]

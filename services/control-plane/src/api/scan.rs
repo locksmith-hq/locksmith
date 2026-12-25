@@ -589,6 +589,17 @@ macro_rules! finding_cols {
     };
 }
 
+/// The stored secrets whose current version has the value of the finding `f`.
+macro_rules! in_use {
+    () => {
+        "SELECT k.project_id, k.environment_id, m.secret_id, m.version \
+         FROM secret_marks m JOIN secrets k ON k.org_id = m.org_id AND k.id = m.secret_id \
+         WHERE m.org_id = f.org_id AND m.mark = f.mark AND m.key_id = f.mark_key_id \
+           AND NOT EXISTS (SELECT 1 FROM secret_versions n \
+               WHERE n.org_id = m.org_id AND n.secret_id = m.secret_id AND n.version > m.version)"
+    };
+}
+
 /// The most stored secrets named for one finding.
 const MAX_MATCHES: usize = 20;
 
@@ -1236,6 +1247,62 @@ async fn compare(
             })
         })
         .await;
+    let recorded = state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move { record_in_use(c, org_id).await })
+        })
+        .await;
+    if recorded.is_err() {
+        failed("not_recorded");
+    }
+}
+
+/// The most findings one report records as a secret in use. The next report goes on.
+const MAX_RECORDED: i64 = 100;
+
+/// Records once in the audit log each open finding that is the value a stored secret has now. The whole workspace's
+/// are looked at: this report may have marked a stored secret that another repository's finding is.
+async fn record_in_use(c: &mut PgConnection, org_id: Uuid) -> Result<(), ApiError> {
+    // Reports of two jobs take turns, so neither records what the other did.
+    sql::query("SELECT 1 FROM scan_settings FOR UPDATE")
+        .execute(&mut *c)
+        .await?;
+    sql::query(concat!(
+        "UPDATE scan_findings f SET in_use = false WHERE f.in_use AND NOT EXISTS (",
+        in_use!(),
+        ")"
+    ))
+    .execute(&mut *c)
+    .await?;
+    let found: Vec<(Uuid, Uuid, Uuid, Uuid, Uuid, i32)> = sql::query_as(concat!(
+        "WITH now_in_use AS ( \
+             UPDATE scan_findings SET in_use = true WHERE id IN ( \
+                 SELECT f.id FROM scan_findings f WHERE f.state = 'open' AND NOT f.in_use AND EXISTS (",
+        in_use!(),
+        ") ORDER BY f.id LIMIT $1) \
+             RETURNING id, org_id, source_id, mark, mark_key_id) \
+         SELECT f.source_id, f.id, m.project_id, m.environment_id, m.secret_id, m.version \
+         FROM now_in_use f CROSS JOIN LATERAL (",
+        in_use!(),
+        " ORDER BY m.secret_id LIMIT $2) m ORDER BY f.id, m.secret_id"
+    ))
+    .bind(MAX_RECORDED)
+    .bind(MAX_MATCHES as i64)
+    .fetch_all(&mut *c)
+    .await?;
+    for (source_id, finding_id, project_id, environment_id, secret_id, version) in found {
+        let facts = audit::StoredSecretFacts {
+            source_id,
+            finding_id,
+            project_id,
+            environment_id,
+            secret_id,
+            version,
+        };
+        audit::append(c, org_id, &audit::scan_stored_secret_found(&facts)).await?;
+    }
+    Ok(())
 }
 
 async fn keep_marks(

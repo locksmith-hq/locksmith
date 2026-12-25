@@ -3,6 +3,7 @@ import type { ScanFinding } from "@locksmith/control-plane-client";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { paid, registerPaid } from "../paid";
 import { setPermissions } from "../permissions";
 
 const finding = (n: number, more: Partial<ScanFinding> = {}): ScanFinding => ({
@@ -472,4 +473,17 @@ test("comparing with stored secrets is on until it is turned off, and only that 
   // Files copied before do not name the key, so the next step is said.
   await user.click(compare);
   await waitFor(() => expect(say).toHaveBeenLastCalledWith(expect.stringContaining("Copy each workflow file")));
+});
+
+test("a build that rotates leaked secrets adds its setting beside comparing", async () => {
+  api = { getScanSettings: async () => ({ rules_off: [], ignore_paths: [], match_stored: false }) };
+  registerPaid({
+    pages: { "scan/rotate": ({ comparing }: { comparing: boolean }) => <p>Rotates, comparing {String(comparing)}</p> },
+  });
+  try {
+    open("rules");
+    expect(await screen.findByText("Rotates, comparing false")).toBeInTheDocument();
+  } finally {
+    delete paid.pages["scan/rotate"];
+  }
 });

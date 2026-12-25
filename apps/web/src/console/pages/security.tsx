@@ -28,6 +28,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Empty, Head, Icon, Switch, When, plural, type PageProps, type Pages } from "../kit";
 import { useLive } from "../live-updates";
 import { Modal, ModalBody, ModalClose, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
+import { paid } from "../paid";
 import { can } from "../permissions";
 import RULES from "./scan-rules.json";
 import {
@@ -632,6 +633,8 @@ function Rules({ say }: PageProps) {
       .sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
     const page = Math.min(at.page, Math.max(1, Math.ceil(found.length / at.size)));
     const locked = !manages() || busy;
+    // Rotating a leaked secret by itself is not in the open build: its row comes from a build that has it.
+    const Rotate = paid.pages["scan/rotate"];
     body = (
       <>
         <Card variant="panel" className="panel block mb-6" role="region" aria-labelledby="sc-stored">
@@ -654,6 +657,7 @@ function Rules({ say }: PageProps) {
               }
             />
           </SettingRow>
+          {Rotate && <Rotate say={say} comparing={saved.match_stored !== false} />}
         </Card>
         <div className="sc-filters">
           <InputGroup className="h-8 w-full sm:w-64">

@@ -376,6 +376,9 @@ pub mod kind {
     pub const SCAN_SOURCE_REMOVED: Code = Code::new("scan.source_removed");
     pub const SCAN_FINDING_DECIDED: Code = Code::new("scan.finding_decided");
     pub const SCAN_SETTINGS_CHANGED: Code = Code::new("scan.settings_changed");
+    /// A key a scan found is the current value of a stored secret. Targets the secret and records `scan_source_id`,
+    /// `finding_id`, `project_id`, `environment_id`, `secret_id` and `version`. Never where it is.
+    pub const SCAN_STORED_SECRET_FOUND: Code = Code::new("scan.stored_secret_found");
     /// A connection to another system (secrets-provider integrations) was added, changed or removed. Targets the
     /// org and records `project_id`, `connection_id` and `provider`; never a sign-in value or the secrets it names.
     pub const INTEGRATION_CONNECTION_CREATED: Code = Code::new("integration.connection_created");
@@ -739,6 +742,7 @@ pub mod kind {
         SCAN_SOURCE_REMOVED,
         SCAN_FINDING_DECIDED,
         SCAN_SETTINGS_CHANGED,
+        SCAN_STORED_SECRET_FOUND,
         INTEGRATION_CONNECTION_CREATED,
         INTEGRATION_CONNECTION_CHANGED,
         INTEGRATION_CONNECTION_DELETED,

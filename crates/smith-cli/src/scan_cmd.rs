@@ -74,8 +74,9 @@ pub struct ScanArgs {
     /// Fail only on findings this sure; less sure ones are shown all the same (default: fail on everything shown).
     #[arg(long, value_enum, value_name = "LEVEL")]
     pub fail_on: Option<Least>,
-    /// In a GitHub Actions job of a repository added under Security > Sources: tell the workspace where keys were found,
-    /// never the keys (the source's handle, `lscan_...`). The vault is not opened. A scan of new commits that finds
+    /// In a GitHub Actions job of a repository added under Security > Sources: tell the workspace where keys were found
+    /// (the source's handle, `lscan_...`). The server never sees a key: a workspace that compares them with its stored
+    /// secrets gets them sealed for the gateway. The vault is not opened. A scan of new commits that finds
     /// nothing sends nothing.
     #[arg(
         long,
@@ -104,7 +105,8 @@ pub struct Finding {
     pub commit: Option<String>,
 }
 
-/// A finding with what was found. Only a fingerprint of it, made for the workspace, leaves this process. No `Debug`.
+/// A finding with what was found. It leaves this process only sealed to the workspace's key; what
+/// the server sees is a fingerprint. No `Debug`.
 struct Found {
     finding: Finding,
     /// From the top of the repository.
@@ -460,22 +462,22 @@ fn report(
         !job.rules_off.contains(&f.finding.name) && !ignore.covers(&f.within, &f.finding.name)
     });
     let prints: Vec<String> = found.iter().map(|f| job.fingerprint(&f.value)).collect();
-    let mut keys: Vec<ls_connector::ScanFinding> = Vec::new();
+    let mut keys: Vec<ls_connector::FoundKey> = Vec::new();
     let mut known: HashMap<&str, usize> = HashMap::new();
     let mut surest: Vec<Confidence> = Vec::new();
     for (f, print) in found.iter().zip(&prints) {
         if let Some(at) = known.get(print.as_str()) {
-            keys[*at].places += 1;
+            keys[*at].finding.places += 1;
             // Named by its surest place: a key in a test can be in use elsewhere.
             if f.finding.confidence > surest[*at] {
                 surest[*at] = f.finding.confidence;
-                keys[*at].confidence = word(f.finding.confidence);
+                keys[*at].finding.confidence = word(f.finding.confidence);
             }
             continue;
         }
         known.insert(print, keys.len());
         surest.push(f.finding.confidence);
-        keys.push(ls_connector::ScanFinding {
+        let finding = ls_connector::ScanFinding {
             fingerprint: print.clone(),
             rule: f.finding.name.clone(),
             path: f.within.clone(),
@@ -483,9 +485,13 @@ fn report(
             commit: f.finding.commit.clone(),
             places: 1,
             confidence: word(f.finding.confidence),
+        };
+        keys.push(ls_connector::FoundKey {
+            finding,
+            value: f.value.clone(),
         });
     }
-    let reported = match ls_connector::scan_report(server, source, &keys) {
+    let reported = match ls_connector::scan_report(server, source, &job, &keys) {
         Ok(r) => r,
         Err(e) => return later(e),
     };

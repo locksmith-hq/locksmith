@@ -1,5 +1,13 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { createCookieAuth, csrfFetch, NOT_STARTED, SIGN_OUT_UNFINISHED, WAKE_WAIT_MS } from "./auth";
+import {
+  createAuth,
+  createCookieAuth,
+  csrfFetch,
+  hasCookieSession,
+  NOT_STARTED,
+  SIGN_OUT_UNFINISHED,
+  WAKE_WAIT_MS,
+} from "./auth";
 
 const ISS = "http://localhost:8180/realms/locksmith";
 const json = (b: unknown, status = 200) =>
@@ -245,4 +253,11 @@ test("a session the API could not end is not handed to the issuer's logout", asy
   logout = () => json({}, 401);
   await mk().signOut();
   expect(nav).toHaveLength(1);
+});
+
+test("the console knows whether the API keeps its session", () => {
+  mk();
+  expect(hasCookieSession()).toBe(true);
+  createAuth({ issuer: ISS, clientId: "locksmith-web", redirectUri: "http://localhost:3000/" });
+  expect(hasCookieSession()).toBe(false);
 });

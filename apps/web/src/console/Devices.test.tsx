@@ -7,9 +7,10 @@ import type { DeviceView } from "./live";
 const { api, warn, state } = vi.hoisted(() => ({
   api: { myDevices: vi.fn(), signOutDevice: vi.fn(), signOutOtherDevices: vi.fn() },
   warn: vi.fn(),
-  state: { live: true },
+  state: { live: true, cookie: true },
 }));
 vi.mock("./live", () => ({ ...api, isLive: () => state.live }));
+vi.mock("./auth", () => ({ hasCookieSession: () => state.cookie }));
 vi.mock("./kit", () => ({ warn, When: ({ at }: { at: number }) => <>{new Date(at * 1000).toISOString()}</> }));
 vi.mock("./stepUp", () => ({ withFreshCode: (change: () => Promise<unknown>) => change() }));
 const { Devices } = await import("./Devices");
@@ -46,6 +47,7 @@ const confirm = async (name: string) =>
 beforeEach(() => {
   vi.clearAllMocks();
   state.live = true;
+  state.cookie = true;
   api.myDevices.mockResolvedValue([here, phone, old]);
   api.signOutDevice.mockResolvedValue(undefined);
   api.signOutOtherDevices.mockResolvedValue(undefined);
@@ -107,8 +109,16 @@ test("a list that does not load can be tried again, and one the API does not hav
   await waitFor(() => expect(container.innerHTML).toBe(""));
 });
 
+test("a console signed in with a token has no devices to list, so it does not ask", () => {
+  state.cookie = false;
+  const { container } = render(<Devices say={say} />);
+  expect(container.innerHTML).toBe("");
+  expect(api.myDevices).not.toHaveBeenCalled();
+});
+
 test("without a control plane it works on sample data", async () => {
   state.live = false;
+  state.cookie = false;
   render(<Devices say={say} />);
   await user.click(screen.getByRole("button", { name: "Sign out all other devices" }));
   await confirm("Sign out");

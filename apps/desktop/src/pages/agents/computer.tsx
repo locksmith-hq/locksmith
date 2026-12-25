@@ -102,7 +102,7 @@ export function AgentRow({ agent }: { agent: Agent }) {
           </>
         )}
       </ItemDescription>
-      {help && <ItemDescription className="text-foreground">{help(agent)}</ItemDescription>}
+      {help && <ItemDescription className="line-clamp-none text-foreground">{help(agent)}</ItemDescription>}
       {agent.problem && (
         <ItemDescription className="text-(--destructive-text)">
           Locksmith could not change a settings file. {agent.problem}

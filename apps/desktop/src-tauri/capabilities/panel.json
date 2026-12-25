@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "panel",
+  "description": "The menu bar panel: hears events, reads, answers a request, and opens the window. It cannot sign in or out, change settings or touch findings.",
+  "windows": ["panel"],
+  "permissions": [
+    "core:event:default",
+    "allow-session",
+    "allow-api",
+    "agents:default",
+    "presence:default",
+    "panel:default"
+  ]
+}

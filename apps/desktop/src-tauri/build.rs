@@ -6,7 +6,7 @@ const COMMANDS: &[&str] = &["sign_in", "sign_out", "session", "choose_workspace"
 
 /// The parts of the app that own a folder in `src/`. Each is a Tauri plugin whose commands are listed in its own
 /// `commands.txt`, one per line, so adding a command changes nothing outside that folder.
-const PARTS: &[&str] = &["agents", "findings", "presence", "settings"];
+const PARTS: &[&str] = &["agents", "findings", "panel", "presence", "settings"];
 
 fn part(name: &'static str) -> InlinedPlugin {
     let file = format!("src/{name}/commands.txt");

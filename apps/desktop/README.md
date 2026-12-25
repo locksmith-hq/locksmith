@@ -18,17 +18,22 @@ Each page and each Rust part is a folder of its own, so two pieces of work do no
 | Folder | What it is |
 |---|---|
 | `src/pages/<page>/` | One page: `index.tsx` exports `Page` and `useCount` (the number beside its name); `sample.ts` has its sample data |
+| `src/panel/` | The panel under the menu bar icon: a webview of its own, with fewer rights than the window (`capabilities/panel.json`) |
 | `src/shell/` | Sign-in, workspace, sidebar and the list of pages |
 | `src/lib/` | `bridge.ts`, the only way to Rust and the API; `read.ts`, a read that stays fresh from live updates, never a timer |
-| `src-tauri/src/<part>/` | One part (`agents`, `findings`, `presence`, `settings`), a Tauri plugin: list its commands in `commands.txt`, handle them in `mod.rs`, call them with `call("plugin:<part>\|<command>")` |
+| `src-tauri/src/<part>/` | One part (`agents`, `findings`, `panel`, `presence`, `settings`), a Tauri plugin: list its commands in `commands.txt`, handle them in `mod.rs`, call them with `call("plugin:<part>\|<command>")` |
 | `src-tauri/src/` | What the parts share: `session.rs` (`Session::pass` gives the token), `api.rs` (`send`), `live.rs`, `tray.rs` |
 
 Rust tells the window `live` (the topics that changed; none means read everything), `offline`, `signed-out` and
 `open-page`.
 
+A click on the menu bar icon opens the panel, and the other button opens the icon's menu. Some Linux desktops (GNOME) open
+the menu on every click, so whatever the panel leads to is in the menu too. On Wayland the desktop, not the app, decides
+where the panel appears.
+
 ## Commands
 
-- `npm run dev` here opens the window in a browser with sample data (`?signed-out` for the sign-in page);
+- `npm run dev` here opens the window in a browser with sample data (`?signed-out` for the sign-in page, `?panel` for the menu bar panel);
   `npm exec -- tauri dev` runs the app.
 - `just desktop-package` builds the packages for this computer: a `.deb` and an `.rpm`, or `Locksmith.app` and a
   `.dmg`. They carry `smith` and `locksmith-mcp`, and on Linux the files polkit needs. They are not signed by Apple and

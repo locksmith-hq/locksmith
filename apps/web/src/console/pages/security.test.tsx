@@ -152,8 +152,10 @@ test("a repository is added by its address, then shows the workflow to commit, w
   await user.clear(name);
   await user.type(name, "https://github.com/acme/docs{Enter}");
   const setup = await screen.findByRole("dialog", { name: "Scan acme/docs" });
+  await within(setup).findByText(/lscan_sample6/);
   const file = setup.textContent!;
   expect(file).toContain("source: lscan_sample6");
+  expect(file).toContain(`seal-key-sha256: "${"5e".repeat(32)}"`);
   expect(file).toContain("id-token: write");
   expect(file).toContain("control-plane-url: http://localhost:3000");
   await user.click(within(setup).getByRole("button", { name: "Done" }));
@@ -166,7 +168,7 @@ test("a repository is added by its address, then shows the workflow to commit, w
 });
 
 test("the workflow gives the action in this repository every input it needs, and none it lacks", () => {
-  const file = workflowFor("lscan_abc");
+  const file = workflowFor("lscan_abc", "ab".repeat(32));
   const folder = /uses: locksmith-hq\/locksmith\/(\S+)@v\d+\.\d+\.\d+/.exec(file)![1]!;
   const action = readFileSync(`../../${folder}/action.yml`, "utf8");
   const inputs = action
@@ -174,10 +176,35 @@ test("the workflow gives the action in this repository every input it needs, and
     .split(/\n(?= {2}\S)/)
     .slice(1);
   const known = new Map(inputs.map((i) => [i.trim().split(":")[0]!, i.includes("required: true")]));
-  const given = [...file.slice(file.indexOf(folder)).matchAll(/^ {10}([a-z-]+): \S/gm)].map((m) => m[1]!);
+  const given = [...file.slice(file.indexOf(folder)).matchAll(/^ {10}([a-z0-9-]+): \S/gm)].map((m) => m[1]!);
   expect(given.filter((i) => !known.has(i))).toEqual([]);
   expect([...known].filter(([i, needed]) => needed && !given.includes(i))).toEqual([]);
   expect(known.size).toBeGreaterThan(2);
+});
+
+test("the workflow names the workspace's key only while found keys are compared and the key checks out", async () => {
+  const digest = vi.fn(async () => "cd".repeat(32));
+  const show = async (match_stored: boolean) => {
+    api = {
+      listScanSources: async () => [pay],
+      getScanSettings: async () => ({ rules_off: [], ignore_paths: [], match_stored }),
+      scanSealKeyDigest: digest,
+    };
+    const { user, unmount } = open("sources");
+    await pick(user, "acme/pay", "Workflow file");
+    const setup = await screen.findByRole("dialog", { name: "Scan acme/pay" });
+    await within(setup).findByText(/lscan_abc/);
+    const text = setup.textContent!;
+    unmount();
+    return text;
+  };
+  expect(await show(false)).not.toContain("seal-key-sha256");
+  expect(digest).not.toHaveBeenCalled();
+  expect(await show(true)).toContain(`seal-key-sha256: "${"cd".repeat(32)}"`);
+  digest.mockImplementation(() => failed(400, "The key is not signed."));
+  const unchecked = await show(true);
+  expect(unchecked).not.toContain("seal-key-sha256");
+  expect(unchecked).toContain("could not be checked: The key is not signed.");
 });
 
 test("a rule is found and turned off, and a path is ignored and scanned again", async () => {

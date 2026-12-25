@@ -98,8 +98,11 @@ export function repositoryIn(text: string): string | undefined {
 /** The first release whose `smith` reports a scan. */
 const FIRST = "0.2.0";
 
-/** The workflow that scans a repository, as its file `.github/workflows/secret-scan.yml`. It holds no secret. */
-export function workflowFor(handle: string): string {
+/**
+ * The workflow that scans a repository, as its file `.github/workflows/secret-scan.yml`. It holds no secret. With
+ * `sealKey`, the hash of the workspace's public key, its job sends found keys sealed to that key for comparing.
+ */
+export function workflowFor(handle: string, sealKey?: string): string {
   const release = version.startsWith("0.1.") ? FIRST : version;
   const url = new URL(setting("VITE_API_URL") || "/", location.origin).href.replace(/\/$/, "");
   return `name: secret-scan
@@ -124,7 +127,7 @@ jobs:
           smith-version: "${release}"
           source: ${handle}
           control-plane-url: ${url}
-`;
+${sealKey ? `          seal-key-sha256: "${sealKey}"\n` : ""}`;
 }
 
 /** Which findings the list shows. Kept outside the page, so coming back from a finding shows the same ones. */
@@ -148,6 +151,7 @@ type Api = Pick<
   | "decideScanFinding"
   | "getScanSettings"
   | "setScanSettings"
+  | "scanSealKeyDigest"
 >;
 
 /** One call: the API's answer, or the sample's. Rejects with the message to show. */
@@ -292,6 +296,7 @@ const sampleApi: Api = {
     f.decided_at = new Date().toISOString();
     return full(f);
   },
+  scanSealKeyDigest: async () => "5e".repeat(32),
   getScanSettings: async () => ({ ...rows.settings }),
   setScanSettings: async (body) => (rows.settings = body),
 };

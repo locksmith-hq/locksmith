@@ -105,6 +105,14 @@ test("denying is one click, and never approves", async () => {
   expect(calls).toEqual([["api", { method: "POST", path: "/v1/agent-approvals/apv_1/deny", body: "{}" }]]);
 });
 
+test("a request with chosen approvers says who approves it", async () => {
+  list.body = { items: [{ ...HTTP, can_approve: false, chosen_approvers: true }] };
+  render(<Page />);
+  expect(await screen.findByText(/This environment's approvers, or an owner or admin, approve it/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  expect(button("Deny")).toBeEnabled();
+});
+
 test("a request an owner's limit holds can only be denied", async () => {
   render(<Page />);
   await userEvent.click(await screen.findByRole("button", { name: /Cursor/ }));

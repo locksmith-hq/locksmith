@@ -1069,7 +1069,7 @@ export interface paths {
         };
         /**
          * List agents' actions that wait for a person's yes
-         * @description Newest first. Workspace owners and admins see every agent's; anyone else sees the approvals of their own agents (the ones they connected or registered). An open approval past its end is closed (`expired`) first.
+         * @description Newest first. Workspace owners and admins see every agent's; anyone else sees the approvals of their own agents (the ones they connected or registered) and those they were chosen to approve. An open approval past its end is closed (`expired`) first.
          */
         get: operations["list_agent_approvals"];
         put?: never;
@@ -1091,7 +1091,7 @@ export interface paths {
         put?: never;
         /**
          * Let an agent's held call through
-         * @description `call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24) or `minutes` (15 to 1440); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). `409` when it is no longer open.
+         * @description `call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24) or `minutes` (15 to 1440); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). Where approvers were chosen (`chosen_approvers`), they may in place of the agent's own users. `409` when it is no longer open.
          */
         post: operations["approve_agent_approval"];
         delete?: never;
@@ -1111,7 +1111,7 @@ export interface paths {
         put?: never;
         /**
          * Refuse an agent's held call
-         * @description The same call is refused for an hour without a new approval. Workspace owners and admins, and the agent's own users. `409` when it is no longer open.
+         * @description The same call is refused for an hour without a new approval. Workspace owners and admins, the agent's own users and the users chosen to approve its calls. `409` when it is no longer open.
          */
         post: operations["deny_agent_approval"];
         delete?: never;
@@ -5669,6 +5669,11 @@ export interface components {
             can_approve_for_a_while: boolean;
             /** @description Whether it can be approved for this once (`call`). A connection to a database or an SSH server is approved for a while instead. */
             can_approve_once: boolean;
+            /**
+             * @description Users or groups were chosen to approve agents' calls in an environment whose key it uses: they do, or an owner or
+             *     admin, and not the agent's own users.
+             */
+            chosen_approvers: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -9927,6 +9932,11 @@ export interface components {
                 can_approve_for_a_while: boolean;
                 /** @description Whether it can be approved for this once (`call`). A connection to a database or an SSH server is approved for a while instead. */
                 can_approve_once: boolean;
+                /**
+                 * @description Users or groups were chosen to approve agents' calls in an environment whose key it uses: they do, or an owner or
+                 *     admin, and not the agent's own users.
+                 */
+                chosen_approvers: boolean;
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */

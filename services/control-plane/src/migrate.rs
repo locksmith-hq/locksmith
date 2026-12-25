@@ -932,6 +932,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "workspace_exports",
         include_str!("../migrations/0188_workspace_exports.sql"),
     ),
+    (
+        189,
+        "agent_call_approvers",
+        include_str!("../migrations/0189_agent_call_approvers.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

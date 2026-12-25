@@ -75,6 +75,17 @@ An approval can also last from 15 minutes to 24 hours. It then covers calls to t
 query, headers and body. A `DELETE` is always approved one call at a time. Approving one in a production environment
 asks you for a fresh two-factor authentication (2FA) code if you have 2FA turned on.
 
+By default the agent's own user approves its calls. If a workspace owner or admin set the limit, or the agent has no
+user, an owner or admin approves. On the Team and Enterprise plans, an owner or admin can choose the approvers of an
+environment instead: open the project's **Environments**, then **Agent approvers** in the environment's menu, and choose
+users and groups. From then on:
+
+- Every held call that uses the environment's secrets goes to them. They are notified, and see it under **Approvals**.
+- The agent's own user can still refuse a call but not approve it, even if they are one of the approvers.
+- Workspace owners and admins can always approve.
+- A call that combines secrets of several environments needs an approver of all of them, or an owner or admin.
+- What others had approved for a while with these secrets ends, and the agent asks again.
+
 The audit log names the approval on every call it let through, with the user who approved it. **Activity** shows them
 next to the call.
 

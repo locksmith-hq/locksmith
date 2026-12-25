@@ -84,6 +84,7 @@ mod sign_in_code;
 mod version_restore;
 pub(crate) mod versions;
 /// Seals a value as a secret version: a paid build plants decoys with it.
+pub use agent_approvals::end_passes_after_choosing;
 pub use versions::seal_and_wrap;
 mod workload_identities;
 mod workload_tokens;

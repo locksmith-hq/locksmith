@@ -186,7 +186,9 @@ export function Request({ approval: a, onBusy, onAnswer }: Props) {
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
-          An owner or admin set this limit, so one of them approves it. You can deny it.
+          {a.chosen_approvers
+            ? "This environment's approvers, or an owner or admin, approve it. You can deny it."
+            : "An owner or admin set this limit, so one of them approves it. You can deny it."}
         </p>
       )}
       {error && (

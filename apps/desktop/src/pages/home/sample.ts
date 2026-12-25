@@ -25,6 +25,7 @@ export default {
         can_approve: true,
         can_approve_once: true,
         can_approve_for_a_while: true,
+        chosen_approvers: false,
         decision_note: "",
       } satisfies Partial<components["schemas"]["AgentApproval"]>,
     ],

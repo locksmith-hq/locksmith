@@ -183,10 +183,31 @@ test("a key needs a name, lasts a year unless told otherwise, and is shown once"
     name: "pipeline",
     allowed_cidrs: [],
     expires_in_days: 365,
+    reads_production: false,
   });
   await press("I have copied it");
   expect(screen.queryByLabelText("API key for pipeline")).toBeNull();
   expect(api.serviceAccountKeys).toHaveBeenCalledTimes(2);
+});
+
+test("a key reads production secrets only when that is ticked, and the list says which one does", async () => {
+  api.serviceAccountKeys.mockResolvedValue({
+    items: [key("key_1"), key("key_2", { name: "prod", reads_production: true })],
+    next: null,
+  });
+  render(<ServiceAccountKeys account={account} say={say} />);
+  expect((await screen.findByText("ci")).closest("tr")!).toHaveTextContent("No access");
+  expect(screen.getByText("prod").closest("tr")!).toHaveTextContent("Can read");
+  await press("New API key");
+  await user.type(screen.getByLabelText(/^Name/), "server");
+  await user.click(screen.getByRole("checkbox", { name: "Read production secrets" }));
+  await press("Create key");
+  await waitFor(() =>
+    expect(api.createServiceAccountKey).toHaveBeenCalledWith(
+      "svc_1",
+      expect.objectContaining({ name: "server", reads_production: true }),
+    ),
+  );
 });
 
 test("a key is replaced and revoked, and older ones are a page away", async () => {

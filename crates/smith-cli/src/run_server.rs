@@ -1,7 +1,8 @@
-//! `smith run --server` with a trust: a CI job's or a server's command gets the secrets its service account was given.
-//! With no trust it is a user's terminal, which gets access and no value: see [`crate::run_access`].
+//! `smith run --server` with a trust or a service account's API key: a CI job's or a server's command gets the secrets its service account was given.
+//! With neither it is a user's terminal, which gets access and no value: see [`crate::run_access`].
 //!
-//! The job signs in with its platform's identity token; there is no stored secret. The values are opened in this
+//! The job signs in with its platform's identity token, so there is no stored secret, or on a platform without one with
+//! the key in `LOCKSMITH_API_KEY`. The values are opened in this
 //! process, and go only into the command's environment, or with `--files` into a private folder that is removed when the
 //! command ends. What the command prints is redacted, as for the local vault.
 //!
@@ -18,6 +19,7 @@ use ls_connector::{SecretsAsk, ServerSecret, ServiceSignIn};
 use ls_core::ExitCode;
 use ls_redact::binding::Binding;
 use ls_redact::{Redactor, Secret};
+use secrecy::{ExposeSecret as _, SecretString};
 
 use crate::{Fail, binding, input, run_cmd};
 
@@ -27,7 +29,8 @@ pub struct ServerArgs {
     /// --user`, the command gets working access and no value: a placeholder and a local address for each secret, and
     /// the gateway adds the real one to each call. In a CI job or on a server, --trust signs in as a service account
     /// with the platform's identity token (GitHub Actions, or $LOCKSMITH_IDENTITY_TOKEN, or the file
-    /// $LOCKSMITH_IDENTITY_TOKEN_FILE names) and the command gets the values.
+    /// $LOCKSMITH_IDENTITY_TOKEN_FILE names) and the command gets the values. Where there is no identity token, a service
+    /// account's API key in $LOCKSMITH_API_KEY does the same.
     #[arg(long, conflicts_with_all = ["aws", "yes"])]
     pub server: bool,
     /// Write each secret to a file in a private folder, removed when the command ends; its variable holds the file's
@@ -178,10 +181,17 @@ pub fn wanted(job: &Job, bind: Option<&Binding>) -> Result<Wanted, Fail> {
 }
 
 pub fn run(a: ServerArgs, job: Job) -> Result<ExitCode, Fail> {
-    if a.trust.as_deref().is_none_or(str::is_empty) {
+    let trust = a.trust.filter(|t| !t.is_empty());
+    // A user's key reads no value, so it changes nothing here. A trust wins: nothing of it can be copied.
+    let key = std::env::var(ls_connector::API_KEY_ENV)
+        .ok()
+        .map(SecretString::from)
+        .filter(|k| trust.is_none() && ls_connector::is_service_key(k.expose_secret()));
+    if trust.is_none() && key.is_none() {
         if a.files {
             return Err(usage(
-                "--files writes values, and only a service account reads them: pass --trust or $LOCKSMITH_TRUST",
+                "--files writes values, and only a service account reads them: pass --trust or $LOCKSMITH_TRUST, or \
+                 set $LOCKSMITH_API_KEY to its API key",
             ));
         }
         return crate::run_access::run(a.org.as_deref(), job);
@@ -204,8 +214,10 @@ pub fn run(a: ServerArgs, job: Job) -> Result<ExitCode, Fail> {
     let url = a.control_plane_url.ok_or_else(|| {
         usage("--control-plane-url or $LOCKSMITH_CONTROL_PLANE_URL is required for --server")
     })?;
-    let trust = a.trust.unwrap_or_default();
-    let sign_in = ServiceSignIn::new(&url, &trust)?;
+    let sign_in = match key {
+        Some(key) => ServiceSignIn::with_key(&url, key)?,
+        None => ServiceSignIn::new(&url, &trust.unwrap_or_default())?,
+    };
 
     let bound = binding::bound()?;
     let Wanted {

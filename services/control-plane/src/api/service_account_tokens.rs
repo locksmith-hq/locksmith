@@ -10,6 +10,10 @@
 //! (`first: false`) and can never read a value or send one out. A token without a `jti` cannot be remembered, so it
 //! counts as a repeat.
 //!
+//! `POST /v1/service-account-tokens/api-key` is for a server whose platform gives it no identity token: it trades one of
+//! the account's API keys. That token only reads, and only what it is sealed for: on the management routes the key is
+//! sent itself. A user's key is no way in here.
+//!
 //! Every refusal after the body parses is the same `401`; the reason is on the span and in the audit log. The identity
 //! token itself reaches neither.
 
@@ -33,9 +37,11 @@ use super::responses::TokenErrors;
 use super::service_account_trusts::{audience, spec};
 use super::workload_tokens::Peer;
 use crate::agent_token::{MintedToken, ServiceGrant, key_fingerprint};
+use crate::api_keys::{self, KeyInput, KeyOwner};
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::external::{ExternalToken, LEEWAY_SECS, TrustAnchor};
+use crate::caller::Caller;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::problem::{ApiError, Kind};
 use crate::service_trust::Trusted;
@@ -57,6 +63,17 @@ pub struct ServiceAccountTokenRequest {
     pub public_key: Option<String>,
 }
 
+/// What a server without an identity token sends to sign in. No `Debug`.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceAccountKeyTokenRequest {
+    /// The service account's API key (`lssk_...`). Never stored or logged.
+    #[schema(value_type = String, format = Password, write_only)]
+    pub api_key: KeyInput,
+    /// The X-Wing public key, in base64, of a key pair the caller made and keeps in memory. Values are sealed only to it.
+    pub public_key: String,
+}
+
 /// A 15-minute token of a service account.
 #[derive(Serialize, ToSchema)]
 pub struct ServiceAccountToken {
@@ -68,7 +85,7 @@ pub struct ServiceAccountToken {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub expires_at: OffsetDateTime,
-    /// Whether this was the first use of the identity token. A token given on a repeat can never read a secret's value
+    /// Whether this was the first use of the identity token; always `true` for an API key. A token given on a repeat can never read a secret's value
     /// or send one out.
     pub first_use: bool,
 }
@@ -111,7 +128,11 @@ pub async fn exchange(
         .map_err(Refusal::into_error)?;
     span.record("outcome", "ok");
     tracing::info!(parent: &span, "service account signed in");
-    Ok(no_store(
+    Ok(answer(minted, first_use))
+}
+
+fn answer(minted: MintedToken, first_use: bool) -> Response {
+    no_store(
         Json(ServiceAccountToken {
             access_token: minted.token,
             token_type: "Bearer",
@@ -120,7 +141,116 @@ pub async fn exchange(
             first_use,
         })
         .into_response(),
-    ))
+    )
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/service-account-tokens/api-key",
+    operation_id = "create_service_account_token_from_key",
+    tag = "service-accounts",
+    summary = "Sign in as a service account with its API key, to read secrets",
+    description = "For a server whose platform gives it no identity token. Returns a 15-minute token for `POST /v1/service-account-reads` and nothing else: on the other routes send the key itself. It reads production environments only if the key was made for that. An unknown, ended or revoked key, a user's key, an address the key may not be used from and a paused account are all the same `401`.",
+    request_body = ServiceAccountKeyTokenRequest,
+    responses(
+        (status = 200, description = "A token", body = ServiceAccountToken,
+            headers(("Cache-Control" = String, description = "`no-store`"))),
+        TokenErrors,
+    ),
+)]
+pub async fn exchange_key(
+    State(state): State<AppState>,
+    peer: Peer,
+    from: Caller,
+    SecretJson(input): SecretJson<ServiceAccountKeyTokenRequest>,
+) -> Result<Response, ApiError> {
+    let key = fingerprint(&input.public_key)?;
+    let span = tracing::info_span!(
+        "exchange_service_account_key",
+        api_key_id = tracing::field::Empty,
+        org_id = tracing::field::Empty,
+        outcome = tracing::field::Empty,
+        reason = tracing::field::Empty,
+    );
+    let ip = from.ip.as_deref().and_then(|ip| ip.parse().ok());
+    let minted = run_key(&state, peer.address(), ip, input, key)
+        .instrument(span.clone())
+        .await
+        .inspect_err(|r| {
+            span.record("outcome", "denied")
+                .record("reason", r.reason());
+            tracing::info!(parent: &span, reason = r.reason(), "service account sign-in refused");
+        })
+        .map_err(Refusal::into_error)?;
+    span.record("outcome", "ok");
+    tracing::info!(parent: &span, "service account signed in");
+    Ok(answer(minted, true))
+}
+
+async fn run_key(
+    state: &AppState,
+    source: Option<IpAddr>,
+    ip: Option<IpAddr>,
+    input: ServiceAccountKeyTokenRequest,
+    public_key: String,
+) -> Result<MintedToken, Refusal> {
+    let signer = state.agent_signer().ok_or(Refusal::NotConfigured)?;
+    // As for an identity token: limits first, and no ledger write for them.
+    let limits = state.workload_abuse();
+    if source.is_some_and(|ip| !limits.allow_source(ip)) {
+        return Err(Refusal::RateLimited("rate_limit_source"));
+    }
+    let presented = input.api_key.parse().ok_or(Refusal::Malformed)?;
+    drop(input);
+    let org_id = presented.org_id;
+    let database = |e: ApiError| Refusal::Database(e.kind);
+    let found = api_keys::find(state, presented, ip)
+        .await
+        .map_err(database)?
+        .ok_or(Refusal::UnknownKey)?;
+    let (KeyOwner::ServiceAccount(account), id) = (found.owner, found.through.id()) else {
+        return Err(Refusal::UserKey);
+    };
+    let span = tracing::Span::current();
+    span.record("org_id", tracing::field::display(org_id));
+    span.record("api_key_id", tracing::field::display(id));
+    if !limits.allow_policy(id) {
+        return Err(Refusal::RateLimited("rate_limit_policy"));
+    }
+    let refusal = match (found.on, found.address_ok) {
+        (false, _) => Some(Refusal::Paused),
+        (_, false) => Some(Refusal::Address),
+        _ => None,
+    };
+    if let Some(refusal) = refusal {
+        let reason = ls_audit::Code::new(refusal.reason());
+        let event = audit::service_account_key_refused(account, id, reason);
+        store_refusal(state, org_id, event).await;
+        return Err(refusal);
+    }
+    let event = audit::service_account_key_signed_in(account, id);
+    state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move {
+                audit::append(c, org_id, &event).await?;
+                Ok::<_, ApiError>(())
+            })
+        })
+        .await
+        .map_err(database)?;
+    // Whether the key and the account still work, and what they may read, is asked again at the read.
+    let grant = ServiceGrant {
+        service_account: account,
+        org: org_id,
+        trust: id,
+        first: true,
+        key: Some(public_key),
+        run: None,
+    };
+    signer
+        .mint_service(grant, OffsetDateTime::now_utc())
+        .map_err(|_| Refusal::Internal)
 }
 
 /// The base64url SHA-256 of a public key values can be sealed to.
@@ -146,6 +276,12 @@ enum Refusal {
     /// `rate_limit_source` or `rate_limit_policy`.
     RateLimited(&'static str),
     Paused,
+    /// No key that works has this text.
+    UnknownKey,
+    /// A key that acts as a user.
+    UserKey,
+    /// The key may not be used from this address.
+    Address,
     Database(Kind),
     Internal,
 }
@@ -159,6 +295,9 @@ impl Refusal {
             Self::Token(label) | Self::RateLimited(label) => label,
             Self::Claims => "claims",
             Self::Paused => "paused",
+            Self::UnknownKey => "unknown_key",
+            Self::UserKey => "user_key",
+            Self::Address => "address",
             Self::Database(_) => "database_error",
             Self::Internal => "internal_error",
         }
@@ -375,7 +514,6 @@ async fn first_use(
     Ok(added.rows_affected() == 1)
 }
 
-/// Best effort: a refusal stays a `401` when it cannot be recorded.
 async fn record_refused(
     state: &AppState,
     org_id: Uuid,
@@ -391,6 +529,11 @@ async fn record_refused(
         reason,
         named,
     );
+    store_refusal(state, org_id, event).await;
+}
+
+/// Best effort: a refusal stays a `401` when it cannot be recorded.
+async fn store_refusal(state: &AppState, org_id: Uuid, event: ls_audit::Event) {
     let result = state
         .db()
         .with_org(org_id, move |c| {

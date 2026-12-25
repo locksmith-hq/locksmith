@@ -11,14 +11,14 @@
 //!    16 bytes, so this gateway knows which org to ask; the rest is 32 random bytes.
 //! 2. `GET /oauth/start` claims the flow once, within two minutes of its start
 //!    (`POST /internal/v1/oauth-flows/start`), and sends the browser to the provider's consent page with the app's
-//!    client id, the PKCE `S256` challenge and the state.
-//! 3. `GET /oauth/callback` claims the flow again, once (`POST /internal/v1/oauth-flows/exchange`, which gives the
-//!    verifier), exchanges the code at the provider's token URL with the app's client secret, and seals the token set
-//!    (access token, refresh token, expiry) as version 1 of a fresh id to the environment's X-Wing seal key, which it
-//!    unwraps with the KMS as a version restore does: a key not wrapped by the KMS for this environment does not
-//!    unwrap, so a control plane cannot slip in its own. It stores the two blobs (`PUT /internal/v1/oauth-flows/{id}`)
-//!    and shows a page that tells the console's window the flow ended. No token reaches the browser or the control
-//!    plane in the clear.
+//!    client id, the PKCE `S256` challenge and the state. The browser gets a cookie for this one sign-in.
+//! 3. `GET /oauth/callback`, only in a browser that holds that cookie, claims the flow again, once (`POST
+//!    /internal/v1/oauth-flows/exchange`, which gives the verifier), exchanges the code at the provider's token URL
+//!    with the app's client secret, and seals the token set (access token, refresh token, expiry) as version 1 of a
+//!    fresh id to the environment's X-Wing seal key, which it unwraps with the KMS as a version restore does: a key
+//!    not wrapped by the KMS for this environment does not unwrap, so a control plane cannot slip in its own. It
+//!    stores the two blobs (`PUT /internal/v1/oauth-flows/{id}`) and shows a page that tells the console's window
+//!    the flow ended. No token reaches the browser or the control plane in the clear.
 //!
 //! Refresh on use ([`access_token`]): a sync or a check that signs in with an expired (or nearly expired) access token
 //! takes the connection's refresh lease from the control plane, refreshes at the token URL, seals the new token set the
@@ -57,6 +57,7 @@ use zeroize::Zeroizing;
 
 use crate::decrypt::{CacheSettings, ControlPlane, Decryptor, DekCache, Unwrapper};
 use crate::github_app::{self, GithubApp};
+use crate::github_app_setup::cookie_of;
 use crate::mcp_apps::McpApps;
 use crate::mcp_oauth;
 use crate::reseal::ResealStore;
@@ -69,6 +70,9 @@ pub const CALLBACK_PATH: &str = "/oauth/callback";
 pub const ENDED_PATH: &str = "/oauth/ended";
 pub const APPS_PATH: &str = "/internal/v1/oauth/apps";
 
+/// How long the browser keeps a sign-in's cookie: as long as the control plane lets a sign-in take
+/// (`FLOW_WINDOW_SECS` there).
+const FLOW_COOKIE_SECS: u32 = 600;
 /// Largest answer read from the control plane or a provider's token URL.
 const MAX_RESPONSE: usize = 64 * 1024;
 /// An access token this close to its expiry is refreshed first.
@@ -410,7 +414,7 @@ async fn start_page(State(state): State<BrokerState>, Query(q): Query<StartQuery
          window.addEventListener('message',function(e){{\
          if(e.origin!==o||e.source!==window.opener||!e.data||e.data.type!=='locksmith-oauth-binding'\
          ||typeof e.data.binding!=='string')return;\
-         fetch(location.pathname,{{method:'POST',credentials:'omit',headers:{{'content-type':'application/json'}},\
+         fetch(location.pathname,{{method:'POST',credentials:'same-origin',headers:{{'content-type':'application/json'}},\
          body:JSON.stringify({{state:s,binding:e.data.binding}})}})\
          .then(function(r){{return r.ok?r.json():Promise.reject(r.status);}})\
          .then(function(j){{location.replace(j.location);}})\
@@ -505,18 +509,14 @@ async fn start(
                 format!("{}?reason={reason}", at(public, ENDED_PATH))
             }
         };
-        let mut resp = Json(Location { location }).into_response();
-        no_store(resp.headers_mut());
-        return resp;
+        return send_on(public, &open.state, location);
     }
     if let (github_app::PROVIDER, Some(app)) = (flow.provider.as_str(), state.apps.github()) {
         let Ok(location) = app.install_url(&open.state) else {
             return StatusCode::CONFLICT.into_response();
         };
         tracing::info!(org_id = %org, flow_id = %flow.flow_id, provider = %flow.provider, "github app install sent to github");
-        let mut resp = Json(Location { location }).into_response();
-        no_store(resp.headers_mut());
-        return resp;
+        return send_on(public, &open.state, location);
     }
     let (Some(app), Some(m)) = (
         state.apps.get(&flow.provider),
@@ -541,8 +541,44 @@ async fn start(
         .append_pair("code_challenge_method", "S256");
     let location = url.to_string();
     tracing::info!(org_id = %org, flow_id = %flow.flow_id, provider = %flow.provider, "oauth sign-in sent to the provider");
+    send_on(public, &open.state, location)
+}
+
+/// The cookie of the sign-in with `flow_state`: one name per sign-in, so several can wait side by side. `__Host-` on
+/// HTTPS: only this origin can set it.
+fn flow_cookie(public: &Url, flow_state: &str) -> String {
+    let prefix = if public.scheme() == "https" {
+        "__Host-"
+    } else {
+        ""
+    };
+    let id = B64URL.encode(Sha256::digest(flow_state.as_bytes()));
+    format!("{prefix}ls_oauth_{id}")
+}
+
+/// `Set-Cookie` for the sign-in with `flow_state`: kept for `max_age` seconds, removed with `0`. `Lax`, because the
+/// provider's page sends the browser back from another site.
+fn set_flow_cookie(h: &mut HeaderMap, public: &Url, flow_state: &str, max_age: u32) {
+    let name = flow_cookie(public, flow_state);
+    let held = if max_age == 0 { "" } else { "1" };
+    let secure = if public.scheme() == "https" {
+        "; Secure"
+    } else {
+        ""
+    };
+    if let Ok(v) = HeaderValue::from_str(&format!(
+        "{name}={held}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}"
+    )) {
+        h.append(header::SET_COOKIE, v);
+    }
+}
+
+/// Tells the start page where to send the browser, and marks that browser as the one this sign-in is for.
+fn send_on(public: &Url, flow_state: &str, location: String) -> Response {
     let mut resp = Json(Location { location }).into_response();
-    no_store(resp.headers_mut());
+    let h = resp.headers_mut();
+    set_flow_cookie(h, public, flow_state, FLOW_COOKIE_SECS);
+    no_store(h);
     resp
 }
 
@@ -666,11 +702,21 @@ async fn start_mcp(
     mcp_oauth::authorize_url(&client, flow_state, &flow.code_challenge, &redirect).ok_or("store")
 }
 
-/// `GET /oauth/callback?code=...&state=...`: exchange the code and keep the sealed token set (step 3).
-async fn callback(State(state): State<BrokerState>, Query(q): Query<CallbackQuery>) -> Response {
+/// `GET /oauth/callback?code=...&state=...`: exchange the code and keep the sealed token set (step 3). Only the browser
+/// that started the sign-in may end it; any other changes nothing.
+async fn callback(
+    State(state): State<BrokerState>,
+    headers: HeaderMap,
+    Query(q): Query<CallbackQuery>,
+) -> Response {
     let (Some(public), Some(org)) = (state.public_url.clone(), admit(&state, &q.state)) else {
         return page(&state, Err("expired"));
     };
+    // The cookie's name is the sign-in's; its value says nothing.
+    if cookie_of(&headers, &flow_cookie(&public, &q.state)).is_none() {
+        tracing::info!(org_id = %org, reason = "other_browser", "oauth sign-in refused");
+        return page(&state, Err("other_browser"));
+    }
     let cp = state.control_plane.for_org(org);
     let flow = match claim::<FlowExchange, _>(
         &cp,
@@ -696,7 +742,9 @@ async fn callback(State(state): State<BrokerState>, Query(q): Query<CallbackQuer
         outcome = result.err().unwrap_or("ok"),
         "oauth sign-in finished"
     );
-    page(&state, result)
+    let mut resp = page(&state, result);
+    set_flow_cookie(resp.headers_mut(), &public, &q.state, 0);
+    resp
 }
 
 /// Tells the control plane how a flow ended; its answer's status.
@@ -1453,6 +1501,11 @@ fn page(state: &BrokerState, result: Result<(), &'static str>) -> Response {
             "Sign-in expired",
             "This sign-in expired or was already used. Start again from Locksmith.",
         ),
+        Err("other_browser") => (
+            "Not signed in",
+            "This sign-in was not started in this browser, or the browser blocks cookies here. Start again from \
+             Locksmith and finish in the same browser.",
+        ),
         Err("not_configured") => (
             "Sign-in not set up",
             "This install has no OAuth app for this provider. Use a token instead.",
@@ -1496,8 +1549,14 @@ fn page(state: &BrokerState, result: Result<(), &'static str>) -> Response {
         "ok": result.is_ok(),
         "reason": result.err(),
     });
+    // The console cannot tell this reason (the sign-in still waits), so the window stays open and does.
+    let close = if result == Err("other_browser") {
+        ""
+    } else {
+        "if(window.opener){window.close();}"
+    };
     let script = format!(
-        "if(window.opener){{window.opener.postMessage({message},{origin});}}if(window.opener){{window.close();}}",
+        "if(window.opener){{window.opener.postMessage({message},{origin});}}{close}",
         origin = serde_json::Value::String(origin),
     );
     let hash = B64.encode(Sha256::digest(script.as_bytes()));

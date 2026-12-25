@@ -11,6 +11,7 @@ import {
   test,
   USERS,
 } from "../../fixtures/console";
+import { mailedCode } from "../../fixtures/mail";
 
 // One organization's whole life: create it, invite a person who accepts, rename it, remove them, delete it.
 test("a team organization: create, invite and accept, rename, remove a member, delete", async ({ page, browser }) => {
@@ -81,8 +82,17 @@ test("a team organization: create, invite and accept, rename, remove a member, d
   await page.getByRole("button", { name: `Delete ${renamed}` }).click();
   const dialog = page.getByRole("alertdialog");
   await dialog.getByLabel(/to confirm/).fill(renamed);
-  const deleted = page.waitForResponse((r) => r.request().method() === "DELETE" && /\/v1\/orgs\/[^/]+$/.test(r.url()));
+  const answer = () =>
+    page.waitForResponse((r) => r.request().method() === "DELETE" && /\/v1\/orgs\/[^/]+$/.test(r.url()));
+  // Deleting needs a fresh code: refused at first, then made again once the emailed code is in.
+  const after = Date.now() - 1000;
+  const refused = answer();
   await dialog.getByRole("button", { name: `Delete ${renamed}` }).click();
+  expect((await refused).status()).toBe(403);
+  const code = page.getByRole("dialog", { name: "Check your email" });
+  await expect(code).toBeVisible();
+  const deleted = answer();
+  await code.getByLabel("Code").fill(await mailedCode(USERS.alice.email, after));
   expect((await deleted).status()).toBe(204);
   // Deleted, the console goes back to the personal workspace.
   await signInAgain(page);

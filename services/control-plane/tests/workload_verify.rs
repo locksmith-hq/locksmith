@@ -502,7 +502,7 @@ async fn workload_verify_issuer_down_fails_closed() {
     let v = verifier(DEV, NO_REFRESH);
     assert_eq!(
         verify(&v, key.mint(&c), &issuer.url()).await,
-        Err(Refused("unknown_key"))
+        Err(Refused("issuer_unavailable"))
     );
 
     // Nothing listening at all.

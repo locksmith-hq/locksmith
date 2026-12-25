@@ -83,12 +83,6 @@ fn every_request() -> Vec<Request> {
             rule: s(),
             target: s(),
         },
-        Request::SecretPut {
-            project: s(),
-            env: s(),
-            name: s(),
-            value: pw(),
-        },
     ]
 }
 
@@ -120,38 +114,16 @@ fn name(r: &Request) -> &'static str {
         Request::HttpInfo => "HttpInfo",
         Request::AwsInfo => "AwsInfo",
         Request::HookAudit { .. } => "HookAudit",
-        Request::SecretPut { .. } => "SecretPut",
     }
 }
 
 #[test]
 fn role_allowlists() {
-    const DESKTOP: &[&str] = &[
-        "Ping",
-        "Unlock",
-        "Lock",
-        "Status",
-        "Revoke",
-        "AuditList",
-        "AuditVerify",
-        "KeyNames",
-        "TokenList",
-        "TokenRevoke",
-        "GitInfo",
-        "HttpInfo",
-        "AwsInfo",
-        "SecretPut",
-    ];
     for r in every_request() {
         let n = name(&r);
         assert_eq!(
-            allowed(Role::Desktop, &r),
-            DESKTOP.contains(&n),
-            "desktop {n}"
-        );
-        assert_eq!(
             allowed(Role::Smith, &r),
-            n != "SecretPut" && n != "AgentSessionStart",
+            n != "AgentSessionStart",
             "smith {n}"
         );
         assert_eq!(
@@ -175,82 +147,6 @@ impl Drop for Tmp {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-#[test]
-fn secret_put_stores_value_and_audits_only_the_target() {
-    let tmp = Tmp(std::env::temp_dir().join(format!("lsd-put-{}", std::process::id())));
-    let _ = std::fs::remove_dir_all(&tmp.0);
-    let weak = ls_crypto::kdf::KdfParams {
-        m_kib: 64,
-        t: 1,
-        p: 1,
-    };
-    let phrase = ls_crypto::recovery::RecoveryPhrase::generate().unwrap();
-    let mut v = Vault::create(&tmp.0.join("vault"), b"pw", weak, true, &phrase).unwrap();
-    v.add_project("p").unwrap();
-    v.add_env("p", "dev").unwrap();
-    let mut st = State {
-        vault: None,
-        leases: Leases::default(),
-        last: Instant::now(),
-        pending: Vec::new(),
-        agent_policy: None,
-    };
-    let a = Actor {
-        pid: 1,
-        start: 1,
-        exe: "/Applications/Locksmith.app/locksmith-desktop".into(),
-        exe_hash: String::new(),
-    };
-    const VALUE: &[u8] = b"sk_live_desktop_typed_9876";
-    let locked = secret_put(&mut st, &a, "p", "dev", "K", VALUE);
-    assert!(matches!(
-        locked,
-        Response::Error {
-            code: ErrorCode::Locked,
-            ..
-        }
-    ));
-
-    st.vault = Some(v);
-    assert_eq!(
-        secret_put(&mut st, &a, "p", "dev", "K", VALUE),
-        Response::Ok
-    );
-    assert_eq!(
-        secret_put(&mut st, &a, "p", "dev", "K", b"v2"),
-        Response::Ok
-    );
-    let bad = secret_put(&mut st, &a, "p", "dev", "bad name", VALUE);
-    assert!(matches!(
-        bad,
-        Response::Error {
-            code: ErrorCode::BadRequest,
-            ..
-        }
-    ));
-    let missing = secret_put(&mut st, &a, "p", "nope", "K", VALUE);
-    assert!(matches!(
-        missing,
-        Response::Error {
-            code: ErrorCode::NotFound,
-            ..
-        }
-    ));
-
-    let v = st.vault.as_ref().unwrap();
-    assert_eq!(v.get_secret("p", "dev", "K").unwrap().expose(), b"v2");
-    let events = v.audit_list(100).unwrap();
-    let puts: Vec<_> = events
-        .iter()
-        .filter(|e| e.record.action == "SECRET_PUT")
-        .collect();
-    assert_eq!(puts.len(), 2);
-    assert_eq!(puts[0].record.target.as_deref(), Some("p/dev/K"));
-    assert_eq!(puts[1].record.policy_rule, "desktop v2");
-    let text = format!("{:?}", events.iter().map(|e| &e.record).collect::<Vec<_>>());
-    assert!(!text.contains("sk_live_desktop_typed"));
 }
 
 #[test]

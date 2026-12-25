@@ -39,6 +39,7 @@ rust:
   - '**'
   - *unread
   - *web_only
+  - '!apps/desktop/**'
   - '!design-system/**'
   - '!packages/**'
   - '!tests/kit/!(oracle.py)'
@@ -63,17 +64,17 @@ web:
   - '!scripts/{apt-install.sh,affected-crates.py,coverage.py,coverage.toml,junit-annotate.py}'
   - '!.github/workflows/{ci-platforms,adversarial}.yml'
 
-# Desktop app (Tauri: Rust and the kit) and the Windows check. Both are paused, so until the repository variable
-# DESKTOP_CI is true the desktop job runs only for `api_types`.
+# The desktop app's Rust side: its own crate and the crates it is built on (path dependencies of
+# apps/desktop/src-tauri/Cargo.toml and theirs). Its window is a web package, so `web` covers that.
 desktop:
+  - '{apps/desktop/src-tauri/**,crates/{ls-connector,ls-core,ls-http,ls-platform,ls-redact}/**,rust-toolchain.toml,justfile,scripts/apt-install.sh,.github/workflows/ci.yml}'
+
+# The Windows check, paused until the repository variable WINDOWS_CI is true.
+windows:
   - '**'
   - *unread
   - '!apps/{web,site,docs,keycloak-theme}/**'
   - '!tests/playwright/**/*.{ts,tsx,md,json}'
-
-# The one check of the desktop job that is not paused: packages/api-types is generated from crates/ls-ipc by ts-rs.
-api_types:
-  - '{crates/{ls-ipc,ls-core}/**,packages/api-types/**,Cargo.toml,Cargo.lock,.oxfmtrc.json,rust-toolchain.toml,justfile,.github/workflows/ci.yml}'
 
 # Adversarial cases (the Rust binaries, the agent plugins and tests/adversarial).
 adversarial:

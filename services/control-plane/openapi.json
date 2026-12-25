@@ -5744,6 +5744,7 @@
           "workspace.held",
           "workspace.released",
           "audit_stream.failing",
+          "notification_channel.failing",
           "agent.quarantined",
           "certificate.expiring",
           "mcp.server_needs_attention",
@@ -8979,6 +8980,42 @@
         ],
         "type": "object"
       },
+      "MyAgentToken": {
+        "properties": {
+          "access_token": {
+            "description": "A 15-minute agent token (ML-DSA-44 + Ed25519 JWT, audience `gateway`).",
+            "type": "string"
+          },
+          "agent_id": {
+            "description": "Public id of the agent.",
+            "type": "string"
+          },
+          "agent_name": {
+            "description": "The agent's name in the workspace.",
+            "type": "string"
+          },
+          "expires_in": {
+            "description": "Seconds until it expires (900).",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "gateway_url": {
+            "description": "Where the agent uses the token. Absent when this install names no gateway.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_in",
+          "agent_id",
+          "agent_name"
+        ],
+        "type": "object"
+      },
       "NewAccessGrant": {
         "additionalProperties": false,
         "properties": {
@@ -10229,6 +10266,29 @@
           "tool",
           "decision",
           "outcome"
+        ],
+        "type": "object"
+      },
+      "NewMyAgentToken": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "description": "Which agent it is, such as `claude-code`: lower-case letters, digits and hyphens, at most 48.",
+            "type": "string"
+          },
+          "device": {
+            "description": "A random id the app made for this computer: 16 to 64 letters, digits, hyphens and underscores. Kept only as a hash.",
+            "type": "string"
+          },
+          "name": {
+            "description": "What to call it, such as `Claude Code`: at most 64 characters. Used when the agent is made.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client",
+          "name",
+          "device"
         ],
         "type": "object"
       },
@@ -33989,6 +34049,121 @@
         "summary": "List the events of your own account",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/v1/me/agent-tokens": {
+      "post": {
+        "description": "For the Locksmith app. The first call for an agent on a computer makes the agent: it belongs to the user and can use what the user may use. Later calls answer a token for the same agent. There is no refresh token: the app asks again with the user's sign-in.",
+        "operationId": "create_my_agent_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMyAgentToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyAgentToken"
+                }
+              }
+            },
+            "description": "The token",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get a token for an agent on the user's computer, from the user's own sign-in",
+        "tags": [
+          "agents"
         ]
       }
     },

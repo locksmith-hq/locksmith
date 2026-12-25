@@ -53,6 +53,7 @@ pub mod mcp_servers;
 mod me;
 mod me_setup;
 pub(crate) mod members;
+mod my_agent_tokens;
 mod notifications;
 mod oauth;
 mod oauth_wag;
@@ -301,6 +302,7 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(agent_approvals::approve))
         .routes(routes!(agent_approvals::deny))
         .routes(routes!(agents::mint_token))
+        .routes(routes!(my_agent_tokens::create))
         .routes(routes!(agents::jwks))
         .routes(routes!(
             workload_identities::create,

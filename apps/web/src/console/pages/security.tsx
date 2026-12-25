@@ -84,7 +84,7 @@ function useAsked<T>(ask: () => Promise<T>) {
 /* ---------- Findings ---------- */
 const PAGE = 50;
 
-function FindingList() {
+function FindingList({ say }: Pick<PageProps, "say">) {
   const [shown, setShown] = useShown();
   const [sources] = useAsked(() => call((r) => r.listScanSources()));
   const [rows, setRows] = useState<ScanFinding[] | null>();
@@ -93,35 +93,55 @@ function FindingList() {
   const [more, setMore] = useState(false);
   // Only the last question's answer is drawn.
   const asked = useRef(0);
+  const list = useRef({ rows: [] as ScanFinding[], next: null as string | null, pages: 1, more: false });
+  const tell = useRef(say);
 
+  // `more` adds the next page. `again` reads the pages on screen once more, and one still on its way with them.
   const read = useCallback(
-    async (cursor?: string) => {
+    async (how: "start" | "more" | "again" = "start") => {
       const mine = ++asked.current;
       const { state, source, confidence, search } = shown;
+      const had = list.current;
+      had.more = how === "more" || (how === "again" && had.more);
+      setMore(had.more);
+      const got = how === "more" ? [...had.rows] : [];
+      let cursor = how === "more" ? had.next : null;
+      let left = how === "again" ? had.pages + (had.more ? 1 : 0) : 1;
       try {
-        const page = await call((r) =>
-          r.listScanFindings({
-            state,
-            limit: PAGE,
-            ...(source ? { source_id: source } : {}),
-            ...(confidence ? { confidence } : {}),
-            ...(search ? { search } : {}),
-            ...(cursor ? { cursor } : {}),
-          }),
-        );
+        do {
+          const page = await call((r) =>
+            r.listScanFindings({
+              state,
+              limit: PAGE,
+              ...(source ? { source_id: source } : {}),
+              ...(confidence ? { confidence } : {}),
+              ...(search ? { search } : {}),
+              ...(cursor ? { cursor } : {}),
+            }),
+          );
+          if (mine !== asked.current) return;
+          got.push(...page.items);
+          cursor = page.next ?? null;
+        } while (--left > 0 && cursor);
+        const pages = how === "start" ? 1 : had.pages + (had.more ? 1 : 0);
+        list.current = { rows: got, next: cursor, pages, more: false };
+        setRows(got);
+        setNext(cursor);
+      } catch (e) {
         if (mine !== asked.current) return;
-        setRows((had) => (cursor ? [...(had ?? []), ...page.items] : page.items));
-        setNext(page.next ?? null);
-      } catch {
-        if (mine === asked.current && !cursor) setRows(null);
+        // What is on screen stays when it could not be read again.
+        if (how === "start") setRows(null);
+        else if (had.more) tell.current(message(e));
+        had.more = false;
       }
+      setMore(false);
     },
     [shown],
   );
   useEffect(() => {
     void read();
   }, [read]);
-  useLive("syncs", () => void read());
+  useLive("syncs", () => void read(rows ? "again" : "start"));
   useEffect(() => {
     if (text === shown.search) return;
     const t = setTimeout(() => setShown((s) => ({ ...s, search: text })), 250);
@@ -270,15 +290,7 @@ function FindingList() {
           </div>
           {next && (
             <div className="mt-3 flex justify-center">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={more}
-                onClick={() => {
-                  setMore(true);
-                  void read(next).finally(() => setMore(false));
-                }}
-              >
+              <Button variant="outline" size="sm" disabled={more} onClick={() => void read("more")}>
                 Show older findings
               </Button>
             </div>
@@ -289,7 +301,8 @@ function FindingList() {
   );
 }
 
-const Findings = (p: PageProps) => (p.sub ? <FindingView key={p.sub} id={p.sub} say={p.say} /> : <FindingList />);
+const Findings = (p: PageProps) =>
+  p.sub ? <FindingView key={p.sub} id={p.sub} say={p.say} /> : <FindingList say={p.say} />;
 
 /* ---------- Sources ---------- */
 
@@ -549,9 +562,10 @@ function Rules({ say }: PageProps) {
   else if (saved === null) body = <NotRead what="rules" again={read} />;
   else {
     const off = new Set(saved.rules_off);
-    const save = (next: ScanSettings, done: string) => {
+    // The settings are saved whole, so one change is made to what they are now, not to what this page last read.
+    const save = (change: (now: ScanSettings) => ScanSettings, done: string) => {
       setBusy(true);
-      return call((r) => r.setScanSettings(next))
+      return call(async (r) => r.setScanSettings(change(await r.getScanSettings())))
         .then(
           (now) => {
             setSaved(now);
@@ -638,10 +652,12 @@ function Rules({ say }: PageProps) {
                         disabled={locked}
                         onChange={(on) =>
                           void save(
-                            {
-                              ...saved,
-                              rules_off: on ? saved.rules_off.filter((x) => x !== r.id) : [...saved.rules_off, r.id],
-                            },
+                            (now) => ({
+                              ...now,
+                              rules_off: on
+                                ? now.rules_off.filter((x) => x !== r.id)
+                                : [...now.rules_off.filter((x) => x !== r.id), r.id],
+                            }),
                             `${r.name} is ${on ? "on" : "off"} from the next scan`,
                           )
                         }
@@ -673,7 +689,7 @@ function Rules({ say }: PageProps) {
                 const p = path.trim();
                 if (!p || saved.ignore_paths.includes(p)) return setPath("");
                 void save(
-                  { ...saved, ignore_paths: [...saved.ignore_paths, p] },
+                  (now) => ({ ...now, ignore_paths: [...now.ignore_paths.filter((x) => x !== p), p] }),
                   `Ignoring ${p} from the next scan`,
                 ).then((ok) => ok && setPath(""));
               }}
@@ -712,11 +728,13 @@ function Rules({ say }: PageProps) {
                       actions={[
                         {
                           label: "Stop ignoring",
-                          run: () =>
-                            void save(
-                              { ...saved, ignore_paths: saved.ignore_paths.filter((x) => x !== p) },
-                              `${p} is scanned from the next scan`,
-                            ),
+                          run: () => {
+                            if (!busy)
+                              void save(
+                                (now) => ({ ...now, ignore_paths: now.ignore_paths.filter((x) => x !== p) }),
+                                `${p} is scanned from the next scan`,
+                              );
+                          },
                         },
                       ]}
                     />

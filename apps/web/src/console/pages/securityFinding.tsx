@@ -51,6 +51,9 @@ export const Sure = ({ level }: { level: string }) => (
 );
 
 type Closed = Exclude<FindingState, "open">;
+/** Who closed a finding. A user who left the workspace is not in the member list. */
+const decider = (id: string) => emailOfUser(id) ?? (id.startsWith("usr_") ? "Former user" : id);
+
 const CLOSING: Record<Closed, { title: string; about: string }> = {
   resolved: {
     title: "Mark as resolved",
@@ -243,7 +246,7 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
                     {f.reason && ` (${reasonLabel(f.reason).toLowerCase()})`}
                     {!open && f.decided_at && (
                       <div className="small text-muted-foreground">
-                        {f.decided_by && `${emailOfUser(f.decided_by) ?? f.decided_by}, `}
+                        {f.decided_by && `${decider(f.decided_by)}, `}
                         <When at={secs(f.decided_at)} />
                       </div>
                     )}

@@ -852,6 +852,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "user_devices",
         include_str!("../migrations/0170_user_devices.sql"),
     ),
+    (
+        171,
+        "compare_environments",
+        include_str!("../migrations/0171_compare_environments.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

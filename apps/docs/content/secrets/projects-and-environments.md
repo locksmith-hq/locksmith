@@ -38,6 +38,24 @@ production secrets.
 Every owner hears of it in their inbox and by email when a user or a group gets production access, and when a user's
 workspace role changes. No notification rule turns that off.
 
+## Compare environments
+
+A project's **Secrets > Compare** tab lists its secrets by name with a column for each environment, so you see before a
+deployment that production lacks a secret staging has. It shows the secrets with differences first; choose **Missing in
+production**, or another environment, to see one column's gaps, or **All secrets**. **No value** marks a secret that was
+created and never given one. Only names are compared: Locksmith can't read the values, so it can't tell whether two
+environments share one.
+
+A difference is not always a mistake, and nothing outside this tab warns about one:
+
+- **Not needed** says an environment does without a secret on purpose, a debug key that production should not have, for
+  example. It stops counting as a difference. Whoever may add a secret to the environment can say so, and take it back.
+- **Leave out of the comparison**, in the menu beside an environment's name, is for one whose secrets are its own, such
+  as a sandbox. Project admins do this. Leave out all but one, and the project's environments are simply separate.
+
+Both hold for everyone in the project. Users who were only given single secrets don't see the tab, because they don't
+see the rest of the project.
+
 ## Restricted secrets and environments
 
 Workspace owners and admins and the project's admins can **restrict** a secret, or every secret of an environment.

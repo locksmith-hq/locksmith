@@ -3069,6 +3069,47 @@
         ],
         "type": "object"
       },
+      "Comparison": {
+        "properties": {
+          "environments": {
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentComparison"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "environments"
+        ],
+        "type": "object"
+      },
+      "ComparisonPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "compared": {
+            "description": "Project admins only.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "needed": {
+            "description": "Secrets it should have after all.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "not_needed": {
+            "description": "Secrets this environment does without on purpose. A name no secret of the project has is left out.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "ConditionView": {
         "description": "One claim test as shown to callers: `pattern` ends in `*` for a prefix match.",
         "properties": {
@@ -3921,6 +3962,31 @@
         "required": [
           "limits",
           "agent_identities"
+        ],
+        "type": "object"
+      },
+      "EnvironmentComparison": {
+        "description": "How one environment takes part in the comparison.",
+        "properties": {
+          "compared": {
+            "description": "`false`: left out, because its secrets are its own.",
+            "type": "boolean"
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "not_needed": {
+            "description": "Names of the project's secrets it does without on purpose, sorted. One it has all the same is simply there.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "environment_id",
+          "compared",
+          "not_needed"
         ],
         "type": "object"
       },
@@ -40619,6 +40685,87 @@
         ]
       }
     },
+    "/v1/projects/{project_id}/comparison": {
+      "get": {
+        "description": "For whoever has a role on the project. Which secrets each environment has is in the list of secrets.",
+        "operationId": "get_environment_comparison",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comparison"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Which differences between a project's environments are on purpose",
+        "tags": [
+          "environments"
+        ]
+      }
+    },
     "/v1/projects/{project_id}/connections": {
       "get": {
         "operationId": "list_connections",
@@ -41265,6 +41412,136 @@
           }
         ],
         "summary": "Update an environment",
+        "tags": [
+          "environments"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/environments/{environment_id}/comparison": {
+      "patch": {
+        "description": "Names are for whoever may add a secret to the environment; `compared` is for the project's admins.",
+        "operationId": "update_environment_comparison",
+        "parameters": [
+          {
+            "description": "Project id",
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Environment id",
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComparisonPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentComparison"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Say which differences of an environment are on purpose",
         "tags": [
           "environments"
         ]

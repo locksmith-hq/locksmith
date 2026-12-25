@@ -129,6 +129,9 @@ export type ProjectRole = ProjectRoles["projects"][number]["role"];
 export type Policy = components["schemas"]["Policy"];
 export type PolicyKey = components["schemas"]["PolicyKey"];
 /** Production access on one project, for one member or one group. */
+export type Comparison = components["schemas"]["Comparison"];
+export type ComparisonPatch = components["schemas"]["ComparisonPatch"];
+export type EnvironmentComparison = components["schemas"]["EnvironmentComparison"];
 export type ProductionAccess = components["schemas"]["ProductionAccess"];
 export type ProductionAccessList = components["schemas"]["ProductionAccessList"];
 export type NewProductionAccess = components["schemas"]["NewProductionAccess"];
@@ -504,6 +507,10 @@ export interface Client {
   listAllEnvironments(): Promise<Environment[]>;
   createEnvironment(projectId: string, body: NewEnvironment): Promise<Environment>;
   updateEnvironment(projectId: string, envId: string, body: EnvironmentPatch): Promise<Environment>;
+  /** Which differences between a project's environments are on purpose (whoever has a role on the project). */
+  getEnvironmentComparison(projectId: string): Promise<Comparison>;
+  /** Names are for whoever may add a secret there, `compared` for the project's admins. */
+  updateEnvironmentComparison(projectId: string, envId: string, body: ComparisonPatch): Promise<EnvironmentComparison>;
   /** Deletes the environment with its secrets and their grants. */
   deleteEnvironment(projectId: string, envId: string): Promise<void>;
   /** The environments a new project starts with, in order. Existing projects keep theirs when it changes. */
@@ -1128,6 +1135,15 @@ export function createClient(
     updateEnvironment: (project_id, environment_id, body) =>
       run(
         c.PATCH("/v1/projects/{project_id}/environments/{environment_id}", {
+          params: { path: { project_id, environment_id } },
+          body,
+        }),
+      ),
+    getEnvironmentComparison: (project_id) =>
+      run(c.GET("/v1/projects/{project_id}/comparison", { params: { path: { project_id } } })),
+    updateEnvironmentComparison: (project_id, environment_id, body) =>
+      run(
+        c.PATCH("/v1/projects/{project_id}/environments/{environment_id}/comparison", {
           params: { path: { project_id, environment_id } },
           body,
         }),

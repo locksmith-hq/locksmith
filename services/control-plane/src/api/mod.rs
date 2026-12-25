@@ -22,6 +22,7 @@ pub(crate) mod audit;
 mod authenticator;
 pub mod aws_role;
 mod bindings;
+mod comparison;
 mod console_auth;
 pub(crate) mod default_environments;
 mod devices;
@@ -243,6 +244,8 @@ fn router_part_2() -> OpenApiRouter<AppState> {
             environments::patch,
             environments::delete
         ))
+        .routes(routes!(comparison::get))
+        .routes(routes!(comparison::patch))
         .routes(routes!(secrets::create, secrets::list))
         .routes(routes!(secrets::list_all))
         .routes(routes!(secrets::get_one, secrets::patch, secrets::delete))

@@ -14,7 +14,6 @@ const samples: Samples = Object.assign(
         { id: "org_side", name: "Side projects", role: "member" },
       ],
     },
-    "GET /v1/me": { email: "dana@acme.example", display_name: "Dana Reyes", live_updates: null },
   },
   ...Object.values(pages).map((p) => p.default),
 );

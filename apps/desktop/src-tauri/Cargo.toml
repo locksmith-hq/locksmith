@@ -25,6 +25,8 @@ ls-connector = { path = "../../../crates/ls-connector" }
 ls-http = { path = "../../../crates/ls-http", features = ["blocking"] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
+# Starts the app when the user signs in to the computer (a launch agent on macOS, a desktop entry on Linux).
+tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

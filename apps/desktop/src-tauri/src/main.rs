@@ -145,6 +145,7 @@ fn main() {
         .plugin(findings::init())
         .plugin(presence::init())
         .plugin(settings::init())
+        .plugin(settings::login_item())
         .manage(Arc::new(Session::new(session::Keystore)))
         .manage(Live::default())
         .invoke_handler(tauri::generate_handler![
@@ -157,6 +158,10 @@ fn main() {
         .setup(|app| {
             let handle = app.handle();
             app.manage(tray::Tray::new(handle, open_page)?);
+            settings::first_run(handle);
+            if !std::env::args().any(|a| a == settings::IN_MENU_BAR) {
+                tray::show_window(handle);
+            }
             listen(handle);
             Ok(())
         })

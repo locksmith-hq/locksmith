@@ -1,0 +1,144 @@
+name: macos-events-check
+
+# A one-off look at what macOS reports about programs, files and connections on a hosted runner. Not for merging.
+on:
+  pull_request:
+    paths: [.github/workflows/macos-events-check.yml]
+
+concurrency:
+  group: macos-events-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  capture:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Write the two scripts
+        run: |
+          mkdir -p "$RUNNER_TEMP/c/work" "$RUNNER_TEMP/c/out"
+          cat >"$RUNNER_TEMP/c/actions.py" <<'PY'
+          # Does one small thing of each kind, each with its number in a name.
+          import ctypes, mmap, os, shutil, signal, socket, subprocess, sys, time
+          def put(p, s="x", how="w"):
+              with open(p, how) as f: f.write(s)
+          def step(f):
+              try: f()
+              except Exception as e: print(f.__name__, repr(e))
+          run = lambda *a, **k: subprocess.run(a, **k)
+          def a01(): run("/usr/bin/true", "act01")
+          def a02(): run("/bin/sh", "-c", "echo act02a | grep act02b")
+          def a03():
+              put("act03.sh", "#!/bin/sh\ntrue\n"); os.chmod("act03.sh", 0o755); run("./act03.sh")
+          def a04(): run(sys.executable, "-c", "open('act04.txt','w').write('x')")
+          def a05():
+              if os.fork() == 0:
+                  os.setsid()
+                  if os.fork() == 0:
+                      time.sleep(1); put("act05_detached.txt"); os._exit(0)
+                  os._exit(0)
+              os.wait()
+          def a06(): run("/bin/sh", "-c", "exit 37", "act06")
+          def a07(): run("/usr/bin/true", "a" * 20000 + "act07end")
+          def a08(): run("/usr/bin/true", "act08", "--token=not-a-real-token")
+          def a09(): shutil.copy("/usr/bin/true", "act09_copy"); run("./act09_copy")
+          def a10(): put("act10_new.txt")
+          def a11(): put("act11_app.txt", "y", "a")
+          def a12(): put("act12_tmp.txt"); os.rename("act12_tmp.txt", "act12_final.txt")
+          def a13(): put("act13_del.txt"); os.unlink("act13_del.txt")
+          def a14(): os.link("act10_new.txt", "act14_hard.txt")
+          def a15(): os.mkdir("act15_dir"); os.rmdir("act15_dir")
+          def a16():
+              put("act16_map.txt", "x" * 4096)
+              with open("act16_map.txt", "r+b") as f:
+                  m = mmap.mmap(f.fileno(), 4096); m[0:4] = b"mmap"; m.flush(); m.close()
+          def a17(): os.symlink("act10_new.txt", "act17_sym.txt")
+          def tcp(fam, host, port):
+              s = socket.socket(fam); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+              s.bind((host, port)); s.listen(1)
+              c = socket.create_connection((host, port)); d, _ = s.accept(); c.sendall(b"x"); c.close(); d.close(); s.close()
+          def a18(): tcp(socket.AF_INET, "127.0.0.1", 22018)
+          def a19(): tcp(socket.AF_INET6, "::1", 22019)
+          def a20(): socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("127.0.0.1", 22020))
+          def a21(): socket.socket(socket.AF_INET6, socket.SOCK_DGRAM).sendto(b"x", ("::1", 22021))
+          def a22(): run("/usr/bin/curl", "-sS", "-m", "10", "-o", "act22_page.html", "https://example.com/act22")
+          def a23(): run("/usr/bin/nslookup", "-timeout=3", "act23.example.com", stdout=subprocess.DEVNULL)
+          def a24():
+              s = socket.socket(socket.AF_UNIX); s.bind("act24.sock"); s.listen(1)
+              c = socket.socket(socket.AF_UNIX); c.connect("act24.sock"); c.close(); s.close()
+          def a25(): open("act25.env").read()
+          def a26(): run("/bin/cp", "-c", "act10_new.txt", "act26_clone.txt")
+          def a27(): os.truncate("act11_app.txt", 0)
+          def a28(): os.mkfifo("act28_fifo")
+          def a29(): run("/usr/bin/xattr", "-w", "act29", "x", "act10_new.txt")
+          def a30():
+              p = subprocess.Popen(["/bin/sleep", "30"]); p.send_signal(signal.SIGTERM); p.wait()
+          def a31():
+              ctypes.CDLL(None).posix_spawn
+              os.waitpid(os.posix_spawn("/usr/bin/true", ["true", "act31"], {}), 0)
+          def a32(): put("act32_mode.txt"); os.chmod("act32_mode.txt", 0o600)
+          def a33(): run("/usr/bin/tar", "-cf", "act33.tar", "act10_new.txt")
+          for n, f in sorted((n, f) for n, f in globals().items() if n[0] == "a" and n[1:].isdigit()): step(f)
+          time.sleep(2); print("done", os.getpid())
+          PY
+          cat >"$RUNNER_TEMP/c/capture.py" <<'PY'
+          # Starts Apple's own tools, runs actions.py as a normal user, and keeps what belongs to it.
+          import json, os, subprocess, sys, time
+          base, user = sys.argv[1], int(sys.argv[2])
+          out, work = base + "/out", base + "/work"
+          kinds = ("exec fork exit open close create write unlink rename link truncate setmode setowner clone copyfile "
+                   "exchangedata mknod mmap uipc_connect uipc_bind signal").split()
+          own = dict(process_group=0) if sys.version_info >= (3, 11) else dict(start_new_session=True)
+          print(subprocess.run(["/usr/bin/eslogger", "--list-events"], capture_output=True, text=True).stdout.replace("\n", " "))
+          raw, net = open(base + "/raw", "wb"), open(out + "/net.txt", "wb")
+          packets = "(tcp[tcpflags] & tcp-syn != 0) or (ip6 and tcp and ip6[53] & 2 != 0) or udp"
+          t = subprocess.Popen(["/usr/sbin/tcpdump", "-i", "pktap,all", "-k", "NPD", "-tt", "-n", "-l", "-q", packets],
+                               stdout=net, stderr=open(out + "/net.err", "wb"), **own)
+          e = subprocess.Popen(["/usr/bin/eslogger", *kinds], stdout=raw, stderr=open(out + "/events.err", "wb"), **own)
+          for _ in range(100):
+              subprocess.run(["/usr/bin/true"]); time.sleep(0.2)
+              if os.path.getsize(base + "/raw") or e.poll() is not None: break
+          open(work + "/act25.env", "w").write("KEY=1"); os.chown(work + "/act25.env", user, -1); os.chown(work, user, -1)
+          a = subprocess.Popen([sys.executable, base + "/actions.py"], cwd=work, user=user, env={"PATH": "/usr/bin:/bin", "HOME": work})
+          a.wait(); time.sleep(3)
+          for p in (e, t): p.terminate(); p.wait()
+          raw.close()
+          tree, kept, rows, last, lost, n = {a.pid}, 0, 0, None, 0, 0
+          with open(out + "/events.jsonl", "w") as f:
+              for l in open(base + "/raw"):
+                  rows += 1
+                  try: v = json.loads(l)
+                  except ValueError: print("not JSON", l[:80]); continue
+                  seq = v.get("global_seq_num")
+                  if last is not None and seq is not None: lost += seq - last - 1
+                  last = seq
+                  pid = v["process"]["audit_token"]["pid"]; kind, ev = next(iter(v["event"].items()))
+                  if kind == "fork" and pid in tree: tree.add(ev["child"]["audit_token"]["pid"])
+                  if pid not in tree: continue
+                  if "env" in ev: ev["env"] = []  # nothing of the runner's environment leaves it
+                  v["global_seq_num"] = n; n += 1; kept += 1
+                  f.write(json.dumps(v) + "\n")
+          print("agent", a.pid, "rows", rows, "kept", kept, "lost", lost, "processes", len(tree))
+          lines = open(out + "/net.txt").read().splitlines()
+          mine = [l for l in lines if any(f":{p}," in l or f":{p})" in l for p in tree)]
+          open(out + "/net.txt", "w").write("\n".join(mine) + "\n")
+          print("packets", len(lines), "of ours", len(mine)); print("\n".join(mine[:40]))
+          print(open(out + "/net.err").read(), open(out + "/events.err").read())
+          open(out + "/agent.txt", "w").write(f"{a.pid} {work}\n")
+          PY
+      - name: Capture
+        run: |
+          sw_vers; csrutil status || true
+          sudo python3 "$RUNNER_TEMP/c/capture.py" "$RUNNER_TEMP/c" "$(id -u)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: events-${{ matrix.os }}
+          path: ${{ runner.temp }}/c/out
+          retention-days: 3

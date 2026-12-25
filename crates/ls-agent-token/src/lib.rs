@@ -10,8 +10,8 @@
 //! get a new one.
 //!
 //! A token carries only the agent id (`sub`), the org id (`org`), the audience (`aud`, always
-//! [`AUDIENCE`]), its issue and expiry times and a random token id (`jti`). It never carries a
-//! secret, a grant or a name.
+//! [`AUDIENCE`]), its issue and expiry times, a random token id (`jti`) and, when its agent asked for one MCP server,
+//! that server's path (`resource`). It never carries a secret, a grant or a name.
 //! Honest label: containment, not prevention. A stolen token works until it expires
 //! ([`DEFAULT_TTL`]); grants are checked on every relay call, so revoking a grant stops it
 //! sooner.
@@ -75,6 +75,10 @@ pub struct AgentClaims {
     /// before T8 has none and can only be stopped by pausing agents or by its expiry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jti: Option<Uuid>,
+    /// The one MCP server of the gateway this token is for, as its path there (`/mcp`, `/mcp/upstream/tickets`): the
+    /// `resource` its agent asked for (RFC 8707). Every other route refuses the token. `None`: the whole gateway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
 }
 
 /// The claims of a service account token: what a CI job or a server holds after it signed in. Ids, times and the
@@ -396,6 +400,17 @@ impl AgentTokenSigner {
         org_id: Uuid,
         now: OffsetDateTime,
     ) -> Result<MintedToken, SignerError> {
+        self.mint_for(agent_id, org_id, None, now)
+    }
+
+    /// As [`Self::mint`], for one MCP server of the gateway when `resource` names it ([`AgentClaims::resource`]).
+    pub fn mint_for(
+        &self,
+        agent_id: Uuid,
+        org_id: Uuid,
+        resource: Option<String>,
+        now: OffsetDateTime,
+    ) -> Result<MintedToken, SignerError> {
         self.minted(now, |iat, exp, jti| {
             self.sign(&AgentClaims {
                 sub: agent_id,
@@ -404,6 +419,7 @@ impl AgentTokenSigner {
                 iat,
                 exp,
                 jti: Some(jti),
+                resource,
             })
         })
     }
@@ -634,6 +650,7 @@ mod tests {
             iat: exp - 900,
             exp,
             jti: None,
+            resource: None,
         };
         let expired = s.sign(&claims(AUDIENCE, now - 120)).unwrap();
         assert_eq!(verify(&expired, &key), Err(VerifyError::Expired));

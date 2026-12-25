@@ -4,20 +4,24 @@
 //!
 //! An agent platform signs a short-lived JWT (`typ: oauth-wag+jwt`) saying "this is my agent
 //! `sub`"; the agent posts it with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, the
-//! `assertion` and the `resource` (RFC 8707) it wants. No client registration, no stored secret, no
+//! `assertion` and the `resource` (RFC 8707) it wants: the token then works only at that MCP server. No client registration, no stored secret, no
 //! refresh token. A workspace trusts a platform with a `wag` workload identity: the platform's
-//! issuer and optional conditions. It is not an agent and names none: each platform agent is an
+//! issuer and conditions, which are optional unless all the platform's customers share that issuer. It is not an agent and names none: each platform agent is an
 //! agent of its own in the workspace, created on its first grant (slice W3). Grants stay the only
 //! thing deciding what that agent may do.
 //!
 //! Order: resource, registrations by the grant's issuer (only stored issuers are ever fetched),
-//! signature and the WAG claim rules, the workspace (`aud_tenant` when several registered the
-//! issuer), exactly one matching registration, single-use `jti`, then the ledger, then the token.
+//! signature and the WAG claim rules, the workspace, exactly one matching registration, single-use
+//! `jti` (remembered in the database, so on every instance), then the ledger, then the token.
+//!
+//! A grant names its workspace in one of three ways: its audience is that workspace's own issuer
+//! ([`workspace_issuer`]), its `aud_tenant` is the workspace's id, or only one workspace trusts its
+//! issuer. A shared issuer needs the first: anyone may register it, so nothing else says which
+//! workspace the platform's customer meant.
 //! The assertion is held in [`ExternalToken`] and never logged; refusals are OAuth error objects
 //! with static descriptions.
 
 use std::collections::HashMap;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::http::StatusCode;
@@ -31,6 +35,7 @@ use url::Url;
 use uuid::Uuid;
 
 use super::agents::no_store;
+use super::identity_token_uses;
 use crate::app::{AgentOAuth, AppState};
 use crate::audit;
 use crate::auth::external::{self, ExternalToken, TrustAnchor};
@@ -127,6 +132,20 @@ struct WagToken {
     scope: Option<&'static str>,
 }
 
+/// The issuer of the agent sign-in as one workspace gives it to an agent platform. A grant made for it signs in to that
+/// workspace only, and the platform signs it, so no other workspace can take the grant.
+pub(super) fn workspace_issuer(oauth: &AgentOAuth, org_public_id: &str) -> String {
+    format!("{}/{org_public_id}", oauth.issuer)
+}
+
+/// The workspace id in an audience made by [`workspace_issuer`].
+fn named_workspace<'a>(oauth: &AgentOAuth, audience: &'a str) -> Option<&'a str> {
+    audience
+        .strip_prefix(oauth.issuer.as_str())?
+        .strip_prefix('/')
+        .filter(|id| id.starts_with("org_") && id.len() <= 64)
+}
+
 /// One `wag` registration of the matched workspace.
 struct Registration {
     id: Uuid,
@@ -186,19 +205,15 @@ async fn run(
     let (Some(signer), Some(verifier)) = (state.agent_signer(), state.workload_verifier()) else {
         return Err(ApiError::new(Kind::Unavailable, "workload grants are not configured").into());
     };
-    let resource = resource.ok_or(Refusal {
-        error: "invalid_request",
-        description: "resource is required: the Locksmith MCP URL",
-        reason: "no_resource",
-    })?;
-    if !resource_allowed(oauth, resource.expose_secret()) {
-        return Err(Refusal {
+    // Without a resource the token is for the whole gateway, like any other agent's.
+    let resource = match resource {
+        None => None,
+        Some(asked) => Some(mcp_path(oauth, asked.expose_secret()).ok_or(Refusal {
             error: "invalid_target",
             description: "resource must be this Locksmith gateway's MCP URL (<gateway>/mcp or a path under it)",
             reason: "resource",
-        }
-        .into());
-    }
+        })?),
+    };
     let assertion = assertion.ok_or(Refusal {
         error: "invalid_request",
         description: "assertion is required",
@@ -206,37 +221,38 @@ async fn run(
     })?;
     let issuer = external::peek_issuer(&assertion).ok_or(grant("malformed", UNTRUSTED))?;
 
-    // Which workspaces trust this issuer. Only an issuer found here is ever fetched.
-    let lookup = issuer.clone();
-    let candidates: Vec<(Uuid, Uuid)> = state
-        .db()
-        .without_org(move |c| {
-            Box::pin(async move {
-                sql::query_as("SELECT org_id, id FROM wag_registrations($1)")
-                    .bind(lookup)
-                    .fetch_all(c)
-                    .await
-            })
-        })
-        .await?;
-    let Some(&(_, first)) = candidates.first() else {
-        return Err(grant("unknown_issuer", UNTRUSTED).into());
+    // Which workspaces trust this issuer. Only an issuer found here is ever fetched. The workspace an
+    // audience names is not to be trusted yet: the signature is checked against that same audience.
+    let audience = external::peek_audience(&assertion)
+        .filter(|a| named_workspace(oauth, a).is_some())
+        .unwrap_or_else(|| oauth.issuer.clone());
+    let named = named_workspace(oauth, &audience).map(str::to_owned);
+    let candidates = match named {
+        Some(public_id) => {
+            let org = org_of(state, public_id)
+                .await?
+                .ok_or(grant("unknown_workspace", UNTRUSTED))?;
+            if load(state, org, issuer.clone()).await?.is_empty() {
+                return Err(grant("unknown_issuer", UNTRUSTED).into());
+            }
+            vec![org]
+        }
+        None if workload::shared_wag_issuer(&issuer) => {
+            return Err(grant(
+                "shared_issuer",
+                "every customer of this agent platform shares its issuer, so the grant's audience must be your workspace's own issuer URL, shown with the platform in Locksmith",
+            )
+            .into());
+        }
+        None => registered(state, issuer.clone()).await?,
     };
-    // One bucket per issuer (its first registration): bounds verification work per platform.
-    if !state.workload_abuse().allow_policy(first) {
-        return Err(grant(
-            "rate_limit_issuer",
-            "too many grants from this issuer; retry later",
-        )
-        .into());
-    }
 
     let claims = verifier
         .verify_wag(
             &assertion,
             TrustAnchor {
                 issuer: &issuer,
-                audience: &oauth.issuer,
+                audience: &audience,
             },
         )
         .await
@@ -252,11 +268,11 @@ async fn run(
     let as_value = Value::Object(claims.clone());
     let mut matching = registrations
         .iter()
-        .filter(|r| r.conditions.is_empty() || workload::matches(&r.conditions, &as_value));
+        .filter(|r| workload::admits_grant(&issuer, &r.conditions, &as_value));
     let (Some(reg), None) = (matching.next(), matching.next()) else {
         let (reason, description) = if registrations
             .iter()
-            .any(|r| r.conditions.is_empty() || workload::matches(&r.conditions, &as_value))
+            .any(|r| workload::admits_grant(&issuer, &r.conditions, &as_value))
         {
             (
                 "ambiguous",
@@ -275,8 +291,17 @@ async fn run(
     };
     span.record("policy_id", tracing::field::display(reg.id));
 
+    // Counted only for a grant that is let in, so nobody else can use up the platform's sign-ins. The
+    // address limit of the token endpoint bounds the rest.
+    if !state.workload_abuse().allow_policy(reg.id) {
+        return Err(grant(
+            "rate_limit_platform",
+            "too many grants from this platform; retry later",
+        )
+        .into());
+    }
     let pairs = recorded(&claims);
-    if is_replay(state, &issuer, &claims) {
+    if !first_use(state, org_id, &issuer, &claims).await? {
         denied(state, org_id, reg, &issuer, "replay", &pairs).await;
         return Err(grant(
             "replay",
@@ -319,7 +344,7 @@ async fn run(
         .into());
     }
     let minted = signer
-        .mint(agent_id, org_id, OffsetDateTime::now_utc())
+        .mint_for(agent_id, org_id, resource, OffsetDateTime::now_utc())
         .map_err(|_| ApiError::bare(Kind::Internal))?;
     // The token is only returned once the sign-in is on the ledger (fail closed).
     let event = audit::workload_identity_exchanged(reg.id, agent_id, &issuer, &pairs);
@@ -363,39 +388,58 @@ async fn run(
     Ok(minted)
 }
 
-/// The workspace the grant signs in to. With `aud_tenant` (the platform's name for the customer's
-/// Locksmith account), it must be the public id of a workspace that registered the issuer.
-/// Without it, exactly one workspace may have registered the issuer.
+/// The workspaces that trust `issuer`.
+async fn registered(state: &AppState, issuer: String) -> Result<Vec<Uuid>, Failure> {
+    let rows: Vec<(Uuid, Uuid)> = state
+        .db()
+        .without_org(move |c| {
+            Box::pin(async move {
+                sql::query_as("SELECT org_id, id FROM wag_registrations($1)")
+                    .bind(issuer)
+                    .fetch_all(c)
+                    .await
+            })
+        })
+        .await?;
+    let mut orgs: Vec<Uuid> = rows.into_iter().map(|(org, _)| org).collect();
+    orgs.dedup();
+    if orgs.is_empty() {
+        return Err(grant("unknown_issuer", UNTRUSTED).into());
+    }
+    Ok(orgs)
+}
+
+/// The workspace with this public id.
+async fn org_of(state: &AppState, public_id: String) -> Result<Option<Uuid>, Failure> {
+    Ok(state
+        .db()
+        .without_org(move |c| {
+            Box::pin(async move {
+                sql::query_scalar("SELECT org_of_public_id($1)")
+                    .bind(public_id)
+                    .fetch_one(c)
+                    .await
+            })
+        })
+        .await?)
+}
+
+/// The one of `orgs` the grant signs in to. With `aud_tenant` (the platform's name for the customer's
+/// Locksmith account), it must be the public id of one of them. Without it, there may be only one.
 async fn workspace(
     state: &AppState,
-    candidates: &[(Uuid, Uuid)],
+    orgs: &[Uuid],
     claims: &Map<String, Value>,
 ) -> Result<Uuid, Failure> {
-    let mut orgs: Vec<Uuid> = candidates.iter().map(|(o, _)| *o).collect();
-    orgs.dedup();
     match claims.get("aud_tenant") {
-        Some(Value::String(tenant)) => {
-            let tenant = tenant.clone();
-            let found: Option<Uuid> = state
-                .db()
-                .without_org(move |c| {
-                    Box::pin(async move {
-                        sql::query_scalar("SELECT org_of_public_id($1)")
-                            .bind(tenant)
-                            .fetch_one(c)
-                            .await
-                    })
-                })
-                .await?;
-            match found {
-                Some(org) if orgs.contains(&org) => Ok(org),
-                _ => Err(grant(
-                    "aud_tenant",
-                    "aud_tenant is not a Locksmith workspace that trusts this issuer; set it to the workspace id (org_...) shown with the workload identity",
-                )
-                .into()),
-            }
-        }
+        Some(Value::String(tenant)) => match org_of(state, tenant.clone()).await? {
+            Some(org) if orgs.contains(&org) => Ok(org),
+            _ => Err(grant(
+                "aud_tenant",
+                "aud_tenant is not a Locksmith workspace that trusts this issuer; set it to the workspace id (org_...) shown with the workload identity",
+            )
+            .into()),
+        },
         Some(_) => Err(grant("aud_tenant", "aud_tenant must be a string").into()),
         None if orgs.len() == 1 => Ok(orgs[0]),
         None => Err(grant(
@@ -606,6 +650,10 @@ async fn denied(
     reason: &'static str,
     claims: &[(String, String)],
 ) {
+    // A shared issuer signs for strangers too: their refusals must not become a flood of ledger writes.
+    if !state.workload_abuse().allow_refusal(reg.id) {
+        return;
+    }
     let code = ls_audit::Code::try_new(reason).unwrap_or(ls_audit::Code::new("refused"));
     let event = audit::workload_identity_denied(reg.id, None, issuer, code, claims);
     let result = state
@@ -635,20 +683,24 @@ fn recorded(claims: &Map<String, Value>) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Records the grant's `jti` until it could no longer verify; `true` when it was already used.
-fn is_replay(state: &AppState, issuer: &str, claims: &Map<String, Value>) -> bool {
-    let Some(jti) = claims.get("jti").and_then(Value::as_str) else {
-        return true;
+/// Remembers the grant in the workspace until it could no longer verify; `false` when it was already used, on this
+/// instance or another.
+async fn first_use(
+    state: &AppState,
+    org_id: Uuid,
+    issuer: &str,
+    claims: &Map<String, Value>,
+) -> Result<bool, Failure> {
+    let Some((digest, ends)) = identity_token_uses::of(issuer, claims) else {
+        return Ok(false);
     };
-    let exp = claims.get("exp").and_then(Value::as_u64).unwrap_or(0);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let ttl = Duration::from_secs(
-        exp.saturating_add(external::LEEWAY_SECS)
-            .saturating_sub(now),
-    );
-    !state.workload_abuse().first_use(issuer, jti, ttl)
+    state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move { identity_token_uses::first_use(c, org_id, digest, ends).await })
+        })
+        .await
+        .map_err(Failure::Api)
 }
 
 /// The gateway's base URL: `LOCKSMITH_GATEWAY_URL`, or else the issuer's origin when the issuer is
@@ -661,29 +713,28 @@ pub(super) fn gateway_base(oauth: &AgentOAuth) -> Option<Url> {
     Url::parse(raw.trim_end_matches('/')).ok()
 }
 
-/// `resource` is the gateway's `/mcp` or a path under it, on the same origin, with no query,
-/// fragment or credentials.
-fn resource_allowed(oauth: &AgentOAuth, resource: &str) -> bool {
+/// The path of the MCP server `resource` names, from the gateway's base: `/mcp` or a path under it.
+/// `None` when it is on another origin or has a query, a fragment or credentials.
+fn mcp_path(oauth: &AgentOAuth, resource: &str) -> Option<String> {
     if resource.len() > MAX_RESOURCE {
-        return false;
+        return None;
     }
-    let (Some(base), Ok(asked)) = (gateway_base(oauth), Url::parse(resource)) else {
-        return false;
-    };
+    let (base, asked) = (gateway_base(oauth)?, Url::parse(resource).ok()?);
     if asked.origin() != base.origin()
         || asked.query().is_some()
         || asked.fragment().is_some()
         || !asked.username().is_empty()
         || asked.password().is_some()
     {
-        return false;
+        return None;
     }
-    let mcp = format!("{}/mcp", base.path().trim_end_matches('/'));
-    let path = asked.path().trim_end_matches('/');
-    path == mcp
-        || path
-            .strip_prefix(&mcp)
-            .is_some_and(|rest| rest.starts_with('/') && !rest.split('/').any(|s| s == ".."))
+    let path = asked
+        .path()
+        .strip_prefix(base.path().trim_end_matches('/'))?
+        .trim_end_matches('/');
+    let rest = path.strip_prefix("/mcp")?;
+    (rest.is_empty() || (rest.starts_with('/') && !rest.split('/').any(|s| s == "..")))
+        .then(|| path.to_owned())
 }
 
 /// The hold that refuses a workload grant: `agents` stops every agent signing in; `changes`
@@ -732,19 +783,37 @@ mod tests {
     #[test]
     fn wag_resource_is_the_gateway_mcp_endpoint() {
         let o = oauth("https://gw.example/v1/oauth", None);
-        assert!(resource_allowed(&o, "https://gw.example/mcp"));
-        assert!(resource_allowed(&o, "https://gw.example/mcp/"));
-        assert!(resource_allowed(
-            &o,
-            "https://gw.example/mcp/upstream/tickets"
-        ));
-        assert!(!resource_allowed(&o, "https://gw.example/mcpx"));
-        assert!(!resource_allowed(&o, "https://gw.example/v1/secrets"));
-        assert!(!resource_allowed(&o, "https://evil.example/mcp"));
-        assert!(!resource_allowed(&o, "https://gw.example/mcp?x=1"));
-        assert!(!resource_allowed(&o, "https://u:p@gw.example/mcp"));
-        assert!(!resource_allowed(&o, "http://gw.example/mcp"));
-        assert!(!resource_allowed(&o, "not a url"));
+        let path = |r: &str| mcp_path(&o, r);
+        assert_eq!(path("https://gw.example/mcp").as_deref(), Some("/mcp"));
+        assert_eq!(path("https://gw.example/mcp/").as_deref(), Some("/mcp"));
+        assert_eq!(
+            path("https://gw.example/mcp/upstream/tickets").as_deref(),
+            Some("/mcp/upstream/tickets")
+        );
+        assert_eq!(mcp_path(&o, "https://gw.example/mcpx"), None);
+        assert_eq!(mcp_path(&o, "https://gw.example/v1/secrets"), None);
+        assert_eq!(mcp_path(&o, "https://evil.example/mcp"), None);
+        assert_eq!(mcp_path(&o, "https://gw.example/mcp?x=1"), None);
+        assert_eq!(mcp_path(&o, "https://u:p@gw.example/mcp"), None);
+        assert_eq!(mcp_path(&o, "http://gw.example/mcp"), None);
+        assert_eq!(mcp_path(&o, "not a url"), None);
+    }
+
+    #[test]
+    fn wag_audience_names_a_workspace_only_under_the_issuer() {
+        let o = oauth("https://gw.example/v1/oauth", None);
+        let own = workspace_issuer(&o, "org_1");
+        assert_eq!(own, "https://gw.example/v1/oauth/org_1");
+        assert_eq!(named_workspace(&o, &own), Some("org_1"));
+        for other in [
+            "https://gw.example/v1/oauth",
+            "https://gw.example/v1/oauth/",
+            "https://gw.example/v1/oauthorg_1",
+            "https://gw.example/v1/oauth/token",
+            "https://evil.example/v1/oauth/org_1",
+        ] {
+            assert_eq!(named_workspace(&o, other), None, "{other}");
+        }
     }
 
     #[test]
@@ -753,11 +822,14 @@ mod tests {
             "https://console.example/v1/oauth",
             Some("https://gateway.example/base/"),
         );
-        assert!(resource_allowed(&o, "https://gateway.example/base/mcp"));
-        assert!(!resource_allowed(&o, "https://console.example/mcp"));
+        assert_eq!(
+            mcp_path(&o, "https://gateway.example/base/mcp").as_deref(),
+            Some("/mcp")
+        );
+        assert_eq!(mcp_path(&o, "https://console.example/mcp"), None);
         // Without a gateway URL, an issuer not ending in /v1/oauth names no gateway.
         let o = oauth("https://as.example/oauth", None);
-        assert!(!resource_allowed(&o, "https://as.example/mcp"));
+        assert_eq!(mcp_path(&o, "https://as.example/mcp"), None);
     }
 
     #[test]

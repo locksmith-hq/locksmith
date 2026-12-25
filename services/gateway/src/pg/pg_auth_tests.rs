@@ -333,6 +333,7 @@ impl Harness {
                 iat: now - 1,
                 exp: now + exp_in,
                 jti: None,
+                resource: None,
             })
             .unwrap()
     }
@@ -543,6 +544,7 @@ async fn pg_auth_bad_token_is_refused_28p01() {
             iat: 0,
             exp: i64::MAX / 2,
             jti: None,
+            resource: None,
         })
         .unwrap();
     for token in [

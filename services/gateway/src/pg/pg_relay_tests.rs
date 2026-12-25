@@ -278,6 +278,7 @@ impl Harness {
                 iat: now - 1,
                 exp: now + 600,
                 jti: None,
+                resource: None,
             })
             .unwrap()
     }

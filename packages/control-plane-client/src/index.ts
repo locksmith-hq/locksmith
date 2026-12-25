@@ -407,6 +407,8 @@ export interface AgentPlatformForm {
   issuer: string;
   /** Optional: only agents of this platform workspace may sign in (the grant's `workspace` claim). */
   workspace?: string;
+  /** Your organization's id on the platform (the grant's `tenant` claim). Required when all its customers share `issuer`. */
+  organization?: string;
   /** What every new agent of the platform starts with: a whole project (`environmentId` absent) or one environment. */
   access: { projectId: string; environmentId?: string }[];
 }
@@ -417,11 +419,15 @@ export interface AgentPlatformForm {
  */
 export function buildAgentPlatform(f: AgentPlatformForm): NewWorkloadIdentity {
   const workspace = f.workspace?.trim();
+  const organization = f.organization?.trim();
   return {
     name: f.name.trim(),
     issuer_kind: "wag",
     issuer: f.issuer.trim(),
-    conditions: workspace ? [{ claim: "workspace", pattern: workspace }] : [],
+    conditions: [
+      ...(organization ? [{ claim: "tenant", pattern: organization }] : []),
+      ...(workspace ? [{ claim: "workspace", pattern: workspace }] : []),
+    ],
     access: f.access.map((a) =>
       a.environmentId ? { project_id: a.projectId, environment_id: a.environmentId } : { project_id: a.projectId },
     ),

@@ -9460,14 +9460,17 @@ export interface components {
             agent_id?: string | null;
             /**
              * @description The `aud` the external token must carry. Required for `github` and `oidc`; for `wag` it is
-             *     always the authorization server's issuer, so omit it.
+             *     always the authorization server's issuer (this workspace's own, when all the platform's
+             *     customers share one issuer), so omit it.
              */
             audience?: string;
             /**
              * @description ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must
-             *     pin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. Optional for
-             *     `wag`, where they narrow which platform agents may sign in (`agent_id`,
-             *     `workspace`, `sub`).
+             *     pin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. For `wag` they
+             *     narrow which platform agents may sign in (`agent_id`, `workspace`, `sub`) and may be left
+             *     out, unless all the platform's customers share its issuer
+             *     (`https://identity.anthropic.com/agents`): then one must name your organization there, as
+             *     an exact `tenant` or a `sub` up to and including `/agent/`.
              */
             conditions?: components["schemas"]["ConditionView"][];
             /** @description Required for `oidc` and `wag`; for `github` omit it or give the GitHub Actions issuer. */
@@ -10129,6 +10132,7 @@ export interface components {
                  *     each of its agents is an agent of its own.
                  */
                 agent_id?: string | null;
+                /** @description The `aud` the external token must carry. For `wag`, the issuer URL to give the platform. */
                 audience: string;
                 conditions: components["schemas"]["ConditionView"][];
                 /** Format: date-time */
@@ -11879,6 +11883,7 @@ export interface components {
              *     each of its agents is an agent of its own.
              */
             agent_id?: string | null;
+            /** @description The `aud` the external token must carry. For `wag`, the issuer URL to give the platform. */
             audience: string;
             conditions: components["schemas"]["ConditionView"][];
             /** Format: date-time */

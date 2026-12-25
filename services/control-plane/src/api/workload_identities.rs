@@ -56,6 +56,7 @@ pub struct WorkloadIdentity {
     /// `github`, `oidc` or `wag` (an agent platform that signs Workload Authorization Grants).
     pub issuer_kind: String,
     pub issuer: String,
+    /// The `aud` the external token must carry. For `wag`, the issuer URL to give the platform.
     pub audience: String,
     /// The agent the workload signs in as. `null` for `wag`: an agent platform names no agent,
     /// each of its agents is an agent of its own.
@@ -85,7 +86,8 @@ pub struct NewWorkloadIdentity {
     #[serde(default)]
     pub issuer: Option<String>,
     /// The `aud` the external token must carry. Required for `github` and `oidc`; for `wag` it is
-    /// always the authorization server's issuer, so omit it.
+    /// always the authorization server's issuer (this workspace's own, when all the platform's
+    /// customers share one issuer), so omit it.
     #[serde(default)]
     pub audience: String,
     /// The existing agent whose token the workload receives (same org). Required for `github`
@@ -93,9 +95,11 @@ pub struct NewWorkloadIdentity {
     #[serde(default)]
     pub agent_id: Option<Uuid>,
     /// ANDed. A value is exact, or ends in one `*` for a prefix. At least one condition must
-    /// pin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. Optional for
-    /// `wag`, where they narrow which platform agents may sign in (`agent_id`,
-    /// `workspace`, `sub`).
+    /// pin the subject: `repository` or `sub` for `github`, `sub` for `oidc`. For `wag` they
+    /// narrow which platform agents may sign in (`agent_id`, `workspace`, `sub`) and may be left
+    /// out, unless all the platform's customers share its issuer
+    /// (`https://identity.anthropic.com/agents`): then one must name your organization there, as
+    /// an exact `tenant` or a `sub` up to and including `/agent/`.
     #[serde(default)]
     pub conditions: Vec<ConditionView>,
     /// `wag` only: projects, or environments of a project, that every new agent of the platform
@@ -196,7 +200,29 @@ pub async fn create(
         let oauth = state.agent_oauth().ok_or_else(|| {
             ApiError::unprocessable("the agent sign-in (LOCKSMITH_CONSOLE_URL) is not configured")
         })?;
-        oauth.issuer.clone()
+        if workload::shared_wag_issuer(
+            input
+                .issuer
+                .as_deref()
+                .unwrap_or_default()
+                .trim_end_matches('/'),
+        ) {
+            let org_id = org.org_id;
+            let workspace: String = state
+                .db()
+                .with_org(org_id, move |c| {
+                    Box::pin(async move {
+                        sql::query_scalar("SELECT public_id FROM orgs WHERE id = $1")
+                            .bind(org_id)
+                            .fetch_one(c)
+                            .await
+                    })
+                })
+                .await?;
+            super::oauth_wag::workspace_issuer(oauth, &workspace)
+        } else {
+            oauth.issuer.clone()
+        }
     } else {
         input.audience
     };

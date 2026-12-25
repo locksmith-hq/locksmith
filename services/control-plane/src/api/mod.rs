@@ -39,6 +39,7 @@ pub(crate) mod github_app;
 pub(crate) mod grant_batch;
 mod holds;
 mod hub_oauth;
+mod identity_token_uses;
 mod install_update;
 pub(crate) mod integration_oauth;
 pub(crate) mod integrations;

@@ -426,7 +426,7 @@ impl AgentAuth {
     /// [`Self::verify`], also returning the token's `exp` (Unix seconds) for callers that hold a
     /// session open for longer than one request.
     pub async fn verify_expiring(&self, token: &str) -> Result<(AgentIdentity, i64), AuthError> {
-        self.verify_with(token, false)
+        self.verify_with(token, None)
             .await
             .map(|(id, exp, _)| (id, exp))
     }
@@ -434,24 +434,28 @@ impl AgentAuth {
     /// [`Self::authenticate`] for the agent MCP endpoint: a blocked agent is not refused here but
     /// answered with why it is blocked ([`Block`]), so the endpoint keeps its connection and sign-in and refuses each tool call
     /// instead. A `401` there would send the client back to sign in; a `403` reads as a broken server.
+    /// `path` is the MCP server asked for: a token for another one is refused.
     pub async fn authenticate_mcp(
         &self,
         headers: &HeaderMap,
+        path: &str,
     ) -> Result<(AgentIdentity, Option<Block>), AuthError> {
         let token = headers
             .get(header::AUTHORIZATION)
             .and_then(|v| ls_service::auth::bearer(v.as_bytes()))
             .ok_or(AuthError::Missing)?;
         let token = std::str::from_utf8(token).map_err(|_| AuthError::Malformed)?;
-        self.verify_with(token, true)
+        self.verify_with(token, Some(path))
             .await
             .map(|(id, _, blocked)| (id, blocked))
     }
 
+    /// `mcp` is the path of the MCP server the token is presented at, `None` anywhere else. Only there is a blocked
+    /// agent let through, and only there does a token for one MCP server work.
     async fn verify_with(
         &self,
         token: &str,
-        allow_blocked: bool,
+        mcp: Option<&str>,
     ) -> Result<(AgentIdentity, i64, Option<Block>), AuthError> {
         if token.len() > MAX_TOKEN_BYTES {
             return Err(AuthError::Malformed);
@@ -473,6 +477,14 @@ impl AgentAuth {
         if self.org_id.is_some_and(|org| claims.org != org) {
             return Err(AuthError::WrongOrg);
         }
+        // The verifier of any org only routes: the org's own checks which server the token is for.
+        if self.org_id.is_some()
+            && let Some(resource) = &claims.resource
+            && mcp.map(|p| p.trim_end_matches('/')) != Some(resource.as_str())
+        {
+            return Err(AuthError::WrongAudience);
+        }
+        let allow_blocked = mcp.is_some();
         // Paused and revoked are checked before anything else is done for the agent. A block is
         // checked last, so `Blocked` means every other check passed.
         let blocked = match self.check_request(claims.sub, claims.jti).await {
@@ -635,6 +647,7 @@ mod tests {
             iat: now,
             exp: now + exp_in,
             jti: None,
+            resource: None,
         }
     }
 
@@ -676,6 +689,42 @@ mod tests {
             a.authenticate(&bearer(&format!("Basic {t}"))).await,
             Err(AuthError::Missing)
         );
+    }
+
+    #[tokio::test]
+    async fn a_token_for_one_mcp_server_works_only_there() {
+        let s = signer(1);
+        let jwks = || Arc::new(StubJwks::with(vec![s.jwk().clone()]));
+        let a = auth(jwks(), JwksSettings::default());
+        let headers = |resource: &str| {
+            let t = s
+                .mint_for(AGENT, ORG, Some(resource.into()), OffsetDateTime::now_utc())
+                .unwrap()
+                .token;
+            (bearer(&format!("Bearer {t}")), t)
+        };
+        let (tickets, token) = headers("/mcp/upstream/tickets");
+        let (own, _) = headers("/mcp");
+        let refused = Err(AuthError::WrongAudience);
+        // The relay, Git, Postgres and every other route that is not an MCP server.
+        assert_eq!(a.authenticate(&tickets).await, refused);
+        assert_eq!(a.authenticate(&own).await, refused);
+        assert_eq!(a.verify(&token).await, refused);
+        for (headers, path, works) in [
+            (&tickets, "/mcp", false),
+            (&tickets, "/mcp/upstream/ticket", false),
+            (&tickets, "/mcp/upstream/tickets2", false),
+            (&tickets, "/mcp/upstream/tickets", true),
+            (&tickets, "/mcp/upstream/tickets/", true),
+            (&own, "/mcp/upstream/tickets", false),
+            (&own, "/mcp", true),
+        ] {
+            let r = a.authenticate_mcp(headers, path).await;
+            assert_eq!(r.is_ok(), works, "{path}: {r:?}");
+        }
+        // The shared gateway still finds the workspace the token belongs to.
+        let routing = AgentAuth::any_org(jwks(), JwksSettings::default());
+        assert_eq!(routing.verify(&token).await.unwrap().org_id, ORG);
     }
 
     #[tokio::test]
@@ -1077,7 +1126,7 @@ mod tests {
             relay_held: false,
         });
         assert_eq!(a.verify(&t).await, Err(AuthError::Blocked));
-        let (id, blocked) = a.authenticate_mcp(&headers).await.unwrap();
+        let (id, blocked) = a.authenticate_mcp(&headers, "/mcp").await.unwrap();
         assert_eq!((id.agent_id, blocked), (agent, Some(Block::Admin)));
 
         // Paused still wins over blocked: the MCP check refuses it.
@@ -1090,7 +1139,7 @@ mod tests {
             relay_held: false,
         });
         assert_eq!(
-            a.authenticate_mcp(&headers).await.map(|(_, b)| b),
+            a.authenticate_mcp(&headers, "/mcp").await.map(|(_, b)| b),
             Err(AuthError::Paused)
         );
 
@@ -1102,12 +1151,15 @@ mod tests {
         });
         assert_eq!(a.verify(&t).await, Err(AuthError::Removed));
         assert_eq!(
-            a.authenticate_mcp(&headers).await.map(|(_, b)| b),
+            a.authenticate_mcp(&headers, "/mcp").await.map(|(_, b)| b),
             Ok(Some(Block::Removed))
         );
 
         src.set(AccessState::default());
-        assert_eq!(a.authenticate_mcp(&headers).await.map(|(_, b)| b), Ok(None));
+        assert_eq!(
+            a.authenticate_mcp(&headers, "/mcp").await.map(|(_, b)| b),
+            Ok(None)
+        );
     }
 
     /// T8: a token refused because the org is paused is recorded under the token's agent.

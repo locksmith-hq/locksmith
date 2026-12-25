@@ -26,6 +26,7 @@ use tracing::Instrument as _;
 use crate::Refused;
 use crate::issuers::IssuerRegistry;
 use crate::jwt;
+use crate::workload::{CLAUDE_TAG_ISSUER, CLAUDE_TAG_SUBJECT};
 
 pub use crate::jwt::{LEEWAY_SECS, MAX_TOKEN_BYTES};
 /// Default maximum `exp - iat` (D4 decision 6): GitHub issues about 10 minutes, projected
@@ -36,6 +37,9 @@ pub const WAG_TYP: &str = "oauth-wag+jwt";
 /// Longest `exp - iat` accepted on a WAG. Grants are meant to be short-lived: one platform
 /// issues 45 seconds, the draft's example 300.
 pub const WAG_MAX_LIFETIME: Duration = Duration::from_secs(300);
+
+/// Longest `exp - iat` accepted from Claude Tag, whose tokens live 10 minutes.
+pub const CLAUDE_TAG_MAX_LIFETIME: Duration = Duration::from_secs(600);
 
 /// Which profile a token is checked against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +99,7 @@ impl ExternalClaims {
 #[derive(Deserialize)]
 struct Unverified {
     iss: Option<String>,
+    aud: Option<Value>,
 }
 
 /// Verifies external tokens against per-issuer keys from an [`IssuerRegistry`].
@@ -143,7 +148,8 @@ impl ExternalVerifier {
     /// `audience` is the authorization server's issuer. Same key rules as
     /// [`Self::verify_external`], plus the WAG profile (draft section 6.1): `typ` is
     /// `oauth-wag+jwt`, `aud` is that one issuer, `jti` is present and the grant lives at most
-    /// [`WAG_MAX_LIFETIME`]. Runs in a `verify_wag` span.
+    /// [`WAG_MAX_LIFETIME`]. Claude Tag's grants may also have the `typ` `JWT` and live
+    /// [`CLAUDE_TAG_MAX_LIFETIME`]. Runs in a `verify_wag` span.
     pub async fn verify_wag(
         &self,
         token: &ExternalToken,
@@ -173,7 +179,8 @@ impl ExternalVerifier {
         profile: Profile,
     ) -> Result<ExternalClaims, Refused> {
         let (header_alg, kid) = jwt::pre_check(token)?;
-        if profile == Profile::Wag && !has_wag_typ(token) {
+        let claude_tag = anchor.issuer == CLAUDE_TAG_ISSUER;
+        if profile == Profile::Wag && !has_wag_typ(token, claude_tag) {
             return Err(Refused("typ"));
         }
         // A token naming another issuer is refused before any outbound request. The signed `iss`
@@ -200,8 +207,16 @@ impl ExternalVerifier {
         match profile {
             Profile::Oidc => check_lifetime(&claims, self.max_lifetime)?,
             Profile::Wag => {
-                check_lifetime(&claims, WAG_MAX_LIFETIME.min(self.max_lifetime))?;
+                let longest = if claude_tag {
+                    CLAUDE_TAG_MAX_LIFETIME
+                } else {
+                    WAG_MAX_LIFETIME
+                };
+                check_lifetime(&claims, longest.min(self.max_lifetime))?;
                 check_wag_claims(&claims, anchor.audience)?;
+                if claude_tag && !is_claude_tag_subject(&claims) {
+                    return Err(Refused("subject"));
+                }
             }
         }
         if claims
@@ -238,17 +253,21 @@ fn check_lifetime(claims: &Map<String, Value>, max: Duration) -> Result<(), Refu
 }
 
 /// The header's `typ` is exactly [`WAG_TYP`] (compared case-insensitively, as media types are,
-/// RFC 7515 section 4.1.9).
-fn has_wag_typ(token: &str) -> bool {
+/// RFC 7515 section 4.1.9), or, from a platform that signs its grants so (`plain`), `JWT`.
+fn has_wag_typ(token: &str, plain: bool) -> bool {
     jsonwebtoken::decode_header(token)
         .ok()
         .and_then(|h| h.typ)
-        .is_some_and(|t| t.eq_ignore_ascii_case(WAG_TYP))
+        .is_some_and(|t| {
+            let t = t.to_ascii_lowercase();
+            let t = t.strip_prefix("application/").unwrap_or(&t);
+            t == WAG_TYP || (plain && t == "jwt")
+        })
 }
 
 /// The WAG claim rules the generic validation does not cover: `aud` names only the
-/// authorization server (one string, or an array holding just it), and `jti` is a non-empty
-/// string.
+/// authorization server (one string, or an array holding just it), `jti` is a non-empty
+/// string and the grant is not bound to a key (`cnf`).
 fn check_wag_claims(claims: &Map<String, Value>, audience: &str) -> Result<(), Refused> {
     let single = match claims.get("aud") {
         Some(Value::String(a)) => a == audience,
@@ -257,6 +276,10 @@ fn check_wag_claims(claims: &Map<String, Value>, audience: &str) -> Result<(), R
     };
     if !single {
         return Err(Refused("audience"));
+    }
+    // Bound to a key its holder must prove it has. Nothing here checks that proof, so it is no bearer grant.
+    if claims.contains_key("cnf") {
+        return Err(Refused("key_bound"));
     }
     if claims
         .get("jti")
@@ -268,17 +291,55 @@ fn check_wag_claims(claims: &Map<String, Value>, audience: &str) -> Result<(), R
     Ok(())
 }
 
+/// Claude Tag names one agent of the organization in `tenant`: `wimse://identity.anthropic.com/org/<org>/agent/<agent>`.
+/// Any other shape is refused, so a condition on `tenant` always says whose agent the subject is.
+fn is_claude_tag_subject(claims: &Map<String, Value>) -> bool {
+    let text = |name| claims.get(name).and_then(Value::as_str);
+    let is_id = |id: &str| {
+        !id.is_empty()
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+    let (Some(tenant), Some(sub)) = (text("tenant"), text("sub")) else {
+        return false;
+    };
+    is_id(tenant)
+        && sub
+            .strip_prefix(CLAUDE_TAG_SUBJECT)
+            .and_then(|rest| rest.strip_prefix(tenant))
+            .and_then(|rest| rest.strip_prefix("/agent/"))
+            .is_some_and(is_id)
+}
+
 /// The `iss` of an unverified token, to find the registrations that may verify it. Never
 /// trusted: the signed `iss` is checked against the registration afterwards.
 pub fn peek_issuer(token: &ExternalToken) -> Option<String> {
     unverified_issuer(token.expose())
 }
 
+/// The one `aud` of an unverified token, to find which of this server's names it was made for. Never trusted: the
+/// signed `aud` is checked against the name found.
+pub fn peek_audience(token: &ExternalToken) -> Option<String> {
+    match unverified(token.expose())?.aud? {
+        Value::String(a) => Some(a),
+        Value::Array(a) => match <[Value; 1]>::try_from(a).ok()? {
+            [Value::String(a)] => Some(a),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The `iss` of an unverified token, for routing checks only.
 fn unverified_issuer(token: &str) -> Option<String> {
+    unverified(token)?.iss
+}
+
+fn unverified(token: &str) -> Option<Unverified> {
     let payload = token.split('.').nth(1)?;
     let bytes = URL_SAFE_NO_PAD.decode(payload).ok()?;
-    serde_json::from_slice::<Unverified>(&bytes).ok()?.iss
+    serde_json::from_slice(&bytes).ok()
 }
 
 #[cfg(test)]
@@ -350,14 +411,77 @@ mod tests {
     fn workload_verify_wag_typ_is_checked_on_the_header() {
         let enc = |v: &Value| URL_SAFE_NO_PAD.encode(serde_json::to_vec(v).unwrap());
         let t = |h: Value| format!("{}.{}.sig", enc(&h), enc(&json!({})));
-        assert!(has_wag_typ(&t(
-            json!({"alg": "ES256", "typ": "oauth-wag+jwt"})
-        )));
-        assert!(has_wag_typ(&t(
-            json!({"alg": "ES256", "typ": "OAUTH-WAG+JWT"})
-        )));
-        assert!(!has_wag_typ(&t(json!({"alg": "ES256", "typ": "JWT"}))));
-        assert!(!has_wag_typ(&t(json!({"alg": "ES256"}))));
+        assert!(has_wag_typ(
+            &t(json!({"alg": "ES256", "typ": "oauth-wag+jwt"})),
+            false
+        ));
+        assert!(has_wag_typ(
+            &t(json!({"alg": "ES256", "typ": "OAUTH-WAG+JWT"})),
+            false
+        ));
+        assert!(!has_wag_typ(
+            &t(json!({"alg": "ES256", "typ": "JWT"})),
+            false
+        ));
+        assert!(!has_wag_typ(&t(json!({"alg": "ES256"})), false));
+        assert!(has_wag_typ(
+            &t(json!({"alg": "ES256", "typ": "application/oauth-wag+jwt"})),
+            false
+        ));
+        // A platform known to sign its grants as plain JWTs, and no other type.
+        assert!(has_wag_typ(&t(json!({"alg": "ES256", "typ": "JWT"})), true));
+        assert!(!has_wag_typ(
+            &t(json!({"alg": "ES256", "typ": "at+jwt"})),
+            true
+        ));
+        assert!(!has_wag_typ(&t(json!({"alg": "ES256"})), true));
+    }
+
+    #[test]
+    fn workload_verify_wag_bound_to_a_key_is_no_bearer_grant() {
+        for cnf in [json!({"jkt": "x"}), Value::Null] {
+            let claims = json!({"aud": "https://as", "jti": "j", "cnf": cnf});
+            assert_eq!(
+                check_wag_claims(claims.as_object().unwrap(), "https://as"),
+                Err(Refused("key_bound"))
+            );
+        }
+    }
+
+    #[test]
+    fn workload_verify_claude_tag_subject_is_of_its_tenant() {
+        let ok = |tenant: &str, sub: &str| {
+            is_claude_tag_subject(json!({"tenant": tenant, "sub": sub}).as_object().unwrap())
+        };
+        let base = "wimse://identity.anthropic.com/org/";
+        assert!(ok("org_a", &format!("{base}org_a/agent/cagt_1")));
+        for sub in [
+            "org_b/agent/cagt_1",
+            "org_a2/agent/cagt_1",
+            "org_a/agent/",
+            "org_a/agent/cagt_1/x",
+            "org_a/other/cagt_1",
+        ] {
+            assert!(!ok("org_a", &format!("{base}{sub}")), "{sub}");
+        }
+        assert!(!ok("", &format!("{base}/agent/cagt_1")));
+        assert!(!ok("org_a", "org_a/agent/cagt_1"));
+        assert!(!is_claude_tag_subject(&Map::new()));
+    }
+
+    #[test]
+    fn workload_verify_only_one_audience_is_read() {
+        let enc = |v: &Value| URL_SAFE_NO_PAD.encode(serde_json::to_vec(v).unwrap());
+        let aud = |v: Value| {
+            let t = format!("{}.{}.sig", enc(&json!({})), enc(&json!({ "aud": v })));
+            peek_audience(&ExternalToken::from(t))
+        };
+        assert_eq!(aud(json!("https://a")).as_deref(), Some("https://a"));
+        assert_eq!(aud(json!(["https://a"])).as_deref(), Some("https://a"));
+        assert_eq!(aud(json!(["https://a", "https://b"])), None);
+        assert_eq!(aud(json!([1])), None);
+        assert_eq!(aud(json!(7)), None);
+        assert_eq!(peek_audience(&ExternalToken::from("junk".to_owned())), None);
     }
 
     #[test]

@@ -995,12 +995,13 @@ export const remote = {
    * A trusted agent platform. Each `access` item is a project name, or "project/environment" for one environment.
    * Its agents become agents of their own when they first sign in, starting with that access.
    */
-  async addPlatform(f: { name: string; issuer: string; workspace?: string; access: string[] }) {
+  async addPlatform(f: { name: string; issuer: string; workspace?: string; organization?: string; access: string[] }) {
     const made = await api!.createWorkloadIdentity(
       buildAgentPlatform({
         name: f.name,
         issuer: f.issuer,
         workspace: f.workspace,
+        organization: f.organization,
         access: f.access.map((a) => {
           const [project, ...env] = a.split("/");
           return env.length

@@ -56,6 +56,7 @@ pub(super) fn token(exp_in: i64) -> String {
             iat: now,
             exp: now + exp_in,
             jti: None,
+            resource: None,
         })
         .unwrap()
 }

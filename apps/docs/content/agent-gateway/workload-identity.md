@@ -35,5 +35,23 @@ when the token runs out.
 
 What the agent may then use is decided by Locksmith's own grants, as for any agent.
 
+An access token asked for with a `resource`, such as `https://<gateway>/mcp`, works only at that MCP server. The gateway
+refuses it everywhere else. Without a `resource`, the token works on the whole gateway. Each grant works once.
+
+### Claude Tag
+
+Every Claude Tag customer has the same issuer, so Locksmith also needs to know which organization is yours. Agents of any
+other organization are refused.
+
+1. In Locksmith, open **Agents**, then **Agent platforms**, and choose **Add platform**. Enter the issuer URL
+   `https://identity.anthropic.com/agents` and your Claude organization ID, then pick the default access.
+2. The page now shows a **Token endpoint** and an **Issuer URL**. The issuer URL ends in your Locksmith workspace's ID, so a
+   grant made for it can sign in to no other workspace.
+3. In Claude Tag's admin settings, connect an authorization server with those two values. Under **Allowed API hosts**, add
+   your gateway's host.
+4. To limit the token to one MCP server, enter that server's address as the **Resource**.
+
+A platform that gives each customer an issuer of their own, such as Claude Managed Agents, needs no organization ID.
+
 > [!NOTE]
 > The draft may still change, and support is in beta.

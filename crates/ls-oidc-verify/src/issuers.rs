@@ -117,6 +117,29 @@ impl IssuerRegistry {
         })
     }
 
+    /// Reads the keys of `issuer` at `jwks_uri` without asking the issuer where they are, so a test can sign as an
+    /// issuer whose address is fixed.
+    #[doc(hidden)]
+    pub fn with_keys_at(self, issuer: &str, jwks_uri: String) -> Self {
+        let jwks = Arc::new(JwksCache::with_client(
+            jwks_uri,
+            self.client.clone(),
+            self.min_refresh,
+            self.max_age,
+        ));
+        let entry = Arc::new(Entry {
+            state: tokio::sync::Mutex::new(EntryState {
+                jwks: Some(jwks),
+                last_attempt: None,
+            }),
+        });
+        self.entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(issuer.to_owned(), entry);
+        self
+    }
+
     pub fn access(&self) -> IssuerAccess {
         self.access
     }

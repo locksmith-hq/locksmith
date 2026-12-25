@@ -13,7 +13,7 @@
 //! compromised agent can use its token until it expires).
 
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
+pub mod identity;
 mod workload;
 pub use workload::*;
 pub mod mcp;
@@ -119,7 +120,10 @@ impl State {
 
     /// Write atomically with mode 0600 (the file never exists with wider permissions).
     pub fn save(&self) -> Result<()> {
-        let path = Self::path();
+        self.save_to(&Self::path())
+    }
+
+    fn save_to(&self, path: &Path) -> Result<()> {
         let dir = path.parent().map(PathBuf::from).unwrap_or_default();
         ls_platform::fs::ensure_private_dir(&dir)
             .map_err(|_| fail("cannot create the state directory"))?;
@@ -132,7 +136,7 @@ impl State {
             })
             .map_err(|_| fail("cannot encode the state file"))?,
         );
-        let tmp = dir.join(format!(".{STATE_FILE}.{}.tmp", std::process::id()));
+        let tmp = dir.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
         let write = || -> std::io::Result<()> {
             let _ = std::fs::remove_file(&tmp);
             let mut f = ls_platform::fs::PrivateFile::new()
@@ -140,7 +144,7 @@ impl State {
                 .open(&tmp)?;
             f.write_all(&body)?;
             f.sync_all()?;
-            std::fs::rename(&tmp, &path)
+            std::fs::rename(&tmp, path)
         };
         let r = write();
         body.zeroize();
@@ -153,13 +157,16 @@ impl State {
 
     /// Read the state file; refused when it is accessible to group or others.
     pub fn load() -> Result<State> {
-        let path = Self::path();
-        let raw = std::fs::read(&path)
+        Self::load_from(&Self::path())
+    }
+
+    fn load_from(path: &Path) -> Result<State> {
+        let raw = std::fs::read(path)
             .map(Zeroizing::new)
             .map_err(|_| fail("not logged in: run `smith login --agent`"))?;
         // Unix: no group/other mode bits (0600); Windows: owner-only ACL. An unreadable ACL fails
         // closed like an open one.
-        if !ls_platform::fs::is_private(&path).unwrap_or(false) {
+        if !ls_platform::fs::is_private(path).unwrap_or(false) {
             return Err(fail(
                 "the agent state file is accessible to others (expected mode 0600 or an \
                  owner-only ACL); run `smith login --agent` again",
@@ -410,6 +417,20 @@ fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
         403 if error_slug(body) == "limit_denied" => {
             " (the grant's rules do not allow this method or path; an owner or admin can change them on \
              the Grants page)"
+        }
+        403 if error_slug(body) == "host_key_mismatch" => {
+            " (nothing was signed: the server that answered is not the one saved for this key; an owner or admin checks \
+             the server's key in the console if it was replaced)"
+        }
+        403 if error_slug(body) == "user_not_allowed" => {
+            " (nothing was signed: this key logs in as another user; `smith ssh list` shows which)"
+        }
+        403 if error_slug(body) == "not_a_login" => {
+            " (nothing was signed: these keys only log in to their own server)"
+        }
+        502 if error_slug(body) == "ssh_key_unusable" => {
+            " (nothing was signed: the saved private key does not belong to the public key saved with this server; an \
+             owner or admin adds the server again in the console)"
         }
         403 if error_slug(body) == "vend_disabled" => {
             " (this key's binding does not hand credentials to agents; an owner or admin can turn that on \
@@ -898,6 +919,127 @@ pub fn gcp_credentials(
         expires_at: asked.saturating_add(doc.expires_in.min(3600)),
         service_account: doc.service_account,
     })
+}
+
+/// A server the agent may log in to over SSH. Nothing in it is secret.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SshServer {
+    /// The internal id of its key.
+    pub secret_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_id: Option<String>,
+    /// The key's name.
+    pub name: String,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub environment: Option<String>,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// The server's public key, as `known_hosts` has it.
+    pub host_key: String,
+    /// The public half of the key that logs in.
+    pub public_key: String,
+}
+
+/// `GET /v1/ssh/servers`: the servers the agent may log in to.
+///
+/// They end up in the arguments and the config file of `ssh`, so an answer with a host, a user or a key that could mean
+/// something else there is refused whole.
+pub fn ssh_servers(st: &State) -> Result<Vec<SshServer>> {
+    const UNUSABLE: &str = "ssh servers failed: unexpected response from the gateway";
+    let resp = send(
+        "ssh_servers",
+        client()?
+            .get(format!("{}/v1/ssh/servers", st.gateway_url))
+            .bearer_auth(st.token.expose_secret()),
+    )?;
+    let status = resp.status();
+    let raw = read_body(resp)?;
+    if !status.is_success() {
+        return Err(http_fail(status, &raw, "ssh servers"));
+    }
+
+    #[derive(Deserialize)]
+    struct In {
+        servers: Vec<SshServer>,
+    }
+    let word = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with('-')
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-@".contains(&b))
+    };
+    let key = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" -+/=".contains(&b))
+    };
+    let doc: In = serde_json::from_slice(&raw).map_err(|_| fail(UNUSABLE))?;
+    let usable = doc.servers.iter().all(|s| {
+        uuid_like(&s.secret_id).is_ok()
+            && s.public_id.as_deref().is_none_or(public_secret_id)
+            && word(&s.host)
+            && !s.host.contains('@')
+            && word(&s.user)
+            && s.port != 0
+            && key(&s.host_key)
+            && key(&s.public_key)
+            && ![Some(&s.name), s.project.as_ref(), s.environment.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|t| t.chars().any(char::is_control))
+    });
+    if usable {
+        Ok(doc.servers)
+    } else {
+        Err(fail(UNUSABLE))
+    }
+}
+
+/// One login `ssh` asks to have signed, as it gave it.
+pub struct SshLogin<'a> {
+    pub secret_id: &'a str,
+    /// The key of the server `ssh` reached, and that server's signature over the session.
+    pub host_key: &'a [u8],
+    pub session_id: &'a [u8],
+    pub host_signature: &'a [u8],
+    pub data: &'a [u8],
+}
+
+/// `POST /v1/ssh/sign`: the signature of one login, good for that session only. A refusal says what to do next.
+pub fn ssh_sign(st: &State, login: &SshLogin<'_>) -> Result<Vec<u8>> {
+    const UNUSABLE: &str = "ssh login failed: unexpected response from the gateway";
+    let body = json!({
+        "secret_id": login.secret_id,
+        "host_key": B64.encode(login.host_key),
+        "session_id": B64.encode(login.session_id),
+        "host_signature": B64.encode(login.host_signature),
+        "data": B64.encode(login.data),
+    });
+    let resp = send(
+        "ssh_sign",
+        client()?
+            .post(format!("{}/v1/ssh/sign", st.gateway_url))
+            .bearer_auth(st.token.expose_secret())
+            .header("content-type", "application/json")
+            .body(body.to_string()),
+    )?;
+    let status = resp.status();
+    let raw = read_body(resp)?;
+    if !status.is_success() {
+        return Err(http_fail(status, &raw, "ssh login"));
+    }
+
+    #[derive(Deserialize)]
+    struct In {
+        signature: String,
+    }
+    serde_json::from_slice::<In>(&raw)
+        .ok()
+        .and_then(|a| B64.decode(a.signature).ok())
+        .ok_or_else(|| fail(UNUSABLE))
 }
 
 /// A secret's public id: `sec_` and 1 to 32 ASCII letters and digits.

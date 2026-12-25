@@ -617,6 +617,12 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     about: "A destination has refused every batch for an hour.",
   },
   {
+    kind: "notification_channel.failing",
+    product: "Organization",
+    label: "Alert channel failing",
+    about: "Alerts no longer reach a Slack or Microsoft Teams channel. Owners and admins are told.",
+  },
+  {
     kind: "mcp.server_needs_attention",
     product: "Agent Gateway",
     label: "MCP server needs attention",

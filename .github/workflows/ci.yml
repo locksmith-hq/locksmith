@@ -132,7 +132,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: bash scripts/apt-install.sh libssl-dev pkg-config
+      - run: bash scripts/apt-install.sh libssl-dev pkg-config openssh-server
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: llvm-tools

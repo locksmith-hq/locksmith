@@ -160,6 +160,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "block_agent",
             "check_mcp_server_connection",
             "create_api_key",
+            "create_my_agent_token",
             "delete_agent",
             "delete_mcp_account",
             "deny_agent_approval",

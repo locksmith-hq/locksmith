@@ -523,6 +523,18 @@ pub mod kind {
     /// (`stream_id`, `host`). A paused one resumes from where it stopped.
     pub const AUDIT_STREAM_PAUSED: Code = Code::new("audit_stream.paused");
     pub const AUDIT_STREAM_RECOVERED: Code = Code::new("audit_stream.recovered");
+    /// A chat channel that gets the workspace's alerts was connected, changed (`change`: `events`, `paused`, `resumed`
+    /// or `reconnected`), removed, or sent a test message. Targets the org and records `channel_id` and `channel` (the
+    /// app: `slack` or `teams`); never the channel's name or its address.
+    pub const NOTIFICATION_CHANNEL_ADDED: Code = Code::new("notification_channel.added");
+    pub const NOTIFICATION_CHANNEL_CHANGED: Code = Code::new("notification_channel.changed");
+    pub const NOTIFICATION_CHANNEL_REMOVED: Code = Code::new("notification_channel.removed");
+    pub const NOTIFICATION_CHANNEL_TESTED: Code = Code::new("notification_channel.tested");
+    /// Alerts no longer reach a chat channel (`channel_id`, `channel` and `reason`, a static code), written once until
+    /// one gets through again. A channel that failed for a week is paused.
+    pub const NOTIFICATION_CHANNEL_FAILING: Code = Code::new("notification_channel.failing");
+    pub const NOTIFICATION_CHANNEL_PAUSED: Code = Code::new("notification_channel.paused");
+    pub const NOTIFICATION_CHANNEL_RECOVERED: Code = Code::new("notification_channel.recovered");
     /// A dynamic secret (one whose credential is made when it is used) was set up, changed or deleted. Targets the
     /// secret and records `project_id` and `environment_id`; never the connection it uses.
     pub const DYNAMIC_SECRET_CREATED: Code = Code::new("dynamic_secret.created");
@@ -767,6 +779,13 @@ pub mod kind {
         AUDIT_STREAM_FAILING,
         AUDIT_STREAM_PAUSED,
         AUDIT_STREAM_RECOVERED,
+        NOTIFICATION_CHANNEL_ADDED,
+        NOTIFICATION_CHANNEL_CHANGED,
+        NOTIFICATION_CHANNEL_REMOVED,
+        NOTIFICATION_CHANNEL_TESTED,
+        NOTIFICATION_CHANNEL_FAILING,
+        NOTIFICATION_CHANNEL_PAUSED,
+        NOTIFICATION_CHANNEL_RECOVERED,
         DYNAMIC_SECRET_CREATED,
         DYNAMIC_SECRET_CHANGED,
         DYNAMIC_SECRET_DELETED,
@@ -892,8 +911,10 @@ pub mod attr {
     pub const HOLD: Code = Code::new("hold");
     /// What a workspace hold stops, comma separated (a [`Text`](super::Text)).
     pub const STOPS: Code = Code::new("stops");
-    /// A notification channel (`inbox`, `email`, `slack`) (N1).
+    /// A notification channel (`inbox`, `email`, `slack`, `teams`) (N1).
     pub const CHANNEL: Code = Code::new("channel");
+    /// One of the org's chat channels for alerts.
+    pub const CHANNEL_ID: Code = Code::new("channel_id");
     /// A group of an org's members (Team).
     pub const GROUP_ID: Code = Code::new("group_id");
     /// A project, for events about access to it (project roles).
@@ -1125,6 +1146,7 @@ pub mod attr {
         EFFECT,
         RISK,
         STREAM_ID,
+        CHANNEL_ID,
         FROM_SEQ,
         TO_SEQ,
         FORMAT,
@@ -1158,6 +1180,8 @@ pub mod service {
     pub const SECURITY: Code = Code::new("security");
     /// Audit streaming: the sender that delivers the ledger to a workspace's destinations.
     pub const AUDIT_STREAM: Code = Code::new("audit_stream");
+    /// Chat channels: the sender that posts the workspace's alerts to Slack and Microsoft Teams.
+    pub const NOTIFICATIONS: Code = Code::new("notifications");
 
     /// Every service code: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -1167,6 +1191,7 @@ pub mod service {
         SERVER_COMMAND,
         SECURITY,
         AUDIT_STREAM,
+        NOTIFICATIONS,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.

@@ -2961,6 +2961,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/agent-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a token for an agent on the user's computer, from the user's own sign-in
+         * @description For the Locksmith app. The first call for an agent on a computer makes the agent: it belongs to the user and can use what the user may use. Later calls answer a token for the same agent. There is no refresh token: the app asks again with the user's sign-in.
+         */
+        post: operations["create_my_agent_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/authenticator": {
         parameters: {
             query?: never;
@@ -7196,7 +7216,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "rotation.failed" | "rotation.old_value_kept" | "rotation.due" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "member.role_changed" | "production_access.given" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "notification_channel.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "rotation.failed" | "rotation.old_value_kept" | "rotation.due" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "member.role_changed" | "production_access.given" | "notification.test";
         /** @description What a new key and a deletion start with when the request leaves them out. */
         KmsDefaults: {
             /**
@@ -8355,6 +8375,21 @@ export interface components {
             project_id: string;
             role: components["schemas"]["ProjectRole"] | null;
         };
+        MyAgentToken: {
+            /** @description A 15-minute agent token (ML-DSA-44 + Ed25519 JWT, audience `gateway`). */
+            access_token: string;
+            /** @description Public id of the agent. */
+            agent_id: string;
+            /** @description The agent's name in the workspace. */
+            agent_name: string;
+            /**
+             * Format: int64
+             * @description Seconds until it expires (900).
+             */
+            expires_in: number;
+            /** @description Where the agent uses the token. Absent when this install names no gateway. */
+            gateway_url?: string | null;
+        };
         NewAccessGrant: {
             /** @description Also write new versions (default: see it and let their agents use it). */
             can_write?: boolean;
@@ -8848,6 +8883,14 @@ export interface components {
             tool: string;
             /** @description The upstream's configured name. */
             upstream: string;
+        };
+        NewMyAgentToken: {
+            /** @description Which agent it is, such as `claude-code`: lower-case letters, digits and hyphens, at most 48. */
+            client: string;
+            /** @description A random id the app made for this computer: 16 to 64 letters, digits, hyphens and underscores. Kept only as a hash. */
+            device: string;
+            /** @description What to call it, such as `Claude Code`: at most 64 characters. Used when the agent is made. */
+            name: string;
         };
         NewNotificationChannels: {
             email: components["schemas"]["NewEmailChannel"];
@@ -24607,6 +24650,95 @@ export interface operations {
             };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_my_agent_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMyAgentToken"];
+            };
+        };
+        responses: {
+            /** @description The token */
+            200: {
+                headers: {
+                    /** @description `no-store` */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyAgentToken"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

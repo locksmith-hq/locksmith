@@ -9,6 +9,7 @@
 pub mod account;
 #[cfg(test)]
 mod catalog;
+pub mod channel;
 pub mod delivery;
 pub mod email;
 pub mod fanout;
@@ -62,6 +63,11 @@ pub enum Kind {
     /// An audit stream destination has refused or missed every batch for an hour (a paid build streams the ledger).
     #[serde(rename = "audit_stream.failing")]
     AuditStreamFailing,
+    /// Alerts no longer reach one of the workspace's chat channels (the ledger's `notification_channel.failing`, which a
+    /// paid build writes once until one gets through again). Owners and admins are told, never in a chat channel. The
+    /// payload names the app (`object_name`) and why (`reason`, a static code).
+    #[serde(rename = "notification_channel.failing")]
+    NotificationChannelFailing,
     /// An automatic security response blocked an agent and ended its sessions (the ledger's `agent.quarantined`,
     /// which a paid build's security watch writes). The payload names the agent (`object_name`), the rule
     /// (`reason`) and how many sessions ended (`count`).
@@ -171,7 +177,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 39] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -186,6 +192,7 @@ impl Kind {
         Self::WorkspaceHeld,
         Self::WorkspaceReleased,
         Self::AuditStreamFailing,
+        Self::NotificationChannelFailing,
         Self::AgentQuarantined,
         Self::CertificateExpiring,
         Self::McpServerNeedsAttention,
@@ -228,6 +235,7 @@ impl Kind {
             Self::WorkspaceHeld => "workspace.held",
             Self::WorkspaceReleased => "workspace.released",
             Self::AuditStreamFailing => "audit_stream.failing",
+            Self::NotificationChannelFailing => "notification_channel.failing",
             Self::AgentQuarantined => "agent.quarantined",
             Self::CertificateExpiring => "certificate.expiring",
             Self::McpServerNeedsAttention => "mcp.server_needs_attention",
@@ -300,6 +308,7 @@ impl Kind {
             Self::WorkspaceHeld | Self::WorkspaceReleased => "/",
             // Settings > Audit, where the streams are (self-host trial 22).
             Self::AuditStreamFailing => "/settings/audit",
+            Self::NotificationChannelFailing => "/notifications/channels",
             Self::CertificateExpiring => "/app/certs/certificates",
             Self::McpServerNeedsAttention | Self::McpServerReconnected => "/access/mcp-servers",
             Self::McpRequestOpened | Self::McpRequestDecided => "/access/mcp-requests",
@@ -593,6 +602,20 @@ pub fn describe(p: &Payload) -> Described {
             Level::Action,
             "Organization",
         ),
+        Kind::NotificationChannelFailing => {
+            let app = p.object_name.as_deref().unwrap_or("a chat channel");
+            let why = match p.reason.as_deref() {
+                Some("removed") => "The channel, or the Locksmith app in it, was removed. Connect it again to get alerts there.",
+                Some("refused") => "It refuses messages from Locksmith. The channel may be archived, or an admin may have limited who can post in it.",
+                _ => "For an hour, no message got through. Locksmith keeps trying, and pauses the channel after a week.",
+            };
+            words(
+                format!("Alerts no longer reach {app}"),
+                format!("{why} The inbox and email alerts still work. Notifications > Channels shows which channel it is."),
+                Level::Action,
+                "Organization",
+            )
+        }
         Kind::AgentQuarantined => words(
             format!(
                 "{} was quarantined",

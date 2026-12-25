@@ -46,7 +46,7 @@ const same = (what, got, want) => {
   console.error(`affected-check: ${what}: got "${got}", want "${want}"`);
 };
 
-// `desktop` is left out: it runs only while DESKTOP_CI is true.
+// `windows` is left out: it runs only while WINDOWS_CI is true.
 const EXPECTED = {
   // Nothing but the hygiene job.
   "README.md": "",
@@ -80,15 +80,18 @@ const EXPECTED = {
   "tests/adversarial/gateway/residuals.toml": "rust,adversarial",
   "services/control-plane/openapi.json": "rust,web,adversarial",
   "integrations/claude-gateway/.mcp.json": "rust,web,adversarial",
+  "apps/desktop/src/App.tsx": "web,platform",
+  "apps/desktop/src-tauri/src/main.rs": "web,desktop,platform",
+  "crates/ls-connector/src/lib.rs": "rust,desktop,adversarial",
   // Everything they are part of, and a file nobody has heard of.
-  ".github/workflows/ci.yml": "rust,web,api_types",
-  justfile: "rust,web,api_types,adversarial",
+  ".github/workflows/ci.yml": "rust,web,desktop,api_types",
+  justfile: "rust,web,desktop,api_types,adversarial",
   "new-folder/file": "rust,web,adversarial",
 };
 for (const [file, want] of Object.entries(EXPECTED))
   same(
     file,
-    jobs(file).filter((j) => j !== "desktop"),
+    jobs(file).filter((j) => j !== "windows"),
     want,
   );
 
@@ -112,8 +115,7 @@ const ignored = new Set(
   run("python3", ["-I", "scripts/affected-crates.py", "--ignored"], tracked.join("\n")).split("\n"),
 );
 for (const f of tracked)
-  if (!f.startsWith("apps/desktop/"))
-    same(`${f} (skips the rust jobs, ignored by affected-crates.py)`, !jobs(f).includes("rust"), ignored.has(f));
+  same(`${f} (skips the rust jobs, ignored by affected-crates.py)`, !jobs(f).includes("rust"), ignored.has(f));
 
 // A file outside its crate that Rust code compiles in or a test opens still runs that crate's tests: a relative path in
 // include_str! or join(), or any string that is the path of a file of this repository.

@@ -21,42 +21,21 @@ unimplemented = "warn"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-ls-ipc = { path = "../../../crates/ls-ipc" }
+ls-connector = { path = "../../../crates/ls-connector" }
+ls-http = { path = "../../../crates/ls-http", features = ["blocking"] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
-zeroize = "1"
+serde_json = "1"
+sha2 = "0.11"
 secrecy = "0.10"
-# Human sign-in (T1 6.2): PKCE auth-code flow, system browser, OS keystore (design decisions 4, 5).
-oauth2 = { version = "5", default-features = false, features = ["ureq"] }
+url = "2"
+# No feature of its own: the client is `ls-http`'s (post-quantum TLS, no redirects).
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "blocking"] }
+# User sign-in: PKCE authorization code flow in the system browser; the refresh token stays in the OS keystore.
+oauth2 = { version = "5", default-features = false }
 open = "5"
 keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSGeometry"] }
-objc2-app-kit = { version = "0.3", features = [
-  "NSAlert",
-  "NSApplication",
-  "NSControl",
-  "NSResponder",
-  "NSRunningApplication",
-  "NSSecureTextField",
-  "NSTextField",
-  "NSView",
-  "NSWindow",
-] }
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
-  "Win32_Foundation",
-  "Win32_System_LibraryLoader",
-  "Win32_UI_WindowsAndMessaging",
-] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.19"
-
 [dev-dependencies]
-serde_json = "1"
-sha2 = "0.11"
 base64 = "0.23"

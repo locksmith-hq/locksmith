@@ -13,7 +13,7 @@
 //! compromised agent can use its token until it expires).
 
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
+pub mod identity;
 mod workload;
 pub use workload::*;
 pub mod mcp;
@@ -119,7 +120,10 @@ impl State {
 
     /// Write atomically with mode 0600 (the file never exists with wider permissions).
     pub fn save(&self) -> Result<()> {
-        let path = Self::path();
+        self.save_to(&Self::path())
+    }
+
+    fn save_to(&self, path: &Path) -> Result<()> {
         let dir = path.parent().map(PathBuf::from).unwrap_or_default();
         ls_platform::fs::ensure_private_dir(&dir)
             .map_err(|_| fail("cannot create the state directory"))?;
@@ -132,7 +136,7 @@ impl State {
             })
             .map_err(|_| fail("cannot encode the state file"))?,
         );
-        let tmp = dir.join(format!(".{STATE_FILE}.{}.tmp", std::process::id()));
+        let tmp = dir.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
         let write = || -> std::io::Result<()> {
             let _ = std::fs::remove_file(&tmp);
             let mut f = ls_platform::fs::PrivateFile::new()
@@ -140,7 +144,7 @@ impl State {
                 .open(&tmp)?;
             f.write_all(&body)?;
             f.sync_all()?;
-            std::fs::rename(&tmp, &path)
+            std::fs::rename(&tmp, path)
         };
         let r = write();
         body.zeroize();
@@ -153,13 +157,16 @@ impl State {
 
     /// Read the state file; refused when it is accessible to group or others.
     pub fn load() -> Result<State> {
-        let path = Self::path();
-        let raw = std::fs::read(&path)
+        Self::load_from(&Self::path())
+    }
+
+    fn load_from(path: &Path) -> Result<State> {
+        let raw = std::fs::read(path)
             .map(Zeroizing::new)
             .map_err(|_| fail("not logged in: run `smith login --agent`"))?;
         // Unix: no group/other mode bits (0600); Windows: owner-only ACL. An unreadable ACL fails
         // closed like an open one.
-        if !ls_platform::fs::is_private(&path).unwrap_or(false) {
+        if !ls_platform::fs::is_private(path).unwrap_or(false) {
             return Err(fail(
                 "the agent state file is accessible to others (expected mode 0600 or an \
                  owner-only ACL); run `smith login --agent` again",

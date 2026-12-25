@@ -25,9 +25,11 @@ fn strings(parts: &[&[u8]]) -> Vec<u8> {
     out
 }
 
+type Signer = Box<dyn Fn(&[u8]) -> Vec<u8>>;
+
 struct Host {
     key: PublicKey,
-    sign: Box<dyn Fn(&[u8]) -> Vec<u8>>,
+    sign: Signer,
 }
 
 fn ed25519_host(seed: u8) -> Host {

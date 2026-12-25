@@ -1867,6 +1867,23 @@ pub fn scan_finding_decided(
     )
 }
 
+/// The `rule` of a [`leaked_keys`] alert.
+pub const LEAKED_KEY: Code = Code::new("leaked_key");
+
+/// `security.alert` of the rule `leaked_key`: a scan found `count` keys this repository did not have before.
+pub fn leaked_keys(org_id: Uuid, source_id: Uuid, count: i64) -> Event {
+    Event {
+        kind: kind::SECURITY_ALERT,
+        actor: Actor::Service(ls_audit::service::SECURITY),
+        target: Some(Target::Org(org_id)),
+        outcome: outcome::OK,
+        attrs: Attrs::new()
+            .code(attr::RULE, LEAKED_KEY)
+            .id(attr::SCAN_SOURCE_ID, source_id)
+            .int(attr::COUNT, count),
+    }
+}
+
 /// `scan.settings_changed`.
 pub fn scan_settings_changed(actor: Actor, org_id: Uuid) -> Event {
     admin(

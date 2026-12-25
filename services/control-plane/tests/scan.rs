@@ -453,6 +453,63 @@ async fn a_token_that_cannot_be_checked_now_is_not_called_wrong() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_owner_is_told_once_of_the_keys_a_scan_found() {
+    let ci = Ci::start().await;
+    let (_, handle) = ci.source("acme/api").await;
+    let token = ci.token(&handle, "acme/api", "42");
+    let alerts = async || -> Vec<Value> {
+        let page =
+            ci.w.as_("alice")
+                .org(ci.org)
+                .get("/v1/notifications")
+                .await
+                .expect(StatusCode::OK);
+        let items = page.body["items"].as_array().unwrap().clone();
+        items
+            .into_iter()
+            .filter(|i| i["kind"] == "security.alert")
+            .collect()
+    };
+    // Likely no secret: listed, and nobody is woken for it.
+    let mut low = found(&"c".repeat(64));
+    low["confidence"] = json!("low");
+    ci.report(&handle, &token, json!([low]))
+        .await
+        .expect(StatusCode::OK);
+    assert!(alerts().await.is_empty());
+
+    ci.report(&handle, &token, json!([found(PRINT)]))
+        .await
+        .expect(StatusCode::OK);
+    // The rest of the same scan.
+    ci.report(&handle, &token, json!([found(OTHER)]))
+        .await
+        .expect(StatusCode::OK);
+    let told = alerts().await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["title"], "A key was found in acme/api");
+    assert_eq!(told[0]["payload"]["link"], "/app/scan/findings");
+    // Where it is stays on its page.
+    assert!(!told[0].to_string().contains("src/main.rs"));
+
+    // A later scan with nothing new says nothing; one with a new key does.
+    let mut c = ci.w.pg.admin().await;
+    sql::query("UPDATE scan_findings SET first_seen_at = now() - interval '1 day'")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    c.close().await.unwrap();
+    ci.report(&handle, &token, json!([found(PRINT)]))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(alerts().await.len(), 1);
+    ci.report(&handle, &token, json!([found(&"d".repeat(64))]))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(alerts().await.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_report_is_checked_before_anything_is_kept() {
     let ci = Ci::start().await;
     let (_, handle) = ci.source("acme/api").await;

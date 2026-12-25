@@ -476,6 +476,7 @@ fn object_label(p: &Payload) -> &'static str {
         Kind::ProductionAccessGiven => "Given to",
         Kind::SecurityAlert => match p.reason.as_deref() {
             Some("sign_in_failures" | "permission_refusals") => "User",
+            Some("leaked_key") => "Repository",
             _ => "Agent",
         },
         Kind::CertificateExpiring if p.reason.as_deref() == Some("authority") => {
@@ -590,6 +591,7 @@ fn message_for(
         rows.push((object_label(p).to_owned(), name.clone()));
     }
     if p.kind == Kind::SecurityAlert
+        && p.reason.as_deref() != Some("leaked_key")
         && let Some(count) = p.count
     {
         let label = match p.reason.as_deref() {

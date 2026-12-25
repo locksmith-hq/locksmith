@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { addAddress } from "../../fixtures/invite";
 import { expect, test } from "@playwright/test";
 import {
@@ -151,6 +152,20 @@ test("a new install: the setup link makes the owner, invites let users in, nobod
   await signUpHere(stranger, STRANGER, stamp);
   await expect(stranger.getByText(/invited users only/)).toBeVisible();
   await expect(consoleHome(stranger)).toHaveCount(0);
+
+  // `smith login --user` in the owner's browser: they grant the access, and the last page says they are done.
+  const { oidcIssuer } = (await (await page.request.get("/config.json")).json()) as { oidcIssuer: string };
+  const device = await page.request.post(`${oidcIssuer}/protocol/openid-connect/auth/device`, {
+    form: {
+      client_id: "smith-cli",
+      scope: "openid",
+      code_challenge: createHash("sha256").update(randomBytes(32).toString("hex")).digest("base64url"),
+      code_challenge_method: "S256",
+    },
+  });
+  await page.goto(((await device.json()) as { verification_uri_complete: string }).verification_uri_complete);
+  await page.getByRole("button", { name: "Yes" }).click();
+  await expect(page.getByText("You may close this browser window")).toBeVisible();
 
   // The setup link is spent.
   const late = await freshPage(browser);

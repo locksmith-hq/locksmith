@@ -250,7 +250,9 @@ function VerifyEmail({ kc }: { kc: Page<"login-verify-email.ftl"> }) {
 }
 
 function Info({ kc }: { kc: Page<"info.ftl"> }) {
-  const next = kc.actionUri ?? kc.pageRedirectUri ?? kc.client.baseUrl;
+  // The page that ends `smith login --user` is about no client, although the types say there always is one.
+  const client = kc.client as { baseUrl?: string } | undefined;
+  const next = kc.actionUri ?? kc.pageRedirectUri ?? client?.baseUrl;
   return (
     <Shell title={kc.messageHeader ?? "Locksmith"} lead={kc.message.summary}>
       {!kc.skipLink && next && (

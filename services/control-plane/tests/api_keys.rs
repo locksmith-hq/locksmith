@@ -674,6 +674,18 @@ async fn a_shorter_limit_reaches_old_keys_only_when_asked_and_never_at_once() {
         "{bobs:?}"
     );
     assert!(told(&owner().get("/v1/notifications").await.body).is_empty());
+
+    // An owner who shortens a key of their own hears of that one.
+    full(&w, "alice", alice.org).await;
+    owner()
+        .put(
+            settings,
+            json!({ "max_days": 30, "shorten_existing": true }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    let own = told(&owner().get("/v1/notifications").await.body);
+    assert_eq!(own.len(), 1, "{own:?}");
 }
 
 #[derive(Default)]

@@ -266,7 +266,7 @@ function KeyTable({
         <RowActions
           name={k.name}
           actions={[
-            ...(everyone || k.replaced_by
+            ...(everyone || k.replaced_by || rules?.enabled === false
               ? []
               : [{ label: "Replace", run: () => setAsking({ key: k, what: "replace" }) }]),
             { label: "Revoke", danger: true, run: () => setAsking({ key: k, what: "revoke" }) },

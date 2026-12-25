@@ -198,6 +198,9 @@ test("a workspace that turned keys off says so and makes none", async () => {
   render(<MyApiKeys say={say} />);
   expect(await screen.findByText(/turned off in this workspace/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "New API key" })).toBeNull();
+  await user.click(await screen.findByRole("button", { name: "Actions for backup" }));
+  expect(await screen.findByRole("menuitem", { name: "Revoke" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "Replace" })).toBeNull();
 });
 
 test("a list that does not load can be asked for again, and an older API has none", async () => {

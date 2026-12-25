@@ -364,7 +364,7 @@ pub(super) async fn is_for_admins(
 /// * `secret.change_requested`: who may decide it (owners, admins and `secret_change_deciders`: the project's admins,
 ///   unless a private build says otherwise).
 /// * `secret.change_decided`: the user who asked.
-/// * `api_key.shortened`: the key's user.
+/// * `api_key.shortened`: the key's user, also when they shortened it themselves.
 /// * `rotation.*`: owners, admins and the project's admins.
 async fn scoped_audience(
     c: &mut PgConnection,
@@ -485,7 +485,10 @@ async fn scoped_audience(
     };
     people.sort_unstable();
     people.dedup();
-    people.retain(|u| Some(*u) != actor);
+    // An admin who shortens keys saw how many there are, not that one is theirs, so they are told of their own.
+    if kind != Kind::ApiKeyShortened {
+        people.retain(|u| Some(*u) != actor);
+    }
     Ok(Some(people))
 }
 

@@ -544,6 +544,23 @@ pub fn secret_created(
     )
 }
 
+/// `secret.renamed`: ids only, never the old or the new name.
+pub fn secret_renamed(
+    actor: Actor,
+    project_id: Uuid,
+    environment_id: Uuid,
+    secret_id: Uuid,
+) -> Event {
+    admin(
+        kind::SECRET_RENAMED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::ENVIRONMENT_ID, environment_id),
+    )
+}
+
 /// `secret.version_created` for a restore: who brought an older version's value back as `version`. Ids and
 /// version numbers only, never the material.
 pub fn secret_version_restored(actor: Actor, secret_id: Uuid, version: u32, from: u32) -> Event {

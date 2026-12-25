@@ -241,6 +241,9 @@ pub mod kind {
     /// A secret was created (its name and description only; a value is a version). Targets the secret and records
     /// `project_id` and `environment_id`; never its name.
     pub const SECRET_CREATED: Code = Code::new("secret.created");
+    /// A secret got another name, which breaks whatever reads the old one. Targets the secret and records `project_id`
+    /// and `environment_id`; never the old or the new name.
+    pub const SECRET_RENAMED: Code = Code::new("secret.renamed");
     /// A new version of a secret's value was saved: sealed in the person's browser from the console (T7), or sent to
     /// the API and encrypted there. Targets the secret and records the version number; never the value or its
     /// ciphertext.
@@ -627,6 +630,7 @@ pub mod kind {
         SECRET_CREATED,
         SECRET_VERSION_CREATED,
         SECRET_DELETED,
+        SECRET_RENAMED,
         SECRET_CHANGE_REQUESTED,
         SECRET_CHANGE_DECIDED,
         AGENT_REFUSED,

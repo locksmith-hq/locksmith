@@ -214,10 +214,22 @@ async fn a_key_does_what_its_user_may_do_and_the_log_names_it() {
         .await
         .expect(StatusCode::CREATED);
     let env = format!("{envs}/{}", env.body["id"].as_str().unwrap());
-    key.on(&w)
-        .post(&format!("{env}/secrets"), json!({ "name": "PAY_KEY" }))
+    let secrets = format!("{env}/secrets");
+    let secret = key
+        .on(&w)
+        .post(&secrets, json!({ "name": "PAY_KEY" }))
         .await
         .expect(StatusCode::CREATED);
+    let secret = format!("{secrets}/{}", secret.body["id"].as_str().unwrap());
+    for patch in [
+        json!({ "name": "PAY_TOKEN" }),
+        json!({ "description": "for payments" }),
+    ] {
+        key.on(&w)
+            .patch(&secret, patch)
+            .await
+            .expect(StatusCode::OK);
+    }
     key.on(&w)
         .patch(&env, json!({ "description": "for the pipeline" }))
         .await
@@ -242,6 +254,9 @@ async fn a_key_does_what_its_user_may_do_and_the_log_names_it() {
     let done = ledger.iter().find(|e| e.0 == "secret.created").unwrap();
     assert_eq!(done.1, format!("user:{}", alice.id));
     assert!(done.3.contains("via_key_id") && done.3.contains(&id));
+    let renames: Vec<_> = ledger.iter().filter(|e| e.0 == "secret.renamed").collect();
+    assert_eq!(renames.len(), 1, "a description is not a rename");
+    assert!(renames[0].3.contains(&id) && !renames[0].3.contains("PAY"));
 
     let mine = w.as_("alice").org(alice.org).get(KEYS).await;
     let shown = &mine.expect(StatusCode::OK).body["items"][0];
@@ -621,4 +636,32 @@ async fn a_hold_on_changes_stops_a_key_from_changing_but_not_from_reading() {
         .await;
     assert_eq!(refused.status, StatusCode::LOCKED, "{:?}", refused.body);
     key.on(&w).get("/v1/projects").await.expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_key_makes_a_block_longer_and_never_shorter() {
+    let w = World::start().await;
+    let alice = w.person("alice").await;
+    let agent =
+        w.pg.make(alice.org)
+            .await
+            .user_agent("laptop", alice.id)
+            .await;
+    let block = format!("/v1/agents/{}/block", w.public_id("agents", agent).await);
+    let key = full(&w, "alice", alice.org).await;
+    let put = async |call: Call<'_>, body: Value| {
+        let r = call.put(&block, body).await;
+        r.expect(StatusCode::OK).body["until"].clone()
+    };
+
+    let day = put(key.on(&w), json!({ "duration": "24h" })).await;
+    assert_eq!(put(key.on(&w), json!({ "duration": "1h" })).await, day);
+    let ever = put(key.on(&w), json!({ "duration": "indefinite" })).await;
+    assert_eq!(ever, Value::Null);
+
+    // Her own block, which she may shorten in the console and her key may not.
+    let me = || w.as_("alice").org(alice.org);
+    assert_eq!(put(me(), json!({ "duration": "indefinite" })).await, ever);
+    assert_eq!(put(key.on(&w), json!({ "duration": "1h" })).await, ever);
+    assert!(put(me(), json!({ "duration": "1h" })).await.is_string());
 }

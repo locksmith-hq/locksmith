@@ -1533,6 +1533,68 @@
         "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
       },
       {
+        "when": "A key found by a scan",
+        "subject": "Action needed: A key was found in acme/billing",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "urgent",
+        "title": "A key was found in acme/billing",
+        "body": "A scan found a key that it had not seen there before. Everyone who can read the repository can read it, in its history too. Create a new key where it was issued, turn the old one off, then mark the finding as resolved.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Repository",
+            "acme/billing"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/app/scan/findings",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Several keys found by a scan",
+        "subject": "Action needed: 3 keys were found in acme/billing",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "urgent",
+        "title": "3 keys were found in acme/billing",
+        "body": "A scan found 3 keys that it had not seen there before. Everyone who can read the repository can read them, in its history too. Create a new key where each was issued, turn the old one off, then mark the finding as resolved.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "Locksmith"
+          ],
+          [
+            "Repository",
+            "acme/billing"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/app/scan/findings",
+        "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
         "when": "Any other rule",
         "subject": "Action needed: Security alert about deploy-bot",
         "action": "Open in Locksmith",
@@ -1973,7 +2035,7 @@
             "Thu, 03 Dec 2026 10:30:00 EST"
           ]
         ],
-        "href": "https://console.acme.test/#/app/certs/certificates",
+        "href": "https://console.acme.test/#/app/certs/authorities",
         "footer": "You get this email because you own this workspace in Locksmith. An owner can turn email alerts off in Notifications, in the console."
       }
     ]

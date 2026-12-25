@@ -575,8 +575,14 @@ const ROLE_CHANGES: &[&str] = &["given", "changed", "removed"];
 /// The workspace roles a notice may name.
 const WORKSPACE_ROLES: &[&str] = &["owner", "admin", "member"];
 
-/// The detections a paid build may name in `security.alert`; any other `rule` is dropped.
-const ALERT_RULES: &[&str] = &["denied_burst", "permission_refusals", "sign_in_failures"];
+/// What `security.alert` may name: a key found by a scan, and the detections of a paid build. Any other `rule` is
+/// dropped.
+const ALERT_RULES: &[&str] = &[
+    "denied_burst",
+    crate::audit::LEAKED_KEY.as_str(),
+    "permission_refusals",
+    "sign_in_failures",
+];
 
 /// A `text` attribute (`{"<key>": {"text": "..."}}`), or `None`.
 fn text_attr(attrs: &str, key: &str) -> Option<String> {
@@ -715,14 +721,24 @@ pub(super) async fn payload(
             None => None,
         }
     } else if kind == Kind::SecurityAlert {
-        // Who the alert is about: an agent by name, a person by email.
-        match parse_ref(text_attr(ev.try_get("attrs")?, "subject").as_deref()) {
+        // What the alert is about: an agent by name, a person by email, a scanned repository by name.
+        let attrs: &str = ev.try_get("attrs")?;
+        match parse_ref(text_attr(attrs, "subject").as_deref()) {
             Some((k, id)) if k == "user" => match Uuid::try_parse(&id) {
                 Ok(user) => user_name(&mut *c, user, users).await?,
                 Err(_) => None,
             },
             Some((k, id)) => object_name(&mut *c, org_id, &k, &id).await?,
-            None => None,
+            None => match id_attr(attrs, "scan_source_id") {
+                Some(source) => {
+                    sql::query_scalar("SELECT name FROM scan_sources WHERE org_id = $1 AND id = $2")
+                        .bind(org_id)
+                        .bind(source)
+                        .fetch_optional(&mut *c)
+                        .await?
+                }
+                None => None,
+            },
         }
     } else if kind == Kind::ProjectRestored {
         // The project, by its name.
@@ -1125,9 +1141,11 @@ async fn with_public_id(
 
 /// The console page a notification opens: the kind's own page, except an expiring authority,
 /// which is replaced on the Authorities tab.
-fn payload_link(kind: Kind, reason: Option<&str>) -> String {
+pub(super) fn payload_link(kind: Kind, reason: Option<&str>) -> String {
     if kind == Kind::CertificateExpiring && reason == Some("authority") {
         "/app/certs/authorities".to_owned()
+    } else if kind == Kind::SecurityAlert && reason == Some(crate::audit::LEAKED_KEY.as_str()) {
+        "/app/scan/findings".to_owned()
     } else {
         kind.link().to_owned()
     }
@@ -1241,6 +1259,10 @@ mod tests {
         assert_eq!(
             payload_link(Kind::SecurityAlert, Some("authority")),
             Kind::SecurityAlert.link()
+        );
+        assert_eq!(
+            payload_link(Kind::SecurityAlert, Some("leaked_key")),
+            "/app/scan/findings"
         );
     }
 

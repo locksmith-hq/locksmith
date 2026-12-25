@@ -1074,15 +1074,24 @@ async fn store(c: &mut PgConnection, job: &Job, found: &Columns) -> Result<ScanR
     if kept == 0 {
         return Err(ApiError::unauthenticated());
     }
-    let new: i64 = sql::query_scalar(
+    // A long report comes in several requests, a second or so apart: owners are told once.
+    let told: bool = sql::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM scan_findings WHERE org_id = $1 AND source_id = $2 AND confidence <> 'low' \
+                        AND first_seen_at > now() - interval '10 minutes')",
+    )
+    .bind(job.org_id)
+    .bind(job.source_id)
+    .fetch_one(&mut *c)
+    .await?;
+    let (new, leaked): (i64, i64) = sql::query_as(
         "WITH kept AS ( \
              INSERT INTO scan_findings AS f (org_id, source_id, fingerprint, rule, path, line, commit, places, confidence) \
              SELECT $1, $2, x.* \
              FROM unnest($3::bytea[], $4::text[], $5::text[], $6::int[], $7::text[], $8::int[], $9::text[]) x \
              ON CONFLICT (org_id, source_id, fingerprint) \
              DO UPDATE SET places = excluded.places, confidence = excluded.confidence, last_seen_at = now() \
-             RETURNING f.xmax = 0 AS new) \
-         SELECT count(*) FROM kept WHERE new",
+             RETURNING f.xmax = 0 AS new, f.confidence) \
+         SELECT count(*), count(*) FILTER (WHERE confidence <> 'low') FROM kept WHERE new",
     )
     .bind(job.org_id)
     .bind(job.source_id)
@@ -1107,6 +1116,14 @@ async fn store(c: &mut PgConnection, job: &Job, found: &Columns) -> Result<ScanR
             "this repository has more than 10000 open findings: close some, or leave paths out in the scanning \
              settings, or turn off the rule that finds them",
         ));
+    }
+    if leaked > 0 && !told {
+        audit::append(
+            c,
+            job.org_id,
+            &audit::leaked_keys(job.org_id, job.source_id, leaked),
+        )
+        .await?;
     }
     let closed: Vec<Vec<u8>> = sql::query_scalar(
         "SELECT fingerprint FROM scan_findings \

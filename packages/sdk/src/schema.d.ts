@@ -7671,6 +7671,11 @@ export interface components {
             restore_days: number | null;
             /**
              * Format: int64
+             * @description Repositories scanned for secrets.
+             */
+            scan_repositories: number | null;
+            /**
+             * Format: int64
              * @description Identities of CI jobs and servers.
              */
             service_accounts: number | null;
@@ -11538,6 +11543,11 @@ export interface components {
             kms_operations_this_month: number;
             /** Format: int64 */
             projects: number;
+            /**
+             * Format: int64
+             * @description Repositories scanned for secrets.
+             */
+            scan_repositories: number;
             /** Format: int64 */
             service_accounts: number;
             /**

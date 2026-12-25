@@ -510,6 +510,9 @@ where
             config::ENV_CONSOLE_URL
         ),
     }
+    if let Some(client) = &config.console_client {
+        state = state.with_console_client(client);
+    }
     if let Some(cs) = config.console_sessions.take() {
         let Some(console) = state.console_url().map(str::to_owned) else {
             tracing::error!("cookie sign-in needs the console URL");

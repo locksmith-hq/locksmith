@@ -146,6 +146,25 @@ async fn a_key_that_would_do_too_much_or_nothing_is_not_made() {
     assert_eq!(w.count("api_keys", alice.org, "true").await, 0);
 }
 
+#[tokio::test]
+async fn where_the_console_has_a_client_of_its_own_no_other_client_makes_a_key() {
+    let w = World::start_with(|state| state.with_console_client("acme-console")).await;
+    let alice = w.person("alice").await;
+    for (client, status) in [
+        ("acme-console", StatusCode::CREATED),
+        ("acme-cli", StatusCode::FORBIDDEN),
+        ("locksmith-web", StatusCode::FORBIDDEN),
+    ] {
+        let body = json!({ "name": client, "access": { "secrets": "view" }, "all_projects": true });
+        let r = w
+            .as_with("alice", json!({ "azp": client }))
+            .org(alice.org)
+            .post(KEYS, body)
+            .await;
+        assert_eq!(r.status, status, "{client}: {}", r.text);
+    }
+}
+
 /// Every route of the API, called with an owner's key that has all a key may have.
 #[tokio::test]
 async fn a_key_is_refused_everywhere_it_is_not_let_in() {

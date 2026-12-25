@@ -367,7 +367,8 @@ export const settings = [
     name: "LOCKSMITH_CONSOLE_OIDC_CLIENT_ID",
     group: "server",
     default: "*compose*: `locksmith-web`",
-    meaning: "The console's client id at the issuer.",
+    meaning:
+      "The console's client id at the issuer. What only the console may do, such as making an API key or approving an export, is refused to every other client.",
   },
   {
     name: "LOCKSMITH_CONSOLE_OIDC_RESOURCE",

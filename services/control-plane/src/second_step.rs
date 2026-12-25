@@ -542,7 +542,8 @@ pub async fn proven_within(
     .await
 }
 
-/// The clients of our own programs that run on a user's computer.
+/// The clients of our own programs that run on a user's computer, for an install that does not say which client its
+/// console is.
 const NOT_THE_CONSOLE: [&str; 2] = ["smith-cli", "locksmith-desktop"];
 
 /// `403` with `why` for a session that is not the console's: a token that `smith login` or the desktop app got sits
@@ -553,8 +554,8 @@ pub fn from_console(
     s: &crate::auth::HumanSession,
     why: &'static str,
 ) -> Result<(), ApiError> {
-    let other = match (s.client_id.as_deref(), state.console_sessions()) {
-        (Some(id), Some(console)) => id != console.client_id(),
+    let other = match (s.client_id.as_deref(), state.console_client()) {
+        (Some(id), Some(console)) => id != console,
         (Some(id), None) => NOT_THE_CONSOLE.contains(&id),
         (None, _) => false,
     };

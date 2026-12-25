@@ -373,3 +373,45 @@ async fn no_key_leaves_the_job_for_a_public_key_the_workflow_does_not_name() {
         assert_eq!(sent["findings"].as_array().unwrap().len(), 1);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_printed_in_a_job_is_reported_with_its_job_and_line() {
+    let ci = Ci::new(json!({}), ok(json!({ "new": 1, "open": 1, "closed": [] }))).await;
+    let time = "2026-12-25T13:34:23.5407902Z";
+    let whole = key('A');
+    let (start, end) = whole.split_at(12);
+    // Colours in the middle of the key, as a tool that marks a match prints them.
+    ci.repo.write(
+        "logs/build (1).log",
+        &format!(
+            "\u{feff}{time} start\n{time} T={start}\u{1b}[1;31m{end}\u{1b}[0m\n{time} {}\n",
+            key('A')
+        ),
+    );
+    ci.repo.write("logs/clean.log", &format!("{time} ok\n"));
+
+    let o = ci.scan(&["--job-logs", "logs"], true).await;
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    let sent = ci.reports().await;
+    let findings = sent[0]["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(
+        (&findings[0]["path"], &findings[0]["line"]),
+        (&json!("job-log/build (1)"), &json!(2))
+    );
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("can read its logs"), "{out}");
+    assert!(!format!("{sent:?}{out}{}", err(&o)).contains(&key('A')));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clean_logs_send_nothing_and_a_folder_that_is_not_there_is_an_error() {
+    let ci = Ci::new(json!({}), ok(json!({}))).await;
+    ci.repo
+        .write("logs/a.log", "2026-12-25T13:34:23.5407902Z ok\n");
+    let o = ci.scan(&["--job-logs", "logs"], true).await;
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let o = ci.scan(&["--job-logs", "gone"], true).await;
+    assert!(!o.status.success() && err(&o).contains("not a folder"));
+    assert!(ci.reports().await.is_empty());
+}

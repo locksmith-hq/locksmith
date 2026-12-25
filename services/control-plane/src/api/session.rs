@@ -15,7 +15,7 @@ use super::account_append;
 use super::responses::ReadErrors;
 use crate::app::AppState;
 use crate::audit;
-use crate::auth::HumanSession;
+use crate::auth::{HumanSession, LeavingSession};
 use crate::caller::Caller;
 use crate::problem::ApiError;
 
@@ -63,7 +63,7 @@ pub async fn sign_in(
 )]
 pub async fn sign_out(
     State(state): State<AppState>,
-    session: HumanSession,
+    LeavingSession(session): LeavingSession,
 ) -> Result<StatusCode, ApiError> {
     // A sign-in that entered an email code stops counting as proven.
     crate::second_step::end(state.db(), session.user_id, session.sign_in).await?;

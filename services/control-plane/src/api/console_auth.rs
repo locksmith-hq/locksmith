@@ -125,7 +125,8 @@ pub async fn callback(
         let device = devices::Token::of(&headers)?;
         let facts = Facts::of(&headers, &caller, tablet);
         let mut new_device = None;
-        match crate::sign_in_policy::resolve(&state, &identity, state.admission()).await {
+        // A user whose account waits to be deleted gets a session too: the console shows them only how to undo it.
+        match crate::sign_in_policy::resolve_leaving(&state, &identity, state.admission()).await {
             Ok(user) => {
                 let recorded = devices::record(
                     state.db(),

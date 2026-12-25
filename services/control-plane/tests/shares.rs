@@ -285,6 +285,27 @@ async fn checking_a_link_says_only_whether_it_opens_and_counts_no_view() {
 }
 
 #[tokio::test]
+async fn a_link_of_a_deleted_workspace_opens_nothing() {
+    let s = setup("share-deleted").await;
+    s.w.anonymous()
+        .dev(s.org)
+        .post("/v1/shares", pasted(1, 1))
+        .await
+        .expect(StatusCode::CREATED);
+    s.w.exec("UPDATE orgs SET deleted_at = now() WHERE id = $1", &[s.org])
+        .await;
+    s.w.anonymous()
+        .post("/v1/shares/check", json!({ "lookup": link(1).0 }))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    open(&s.w, 1).await.expect(StatusCode::NOT_FOUND);
+    // Restored, the link still has its one view.
+    s.w.exec("UPDATE orgs SET deleted_at = NULL WHERE id = $1", &[s.org])
+        .await;
+    open(&s.w, 1).await.expect(StatusCode::OK);
+}
+
+#[tokio::test]
 async fn a_link_can_have_its_own_expiration_and_view_limit_or_none() {
     let s = setup("share-limits").await;
     let post = |body: Value| {

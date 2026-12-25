@@ -463,7 +463,7 @@ async fn only_an_owner_may_delete() {
 }
 
 #[tokio::test]
-async fn delete_is_409_while_a_secret_exists_and_the_first_workspace_deletes_like_any_other() {
+async fn a_workspace_with_secrets_and_the_first_workspace_delete_like_any_other() {
     let c = cast().await;
     let team = c.team("Doomed").await;
     let (project, env) = c.fill(team, c.alice.id).await;
@@ -472,24 +472,13 @@ async fn delete_is_409_while_a_secret_exists_and_the_first_workspace_deletes_lik
         &[team, project, env],
     )
     .await;
-    let res =
-        c.w.as_("alice")
-            .org(team)
-            .delete(&c.org_path(team).await)
-            .await
-            .expect(StatusCode::CONFLICT);
-    assert_eq!(res.body["detail"], "the organization still has secrets");
-    for table in [
-        "memberships",
-        "projects",
-        "environments",
-        "agents",
-        "secrets",
-    ] {
-        assert!(c.w.count(table, team, "true").await > 0, "{table}");
-    }
-    assert_eq!(c.w.count("invites", team, "revoked_at IS NULL").await, 1);
-    assert_eq!(c.w.ledger(team).await.len(), 1, "only org.created");
+    // Its secrets do not stop it: they are kept until it is erased, and an owner can bring it back (AD-8).
+    c.w.as_("alice")
+        .org(team)
+        .delete(&c.org_path(team).await)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(c.w.count("secrets", team, "true").await, 1);
 
     // The workspace sign-up made is deleted like any other (decision WA-2).
     let first = c.org_path(c.alice.org).await;

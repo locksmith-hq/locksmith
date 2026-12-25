@@ -703,7 +703,7 @@ pub async fn set_role(
         .await?;
     if let Some(change) = change {
         let console = state.emailed_console_url();
-        told::tell(&state, &change, "role-changed", |c, when| {
+        told::tell(&state, &change, "role-changed", |c, _, when| {
             told::role_mail(c, next, when, console)
         })
         .await;
@@ -759,28 +759,42 @@ pub async fn remove(
                 } else {
                     Some(told::change(c, org_id, me, &[target]).await?)
                 };
-                sql::query("DELETE FROM memberships WHERE org_id = $1 AND user_id = $2")
-                    .bind(org_id)
-                    .bind(target)
-                    .execute(&mut *c)
-                    .await?;
                 let event = if leaving {
                     audit::member_left(me, org_id)
                 } else {
                     audit::member_removed(me, org_id, target)
                 };
-                audit::append(c, org_id, &event).await?;
-                // Their agents end with the membership (owner decision 2026-12-14): deleted, not
-                // only hidden, so adding the person again does not bring them back.
-                agent_rights::delete_person_agents(c, org_id, target, actor).await?;
+                end_membership(c, org_id, target, actor, &event).await?;
                 Ok::<_, ApiError>(change)
             })
         })
         .await?;
     if let Some(change) = change {
-        told::tell(&state, &change, "member-removed", told::removed_mail).await;
+        told::tell(&state, &change, "member-removed", |c, _, when| {
+            told::removed_mail(c, when)
+        })
+        .await;
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Ends `target`'s membership of the bound workspace and writes `event`. Their agents end with it (owner decision
+/// 2026-12-14): deleted, not only hidden, so adding the user again does not bring them back.
+pub(crate) async fn end_membership(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    target: Uuid,
+    actor: ls_audit::Actor,
+    event: &ls_audit::Event,
+) -> Result<(), ApiError> {
+    sql::query("DELETE FROM memberships WHERE org_id = $1 AND user_id = $2")
+        .bind(org_id)
+        .bind(target)
+        .execute(&mut *c)
+        .await?;
+    audit::append(c, org_id, event).await?;
+    agent_rights::delete_person_agents(c, org_id, target, actor).await?;
+    Ok(())
 }
 
 /// How many invites one workspace may make in a day (abuse control, launch gap C-6): each may send an email.

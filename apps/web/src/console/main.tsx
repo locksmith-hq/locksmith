@@ -23,21 +23,32 @@ import "../app.css";
 import "./kit-compat.css";
 import "./console.css";
 import { Loader } from "@locksmith-hq/ui/loader";
-import { createAuth, createCookieAuth, csrfFetch, parseProviders } from "./auth";
+import { createAuth, createCookieAuth, csrfFetch, parseProviders, takeDeletedNotice } from "./auth";
 import { previewInvite } from "./invite";
 import { refusedSignIn, refusedSignInPage, SignIn } from "./SignIn";
-import { chooseOrg, linkedOrg, load, rememberOrg, openableOrgs } from "./live";
+import {
+  type AccountDeletionView,
+  chooseOrg,
+  type DeletedWorkspace,
+  linkedOrg,
+  load,
+  rememberOrg,
+  openableOrgs,
+} from "./live";
 import { signedOriginFetch } from "./signed-origin";
 import { TermsPage } from "./Terms";
 import {
   codeApi,
+  DELETION_PENDING,
   EmailCodePage,
   InviteConfirmPage,
   InviteRefusedPage,
   type OtherWorkspace,
   problemType,
   SECOND_STEP,
+  stepUpApi,
 } from "./EmailCode";
+import { withFreshCode } from "./stepUp";
 import { loadSettings, selfHosted, setting } from "./runtimeSettings";
 import { selfHostedPermissions } from "./data";
 import { localZone } from "./time";
@@ -160,7 +171,7 @@ async function open(): Promise<boolean> {
     return false;
   }
   if (s.status !== "signed-in") {
-    page(s.notice);
+    page(s.notice ?? takeDeletedNotice());
     return false;
   }
   // A session that ends later (expiry, Sign out) goes back to the sign-in page.
@@ -170,6 +181,25 @@ async function open(): Promise<boolean> {
   const cookie = auth.cookie ? { onUnauthorized: () => auth.ended?.() } : undefined;
   const client = (orgId: string) => createClient(orgId, base, token, cookie);
   const account = client("");
+  // They deleted their account and it is not erased yet: the page that undoes it, in place of everything else. An
+  // invite link stays in the address, and opens once they keep the account.
+  const keepAccount = async () => {
+    const { KeepAccountPage } = await import("./AccountDeletion");
+    root.render(
+      <KeepAccountPage
+        read={() => account.send<AccountDeletionView>("GET", "/v1/me/deletion")}
+        keep={async () => {
+          await account.send("DELETE", "/v1/me/deletion");
+          location.reload();
+        }}
+        signOut={() => void auth.signOut()}
+      />,
+    );
+  };
+  if (s.user.leaving) {
+    await keepAccount();
+    return false;
+  }
   // An invite link is #/invite/<token>. The token is spent here and leaves the address bar either way.
   const invite = /^#\/invite\/([\w-]+)$/.exec(location.hash)?.[1];
   if (invite) {
@@ -260,6 +290,10 @@ async function open(): Promise<boolean> {
       }
     }
   } catch (e) {
+    if (problemType(e) === DELETION_PENDING) {
+      await keepAccount();
+      return false;
+    }
     // A self-hosted install lets in invited users only.
     if ((e as { problem?: { type?: string } }).problem?.type === "urn:locksmith:problem:not-invited") {
       page((e as Error).message);
@@ -279,8 +313,20 @@ async function open(): Promise<boolean> {
     const { FirstWorkspacePage, suggestedWorkspaceName } = await import("./FirstWorkspace");
     const who = auth.getState();
     const email = who.status === "signed-in" ? who.user.email : undefined;
+    // They may be here because they deleted their only workspace: it can come back. Nothing to restore on a failure.
+    const deleted = await account
+      .send<{ items: DeletedWorkspace[] }>("GET", "/v1/me/deleted-orgs")
+      .then((l) => l.items)
+      .catch(() => []);
     root.render(
       <FirstWorkspacePage
+        deleted={deleted}
+        codes={stepUpApi((method, path, body) => account.send(method, path, body))}
+        restore={async (w) => {
+          await withFreshCode(() => account.send("POST", `/v1/orgs/${encodeURIComponent(w.id)}/restore`, {}));
+          rememberOrg(w.id);
+          location.reload();
+        }}
         suggested={suggestedWorkspaceName(me?.email ?? email)}
         create={async (name) => {
           const made = await account.send<{ id: string }>("POST", "/v1/orgs", {

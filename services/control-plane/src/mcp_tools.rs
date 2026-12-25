@@ -411,6 +411,7 @@ async fn connection_caller(
         linked: false,
         org_created: false,
         email_code_on: false,
+        erase_after: None,
     };
     Ok((
         user,
@@ -1346,7 +1347,12 @@ pub async fn client_revoked(state: &AppState, principal: &McpPrincipal) -> Resul
         Ok(_) => {}
         // A workspace closed to this network still has the user: the revoke is looked up, and the tools refuse them.
         Err(e) if e.kind == Kind::NetworkNotAllowed => {}
-        Err(e) if e.kind == Kind::EmailVerificationRequired || e.kind == Kind::NoWorkspace => {
+        Err(e)
+            if matches!(
+                e.kind,
+                Kind::EmailVerificationRequired | Kind::NoWorkspace | Kind::AccountDeletionPending
+            ) =>
+        {
             return Ok(false);
         }
         Err(e) => return Err(e),

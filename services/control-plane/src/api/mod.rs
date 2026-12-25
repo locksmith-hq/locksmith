@@ -9,6 +9,7 @@
 //! rotation) and the short-lived agent token from `POST /v1/agent-tokens` (`agents.rs`).
 
 pub(crate) mod access_grants;
+pub(crate) mod account_deletion;
 mod account_log;
 pub(crate) mod agent_approvals;
 mod agent_control;
@@ -157,6 +158,8 @@ fn router_part_1() -> OpenApiRouter<AppState> {
         .routes(routes!(setup::claim))
         .routes(routes!(install_update::get))
         .routes(routes!(orgs::get_one, orgs::rename, orgs::delete))
+        .routes(routes!(orgs::list_deleted))
+        .routes(routes!(orgs::restore))
         .routes(routes!(
             default_environments::get,
             default_environments::put
@@ -370,6 +373,11 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(session::sign_out))
         .routes(routes!(me::get, me::patch))
         .routes(routes!(account_log::list))
+        .routes(routes!(
+            account_deletion::get,
+            account_deletion::schedule,
+            account_deletion::undo
+        ))
         .routes(routes!(api_keys::list, api_keys::create))
         .routes(routes!(api_keys::current))
         .routes(routes!(api_keys::get_settings, api_keys::set_settings))
@@ -540,6 +548,25 @@ pub(crate) async fn account_append(
             })
         })
         .await
+}
+
+/// Binds the workspace a link or key names without going through [`crate::db::Database::with_org`]. `404` when it is
+/// deleted: nothing opens it then.
+pub(crate) async fn bind_open_org(
+    c: &mut crate::db::sql::PgConnection,
+    org_id: Uuid,
+) -> Result<(), ApiError> {
+    crate::db::bind_org(c, org_id).await?;
+    let open: Option<bool> =
+        crate::db::sql::query_scalar("SELECT deleted_at IS NULL FROM orgs WHERE id = $1")
+            .bind(org_id)
+            .fetch_optional(c)
+            .await?;
+    if open == Some(true) {
+        Ok(())
+    } else {
+        Err(ApiError::not_found())
+    }
 }
 
 /// SQL column list shared by projects, environments and secrets.

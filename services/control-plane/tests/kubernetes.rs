@@ -239,6 +239,15 @@ async fn a_removed_cluster_and_an_unknown_one_get_the_same_answer() {
 }
 
 #[tokio::test]
+async fn a_cluster_of_a_deleted_workspace_gets_nothing() {
+    let s = setup("k8s-deleted").await;
+    add(&s, 1).await;
+    s.w.exec("UPDATE orgs SET deleted_at = now() WHERE id = $1", &[s.org])
+        .await;
+    pull(&s, 1, None).await.expect(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn only_those_who_manage_the_project_add_list_and_remove() {
     let s = setup("k8s-managers").await;
     let made = add(&s, 1).await;

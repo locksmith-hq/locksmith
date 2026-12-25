@@ -9,17 +9,29 @@ import { Input } from "@locksmith-hq/ui/input";
 import { Label, RequiredMark } from "@locksmith-hq/ui/label";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { useState } from "react";
-import { CardPage } from "./EmailCode";
+import { DeletedWorkspaceList } from "./AccountDeletion";
+import { CardPage, type CodeApi } from "./EmailCode";
+import type { DeletedWorkspace } from "./live";
+import { StepUpDialog } from "./stepUp";
 
 export function FirstWorkspacePage({
   suggested,
   create,
+  deleted = [],
+  restore,
+  codes,
   signOut,
 }: {
   /** The name to start from ("Tomer's workspace"); the user may change it. */
   suggested: string;
   /** Creates the workspace and opens it. Rejects with a message to show. */
   create: (name: string) => Promise<void>;
+  /** Workspaces the user deleted and can still bring back. */
+  deleted?: DeletedWorkspace[];
+  /** Restores one and opens it. Rejects with a message to show. */
+  restore?: (w: DeletedWorkspace) => Promise<void>;
+  /** The code restoring asks for. */
+  codes?: CodeApi;
   signOut: () => void;
 }) {
   const [name, setName] = useState(suggested);
@@ -69,6 +81,15 @@ export function FirstWorkspacePage({
           Sign out
         </Button>
       </form>
+      {deleted.length > 0 && restore && (
+        <section className="w-full border-t border-border pt-4 text-left" aria-labelledby="restore-workspace">
+          <h2 id="restore-workspace" className="text-sm font-semibold">
+            Restore a deleted workspace
+          </h2>
+          <DeletedWorkspaceList items={deleted} restore={restore} />
+        </section>
+      )}
+      {codes && <StepUpDialog api={codes} />}
     </CardPage>
   );
 }

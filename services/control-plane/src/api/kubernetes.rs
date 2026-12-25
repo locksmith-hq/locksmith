@@ -37,10 +37,7 @@ use crate::app::AppState;
 use crate::audit::{self, ClusterFacts};
 use crate::auth::{OrgBinding, ServiceOrgBinding};
 use crate::cluster_rewrap::{MAX_KEYS, SealedKey};
-use crate::db::{
-    bind_org,
-    sql::{self, PgConnection, PgRow, Row},
-};
+use crate::db::sql::{self, PgConnection, PgRow, Row};
 use crate::problem::{ApiError, Kind};
 use crate::share_rewrap::LINK_PUBLIC_KEY_LEN;
 
@@ -387,7 +384,7 @@ async fn find(c: &mut PgConnection, hash: [u8; 32]) -> Result<(Uuid, Uuid), ApiE
     .fetch_optional(&mut *c)
     .await?
     .ok_or_else(ApiError::not_found)?;
-    bind_org(c, org_id).await?;
+    super::bind_open_org(c, org_id).await?;
     Ok((org_id, id))
 }
 

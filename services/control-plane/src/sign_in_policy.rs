@@ -182,6 +182,13 @@ pub trait SignInPolicy: Send + Sync {
         Box::pin(async { Ok(Admit::default()) })
     }
 
+    /// Whether a company manages this user's account (its directory added them, or they sign in only through its single
+    /// sign-on), so the company removes it and the user cannot delete it themselves (`/v1/me/deletion`). `false` in the
+    /// open build.
+    fn manages_account<'a>(&'a self, _db: &'a Database, _user_id: Uuid) -> PolicyFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// The workspace whose own single sign-on connection this sign-in came through (`provider` is how the person
     /// signed in for this token), or `None`. `GET /v1/me` reports it (`single_sign_on_workspace`), and a console then
     /// opens that workspace first (owner, 2026-12-19; every workspace shows since slice W4). Display only: it
@@ -225,7 +232,23 @@ pub async fn vouched<'a>(
 
 /// Find or create the user for `identity` as [`users::resolve_with`] does, asking the installed policy whether a new
 /// identity may link by email and what it vouches for, then letting it act on the sign-in.
+///
+/// A user who asked to delete their account is refused (`403` account-deletion-pending) here, where every sign-in
+/// passes; only undoing it uses [`resolve_leaving`].
 pub async fn resolve(
+    state: &AppState,
+    identity: &HumanIdentity,
+    admission: Admission,
+) -> Result<ResolvedUser, ApiError> {
+    let user = resolve_leaving(state, identity, admission).await?;
+    if user.erase_after.is_some() {
+        return Err(ApiError::account_deletion_pending());
+    }
+    Ok(user)
+}
+
+/// [`resolve`], letting in a user whose account waits to be deleted (`erase_after` is set).
+pub async fn resolve_leaving(
     state: &AppState,
     identity: &HumanIdentity,
     admission: Admission,
@@ -241,7 +264,10 @@ pub async fn resolve(
         state.project_access(),
     )
     .await?;
-    policy.signed_in(state.db(), identity, &user).await?;
+    // Someone on their way out joins nothing.
+    if user.erase_after.is_none() {
+        policy.signed_in(state.db(), identity, &user).await?;
+    }
     // Someone who signed up on their own, and not one who was invited, hears how to start.
     if user.org_created
         && state.welcomes()

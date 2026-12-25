@@ -242,6 +242,26 @@ async fn close(
     Ok(())
 }
 
+/// Take back every open change `user` asked for in the bound workspace: they are leaving it.
+pub(crate) async fn withdraw_all_of(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    user: Uuid,
+) -> Result<(), ApiError> {
+    let open: Vec<Uuid> = sql::query_scalar(
+        "SELECT id FROM secret_changes WHERE org_id = $1 AND requested_by = $2 AND state = 'open' \
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(org_id)
+    .bind(user)
+    .fetch_all(&mut *c)
+    .await?;
+    for id in open {
+        close(c, org_id, Actor::User(user), id, ChangeState::Withdrawn, "").await?;
+    }
+    Ok(())
+}
+
 /// Close the secret's open change, if it has one: the secret is being deleted.
 pub(crate) async fn close_for_deleted(
     c: &mut PgConnection,

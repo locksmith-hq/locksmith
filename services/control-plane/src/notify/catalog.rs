@@ -24,6 +24,7 @@ use crate::sign_in_policy::linked_mail;
 const FILE: &str = "src/notify/email_catalog.json";
 const CONSOLE: &str = "https://console.acme.test";
 const AT: &str = "2026-12-03T15:30:00.000Z";
+const LATER: &str = "2027-01-02T15:30:00.000Z";
 const ZONE: &str = "America/New_York";
 /// Gmail cuts an email off past 102 KB.
 const GMAIL_CLIP: usize = 102 * 1024;
@@ -809,6 +810,12 @@ fn account() -> Vec<(&'static str, &'static str, Wordings)> {
         by: "olivia@acme.test".to_owned(),
         readers: Vec::new(),
     };
+    let mia = told::Reader {
+        email: "mia@acme.test".to_owned(),
+        time_zone: Some(ZONE.to_owned()),
+    };
+    let erased = time::OffsetDateTime::parse(LATER, &time::format_description::well_known::Rfc3339)
+        .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
     let role = |role| told::role_mail(&change, role, &at, Some(CONSOLE));
     vec![
         (
@@ -829,7 +836,25 @@ fn account() -> Vec<(&'static str, &'static str, Wordings)> {
         (
             "account.workspace_deleted",
             "Workspace deleted",
-            vec![("Deleted", told::deleted_mail(&change, &at))],
+            vec![(
+                "Deleted",
+                told::deleted_mail(&change, &at, &email::when(LATER, Some(ZONE)), Some(CONSOLE)),
+            )],
+        ),
+        (
+            "account.deletion",
+            "Account deleted",
+            vec![
+                (
+                    "Deleted",
+                    told::account_deleted_mail(&mia, erased, Some(CONSOLE)),
+                ),
+                (
+                    "A week left",
+                    told::account_reminder_mail(&mia, erased, Some(CONSOLE)),
+                ),
+                ("Erased", told::account_erased_mail()),
+            ],
         ),
         (
             "account.invite_reminder",

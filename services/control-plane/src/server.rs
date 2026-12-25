@@ -743,6 +743,16 @@ where
             ready.is_migrated() && (!on_demand || used.used_within(db::ON_DEMAND_WINDOW))
         });
     }
+    // Deleted accounts and workspaces nobody brought back are erased on the day their owners were told.
+    if loops {
+        let used = database.for_background();
+        let ready = readiness.clone();
+        crate::erasure::spawn(
+            state.clone(),
+            crate::purge::Schedule::default(),
+            move || ready.is_migrated() && (!on_demand || used.used_within(db::ON_DEMAND_WINDOW)),
+        );
+    }
     // Smith MCP status: every server that is on is checked again once a day (only where a gateway is connected).
     let mcp_rechecks = state.mcp_check().cloned().map(|checker| {
         let ready = readiness.clone();

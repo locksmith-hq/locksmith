@@ -3114,6 +3114,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/deleted-orgs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the deleted orgs you can restore */
+        get: operations["list_deleted_orgs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/deletion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What deleting your account does, or when it is erased
+         * @description Open to a user whose account waits to be deleted, whom every other route refuses (`403` account-deletion-pending).
+         */
+        get: operations["get_my_deletion"];
+        put?: never;
+        /**
+         * Delete your account
+         * @description Access ends at once, on every device; the account is erased 30 days later unless the user signs in and undoes it. They leave each workspace that has other members; one that has none is deleted with the account. `409` while they are the last owner of a workspace with other members. `403` for an account a company manages, and for a token that is not the console's. Needs a code entered in the last 10 minutes (`403` step-up-required).
+         */
+        post: operations["delete_my_account"];
+        /**
+         * Undo the deletion of your account
+         * @description Brings back the account and the workspaces that were deleted with it. A workspace the user left stays left: someone there invites them again. `409` when the account is not being deleted, or its 30 days have passed.
+         */
+        delete: operations["keep_my_account"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/devices": {
         parameters: {
             query?: never;
@@ -3930,17 +3975,33 @@ export interface paths {
         post?: never;
         /**
          * Delete the bound org
-         * @description It is a soft delete: the org is marked `deleted_at` and from then on no request can act in it
-         *     ([`crate::db::Database::with_org`] refuses to bind it), so it is on nobody's list and cannot
-         *     be selected. Its rows and its ledger stay until the retention purge that regulations require.
-         *     Open invites and MCP clients are revoked, because they are accepted or used without binding
-         *     the org first.
+         * @description Owners only. It stops at once and is erased 30 days later; until then any owner can restore it (`POST /v1/orgs/{org_id}/restore`). `403` for a token that is not the console's. Needs a code entered in the last 10 minutes (`403` step-up-required).
          */
         delete: operations["delete_org"];
         options?: never;
         head?: never;
         /** Rename the bound org */
         patch: operations["rename_org"];
+        trace?: never;
+    };
+    "/v1/orgs/{org_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore an org you deleted
+         * @description For its owners, until it is erased. Its secrets, members and agents come back as they were; invites and apps that were revoked with it stay revoked. `404` when it is not deleted or not yours. Needs a code entered in the last 10 minutes (`403` step-up-required).
+         */
+        post: operations["restore_org"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/password-reset": {
@@ -5524,6 +5585,24 @@ export interface components {
             default_access?: components["schemas"]["McpDefaultAccess"] | null;
             remove_rule_id?: string | null;
         };
+        AccountDeletion: {
+            /** @description The account's email address: what `POST` asks to be typed. */
+            email?: string | null;
+            /**
+             * Format: date-time
+             * @description When the account is erased, once the user asked for it. Absent for an account that is not being deleted.
+             */
+            erase_after?: string | null;
+            /** @description The user's company manages the account, so only its admins can remove it. */
+            managed: boolean;
+            /**
+             * Format: int32
+             * @description Days the user has to undo it.
+             */
+            undo_days: number;
+            /** @description The user's workspaces. None once the account is being deleted. */
+            workspaces: components["schemas"]["DeletionWorkspace"][];
+        };
         /** @description One event of the user's account log. */
         AccountEvent: {
             /**
@@ -5541,7 +5620,8 @@ export interface components {
              * @description Static event code: `auth.sign_in`, `auth.sign_out`, `auth.email_code.sent`, `auth.email_code.passed`,
              *     `auth.email_code.failed`, `auth.email_code.switched`, `auth.authenticator.added`,
              *     `auth.authenticator.removed`, `auth.authenticator.passed`, `auth.authenticator.failed`, `auth.recovery_code.used`,
-             *     `auth.device.added`, `auth.device.signed_out`, `auth.identity_linked` or `auth.verify_failed`.
+             *     `auth.device.added`, `auth.device.signed_out`, `auth.identity_linked`, `auth.verify_failed`,
+             *     `account.deletion_requested` or `account.deletion_cancelled`.
              */
             kind: string;
             /** @description `ok`, or `denied` for a refused sign-in or a code that stopped working. */
@@ -6819,6 +6899,47 @@ export interface components {
         DefaultWorkspace: {
             /** @description The workspace's public id (`org_...`). The user must be a member of it. */
             workspace: string;
+        };
+        DeleteAccount: {
+            /** @description The account's email address, or `delete my account` for one that has none. */
+            confirm: string;
+        };
+        /** @description A workspace the user owned that can still be brought back. */
+        DeletedOrg: {
+            /** Format: date-time */
+            deleted_at: string;
+            /**
+             * Format: date-time
+             * @description When it is erased for good.
+             */
+            erase_after: string;
+            /** @description The workspace's public id. */
+            id: string;
+            name: string;
+        };
+        DeletedOrgList: {
+            /** @description The one erased first, first. */
+            items: components["schemas"]["DeletedOrg"][];
+        };
+        DeletionScheduled: {
+            /**
+             * Format: date-time
+             * @description When the account is erased. Signing in before then can undo it.
+             */
+            erase_after: string;
+        };
+        DeletionWorkspace: {
+            /** @description Public id of the workspace. */
+            id: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Its members other than the user.
+             */
+            other_members: number;
+            outcome: components["schemas"]["WorkspaceFate"];
+            /** Format: int64 */
+            secret_count: number;
         };
         /** @description A person's no. */
         DenyInput: {
@@ -12092,6 +12213,11 @@ export interface components {
             /** @description What the values are bound to, for the envelope. Not a public id. */
             org_ref: string;
         };
+        /**
+         * @description What deleting the account does to one workspace.
+         * @enum {string}
+         */
+        WorkspaceFate: "left" | "deleted" | "needs_owner" | "install";
         /** @description The workspace's live holds, oldest first. Empty when nothing is stopped. */
         WorkspaceHolds: {
             items: components["schemas"]["Hold"][];
@@ -26338,6 +26464,286 @@ export interface operations {
             };
         };
     };
+    list_deleted_orgs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedOrgList"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_my_deletion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountDeletion"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_my_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteAccount"];
+            };
+        };
+        responses: {
+            /** @description Waiting to be deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionScheduled"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    keep_my_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Kept */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_my_devices: {
         parameters: {
             query?: never;
@@ -30520,6 +30926,90 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Org"];
                 };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restore_org: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Org public id. It must be the org the request is bound to. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Restored */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             400: {

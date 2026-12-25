@@ -30,6 +30,8 @@ const LABEL: Record<string, string> = {
   "auth.device.added": "New device signed in",
   "auth.device.signed_out": "Other devices signed out",
   "auth.recovery_code.used": "Recovery code used",
+  "account.deletion_requested": "Account deleted",
+  "account.deletion_cancelled": "Account deletion undone",
   // Written by the paid build's security watch when codes are guessed again and again; the user is emailed.
   "security.alert": "Repeated wrong codes",
 };

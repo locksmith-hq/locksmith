@@ -17,6 +17,7 @@
 //! Only public identity claims are stored or logged here; a token never reaches this module.
 
 use std::sync::Arc;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::app::AppState;
@@ -70,6 +71,8 @@ pub struct ResolvedUser {
     pub org_created: bool,
     /// The user asks for a code by email on every sign-in (`users.email_code_on`).
     pub email_code_on: bool,
+    /// The user asked to delete their account, which is erased after this moment ([`crate::account_deletion`]).
+    pub erase_after: Option<OffsetDateTime>,
 }
 
 /// Who may become a user on first sign-in.
@@ -382,9 +385,11 @@ struct Found {
     first: bool,
     identity_email: Option<String>,
     provider: Option<String>,
+    erase_after: Option<OffsetDateTime>,
 }
 
-/// A [`find`] row: user id, default workspace, user email, email code on, first identity, identity email, provider.
+/// A [`find`] row: user id, default workspace, user email, email code on, first identity, identity email, provider,
+/// when the account is erased.
 type FoundRow = (
     Uuid,
     Option<Uuid>,
@@ -393,6 +398,7 @@ type FoundRow = (
     bool,
     Option<String>,
     Option<String>,
+    Option<OffsetDateTime>,
 );
 
 async fn find(
@@ -403,7 +409,7 @@ async fn find(
     let row: Option<FoundRow> = sql::query_as(
         "SELECT u.id, u.last_org_id, u.email, u.email_code_on, \
                 (u.issuer = i.issuer AND u.subject = i.subject), \
-                i.email, i.provider \
+                i.email, i.provider, u.erase_after \
            FROM user_identities i JOIN users u ON u.id = i.user_id \
           WHERE i.issuer = $1 AND i.subject = $2",
     )
@@ -412,14 +418,17 @@ async fn find(
     .fetch_optional(c)
     .await?;
     Ok(row.map(
-        |(user_id, org_id, email, email_code_on, first, identity_email, provider)| Found {
-            user_id,
-            org_id,
-            email,
-            email_code_on,
-            first,
-            identity_email,
-            provider,
+        |(user_id, org_id, email, email_code_on, first, identity_email, provider, erase_after)| {
+            Found {
+                user_id,
+                org_id,
+                email,
+                email_code_on,
+                first,
+                identity_email,
+                provider,
+                erase_after,
+            }
         },
     ))
 }
@@ -602,6 +611,7 @@ async fn resolve_in_tx(
         linked: false,
         org_created: first_workspace,
         email_code_on: false,
+        erase_after: None,
     })
 }
 
@@ -622,15 +632,15 @@ async fn link(
     login: Login<'_>,
     email: &str,
 ) -> Result<Option<ResolvedUser>, ApiError> {
-    let target: Option<(Uuid, Option<Uuid>, bool)> = sql::query_as(
-        "SELECT id, last_org_id, email_code_on FROM users \
+    let target: Option<(Uuid, Option<Uuid>, bool, Option<OffsetDateTime>)> = sql::query_as(
+        "SELECT id, last_org_id, email_code_on, erase_after FROM users \
          WHERE email_verified AND links_by_email AND email_key = lower($1) \
          ORDER BY created_at, id LIMIT 1",
     )
     .bind(email)
     .fetch_optional(&mut *c)
     .await?;
-    let Some((user_id, org_id, email_code_on)) = target else {
+    let Some((user_id, org_id, email_code_on, erase_after)) = target else {
         return Ok(None);
     };
     // The identity becomes the user's: it belongs to their account (migration 0122), not to any workspace.
@@ -656,6 +666,7 @@ async fn link(
         linked: true,
         org_created: false,
         email_code_on,
+        erase_after,
     }))
 }
 
@@ -796,6 +807,7 @@ async fn known(
         linked: false,
         org_created: false,
         email_code_on: found.email_code_on,
+        erase_after: found.erase_after,
     };
     // Unverified (only reachable where links prove the email): the user signs in as the address
     // a link proved, and an unverified change of address is refused rather than taken.

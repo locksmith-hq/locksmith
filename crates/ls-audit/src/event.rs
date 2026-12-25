@@ -197,6 +197,14 @@ pub mod kind {
     pub const ORG_RENAMED: Code = Code::new("org.renamed");
     /// An owner deleted the org (T6).
     pub const ORG_DELETED: Code = Code::new("org.deleted");
+    /// An owner undid the org's deletion in time, or its only member undid their account's.
+    pub const ORG_RESTORED: Code = Code::new("org.restored");
+    /// The data of a deleted org was erased for good; only this ledger is left.
+    pub const ORG_ERASED: Code = Code::new("org.erased");
+    /// A user asked to delete their account. It is erased later unless they undo it.
+    pub const ACCOUNT_DELETION_REQUESTED: Code = Code::new("account.deletion_requested");
+    /// The user kept the account they had asked to delete.
+    pub const ACCOUNT_DELETION_CANCELLED: Code = Code::new("account.deletion_cancelled");
     /// An owner or admin changed how people sign in to the org: `allow` (the methods it accepts)
     /// and `enabled` (whether an email code is required).
     pub const ORG_SIGN_IN_RULES_CHANGED: Code = Code::new("org.sign_in_rules_changed");
@@ -655,6 +663,10 @@ pub mod kind {
         ORG_CREATED,
         ORG_RENAMED,
         ORG_DELETED,
+        ORG_RESTORED,
+        ORG_ERASED,
+        ACCOUNT_DELETION_REQUESTED,
+        ACCOUNT_DELETION_CANCELLED,
         ORG_SIGN_IN_RULES_CHANGED,
         ORG_SIGN_IN_RULES_RESET,
         MEMBER_INVITED,

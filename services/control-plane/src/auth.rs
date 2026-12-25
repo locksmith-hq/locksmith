@@ -555,17 +555,45 @@ impl FromRequestParts<AppState> for HumanSession {
             .get(header::AUTHORIZATION)
             .ok_or_else(ApiError::unauthenticated)?;
         let (identity, user) = human_login(state, value.as_bytes()).await?;
-        let sign_in = crate::second_step::SignInKey::of(&identity);
-        Ok(Self {
+        Ok(Self::new(identity, &user))
+    }
+}
+
+impl HumanSession {
+    fn new(identity: human::HumanIdentity, user: &users::ResolvedUser) -> Self {
+        Self {
             user_id: user.user_id,
+            sign_in: crate::second_step::SignInKey::of(&identity),
             issuer: identity.issuer,
             subject: identity.subject,
             login_provider: identity.login_provider,
             email: identity.email,
-            sign_in,
             email_code_on: user.email_code_on,
             client_id: identity.client_id,
-        })
+        }
+    }
+}
+
+/// A [`HumanSession`] whose account may be waiting to be deleted: for the routes that show and undo that, and for
+/// signing out. Everything else refuses such a user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeavingSession(pub HumanSession);
+
+impl FromRequestParts<AppState> for LeavingSession {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let value = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .ok_or_else(ApiError::unauthenticated)?;
+        let identity = human_identity(state, value.as_bytes()).await?;
+        let user =
+            crate::sign_in_policy::resolve_leaving(state, &identity, state.admission()).await?;
+        Ok(Self(HumanSession::new(identity, &user)))
     }
 }
 

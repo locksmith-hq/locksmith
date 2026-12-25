@@ -382,8 +382,13 @@ async fn mark_version(
 /// It lives as long as one call.
 struct Remember<'a> {
     inner: &'a dyn Unwrapper,
-    keys: Mutex<HashMap<(Vec<u8>, [u8; 16], u32), Arc<Mutex<Option<SecretKey32>>>>>,
+    keys: Mutex<HashMap<Ask, Slot>>,
 }
+
+/// What the KMS is asked: a blob and what it is bound to (the org is the same for one call).
+type Ask = (Vec<u8>, [u8; 16], u32);
+/// The answer, held by whoever asks first.
+type Slot = Arc<Mutex<Option<SecretKey32>>>;
 
 impl Unwrapper for Remember<'_> {
     fn unwrap_dek<'a>(
@@ -392,7 +397,6 @@ impl Unwrapper for Remember<'_> {
         binding: &'a Binding,
     ) -> BoxFuture<'a, Result<SecretKey32, WrapError>> {
         Box::pin(async move {
-            // What the KMS is asked: the blob and what it is bound to (the org is always the same here).
             let ask = (
                 wrapped.as_bytes().to_vec(),
                 binding.secret_id,

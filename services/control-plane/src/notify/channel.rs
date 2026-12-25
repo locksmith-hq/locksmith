@@ -99,6 +99,7 @@ pub fn group(kind: Kind) -> Option<Group> {
         | Kind::AgentApprovalDecided
         | Kind::AgentSignInEnding
         | Kind::ApiKeyShortened
+        | Kind::ApiKeyEnding
         | Kind::NotificationChannelFailing
         | Kind::Test => return None,
     })

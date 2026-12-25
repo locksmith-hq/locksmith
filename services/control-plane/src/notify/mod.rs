@@ -195,13 +195,18 @@ pub enum Kind {
     /// (`count`).
     #[serde(rename = "api_key.shortened")]
     ApiKeyShortened,
+    /// An API key ends in 30, 7 or 1 days (the ledger's `api_key.ending`). The key's user is told, or for a service
+    /// account's key the owners and admins. The payload names the key (`object_name`), the days left (`count`) and, for
+    /// an account's key, `reason` `service_account`.
+    #[serde(rename = "api_key.ending")]
+    ApiKeyEnding,
     /// An owner's test email; no rule names it, so the fan-out never writes one.
     #[serde(rename = "notification.test")]
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 47] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -247,6 +252,7 @@ impl Kind {
         Self::SsoConnectionRemoved,
         Self::SsoSettingsChanged,
         Self::ApiKeyShortened,
+        Self::ApiKeyEnding,
         Self::Test,
     ];
 
@@ -297,6 +303,7 @@ impl Kind {
             Self::SsoConnectionRemoved => "sso.connection_removed",
             Self::SsoSettingsChanged => "sso.settings_changed",
             Self::ApiKeyShortened => "api_key.shortened",
+            Self::ApiKeyEnding => "api_key.ending",
             Self::Test => "notification.test",
         }
     }
@@ -307,7 +314,8 @@ impl Kind {
 
     /// Kinds that say who may do what in the workspace, or how its users sign in. Every owner is told of them in the inbox and by email, the one
     /// who acted included, and no rule turns that off: someone who can change the rules must not be able to hide a
-    /// change of access. A shortened API key is told the same way, to the key's user alone.
+    /// change of access. An API key that ends soon or sooner is told the same way, to
+    /// whoever looks after the key.
     pub fn always_told(self) -> bool {
         matches!(
             self,
@@ -324,7 +332,16 @@ impl Kind {
                 | Self::SsoConnectionRemoved
                 | Self::SsoSettingsChanged
                 | Self::ApiKeyShortened
+                | Self::ApiKeyEnding
         )
+    }
+
+    /// [`Self::link`], or for a service account's key the page where owners and admins see every key.
+    pub(crate) fn link_for(self, reason: Option<&str>) -> &'static str {
+        match (self, reason) {
+            (Self::ApiKeyEnding, Some("service_account")) => "/api-keys",
+            _ => self.link(),
+        }
     }
 
     /// Where the console shows this kind (a route without the `#`).
@@ -354,7 +371,7 @@ impl Kind {
             | Self::SsoConnectionChanged
             | Self::SsoConnectionRemoved
             | Self::SsoSettingsChanged => "/settings/sso",
-            Self::ApiKeyShortened => "/account",
+            Self::ApiKeyShortened | Self::ApiKeyEnding => "/account",
             // The console names a hold where every page shows it; the overview is its home.
             Self::WorkspaceHeld | Self::WorkspaceReleased => "/",
             // Settings > Audit, where the streams are (self-host trial 22).
@@ -977,6 +994,23 @@ pub fn describe(p: &Payload) -> Described {
                     None => format!("{key} now ends sooner"),
                 },
                 "The workspace allows API keys for a shorter time than before, so yours ends sooner. Replace it in your user settings before then, and put the new key where this one is used.".into(),
+                Level::Action,
+                "API keys",
+            )
+        }
+        Kind::ApiKeyEnding => {
+            let key = p.object_name.as_deref().unwrap_or("An API key");
+            words(
+                match p.count {
+                    Some(1) => format!("{key} ends within a day"),
+                    Some(d) => format!("{key} ends in {d} days"),
+                    None => format!("{key} ends soon"),
+                },
+                if p.reason.as_deref() == Some("service_account") {
+                    "This API key of a service account stops working then. Make a new key for the account before that, and put it where this one is used.".into()
+                } else {
+                    "Your API key stops working then. Replace it in your user settings before that, and put the new key where this one is used.".into()
+                },
                 Level::Action,
                 "API keys",
             )

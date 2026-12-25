@@ -82,6 +82,8 @@ async fn process_org(
     };
     // Agent sign-ins that end soon are written to the ledger here, so this pass tells their people.
     crate::api::agent_sign_in::remind_due(&mut *c, org_id).await?;
+    // So are API keys that end soon.
+    crate::api::api_keys::remind_due(&mut *c, org_id).await?;
     // Held-call requests nobody answered in time end here, so the person who asked hears it.
     crate::api::mcp_servers::held::expire_due(&mut *c, org_id).await?;
     crate::api::agent_approvals::expire_due(&mut *c, org_id).await?;
@@ -365,6 +367,7 @@ pub(super) async fn is_for_admins(
 ///   unless a private build says otherwise).
 /// * `secret.change_decided`: the user who asked.
 /// * `api_key.shortened`: the key's user, also when they shortened it themselves.
+/// * `api_key.ending`: the key's user; for a service account's key, owners and admins.
 /// * `rotation.*`: owners, admins and the project's admins.
 async fn scoped_audience(
     c: &mut PgConnection,
@@ -478,9 +481,12 @@ async fn scoped_audience(
                 None => Vec::new(),
             }
         }
-        Kind::ApiKeyShortened => id_attr(ev.try_get("attrs")?, "member_id")
-            .into_iter()
-            .collect(),
+        Kind::ApiKeyShortened | Kind::ApiKeyEnding => {
+            match id_attr(ev.try_get("attrs")?, "member_id") {
+                Some(user) => vec![user],
+                None => owners_and_admins.to_vec(),
+            }
+        }
         _ => return Ok(None),
     };
     people.sort_unstable();
@@ -794,10 +800,15 @@ pub(super) async fn payload(
             .flatten(),
             None => None,
         }
-    } else if kind == Kind::ApiKeyShortened {
+    } else if matches!(kind, Kind::ApiKeyShortened | Kind::ApiKeyEnding) {
         match id_attr(ev.try_get("attrs")?, "api_key_id") {
             Some(key) => {
-                sql::query_scalar("SELECT name FROM api_keys WHERE org_id = $1 AND id = $2")
+                // A service account's key is named with its account.
+                sql::query_scalar(
+                    "SELECT coalesce(a.name || ' / ', '') || k.name FROM api_keys k \
+                     LEFT JOIN service_accounts a ON a.org_id = k.org_id AND a.id = k.service_account_id \
+                     WHERE k.org_id = $1 AND k.id = $2",
+                )
                     .bind(org_id)
                     .bind(key)
                     .fetch_optional(&mut *c)
@@ -849,7 +860,7 @@ pub(super) async fn payload(
             let attrs: &str = ev.try_get("attrs")?;
             int_attr(attrs, "days_left").or_else(|| int_attr(attrs, "days_before"))
         }
-        Kind::AgentSignInEnding | Kind::ApiKeyShortened => {
+        Kind::AgentSignInEnding | Kind::ApiKeyShortened | Kind::ApiKeyEnding => {
             int_attr(ev.try_get("attrs")?, "days_left")
         }
         Kind::ProjectRestored => int_attr(ev.try_get("attrs")?, "changes"),
@@ -950,6 +961,11 @@ pub(super) async fn payload(
             "decision"
         };
         (secret, None, code_attr(attrs, key))
+    } else if kind == Kind::ApiKeyEnding {
+        // Whose it is, as a code the words switch on.
+        let attrs: &str = ev.try_get("attrs")?;
+        let account = id_attr(attrs, "member_id").is_none();
+        (None, None, account.then(|| "service_account".to_owned()))
     } else if kind == Kind::MemberCustomRoleChanged {
         let change = code_attr(ev.try_get("attrs")?, "change")
             .filter(|c| ROLE_CHANGES.contains(&c.as_str()));
@@ -1025,6 +1041,7 @@ pub(super) async fn payload(
                 Some(project) => format!("{}/{project}/history", kind.link()),
                 None => kind.link().to_owned(),
             },
+            Kind::ApiKeyEnding => kind.link_for(reason.as_deref()).to_owned(),
             // The approval itself, by its public id: the link is a web address.
             Kind::AgentApprovalRequested | Kind::AgentApprovalDecided => {
                 let approval: Option<String> =

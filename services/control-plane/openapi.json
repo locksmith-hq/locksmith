@@ -5955,6 +5955,7 @@
           "sso.connection_removed",
           "sso.settings_changed",
           "api_key.shortened",
+          "api_key.ending",
           "notification.test"
         ],
         "type": "string"

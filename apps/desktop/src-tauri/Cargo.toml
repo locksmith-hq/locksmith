@@ -28,7 +28,8 @@ ls-envelope = { path = "../../../crates/ls-envelope", default-features = false }
 # The rules of `smith scan`.
 ls-hooks = { path = "../../../crates/ls-hooks" }
 ls-http = { path = "../../../crates/ls-http", features = ["blocking"] }
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+# `linux-ksni`: the tray talks to the desktop itself, so a click on the icon reaches the app.
+tauri = { version = "2", features = ["tray-icon", "image-png", "linux-ksni"] }
 tauri-plugin-single-instance = "2"
 # Starts the app when the user signs in to the computer (a launch agent on macOS, a desktop entry on Linux).
 tauri-plugin-autostart = "2"
@@ -51,6 +52,8 @@ keyring = { version = "3.6", default-features = false, features = ["apple-native
 robius-authentication = "0.3.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Tauri's own: a window that comes back takes the keyboard (`tray::focus_when_shown`).
+gtk = "0.19"
 zbus = { version = "6.3", default-features = false, features = ["default-rt"] }
 
 [dev-dependencies]

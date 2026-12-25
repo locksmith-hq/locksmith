@@ -9,10 +9,12 @@
 use serde::Serialize;
 
 use super::email::{self, Content, Message};
-use super::{ActorType, Kind, Payload, PayloadActor};
+use super::{ActorType, Kind, Payload, PayloadActor, told};
 use crate::api::authenticator::Told;
-use crate::api::members::{InviteFrom, invite_mail};
+use crate::api::members::{InviteFrom, invite_mail, reminder_mail};
 use crate::api::password_reset::{changed_mail, reset_mail};
+use crate::api_keys::{News, key_mail};
+use crate::auth::OrgRole;
 use crate::auth::human::LoginProvider;
 use crate::caller::Caller;
 use crate::devices::{Facts, new_device_mail};
@@ -56,6 +58,11 @@ struct Variant {
     action: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    failed: bool,
+    /// The rows are numbered steps.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    steps: bool,
     #[serde(flatten)]
     content: Content,
 }
@@ -334,6 +341,20 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
             OWNERS,
             On,
             vec![case("Failing for an hour").host("siem.acme.test")],
+        ),
+        Kind::NotificationChannelFailing => (
+            WORKSPACE,
+            "Alert channel failing",
+            MANAGERS,
+            On,
+            each(
+                &[
+                    ("removed", "Channel or app removed"),
+                    ("refused", "Messages refused"),
+                    ("failing", "Failing for an hour"),
+                ],
+                &|c| c.object("Slack"),
+            ),
         ),
         Kind::AgentQuarantined => (
             SECURITY,
@@ -639,6 +660,67 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
                 case("To a group").by(User).object("Platform team"),
             ],
         ),
+        Kind::SignInRulesChanged => (
+            ACCESS,
+            "Sign-in rules changed",
+            "Every owner",
+            Always,
+            each(
+                &[
+                    ("code_off", "Two-factor no longer required"),
+                    ("code_on", "Two-factor now required"),
+                    ("method_on", "Sign-in method turned on"),
+                    ("method_off", "Sign-in method turned off"),
+                    ("other", "Any other change"),
+                ],
+                &|c| c.by(User),
+            ),
+        ),
+        Kind::SignInRulesReset => (
+            ACCESS,
+            "Sign-in rules reset on the server",
+            "Every owner",
+            Always,
+            vec![case("Reset")],
+        ),
+        Kind::SsoConnectionAdded => (
+            ACCESS,
+            "Single sign-on added",
+            "Every owner",
+            Always,
+            vec![case("Added").by(User).host("login.acme.test")],
+        ),
+        Kind::SsoConnectionChanged => (
+            ACCESS,
+            "Single sign-on changed",
+            "Every owner",
+            Always,
+            vec![case("Changed").by(User).host("login.acme.test")],
+        ),
+        Kind::SsoConnectionRemoved => (
+            ACCESS,
+            "Single sign-on removed",
+            "Every owner",
+            Always,
+            vec![case("Removed").by(User).host("login.acme.test")],
+        ),
+        Kind::SsoSettingsChanged => (
+            ACCESS,
+            "Single sign-on rules changed",
+            "Every owner",
+            Always,
+            vec![case("Changed").by(User)],
+        ),
+        Kind::ApiKeyShortened => (
+            WORKSPACE,
+            "API key ends sooner",
+            "The key's user",
+            Always,
+            vec![
+                case("In 7 days").by(User).object("Backup script").count(7),
+                case("Tomorrow").by(User).object("Backup script").count(1),
+            ],
+        ),
         Kind::Test => (
             WORKSPACE,
             "Test email",
@@ -658,6 +740,8 @@ fn variant(when: &'static str, m: Message) -> Variant {
         subject: m.subject,
         action: m.button,
         code: m.code,
+        failed: m.failed,
+        steps: m.steps,
         content: m.content,
     }
 }
@@ -690,7 +774,48 @@ fn account() -> Vec<(&'static str, &'static str, Wordings)> {
             .count(3)
             .payload(Kind::SecurityAlert)
     };
+    let at = email::when(AT, Some(ZONE));
+    let change = told::Change {
+        workspace: "Acme".to_owned(),
+        by: "olivia@acme.test".to_owned(),
+        readers: Vec::new(),
+    };
+    let role = |role| told::role_mail(&change, role, &at, Some(CONSOLE));
     vec![
+        (
+            "account.welcome",
+            "Welcome",
+            vec![("After sign-up", told::welcome_mail(Some(CONSOLE)))],
+        ),
+        (
+            "account.access",
+            "Your access changed",
+            vec![
+                ("Now an owner", role(OrgRole::Owner)),
+                ("Now an admin", role(OrgRole::Admin)),
+                ("Now a member", role(OrgRole::Member)),
+                ("Removed", told::removed_mail(&change, &at)),
+            ],
+        ),
+        (
+            "account.workspace_deleted",
+            "Workspace deleted",
+            vec![("Deleted", told::deleted_mail(&change, &at))],
+        ),
+        (
+            "account.invite_reminder",
+            "Invite about to end",
+            vec![
+                (
+                    "Named",
+                    reminder_mail(CONSOLE, "sample", &from(Some("Olivia Owner"), Some("Acme"))),
+                ),
+                (
+                    "Inviter gone",
+                    reminder_mail(CONSOLE, "sample", &from(None, Some("Acme"))),
+                ),
+            ],
+        ),
         (
             "account.invite",
             "Invite to a workspace",
@@ -732,6 +857,22 @@ fn account() -> Vec<(&'static str, &'static str, Wordings)> {
                     email::console_link(Some(CONSOLE), "account"),
                 ),
             )],
+        ),
+        (
+            "account.api_key",
+            "API key made or found",
+            [("Made", News::Made), ("Found", News::Found)]
+                .map(|(when, news)| {
+                    let mail = key_mail(
+                        news,
+                        ("Backup script", "x7Qa"),
+                        &email::when(AT, Some(ZONE)),
+                        &caller,
+                        email::console_link(Some(CONSOLE), "account"),
+                    );
+                    (when, mail)
+                })
+                .into(),
         ),
         (
             "account.sign_in_method",
@@ -861,7 +1002,13 @@ fn email_catalog_samples_hold_only_what_the_fan_out_fills() {
         );
         let host = matches!(
             kind,
-            Kind::RelayDenied | Kind::GitDenied | Kind::BindingPinned | Kind::AuditStreamFailing
+            Kind::RelayDenied
+                | Kind::GitDenied
+                | Kind::BindingPinned
+                | Kind::AuditStreamFailing
+                | Kind::SsoConnectionAdded
+                | Kind::SsoConnectionChanged
+                | Kind::SsoConnectionRemoved
         );
         let count = matches!(
             kind,
@@ -870,6 +1017,7 @@ fn email_catalog_samples_hold_only_what_the_fan_out_fills() {
                 | Kind::AgentQuarantined
                 | Kind::CertificateExpiring
                 | Kind::AgentSignInEnding
+                | Kind::ApiKeyShortened
                 | Kind::ProjectRestored
         );
         for c in sample(kind).4 {
@@ -891,9 +1039,21 @@ fn email_catalog_emails_are_whole() {
         for m in messages {
             let (title, footer) = (m.content.title.clone(), m.content.footer.clone());
             let (href, button) = (m.content.href.clone(), m.button);
-            let (rows, code) = (m.content.rows.clone(), m.code.clone());
+            let (rows, code, failed) = (m.content.rows.clone(), m.code.clone(), m.failed);
+            let mark = if m.steps { "." } else { ":" };
             let mail = m.rendered();
             let at = format!("{}: {title}", entry.id);
+            // The logo, and the icon beside the section's name.
+            assert_eq!(
+                mail.inline.len(),
+                2 + usize::from(failed),
+                "{at}: no icon for its section (SECTION_ICONS in packages/emails)"
+            );
+            assert!(
+                mail.html
+                    .contains(&format!("cid:{}", mail.inline[1].content_id)),
+                "{at}"
+            );
             assert!(!mail.html.contains("@@LS_"), "{at}: a placeholder is left");
             assert!(mail.html.len() < GMAIL_CLIP, "{at}: Gmail would cut it off");
             assert!(mail.subject.contains(&title), "{at}: {}", mail.subject);
@@ -903,7 +1063,10 @@ fn email_catalog_emails_are_whole() {
                 assert!(mail.text.contains(part.as_str()), "{at}: {}", mail.text);
             }
             for (label, value) in rows {
-                assert!(mail.text.contains(&format!("{label}: {value}\n")), "{at}");
+                assert!(
+                    mail.text.contains(&format!("{label}{mark} {value}\n")),
+                    "{at}"
+                );
             }
             if let Some(code) = code {
                 assert!(mail.text.contains(&format!("Enter {code} in ")), "{at}");
@@ -942,6 +1105,7 @@ fn email_catalog_footers_say_who_is_told() {
         Kind::McpRequestDecided,
         Kind::SecretChangeDecided,
         Kind::AgentSignInEnding,
+        Kind::ApiKeyShortened,
     ] {
         assert!(!footer(kind).contains("you own"), "{kind:?}");
     }

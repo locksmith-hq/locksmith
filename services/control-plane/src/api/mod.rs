@@ -18,6 +18,7 @@ mod agent_sessions;
 pub(crate) mod agent_sign_in;
 pub(crate) mod agents;
 mod announcements;
+mod api_keys;
 pub(crate) mod audit;
 pub(crate) mod authenticator;
 pub mod aws_role;
@@ -53,6 +54,7 @@ pub mod mcp_servers;
 mod me;
 mod me_setup;
 pub(crate) mod members;
+mod my_agent_tokens;
 mod notifications;
 mod oauth;
 mod oauth_wag;
@@ -68,6 +70,8 @@ pub(crate) mod scan;
 mod sealed;
 pub mod sealed_versions;
 pub(crate) mod secrets;
+mod service_account_tokens;
+mod service_account_trusts;
 mod service_accounts;
 mod session;
 mod setup;
@@ -300,6 +304,7 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(agent_approvals::approve))
         .routes(routes!(agent_approvals::deny))
         .routes(routes!(agents::mint_token))
+        .routes(routes!(my_agent_tokens::create))
         .routes(routes!(agents::jwks))
         .routes(routes!(
             workload_identities::create,
@@ -316,6 +321,12 @@ fn router_part_3() -> OpenApiRouter<AppState> {
             service_accounts::delete
         ))
         .routes(routes!(service_accounts::pause, service_accounts::resume))
+        .routes(routes!(
+            service_account_trusts::create,
+            service_account_trusts::list
+        ))
+        .routes(routes!(service_account_trusts::delete))
+        .routes(routes!(service_account_tokens::exchange))
         .routes(routes!(workload_tokens::exchange))
         .routes(routes!(scan::create_source, scan::list_sources))
         .routes(routes!(scan::delete_source))
@@ -332,6 +343,12 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         .routes(routes!(session::sign_out))
         .routes(routes!(me::get, me::patch))
         .routes(routes!(account_log::list))
+        .routes(routes!(api_keys::list, api_keys::create))
+        .routes(routes!(api_keys::current))
+        .routes(routes!(api_keys::get_settings, api_keys::set_settings))
+        .routes(routes!(api_keys::revoke_found))
+        .routes(routes!(api_keys::replace))
+        .routes(routes!(api_keys::revoke))
         .routes(routes!(devices::list))
         .routes(routes!(devices::remove))
         .routes(routes!(devices::sign_out_others))

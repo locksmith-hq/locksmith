@@ -115,6 +115,7 @@ test("Administration: admin pages only for admins", () => {
     "User Management",
     "Environments",
     "Plan and billing",
+    "API keys",
     "Activity",
     "Settings",
   ]);

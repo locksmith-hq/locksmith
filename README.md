@@ -177,7 +177,7 @@ just down     # stop the stack
 | 🔐 **Secrets** | Workspaces, projects and environments, with versioned secrets sealed in your browser or on your machine. Share a saved secret by link. A local vault on your machine for one developer. |
 | 🚪 **Agent gateway** | Relays for HTTP APIs, Git, Postgres and AWS (SigV4 and short-lived STS credentials), and an MCP gateway. Bindings map a secret to the hosts it may reach; responses are redacted. |
 | 🤖 **Agent connectors** | `smith`, a local MCP server, hooks for Claude Code, Cursor, Codex, Gemini CLI and GitHub Copilot, and a Claude plugin that connects to a gateway with OAuth. Workload identity for CI. |
-| 🧑‍💼 **Control** | Web console: agents, grants, sessions and activity (the desktop app is paused). Revoke one session or block every agent of a user. Secret values never render. |
+| 🧑‍💼 **Control** | Web console: agents, grants, sessions and activity. Revoke one session or block every agent of a user. Secret values never render. |
 | 👥 **Teams** | Sign-in with email and password, Google or GitHub, with sign-in codes by email. Users, roles, invites, production environments only managers can change, and notifications. |
 | 📜 **Audit** | An append-only, hash-chained audit log per workspace, with verification and export. |
 | ⚛️ **Post-quantum** | Hybrid ML-KEM and ML-DSA for TLS, sealed values, share links, agent tokens and audit checkpoints. |
@@ -241,7 +241,7 @@ Releases are published on [GitHub](https://github.com/locksmith-hq/locksmith/rel
 |---|---|
 | `crates/` | Rust libraries and binaries (`smith`, `locksmithd`, `locksmith-mcp`, crypto, gateway, audit) |
 | `services/` | Rust backends: the API (`control-plane`), the gateway, and the `locksmith` server binary |
-| `apps/` | web console, docs, website, desktop app (Tauri, paused) |
+| `apps/` | web console, docs, website, desktop app (Tauri, in development) |
 | `packages/` | shared TypeScript: SDK, API types, seal, emails |
 | `design-system/` | the UI component kit, `@locksmith-hq/ui` |
 | `integrations/` | agent plugins and hooks |

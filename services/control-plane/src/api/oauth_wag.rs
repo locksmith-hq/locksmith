@@ -653,7 +653,7 @@ fn is_replay(state: &AppState, issuer: &str, claims: &Map<String, Value>) -> boo
 
 /// The gateway's base URL: `LOCKSMITH_GATEWAY_URL`, or else the issuer's origin when the issuer is
 /// served by the gateway (`<gateway>/v1/oauth`).
-fn gateway_base(oauth: &AgentOAuth) -> Option<Url> {
+pub(super) fn gateway_base(oauth: &AgentOAuth) -> Option<Url> {
     let raw = oauth
         .gateway_url
         .clone()

@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agentAddresses, agentLoginCommand, GATEWAY_PLACEHOLDER, mcpAddresses, readIssuer } from "./agentLogin";
+import {
+  agentAddresses,
+  apiAddress,
+  agentLoginCommand,
+  GATEWAY_PLACEHOLDER,
+  mcpAddresses,
+  readIssuer,
+} from "./agentLogin";
 
 describe("agent login command", () => {
   it("fills in this origin for a relative API address and the gateway's own address", () => {
@@ -53,5 +60,17 @@ describe("the agent sign-in's issuer", () => {
     expect(await readIssuer("https://console.example.com")).toBe("https://console.example.com/v1/oauth");
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
     expect(await readIssuer("https://console.example.com")).toBe("https://console.example.com/v1/oauth");
+  });
+});
+
+describe("the address an API key calls", () => {
+  const here = "https://console.example.com/#/account";
+  it("is the public one when the install has it, else the API's own", () => {
+    const read = (n: string) => ({ VITE_PUBLIC_API_URL: "https://api.example.com/" })[n];
+    expect(apiAddress(here, read, true)).toBe("https://api.example.com");
+    expect(apiAddress(here, () => undefined, false)).toBe("https://console.example.com");
+  });
+  it("is unknown where the console's address takes only the console's calls", () => {
+    expect(apiAddress(here, () => undefined, true)).toBeUndefined();
   });
 });

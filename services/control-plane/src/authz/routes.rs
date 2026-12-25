@@ -20,6 +20,8 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use super::Permission;
+use super::key_access;
+use crate::api_keys::Asked;
 use crate::problem::ApiError;
 
 /// Who may call a route, before its handler looks at what the request is about.
@@ -52,6 +54,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "claim_setup",
             "create_agent_token",
             "create_oauth_token",
+            "create_service_account_token",
             "create_scan_job",
             "create_scan_report",
             "create_workload_token",
@@ -69,6 +72,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "register_oauth_client",
             "request_password_reset",
             "reset_password",
+            "revoke_found_api_key",
         ],
     ),
     (
@@ -156,6 +160,8 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "authorize_hub_connection",
             "block_agent",
             "check_mcp_server_connection",
+            "create_api_key",
+            "create_my_agent_token",
             "delete_agent",
             "delete_mcp_account",
             "deny_agent_approval",
@@ -168,6 +174,8 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "get_certificate_authority",
             "get_certificate_authority_chain",
             "get_certificate_revocation_list",
+            "get_api_key_settings",
+            "get_current_api_key",
             "get_current_org",
             "get_default_environments",
             "get_entitlements",
@@ -188,6 +196,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "list_agent_sessions",
             "list_agents",
             "list_announcements",
+            "list_api_keys",
             "list_audit_events",
             "list_bindings",
             "list_certificate_authorities",
@@ -217,8 +226,10 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "read_all_notifications",
             "read_notification",
             "remove_member",
+            "replace_api_key",
             "review_mcp_tool",
             "revoke_agent_session",
+            "revoke_api_key",
             "revoke_hub_connection",
             "revoke_mcp_client",
             "rotate_agent_enrollment_secret",
@@ -355,8 +366,11 @@ pub const ROUTES: &[(Need, &[&str])] = &[
         Need::Permission(Permission::ServiceAccountsManage),
         &[
             "create_service_account",
+            "create_service_account_trust",
             "delete_service_account",
+            "delete_service_account_trust",
             "get_service_account",
+            "list_service_account_trusts",
             "list_service_accounts",
             "pause_service_account",
             "rename_service_account",
@@ -483,6 +497,10 @@ pub const ROUTES: &[(Need, &[&str])] = &[
         ],
     ),
     (
+        Need::Permission(Permission::ApiKeysManage),
+        &["set_api_key_settings"],
+    ),
+    (
         Need::Permission(Permission::PoliciesManage),
         &["set_policy"],
     ),
@@ -526,28 +544,31 @@ pub fn need_of(operation: &str) -> Option<Need> {
 
 /// The needs of the served routes, by path template and method.
 #[derive(Debug, Clone, Default)]
-pub struct Table(Arc<HashMap<String, BTreeMap<String, Option<Need>>>>);
+pub struct Table(Arc<HashMap<String, Methods>>);
+
+/// What each method of a path asks of a user, and of an API key.
+type Methods = BTreeMap<String, (Option<Need>, Asked)>;
 
 impl Table {
     /// Reads the operations of an OpenAPI document. An operation [`ROUTES`] does not name is kept as refused.
     pub fn of(api: &serde_json::Value) -> Self {
-        let mut table: HashMap<String, BTreeMap<String, Option<Need>>> = HashMap::new();
+        let mut table: HashMap<String, Methods> = HashMap::new();
         for (path, item) in api["paths"].as_object().into_iter().flatten() {
             for (method, operation) in item.as_object().into_iter().flatten() {
                 let Some(id) = operation["operationId"].as_str() else {
                     continue;
                 };
-                table
-                    .entry(path.clone())
-                    .or_default()
-                    .insert(method.to_ascii_uppercase(), need_of(id));
+                table.entry(path.clone()).or_default().insert(
+                    method.to_ascii_uppercase(),
+                    (need_of(id), Asked(key_access::rule_of(id))),
+                );
             }
         }
         // The document itself is no operation of its own.
         table
             .entry("/openapi.json".to_owned())
             .or_default()
-            .insert("GET".to_owned(), Some(Need::Public));
+            .insert("GET".to_owned(), (Some(Need::Public), Asked(None)));
         Self(Arc::new(table))
     }
 
@@ -563,15 +584,15 @@ impl Table {
             return Found::Undeclared;
         };
         match methods.get(method) {
-            Some(Some(need)) => Found::Need(*need),
-            Some(None) => Found::Undeclared,
+            Some((Some(need), asked)) => Found::Need(*need, *asked),
+            Some((None, _)) => Found::Undeclared,
             None => Found::OtherMethods(methods.keys().cloned().collect::<Vec<_>>().join(",")),
         }
     }
 }
 
 enum Found {
-    Need(Need),
+    Need(Need, Asked),
     Undeclared,
     /// The path is served, by these methods only.
     OtherMethods(String),
@@ -588,8 +609,9 @@ pub async fn gate(table: Table, mut request: Request, next: Next) -> Response {
         return next.run(request).await;
     };
     match table.find(&path, request.method()) {
-        Found::Need(need) => {
+        Found::Need(need, asked) => {
             request.extensions_mut().insert(need);
+            request.extensions_mut().insert(asked);
             next.run(request).await
         }
         Found::Undeclared => {

@@ -45,7 +45,7 @@ versioned secrets, users and roles, and an activity trail.
 | Gateway | The only part that decrypts. It makes calls on an agent's behalf and serves MCP. |
 | `smith` | The command line: run commands with secrets, start agent sessions, set up agents, read the audit log. |
 | `locksmithd` | The local daemon that holds the unlocked vault on your machine for `smith`. |
-| Desktop app | Paused: it is not part of the current release. Use the web console. |
+| Desktop app | For macOS and Linux: the agents on your computer, their sessions and their approvals. In development, not in a release yet. |
 | Agent plugins | Hooks, skills and MCP configuration for Claude Code, Cursor, Codex and other agents. |
 
 ## Ways to run it

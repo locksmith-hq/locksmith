@@ -221,6 +221,7 @@ pub struct AppState {
     deliverer: Option<Arc<dyn crate::delivery::Deliverer>>,
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
+    welcomes: bool,
     single: Option<Arc<crate::install::SingleWorkspace>>,
     /// The most workspaces one user may create and still own (decision WA-3); `None` is no limit.
     max_owned_workspaces: Option<u32>,
@@ -272,6 +273,7 @@ impl AppState {
             deliverer: None,
             agent_oauth: None,
             mailer: None,
+            welcomes: false,
             single: None,
             max_owned_workspaces: None,
             update_check: None,
@@ -708,6 +710,17 @@ impl AppState {
         self
     }
 
+    /// Email a user who signs up on their own how to start. A self-hosted install does not: its people are invited.
+    pub fn with_welcome_email(mut self) -> Self {
+        self.welcomes = true;
+        self
+    }
+
+    /// Whether a user who signs up gets the welcome email.
+    pub fn welcomes(&self) -> bool {
+        self.welcomes
+    }
+
     /// Read release toggles from `flags` (a hosted build's store). Without one, every flag answers with the
     /// default written in the code.
     pub fn with_flags(mut self, flags: Arc<dyn ls_flags::FlagReader>) -> Self {
@@ -932,6 +945,7 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
         edge.clone(),
         crate::authz::refusals::record,
     ));
+    let router = router.route_layer(axum::middleware::from_fn(crate::api_keys::remember));
     let inner = router.with_state(state).layer(
         ServiceBuilder::new()
             .layer(SetRequestIdLayer::new(id_header.clone(), MakeRequestUuid))

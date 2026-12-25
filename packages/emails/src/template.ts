@@ -2,16 +2,19 @@
 // react-email design without running Node. `buildTemplate` renders the component once per tone with placeholders
 // and cuts the result into parts; `buildSamples` renders real emails with react-email, and the API's tests check
 // that filling the template gives exactly those. scripts/templates.ts writes both files.
-import { LOGO_IMAGES, shieldImage } from "./brand.js";
+import { iconImage, LOGO_IMAGES } from "./brand.js";
+import { type IconName, SECTION_ICONS } from "./icon.js";
 import { NOTIFICATION_TONES, renderNotificationEmail, type NotificationEmailProps } from "./notification.js";
 
 /** Placeholders the API replaces. Plain ASCII, so HTML escaping leaves them as they are. */
 export const SLOT = {
   product: "@@LS_PRODUCT@@",
-  /** The eyebrow's picture, right before the product: empty, or one of `icons`. */
+  /** The eyebrow's picture, right before the product: empty, or `icon` with the picture's name in it. */
   icon: "@@LS_ICON@@",
-  /** React asks the client to preload each picture in the head: the icon's request, or empty. */
-  iconPreload: "@@LS_ICON_PRELOAD@@",
+  /** Which picture, inside `icon`: `locksmith-<icon>-<tone>`. */
+  iconId: "@@LS_ICON_ID@@",
+  /** The warning sign before the title: empty, or the template's `failed`. */
+  failed: "@@LS_FAILED@@",
   title: "@@LS_TITLE@@",
   body: "@@LS_BODY@@",
   preview: "@@LS_PREVIEW@@",
@@ -37,19 +40,27 @@ interface ToneTemplate {
   code: string;
   /** One details row. */
   row: string;
+  /** One numbered step, in place of a details row. */
+  step: string;
   /** Between the last row and the button. */
   middle: string;
   /** The button; left out when there is no link. */
   action: string;
   /** Everything after the button. */
   tail: string;
-  /** Per icon, the markup that fills the icon slot in this tone, and the picture it names. */
-  icons: Record<string, { preload: string; html: string; image: EmailTemplate["inline"][number] }>;
+  /** The picture before the product. */
+  icon: string;
+  /** Per icon, its PNG in this tone, in base64. */
+  icons: Record<string, string>;
 }
 
 export interface EmailTemplate {
   note: string;
   preview: { max: number; pad_open: string; pad_unit: string; pad_close: string };
+  /** The warning sign before the title of an email about something broken, always in the urgent tone. */
+  failed: string;
+  /** The icon of each product. */
+  sections: Record<string, string>;
   tones: Record<string, ToneTemplate>;
   inline: { filename: string; content_type: string; content: string; content_id: string }[];
 }
@@ -68,13 +79,14 @@ function around(whole: string, part: string): [string, string] {
 export async function buildTemplate(): Promise<EmailTemplate> {
   const tones: Record<string, ToneTemplate> = {};
   let preview: EmailTemplate["preview"] | undefined;
+  let failed = "";
   for (const tone of NOTIFICATION_TONES) {
     const base: NotificationEmailProps = {
       workspace: "",
       // The icon is drawn right before the product, so its slot goes there.
       product: SLOT.icon + SLOT.product,
       tone,
-      title: SLOT.title,
+      title: SLOT.failed + SLOT.title,
       // The body is drawn twice, as the paragraph and as the preview line: told apart by rendering it as the
       // preview's placeholder and renaming the paragraph's copy below.
       body: SLOT.preview,
@@ -93,6 +105,12 @@ export async function buildTemplate(): Promise<EmailTemplate> {
     if (two.slice(0, start) + two.slice(start + second.length) !== one) fail("the details rows are not contiguous");
     const row = second.replace("@@LS_L2@@", SLOT.label).replace("@@LS_V2@@", SLOT.value);
     const [beforeRow, afterRow] = around(one, row);
+
+    // A step takes a details row's place, and nothing else changes.
+    const stepped = await renderNotificationEmail({ ...base, steps: true });
+    const step = stepped.slice(beforeRow.length, stepped.length - afterRow.length);
+    if (beforeRow + step + afterRow !== stepped || !step.startsWith("<tr") || !step.endsWith("</tr>"))
+      fail("a step is not one row");
 
     // The button is what `one` has and `bare` does not.
     let at = 0;
@@ -138,40 +156,35 @@ export async function buildTemplate(): Promise<EmailTemplate> {
 
     preview ??= { max: PREVIEW_MAX, pad_open: open, pad_unit: unit, pad_close: close };
     if (preview.pad_unit !== unit) fail("the preview padding differs between tones");
-    // An icon adds two pieces: a preload request in the head, after the logo's, and the picture before the product.
-    const logoPreload = '<link rel="preload" as="image" href="cid:locksmith-logo"/>';
-    const [beforePreload, afterPreload] = around(head, logoPreload);
-    const withSlot = beforePreload + logoPreload + SLOT.iconPreload + afterPreload;
-    const icons: ToneTemplate["icons"] = {};
-    for (const icon of ["shield"] as const) {
-      const image = shieldImage(tone);
-      const preload = `<link rel="preload" as="image" href="cid:${image.contentId}"/>`;
-      const plain = await renderNotificationEmail({ ...base, product: "P" });
-      const drawn = await renderNotificationEmail({ ...base, product: "P", icon });
-      const [p1, p2] = around(plain, logoPreload);
-      const [d1, d2] = around(drawn, logoPreload + preload);
-      if (p1 !== d1) fail("the icon's preload is not right after the logo's");
-      const [beforeP] = around(p2, ">P<");
-      const at = beforeP.length + 1;
-      const html = d2.slice(at, at + d2.length - p2.length);
-      if (p2.slice(0, at) + html + p2.slice(at) !== d2 || !html.includes(`cid:${image.contentId}`))
-        fail("the icon is not one piece right before the product");
-      icons[icon] = {
-        preload,
-        html,
-        image: {
-          filename: image.filename,
-          content_type: image.contentType,
-          content: image.content,
-          content_id: image.contentId,
-        },
-      };
+    // The icon's picture is what an email with an icon has right before the product.
+    const plain = await renderNotificationEmail({ ...base, product: "P" });
+    const drawn = await renderNotificationEmail({ ...base, product: "P", icon: "shield" });
+    const [beforeP, afterP] = around(plain, ">P<");
+    const iconAt = beforeP.length + 1;
+    const icon = drawn.slice(iconAt, iconAt + drawn.length - plain.length);
+    if (plain.slice(0, iconAt) + icon + `P<${afterP}` !== drawn) fail("the icon is not one piece before the product");
+    if (tone === "urgent") {
+      const quiet = await renderNotificationEmail({ ...base, title: "T" });
+      const loud = await renderNotificationEmail({ ...base, title: "T", failed: true });
+      const markAt = around(quiet, ">T<")[0].length + 1;
+      failed = loud.slice(markAt, markAt + loud.length - quiet.length);
+      if (
+        quiet.slice(0, markAt) + failed + quiet.slice(markAt) !== loud ||
+        !failed.includes("cid:locksmith-alert-urgent")
+      )
+        fail("the warning sign is not one piece before the title");
     }
-    tones[tone] = { head: withSlot, code, row, middle, action, tail, icons };
+    const [beforeId, afterId] = around(icon, iconImage("shield", tone).contentId);
+    const icons = Object.fromEntries(
+      [...new Set<IconName>([...Object.values(SECTION_ICONS), "alert"])].map((i) => [i, iconImage(i, tone).content]),
+    );
+    tones[tone] = { head, code, row, step, middle, action, tail, icon: beforeId + SLOT.iconId + afterId, icons };
   }
   return {
     note: "Generated by packages/emails (npm run templates -w @locksmith/emails) from src/notification.ts: do not edit by hand.",
     preview: preview!,
+    failed,
+    sections: SECTION_ICONS,
     tones,
     inline: LOGO_IMAGES.map((i) => ({
       filename: i.filename,
@@ -193,6 +206,7 @@ const SAMPLES: NotificationEmailProps[] = [
   {
     workspace: "Acme",
     product: "Agent Gateway",
+    icon: "relay",
     tone: "urgent",
     title: "All agents are paused",
     body: "dana@acme.test paused every agent in this workspace.",
@@ -207,6 +221,7 @@ const SAMPLES: NotificationEmailProps[] = [
   {
     workspace: `Tom & Jerry's <b>"lab"</b>`,
     product: "Agent Gateway",
+    icon: "relay",
     tone: "warning",
     title: `A session of <script>alert('x')</script> was revoked`,
     body: `o'neil+tag@acme.test ended one live session of <script>alert('x')</script> & "more". ${"Long ".repeat(40)}`,
@@ -240,6 +255,7 @@ const SAMPLES: NotificationEmailProps[] = [
     icon: "shield",
     tone: "urgent",
     title: "A decoy was used",
+    failed: true,
     body: "x".repeat(149),
     rows: [
       ["Workspace", "@@LS_TITLE@@"],
@@ -252,12 +268,29 @@ const SAMPLES: NotificationEmailProps[] = [
   {
     workspace: "Your account",
     product: "Security code",
+    icon: "shield",
     tone: "brand",
     title: "Your Locksmith code",
     body: "Enter this code in Locksmith.",
     code: "042917",
     rows: [],
     href: null,
+    footer: FOOTER,
+  },
+  {
+    workspace: "Your account",
+    product: "Welcome",
+    icon: "invite",
+    tone: "brand",
+    title: "Your Locksmith account is ready",
+    body: "Three steps get your first agent working.",
+    rows: [
+      ["1", "Create a project & add a secret"],
+      ["2", "Connect your agent"],
+    ],
+    steps: true,
+    href: "https://console.example.test/#/",
+    action: "Open Locksmith",
     footer: FOOTER,
   },
 ];

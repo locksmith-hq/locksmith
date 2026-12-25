@@ -32,6 +32,9 @@
       ]
     },
     "apps/desktop": {
+      "entry": [
+        "src/lib/{bridge,sample}.ts"
+      ],
       "project": [
         "src/**/*.{ts,tsx}"
       ]

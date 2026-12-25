@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { render } from "@react-email/components";
 import { createElement as h } from "react";
 import { describe, expect, it } from "vitest";
-import { ACTION_DARK, Action, Eyebrow, LOGO_IMAGES, Layout, Paragraph, Title, brand } from "./brand.js";
+import { ACTION_DARK, Action, Eyebrow, LOGO_IMAGES, Layout, Paragraph, Steps, Title, brand } from "./brand.js";
 
 const tokens = readFileSync(new URL("../../../design-system/ui/styles/tokens.css", import.meta.url), "utf8");
 // The first block is light (`:root, [data-theme]`), the `:root[data-theme="dark"]` block is dark.
@@ -45,9 +45,71 @@ describe("brand", () => {
     expect(html).toContain('href="https://console.example.test/#/access/agents"');
   });
 
+  it("sets each step right beside its number", async () => {
+    const html = await render(
+      h(Steps, {
+        rows: [
+          ["1", "Create a project"],
+          ["2", "Connect your agent"],
+        ],
+      }),
+    );
+    const cells = [...html.matchAll(/<td([^>]*)>([^<]*)</g)].map(([, attrs, text]) => [
+      text,
+      /width="24"/.test(attrs!),
+    ]);
+    expect(cells).toEqual([
+      ["1", true],
+      ["Create a project", false],
+      ["2", true],
+      ["Connect your agent", false],
+    ]);
+  });
+
   it("ships the logo as one PNG: the wordmark on its white cover", () => {
     for (const img of LOGO_IMAGES) expect(Buffer.from(img.content, "base64").subarray(1, 4).toString()).toBe("PNG");
     expect(LOGO_IMAGES.map((i) => i.contentId)).toEqual(["locksmith-logo"]);
+  });
+});
+
+describe("icons", () => {
+  it("can be seen on the light card and the dark one", async () => {
+    const { iconColour } = await import("./brand.js");
+    const light = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => {
+        const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! + 0.05;
+    };
+    for (const tone of ["brand", "warning", "urgent", "good", "muted"] as const)
+      for (const card of [brand.light.card, brand.dark.card]) {
+        const [a, b] = [light(iconColour(tone)), light(card)];
+        // WCAG 1.4.11: 3 to 1 for a picture.
+        expect([tone, card, Math.max(a, b) / Math.min(a, b) >= 3]).toEqual([tone, card, true]);
+      }
+  });
+
+  it("are drawn beside an eyebrow and in a tag, in the tone's colour, and named like the picture that is sent", async () => {
+    const { iconImage, imagesIn, List } = await import("./brand.js");
+    const html = await render(
+      h(
+        Layout,
+        { preview: "p", footer: "f" },
+        h(Eyebrow, { tone: "warning", icon: "card" }, "Billing"),
+        h(List, { items: [{ title: "Over budget", badge: { text: "AWS", tone: "urgent", icon: "cloud" } }] }),
+      ),
+    );
+    for (const img of [iconImage("card", "warning"), iconImage("cloud", "urgent")]) {
+      expect(html.split(`cid:${img.contentId}`)).toHaveLength(2);
+      expect(Buffer.from(img.content, "base64").subarray(1, 4).toString()).toBe("PNG");
+    }
+    expect(imagesIn(html).map((i) => i.contentId)).toEqual([
+      "locksmith-logo",
+      "locksmith-card-warning",
+      "locksmith-cloud-urgent",
+    ]);
+    expect(iconImage("card", "warning").content).not.toBe(iconImage("card", "urgent").content);
   });
 });
 

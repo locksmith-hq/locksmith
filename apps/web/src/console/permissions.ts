@@ -35,6 +35,7 @@ export type PermissionKey =
   | "certificates.manage"
   | "scanning.view"
   | "scanning.manage"
+  | "api_keys.manage"
   | "projects.all";
 
 /** The ones an admin does not hold. */

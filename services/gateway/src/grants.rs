@@ -780,7 +780,8 @@ pub struct GrantView {
     #[serde(with = "time::serde::rfc3339::option")]
     pub expires_at: Option<OffsetDateTime>,
     /// The origin this gateway sends the secret to ([`AWS_ORIGIN`] for calls it signs for AWS,
-    /// [`crate::gcp_calls::ORIGIN`] for Google Cloud); `null` when this gateway has no binding for
+    /// [`crate::gcp_calls::ORIGIN`] for Google Cloud, `ssh://user@host:port` for an SSH key, which signs in there
+    /// and is sent nowhere); `null` when this gateway has no binding for
     /// it (the grant cannot be used here).
     pub allowed_origin: Option<String>,
     /// The secret's newest version, when the control plane reports it.
@@ -815,10 +816,17 @@ pub(crate) fn grant_views(relay: &Relay, grants: Vec<ListedGrant>) -> Vec<GrantV
                 }
                 _ => None,
             };
+            let server = match (to, cloud) {
+                (None, None) if g.mode == MODE_RELAY => {
+                    relay.bindings().ssh_for_secret(g.secret_id)
+                }
+                _ => None,
+            };
             GrantView {
                 allowed_origin: to
                     .map(|b| b.origin.clone())
-                    .or_else(|| cloud.map(|(origin, _)| origin.to_owned())),
+                    .or_else(|| cloud.map(|(origin, _)| origin.to_owned()))
+                    .or_else(|| server.map(crate::ssh_sign::SshBinding::origin)),
                 secret_id: g.secret_id,
                 public_id: g.secret_public_id,
                 secret_name: g.secret_name,

@@ -8,14 +8,24 @@
 //! the short-lived agent token that `smith login --agent` saved (0600 state file, shared code in
 //! `ls-connector`). The token never appears in a tool result (it is redacted), the gateway injects
 //! the credential upstream, and the local-vault tools above are unchanged.
+//!
+//! With `--agent <id>` (such as `claude-code`; the Locksmith app writes it into the agent's settings) those two tools use
+//! that agent's own identity, which the app gets from the user's sign-in (`ls_connector::identity`): nothing to log in
+//! to, and this program never reads the user's sign-in.
 // shortcut: hand-rolled JSON-RPC instead of `rmcp` (design D1 names it), to avoid a new
 // dependency for a handful of tools; switch to rmcp when request_secret/rotate_secret (task 1.3) land.
 
+use ls_connector::identity::{Identities, WAIT, valid_agent};
 use ls_connector::{RelayBody, RelayRequest, State};
 use ls_ipc::{Client, Request, Response};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::Path;
+use std::process::ExitCode;
+use std::sync::OnceLock;
+
+/// The agent this server works for, from `--agent`. None: the one `smith login --agent` signed in.
+static AGENT: OnceLock<String> = OnceLock::new();
 
 const BINDING_URI: &str = "locksmith://project/binding";
 
@@ -229,9 +239,17 @@ fn remote(r: Result<Value, ls_connector::Error>) -> Value {
     }
 }
 
+/// The agent's sign-in to the gateway, with a token that still works.
+fn signed_in() -> Result<State, ls_connector::Error> {
+    match AGENT.get() {
+        Some(agent) => Identities::here().load(agent, WAIT),
+        None => State::load_fresh(),
+    }
+}
+
 /// `list_grants`: names, modes, hosts and expiries from the gateway; the token is redacted.
 fn list_grants() -> Result<Value, ls_connector::Error> {
-    let st = State::load_fresh()?;
+    let st = signed_in()?;
     ls_connector::grants(&st)
 }
 
@@ -293,7 +311,7 @@ fn relay_args(args: &Value) -> Result<RelayRequest, ls_connector::Error> {
 /// `relay_request`: the redacted upstream response `{status, headers, body | body_base64}`.
 fn relay_request(args: &Value) -> Result<Value, ls_connector::Error> {
     let req = relay_args(args)?;
-    let st = State::load_fresh()?;
+    let st = signed_in()?;
     Ok(ls_connector::relay(&st, req)?.to_json())
 }
 
@@ -352,7 +370,37 @@ fn handle(msg: &Value) -> Option<Value> {
     }))
 }
 
-fn main() {
+/// The value of `--agent <id>` or `--agent=<id>`; anything else on the command line is left alone, as before.
+fn agent_arg(args: impl Iterator<Item = String>) -> Result<Option<String>, &'static str> {
+    let mut args = args;
+    while let Some(arg) = args.next() {
+        let id = match arg.strip_prefix("--agent=") {
+            Some(id) => id.to_owned(),
+            None if arg == "--agent" => args.next().unwrap_or_default(),
+            None => continue,
+        };
+        return if valid_agent(&id) {
+            Ok(Some(id))
+        } else {
+            Err(
+                "--agent takes an id of 1 to 48 lower-case letters, digits and hyphens, such as claude-code",
+            )
+        };
+    }
+    Ok(None)
+}
+
+fn main() -> ExitCode {
+    match agent_arg(std::env::args().skip(1)) {
+        Ok(Some(agent)) => {
+            let _ = AGENT.set(agent);
+        }
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("locksmith-mcp: {e}");
+            return ExitCode::from(2);
+        }
+    }
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
@@ -365,6 +413,7 @@ fn main() {
             break;
         }
     }
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]

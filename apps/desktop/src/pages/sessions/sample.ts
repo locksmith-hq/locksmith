@@ -60,7 +60,13 @@ export default {
   },
   "GET /v1/audit/events": {
     items: [
-      event("relay.denied", 1, "denied", { method: "POST", host: "api.stripe.com", decision: "hold" }, "sec_1"),
+      event(
+        "relay.denied",
+        1,
+        "denied",
+        { method: "POST", host: "api.stripe.com", reason: "approval_required" },
+        "sec_1",
+      ),
       event("relay.outcome", 3, "ok", { method: "GET", host: "api.stripe.com", status: 200 }, "sec_1"),
       event("git.push", 8, "ok", { host: "github.com" }, "sec_2"),
       event("git.fetch", 12, "ok", { host: "github.com" }, "sec_2"),

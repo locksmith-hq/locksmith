@@ -1,5 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { Page, useCount } from ".";
@@ -20,6 +21,8 @@ beforeEach(() => {
       const key = `${method} ${path.split("?")[0]}`;
       asked.push(`${method} ${path}`);
       if (refused.has(key)) return { status: 403, body: JSON.stringify({ detail: `Refused: ${key}` }) };
+      const next = answers[`${method} ${path}`];
+      if (next) return { status: 200, body: JSON.stringify(next) };
       return key in answers ? { status: 200, body: JSON.stringify(answers[key]) } : { status: 204, body: "" };
     },
     { shouldMockEvents: true },
@@ -60,6 +63,29 @@ test("leaves out the sessions of other users' agents", async () => {
   const list = await screen.findByRole("list", { name: "Sessions" });
   expect(within(list).getAllByRole("button")).toHaveLength(1);
   expect(list).toHaveTextContent("Codex");
+});
+
+test("finds the user's agents on every page of a large workspace", async () => {
+  const [claude, codex] = sample["GET /v1/agents"].items;
+  answers["GET /v1/agents"] = { items: [codex], next: "c2" };
+  answers["GET /v1/agents?limit=100&cursor=c2"] = { items: [claude], next: null };
+  render(<Page />);
+  const list = await screen.findByRole("list", { name: "Sessions" });
+  expect(within(list).getAllByRole("button")).toHaveLength(3);
+});
+
+test("revokes the session the user chose, also when another one becomes the first meanwhile", async () => {
+  render(<Page />);
+  await userEvent.click(await screen.findByRole("button", { name: "Revoke session" }));
+  const sessions = structuredClone(sample["GET /v1/agent-sessions"].items);
+  sessions[1]!.last_seen_at = new Date().toISOString();
+  answers["GET /v1/agent-sessions"] = { items: sessions };
+  await emit("live", ["sessions"]);
+  await screen.findByRole("region", { name: "Codex", hidden: true });
+  const dialog = screen.getByRole("alertdialog", { name: "Revoke this session of Claude Code?" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Revoke session" }));
+  expect(asked).toContain("POST /v1/agent-sessions/se_1/revoke");
+  expect(asked).not.toContain("POST /v1/agent-sessions/se_2/revoke");
 });
 
 test("another session's actions open when it is picked, and an ended one cannot be revoked", async () => {
@@ -140,6 +166,7 @@ test("reads each kind of event in words, and a call with its answer as one line"
       e("3", "mcp.upstream_call", "ok", { tool: "create_issue", upstream: "linear" }),
       e("4", "git.denied", "denied", { reason: "denied" }),
       e("5", "agent.refused", "denied"),
+      e("6", "mcp.upstream_call", "denied", { tool: "delete_issue", decision: "hold" }),
     ),
   ).toEqual([
     "Google Cloud credentials: Allowed",
@@ -147,5 +174,6 @@ test("reads each kind of event in words, and a call with its answer as one line"
     "create_issue on linear: Allowed",
     "Git request: Denied",
     "Agent refused: Denied",
+    "delete_issue: Waits for approval",
   ]);
 });

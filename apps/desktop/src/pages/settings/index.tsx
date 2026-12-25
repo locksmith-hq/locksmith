@@ -22,11 +22,12 @@ export function Page() {
     setError("");
     action.then(login.again, (e: unknown) => setError(messageOf(e)));
   };
+  const problem = error || login.error;
   return (
     <div className="max-w-2xl">
-      {error && (
+      {problem && (
         <Alert variant="destructive" className="mb-4">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{problem}</AlertDescription>
         </Alert>
       )}
       <SettingRow title="Account" about={[email, server].filter(Boolean).join(" on ")}>

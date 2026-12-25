@@ -49,12 +49,15 @@ function title(e: AuditEvent): string {
   }
 }
 
+/** A held call: MCP events say `decision: hold`, the others are denied because an approval is required. */
+const held = (e: AuditEvent) => attr(e, "decision") === "hold" || attr(e, "reason") === "approval_required";
+
 function result(e: AuditEvent): string {
   const status = attr(e, "status");
   if (e.outcome === "pending") return "No answer yet";
   if (e.outcome === "ok") return status ? `Answered ${status}` : "Allowed";
   const reason = attr(e, "reason");
-  if (attr(e, "decision") === "hold") return "Waits for approval";
+  if (held(e)) return "Waits for approval";
   return `${words(e.outcome)}${status ? ` (${status})` : ""}${reason && reason !== e.outcome ? `: ${words(reason)}` : ""}`;
 }
 
@@ -65,7 +68,7 @@ export function actionsOf(events: readonly AuditEvent[], secrets: ReadonlyMap<st
     .filter((e) => !answered.has(e.id))
     .map((e) => {
       const secret = e.target?.startsWith("secret:") ? secrets.get(e.target.slice("secret:".length)) : undefined;
-      const waits = e.outcome === "pending" || attr(e, "decision") === "hold";
+      const waits = e.outcome === "pending" || held(e);
       const tone = e.outcome === "ok" ? undefined : waits ? ("warning" as const) : ("danger" as const);
       return {
         id: e.id,

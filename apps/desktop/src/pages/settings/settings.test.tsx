@@ -34,3 +34,17 @@ test("Open at login shows the system's state, changes it, and says why when it c
   expect(await screen.findByText(/did not let Locksmith/)).toBeVisible();
   expect(login).not.toBeChecked();
 });
+
+test("says why when the system does not tell whether the app opens at login", async () => {
+  mockIPC(
+    (command) => {
+      if (command === "plugin:settings|starts_at_login")
+        throw { kind: "unavailable", message: "The system did not let Locksmith change its login item." };
+      return { status: 200, body: "{}" };
+    },
+    { shouldMockEvents: true },
+  );
+  render(<Page />);
+  expect(await screen.findByText(/did not let Locksmith/)).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Open at login" })).toBeDisabled();
+});

@@ -184,11 +184,7 @@ async fn present(app: &Router, assertion: &str) -> Reply {
     .await
 }
 
-fn state(db: ls_control_plane::db::Database) -> AppState {
-    state_with(db, IssuerRegistry::new(DEV).unwrap())
-}
-
-fn state_with(db: ls_control_plane::db::Database, issuers: IssuerRegistry) -> AppState {
+fn state(db: ls_control_plane::db::Database, issuers: IssuerRegistry) -> AppState {
     AppState::new(true, Arc::new(ReadyFlag::new(true)), db)
         .with_workload_limits(AbuseLimits::default())
         .with_agent_signer(AgentTokenSigner::from_seed(Zeroizing::new([0x5a; 32])).unwrap())
@@ -222,7 +218,7 @@ impl World {
         let issuers = IssuerRegistry::new(DEV)
             .unwrap()
             .with_keys_at(CLAUDE_TAG_ISSUER, format!("{}/jwks", issuer.uri()));
-        app::build(state_with(pg.app_db(PoolSettings::default()), issuers))
+        app::build(state(pg.app_db(PoolSettings::default()), issuers))
     }
 
     /// The verified claims of an access token.

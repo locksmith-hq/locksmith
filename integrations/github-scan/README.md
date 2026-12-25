@@ -1,8 +1,14 @@
 # Locksmith secret scan for GitHub Actions
 
 Scans a repository for keys inside its own job. Locksmith gets no access to the code: the job reports the rule, the file,
-the line, the commit and a fingerprint for each key it finds, never the key or the code around it. There is no stored
-secret either: the job proves which repository it is with its GitHub OIDC identity.
+the line, the commit and a fingerprint for each key it finds, never the code around it. There is no stored secret either:
+the job proves which repository it is with its GitHub OIDC identity.
+
+To tell you which of your stored secrets leaked, the job can also send the keys it found, sealed in the job to your
+workspace's public key. The server that takes the report cannot open them; only the gateway can, which compares them and
+keeps none. The job does this only when the workflow names that key (`seal-key-sha256`) and the server answers with the
+same one, so a server cannot put a key of its own in its place. Without `seal-key-sha256`, or when the workspace turned
+this off, no key leaves the job in any form.
 
 The job fails when it is sure of a key that nobody closed in the console, so with a required check it stops the merge.
 What only looks like a secret does not fail it. In a pull request, GitHub shows each finding on its line.
@@ -64,5 +70,6 @@ jobs:
 | `control-plane-url` | yes | Control plane base URL (https). |
 | `smith-version` | yes | Release to install; pin it. |
 | `fail-on` | no | The least sure finding that fails the job: `high` (the default, a known key format), `medium` or `low`. |
+| `seal-key-sha256` | no | The SHA-256 of the workspace's public key, from the workflow the console shows. Turns on comparing found keys with stored secrets. |
 
 Runners: Linux and macOS (x86_64 and arm64).

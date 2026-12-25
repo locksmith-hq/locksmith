@@ -45,6 +45,41 @@ pub fn comparable(len: usize) -> bool {
     (MIN_FOUND_LEN..=MAX_FOUND_LEN).contains(&len)
 }
 
+/// `value` as it is compared: without the spaces and line ends around it, and a private key in PEM from its first line to
+/// its last without any, since the same key is written with line breaks, with `\\n` or on one line. A certificate or the
+/// parameters of a curve can stand before the key: only the key counts.
+pub fn canonical(value: &[u8]) -> SecretBytes {
+    const BEGIN: &[u8] = b"-----BEGIN";
+    let find = |from: &[u8], what: &[u8]| from.windows(what.len()).position(|w| w == what);
+    let is_private_key = |at: &usize| {
+        let after = &value[at + BEGIN.len()..];
+        let label = &after[..find(after, b"-----").unwrap_or(0)];
+        find(label, b"PRIVATE").is_some()
+    };
+    let begins = value.windows(BEGIN.len()).enumerate();
+    if let Some(start) = begins
+        .filter_map(|(at, w)| (w == BEGIN).then_some(at))
+        .find(is_private_key)
+    {
+        let key = &value[start..];
+        let key = &key[..find(key, b"-----END").unwrap_or(key.len())];
+        let mut out = Vec::with_capacity(key.len());
+        let mut rest = key;
+        while let Some((first, after)) = rest.split_first() {
+            if let Some(after) = rest.strip_prefix(b"\\n") {
+                rest = after;
+                continue;
+            }
+            if !first.is_ascii_whitespace() {
+                out.push(*first);
+            }
+            rest = after;
+        }
+        return SecretBytes::new(out);
+    }
+    SecretBytes::new(value.trim_ascii().to_vec())
+}
+
 /// Seals what a scan of `source` (its handle) found to the workspace's public key.
 pub fn seal_found(
     source: &str,
@@ -120,6 +155,37 @@ mod tests {
             fingerprint: [7; 32],
             value: SecretBytes::new(value.to_vec()),
         }
+    }
+
+    #[test]
+    fn a_private_key_is_the_same_however_it_is_written() {
+        let (begin, end) = (
+            "-----BEGIN PRIV\u{41}TE KEY-----",
+            "-----END PRIV\u{41}TE KEY-----",
+        );
+        let forms = [
+            format!("{begin}\nMIIB\nCdEf\n{end}\n"),
+            format!("  {begin}\r\nMIIB\r\nCdEf\r\n{end}"),
+            format!("{begin}\\nMIIB\\nCdEf\\n{end}\\n"),
+            // As the scan sends it.
+            format!("{}MIIBCdEf", begin.replace(' ', "")),
+            // As a tool that makes a key, and a server that wants its certificate first, write it.
+            format!(
+                "-----BEGIN EC PARAMETERS-----\nBggq\n-----END EC PARAMETERS-----\n{begin}\nMIIB\nCdEf\n{end}\n"
+            ),
+            format!(
+                "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n{begin}\nMIIB\nCdEf\n{end}\n"
+            ),
+        ];
+        for form in &forms {
+            assert!(canonical(form.as_bytes()).expose() == canonical(forms[0].as_bytes()).expose());
+        }
+        assert!(canonical(b" a b\\n ").expose() == b"a b\\n");
+        assert!(
+            canonical(b"-----BEGIN CERTIFICATE-----\nMI")
+                .expose()
+                .contains(&b'\n')
+        );
     }
 
     #[test]

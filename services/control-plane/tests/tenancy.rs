@@ -231,6 +231,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "scan_settings",
             "scan_sources",
             "secret_changes",
+            "secret_marks",
             "secret_shares",
             "secret_versions",
             "secrets",
@@ -259,12 +260,13 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 108);
+    assert_eq!(policies, 109);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
          WHERE table_schema = 'public'
-           AND (column_name ILIKE '%value%' OR column_name ILIKE '%cipher%' OR column_name ILIKE '%plain%')",
+           AND (column_name ILIKE '%value%' OR column_name ILIKE '%cipher%' OR column_name ILIKE '%plain%')
+         ORDER BY 1",
     )
     .fetch_all(&mut admin)
     .await
@@ -276,11 +278,11 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     assert_eq!(
         value_like,
         [
-            "secret_versions.ciphertext",
-            "oauth_token_material.ciphertext",
-            "secret_shares.ciphertext",
             "integration_credentials.ciphertext",
-            "secret_changes.ciphertext"
+            "oauth_token_material.ciphertext",
+            "secret_changes.ciphertext",
+            "secret_shares.ciphertext",
+            "secret_versions.ciphertext"
         ],
         "value-like columns: {value_like:?}"
     );
@@ -1010,6 +1012,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "scan_settings",
             "scan_sources",
             "secret_changes",
+            "secret_marks",
             "secret_shares",
             "secret_versions",
             "secrets",

@@ -1277,6 +1277,20 @@ pub(crate) fn secret_read(
     )
 }
 
+/// `workspace.export_requested`, `workspace.export_approved` and `workspace.export_denied`.
+pub fn workspace_export(kind: Code, actor: Actor, org_id: Uuid, export: Uuid) -> Event {
+    let attrs = Attrs::new().id(attr::EXPORT_ID, export);
+    admin(kind, actor, Target::Org(org_id), attrs)
+}
+
+/// `secret.exported`: a secret's value left with an approved export, sealed to the user's command.
+pub fn secret_exported(actor: Actor, export: Uuid, secret: Uuid, version: u32) -> Event {
+    let attrs = Attrs::new()
+        .int(attr::VERSION, version.into())
+        .id(attr::EXPORT_ID, export);
+    admin(kind::SECRET_EXPORTED, actor, Target::Secret(secret), attrs)
+}
+
 /// `service_account.read_refused`: it asked for something it may not read. The names it asked for are not recorded.
 pub(crate) fn service_account_read_refused(
     account: Uuid,

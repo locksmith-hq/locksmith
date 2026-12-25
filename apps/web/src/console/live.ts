@@ -192,6 +192,23 @@ export function switchOrg(i: number): boolean {
   return true;
 }
 
+/** The workspace a link names (`#/export/<workspace>/…`), when the address is such a link. */
+export const linkedOrg = (hash: string): string | undefined => /^#\/export\/([\w-]+)\//.exec(hash)?.[1];
+
+/**
+ * Whether a link's workspace is the one on screen (`open`), another one the user is in (`other`) or none of theirs.
+ * With `go`, the console opens the other one, at the same address.
+ */
+export function openWorkspace(id: string, go = false): "open" | "other" | "none" {
+  if (chosen < 0 || orgs[chosen]?.id === id) return "open";
+  if (!orgs.some((o) => o.id === id)) return "none";
+  if (go) {
+    rememberOrg(id);
+    location.reload();
+  }
+  return "other";
+}
+
 /**
  * Makes the workspace the one a request that names none acts in, as an agent's MCP calls do (`PUT
  * /v1/me/workspace`, decision WA-2). Only an explicit switch does this, not every request that names a workspace,
@@ -1878,6 +1895,17 @@ export const remote = {
     await refreshNotices();
     return state;
   },
+  async workspaceExport(id: string) {
+    return api!.send<WorkspaceExportView>("GET", `/v1/workspace-exports/${encodeURIComponent(id)}`);
+  },
+  /** Only the user who asked for the export, with a 2FA code entered in the last few minutes to approve it. */
+  async decideWorkspaceExport(id: string, approve: boolean) {
+    return api!.send<WorkspaceExportView>(
+      "POST",
+      `/v1/workspace-exports/${encodeURIComponent(id)}/${approve ? "approve" : "deny"}`,
+      {},
+    );
+  },
   /** Owners and admins: the methods the workspace accepts and whether it requires a code by email. */
   async setSignInRules(rules: SignInRules) {
     return api!.send<SignInRulesView>("PUT", "/v1/orgs/current/sign-in-rules", rules);
@@ -2127,6 +2155,16 @@ export function send<T>(call: (r: typeof remote) => Promise<T>): Promise<T | und
 
 /** True when the console talks to an API, false on sample data. */
 export const isLive = () => api !== undefined;
+
+/** One export of every value in the workspace, as asked for by `smith export --workspace`. It holds no value. */
+export interface WorkspaceExportView {
+  id: string;
+  code: string;
+  state: "waiting" | "approved" | "denied" | "expired";
+  item_count: number;
+  created_at: string;
+  expires_at: string;
+}
 
 /** One event of the signed-in user's own account log (`GET /v1/me/activity`), as the API names it. */
 export interface AccountEventView {

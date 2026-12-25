@@ -29,6 +29,7 @@ pub mod identity;
 mod known_service;
 mod service_account;
 mod workload;
+pub mod workspace_export;
 pub use known_service::{KNOWN_SERVICES, known_service};
 pub use service_account::*;
 pub use workload::*;

@@ -76,8 +76,9 @@ struct Answer {
     left_out: Vec<Named>,
 }
 
+/// A value as the server answers it.
 #[derive(Deserialize)]
-struct Item {
+pub(crate) struct Item {
     name: String,
     bind_ref: String,
     version: u32,
@@ -275,11 +276,11 @@ pub fn random_name() -> String {
 }
 
 /// `open_share` and `link_public_key` each take the key; the copy is wiped like the original.
-fn copy(key: &SecretKey32) -> SecretKey32 {
+pub(crate) fn copy(key: &SecretKey32) -> SecretKey32 {
     SecretKey32::from_bytes(*key.expose())
 }
 
-fn ref_bytes(s: &str) -> Result<[u8; 16]> {
+pub(crate) fn ref_bytes(s: &str) -> Result<[u8; 16]> {
     base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(s)
         .ok()
@@ -287,7 +288,7 @@ fn ref_bytes(s: &str) -> Result<[u8; 16]> {
         .ok_or_else(|| fail("reading the secrets failed: unexpected response from the server"))
 }
 
-fn open(key: &SecretKey32, org_id: [u8; 16], i: Item) -> Result<ServerSecret> {
+pub(crate) fn open(key: &SecretKey32, org_id: [u8; 16], i: Item) -> Result<ServerSecret> {
     let bad = || fail("a secret's value could not be opened");
     let binding = ShareBinding {
         org_id,

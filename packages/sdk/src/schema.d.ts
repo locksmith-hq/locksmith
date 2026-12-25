@@ -4009,6 +4009,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/comparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which differences between a project's environments are on purpose
+         * @description For whoever has a role on the project. Which secrets each environment has is in the list of secrets.
+         */
+        get: operations["get_environment_comparison"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/connections": {
         parameters: {
             query?: never;
@@ -4061,6 +4081,26 @@ export interface paths {
         head?: never;
         /** Update an environment */
         patch: operations["update_environment"];
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/environments/{environment_id}/comparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Say which differences of an environment are on purpose
+         * @description Names are for whoever may add a secret to the environment; `compared` is for the project's admins.
+         */
+        patch: operations["update_environment_comparison"];
         trace?: never;
     };
     "/v1/projects/{project_id}/environments/{environment_id}/restricted": {
@@ -4288,6 +4328,23 @@ export interface paths {
          * @description The older version's value becomes a new version on top; no version is changed or removed. The gateway re-seals the value, so the server never sees it. `409` when `version` is already the newest one.
          */
         post: operations["restore_secret_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/writes/{client_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What became of a write the client named (never the value) */
+        get: operations["get_secret_write"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4969,7 +5026,8 @@ export interface components {
             /**
              * Format: password
              * @description Exchange at `POST /v1/agent-tokens`. Shown only in this response; only its Argon2id
-             *     hash is stored, so it cannot be read back. Not a vault secret.
+             *     hash is stored, so it cannot be read back. Not a vault secret. Empty when the agent was registered with
+             *     `with_enrollment_secret: false`.
              */
             readonly enrollment_secret: string;
         };
@@ -5804,6 +5862,17 @@ export interface components {
             /** @description The cluster key's X-Wing public half, base64. */
             public_key: string;
         };
+        Comparison: {
+            environments: components["schemas"]["EnvironmentComparison"][];
+        };
+        ComparisonPatch: {
+            /** @description Project admins only. */
+            compared?: boolean | null;
+            /** @description Secrets it should have after all. */
+            needed?: string[];
+            /** @description Secrets this environment does without on purpose. A name no secret of the project has is left out. */
+            not_needed?: string[];
+        };
         /** @description One claim test as shown to callers: `pattern` ends in `*` for a prefix match. */
         ConditionView: {
             claim: string;
@@ -6097,6 +6166,14 @@ export interface components {
             /** @description They hold for agent identities too, not only for users' agents. */
             agent_identities: boolean;
             limits: components["schemas"]["AgentLimits"] | null;
+        };
+        /** @description How one environment takes part in the comparison. */
+        EnvironmentComparison: {
+            /** @description `false`: left out, because its secrets are its own. */
+            compared: boolean;
+            environment_id: string;
+            /** @description Names of the project's secrets it does without on purpose, sorted. One it has all the same is simply there. */
+            not_needed: string[];
         };
         /** @description `PATCH` body of an environment: name, description and the production tag. */
         EnvironmentPatch: {
@@ -7892,6 +7969,12 @@ export interface components {
              */
             expires_at?: string | null;
             name: string;
+            /**
+             * @description `false` registers the agent with no enrollment secret, for one that signs in another way (a CI or cloud
+             *     identity). `POST /v1/agents/{agent_id}/enrollment-secret` can still make one later. `allowed_cidrs` limits the
+             *     secret, so it cannot be set without one. The default is `true`.
+             */
+            with_enrollment_secret?: boolean;
         };
         /**
          * @description A block: a `duration`, or an `until` time of your own (in the future, at most a year away).
@@ -8349,6 +8432,11 @@ export interface components {
         NewProject: {
             description?: string;
             name: string;
+            /**
+             * @description `false` makes the project without the workspace's default environments, for a client that creates its own.
+             *     The default is `true`.
+             */
+            with_default_environments?: boolean;
         };
         /**
          * @description Body of `PUT /v1/projects/{project_id}/avatar`: an image data URL, or null to remove the
@@ -8456,6 +8544,11 @@ export interface components {
         NewSealedVersion: {
             /** @description A0-7 `secret-payload` blob, base64. */
             ciphertext: string;
+            /**
+             * @description The client's own name for this write, such as `2026-12`: letters, digits and `._:-`. A repeat of a name that was
+             *     saved, or that still waits for approval, answers that write and saves nothing. Never derive it from the value.
+             */
+            client_ref?: string | null;
             /** @description The seal key the data key was sealed to (`SealKey.key_ref`). */
             key_ref: string;
             /**
@@ -9887,6 +9980,23 @@ export interface components {
             /** @description A0-7 `dek-wrap` blob (the KMS-wrapped data key), standard base64 with padding. */
             wrapped_dek: string;
         };
+        /** @description A write of a secret's value, by the name the client gave it. Never the value. */
+        SecretWrite: {
+            /** @description The change that holds or held it. Only when not `saved`. */
+            change_id?: string | null;
+            client_ref: string;
+            state: components["schemas"]["SecretWriteState"];
+            /**
+             * Format: int32
+             * @description The version it became. Only when `saved`.
+             */
+            version?: number | null;
+        };
+        /**
+         * @description What became of a write a client named.
+         * @enum {string}
+         */
+        SecretWriteState: "saved" | "waiting_for_approval" | "not_applied";
         /** @description A tool as the gateway saw it in the server's `tools/list`. */
         SeenTool: {
             /**
@@ -29372,6 +29482,65 @@ export interface operations {
             };
         };
     };
+    get_environment_comparison: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comparison"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_connections: {
         parameters: {
             query?: never;
@@ -29774,6 +29943,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Environment"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_environment_comparison: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+                /** @description Environment id */
+                environment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComparisonPatch"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvironmentComparison"];
                 };
             };
             /** @description Invalid request */
@@ -30845,6 +31106,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description A write with this `client_ref` was already saved: that version. Nothing new was stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretVersion"];
+                };
+            };
             /** @description Created; version metadata only */
             201: {
                 headers: {
@@ -31281,6 +31551,71 @@ export interface operations {
                 };
             };
             /** @description Service or key service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_secret_write: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+                /** @description Environment id */
+                environment_id: string;
+                /** @description Secret id */
+                secret_id: string;
+                /** @description The `client_ref` the write was sent with */
+                client_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretWrite"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

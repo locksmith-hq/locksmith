@@ -180,6 +180,17 @@ mod tests {
     /// its test with `GEN_SEAL_VECTOR=1`) opens here with the environment's private key.
     #[test]
     fn browser_sealed_vector_opens_natively() {
+        opens(include_str!("../vectors/browser-sealed-v2.json"));
+    }
+
+    /// The same for the Terraform provider's own implementation in Go, which cannot use this crate
+    /// (written by its `internal/seal` test with `GEN_GO_SEAL_VECTOR`).
+    #[test]
+    fn go_sealed_vector_opens_natively() {
+        opens(include_str!("../vectors/go-sealed-v1.json"));
+    }
+
+    fn opens(vector: &str) {
         #[derive(serde::Deserialize)]
         struct V {
             sk_r: String,
@@ -190,7 +201,7 @@ mod tests {
             ciphertext: String,
             wrapped_dek: String,
         }
-        let v: V = serde_json::from_str(include_str!("../vectors/browser-sealed-v2.json")).unwrap();
+        let v: V = serde_json::from_str(vector).unwrap();
         let arr = |h: &str| -> [u8; 16] { hex::decode(h).unwrap().try_into().unwrap() };
         let sk = SealPrivateKey::from_secret(
             SealKeyKind::XWing,

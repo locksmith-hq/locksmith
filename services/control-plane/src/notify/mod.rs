@@ -7,6 +7,8 @@
 //! so no secret value can reach an inbox or an email.
 
 pub mod account;
+#[cfg(test)]
+mod catalog;
 pub mod delivery;
 pub mod email;
 pub mod fanout;

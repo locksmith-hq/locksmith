@@ -19,9 +19,10 @@ pub(crate) mod agent_sign_in;
 pub(crate) mod agents;
 mod announcements;
 pub(crate) mod audit;
-mod authenticator;
+pub(crate) mod authenticator;
 pub mod aws_role;
 mod bindings;
+mod comparison;
 mod console_auth;
 pub(crate) mod default_environments;
 mod devices;
@@ -56,7 +57,7 @@ mod notifications;
 mod oauth;
 mod oauth_wag;
 mod orgs;
-mod password_reset;
+pub(crate) mod password_reset;
 mod permissions;
 pub mod pki;
 pub(crate) mod policies;
@@ -243,6 +244,8 @@ fn router_part_2() -> OpenApiRouter<AppState> {
             environments::patch,
             environments::delete
         ))
+        .routes(routes!(comparison::get))
+        .routes(routes!(comparison::patch))
         .routes(routes!(secrets::create, secrets::list))
         .routes(routes!(secrets::list_all))
         .routes(routes!(secrets::get_one, secrets::patch, secrets::delete))
@@ -266,6 +269,7 @@ fn router_part_2() -> OpenApiRouter<AppState> {
         .routes(routes!(hub_oauth::revoke_connection))
         .routes(routes!(sealed::key))
         .routes(routes!(sealed::create))
+        .routes(routes!(sealed::written))
         .routes(routes!(agents::create, agents::list))
         .routes(routes!(agents::get_one, agents::delete))
         .routes(routes!(agents::rotate_enrollment))

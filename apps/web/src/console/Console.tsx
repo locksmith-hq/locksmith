@@ -119,7 +119,7 @@ import { changed, liveOffered, onLive, useLive } from "./live-updates";
 import { LiveNotice } from "./LiveNotice";
 import { EmailCodeDialog, problemType, SECOND_STEP } from "./EmailCode";
 import { changeRole, roleName, useMemberRoles } from "./memberRoles";
-import { can, opensPaid, type PermissionKey } from "./permissions";
+import { can, opensByGrantOnly, opensPaid, type PermissionKey } from "./permissions";
 import { paid, type AccessPick, type HeldRole, type RoleChoice } from "./paid";
 import { agentStopper, shownHolds } from "./holds";
 import { UpdateNotice } from "./UpdateNotice";
@@ -209,6 +209,7 @@ const GroupPage = whenShown(() => import("./GroupPage").then((m) => m.GroupPage)
 const ProjectEnvironments = whenShown(() => import("./ProjectEnvironments").then((m) => m.ProjectEnvironments));
 const ProjectProductionAccess = whenShown(() => import("./ProjectEnvironments").then((m) => m.ProjectProductionAccess));
 const ProjectOverview = whenShown(() => import("./ProjectOverview").then((m) => m.ProjectOverview));
+const CompareEnvironments = whenShown(() => import("./CompareEnvironments").then((m) => m.CompareEnvironments));
 const Environments = whenShown(() => import("./Environments").then((m) => m.Environments));
 const Settings = whenShown(() => import("./Settings").then((m) => m.Settings));
 const Diagnostics = whenShown(() => import("./Diagnostics").then((m) => m.Diagnostics));
@@ -854,7 +855,10 @@ export function Console() {
     if (!main) return;
     const label = () => {
       for (const table of main.querySelectorAll("table")) {
-        const heads = [...table.querySelectorAll("thead th")].map((th) => th.textContent?.trim() ?? "");
+        const heads = [...table.querySelectorAll("thead th")].map(
+          // A heading that holds more than its name (a menu, a count) says its name itself.
+          (th) => th.getAttribute("data-label") ?? th.textContent?.trim() ?? "",
+        );
         for (const row of table.querySelectorAll("tbody tr"))
           [...row.children].forEach((cell, i) => {
             const text = i > 0 && row.children.length === heads.length ? heads[i] : "";
@@ -973,7 +977,10 @@ export function Console() {
             tabs.filter(([t]) => !pageFor(`${id}/${t}`) || liveReady(`${id}/${t}`)),
           ]),
         ),
-        secrets: withoutSampleOnly("secrets", seed.spaces.secrets ?? []),
+        secrets: withoutSampleOnly("secrets", seed.spaces.secrets ?? []).filter(
+          // Someone given single secrets sees part of the project: every other environment would look incomplete.
+          ([t]) => t !== "compare" || !opensByGrantOnly(scope),
+        ),
         access: seed.spaces.access ?? [],
       }
     : seed.spaces;
@@ -1619,7 +1626,14 @@ export function Console() {
                       </section>
                     ) : page === "secrets" ? (
                       route[1] ? (
-                        <Project db={db} acl={acl} id={route[1]} tab={proj ? tab : undefined} env={route[3]} />
+                        <Project
+                          db={db}
+                          acl={acl}
+                          id={route[1]}
+                          tab={proj ? tab : undefined}
+                          env={route[3]}
+                          adding={route[4] === "add" ? route[5] : undefined}
+                        />
                       ) : (
                         <AllSecrets db={db} acl={acl} />
                       )
@@ -3688,7 +3702,22 @@ function Projects({
   );
 }
 
-function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: string; tab?: string; env?: string }) {
+function Project({
+  db,
+  acl,
+  id,
+  tab,
+  env: envParam,
+  adding: addName,
+}: {
+  db: Db;
+  acl: Acl;
+  id: string;
+  tab?: string;
+  env?: string;
+  /** The address asks for the Add secret form with this name filled in (`…/secrets/<env>/add/<name>`). */
+  adding?: string;
+}) {
   const p = seed.projects.find((x) => x.id === id);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
@@ -3734,6 +3763,19 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
       on = false;
     };
   }, [id, acl.isAdmin, acl.viewer.email]);
+  const protecting = seed.policies.items.find((x) => x.policy === "protect_production")?.enabled ?? true;
+  const locked = (e: string) => seed.live.on && protecting && !!p?.prod.includes(e) && prodOk === false;
+  // The form opens once: its address gives way to the environment's own, so a reload or Back does not open it again.
+  useEffect(() => {
+    if (!addName || !envParam) return;
+    const e = decodePart(envParam);
+    if (p?.envs.includes(e) && canEdit && !locked(e)) {
+      setTypedName(decodePart(addName));
+      setAdding(true);
+      warmSeal(id, e);
+    }
+    location.replace(`#/secrets/${part(id)}/secrets/${part(e)}`);
+  }, [addName, envParam]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!p || !role)
     return (
       <EmptyState
@@ -3749,6 +3791,16 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
   if (tab === "members") return <ProjectMembers acl={acl} id={id} />;
   if (tab === "environments") return <ProjectEnvironments p={p} />;
   if (tab === "production") return <ProjectProductionAccess p={p} />;
+  if (tab === "compare" && !opensByGrantOnly(id))
+    return (
+      <CompareEnvironments
+        key={id}
+        p={p}
+        secrets={db.secrets}
+        canAdd={(e) => canEdit && !locked(e)}
+        canManage={role === "Admin"}
+      />
+    );
   if (tab && !["secrets", "access", "activity", "settings", "sharing"].includes(tab))
     return <ProjectTab key={`${id}/${tab}`} db={db} project={id} tab={tab} sub={envParam} />;
   // Sharing a saved secret is for those who manage the project; anyone in it may share a new value.
@@ -3787,8 +3839,7 @@ function Project({ db, acl, id, tab, env: envParam }: { db: Db; acl: Acl; id: st
   // others hold secrets. Production is opened on purpose.
   const asked = envParam && decodePart(envParam);
   const env = asked && p.envs.includes(asked) ? asked : openingEnv(p, db.secrets);
-  const protecting = seed.policies.items.find((x) => x.policy === "protect_production")?.enabled ?? true;
-  const prodLocked = seed.live.on && protecting && p.prod.includes(env) && prodOk === false;
+  const prodLocked = locked(env);
   const rows = db.secrets.filter(
     (s) => s.project === id && s.env === env && s.name.toLowerCase().includes(q.toLowerCase()),
   );

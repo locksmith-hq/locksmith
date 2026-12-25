@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-26]
+        os: [macos-15, macos-15-intel, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -84,6 +84,8 @@ jobs:
               os.waitpid(os.posix_spawn("/usr/bin/true", ["true", "act31"], {}), 0)
           def a32(): put("act32_mode.txt"); os.chmod("act32_mode.txt", 0o600)
           def a33(): run("/usr/bin/tar", "-cf", "act33.tar", "act10_new.txt")
+          def a34(): run("/usr/bin/curl", "-sS", "-m", "10", "-o", "act34.html", "-d", "act34 plain words", "http://example.com/act34")
+          def a35(): run("/usr/bin/curl", "-sS", "-m", "10", "-o", "act35.html", "--data-binary", "@act25.env", "https://www.example.org/act35")
           for n, f in sorted((n, f) for n, f in globals().items() if n[0] == "a" and n[1:].isdigit()): step(f)
           time.sleep(2); print("done", os.getpid())
           PY
@@ -99,8 +101,8 @@ jobs:
           print(" ".join(known)); print("unknown here:", [k for k in kinds if k not in known])
           kinds = [k for k in kinds if k in known]
           raw, net = open(base + "/raw", "wb"), open(out + "/net.txt", "wb")
-          packets = "(tcp[tcpflags] & (tcp-syn|tcp-ack) = tcp-syn) or (ip6[6] = 6 and ip6[53] & 0x12 = 2) or udp"
-          t = subprocess.Popen(["/usr/sbin/tcpdump", "-i", "pktap,all", "-k", "NPD", "-tt", "-n", "-l", "-q", packets],
+          packets = "(tcp and (tcp[tcpflags] & (tcp-syn|tcp-ack) = tcp-syn or (tcp[((tcp[12] & 0xf0) >> 2)] = 0x16 and tcp[((tcp[12] & 0xf0) >> 2) + 5] = 1) or tcp[((tcp[12] & 0xf0) >> 2):4] = 0x47455420 or tcp[((tcp[12] & 0xf0) >> 2):4] = 0x504f5354 or tcp[((tcp[12] & 0xf0) >> 2):4] = 0x50555420 or tcp[((tcp[12] & 0xf0) >> 2):4] = 0x50415443 or tcp[((tcp[12] & 0xf0) >> 2):4] = 0x44454c45 or tcp[((tcp[12] & 0xf0) >> 2):4] = 0x48454144 or tcp[((tcp[12] & 0xf0) >> 2):4] = 0x4f505449 or tcp[((tcp[12] & 0xf0) >> 2):4] = 0x434f4e4e)) or (ip6[6] = 6 and (ip6[53] & 0x12 = 2 or (ip6[(40 + ((ip6[52] & 0xf0) >> 2))] = 0x16 and ip6[(40 + ((ip6[52] & 0xf0) >> 2)) + 5] = 1) or ip6[(40 + ((ip6[52] & 0xf0) >> 2)):4] = 0x47455420 or ip6[(40 + ((ip6[52] & 0xf0) >> 2)):4] = 0x504f5354 or ip6[(40 + ((ip6[52] & 0xf0) >> 2)):4] = 0x50555420 or ip6[(40 + ((ip6[52] & 0xf0) >> 2)):4] = 0x50415443 or ip6[(40 + ((ip6[52] & 0xf0) >> 2)):4] = 0x44454c45 or ip6[(40 + ((ip6[52] & 0xf0) >> 2)):4] = 0x48454144 or ip6[(40 + ((ip6[52] & 0xf0) >> 2)):4] = 0x4f505449 or ip6[(40 + ((ip6[52] & 0xf0) >> 2)):4] = 0x434f4e4e)) or udp"
+          t = subprocess.Popen(["/usr/sbin/tcpdump", "-i", "pktap,all", "-k", "NPD", "-tt", "-n", "-l", "-q", "-x", "-s", "16384", packets],
                                stdout=net, stderr=open(out + "/net.err", "wb"), **own)
           e = subprocess.Popen(["/usr/bin/eslogger", *kinds], stdout=raw, stderr=open(out + "/events.err", "wb"), **own)
           for _ in range(100):
@@ -127,10 +129,17 @@ jobs:
                   v["global_seq_num"] = n; n += 1; kept += 1
                   f.write(json.dumps(v) + "\n")
           print("agent", a.pid, "rows", rows, "kept", kept, "lost", lost, "processes", len(tree))
-          lines = open(out + "/net.txt").read().splitlines()
-          mine = [l for l in lines if any(f":{p}," in l or f":{p})" in l for p in tree)]
+          lines = []
+          for l in open(out + "/net.txt").read().splitlines():
+              if l.startswith("\t") and lines: lines[-1] += "\n" + l
+              else: lines.append(l)
+          def text(l): return bytes.fromhex("".join("".join(x.split(":", 1)[1].split()) for x in l.split("\n")[1:]))
+          def ours(l):
+              head = l.split("\n")[0]
+              return any(f":{p}," in head or f":{p})" in head for p in tree) or (".53 > " in head and b"example" in text(l))
+          mine = [l for l in lines if ours(l)]
           open(out + "/net.txt", "w").write("\n".join(mine) + "\n")
-          print("packets", len(lines), "of ours", len(mine)); print("\n".join(mine[:40]))
+          print("packets", len(lines), "of ours", len(mine)); print("\n".join(l.split("\n")[0] for l in mine[:60]))
           print(open(out + "/net.err").read(), open(out + "/events.err").read())
           open(out + "/agent.txt", "w").write(f"{a.pid} {work}\n")
           PY

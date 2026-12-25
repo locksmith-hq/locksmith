@@ -121,6 +121,22 @@ async fn send(app: &Router, uri: &str) -> Response {
         .unwrap()
 }
 
+/// `uri` opened with `cookie`.
+async fn send_with(app: &Router, uri: &str, cookie: &str) -> Response {
+    let req = Request::get(uri).header(header::COOKIE, cookie);
+    app.clone()
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+/// The provider's answer at `uri`, in the browser that started the sign-in of [`ORG`].
+async fn come_back(app: &Router, uri: &str) -> Response {
+    let public = Url::parse("https://gw.example").unwrap();
+    let cookie = format!("{}=1", flow_cookie(&public, &state_of(ORG)));
+    send_with(app, uri, &cookie).await
+}
+
 async fn text(resp: Response) -> String {
     let b = axum::body::to_bytes(resp.into_body(), 1 << 20)
         .await
@@ -233,6 +249,8 @@ async fn the_start_page_waits_for_the_consoles_binding_and_names_no_provider() {
     assert!(page.contains("e.source!==window.opener"));
     assert!(page.contains("locksmith-oauth-ready"));
     assert!(!page.contains("demo.test"));
+    // The browser must keep the cookie the answer to its `POST` sets.
+    assert!(page.contains("credentials:'same-origin'"));
     // Opening the page claims nothing.
     assert!(server.received_requests().await.unwrap().is_empty());
 }
@@ -390,7 +408,7 @@ async fn the_callback_exchanges_the_code_and_stores_the_token_set_sealed_to_the_
         .mount(&server)
         .await;
     let app = broker(&server, sealed.dek, Some("https://gw.example"));
-    let resp = send(&app, &format!("{CALLBACK_PATH}?state={s}&code=code-123")).await;
+    let resp = come_back(&app, &format!("{CALLBACK_PATH}?state={s}&code=code-123")).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let page = text(resp).await;
     assert!(!page.contains(&FLOW.to_string()) && page.contains(r#""ok":true"#));
@@ -443,7 +461,7 @@ async fn a_refused_consent_is_stored_as_denied_and_nothing_is_exchanged() {
         .mount(&server)
         .await;
     let app = broker(&server, [1; 32], Some("https://gw.example"));
-    let resp = send(
+    let resp = come_back(
         &app,
         &format!(
             "{CALLBACK_PATH}?state={}&error=access_denied",
@@ -460,6 +478,86 @@ async fn a_refused_consent_is_stored_as_denied_and_nothing_is_exchanged() {
             .unwrap()
             .iter()
             .any(|r| r.url.path() == "/token")
+    );
+}
+
+/// The `Set-Cookie` of `resp`.
+fn set_cookie(resp: &Response) -> String {
+    let v = resp.headers().get(header::SET_COOKIE).expect("a cookie");
+    v.to_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_sign_in_ends_only_in_the_browser_that_started_it() {
+    let (server, sealed) = mcp_world_with_client().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "access_token": "canary-access" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let app = broker(&server, sealed.dek, Some("https://gw.example"));
+    let s = state_of(ORG);
+    let body = serde_json::json!({ "state": s, "binding": "binding-from-the-console" });
+    let started = open_with(&app, Some("https://gw.example"), body).await;
+    let set = set_cookie(&started);
+    assert!(set.starts_with("__Host-ls_oauth_"), "{set}");
+    for part in ["; Path=/", "; HttpOnly", "; Secure", "; SameSite=Lax"] {
+        assert!(set.contains(part), "{set}");
+    }
+    assert!(!set.contains(&s), "the cookie does not give the state away");
+    let cookie = set.split(';').next().unwrap();
+
+    let asked = server.received_requests().await.unwrap().len();
+    let back = format!(
+        "{CALLBACK_PATH}?state={s}&code=code-123&iss={}",
+        server.uri()
+    );
+    let public = Url::parse("https://gw.example").unwrap();
+    let other = format!("{}=1", flow_cookie(&public, &state_of(Uuid::from_u128(5))));
+    for (held, resp) in [
+        ("none", send(&app, &back).await),
+        ("another sign-in's", send_with(&app, &back, &other).await),
+        (
+            "a refusal",
+            send(
+                &app,
+                &format!("{CALLBACK_PATH}?state={s}&error=access_denied"),
+            )
+            .await,
+        ),
+    ] {
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{held}");
+        let page = text(resp).await;
+        assert!(page.contains(r#""reason":"other_browser""#), "{held}");
+        assert!(
+            !page.contains("window.close"),
+            "{held}: the reason stays readable"
+        );
+    }
+    // Nothing was claimed, exchanged or stored, so the sign-in still waits for its own browser.
+    assert_eq!(server.received_requests().await.unwrap().len(), asked);
+
+    let resp = send_with(&app, &back, &format!("a=b; {other}; {cookie}")).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cleared = set_cookie(&resp);
+    let name = cookie.split_once('=').unwrap().0;
+    assert!(cleared.starts_with(&format!("{name}=;")), "{cleared}");
+    assert!(cleared.contains("Max-Age=0"), "{cleared}");
+}
+
+#[tokio::test]
+async fn a_gateway_on_plain_http_sets_a_cookie_its_browser_keeps() {
+    let (server, sealed) = mcp_world_with_client().await;
+    let app = broker(&server, sealed.dek, Some("http://localhost:8099"));
+    let body = serde_json::json!({ "state": state_of(ORG), "binding": "b" });
+    let set = set_cookie(&open_with(&app, Some("http://localhost:8099"), body).await);
+    assert!(
+        set.starts_with("ls_oauth_") && !set.contains("Secure"),
+        "{set}"
     );
 }
 
@@ -883,6 +981,7 @@ async fn a_github_flow_sends_the_browser_to_install_the_app_with_the_state() {
     )
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
+    assert!(set_cookie(&resp).starts_with("__Host-ls_oauth_"));
     let v: serde_json::Value = serde_json::from_str(&text(resp).await).unwrap();
     let to = Url::parse(v["location"].as_str().unwrap()).unwrap();
     assert_eq!(to.path(), "/apps/locksmith-test/installations/new");
@@ -990,7 +1089,7 @@ async fn an_install_keeps_an_installation_of_this_app_on_an_organization_the_use
     mount_seal_key(&server, &sealed).await;
     let app = github_broker(&server, sealed.dek, &key);
     let s = state_of(ORG);
-    let resp = send(
+    let resp = come_back(
         &app,
         &format!("{CALLBACK_PATH}?state={s}&code=code-123&installation_id={INSTALLATION}&setup_action=install"),
     )
@@ -1022,7 +1121,7 @@ async fn an_install_on_the_users_own_account_is_kept() {
     mount_seal_key(&server, &sealed).await;
     let app = github_broker(&server, sealed.dek, &key);
     let s = state_of(ORG);
-    let resp = send(
+    let resp = come_back(
         &app,
         &format!(
             "{CALLBACK_PATH}?state={s}&code=code-123&installation_id=6161&setup_action=install"
@@ -1073,7 +1172,7 @@ async fn an_installation_the_user_cannot_reach_or_administer_another_apps_a_bad_
         mount_seal_key(&server, &sealed).await;
         let app = github_broker(&server, sealed.dek, &key);
         let s = state_of(ORG);
-        let resp = send(&app, &format!("{CALLBACK_PATH}?state={s}&{query}")).await;
+        let resp = come_back(&app, &format!("{CALLBACK_PATH}?state={s}&{query}")).await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{query}");
         assert_eq!(
             finished(&server).await,
@@ -1411,14 +1510,14 @@ async fn the_installs_app_finishes_a_sign_in_with_the_gateways_secret() {
         let gw = Some("https://gw.example");
         let back = format!("{CALLBACK_PATH}?state={}&code=c", state_of(ORG));
         let app = broker_with(&server, sealed.dek, gw, own_app(&server));
-        send(&app, &back).await;
+        come_back(&app, &back).await;
         let ended = puts(&server).await.remove(0).1;
         assert_eq!(ended["reason"].as_str(), reason);
         assert_eq!(ended["token_set"].is_object(), reason.is_none());
 
         // The install has no such app any more: the next sign-in finds another client.
         let app = broker(&server, sealed.dek, gw);
-        send(&app, &back).await;
+        come_back(&app, &back).await;
         assert_eq!(puts(&server).await[1].1["reason"], "client_refused");
     }
 }
@@ -1442,10 +1541,10 @@ async fn an_mcp_sign_in_comes_back_and_its_tokens_are_sealed_to_the_workspace() 
     let back = |iss: &str| format!("{CALLBACK_PATH}?state={}&code=code-123{iss}", state_of(ORG));
     // An answer from another authorization server, or from nobody when this one always signs: nothing is exchanged.
     for iss in ["", "&iss=https%3A%2F%2Fevil.example"] {
-        let resp = send(&app, &back(iss)).await;
+        let resp = come_back(&app, &back(iss)).await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{iss}");
     }
-    let resp = send(&app, &back(&format!("&iss={}", server.uri()))).await;
+    let resp = come_back(&app, &back(&format!("&iss={}", server.uri()))).await;
     assert_eq!(resp.status(), StatusCode::OK);
     let puts = puts(&server).await;
     assert_eq!(puts[0].1, serde_json::json!({ "reason": "provider_error" }));
@@ -1474,7 +1573,7 @@ async fn a_client_the_server_forgot_is_told_apart_from_a_bad_code() {
             state_of(ORG),
             server.uri()
         );
-        send(&app, &to).await;
+        come_back(&app, &to).await;
         assert_eq!(
             puts(&server).await[0].1,
             serde_json::json!({ "reason": reason })

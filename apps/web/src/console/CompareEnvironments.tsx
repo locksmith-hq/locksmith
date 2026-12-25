@@ -1,14 +1,12 @@
-// Comparing a project's environments, run from the Compare button on its secrets: a form asks which environments, and the
-// result (#/secrets/<project>/secrets/<env>/compare/<env>/<env>…) lists their secrets by name, one column each, so a
-// secret that production lacks is seen before a deployment finds out. Only names: nobody can read the values.
+// A project's Compare tab (#/secrets/<project>/compare): its secrets by name, one column per environment, so a secret
+// that production lacks is seen before a deployment finds out. Only names are compared: nobody can read the values.
 //
-// A difference is not an error. Some teams keep the same names everywhere, others give each environment its own, so
-// nothing is compared until someone asks, and nothing outside the result counts or warns. What an environment does
-// without on purpose is kept for the whole project.
+// A difference is not an error. Some teams keep the same names everywhere, others give each environment its own, so the
+// page only shows what differs, and nothing outside it counts or warns. Two answers are kept for the whole project: an
+// environment does without a secret on purpose, or it is left out of the comparison.
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
-import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,15 +16,15 @@ import {
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Input } from "@locksmith-hq/ui/input";
 import { Loader } from "@locksmith-hq/ui/loader";
-import { RequiredMark } from "@locksmith-hq/ui/label";
+import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { Check, ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Dropdown, Option } from "../Dropdown";
 import * as seed from "./data";
-import { Crumbs, Head, Icon, plural, warn } from "./kit";
+import { Head, Icon, plural, warn } from "./kit";
 import { send, write } from "./live";
-import { Modal, ModalBody, ModalClose, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { part } from "./page-key";
 
 /** What an environment has under a name: `empty` is a secret nobody gave a value yet. */
@@ -64,95 +62,23 @@ const lacks = (c: Cell | undefined) => c === "missing" || c === "empty";
 const DIFFERENT = "with differences";
 const ALL = "every secret";
 
-/** Asks which environments to compare, then opens the result. `from` is the environment to go back to. */
-export function CompareForm({
-  p,
-  from,
-  chosen,
-  onClose,
-}: {
-  p: seed.Project;
-  from: string;
-  chosen: string[];
-  onClose: () => void;
-}) {
-  const [picked, setPicked] = useState(chosen);
-  const envs = p.envs.filter((e) => picked.includes(e));
-  return (
-    <Modal onClose={onClose}>
-      <form
-        className="contents"
-        aria-label="Compare environments"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (envs.length < 2) return;
-          onClose();
-          location.hash = `#/secrets/${part(p.id)}/secrets/${part(from)}/compare/${envs.map(part).join("/")}`;
-        }}
-      >
-        <ModalHeader>
-          <ModalTitle>Compare environments</ModalTitle>
-          <ModalDescription>
-            See which secrets one has and another does not. Values are never compared.
-          </ModalDescription>
-        </ModalHeader>
-        <ModalBody>
-          <fieldset className="m-0 grid min-w-0 gap-3 border-0 p-0">
-            <legend className="mb-2 p-0 text-sm font-medium">
-              Environments
-              <RequiredMark />
-            </legend>
-            <div className="grid max-h-72 gap-3 overflow-y-auto">
-              {p.envs.map((e) => (
-                <label key={e} className="flex items-center gap-2.5 text-sm">
-                  <Checkbox
-                    checked={picked.includes(e)}
-                    onCheckedChange={(on) => setPicked((xs) => (on === true ? [...xs, e] : xs.filter((x) => x !== e)))}
-                  />
-                  <span className="mono">{e}</span>
-                  {p.prod.includes(e) && <Badge className="tag-prod">Production</Badge>}
-                </label>
-              ))}
-            </div>
-            {envs.length < 2 && <p className="m-0 text-[13px] text-muted-foreground">Choose at least two.</p>}
-          </fieldset>
-        </ModalBody>
-        <ModalFooter>
-          <ModalClose asChild>
-            <Button type="button" variant="outline">
-              Cancel
-            </Button>
-          </ModalClose>
-          <Button type="submit" disabled={envs.length < 2}>
-            Compare
-          </Button>
-        </ModalFooter>
-      </form>
-    </Modal>
-  );
-}
-
 export function CompareEnvironments({
   p,
-  from,
-  chosen,
   secrets,
   canAdd,
+  canManage,
 }: {
   p: seed.Project;
-  /** The environment it was run from. */
-  from: string;
-  /** The environments to compare. */
-  chosen: string[];
   secrets: seed.Secret[];
   /** Whether the viewer may add a secret to an environment, and so say that it is not needed there. */
   canAdd: (env: string) => boolean;
+  /** Whether they may leave an environment out. */
+  canManage: boolean;
 }) {
   const [marks, setMarks] = useState<seed.Comparison | null>(seed.live.on ? null : seed.comparisonOf(p));
   const [failed, setFailed] = useState("");
   const [q, setQ] = useState("");
-  const [picked, setShow] = useState(DIFFERENT);
-  const [choosing, setChoosing] = useState(false);
+  const [show, setShow] = useState(DIFFERENT);
   useEffect(() => {
     if (!seed.live.on) return;
     let on = true;
@@ -190,10 +116,22 @@ export function CompareEnvironments({
         }),
       warn,
     );
+  const include = (env: string, compared: boolean) =>
+    write(
+      (r) => r.setComparison(p.id, env, { compared }),
+      () => {
+        setShow((s) => (s === env ? DIFFERENT : s));
+        change((now) => {
+          const others = now.leftOut.filter((e) => e !== env);
+          return { ...now, leftOut: compared ? others : [...others, env] };
+        });
+        toast.success(compared ? `${env} is compared again` : `${env} is left out of the comparison`);
+      },
+      warn,
+    );
 
-  const envs = p.envs.filter((e) => chosen.includes(e));
-  // An environment that is no longer compared cannot be the filter.
-  const show = picked === ALL || envs.includes(picked) ? picked : DIFFERENT;
+  const envs = p.envs.filter((e) => !marks.leftOut.includes(e));
+  const leftOut = p.envs.filter((e) => marks.leftOut.includes(e));
   const rows = compareRows(p.id, envs, secrets, marks);
   const lacking = (e: string) => rows.filter((r) => lacks(r.cells[e])).length;
   const shown = rows.filter(
@@ -202,36 +140,49 @@ export function CompareEnvironments({
       (show === ALL || (show === DIFFERENT ? envs.some((e) => lacks(r.cells[e])) : lacks(r.cells[show]))),
   );
 
-  const trail = (
-    <Crumbs trail={[["Secrets", `#/secrets/${part(p.id)}/secrets/${part(from)}`], ["Compare environments"]]} />
+  const notCompared = leftOut.length > 0 && (
+    <div className="mb-4 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+      <span>Not compared:</span>
+      {leftOut.map((e) => (
+        <span key={e} className="inline-flex items-center gap-1">
+          <span className="mono text-foreground">{e}</span>
+          {canManage && (
+            <Button
+              variant="link"
+              size="sm"
+              type="button"
+              className="px-1"
+              aria-label={`Compare ${e}`}
+              onClick={() => include(e, true)}
+            >
+              Compare
+            </Button>
+          )}
+        </span>
+      ))}
+    </div>
   );
-  const choose = (
-    <>
-      <Button type="button" variant="outline" onClick={() => setChoosing(true)} disabled={p.envs.length < 2}>
-        Choose environments
-      </Button>
-      {choosing && (
-        <CompareForm p={p} from={from} chosen={envs.length < 2 ? p.envs : envs} onClose={() => setChoosing(false)} />
-      )}
-    </>
-  );
-  // The address names environments the project no longer has.
   if (envs.length < 2)
     return (
       <section>
-        {trail}
-        <Head title="Compare environments" />
-        <EmptyState title="Choose two environments to compare" action={choose}>
-          The ones this address names are not both in {p.id}.
+        <Head title="Compare" />
+        {notCompared}
+        <EmptyState
+          title={
+            p.envs.length < 2 ? `${p.id} needs two environments to compare` : "Fewer than two environments are compared"
+          }
+        >
+          {p.envs.length < 2
+            ? "Once it has another one, the secrets that only one of them has show here."
+            : "The others are left out, because their secrets are their own."}
         </EmptyState>
       </section>
     );
 
   return (
     <section>
-      {trail}
       <Head
-        title="Compare environments"
+        title="Compare"
         tools={
           <>
             <label className="relative flex items-center [&_svg]:pointer-events-none [&_svg]:absolute [&_svg]:left-3 [&_svg]:text-muted-foreground max-[860px]:basis-full">
@@ -256,17 +207,16 @@ export function CompareEnvironments({
             </Dropdown>
           </>
         }
-      >
-        {choose}
-      </Head>
+      />
+      {notCompared}
       {shown.length === 0 ? (
         rows.length === 0 ? (
-          <EmptyState title="No secrets in these environments yet">
-            Add one, and it shows here beside the others.
+          <EmptyState title={`No secrets in ${p.id} yet`}>
+            Add one to an environment, and it shows here beside the others.
           </EmptyState>
         ) : q.trim() ? (
           <EmptyState kind="no-results" title={`No secret here matches “${q.trim()}”`}>
-            {show === ALL ? "None of these environments has that name." : "Choose All secrets to look further."}
+            {show === ALL ? "Nothing in this project has that name." : "Choose All secrets to look further."}
           </EmptyState>
         ) : (
           <EmptyState
@@ -278,8 +228,8 @@ export function CompareEnvironments({
             }
           >
             {show === DIFFERENT
-              ? "Each of these environments has the secrets it needs."
-              : "It has every secret the others here have, or does without on purpose."}
+              ? "Every environment has the secrets it needs."
+              : "It has every secret the other environments have, or does without on purpose."}
           </EmptyState>
         )
       ) : (
@@ -295,6 +245,12 @@ export function CompareEnvironments({
                         {e}
                       </a>
                       {p.prod.includes(e) && <Badge className="tag-prod">Production</Badge>}
+                      {canManage && (
+                        <RowActions
+                          name={e}
+                          actions={[{ label: "Leave out of the comparison", run: () => include(e, false) }]}
+                        />
+                      )}
                     </span>
                     <span className="block text-xs font-normal text-muted-foreground">
                       {lacking(e) === 0 ? "Nothing missing" : `${lacking(e)} missing`}

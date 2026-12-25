@@ -1,7 +1,8 @@
 //! What a project's environments are meant to have in common, for whoever compares them.
 //!
 //! Which secrets each environment has is in the list of secrets; this holds what that list cannot say: that an
-//! environment does without a secret on purpose. Values are never compared: the server cannot read them.
+//! environment does without a secret on purpose, or is not compared at all. Values are never compared: the server cannot
+//! read them.
 //!
 //! Only a role on the project opens it. Someone given single secrets sees part of the project, so every other
 //! environment would look incomplete to them, and the names here would tell them of secrets they were not given.
@@ -25,10 +26,12 @@ use crate::project_access::ProjectRole;
 /// Names one request may change.
 const MAX_NAMES: usize = 1000;
 
-/// What one environment does without.
+/// How one environment takes part in the comparison.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct EnvironmentComparison {
     pub environment_id: Uuid,
+    /// `false`: left out, because its secrets are its own.
+    pub compared: bool,
     /// Names of the project's secrets it does without on purpose, sorted. One it has all the same is simply there.
     pub not_needed: Vec<String>,
 }
@@ -41,6 +44,8 @@ pub struct Comparison {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComparisonPatch {
+    /// Project admins only.
+    pub compared: Option<bool>,
     /// Secrets this environment does without on purpose. A name no secret of the project has is left out.
     #[serde(default)]
     pub not_needed: Vec<String>,
@@ -52,9 +57,9 @@ pub struct ComparisonPatch {
 impl ComparisonPatch {
     fn validate(&self) -> Result<(), ApiError> {
         let names = self.not_needed.len() + self.needed.len();
-        if names == 0 {
+        if self.compared.is_none() && names == 0 {
             return Err(ApiError::validation(
-                "provide `not_needed` and/or `needed` to change",
+                "provide `compared`, `not_needed` and/or `needed` to change",
             ));
         }
         if names > MAX_NAMES {
@@ -72,6 +77,7 @@ impl ComparisonPatch {
 fn from_row(r: &sql::PgRow) -> sql::Result<EnvironmentComparison> {
     Ok(EnvironmentComparison {
         environment_id: r.try_get("id")?,
+        compared: r.try_get("compared")?,
         not_needed: r.try_get("unneeded_secrets")?,
     })
 }
@@ -107,7 +113,7 @@ pub async fn get(
                 )
                 .await?;
                 let rows = sql::query(
-                    "SELECT id, unneeded_secrets FROM environments WHERE project_id = $1 ORDER BY id",
+                    "SELECT id, compared, unneeded_secrets FROM environments WHERE project_id = $1 ORDER BY id",
                 )
                 .bind(project_id)
                 .fetch_all(c)
@@ -125,7 +131,7 @@ pub async fn get(
     operation_id = "update_environment_comparison",
     tag = "environments",
     summary = "Say which differences of an environment are on purpose",
-    description = "For whoever may add a secret to the environment.",
+    description = "Names are for whoever may add a secret to the environment; `compared` is for the project's admins.",
     params(("project_id" = Uuid, Path, description = "Project id"), ("environment_id" = Uuid, Path, description = "Environment id")),
     request_body = ComparisonPatch,
     responses(
@@ -146,27 +152,36 @@ pub async fn patch(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                // Whoever may add the secret decides that it is not needed: in production, those who reach it.
-                access
-                    .require(c, project_id, ProjectRole::Developer)
-                    .await?;
-                access
-                    .require_environment_write(c, project_id, environment_id, false)
-                    .await?;
+                let names = !input.not_needed.is_empty() || !input.needed.is_empty();
+                let need = if input.compared.is_some() {
+                    ProjectRole::Admin
+                } else {
+                    ProjectRole::Developer
+                };
+                access.require(c, project_id, need).await?;
+                if names {
+                    // Whoever may add the secret decides that it is not needed: in production, those who reach it.
+                    access
+                        .require_environment_write(c, project_id, environment_id, false)
+                        .await?;
+                }
                 // Names no secret of the project has any more go with the next change, so the list stays short.
                 let row = sql::query(
-                    "UPDATE environments e SET unneeded_secrets = ARRAY( \
-                       SELECT DISTINCT n FROM unnest(e.unneeded_secrets || $3::text[]) n \
-                       WHERE n <> ALL($4::text[]) AND EXISTS ( \
+                    "UPDATE environments e SET compared = COALESCE($3, e.compared), \
+                     unneeded_secrets = CASE WHEN $6 THEN ARRAY( \
+                       SELECT DISTINCT n FROM unnest(e.unneeded_secrets || $4::text[]) n \
+                       WHERE n <> ALL($5::text[]) AND EXISTS ( \
                          SELECT 1 FROM secrets s WHERE s.project_id = e.project_id AND s.name = n) \
-                       ORDER BY n), \
+                       ORDER BY n) ELSE e.unneeded_secrets END, \
                      updated_at = now() WHERE e.id = $2 AND e.project_id = $1 \
-                     RETURNING e.id, e.unneeded_secrets",
+                     RETURNING e.id, e.compared, e.unneeded_secrets",
                 )
                 .bind(project_id)
                 .bind(environment_id)
+                .bind(input.compared)
                 .bind(input.not_needed)
                 .bind(input.needed)
+                .bind(names)
                 .fetch_optional(&mut *c)
                 .await?;
                 let saved = one(row, from_row)?;

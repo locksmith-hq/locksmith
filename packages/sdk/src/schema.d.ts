@@ -4098,7 +4098,7 @@ export interface paths {
         head?: never;
         /**
          * Say which differences of an environment are on purpose
-         * @description For whoever may add a secret to the environment.
+         * @description Names are for whoever may add a secret to the environment; `compared` is for the project's admins.
          */
         patch: operations["update_environment_comparison"];
         trace?: never;
@@ -5848,6 +5848,8 @@ export interface components {
             environments: components["schemas"]["EnvironmentComparison"][];
         };
         ComparisonPatch: {
+            /** @description Project admins only. */
+            compared?: boolean | null;
             /** @description Secrets it should have after all. */
             needed?: string[];
             /** @description Secrets this environment does without on purpose. A name no secret of the project has is left out. */
@@ -6147,8 +6149,10 @@ export interface components {
             agent_identities: boolean;
             limits: components["schemas"]["AgentLimits"] | null;
         };
-        /** @description What one environment does without. */
+        /** @description How one environment takes part in the comparison. */
         EnvironmentComparison: {
+            /** @description `false`: left out, because its secrets are its own. */
+            compared: boolean;
             environment_id: string;
             /** @description Names of the project's secrets it does without on purpose, sorted. One it has all the same is simply there. */
             not_needed: string[];

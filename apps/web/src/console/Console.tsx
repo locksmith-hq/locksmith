@@ -210,7 +210,6 @@ const ProjectEnvironments = whenShown(() => import("./ProjectEnvironments").then
 const ProjectProductionAccess = whenShown(() => import("./ProjectEnvironments").then((m) => m.ProjectProductionAccess));
 const ProjectOverview = whenShown(() => import("./ProjectOverview").then((m) => m.ProjectOverview));
 const CompareEnvironments = whenShown(() => import("./CompareEnvironments").then((m) => m.CompareEnvironments));
-const CompareForm = whenShown(() => import("./CompareEnvironments").then((m) => m.CompareForm));
 const Environments = whenShown(() => import("./Environments").then((m) => m.Environments));
 const Settings = whenShown(() => import("./Settings").then((m) => m.Settings));
 const Diagnostics = whenShown(() => import("./Diagnostics").then((m) => m.Diagnostics));
@@ -978,7 +977,10 @@ export function Console() {
             tabs.filter(([t]) => !pageFor(`${id}/${t}`) || liveReady(`${id}/${t}`)),
           ]),
         ),
-        secrets: withoutSampleOnly("secrets", seed.spaces.secrets ?? []),
+        secrets: withoutSampleOnly("secrets", seed.spaces.secrets ?? []).filter(
+          // Someone given single secrets sees part of the project: every other environment would look incomplete.
+          ([t]) => t !== "compare" || !opensByGrantOnly(scope),
+        ),
         access: seed.spaces.access ?? [],
       }
     : seed.spaces;
@@ -1631,7 +1633,6 @@ export function Console() {
                           tab={proj ? tab : undefined}
                           env={route[3]}
                           adding={route[4] === "add" ? route[5] : undefined}
-                          comparing={route[4] === "compare" ? route.slice(5) : undefined}
                         />
                       ) : (
                         <AllSecrets db={db} acl={acl} />
@@ -3708,7 +3709,6 @@ function Project({
   tab,
   env: envParam,
   adding: addName,
-  comparing,
 }: {
   db: Db;
   acl: Acl;
@@ -3717,10 +3717,7 @@ function Project({
   env?: string;
   /** The address asks for the Add secret form with this name filled in (`…/secrets/<env>/add/<name>`). */
   adding?: string;
-  /** The environments the address asks to compare (`…/secrets/<env>/compare/<env>/<env>…`). */
-  comparing?: string[];
 }) {
-  const [choosing, setChoosing] = useState(false);
   const p = seed.projects.find((x) => x.id === id);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
@@ -3794,17 +3791,14 @@ function Project({
   if (tab === "members") return <ProjectMembers acl={acl} id={id} />;
   if (tab === "environments") return <ProjectEnvironments p={p} />;
   if (tab === "production") return <ProjectProductionAccess p={p} />;
-  // Someone given single secrets sees part of the project: every environment would look incomplete to them.
-  const comparable = !opensByGrantOnly(id);
-  if (comparing && comparable)
+  if (tab === "compare" && !opensByGrantOnly(id))
     return (
       <CompareEnvironments
         key={id}
         p={p}
-        from={decodePart(envParam ?? "")}
-        chosen={comparing.map(decodePart)}
         secrets={db.secrets}
         canAdd={(e) => canEdit && !locked(e)}
+        canManage={role === "Admin"}
       />
     );
   if (tab && !["secrets", "access", "activity", "settings", "sharing"].includes(tab))
@@ -3957,19 +3951,6 @@ function Project({
           </label>
         }
       >
-        {comparable && (
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setChoosing(true)}
-            disabled={p.envs.length < 2}
-            title={p.envs.length < 2 ? "This project has one environment" : undefined}
-          >
-            <Icon name="s_layers" />
-            Compare
-          </Button>
-        )}
-        {choosing && <CompareForm p={p} from={env} chosen={p.envs} onClose={() => setChoosing(false)} />}
         <Button
           type="button"
           variant="outline"

@@ -40,19 +40,21 @@ workspace role changes. No notification rule turns that off.
 
 ## Compare environments
 
-To check before a deployment whether production lacks a secret staging has, open the project's secrets, select
-**Compare**, choose two or more environments and select **Compare** again. The result lists the secrets by name with a
-column for each environment you chose, the ones with differences first; choose **Missing in production**, or another
-environment, to see one column's gaps, or **All secrets**. **No value** marks a secret that was created and never given
-one. Only names are compared: Locksmith can't read the values, so it can't tell whether two environments share one.
+A project's **Secrets > Compare** tab lists its secrets by name with a column for each environment, so you see before a
+deployment that production lacks a secret staging has. It shows the secrets with differences first; choose **Missing in
+production**, or another environment, to see one column's gaps, or **All secrets**. **No value** marks a secret that was
+created and never given one. Only names are compared: Locksmith can't read the values, so it can't tell whether two
+environments share one.
 
-Nothing is compared until you ask, and nothing outside the result warns about a difference, because a difference is not
-always a mistake. Leave out an environment whose secrets are its own, such as a sandbox. For a single secret an
-environment does without on purpose, a debug key that production should not have, for example, choose **Not needed**: it
-stops counting as a difference for everyone in the project. Whoever may add a secret to the environment can say so, and
-take it back.
+A difference is not always a mistake, and nothing outside this tab warns about one:
 
-Users who were only given single secrets can't compare, because they don't see the rest of the project.
+- **Not needed** says an environment does without a secret on purpose, a debug key that production should not have, for
+  example. It stops counting as a difference. Whoever may add a secret to the environment can say so, and take it back.
+- **Leave out of the comparison**, in the menu beside an environment's name, is for one whose secrets are its own, such
+  as a sandbox. Project admins do this. Leave out all but one, and the project's environments are simply separate.
+
+Both hold for everyone in the project. Users who were only given single secrets don't see the tab, because they don't
+see the rest of the project.
 
 ## Restricted secrets and environments
 

@@ -3086,6 +3086,13 @@
       "ComparisonPatch": {
         "additionalProperties": false,
         "properties": {
+          "compared": {
+            "description": "Project admins only.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "needed": {
             "description": "Secrets it should have after all.",
             "items": {
@@ -3959,8 +3966,12 @@
         "type": "object"
       },
       "EnvironmentComparison": {
-        "description": "What one environment does without.",
+        "description": "How one environment takes part in the comparison.",
         "properties": {
+          "compared": {
+            "description": "`false`: left out, because its secrets are its own.",
+            "type": "boolean"
+          },
           "environment_id": {
             "type": "string"
           },
@@ -3974,6 +3985,7 @@
         },
         "required": [
           "environment_id",
+          "compared",
           "not_needed"
         ],
         "type": "object"
@@ -41407,7 +41419,7 @@
     },
     "/v1/projects/{project_id}/environments/{environment_id}/comparison": {
       "patch": {
-        "description": "For whoever may add a secret to the environment.",
+        "description": "Names are for whoever may add a secret to the environment; `compared` is for the project's admins.",
         "operationId": "update_environment_comparison",
         "parameters": [
           {

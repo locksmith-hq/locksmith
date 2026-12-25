@@ -1065,6 +1065,78 @@ async fn a_found_key_is_named_as_the_stored_secret_it_is_until_that_secret_chang
     assert_eq!(marks.asked.lock().unwrap().len(), 1);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_found_key_that_is_in_use_is_recorded_once_until_it_is_in_use_again() {
+    let (ci, marks) = Ci::matching().await;
+    let mut m = ci.w.pg.make(ci.org).await;
+    let place = m.place("shop", "development").await;
+    let (pay, copy) = (
+        m.secret(place.env, "PAY_KEY").await,
+        m.secret(place.env, "PAY_KEY_COPY").await,
+    );
+    m.version(pay, 1).await;
+    m.version(copy, 1).await;
+    let (_, handle) = ci.source("acme/api").await;
+    let token = ci.token(&handle, "acme/api", "42");
+    // Makes the key that marks belong to.
+    ci.job(&handle, &token).await.expect(StatusCode::OK);
+    let mark = async |secret: Uuid, version: i32, b: u8| {
+        ci.gateway(ci.org)
+            .put(
+                "/internal/v1/scan-marks",
+                json!({ "key_id": KEY, "items": [
+                    { "secret_id": secret, "version": version, "mark": B64.encode([b; 32]) }] }),
+            )
+            .await
+            .expect(StatusCode::NO_CONTENT);
+    };
+    let recorded = async || -> Vec<Value> {
+        let uri = "/v1/audit/events?kind=scan.stored_secret_found";
+        let page = ci.w.as_("alice").org(ci.org).get(uri).await;
+        let page = page.expect(StatusCode::OK);
+        page.body["items"].as_array().unwrap().clone()
+    };
+    let report = async || {
+        ci.sealed_report(&handle, &token, json!([found(PRINT), found(OTHER)]))
+            .await
+    };
+    mark(pay, 1, 1).await;
+    mark(copy, 1, 1).await;
+
+    // One finding is closed: it is nobody's concern any more.
+    marks.answer(&[(PRINT, None), (OTHER, None)]);
+    report().await;
+    assert!(recorded().await.is_empty());
+    ci.w.exec(
+        "UPDATE scan_findings SET state = 'resolved', reason = 'revoked' \
+         WHERE org_id = $1 AND fingerprint = decode(repeat('b', 64), 'hex')",
+        &[ci.org],
+    )
+    .await;
+    marks.answer(&[(PRINT, Some(1)), (OTHER, Some(1))]);
+    report().await;
+    let told = recorded().await;
+    assert_eq!(told.len(), 2, "{told:?}");
+    let text = json!(told).to_string();
+    assert!(!text.contains("src/main.rs") && !text.contains(&B64.encode([1; 32])));
+
+    // The next scan finds the same.
+    report().await;
+    assert_eq!(recorded().await.len(), 2);
+
+    // Both have another value, and then one gets the leaked one back.
+    m.version(pay, 2).await;
+    m.version(copy, 2).await;
+    mark(pay, 2, 2).await;
+    mark(copy, 2, 3).await;
+    report().await;
+    assert_eq!(recorded().await.len(), 2);
+    m.version(pay, 3).await;
+    mark(pay, 3, 1).await;
+    report().await;
+    assert_eq!(recorded().await.len(), 3);
+}
+
 /// Gives nobody a role on a project, so grants alone decide.
 struct NoRoles;
 

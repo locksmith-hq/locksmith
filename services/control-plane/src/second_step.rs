@@ -542,7 +542,11 @@ pub async fn proven_within(
     .await
 }
 
-/// `403` with `why` for a session that is not the console's: a token `smith login` got sits where an agent can use it.
+/// The clients of our own programs that run on a user's computer.
+const NOT_THE_CONSOLE: [&str; 2] = ["smith-cli", "locksmith-desktop"];
+
+/// `403` with `why` for a session that is not the console's: a token that `smith login` or the desktop app got sits
+/// where an agent can use it.
 /// One whose issuer does not say who it was made for passes, and still needs the code.
 pub fn from_console(
     state: &crate::app::AppState,
@@ -551,7 +555,7 @@ pub fn from_console(
 ) -> Result<(), ApiError> {
     let other = match (s.client_id.as_deref(), state.console_sessions()) {
         (Some(id), Some(console)) => id != console.client_id(),
-        (Some(id), None) => id == "smith-cli",
+        (Some(id), None) => NOT_THE_CONSOLE.contains(&id),
         (None, _) => false,
     };
     if other {

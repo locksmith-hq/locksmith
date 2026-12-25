@@ -29,7 +29,11 @@ while [ $# -gt 0 ]; do
     *) echo "usage: $0 --from <version> [--to <tag>] [--from-compose <file>] [--version-only]" >&2; exit 2 ;;
   esac
 done
-[ -n "$FROM" ] || { echo "usage: $0 --from <version> [--to <tag>] [--from-compose <file>]" >&2; exit 2; }
+[ -n "$FROM" ] || { echo "usage: $0 --from <version> [--to <tag>] [--from-compose <file>] [--version-only]" >&2; exit 2; }
+if [ "$VERSION_ONLY" = 1 ] && [ -z "$FROM_COMPOSE" ]; then
+  echo "--version-only needs --from-compose <the old release's compose.yaml>: the default is this checkout's file" >&2
+  exit 2
+fi
 # Release tags are vX.Y.Z; their images are tagged X.Y.Z.
 FROM="${FROM#v}"
 TO="${TO#v}"

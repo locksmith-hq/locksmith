@@ -7,7 +7,8 @@
 //! SHA-256 of the whole text is stored.
 //!
 //! A key is sent as `Authorization: Bearer` on the management API only: the gateway, the MCP endpoints and the sign-in
-//! routes refuse it. What it may call is [`crate::authz::key_access`].
+//! routes refuse it. What it may call is [`crate::authz::key_access`]. A service account's 15-minute token
+//! ([`crate::service_auth`]) is let in here too, as one of its keys.
 
 use std::cell::Cell;
 use std::net::IpAddr;
@@ -25,6 +26,7 @@ use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::agent_token::ServiceClaims;
 use crate::app::AppState;
 use crate::audit;
 use crate::auth::{OrgBinding, bearer};
@@ -34,6 +36,7 @@ use crate::caller::Caller;
 use crate::db::sql::{self, PgConnection, Row as _};
 use crate::notify::email::{self, Message, Tone};
 use crate::problem::{ApiError, Kind};
+use crate::service_trust::Trusted;
 
 /// What a user's key starts with.
 pub const USER_PREFIX: &str = "lsuk_";
@@ -223,9 +226,25 @@ pub fn sent(authorization: &[u8]) -> Option<&str> {
         .filter(|t| t.starts_with(USER_PREFIX) || t.starts_with(SERVICE_PREFIX))
 }
 
-/// A key that works, as it is stored.
+/// What a request that is no user's own session came with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Through {
+    Key(Uuid),
+    /// A service account's token, from signing in through this trust.
+    Trust(Uuid),
+}
+
+impl Through {
+    const fn id(self) -> Uuid {
+        match self {
+            Self::Key(id) | Self::Trust(id) => id,
+        }
+    }
+}
+
+/// A key that works, as it is stored, or a service account that signed in.
 struct Found {
-    id: Uuid,
+    through: Through,
     owner: KeyOwner,
     access: Access,
     /// A service account may change what production protects.
@@ -263,17 +282,11 @@ async fn find(
                 .fetch_optional(&mut *c)
                 .await?;
                 let Some(row) = row else { return Ok(None) };
-                let access: String = row.try_get("access")?;
+                let id: Uuid = row.try_get("id")?;
                 let found = Found {
-                    id: row.try_get("id")?,
+                    through: Through::Key(id),
                     owner: KeyOwner::of(&row)?,
-                    access: Access {
-                        levels: crate::hub_connections::levels_from(
-                            &serde_json::from_str(&access).unwrap_or_default(),
-                        ),
-                        all_projects: row.try_get("all_projects")?,
-                        agents: row.try_get("manage_agents")?,
-                    },
+                    access: access_of(&row)?,
                     production: row.try_get("production")?,
                     on: row.try_get("works")?,
                     address_ok: row.try_get("address_ok")?,
@@ -285,7 +298,7 @@ async fn find(
                          AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute' \
                               OR last_used_ip IS DISTINCT FROM $2)",
                     )
-                    .bind(found.id)
+                    .bind(id)
                     .bind(ip.map(|i| i.to_string()))
                     .execute(&mut *c)
                     .await?;
@@ -305,6 +318,56 @@ async fn find(
         .await;
     match found {
         // A key of a deleted workspace is a key that does not work.
+        Err(e) if e.kind == Kind::NotFound => Ok(None),
+        other => other,
+    }
+}
+
+/// The access columns of a row, a key's or a service account's.
+fn access_of(row: &sql::PgRow) -> sql::Result<Access> {
+    let levels: String = row.try_get("access")?;
+    Ok(Access {
+        levels: crate::hub_connections::levels_from(
+            &serde_json::from_str(&levels).unwrap_or_default(),
+        ),
+        all_projects: row.try_get("all_projects")?,
+        agents: row.try_get("manage_agents")?,
+    })
+}
+
+/// The service account a token was made for, as it is now. `None` when it or the trust it signed in through is gone.
+async fn signed_in(state: &AppState, claims: &ServiceClaims) -> Result<Option<Found>, ApiError> {
+    let (account, trust) = (claims.sub, claims.trust);
+    let found = state
+        .db()
+        .with_org(claims.org, move |c| {
+            Box::pin(async move {
+                let row = sql::query(
+                    "SELECT a.access::text AS access, a.all_projects, a.production, a.manage_agents, \
+                       a.paused_at IS NULL AS works, t.spec::text AS spec \
+                     FROM service_account_trusts t JOIN service_accounts a ON a.id = t.service_account_id \
+                     WHERE t.id = $1 AND a.id = $2",
+                )
+                .bind(trust)
+                .bind(account)
+                .fetch_optional(c)
+                .await?;
+                let Some(row) = row else { return Ok(None) };
+                let trusted: Trusted = serde_json::from_str(row.try_get("spec")?)
+                    .map_err(|e| sql::Error::Decode(e.into()))?;
+                Ok::<_, ApiError>(Some(Found {
+                    through: Through::Trust(trust),
+                    owner: KeyOwner::ServiceAccount(account),
+                    access: access_of(&row)?,
+                    // As for reading: a branch alone is no guard for production.
+                    production: row.try_get("production")? && trusted.for_production(),
+                    on: row.try_get("works")?,
+                    address_ok: true,
+                }))
+            })
+        })
+        .await;
+    match found {
         Err(e) if e.kind == Kind::NotFound => Ok(None),
         other => other,
     }
@@ -545,9 +608,36 @@ pub(crate) async fn bind(
     let found = find(state, key, ip)
         .await?
         .ok_or_else(ApiError::unauthenticated)?;
+    admit(state, parts, key.org_id, ip, found).await
+}
+
+/// Binds a request that carries a service account token, with what the account's own keys would get: its access as it is
+/// now, not as it was when the token was made. `401` once the account or the trust is gone.
+///
+/// A token from a repeated identity token is taken too: Terraform starts more than once with the same one, and no route
+/// a key may call gives out a value.
+pub(crate) async fn bind_service(
+    state: &AppState,
+    parts: &Parts,
+    claims: &ServiceClaims,
+) -> Result<OrgBinding, ApiError> {
+    let ip = crate::caller::address(state, &parts.extensions, &parts.headers);
+    let found = signed_in(state, claims)
+        .await?
+        .ok_or_else(ApiError::unauthenticated)?;
+    admit(state, parts, claims.org, ip, found).await
+}
+
+async fn admit(
+    state: &AppState,
+    parts: &Parts,
+    org_id: Uuid,
+    ip: Option<IpAddr>,
+    found: Found,
+) -> Result<OrgBinding, ApiError> {
     let user = match found.owner {
         KeyOwner::User(id) => {
-            let user = crate::users::access_in(state, id, key.org_id).await?;
+            let user = crate::users::access_in(state, id, org_id).await?;
             Some((
                 id,
                 user.role.ok_or_else(ApiError::unauthenticated)?,
@@ -572,28 +662,34 @@ pub(crate) async fn bind(
         ));
     }
     if let Some((user, ..)) = user {
-        crate::auth::network_gate(state, key.org_id, user, ip).await?;
+        crate::auth::network_gate(state, org_id, user, ip).await?;
     }
     let rule = parts.extensions.get::<Asked>().and_then(|a| a.0);
     let Some(rule) = rule else {
-        return Err(ApiError::not_with_api_key());
+        return Err(match found.through {
+            Through::Key(_) => ApiError::not_with_api_key(),
+            Through::Trust(_) => ApiError::new(
+                Kind::Forbidden,
+                "A service account cannot do this. Use the console.",
+            ),
+        });
     };
     if !found.access.allows(rule) {
         return Err(refused(rule, found.owner));
     }
     // A self-hosted install serves its one workspace only.
     if state.single_workspace().is_some()
-        && crate::install::workspace(state.db()).await? != Some(key.org_id)
+        && crate::install::workspace(state.db()).await? != Some(org_id)
     {
         return Err(ApiError::unauthenticated());
     }
     let span = tracing::Span::current();
-    span.record("org_id", tracing::field::display(key.org_id));
+    span.record("org_id", tracing::field::display(org_id));
     if let Some((user, ..)) = user {
         span.record("user_id", tracing::field::display(user));
     }
     let in_use = KeyInUse {
-        id: found.id,
+        id: found.through.id(),
         all_projects: found.access.all_projects,
         service_account: found.owner.columns().1,
     };
@@ -604,10 +700,10 @@ pub(crate) async fn bind(
             found.access.service_permissions(found.production),
         ),
     };
-    let _ = IN_USE.try_with(|k| k.set(Some(found.id)));
+    let _ = IN_USE.try_with(|k| k.set(Some(found.through)));
     let id = user.map(|(id, ..)| id);
     Ok(OrgBinding {
-        org_id: key.org_id,
+        org_id,
         role: user.map(|(_, role, _)| role),
         member: id,
         user: id,
@@ -679,14 +775,7 @@ pub(crate) async fn account_caller(
     .fetch_optional(c)
     .await?;
     let Some(row) = row else { return Ok(None) };
-    let levels: String = row.try_get("access")?;
-    let access = Access {
-        levels: crate::hub_connections::levels_from(
-            &serde_json::from_str(&levels).unwrap_or_default(),
-        ),
-        all_projects: row.try_get("all_projects")?,
-        agents: row.try_get("manage_agents")?,
-    };
+    let access = access_of(&row)?;
     let caller = crate::project_access::Caller {
         org_id,
         user: None,
@@ -719,8 +808,8 @@ pub(crate) async fn projects_of(c: &mut PgConnection, key: KeyInUse) -> sql::Res
 }
 
 tokio::task_local! {
-    /// The key the request running in this task came with, once it is known.
-    static IN_USE: Cell<Option<Uuid>>;
+    /// What the request running in this task came with, once it is known.
+    static IN_USE: Cell<Option<Through>>;
 }
 
 /// The middleware that lets [`in_use`] answer for the request it wraps.
@@ -728,8 +817,8 @@ pub async fn remember(request: Request, next: Next) -> Response {
     IN_USE.scope(Cell::new(None), next.run(request)).await
 }
 
-/// The key the running request came with, for the audit log to name.
-pub(crate) fn in_use() -> Option<Uuid> {
+/// The key the running request came with, or the trust its account signed in through, for the audit log to name.
+pub(crate) fn in_use() -> Option<Through> {
     IN_USE.try_with(Cell::get).ok().flatten()
 }
 

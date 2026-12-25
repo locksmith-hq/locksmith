@@ -72,8 +72,13 @@ table above, for all projects or for chosen ones. Changing the access counts fro
 - Its keys last a year unless you choose less, and it can have 10. Setting a limit for users' keys, or turning them off,
   does not change them.
 
+A CI job, a server or Terraform needs no key when its platform gives it an identity token. Add an OIDC trust to the
+account, and the job trades its identity token for a 15-minute one that does what the account's keys do. On GitHub,
+only a trust that names an environment changes secrets in production: a branch alone is not enough. The trust also
+lets the job [read the secrets](../secrets/run-with-secrets.md) the account was given, which no key can.
+
 Making a key and changing the access need a 2FA code. The activity shows the service account, and which of its keys was
-used.
+used, or which trust it signed in through.
 
 ## How long a key lasts
 

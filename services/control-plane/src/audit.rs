@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use tracing::Instrument;
 use uuid::Uuid;
 
-use crate::api_keys::KeyOwner;
+use crate::api_keys::{KeyOwner, Through};
 use crate::db::sql::{self, PgConnection};
 
 /// The actor of admin requests while the org binding is the dev-only header: it names no user.
@@ -70,10 +70,13 @@ pub async fn append(
     );
     // audit.append (ls-flows): every failed append alerts.
     let flow = span.in_scope(|| ls_flows::catalog::AUDIT_APPEND.start());
-    // Done with an API key: the event says which, beside its user.
-    let through = crate::api_keys::in_use().map(|key| {
+    // Done with an API key, or by a service account that signed in: the event says with which key or through which trust.
+    let through = crate::api_keys::in_use().map(|through| {
         let mut event = event.clone();
-        event.attrs = event.attrs.id(attr::VIA_KEY_ID, key);
+        event.attrs = match through {
+            Through::Key(id) => event.attrs.id(attr::VIA_KEY_ID, id),
+            Through::Trust(id) => event.attrs.id(attr::VIA_TRUST_ID, id),
+        };
         event
     });
     let appended = match append_in_tx(c, org_id, through.as_ref().unwrap_or(event))

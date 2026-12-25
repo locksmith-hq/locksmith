@@ -6,7 +6,7 @@ mod common;
 use axum::http::{Method, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use common::people::{Reply, World};
+use common::people::{Call, Reply, World};
 use ls_control_plane::agent_token::{AgentTokenSigner, ServiceClaims, verify, verify_service};
 use ls_control_plane::app::AgentOAuth;
 use ls_control_plane::auth::external::{DEFAULT_MAX_LIFETIME, ExternalVerifier};
@@ -150,6 +150,29 @@ impl Setup {
     async fn sign_in(&self, handle: &Value, token: &str) -> Reply {
         let body = json!({ "trust": handle, "token": token });
         self.w.anonymous().post(SIGN_IN, body).await
+    }
+
+    /// The token a job gets through `trust`.
+    async fn token(&self, trust: &Value, changes: Value) -> String {
+        let r = self
+            .sign_in(&trust["handle"], &self.identity(changes))
+            .await
+            .expect(StatusCode::OK);
+        r.body["access_token"].as_str().unwrap().to_owned()
+    }
+
+    fn with(&self, token: &str) -> Call<'_> {
+        self.w
+            .anonymous()
+            .header("authorization", &format!("Bearer {token}"))
+    }
+
+    /// Alice sets what the account may do.
+    async fn access(&self, access: Value) {
+        let url = format!("{URL}/{}/access", self.account);
+        self.call("alice", Method::PUT, &url, Some(access))
+            .await
+            .expect(StatusCode::OK);
     }
 
     async fn last_refusal(&self) -> Value {
@@ -410,23 +433,142 @@ async fn every_refusal_looks_the_same_and_its_reason_is_in_the_audit_log() {
     assert!(r.status.is_client_error() && r.status != StatusCode::UNAUTHORIZED);
 }
 
-/// The token is not a way into the API yet: no route takes it.
+/// On the management routes the token does what the account's API keys do: nothing until an admin gives the account
+/// access, and never a user's own things, another key or a way in.
 #[tokio::test]
-async fn the_token_opens_no_other_route() {
+async fn the_token_manages_what_the_account_may_and_the_log_names_its_trust() {
     let s = Setup::new().await;
     let trust = s.trust(production()).await;
-    let r = s.sign_in(&trust["handle"], &s.identity(json!({}))).await;
-    let token = r.expect(StatusCode::OK).body["access_token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    for url in [URL, "/v1/projects", "/v1/agents", "/v1/audit/events"] {
-        s.w.anonymous()
-            .header("authorization", &format!("Bearer {token}"))
-            .org(s.org)
-            .get(url)
+    let token = s.token(&trust, json!({ "jti": "one" })).await;
+    let get = async |url: &str| s.with(&token).get(url).await.status;
+    for url in ["/v1/projects", "/v1/agents", "/v1/audit/events"] {
+        assert_eq!(get(url).await, StatusCode::FORBIDDEN, "{url}");
+    }
+    s.access(
+        json!({ "access": { "projects": "change", "secrets": "change" }, "all_projects": true }),
+    )
+    .await;
+    // What it may do is read now, so the token it already has can.
+    let made = s
+        .with(&token)
+        .post("/v1/projects", json!({ "name": "shop" }))
+        .await
+        .expect(StatusCode::CREATED);
+    let one = format!("/v1/projects/{}", made.body["id"].as_str().unwrap());
+    assert_eq!(get(&one).await, StatusCode::OK);
+    assert_eq!(get("/v1/agents").await, StatusCode::FORBIDDEN);
+    // Terraform starts more than once with one identity token.
+    let again = s.token(&trust, json!({ "jti": "one" })).await;
+    s.with(&again).get(&one).await.expect(StatusCode::OK);
+
+    let ledger = s.w.ledger(s.org).await;
+    let done = ledger.iter().find(|e| e.0 == "project.created").unwrap();
+    let through = s.w.internal_id(trust["id"].as_str().unwrap()).await;
+    let account = s.w.internal_id(&s.account).await.to_string();
+    assert!(done.1.contains(&account), "{}", done.1);
+    let attrs: Value = serde_json::from_str(&done.3).unwrap();
+    assert_eq!(attrs["via_trust_id"]["id"], through.to_string());
+    assert!(attrs.get("via_key_id").is_none(), "{attrs}");
+
+    let account = format!("{URL}/{}", s.account);
+    let refused = [
+        (Method::GET, "/v1/me".to_owned(), None),
+        (Method::GET, account.clone(), None),
+        (
+            Method::POST,
+            format!("{account}/api-keys"),
+            Some(json!({ "name": "more" })),
+        ),
+        (Method::POST, s.trusts(), Some(production())),
+        (
+            Method::PUT,
+            format!("{account}/access"),
+            Some(json!({ "access": { "agent_access": "change" }, "all_projects": true })),
+        ),
+    ];
+    for (verb, url, body) in refused {
+        let r = s.with(&token).send(verb, &url, body).await;
+        assert!(
+            [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN].contains(&r.status),
+            "{url}: {}",
+            r.status
+        );
+    }
+    let r = s.with(&token).get("/v1/api-keys/current").await;
+    r.expect(StatusCode::NOT_FOUND);
+
+    // It names its own workspace, whatever a header says.
+    let other = s.w.person("carol").await.org;
+    s.with(&token)
+        .org(other)
+        .get(&one)
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_token_stops_managing_when_the_account_is_paused_or_its_trust_or_itself_is_gone() {
+    let s = Setup::new().await;
+    s.access(json!({ "access": { "projects": "view" }, "all_projects": true }))
+        .await;
+    let (first, second) = (s.trust(production()).await, s.trust(production()).await);
+    let (one, two) = (
+        s.token(&first, json!({})).await,
+        s.token(&second, json!({})).await,
+    );
+    let get = async |token: &str| s.with(token).get("/v1/projects").await;
+    get(&one).await.expect(StatusCode::OK);
+    get(&two).await.expect(StatusCode::OK);
+
+    let trust = format!("{}/{}", s.trusts(), first["id"].as_str().unwrap());
+    s.call("alice", Method::DELETE, &trust, None)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    get(&one).await.expect(StatusCode::UNAUTHORIZED);
+
+    let pause = format!("{URL}/{}/pause", s.account);
+    s.call("alice", Method::PUT, &pause, None)
+        .await
+        .expect(StatusCode::OK);
+    let r = get(&two).await.expect(StatusCode::FORBIDDEN);
+    assert!(r.text.contains("paused"), "{}", r.text);
+    s.call("alice", Method::DELETE, &pause, None)
+        .await
+        .expect(StatusCode::OK);
+    get(&two).await.expect(StatusCode::OK);
+
+    let account = format!("{URL}/{}", s.account);
+    s.call("alice", Method::DELETE, &account, None)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    get(&two).await.expect(StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_branch_alone_changes_nothing_in_production() {
+    let s = Setup::new().await;
+    s.access(
+        json!({ "access": { "secrets": "change" }, "all_projects": true, "production": true }),
+    )
+    .await;
+    let mut m = s.w.pg.make(s.org).await;
+    let place = m.place("shop", "dev").await;
+    let live = m.production(place.project, "live").await;
+    let project = s.w.public_id("projects", place.project).await;
+    let branch = json!({ "platform": "github", "repository": "acme/shop", "repository_id": "42", "branch": "main" });
+    let (guarded, branch) = (s.trust(production()).await, s.trust(branch).await);
+    for (trust, env, name, expected) in [
+        (&branch, place.env, "A", StatusCode::CREATED),
+        (&branch, live, "B", StatusCode::FORBIDDEN),
+        (&guarded, live, "C", StatusCode::CREATED),
+    ] {
+        let token = s.token(trust, json!({})).await;
+        let env = s.w.public_id("environments", env).await;
+        let url = format!("/v1/projects/{project}/environments/{env}/secrets");
+        s.with(&token)
+            .post(&url, json!({ "name": name }))
             .await
-            .expect(StatusCode::UNAUTHORIZED);
+            .expect(expected);
     }
 }
 

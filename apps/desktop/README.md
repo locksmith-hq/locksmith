@@ -33,4 +33,6 @@ Rust tells the window `live` (the topics that changed; none means read everythin
 - `just desktop-package` builds the packages for this computer: a `.deb` and an `.rpm`, or `Locksmith.app` and a
   `.dmg`. They carry `smith` and `locksmith-mcp`, and on Linux the files polkit needs. They are not signed by Apple and
   not part of a release yet.
+  `locksmithd` is left out on purpose: it keeps secrets on the computer, which this app never does. The hooks and the MCP
+  server's workspace tools work without it; `install.sh` installs it for the commands that need it.
 - `npm test` here, and `just desktop-test` for the Rust side.

@@ -1,0 +1,238 @@
+//! `smith scan --report` in a GitHub Actions job, against a stub runner and a mock server: what is sent, that the key is
+//! not, and when the job passes.
+mod common;
+
+use common::{Home, Repo, github};
+use serde_json::{Value, json};
+use std::process::Output;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const SOURCE: &str = "lscan_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const IDENTITY: &str = "eyJhbGciOiJSUzI1NiJ9.EXTERNAL_CANARY_0123456789.EXTSIG_CANARY";
+
+/// A key-shaped string, a different one for each letter.
+fn key(letter: char) -> String {
+    github(&letter.to_string().repeat(30))
+}
+
+struct Ci {
+    home: Home,
+    repo: Repo,
+    server: MockServer,
+}
+
+impl Ci {
+    /// A server that knows the source and answers each report with `reported`.
+    async fn new(settings: Value, reported: ResponseTemplate) -> Self {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/idtoken"))
+            .and(query_param("audience", SOURCE))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": IDENTITY })))
+            .mount(&server)
+            .await;
+        let mut job = json!({ "fingerprint_key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=" });
+        for (k, v) in settings.as_object().unwrap() {
+            job[k] = v.clone();
+        }
+        Mock::given(method("POST"))
+            .and(path("/v1/scan/jobs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(job))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/scan/reports"))
+            .respond_with(reported)
+            .mount(&server)
+            .await;
+        Self {
+            home: Home::new(),
+            repo: Repo::new(),
+            server,
+        }
+    }
+
+    fn commit(&self, file: &str, text: &str) -> String {
+        self.repo.write(file, text);
+        self.repo.git(&["add", "-A"]);
+        self.repo.git(&["commit", "-q", "-m", "x"]);
+        let head = self.repo.git(&["rev-parse", "HEAD"]).stdout;
+        String::from_utf8(head).unwrap().trim().to_owned()
+    }
+
+    async fn scan(&self, how: &[&str], identity: bool) -> Output {
+        let uri = self.server.uri();
+        let mut args = vec!["scan", "--report", SOURCE, "--control-plane-url", &uri];
+        args.extend_from_slice(how);
+        let mut c = self.home.cmd(&args);
+        c.current_dir(&self.repo.0)
+            .env_remove("ACTIONS_ID_TOKEN_REQUEST_URL")
+            .env_remove("ACTIONS_ID_TOKEN_REQUEST_TOKEN");
+        if identity {
+            c.env("ACTIONS_ID_TOKEN_REQUEST_URL", format!("{uri}/idtoken?v=2"))
+                .env("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "runner");
+        }
+        tokio::task::spawn_blocking(move || c.spawn().unwrap().wait_with_output().unwrap())
+            .await
+            .unwrap()
+    }
+
+    /// The bodies sent to `/v1/scan/reports`.
+    async fn reports(&self) -> Vec<Value> {
+        self.server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path() == "/v1/scan/reports")
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect()
+    }
+}
+
+fn ok(body: Value) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(body)
+}
+
+fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_reports_each_key_once_and_never_the_key() {
+    let ci = Ci::new(
+        json!({ "ignore_paths": ["fixtures/"] }),
+        ok(json!({ "new": 2, "open": 2, "closed": [] })),
+    )
+    .await;
+    let first = ci.commit("a.txt", &format!("one\nt = {}\n", key('A')));
+    ci.commit("b.txt", &format!("t = {}\nu = {}\n", key('A'), key('B')));
+    ci.commit("fixtures/c.txt", &format!("t = {}\n", key('C')));
+
+    let o = ci.scan(&["--history"], true).await;
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).contains("2 new, 2 open"), "{}", err(&o));
+
+    let sent = ci.reports().await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        (&sent[0]["source"], &sent[0]["token"]),
+        (&json!(SOURCE), &json!(IDENTITY))
+    );
+    let findings = sent[0]["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    // The place it was first in, however many hold it now.
+    assert_eq!(
+        (
+            &findings[0]["path"],
+            &findings[0]["line"],
+            &findings[0]["commit"],
+            &findings[0]["places"]
+        ),
+        (&json!("a.txt"), &json!(2), &json!(first), &json!(2))
+    );
+    assert_eq!(findings[0]["confidence"], "high");
+    assert_ne!(findings[0]["fingerprint"], findings[1]["fingerprint"]);
+    let all = format!("{sent:?}{}{}", String::from_utf8_lossy(&o.stdout), err(&o));
+    for k in ['A', 'B', 'C'] {
+        assert!(!all.contains(&key(k)));
+    }
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("fixtures"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finding_a_user_closed_does_not_fail_the_job() {
+    let ci = Ci::new(json!({}), ok(json!({ "new": 1, "open": 1 }))).await;
+    ci.commit("a.txt", &format!("t = {}\n", key('A')));
+    assert_eq!(ci.scan(&[], true).await.status.code(), Some(1));
+    let print = ci.reports().await[0]["findings"][0]["fingerprint"].clone();
+
+    let ci = Ci::new(
+        json!({}),
+        ok(json!({ "new": 0, "open": 0, "closed": [print] })),
+    )
+    .await;
+    ci.commit("a.txt", &format!("t = {}\n", key('A')));
+    let o = ci.scan(&[], true).await;
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(o.stdout.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_whole_scan_says_that_a_repository_is_clean() {
+    let ci = Ci::new(json!({}), ok(json!({ "new": 0, "open": 0, "closed": [] }))).await;
+    let start = ci.commit("a.txt", "one\n");
+    ci.commit("a.txt", "two\n");
+    let o = ci.scan(&["--since", &start], true).await;
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(ci.server.received_requests().await.unwrap().is_empty());
+
+    let o = ci.scan(&["--history"], true).await;
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert_eq!(ci.reports().await[0]["findings"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_that_cannot_report_still_finds_keys() {
+    let ci = Ci::new(json!({}), ResponseTemplate::new(503)).await;
+    ci.commit("a.txt", "one\n");
+    // A clean repository does not fail because the server is down.
+    let o = ci.scan(&["--history"], true).await;
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(err(&o).contains("not reported"), "{}", err(&o));
+
+    ci.commit("a.txt", &format!("t = {}\n", key('A')));
+    // A pull request from a fork gets no identity.
+    for identity in [true, false] {
+        let o = ci.scan(&["--history"], identity).await;
+        assert_eq!(o.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&o.stdout).contains("a.txt:1: github-token"));
+        assert!(err(&o).contains("not reported"), "{}", err(&o));
+        assert_eq!(err(&o).contains("fork"), !identity, "{}", err(&o));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_source_the_server_refuses_fails_the_job_and_says_what_to_do() {
+    for (status, says) in [
+        (401, "copy the workflow again"),
+        (403, "another repository"),
+        (409, "leave paths out"),
+        (400, "different versions"),
+    ] {
+        let ci = Ci::new(json!({}), ResponseTemplate::new(status)).await;
+        ci.commit("a.txt", "one\n");
+        let o = ci.scan(&["--history"], true).await;
+        assert!(!o.status.success());
+        assert!(err(&o).contains(says), "{status}: {}", err(&o));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_what_is_shown_is_reported_at_its_surest() {
+    let ci = Ci::new(json!({}), ok(json!({ "new": 1, "open": 1 }))).await;
+    let line = |v: &str| format!("billing_api_key = \"{v}\"\n");
+    let (used, sample) = (
+        format!("{}{}", "Vb7Qp2xLzT", "9dKe3MwR5s"),
+        format!("{}{}", "kT4mZq8Wn2", "Lx6RvB9cYp"),
+    );
+    ci.commit("app.py", &line(&used));
+    ci.commit("tests/a.py", &(line(&used) + &line(&sample)));
+
+    ci.scan(&[], true).await;
+    ci.scan(&["--confidence", "low"], true).await;
+    let sent = ci.reports().await;
+    let of = |report: &Value| -> Vec<(Value, Value)> {
+        let findings = report["findings"].as_array().unwrap();
+        findings
+            .iter()
+            .map(|f| (f["confidence"].clone(), f["places"].clone()))
+            .collect()
+    };
+    assert_eq!(of(&sent[0]), [(json!("medium"), json!(1))]);
+    assert_eq!(
+        of(&sent[1]),
+        [(json!("medium"), json!(2)), (json!("low"), json!(1))]
+    );
+}

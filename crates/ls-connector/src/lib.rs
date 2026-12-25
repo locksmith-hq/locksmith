@@ -27,6 +27,8 @@ use zeroize::{Zeroize, Zeroizing};
 
 mod workload;
 pub use workload::*;
+mod scan;
+pub use scan::*;
 pub mod mcp;
 
 /// Environment variable holding the enrollment secret (alternative to stdin).
@@ -264,13 +266,15 @@ pub fn parse_endpoint(raw: &str) -> Result<String> {
 /// body's hash on a POST; a self-hosted API ignores the header.
 pub(crate) fn body_sha256(body: &[u8]) -> String {
     use sha2::Digest as _;
+    hex(&sha2::Sha256::digest(body))
+}
+
+fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
-    sha2::Sha256::digest(body)
-        .iter()
-        .fold(String::with_capacity(64), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        })
+    bytes.iter().fold(String::with_capacity(64), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
 }
 
 fn client() -> Result<reqwest::blocking::Client> {

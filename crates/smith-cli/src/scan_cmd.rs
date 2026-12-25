@@ -10,11 +10,12 @@ use ls_hooks::rules::Confidence;
 use ls_ipc::{Client, Request, Response};
 use ls_redact::{Redactor, Secret};
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use zeroize::Zeroizing;
 
 /// Larger files are skipped (same bound as the daemon's `scan_path`).
 const MAX_FILE: usize = 2 << 20;
@@ -70,6 +71,19 @@ pub struct ScanArgs {
     /// How sure a finding must be. A vault value is always shown.
     #[arg(long, value_enum, default_value = "medium", value_name = "LEVEL")]
     pub confidence: Least,
+    /// In a GitHub Actions job of a repository added under Security > Sources: tell the workspace where keys were found,
+    /// never the keys (the source's handle, `lscan_...`). The vault is not opened. A scan of new commits that finds
+    /// nothing sends nothing.
+    #[arg(
+        long,
+        value_name = "SOURCE",
+        conflicts_with_all = ["staged", "path"],
+        requires = "control_plane_url"
+    )]
+    pub report: Option<String>,
+    /// The server to report to (`https`, or `http` on loopback only).
+    #[arg(long, env = ls_connector::CONTROL_PLANE_ENV)]
+    pub control_plane_url: Option<String>,
     /// File or directory to scan (default: the current directory).
     pub path: Option<PathBuf>,
 }
@@ -85,6 +99,15 @@ pub struct Finding {
     pub confidence: Confidence,
     /// The commit that added it, when commits were scanned.
     pub commit: Option<String>,
+}
+
+/// A finding with what was found. Only a fingerprint of it, made for the workspace, leaves this process. No `Debug`.
+struct Found {
+    finding: Finding,
+    /// From the top of the repository.
+    within: String,
+    /// Empty for a vault value: those are never reported.
+    value: Zeroizing<Vec<u8>>,
 }
 
 pub(crate) enum Source {
@@ -252,23 +275,39 @@ fn placeholder(text: &[u8], at: &Range<usize>) -> bool {
     .any(|w| tok.contains(w))
 }
 
+/// What was found, the same wherever it stands. The rule for private keys matches only the start of one, which many keys
+/// share, and the lines of a key may be written with `\n` in place of each line break.
+fn value(rule: &str, text: &str, at: &Range<usize>) -> Zeroizing<Vec<u8>> {
+    if rule != "private-key" {
+        return Zeroizing::new(text.as_bytes()[at.clone()].to_vec());
+    }
+    let rest = &text[at.start..];
+    let end = rest.find("-----END").unwrap_or(at.len());
+    let whole = Zeroizing::new(rest[..end].replace("\\n", ""));
+    Zeroizing::new(whole.bytes().filter(|b| !b.is_ascii_whitespace()).collect())
+}
+
 /// Findings of one file, their lines counted from 1. `within`: the path from the folder of the ignore file.
-fn scan_bytes(src: &mut Source, ignore: &Ignore, within: &str, data: &[u8]) -> Vec<Finding> {
+fn scan_bytes(src: &mut Source, ignore: &Ignore, within: &str, data: &[u8]) -> Vec<Found> {
     if !scannable(data) {
         return vec![];
     }
-    let finding = |line, name: &str, vault, confidence| Finding {
-        path: within.into(),
-        line,
-        name: name.into(),
-        vault,
-        confidence,
-        commit: None,
+    let found = |line, name: &str, vault, confidence, value| Found {
+        finding: Finding {
+            path: within.into(),
+            line,
+            name: name.into(),
+            vault,
+            confidence,
+            commit: None,
+        },
+        within: within.into(),
+        value,
     };
     let mut out: Vec<_> = src
         .vault_hits(data)
         .into_iter()
-        .map(|(line, name)| finding(line, &name, true, Confidence::High))
+        .map(|(line, name)| found(line, &name, true, Confidence::High, Zeroizing::default()))
         .collect();
     let text = String::from_utf8_lossy(data);
     for hit in ls_hooks::rules::find(within, &text) {
@@ -277,11 +316,12 @@ fn scan_bytes(src: &mut Source, ignore: &Ignore, within: &str, data: &[u8]) -> V
         {
             continue;
         }
-        out.push(finding(
+        out.push(found(
             line_of(text.as_bytes(), hit.at.start),
             hit.rule,
             false,
             hit.confidence,
+            value(hit.rule, &text, &hit.at),
         ));
     }
     out
@@ -289,25 +329,31 @@ fn scan_bytes(src: &mut Source, ignore: &Ignore, within: &str, data: &[u8]) -> V
 
 /// What commits added. One key in one file is one finding, at the commit that first added it: a line that only moved
 /// would otherwise be found again in every commit that moved it.
-fn scan_commits(src: &mut Source, dir: &Path, since: Option<&str>) -> Result<Vec<Finding>, Fail> {
+fn scan_commits(src: &mut Source, dir: &Path, since: Option<&str>) -> Result<Vec<Found>, Fail> {
     let commits = scan_history::commits(dir, since)?;
     let ignore = Ignore::load(&top(dir).unwrap_or_else(|| dir.to_owned()));
     let hasher = RandomState::new();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     scan_history::read(dir, &commits, MAX_FILE, |added| {
-        for mut f in scan_bytes(src, &ignore, &added.path, &added.text) {
+        for mut found in scan_bytes(src, &ignore, &added.path, &added.text) {
+            let f = &mut found.finding;
             let at = f.line.saturating_sub(1);
-            // The line is kept only as a number made with a key of this run.
+            // What was found is kept only as a number made with a key of this run.
             let line = added
                 .text
                 .split(|b| *b == b'\n')
                 .nth(at)
                 .unwrap_or_default();
-            if seen.insert(hasher.hash_one((&f.path, &f.name, line.trim_ascii()))) {
+            let what = if found.value.is_empty() {
+                line.trim_ascii()
+            } else {
+                found.value.as_slice()
+            };
+            if seen.insert(hasher.hash_one((&f.path, &f.name, what))) {
                 f.line = added.lines.get(at).copied().unwrap_or(0);
                 f.commit = Some(added.commit.clone());
-                out.push(f);
+                out.push(found);
             }
         }
     })?;
@@ -354,8 +400,62 @@ fn walk(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Reports `found` to the workspace and takes out what it leaves out or a user closed there. The outer error is one the
+/// owner of the workflow has to fix; the inner one says why nothing was reported, and the scan stands without it.
+fn report(
+    server: &str,
+    source: &str,
+    found: &mut Vec<Found>,
+) -> Result<Result<ls_connector::ScanReported, String>, Fail> {
+    let later = |e: ls_connector::Error| match e.kind {
+        ls_connector::ErrorKind::Usage => Err(Fail::from(e)),
+        ls_connector::ErrorKind::Failure => Ok(Err(e.message)),
+    };
+    let job = match ls_connector::scan_job(server, source) {
+        Ok(job) => job,
+        Err(e) => return later(e),
+    };
+    let ignore = Ignore::paths(&job.ignore_paths);
+    found.retain(|f| {
+        !job.rules_off.contains(&f.finding.name) && !ignore.covers(&f.within, &f.finding.name)
+    });
+    let prints: Vec<String> = found.iter().map(|f| job.fingerprint(&f.value)).collect();
+    let mut keys: Vec<ls_connector::ScanFinding> = Vec::new();
+    let mut known: HashMap<&str, usize> = HashMap::new();
+    let mut surest: Vec<Confidence> = Vec::new();
+    for (f, print) in found.iter().zip(&prints) {
+        if let Some(at) = known.get(print.as_str()) {
+            keys[*at].places += 1;
+            // Named by its surest place: a key in a test can be in use elsewhere.
+            if f.finding.confidence > surest[*at] {
+                surest[*at] = f.finding.confidence;
+                keys[*at].confidence = word(f.finding.confidence);
+            }
+            continue;
+        }
+        known.insert(print, keys.len());
+        surest.push(f.finding.confidence);
+        keys.push(ls_connector::ScanFinding {
+            fingerprint: print.clone(),
+            rule: f.finding.name.clone(),
+            path: f.within.clone(),
+            line: f.finding.line,
+            commit: f.finding.commit.clone(),
+            places: 1,
+            confidence: word(f.finding.confidence),
+        });
+    }
+    let reported = match ls_connector::scan_report(server, source, &keys) {
+        Ok(r) => r,
+        Err(e) => return later(e),
+    };
+    let mut prints = prints.iter();
+    found.retain(|_| prints.next().is_some_and(|p| !reported.closed.contains(p)));
+    Ok(Ok(reported))
+}
+
 pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
-    let mut src = source(o, a.no_vault)?;
+    let mut src = source(o, a.no_vault || a.report.is_some())?;
     let mut found = Vec::new();
     if a.history || a.since.is_some() {
         found = scan_commits(&mut src, Path::new("."), a.since.as_deref())?;
@@ -417,18 +517,32 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
             found.extend(
                 scan_bytes(&mut src, &ignore, &within, &data)
                     .into_iter()
-                    .map(|f| Finding {
-                        path: shown.to_string(),
-                        ..f
+                    .map(|mut f| {
+                        f.finding.path = shown.to_string();
+                        f
                     }),
             );
         }
     }
+    let all = found.len();
+    found.retain(|f| a.confidence.shows(f.finding.confidence));
+    let hidden = all - found.len();
+    // A scan of new commits that finds nothing changes nothing the workspace knows.
+    let new_commits = a.since.is_some();
+    let mut reported = None;
+    let mut refused = None;
+    if let (Some(source), Some(server)) = (&a.report, &a.control_plane_url)
+        && !(new_commits && found.is_empty())
+    {
+        match report(server, source, &mut found) {
+            Ok(Ok(r)) => reported = Some(r),
+            Ok(Err(why)) => eprintln!("smith: not reported: {why}"),
+            Err(e) => refused = Some(e),
+        }
+    }
+    let mut found: Vec<Finding> = found.into_iter().map(|f| f.finding).collect();
     found.sort();
     found.dedup();
-    let all = found.len();
-    found.retain(|f| a.confidence.shows(f.confidence));
-    let hidden = all - found.len();
     if o.json {
         let rows: Vec<_> = found
             .iter()
@@ -444,10 +558,15 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
                 row
             })
             .collect();
-        println!(
-            "{}",
-            json!({ "clean": found.is_empty(), "findings": rows, "hidden": hidden })
-        );
+        let mut answer = json!({ "clean": found.is_empty(), "findings": rows, "hidden": hidden });
+        if a.report.is_some() {
+            answer["reported"] = json!(
+                reported
+                    .as_ref()
+                    .map(|r| json!({ "new": r.new, "open": r.open }))
+            );
+        }
+        println!("{answer}");
     } else {
         for f in &found {
             let commit = f
@@ -474,6 +593,15 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
             );
         }
     }
+    if let Some(r) = reported.filter(|_| !o.json) {
+        eprintln!(
+            "smith: reported to the workspace: {} new, {} open in this repository",
+            r.new, r.open
+        );
+    }
+    if let Some(e) = refused {
+        return Err(e);
+    }
     Ok(if found.is_empty() {
         ExitCode::Ok
     } else {
@@ -483,7 +611,25 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
 
 #[cfg(test)]
 mod tests {
-    use super::placeholder;
+    use super::{placeholder, value};
+
+    #[test]
+    fn a_private_key_is_the_whole_of_it_however_it_is_written() {
+        let start = concat!("-----BEGIN PRIV", "ATE KEY-----");
+        let end = concat!("-----END PRIV", "ATE KEY-----");
+        let same = "M".repeat(64);
+        let of = |text: String| {
+            let hit = ls_hooks::rules::find("a", &text).remove(0);
+            assert_eq!(hit.rule, "private-key");
+            value(hit.rule, &text, &hit.at)
+        };
+        let file = of(format!("{start}\n{same}\nfirst\n{end}\n"));
+        assert_eq!(
+            *file,
+            *of(format!("K=\"{start}\\n{same}\\nfirst\\n{end}\""))
+        );
+        assert_ne!(*file, *of(format!("{start}\n{same}\nsecond\n{end}\n")));
+    }
 
     #[test]
     fn a_placeholder_is_looked_for_in_the_secret_not_around_it() {

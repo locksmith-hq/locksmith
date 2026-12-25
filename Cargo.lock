@@ -3211,6 +3211,7 @@ name = "ls-connector"
 version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
+ "hmac 0.13.0",
  "ls-core",
  "ls-http",
  "ls-platform",

@@ -1,0 +1,240 @@
+//! `smith scan --report`: a CI job tells the workspace where its scan found keys (`POST /v1/scan/jobs` and
+//! `/v1/scan/reports`). A key never leaves the job: what is sent in its place is [`fingerprint`].
+//!
+//! The job proves which repository it is with the runner's OIDC token, asked for with the source's handle as the
+//! audience. A [`ErrorKind::Usage`] error is one the owner of the workflow has to fix; any other may pass by itself.
+
+use super::*;
+use hmac::{Hmac, KeyInit as _, Mac as _};
+
+/// The most findings of one request, and the most bytes of them: the API takes bodies up to 100 KB, token included.
+const MAX_FINDINGS: usize = 250;
+const MAX_BYTES: usize = 64 * 1024;
+
+/// What the workspace wants this repository scanned with. No `Debug`.
+pub struct ScanJob {
+    key: Zeroizing<Vec<u8>>,
+    pub rules_off: Vec<String>,
+    pub ignore_paths: Vec<String>,
+}
+
+/// One key: where it was found first, and in how many places it is.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct ScanFinding {
+    pub fingerprint: String,
+    pub rule: String,
+    pub path: String,
+    pub line: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    pub places: usize,
+    /// How sure the scan was: `high`, `medium` or `low`.
+    pub confidence: &'static str,
+}
+
+#[derive(Deserialize, Default)]
+pub struct ScanReported {
+    /// How many of them the workspace did not know.
+    pub new: u64,
+    /// How many findings of the repository are open.
+    pub open: u64,
+    /// Fingerprints of this report that a user closed.
+    #[serde(default)]
+    pub closed: Vec<String>,
+}
+
+impl ScanJob {
+    /// HMAC-SHA-256 of a key that was found: the same key gives the same one in this repository only.
+    pub fn fingerprint(&self, found: &[u8]) -> String {
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&self.key)
+            .unwrap_or_else(|_| unreachable!("HMAC takes a key of any length"));
+        mac.update(found);
+        hex(&mac.finalize().into_bytes())
+    }
+}
+
+/// The runner's identity token for `source`.
+fn identity(source: &str) -> Result<SecretString> {
+    let var = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let (Some(url), Some(token)) = (var(GITHUB_REQUEST_URL_ENV), var(GITHUB_REQUEST_TOKEN_ENV))
+    else {
+        return Err(fail(
+            "this job has no identity token: it runs for a pull request from a fork, or `permissions: id-token: write` \
+             is missing",
+        ));
+    };
+    fetch_github_token(&url, &SecretString::from(token), source)
+}
+
+fn call<T: serde::de::DeserializeOwned>(
+    name: &'static str,
+    url: String,
+    body: &impl Serialize,
+) -> Result<T> {
+    let mut body = Zeroizing::new(
+        serde_json::to_vec(body).map_err(|_| fail("the scan report cannot be written"))?,
+    );
+    let resp = send(
+        name,
+        client()?
+            .post(url)
+            .header("content-type", "application/json")
+            .header("x-amz-content-sha256", crate::body_sha256(&body))
+            .body(std::mem::take(&mut *body)),
+    )?;
+    let status = resp.status().as_u16();
+    let body = read_body(resp)?;
+    match status {
+        200 => serde_json::from_slice(&body)
+            .map_err(|_| fail("the server's answer to the scan is unexpected")),
+        401 => Err(usage(
+            "the server does not know this scan source: copy the workflow again from Security > Sources in the console",
+        )),
+        403 => Err(usage(
+            "this scan source is for another repository: add this one under Security > Sources in the console",
+        )),
+        409 => Err(usage(
+            "the workspace keeps no more open findings of this repository: close some, leave paths out in the scanning settings, or turn \
+             off the rule that finds them",
+        )),
+        400 | 404 => Err(usage(
+            "the server does not take this report: it and smith are of different versions",
+        )),
+        _ => Err(fail(&format!("the server answered the scan with {status}"))),
+    }
+}
+
+/// What to scan `source` with.
+pub fn scan_job(control_plane: &str, source: &str) -> Result<ScanJob> {
+    #[derive(Serialize)]
+    struct Ask<'a> {
+        source: &'a str,
+        token: &'a str,
+    }
+    #[derive(Deserialize)]
+    struct Answer {
+        fingerprint_key: String,
+        #[serde(default)]
+        rules_off: Vec<String>,
+        #[serde(default)]
+        ignore_paths: Vec<String>,
+    }
+    let control_plane = parse_endpoint(control_plane).map_err(|e| usage(&e.message))?;
+    let token = identity(source)?;
+    let answer: Answer = call(
+        "scan_job",
+        format!("{control_plane}/v1/scan/jobs"),
+        &Ask {
+            source,
+            token: token.expose_secret(),
+        },
+    )?;
+    let encoded = Zeroizing::new(answer.fingerprint_key);
+    let key = B64
+        .decode(encoded.as_bytes())
+        .ok()
+        .filter(|k| k.len() == 32)
+        .ok_or_else(|| fail("the server's answer to the scan is unexpected"))?;
+    Ok(ScanJob {
+        key: Zeroizing::new(key),
+        rules_off: answer.rules_off,
+        ignore_paths: answer.ignore_paths,
+    })
+}
+
+/// `findings` in as many requests as they need: one even when there are none, which says the repository was scanned.
+fn batches(findings: &[ScanFinding]) -> Vec<&[ScanFinding]> {
+    let mut out = Vec::new();
+    let (mut start, mut bytes) = (0, 0);
+    for (i, f) in findings.iter().enumerate() {
+        let size = serde_json::to_vec(f).map_or(0, |v| v.len() + 1);
+        if i > start && (i - start == MAX_FINDINGS || bytes + size > MAX_BYTES) {
+            out.push(&findings[start..i]);
+            (start, bytes) = (i, 0);
+        }
+        bytes += size;
+    }
+    out.push(&findings[start..]);
+    out
+}
+
+/// Tells the workspace what the scan found.
+pub fn scan_report(
+    control_plane: &str,
+    source: &str,
+    findings: &[ScanFinding],
+) -> Result<ScanReported> {
+    #[derive(Serialize)]
+    struct Ask<'a> {
+        source: &'a str,
+        token: &'a str,
+        findings: &'a [ScanFinding],
+    }
+    let control_plane = parse_endpoint(control_plane)?;
+    // A new one: the runner's tokens last minutes, and reading a long history may have taken them.
+    let token = identity(source)?;
+    let mut all = ScanReported::default();
+    for findings in batches(findings) {
+        let one: ScanReported = call(
+            "scan_report",
+            format!("{control_plane}/v1/scan/reports"),
+            &Ask {
+                source,
+                token: token.expose_secret(),
+                findings,
+            },
+        )?;
+        all.new += one.new;
+        all.open = one.open;
+        all.closed.extend(one.closed);
+    }
+    Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finding(path: &str) -> ScanFinding {
+        ScanFinding {
+            fingerprint: "a".repeat(64),
+            rule: "aws-access-key-id".into(),
+            path: path.into(),
+            line: 1,
+            commit: None,
+            places: 1,
+            confidence: "high",
+        }
+    }
+
+    #[test]
+    fn a_long_report_is_split_where_the_server_would_refuse_it() {
+        assert_eq!(batches(&[]).len(), 1);
+        let many = vec![finding("a"); 1001];
+        let sizes: Vec<usize> = batches(&many).iter().map(|b| b.len()).collect();
+        assert_eq!(sizes.iter().sum::<usize>(), 1001);
+        assert!(sizes.iter().all(|n| (1..=250).contains(n)), "{sizes:?}");
+        let long = vec![finding(&"p".repeat(1024)); 200];
+        let parts = batches(&long);
+        assert_eq!(parts.iter().map(|b| b.len()).sum::<usize>(), 200);
+        assert!(
+            parts
+                .iter()
+                .all(|b| serde_json::to_vec(b).unwrap().len() <= MAX_BYTES + 2)
+        );
+    }
+
+    #[test]
+    fn a_fingerprint_is_hmac_sha_256_under_the_jobs_key() {
+        let job = |key: &[u8]| ScanJob {
+            key: Zeroizing::new(key.to_vec()),
+            rules_off: vec![],
+            ignore_paths: vec![],
+        };
+        // RFC 4231, test case 2.
+        assert_eq!(
+            job(b"Jefe").fingerprint(b"what do ya want for nothing?"),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+}

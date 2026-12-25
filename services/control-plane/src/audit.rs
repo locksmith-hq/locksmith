@@ -43,6 +43,7 @@ pub async fn append_account(
     {
         Ok(a) => {
             flow.ok();
+            crate::live::note_account_event(user, event.kind);
             Ok(a)
         }
         Err(e) => {

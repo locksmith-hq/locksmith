@@ -334,11 +334,24 @@ pub struct Change {
     pub notify: bool,
     /// A sync may have become due: the automatic runs have work ([`crate::work::Job::Syncs`]).
     pub syncs: bool,
+    /// The kinds of audit event it wrote, for a build that starts work of its own on some of them.
+    pub events: BTreeSet<Code>,
+}
+
+/// What one transaction wrote to one user's own account log, which belongs to no workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountChange {
+    pub user: Uuid,
+    /// The kinds of event it wrote.
+    pub events: BTreeSet<Code>,
 }
 
 /// The changes noted in the running transaction.
 #[derive(Debug, Default)]
-pub(crate) struct Noted(BTreeMap<(Uuid, Option<Uuid>), Change>);
+pub(crate) struct Noted {
+    changes: BTreeMap<(Uuid, Option<Uuid>), Change>,
+    accounts: BTreeMap<Uuid, BTreeSet<Code>>,
+}
 
 tokio::task_local! {
     static NOTED: RefCell<Noted>;
@@ -359,7 +372,7 @@ fn add(org_id: Uuid, user: Option<Uuid>, f: impl FnOnce(&mut Change)) {
     let _ = NOTED.try_with(|noted| {
         f(noted
             .borrow_mut()
-            .0
+            .changes
             .entry((org_id, user))
             .or_insert_with(|| Change {
                 org_id,
@@ -368,6 +381,7 @@ fn add(org_id: Uuid, user: Option<Uuid>, f: impl FnOnce(&mut Change)) {
                 left: false,
                 notify: false,
                 syncs: false,
+                events: BTreeSet::new(),
             }));
     });
 }
@@ -396,17 +410,24 @@ pub fn note_syncs_due(org_id: Uuid) {
 
 /// Notes what an audit event of `kind` changes ([`crate::audit::append`] calls it for every event).
 pub(crate) fn note_event(org_id: Uuid, kind: Code) {
-    let topics = topics_of(kind);
-    let left = LEAVES.contains(&kind);
-    let notify = crate::notify::Kind::parse(kind.as_str()).is_some();
-    if topics.is_empty() && !left && !notify {
-        return;
-    }
     add(org_id, None, |c| {
-        c.topics.extend(topics);
-        c.left |= left;
-        c.notify |= notify;
+        c.topics.extend(topics_of(kind));
+        c.left |= LEAVES.contains(&kind);
+        c.notify |= crate::notify::Kind::parse(kind.as_str()).is_some();
         c.syncs |= SYNC_WORK.contains(&kind);
+        c.events.insert(kind);
+    });
+}
+
+/// Notes an event of `kind` in `user`'s own account log ([`crate::audit::append_account`] calls it for every event).
+pub(crate) fn note_account_event(user: Uuid, kind: Code) {
+    let _ = NOTED.try_with(|noted| {
+        noted
+            .borrow_mut()
+            .accounts
+            .entry(user)
+            .or_default()
+            .insert(kind);
     });
 }
 
@@ -431,6 +452,12 @@ pub trait Publisher: Send + Sync {
     /// requests may do nothing after its answer. It gets [`PUBLISH_LIMIT`], and a failure is its own to log.
     fn publish(&self, changes: Vec<Change>) -> Publishing<'_>;
 
+    /// Hears what the transaction wrote to users' own account logs, under the same limit. No console follows those, so
+    /// a build with no work of its own there leaves it out.
+    fn publish_accounts(&self, _: Vec<AccountChange>) -> Publishing<'_> {
+        Box::pin(std::future::ready(()))
+    }
+
     /// How consoles hear of them; `None` when they do not.
     fn offers(&self) -> Option<LiveUpdates>;
 }
@@ -444,17 +471,24 @@ pub enum Live {
 
 impl Live {
     pub(crate) async fn publish(&self, noted: Noted) {
-        if noted.0.is_empty() {
-            return;
-        }
         match self {
             Self::Bus(bus) => bus.publish(noted),
             Self::Embedded(p) => {
-                let changes = noted.0.into_values().collect();
-                if tokio::time::timeout(PUBLISH_LIMIT, p.publish(changes))
-                    .await
-                    .is_err()
-                {
+                let changes: Vec<_> = noted.changes.into_values().collect();
+                let accounts: Vec<_> = noted
+                    .accounts
+                    .into_iter()
+                    .map(|(user, events)| AccountChange { user, events })
+                    .collect();
+                let sent = async {
+                    if !changes.is_empty() {
+                        p.publish(changes).await;
+                    }
+                    if !accounts.is_empty() {
+                        p.publish_accounts(accounts).await;
+                    }
+                };
+                if tokio::time::timeout(PUBLISH_LIMIT, sent).await.is_err() {
                     tracing::warn!("changes were not published in time");
                 }
             }
@@ -497,9 +531,13 @@ impl Default for LiveBus {
 }
 
 impl LiveBus {
-    /// Sends what a committed transaction noted. Nobody listening is no failure.
+    /// Sends what a committed transaction noted. Nobody listening is no failure. A change that only names its events is
+    /// left out: nothing here acts on one, and it would use up the readers' backlog.
     pub(crate) fn publish(&self, noted: Noted) {
-        for change in noted.0.into_values() {
+        for change in noted.changes.into_values() {
+            if change.topics.is_empty() && !change.left && !change.notify && !change.syncs {
+                continue;
+            }
             let _ = self.0.changes.send(change);
         }
     }
@@ -621,16 +659,34 @@ mod tests {
             noting(async { note_user(org, user, Topic::Inbox) }).await.1
         })
         .await;
-        let outer: Vec<_> = outer.0.into_values().collect();
+        let outer: Vec<_> = outer.changes.into_values().collect();
         assert_eq!(outer.len(), 1);
         assert!(outer[0].left);
         assert_eq!(
             outer[0].topics,
             [Topic::Access, Topic::Sessions, Topic::Syncs].into()
         );
-        let inner: Vec<_> = inner.0.into_values().collect();
+        assert_eq!(
+            outer[0].events,
+            [k::MEMBER_REMOVED, k::RELAY_ATTEMPT].into()
+        );
+        let inner: Vec<_> = inner.changes.into_values().collect();
         assert_eq!(inner[0].user, Some(user));
         assert_eq!(inner[0].topics, [Topic::Inbox].into());
+    }
+
+    #[tokio::test]
+    async fn a_change_that_only_names_its_events_reaches_no_stream() {
+        let (bus, org) = (LiveBus::default(), Uuid::now_v7());
+        let mut changes = bus.subscribe();
+        for kind in [k::AUTH_VERIFY_FAILED, k::MEMBER_REMOVED] {
+            bus.publish(noting(async { note_event(org, kind) }).await.1);
+        }
+        assert_eq!(
+            changes.try_recv().unwrap().events,
+            [k::MEMBER_REMOVED].into()
+        );
+        assert!(changes.try_recv().is_err());
     }
 
     #[test]

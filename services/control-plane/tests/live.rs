@@ -9,9 +9,10 @@ use axum::body::{Body, BodyDataStream};
 use axum::http::{Request, StatusCode};
 use common::people::{ORG, World};
 use futures_util::StreamExt as _;
+use ls_audit::kind;
 use ls_control_plane::agent_token::AgentTokenSigner;
 use ls_control_plane::live::{
-    Change, LiveBus, LiveUpdates, Publisher, Publishing, Topic, notify_on_change,
+    AccountChange, Change, LiveBus, LiveUpdates, Publisher, Publishing, Topic, notify_on_change,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
@@ -208,6 +209,7 @@ async fn me_says_whether_the_server_offers_it_and_one_that_does_not_answers_404(
 #[derive(Default)]
 struct Sent {
     changes: Mutex<Vec<Change>>,
+    accounts: Mutex<Vec<AccountChange>>,
     hang: std::sync::atomic::AtomicBool,
 }
 
@@ -221,6 +223,11 @@ impl Publisher for Sent {
             }
             self.changes.lock().unwrap().extend(changes);
         })
+    }
+
+    fn publish_accounts(&self, accounts: Vec<AccountChange>) -> Publishing<'_> {
+        self.accounts.lock().unwrap().extend(accounts);
+        Box::pin(std::future::ready(()))
     }
 
     fn offers(&self) -> Option<LiveUpdates> {
@@ -301,4 +308,46 @@ async fn a_hosting_build_sends_changes_its_own_way_before_the_request_is_answere
         .patch(&path, json!({ "name": "PAY_KEY_3" }))
         .await
         .expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_hosting_build_hears_which_events_were_written_even_ones_no_page_follows() {
+    let sent = Arc::new(Sent::default());
+    let publisher: Arc<dyn Publisher> = sent.clone();
+    let w = World::start_on(
+        |s| s,
+        move |pg| pg.app_db(Default::default()).with_publisher(publisher),
+    )
+    .await;
+    let (alice, bob) = (w.person("alice").await, w.person("bob").await);
+    w.plant(alice.org, bob.id, "member").await;
+    sent.take();
+
+    // A member's refused change is in the ledger and on no page.
+    w.as_("bob")
+        .org(alice.org)
+        .put("/v1/orgs/current/agent-pause", json!({ "paused": true }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let told = sent.take();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].org_id, alice.org);
+    assert_eq!(told[0].events, [kind::MEMBER_PERMISSION_REFUSED].into());
+    assert!(told[0].topics.is_empty() && !told[0].notify && !told[0].syncs);
+
+    // A refused sign-in is the user's own business: it names no workspace.
+    sent.accounts.lock().unwrap().clear();
+    let refused = w
+        .as_with("bob", json!({ "email_verified": false }))
+        .get("/v1/me")
+        .await;
+    assert!(refused.status.is_client_error(), "{}", refused.status);
+    assert_eq!(
+        *sent.accounts.lock().unwrap(),
+        [AccountChange {
+            user: bob.id,
+            events: [kind::AUTH_VERIFY_FAILED].into()
+        }]
+    );
+    assert!(sent.take().is_empty());
 }

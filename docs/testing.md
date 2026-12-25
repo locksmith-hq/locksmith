@@ -39,7 +39,7 @@ One row per component directory. `just test <name>` runs the row's test command,
 | `crates/locksmith-audit` | Rust bin | `just test locksmith-audit` | no (`--db` tests need Docker) | `just test-rust` | Audit ledger CLI (`verify --db` / `--dir`, `export`); `tests/tamper.rs` is `just audit-tamper-test`; secrets path: prints identifiers and counts only |
 | `crates/ls-pg-test` | Rust lib (test support) | `just test ls-pg-test` | no | `just test-rust` | Shared throwaway `postgres:18` harness (needs Docker) for the control-plane, gateway and ledger tests |
 | `crates/ls-vault` | Rust lib | `just test ls-vault` | no | `just test-rust` | Vault; secrets path |
-| `crates/smith-cli` | Rust bin | `just test smith-cli` | no | `just test-rust` | `smith` CLI; some db tests skip without Postgres |
+| `crates/smith-cli` | Rust bin | `just test smith-cli` | no | `just test-rust` | `smith` CLI; some db tests skip without Postgres; `tests/ssh.rs` (Linux) logs in to a real server and needs `openssh-server` |
 | `services/control-plane` | Rust service (axum) | `just test control-plane` | yes (Postgres integration tests) | `just test-e2e` (partial) | Package `ls-control-plane` |
 | `services/core` | Rust service (axum) | `just test core` | no | `just test-rust` | Package `ls-core-service`; audit, token, enrollment-secret and data-key operations for the API; compose service `core` and `just core-check` (b2 4.x) |
 | `services/gateway` | Rust service (axum) | `just test gateway` | yes (`audit_pg`) | `just relay-smoke`, `just connector-smoke` | Package `ls-gateway` |

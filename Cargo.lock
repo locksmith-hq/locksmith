@@ -6033,6 +6033,7 @@ dependencies = [
  "ls-platform",
  "ls-proxy",
  "ls-redact",
+ "ls-ssh",
  "ls-update",
  "ls-vault",
  "oauth2",

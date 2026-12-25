@@ -10,6 +10,7 @@ import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { Laptop, type LucideIcon, MonitorSmartphone, Smartphone, Tablet } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { hasCookieSession } from "./auth";
 import { When, warn } from "./kit";
 import { type DeviceView, isLive, myDevices, signOutDevice, signOutOtherDevices } from "./live";
 import { withFreshCode } from "./stepUp";
@@ -68,8 +69,9 @@ export function Devices({ say }: { say: (note: string) => void }) {
   const live = isLive();
   const [items, setItems] = useState<DeviceView[] | null>(live ? null : SAMPLE);
   const [failed, setFailed] = useState<string | null>(null);
-  // An API that does not sign the console in with cookies keeps no sessions, so it has no list.
-  const [absent, setAbsent] = useState(false);
+  // Signed in with a token, there are no sessions on the server and the API has no list, so it is not asked. An API
+  // older than this console answers 404.
+  const [absent, setAbsent] = useState(live && !hasCookieSession());
   const [asking, setAsking] = useState<Asking>(null);
 
   const load = useCallback(() => {
@@ -80,8 +82,8 @@ export function Devices({ say }: { say: (note: string) => void }) {
     });
   }, []);
   useEffect(() => {
-    if (live) load();
-  }, [live, load]);
+    if (live && !absent) load();
+  }, [live, absent, load]);
   if (absent) return null;
 
   const signOut = async (what: NonNullable<Asking>) => {

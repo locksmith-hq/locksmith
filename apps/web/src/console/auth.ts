@@ -160,6 +160,8 @@ async function rejectedNotice(r: Response): Promise<string> {
 let current: AuthService | undefined;
 /** Ends the console's own session, for its Sign out buttons. On sample data there is none, and this does nothing. */
 export const signOut = () => void current?.signOut();
+/** Signed in by the API's session cookie. Only then does the API keep sessions, and so a list of the user's devices. */
+export const hasCookieSession = () => current?.cookie === true;
 
 /** The provider of the last sign-in in this browser (no token): a reload goes back through it. */
 const RESUME_KEY = "locksmith.console.resume";

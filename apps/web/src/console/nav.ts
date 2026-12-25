@@ -2,6 +2,7 @@
 // sections as tabs. Pure, so nav.test.ts checks the mapping; the shell in Console.tsx only draws it.
 import type { PermissionKey } from "./permissions";
 import type { IconName } from "./kit";
+import type { MenuPage } from "./paid";
 import { decodePart, part } from "./page-key";
 
 type Spaces = Record<string, [tab: string, label: string, icon: IconName, group?: string][]>;
@@ -59,6 +60,10 @@ export interface NavInput {
   selfHosted?: boolean;
   /** Whether Smith MCP has a Requests tab: only in a build that has the requests inbox (see paid.ts). */
   mcpRequests?: boolean;
+  /** Pages a paid build adds to a product's menu (see paid.ts). */
+  menu?: MenuPage[];
+  /** Whether the build has the page with this key; an added tab without its page is left out. */
+  hasPage?: (page: string) => boolean;
 }
 
 /** Administration > Settings, one tab each, in order. General keeps the page's own address (#/settings). */
@@ -137,6 +142,8 @@ export function navModel({
   selfHosted = false,
   billing = true,
   mcpRequests = false,
+  menu = [],
+  hasPage = () => true,
 }: NavInput): Nav {
   const product = (p: NavInput["products"][number]): NavProduct => {
     const pages =
@@ -167,6 +174,18 @@ export function navModel({
               (t) => `#/app/${p.id}/${t}`,
               (t) => opensPaid(`${p.id}/${t}`) !== false,
             );
+    // A project's own menu has only its pages; the added ones are the workspace's.
+    for (const m of menu.filter((x) => x.product === p.id && !(p.id === "secrets" && project))) {
+      const base = p.id === "access" ? "#/access" : p.id === "secrets" ? "#/sm" : `#/app/${p.id}`;
+      // The key the shell looks the page up by.
+      const key = (t: string) => `${p.id === "secrets" ? "secrets-lobby" : p.id}/${t}`;
+      const sections = m.tabs
+        .filter(([t]) => hasPage(key(t)) && opensPaid(key(t)) !== false)
+        .map(([id, label]) => ({ id, label, href: `${base}/${id}` }));
+      const at = pages.findIndex((x) => x.id === m.after);
+      if (sections.length)
+        pages.splice(at < 0 ? pages.length : at + 1, 0, { id: m.id, label: m.label, icon: m.icon, sections });
+    }
     return { id: p.id, name: p.name, icon: p.icon, href: pages[0]?.sections[0]?.href ?? `#/app/${p.id}`, pages };
   };
   const ws = (id: string, label: string, icon: IconName): Page => ({

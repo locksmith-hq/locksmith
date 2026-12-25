@@ -66,7 +66,7 @@ impl Ask for System {
 /// The desktop's password or fingerprint window, through polkit.
 #[cfg(target_os = "linux")]
 impl Ask for System {
-    fn ask(&self, _reason: &str) -> Result<()> {
+    fn ask(&self, reason: &str) -> Result<()> {
         zbus::block_on(async {
             // The address is written out: `DBUS_SYSTEM_BUS_ADDRESS` could name a program that always says yes.
             let bus = zbus::connection::Builder::address("unix:path=/run/dbus/system_bus_socket")
@@ -74,8 +74,9 @@ impl Ask for System {
                 .await
                 .map_err(polkit::no_answer)?;
             let me = bus.unique_name().map(ToString::to_string);
-            polkit::ask(&bus, &me.unwrap_or_default()).await
-        })
+            polkit::can_ask(&bus, &me.unwrap_or_default()).await
+        })?;
+        polkit::ask("/usr/bin/pkexec", reason)
     }
 }
 
@@ -94,54 +95,87 @@ mod polkit {
     use super::{cannot_ask, not_confirmed};
     use crate::error::{Error, Result};
     use std::collections::HashMap;
+    use std::process::{Command, Stdio};
     use zbus::Connection;
     use zbus::Variant;
 
     /// Described in `dev.locksmith.desktop.policy`, which the app's package installs.
     const ACTION: &str = "dev.locksmith.desktop.approve";
+    /// What the policy lets pkexec run once the user confirmed (`approve.sh`, installed by the package). It does nothing.
+    const APPROVE: &str = "/usr/lib/locksmith/approve";
     const JUST_LOOK: u32 = 0;
-    const ASK_THE_USER: u32 = 1;
 
     /// polkit's answer: whether it is allowed, whether it would be once the user proves who they are, and details.
     type Answer = (bool, bool, HashMap<String, String>);
 
+    const NOT_SET_UP: &str = "This computer is not set up to ask for your password here.";
+
     pub fn no_answer(_: zbus::Error) -> Error {
-        cannot_ask("This computer is not set up to ask for your password here.")
+        cannot_ask(NOT_SET_UP)
     }
 
-    async fn check(bus: &Connection, me: &str, flags: u32) -> Result<Answer> {
+    /// Whether polkit would ask the user.
+    pub async fn can_ask(bus: &Connection, me: &str) -> Result<()> {
         let subject = (
             "system-bus-name",
             HashMap::from([("name", Variant::from(me))]),
         );
         let details: HashMap<&str, &str> = HashMap::new();
-        bus.call_method(
-            Some("org.freedesktop.PolicyKit1"),
-            "/org/freedesktop/PolicyKit1/Authority",
-            Some("org.freedesktop.PolicyKit1.Authority"),
-            "CheckAuthorization",
-            &(subject, ACTION, details, flags, ""),
-        )
-        .await
-        .and_then(|m| m.body().deserialize())
-        .map_err(no_answer)
-    }
-
-    pub async fn ask(bus: &Connection, me: &str) -> Result<()> {
+        let (allowed, asks, _): Answer = bus
+            .call_method(
+                Some("org.freedesktop.PolicyKit1"),
+                "/org/freedesktop/PolicyKit1/Authority",
+                Some("org.freedesktop.PolicyKit1.Authority"),
+                "CheckAuthorization",
+                &(subject, ACTION, details, JUST_LOOK, ""),
+            )
+            .await
+            .and_then(|m| m.body().deserialize())
+            .map_err(no_answer)?;
         // A rule on this computer may allow the action to anyone, as it does for root. A yes nobody gave proves nothing.
-        let (allowed, can_ask, _) = check(bus, me, JUST_LOOK).await?;
-        if allowed || !can_ask {
+        if allowed || !asks {
             return Err(cannot_ask(
                 "This computer's rules do not let the app ask for your password.",
             ));
         }
-        match check(bus, me, ASK_THE_USER).await? {
-            (true, _, _) => Ok(()),
-            // Still to be asked: the desktop has no window for it.
-            (false, true, _) => Err(cannot_ask(
+        Ok(())
+    }
+
+    /// Asks through pkexec. polkit lets only a program of root's put words in its question, and pkexec is one: the
+    /// policy's message ends with the command line, so the window itself says what the user approves.
+    pub fn ask(pkexec: &str, reason: &str) -> Result<()> {
+        // Some desktops read the question as markup, where an agent's address could hide or restyle the rest.
+        let reason = reason
+            .replace('<', "‹")
+            .replace('>', "›")
+            .replace('&', "＆");
+        // pkexec runs as root unless told a name, and `USER` may say anything.
+        let me = Command::new("/usr/bin/id")
+            .arg("-un")
+            .env_clear()
+            .output()
+            .ok()
+            .filter(|id| id.status.success())
+            .and_then(|id| String::from_utf8(id.stdout).ok())
+            .ok_or_else(|| cannot_ask(NOT_SET_UP))?;
+        let out = Command::new(pkexec)
+            // Without its own window, a terminal the app was started from would do, and a program can type there.
+            .args(["--disable-internal-agent", "--user", me.trim_end()])
+            .args([APPROVE, &reason])
+            .env_clear()
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|_| cannot_ask(NOT_SET_UP))?;
+        let said = String::from_utf8_lossy(&out.stderr);
+        match out.status.code() {
+            Some(0) => Ok(()),
+            // Closed the window; a wrong password.
+            Some(126) => Err(not_confirmed()),
+            Some(127) if said.contains("Not authorized") => Err(not_confirmed()),
+            Some(127) if said.contains("No authentication agent") => Err(cannot_ask(
                 "Your desktop has no window to ask for your password.",
             )),
-            (false, false, _) => Err(not_confirmed()),
+            _ => Err(cannot_ask(NOT_SET_UP)),
         }
     }
 
@@ -152,10 +186,9 @@ mod polkit {
         use std::os::unix::net::UnixStream;
         use std::sync::{Arc, Mutex};
 
-        /// polkit, answering what the test says: to a look first, then to the question.
+        /// polkit, answering a look with what the test says.
         struct Fake {
             look: (bool, bool),
-            answer: (bool, bool),
             asked: Arc<Mutex<Vec<(String, u32)>>>,
         }
 
@@ -170,20 +203,15 @@ mod polkit {
                 _cancel: String,
             ) -> (Answer,) {
                 self.asked.lock().unwrap().push((action, flags));
-                let (yes, more) = if flags == JUST_LOOK {
-                    self.look
-                } else {
-                    self.answer
-                };
+                let (yes, more) = self.look;
                 ((yes, more, HashMap::new()),)
             }
         }
 
-        fn asked(look: (bool, bool), answer: (bool, bool)) -> (Result<()>, Vec<u32>) {
+        fn looked(look: (bool, bool)) -> Result<()> {
             let log = Arc::new(Mutex::new(Vec::new()));
             let fake = Fake {
                 look,
-                answer,
                 asked: log.clone(),
             };
             let (a, b) = UnixStream::pair().unwrap();
@@ -198,43 +226,82 @@ mod polkit {
             let app = zbus::connection::Builder::unix_stream(b).p2p().build();
             let app = zbus::block_on(app).unwrap();
             let _polkit = polkit.join().unwrap();
-            let said = zbus::block_on(ask(&app, ":1.7"));
-            let log = log.lock().unwrap();
-            assert!(log.iter().all(|(action, _)| action == ACTION));
-            (said, log.iter().map(|(_, flags)| *flags).collect())
+            let said = zbus::block_on(can_ask(&app, ":1.7"));
+            assert_eq!(*log.lock().unwrap(), [(ACTION.to_owned(), JUST_LOOK)]);
+            said
         }
 
         #[test]
-        fn only_a_user_who_was_asked_can_say_yes() {
-            const ASKABLE: (bool, bool) = (false, true);
-            assert_eq!(asked(ASKABLE, (true, false)), (Ok(()), vec![0, 1]));
-            let kind = |(said, flags): (Result<()>, Vec<u32>)| (said.unwrap_err().kind, flags);
-            // Closed the window, or a wrong password.
-            assert_eq!(
-                kind(asked(ASKABLE, (false, false))),
-                (Kind::Denied, vec![0, 1])
+        fn a_computer_that_would_not_ask_approves_nothing() {
+            assert_eq!(looked((false, true)), Ok(()));
+            // Allowed without asking, and never allowed.
+            for look in [(true, false), (false, false)] {
+                assert_eq!(looked(look).unwrap_err().kind, Kind::Unavailable);
+            }
+        }
+
+        /// pkexec, ending as the test says after it wrote down what it was given.
+        fn pkexec(end: &str, reason: &str) -> (Result<()>, String) {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = std::env::temp_dir().join(format!(
+                "ls-pkexec-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let (program, given) = (dir.join("pkexec"), dir.join("given"));
+            let script = format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" >'{}'\n{end}\n",
+                given.display()
             );
-            // No window to ask in.
+            std::fs::write(&program, script).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let said = ask(program.to_str().unwrap(), reason);
+            let given = std::fs::read_to_string(given).unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+            (said, given)
+        }
+
+        #[test]
+        fn only_a_user_who_confirmed_says_yes() {
+            assert_eq!(pkexec("exit 0", "x").0, Ok(()));
+            for (end, kind) in [
+                ("exit 126", Kind::Denied),
+                ("echo 'Error: Not authorized' >&2; exit 127", Kind::Denied),
+                (
+                    "echo 'No authentication agent found.' >&2; exit 127",
+                    Kind::Unavailable,
+                ),
+                ("exit 127", Kind::Unavailable),
+                ("exit 1", Kind::Unavailable),
+                ("kill -9 $$", Kind::Unavailable),
+            ] {
+                assert_eq!(pkexec(end, "x").0.unwrap_err().kind, kind, "{end}");
+            }
             assert_eq!(
-                kind(asked(ASKABLE, ASKABLE)),
-                (Kind::Unavailable, vec![0, 1])
-            );
-            // Allowed without asking, and never allowed: the user is not asked and nothing is approved.
-            assert_eq!(
-                kind(asked((true, false), (true, false))),
-                (Kind::Unavailable, vec![0])
-            );
-            assert_eq!(
-                kind(asked((false, false), (true, false))),
-                (Kind::Unavailable, vec![0])
+                ask("/nonexistent/pkexec", "x").unwrap_err().kind,
+                Kind::Unavailable
             );
         }
 
         #[test]
-        fn the_installed_policy_names_the_action_and_asks_every_time() {
+        fn the_window_is_given_the_request_and_no_markup() {
+            let (_, given) = pkexec("exit 0", "let “Codex” send GET a.example/<b>&amp;, once");
+            let given: Vec<&str> = given.lines().collect();
+            assert_eq!(given[..2], ["--disable-internal-agent", "--user"]);
+            assert_eq!(
+                given[3..],
+                [APPROVE, "let “Codex” send GET a.example/‹b›＆amp;, once"]
+            );
+        }
+
+        #[test]
+        fn the_installed_policy_names_the_request_and_asks_every_time() {
             let policy = include_str!("dev.locksmith.desktop.policy");
             assert!(policy.contains(&format!("<action id=\"{ACTION}\">")));
             assert!(policy.contains("<allow_active>auth_self</allow_active>"));
+            assert!(policy.contains("$(command_line)</message>"));
+            assert!(policy.contains(&format!("exec.path\">{APPROVE}</annotate>")));
         }
     }
 }

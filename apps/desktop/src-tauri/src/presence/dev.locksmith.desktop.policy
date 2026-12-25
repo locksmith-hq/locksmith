@@ -2,19 +2,21 @@
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <!-- What Linux asks before the desktop app approves an agent's request (`system.rs`). The package installs it as
-     /usr/share/polkit-1/actions/dev.locksmith.desktop.policy. `auth_self` without `_keep`: the user's own password or
-     fingerprint, every time. polkit lets only root put words of its own in the question, so it cannot name the request. -->
+     /usr/share/polkit-1/actions/dev.locksmith.desktop.policy, with approve.sh as /usr/lib/locksmith/approve, and needs
+     pkexec. `auth_self` without `_keep`: the user's own password or fingerprint, every time. polkit lets only root put
+     words of its own in the question; pkexec fills in its command line, whose last part names the request. -->
 <policyconfig>
   <vendor>Locksmith</vendor>
   <vendor_url>https://withlocksmith.com</vendor_url>
   <action id="dev.locksmith.desktop.approve">
     <description>Approve an agent's request</description>
-    <message>Confirm that it is you to approve the agent's request open in Locksmith</message>
+    <message>Confirm that it is you to approve this agent's request: $(command_line)</message>
     <icon_name>dialog-password</icon_name>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
       <allow_active>auth_self</allow_active>
     </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/locksmith/approve</annotate>
   </action>
 </policyconfig>

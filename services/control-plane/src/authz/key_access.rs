@@ -95,6 +95,7 @@ pub const RULES: &[(Rule, &[&str])] = &[
             "create_secret_version",
             "delete_secret",
             "get_seal_key",
+            "get_secret_write",
             "restore_secret_version",
             "update_secret",
         ],

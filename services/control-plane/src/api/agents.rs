@@ -117,6 +117,11 @@ pub struct NewAgent {
     /// at most 20. A token is minted only for a caller inside one of them. Kept when the secret is rotated.
     #[serde(default)]
     pub allowed_cidrs: Vec<String>,
+    /// `false` registers the agent with no enrollment secret, for one that signs in another way (a CI or cloud
+    /// identity). `POST /v1/agents/{agent_id}/enrollment-secret` can still make one later. `allowed_cidrs` limits the
+    /// secret, so it cannot be set without one. The default is `true`.
+    #[serde(default = "super::projects::yes")]
+    pub with_enrollment_secret: bool,
 }
 
 /// At most this many entries in an IP allow-list.
@@ -166,9 +171,22 @@ pub(super) fn allowed_cidrs(entries: &[String]) -> Result<Option<Vec<String>>, A
 pub struct AgentEnrollment {
     pub agent: Agent,
     /// Exchange at `POST /v1/agent-tokens`. Shown only in this response; only its Argon2id
-    /// hash is stored, so it cannot be read back. Not a vault secret.
+    /// hash is stored, so it cannot be read back. Not a vault secret. Empty when the agent was registered with
+    /// `with_enrollment_secret: false`.
+    #[serde(serialize_with = "secret_or_empty")]
     #[schema(value_type = String, format = Password, read_only)]
-    pub enrollment_secret: EnrollmentSecret,
+    pub enrollment_secret: Option<EnrollmentSecret>,
+}
+
+/// Always a string, so a client that was built when every agent had a secret still reads the answer.
+fn secret_or_empty<S: serde::Serializer>(
+    secret: &Option<EnrollmentSecret>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    match secret {
+        Some(secret) => secret.serialize(s),
+        None => s.serialize_str(""),
+    }
 }
 
 /// How a grant lets the agent use the secret.
@@ -454,13 +472,12 @@ pub async fn create(
     )))
 }
 
-/// Registers an agent identity as the caller: the agent, and its enrollment secret, which only the console's answer
-/// ever carries (the hub's `create_agent` drops it).
+/// Registers an agent identity as the caller: the agent, and its enrollment secret if the input asks for one.
 pub(crate) async fn register(
     state: &AppState,
     org: OrgBinding,
     input: NewAgent,
-) -> Result<(Agent, EnrollmentSecret), ApiError> {
+) -> Result<(Agent, Option<EnrollmentSecret>), ApiError> {
     agent_rights::require_enroller(&org)?;
     validate_name(&input.name)?;
     validate_description(&input.description)?;
@@ -471,8 +488,18 @@ pub(crate) async fn register(
         return Err(ApiError::validation("`expires_at` must be in the future"));
     }
     let cidrs = allowed_cidrs(&input.allowed_cidrs)?;
+    if cidrs.is_some() && !input.with_enrollment_secret {
+        return Err(ApiError::validation(
+            "`allowed_cidrs` limits the enrollment secret, so it needs one",
+        ));
+    }
     let agent_id = Uuid::now_v7();
-    let (secret, hash) = new_enrollment(org.org_id, agent_id).await?;
+    let (secret, hash) = if input.with_enrollment_secret {
+        let (secret, hash) = new_enrollment(org.org_id, agent_id).await?;
+        (Some(secret), Some(hash))
+    } else {
+        (None, None)
+    };
     let agent = state
         .db()
         .with_org(org, move |c| {
@@ -492,7 +519,9 @@ pub(crate) async fn register(
                 .fetch_one(&mut *c)
                 .await?;
                 let agent = agent_from_row(&row)?;
-                new_secret(c, agent_id, &hash, None).await?;
+                if let Some(hash) = &hash {
+                    new_secret(c, agent_id, hash, None).await?;
+                }
                 if let Some(cidrs) = cidrs {
                     // On the secret credential just made. A range with host bits set is refused by the cast.
                     sql::query(
@@ -709,7 +738,7 @@ pub async fn rotate_enrollment(
     Ok(no_store(
         Json(AgentEnrollment {
             agent,
-            enrollment_secret: secret,
+            enrollment_secret: Some(secret),
         })
         .into_response(),
     ))

@@ -297,6 +297,8 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             ("wrapped_dek", "bytea"),
             ("key_id", "text"),
             ("created_at", "timestamp with time zone"),
+            // The client's own name for the write, never the value.
+            ("client_ref", "text"),
         ]
     );
 

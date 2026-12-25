@@ -243,6 +243,17 @@ async fn a_key_does_what_its_user_may_do_and_the_log_names_it() {
         let r = key.on(&w).patch(&env, patch).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
     }
+    // Where the value is sent stays the user's too: naming a service binds the secret to its host.
+    let write = |service: Option<&str>| json!({ "version": 1, "key_ref": "", "ciphertext": "", "wrapped_dek": "", "service": service });
+    let sealed = format!("{secret}/sealed-versions");
+    let r = key.on(&w).post(&sealed, write(Some("github"))).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    let r = key.on(&w).post(&sealed, write(None)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    key.on(&w)
+        .get(&format!("{secret}/writes/2026-12"))
+        .await
+        .expect(StatusCode::NOT_FOUND);
     for uri in ["/v1/orgs/current", "/v1/orgs/current/members", "/v1/agents"] {
         key.on(&w).get(uri).await.expect(StatusCode::OK);
     }

@@ -314,6 +314,27 @@ async fn the_list_is_copied_into_each_new_project_in_order_and_existing_projects
     );
 }
 
+/// For a client that creates the environments itself, such as Terraform: its own `production` must not collide.
+#[tokio::test]
+async fn a_project_is_made_without_the_default_environments_when_the_caller_says_so() {
+    let w = World::start().await;
+    let (a, _) = two_orgs(&w).await;
+    let body = json!({ "name": "bare", "with_default_environments": false });
+    let r = w.anonymous().dev(a).post("/v1/projects", body).await;
+    let id = r.expect(StatusCode::CREATED).body["id"].clone();
+    let bare: Uuid = id.as_str().unwrap().parse().unwrap();
+    assert!(environments(&w, a, bare).await.is_empty());
+    let own = json!({ "name": "production", "production": true });
+    let r = w.anonymous().dev(a);
+    r.post(&format!("/v1/projects/{bare}/environments"), own)
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(
+        named(&environments(&w, a, bare).await),
+        [("production", true)]
+    );
+}
+
 #[tokio::test]
 async fn an_empty_oversized_duplicated_or_malformed_list_is_400_and_changes_nothing() {
     let w = World::start().await;

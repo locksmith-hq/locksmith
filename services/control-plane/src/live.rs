@@ -148,6 +148,7 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::SECRET_CREATED,
             k::SECRET_VERSION_CREATED,
             k::SECRET_DELETED,
+            k::SECRET_RENAMED,
             k::SECRET_SYNCED,
             k::INTEGRATION_CONNECTION_CREATED,
             k::INTEGRATION_CONNECTION_CHANGED,

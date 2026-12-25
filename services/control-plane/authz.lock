@@ -242,6 +242,7 @@ Area(Secrets, Change)
   route create_secret_version
   route delete_secret
   route get_seal_key
+  route get_secret_write
   route restore_secret_version
   route update_secret
 

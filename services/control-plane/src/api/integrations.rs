@@ -1514,6 +1514,7 @@ async fn store_credential(
         ciphertext: input.ciphertext,
         wrapped_dek: input.wrapped_dek,
         service: None,
+        client_ref: None,
     })?;
     let org_id = org.org_id;
     let me = org.user;

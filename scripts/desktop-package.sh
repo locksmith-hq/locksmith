@@ -18,6 +18,7 @@ while (($#)); do
   esac
   shift
 done
+[[ ",$bundles," != *,rpm,* ]] || command -v rpm >/dev/null || { echo "install rpm: it reads the .rpm to check it" >&2; exit 1; }
 
 app=apps/desktop/src-tauri
 flags=(); [[ $profile == release ]] && flags=(--release)
@@ -33,17 +34,24 @@ rm -rf "$out" # an older version's packages would pass for this one's
 flags=(); [[ $profile == debug ]] && flags=(--debug)
 (cd apps/desktop && npm exec -- tauri build ${flags[@]+"${flags[@]}"} --bundles "$bundles" --config src-tauri/tauri.bundle.conf.json)
 
-# What the app looks for once installed.
-if [[ ",$bundles," == *,deb,* ]]; then
-  list=$(dpkg-deb -c "$out"/deb/*.deb | awk '{print $1, $6}')
+# What the app looks for once installed: `has_all <package>`, with "<mode> <path>" lines on stdin.
+has_all() {
+  local list want
+  list=$(cat)
   for want in \
-    '-rwxr-xr-x usr/bin/locksmith-desktop' \
-    '-rwxr-xr-x usr/bin/smith' \
-    '-rwxr-xr-x usr/bin/locksmith-mcp' \
-    '-rwxr-xr-x usr/lib/locksmith/approve' \
-    '-rw-r--r-- usr/share/polkit-1/actions/dev.locksmith.desktop.policy'; do
-    sed 's| \./| |' <<<"$list" | grep -qxF -- "$want" || { echo "not in the .deb: $want" >&2; exit 1; }
+    '-rwxr-xr-x /usr/bin/locksmith-desktop' \
+    '-rwxr-xr-x /usr/bin/smith' \
+    '-rwxr-xr-x /usr/bin/locksmith-mcp' \
+    '-rwxr-xr-x /usr/lib/locksmith/approve' \
+    '-rw-r--r-- /usr/share/polkit-1/actions/dev.locksmith.desktop.policy'; do
+    grep -qxF -- "$want" <<<"$list" || { echo "not in the $1: $want" >&2; return 1; }
   done
+}
+if [[ ",$bundles," == *,deb,* ]]; then
+  dpkg-deb -c "$out"/deb/*.deb | awk '{sub(/^\.?\/?/, "/", $6); print $1, $6}' | has_all .deb
+fi
+if [[ ",$bundles," == *,rpm,* ]]; then
+  rpm -qplv "$out"/rpm/*.rpm | awk '{print $1, $NF}' | has_all .rpm
 fi
 if [[ ",$bundles," == *,app,* ]]; then
   for b in locksmith-desktop smith locksmith-mcp; do

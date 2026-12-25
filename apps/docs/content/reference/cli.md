@@ -57,6 +57,7 @@ Neither prints a secret, a key's name, a header, a body or an address.
 | `smith scan --since <commit>` | Scan only what the commits after this one added, for a CI job. |
 | `smith scan --history` | Scan what every commit added. A key that was removed later is still in the history, so replace it. |
 | `smith scan --transcripts` | Scan what Claude Code and Codex wrote down of their sessions on this computer. A key an agent read or printed stays there. Nothing is sent. |
+| `smith scan --job-logs <folder>` | Scan the logs of CI jobs, one `<job>.log` each. The `github-scan` action downloads them for you. |
 | `smith scan --report <source>` | In a GitHub Actions job: also tell the workspace where keys were found, never the keys. |
 | `smith scan --report <source> --seal-key <sha256>` | Also send the found keys sealed to the workspace's public key with this SHA-256, so its gateway can tell which stored secret each one is. When the server has another key, nothing is sent sealed. |
 | `smith scan --confidence <level>` | Show findings from this level up: `high`, `medium` (the default) or `low`. |

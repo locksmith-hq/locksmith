@@ -62,6 +62,34 @@ jobs:
   the repository leaves places out too.
 - **A key that was found has to be replaced.** Deleting the line does not help: it is still in the history.
 
+## Scan the logs too
+
+GitHub hides only the secrets it knows about in a job's log. To scan what a workflow printed, give it a last job that
+waits for the others. It reads their logs with the job's own token and scans them the same way.
+
+```yaml
+  secret-scan-logs:
+    needs: [build, test]   # every job whose log to read
+    if: always()   # required: a job that failed has a log too
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read   # required: reads the logs of this run
+      id-token: write
+    steps:
+      - uses: locksmith-hq/locksmith/integrations/github-scan@<commit-sha>   # pin a commit
+        with:
+          job-logs: "true"
+          smith-version: "0.1.0"
+          source: lscan_REPLACE_WITH_THE_HANDLE
+          control-plane-url: https://api.locksmith.example.com
+```
+
+The job also fails when a log could not be read. The paths a workspace ignores are folders of the repository, so they
+do not apply to logs, except one that starts with `job-log/` (`job-log/build` leaves out the log of `build`).
+
+A finding shows the job and the line in its log. The key was already printed when this job runs: replace it, and delete
+the run's log on GitHub.
+
 ## Inputs
 
 | Input | Required | Description |
@@ -71,5 +99,6 @@ jobs:
 | `smith-version` | yes | Release to install; pin it. |
 | `fail-on` | no | The least sure finding that fails the job: `high` (the default, a known key format), `medium` or `low`. |
 | `seal-key-sha256` | no | The SHA-256 of the workspace's public key, from the workflow the console shows. Turns on comparing found keys with stored secrets. |
+| `job-logs` | no | `"true"`: scan the logs of this run's finished jobs instead of the repository. |
 
 Runners: Linux and macOS (x86_64 and arm64).

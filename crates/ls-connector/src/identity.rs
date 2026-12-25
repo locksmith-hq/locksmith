@@ -66,6 +66,19 @@ struct Answer {
     gateway_url: Option<String>,
 }
 
+/// Why there is no token.
+struct Refused {
+    /// The server does not take the user's token (any more).
+    ended: bool,
+    why: Error,
+}
+
+impl From<Error> for Refused {
+    fn from(why: Error) -> Self {
+        Self { ended: false, why }
+    }
+}
+
 /// The agents' identities on this computer.
 pub struct Identities {
     dir: PathBuf,
@@ -178,16 +191,31 @@ impl Identities {
         agents
     }
 
-    /// Gets the agent a token as the user and answers its request: with the token, or with why there is none. Returns
-    /// the token's lifetime in seconds. Blocks: call it from a thread that may.
-    pub fn sign_in(&self, with: &SignIn<'_>) -> Result<u64> {
+    /// Gets the agent a token as the user and answers its request: with the token, or with why there is none. When the
+    /// server no longer takes the user's token, `renew` gives a new one for a second try; the agent hears nothing of
+    /// the first, because it stops waiting at a refusal. Returns the token's lifetime in seconds. Blocks: call it from
+    /// a thread that may.
+    pub fn sign_in(
+        &self,
+        with: &SignIn<'_>,
+        renew: impl FnOnce() -> Option<SecretString>,
+    ) -> Result<u64> {
         let (token, want, refusal) = (
             self.file(with.agent, "json")?,
             self.file(with.agent, "want")?,
             self.file(with.agent, "refused")?,
         );
         self.ready()?;
-        let answer = self.ask(with).and_then(|(state, life)| {
+        let mut asked = self.ask(with);
+        if matches!(asked, Err(Refused { ended: true, .. }))
+            && let Some(user_token) = renew()
+        {
+            asked = self.ask(&SignIn {
+                user_token: &user_token,
+                ..*with
+            });
+        }
+        let answer = asked.map_err(|r| r.why).and_then(|(state, life)| {
             state.save_to(&token)?;
             Ok(life)
         });
@@ -201,7 +229,7 @@ impl Identities {
         answer
     }
 
-    fn ask(&self, with: &SignIn<'_>) -> Result<(State, u64)> {
+    fn ask(&self, with: &SignIn<'_>) -> std::result::Result<(State, u64), Refused> {
         let server = parse_endpoint(with.server)?;
         let body = json!({ "client": with.agent, "name": with.name, "device": self.device()? })
             .to_string();
@@ -220,7 +248,10 @@ impl Identities {
         let status = resp.status();
         let raw = read_body(resp)?;
         if !status.is_success() {
-            return Err(refused(status, &raw));
+            return Err(Refused {
+                ended: status == reqwest::StatusCode::UNAUTHORIZED,
+                why: refused(status, &raw),
+            });
         }
         let odd = || fail("agent sign-in failed: unexpected answer from the Locksmith server");
         let answer: Answer = serde_json::from_slice(&raw).map_err(|_| odd())?;
@@ -323,13 +354,23 @@ mod tests {
     }
 
     fn sign_in(ids: &Identities, server: &str, agent: &str) -> Result<u64> {
-        ids.sign_in(&SignIn {
+        sign_in_or(ids, server, agent, || None)
+    }
+
+    fn sign_in_or(
+        ids: &Identities,
+        server: &str,
+        agent: &str,
+        renew: impl FnOnce() -> Option<SecretString>,
+    ) -> Result<u64> {
+        let with = SignIn {
             server,
             workspace: Some("org_abc"),
             agent,
             name: "Claude Code",
             user_token: &SecretString::from(USER),
-        })
+        };
+        ids.sign_in(&with, renew)
     }
 
     fn message<T>(r: Result<T>) -> String {
@@ -404,6 +445,38 @@ mod tests {
                 assert!(!m.contains("CANARY"), "{m}");
             });
         }
+    }
+
+    #[test]
+    fn an_agent_that_waits_hears_nothing_of_a_token_that_was_renewed() {
+        let s = Server::json(vec![(401, json!({})), token()]);
+        let (_home, ids) = Home::new();
+        std::thread::scope(|t| {
+            let agent = t.spawn(|| ids.load("codex", Duration::from_secs(20)));
+            while ids.wanted().is_empty() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Longer than the agent takes to look again.
+            let slow = || {
+                std::thread::sleep(Duration::from_millis(500));
+                Some(SecretString::from("renewed"))
+            };
+            assert_eq!(sign_in_or(&ids, &s.url, "codex", slow).unwrap(), 900);
+            assert!(agent.join().unwrap().is_ok());
+        });
+        assert!(s.requests()[1].contains("Bearer renewed"));
+    }
+
+    #[test]
+    fn a_renewed_token_is_tried_once_and_only_when_the_first_was_refused() {
+        let (_home, ids) = Home::new();
+        let s = Server::json(vec![(401, json!({})), (401, json!({}))]);
+        let new = || Some(SecretString::from("renewed"));
+        let m = message(sign_in_or(&ids, &s.url, "codex", new));
+        assert!(m.contains("sign-in has ended"), "{m}");
+        let s = Server::json(vec![(403, json!({}))]);
+        let never = || panic!("a 403 is an answer");
+        assert!(sign_in_or(&ids, &s.url, "codex", never).is_err());
     }
 
     #[test]

@@ -497,6 +497,16 @@ fn behind(hook: &Path, mark: &str) -> bool {
     })
 }
 
+/// Whether our hook is in the agent's settings now, in any version. [`set_up`] puts it back.
+pub fn has_hook(home: &Home, a: Agent) -> bool {
+    let hook = home.hooks(a);
+    read(&hook)
+        .ok()
+        .flatten()
+        .is_some_and(|t| t.contains(&mark(a)))
+        || (a == Agent::Cline && behind(&hook, &mark(a)))
+}
+
 /// Whether the agent's settings switch every hook off.
 fn hooks_off(home: &Home, a: Agent) -> bool {
     let json = |p: PathBuf| {

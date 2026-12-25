@@ -432,4 +432,10 @@ test("a page a paid build adds sits after the page it names, for whoever opens o
   expect(labels("secrets", { project: undefined })?.at(-1)).toBe("Reports");
   const closed = (page: string) => !page.startsWith("access/");
   expect(labels("access", { menu, opensPaid: closed })).not.toContain("Reports");
+  // A tab without its page is left out, and Secret Management asks by the key its pages are opened with.
+  const has = (...keys: string[]) => ({ menu, hasPage: (key: string) => keys.includes(key) });
+  expect(tabs("access", "Reports", has("access/reports"))).toEqual(["#/access/reports"]);
+  expect(labels("access", has("scan/reports"))).not.toContain("Reports");
+  expect(labels("secrets", { project: undefined, ...has("secrets-lobby/reports") })).toContain("Reports");
+  expect(labels("secrets", { project: undefined, ...has("secrets/reports") })).not.toContain("Reports");
 });

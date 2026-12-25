@@ -62,6 +62,8 @@ export interface NavInput {
   mcpRequests?: boolean;
   /** Pages a paid build adds to a product's menu (see paid.ts). */
   menu?: MenuPage[];
+  /** Whether the build has the page with this key; an added tab without its page is left out. */
+  hasPage?: (page: string) => boolean;
 }
 
 /** Administration > Settings, one tab each, in order. General keeps the page's own address (#/settings). */
@@ -141,6 +143,7 @@ export function navModel({
   billing = true,
   mcpRequests = false,
   menu = [],
+  hasPage = () => true,
 }: NavInput): Nav {
   const product = (p: NavInput["products"][number]): NavProduct => {
     const pages =
@@ -174,8 +177,10 @@ export function navModel({
     // A project's own menu has only its pages; the added ones are the workspace's.
     for (const m of menu.filter((x) => x.product === p.id && !(p.id === "secrets" && project))) {
       const base = p.id === "access" ? "#/access" : p.id === "secrets" ? "#/sm" : `#/app/${p.id}`;
+      // The key the shell looks the page up by.
+      const key = (t: string) => `${p.id === "secrets" ? "secrets-lobby" : p.id}/${t}`;
       const sections = m.tabs
-        .filter(([t]) => opensPaid(`${p.id}/${t}`) !== false)
+        .filter(([t]) => hasPage(key(t)) && opensPaid(key(t)) !== false)
         .map(([id, label]) => ({ id, label, href: `${base}/${id}` }));
       const at = pages.findIndex((x) => x.id === m.after);
       if (sections.length)

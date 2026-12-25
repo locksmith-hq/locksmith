@@ -12,8 +12,9 @@ import type { OpenStream } from "./live-updates";
 import type { Plan, PlanId } from "./plans";
 
 /**
- * A page a paid build adds to a product's menu, with its tabs. Each tab is a page of `pages` ("<product>/<tab>"), which
- * draws its own locked notice where the plan does not have it.
+ * A page a paid build adds to a product's menu, with its tabs. Each tab is a page of `pages`, by the key
+ * "<product>/<tab>" ("secrets-lobby/<tab>" in Secret Management, whose "secrets/" pages are a project's), which draws its
+ * own locked notice where the plan does not have it. A tab whose page the build does not have is left out.
  */
 export interface MenuPage {
   /** The product's id (`products` in ./data.ts) and the page it comes after; without one it is last. */

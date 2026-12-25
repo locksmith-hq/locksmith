@@ -1006,6 +1006,7 @@ export function Console() {
     selfHosted: selfHosted(),
     mcpRequests: "mcp/requests" in paid.pages,
     menu: paid.menu,
+    hasPage: (key) => key in paid.pages,
   });
   const here = current(nav, route);
   // The sidebar menu that is unfolded: the open page's, until its chevron folds it or another one's opens. Going to

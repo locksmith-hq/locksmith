@@ -68,13 +68,19 @@ async fn choose_workspace(app: AppHandle, session: Shared<'_>, id: String) -> Re
 /// One request to the API as the signed-in user ([`api::from_window`]).
 #[tauri::command]
 async fn api(
+    app: AppHandle,
     session: Shared<'_>,
     method: String,
     path: String,
     body: Option<String>,
 ) -> Result<api::Answer> {
     let s = session.inner().clone();
-    blocking(move || api::from_window(&s, &method, &path, body.as_deref())).await
+    let answer = blocking(move || api::from_window(&s, &method, &path, body.as_deref())).await;
+    if answer.as_ref().is_err_and(|e| e.kind == Kind::SignedOut) {
+        // The sign-in ended just now: listening again says so to the window and the menu bar.
+        listen(&app);
+    }
+    answer
 }
 
 /// Starts listening for changes, over again when the sign-in or the workspace changed. The window hears `live` with

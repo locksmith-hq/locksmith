@@ -147,7 +147,7 @@ impl Browser for SystemBrowser {
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return Err(err(Kind::BadRequest, "That address is not a web page."));
         }
-        open::that(url).map_err(|_| err(Kind::Unavailable, "Could not open the browser."))
+        open::that_detached(url).map_err(|_| err(Kind::Unavailable, "Could not open the browser."))
     }
 }
 

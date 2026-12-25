@@ -347,6 +347,18 @@ pub const ROUTES: &[(Need, &[&str])] = &[
         ],
     ),
     (
+        Need::Permission(Permission::ServiceAccountsManage),
+        &[
+            "create_service_account",
+            "delete_service_account",
+            "get_service_account",
+            "list_service_accounts",
+            "pause_service_account",
+            "rename_service_account",
+            "resume_service_account",
+        ],
+    ),
+    (
         Need::Permission(Permission::AuditView),
         &["get_audit_ledger"],
     ),

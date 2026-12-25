@@ -164,6 +164,7 @@ const GATEWAY_CODES: &[&str] = &[
     "policy.",
     "production_access.",
     "workload_identity.",
+    "service_account.",
     "workload.",
     "member.agents_blocked",
     "member.agents_unblocked",

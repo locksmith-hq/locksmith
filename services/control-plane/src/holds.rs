@@ -425,6 +425,8 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         (Method::DELETE, "/v1/agents/*"),
         (Method::POST, "/v1/agents/*/enrollment-secret"),
         (Method::DELETE, "/v1/workload-identities/*"),
+        (Method::DELETE, "/v1/service-accounts/*"),
+        (Method::PUT, "/v1/service-accounts/*/pause"),
         (Method::DELETE, "/v1/gateway-bindings/*"),
         (Method::DELETE, "/v1/connections/*"),
         (Method::DELETE, "/v1/kubernetes-clusters/*"),

@@ -446,7 +446,14 @@ fn parse_ref(reference: Option<&str>) -> Option<(String, String)> {
     let (kind, id) = reference?.split_once(':')?;
     let kind = kind.to_ascii_lowercase();
     let known = [
-        "user", "agent", "service", "org", "grant", "secret", "workload",
+        "user",
+        "agent",
+        "service",
+        "serviceaccount",
+        "org",
+        "grant",
+        "secret",
+        "workload",
     ];
     let plain = (1..=64).contains(&id.len())
         && id

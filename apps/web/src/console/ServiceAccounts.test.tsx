@@ -19,7 +19,7 @@ test("an account is made for no platform, then signs in from more than one", asy
   await choose(user, form, "Environment", "production");
   await user.click(within(form).getByRole("button", { name: "Create service account" }));
 
-  expect(await page().findByText(/No way to sign in yet/)).toBeTruthy();
+  expect(await page().findByText(/No OIDC trusts/)).toBeTruthy();
   expect(rowOf("All secrets").textContent).toContain("production");
 
   await user.click(page().getByRole("button", { name: "Add OIDC trust" }));

@@ -33,6 +33,8 @@ export type PermissionKey =
   | "github_app.manage"
   | "audit.view"
   | "certificates.manage"
+  | "scanning.view"
+  | "scanning.manage"
   | "projects.all";
 
 /** The ones an admin does not hold. */

@@ -391,12 +391,13 @@ test("a role that opens one paid page gets the way to it, and nothing else", () 
 });
 
 test("a product shows only the pages a user may open, and goes when they may open none", () => {
-  const scan = (closed: (page: string) => boolean) =>
+  const scan = (closed: (page: string) => boolean, scans = true) =>
     navModel(
       input({
         ...member,
         products: products.map((p) => ({ ...p, planned: false })),
         opensPaid: (k) => (closed(k) ? false : undefined),
+        can: (k) => scans && k === "scanning.view",
       }),
     )
       .products.find((p) => p.id === "scan")
@@ -404,5 +405,6 @@ test("a product shows only the pages a user may open, and goes when they may ope
   const every = scan(() => false)!;
   expect(every).toContain("#/app/scan/decoys");
   expect(scan((k) => k === "scan/decoys")).toEqual(every.filter((h) => h !== "#/app/scan/decoys"));
+  expect(scan(() => false, false)).toEqual(every.filter((h) => !/(findings|sources|rules)$/.test(h)));
   expect(scan((k) => k.startsWith("scan/"))).toBeUndefined();
 });

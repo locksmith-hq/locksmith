@@ -108,6 +108,9 @@ const groups: Record<string, [id: string, label: string, sections: string[]][]> 
 /** Sections of a project that only its admins open. */
 const adminOnly = ["members", "production", "machines", "environments", "settings"];
 
+/** The pages of secret scanning; the rest of Security is paid pages, each with a permission of its own. */
+const scanning = ["findings", "sources", "rules"];
+
 const pagesOf = (space: string, spaces: Spaces, href: (t: string) => string, keep: (t: string) => boolean): Page[] => {
   const all = spaces[space] ?? [];
   const section = (t: string): Section | undefined => {
@@ -165,7 +168,9 @@ export function navModel({
               p.id,
               spaces,
               (t) => `#/app/${p.id}/${t}`,
-              (t) => opensPaid(`${p.id}/${t}`) !== false,
+              (t) =>
+                opensPaid(`${p.id}/${t}`) !== false &&
+                (p.id !== "scan" || !scanning.includes(t) || can("scanning.view")),
             );
     return { id: p.id, name: p.name, icon: p.icon, href: pages[0]?.sections[0]?.href ?? `#/app/${p.id}`, pages };
   };

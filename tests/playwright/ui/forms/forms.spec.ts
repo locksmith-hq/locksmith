@@ -237,7 +237,13 @@ const FORMS: Form[] = [
   { file: "pages/broker.tsx", name: "Add an account", at: "#/app/broker/accounts", open: ["Add account"] },
   { file: "pages/broker.tsx", name: "Change access", at: "#/app/broker/accounts", open: [/^Change access for admin/] },
   { file: "pages/broker.tsx", name: "Start a session", at: "#/app/broker/sessions", open: ["Start a session"] },
-  { file: "pages/security.tsx", name: "Add a source", at: "#/app/scan/sources", open: ["Add a source"] },
+  { file: "pages/security.tsx", name: "Add a repository", at: "#/app/scan/sources", open: ["Add repository"] },
+  {
+    file: "pages/securityFinding.tsx",
+    name: "Mark as not a secret",
+    at: "#/app/scan/findings/fnd_3",
+    open: ["Not a secret"],
+  },
   { file: "pages/access.tsx", name: "Add machine", at: "#/secrets/acme-api/machines", open: ["Add machine"] },
   {
     file: "Environments.tsx",
@@ -271,8 +277,7 @@ const NOT_OPENED: Record<string, [count: number, why: string]> = {
   "pages/kms-live.tsx": [2, "a settings page, and the same form as Create a key; needs the API"],
   "pages/kms.tsx": [1, "on the settings page"],
   "pages/mcp-servers.tsx": [1, "on the server's settings page"],
-  "pages/security.tsx": [2, "on the page"],
-  "pages/securityDetail.tsx": [1, "one field, the reason"],
+  "pages/security.tsx": [1, "on the page"],
   "pages/syncs.tsx": [1, "one switch; needs the API"],
 };
 

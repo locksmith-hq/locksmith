@@ -242,6 +242,31 @@ const CASES: Record<string, Case[]> = {
     [(c) => c.deleteSync("syn_1", true), "DELETE /v1/syncs/syn_1?remove_keys=true", undefined, undefined],
     [(c) => c.runSync("syn_1"), "POST /v1/syncs/syn_1/run", undefined, { id: "syn_1" }],
   ],
+  "secret scanning": [
+    [(c) => c.listScanSources(), "GET /v1/scan/sources", undefined, listed, items],
+    [(c) => c.createScanSource("acme/api"), "POST /v1/scan/sources", { name: "acme/api" }, { id: "scs_1" }],
+    [(c) => c.deleteScanSource("scs_1"), "DELETE /v1/scan/sources/scs_1", undefined, undefined],
+    [
+      (c) => c.listScanFindings({ state: "open", search: "a b" }),
+      "GET /v1/scan/findings?state=open&search=a%20b",
+      undefined,
+      listed,
+    ],
+    [(c) => c.getScanFinding("fnd_1"), "GET /v1/scan/findings/fnd_1", undefined, { id: "fnd_1" }],
+    [
+      (c) => c.decideScanFinding("fnd_1", { state: "resolved", reason: "rotated" }),
+      "PATCH /v1/scan/findings/fnd_1",
+      { state: "resolved", reason: "rotated" },
+      { id: "fnd_1" },
+    ],
+    [(c) => c.getScanSettings(), "GET /v1/scan/settings", undefined, { rules_off: [], ignore_paths: [] }],
+    [
+      (c) => c.setScanSettings({ rules_off: ["a"], ignore_paths: [] }),
+      "PUT /v1/scan/settings",
+      { rules_off: ["a"], ignore_paths: [] },
+      { rules_off: ["a"], ignore_paths: [] },
+    ],
+  ],
   "MCP servers and sign-ins without a secret": [
     [(c) => c.listMcpCatalog(), "GET /v1/mcp-catalog", undefined, listed, items],
     [(c) => c.listMcpServers(), "GET /v1/mcp-servers", undefined, listed, items],

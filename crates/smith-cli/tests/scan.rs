@@ -496,7 +496,12 @@ fn a_password_in_a_call_is_known_by_its_field_and_a_half_written_line_is_read() 
         &[
             json!({ "input": { "user": "app", "password": "Zt7-kQ2mLw9vR4x" } }),
             // Neither a picture nor what only the model's maker can open holds words of the session.
-            json!({ "source": { "data": token() }, "signature": token() }),
+            json!({ "content": [
+                { "source": { "type": "base64", "media_type": "image/png", "data": token() } },
+                { "type": "image", "mimeType": "image/png", "data": token() },
+                { "type": "thinking", "thinking": "", "signature": token() },
+                { "type": "reasoning", "encrypted_content": token() },
+            ] }),
         ],
     );
     let path = h.0.join(".claude/projects/p/two.jsonl");
@@ -508,6 +513,51 @@ fn a_password_in_a_call_is_known_by_its_field_and_a_half_written_line_is_read() 
         .map(|l| l.split_once(".jsonl:").unwrap().1.to_owned())
         .collect();
     assert_eq!(lines, ["1: hard-coded-password", "3: github-token"]);
+}
+
+#[test]
+fn a_key_in_what_a_tool_was_given_or_answered_is_found_whatever_its_field() {
+    use serde_json::json;
+    let h = Home::new();
+    // Another key in each place: one key counts once in a session.
+    let key = |c: &str| github(&c.repeat(30));
+    let answer = json!({ "type": "base64", "data": key("B"), "signature": "x" }).to_string();
+    transcript(
+        &h,
+        ".claude/projects/p/three.jsonl",
+        &[
+            json!({ "content": json!({ "data": { "token": key("C") } }).to_string() }),
+            json!({ "input": { "data": format!("T={}", key("D")) } }),
+            json!({ "toolUseResult": { "data": { "signature": key("E") } } }),
+            json!({ "content": answer }),
+        ],
+    );
+    // A long output is kept whole in a file of its own; the transcript has only its first lines.
+    let outputs = h.0.join(".claude/projects/p/three/tool-results");
+    std::fs::create_dir_all(&outputs).unwrap();
+    std::fs::write(
+        outputs.join("a.txt"),
+        format!("1\n{{\"data\":\"{}\"}}\n", key("F")),
+    )
+    .unwrap();
+    std::fs::write(outputs.join("b.png"), format!("\0 {}", key("G"))).unwrap();
+    std::fs::write(h.0.join(".claude/projects/p/three/meta.json"), key("H")).unwrap();
+    let o = scan_transcripts(&h, &["--no-vault"]);
+    let mut lines: Vec<_> = s(&o.stdout)
+        .lines()
+        .map(|l| l.rsplit_once('/').unwrap().1.to_owned())
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        [
+            "a.txt:2: github-token",
+            "three.jsonl:1: github-token",
+            "three.jsonl:2: github-token",
+            "three.jsonl:3: github-token",
+            "three.jsonl:4: github-token",
+        ]
+    );
 }
 
 #[test]

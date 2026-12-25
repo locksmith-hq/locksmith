@@ -1,15 +1,47 @@
 //! What coding agents wrote down of their sessions on this computer, for `smith scan --transcripts`. A key an agent read
 //! or printed stays there in clear text long after the session. Nothing of a transcript leaves this process.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 /// The most text handed over at once.
 const PART: usize = 1 << 20;
 
-/// Fields that hold no words of a session: pictures, and text only the model's maker can open.
-const SKIPPED: [&str; 3] = ["data", "signature", "encrypted_content"];
+/// How a file of a transcript is read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// One JSON value per line.
+    Records,
+    /// The whole output of a tool, which Claude Code keeps beside the transcript when it is long.
+    Output,
+}
+
+/// How to read `file`, or `None` when it holds nothing of a session.
+pub fn kind(file: &Path) -> Option<Kind> {
+    if file.extension().is_some_and(|e| e == "jsonl") {
+        return Some(Kind::Records);
+    }
+    let folder = file.parent()?.file_name()?;
+    (folder == "tool-results").then_some(Kind::Output)
+}
+
+/// Whether the field `name` of `record` holds no words of the session: a picture or a document in base64, or text that
+/// only the model's maker can open. What a tool was given or answered can have fields of these names too, so only the
+/// shapes an agent itself writes count.
+fn is_opaque(record: &Map<String, Value>, name: &str) -> bool {
+    let kind = record.get("type").and_then(Value::as_str);
+    match name {
+        "data" => match kind {
+            Some("base64" | "redacted_thinking") => true,
+            Some("image" | "audio") => record.contains_key("mimeType"),
+            _ => false,
+        },
+        "signature" => kind == Some("thinking"),
+        "encrypted_content" => true,
+        _ => false,
+    }
+}
 
 /// One agent's folder of transcripts.
 pub struct Folder {
@@ -61,7 +93,8 @@ impl Part {
     }
 
     /// Every string of `value`. A word is kept beside its field's name, which can be what says that it is a password.
-    fn read(&mut self, at: usize, name: &str, value: &Value) {
+    /// `quoted`: `value` was written in a string, so it is a tool's and not the agent's own record.
+    fn read(&mut self, at: usize, name: &str, value: &Value, quoted: bool) {
         match value {
             Value::String(s) => {
                 // The arguments of a tool call are often JSON written in a string.
@@ -69,18 +102,18 @@ impl Part {
                     && let Ok(inner @ (Value::Object(_) | Value::Array(_))) =
                         serde_json::from_str(s)
                 {
-                    self.read(at, name, &inner);
+                    self.read(at, name, &inner, true);
                 } else if name.is_empty() || s.contains(char::is_whitespace) {
                     self.add(at, s);
                 } else {
                     self.add(at, &format!("{name}: \"{s}\""));
                 }
             }
-            Value::Array(all) => all.iter().for_each(|v| self.read(at, name, v)),
+            Value::Array(all) => all.iter().for_each(|v| self.read(at, name, v, quoted)),
             Value::Object(fields) => {
                 for (name, v) in fields {
-                    if !SKIPPED.contains(&name.as_str()) {
-                        self.read(at, name, v);
+                    if quoted || !v.is_string() || !is_opaque(fields, name) {
+                        self.read(at, name, v, quoted);
                     }
                 }
             }
@@ -92,6 +125,11 @@ impl Part {
 /// Hands over the text of the transcript at `path`, a part at a time. A record is never split over two parts.
 pub fn read(path: &Path, mut each: impl FnMut(&Part)) -> std::io::Result<()> {
     let mut file = BufReader::new(std::fs::File::open(path)?);
+    let output = kind(path) == Some(Kind::Output);
+    // A tool can also have answered with a picture or an archive.
+    if output && file.fill_buf()?.contains(&0) {
+        return Ok(());
+    }
     let mut part = Part::default();
     let mut line = Vec::new();
     for at in 1.. {
@@ -99,10 +137,15 @@ pub fn read(path: &Path, mut each: impl FnMut(&Part)) -> std::io::Result<()> {
         if file.read_until(b'\n', &mut line)? == 0 {
             break;
         }
-        match serde_json::from_slice::<Value>(&line) {
-            Ok(record) => part.read(at, "", &record),
+        let record = if output {
+            None
+        } else {
+            serde_json::from_slice::<Value>(&line).ok()
+        };
+        match record {
+            Some(record) => part.read(at, "", &record, false),
             // The last line of a session that is still open can be half written.
-            Err(_) => part.add(at, &String::from_utf8_lossy(&line)),
+            None => part.add(at, &String::from_utf8_lossy(&line)),
         }
         if part.text.len() >= PART {
             each(&part);

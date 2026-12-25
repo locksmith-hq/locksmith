@@ -21,8 +21,10 @@ use zeroize::Zeroizing;
 const MAX_FILE: usize = 2 << 20;
 /// Vault values shorter than this match ordinary text (same bound as the daemon).
 const MIN_LEN: usize = 8;
-/// Largest text sent to the daemon in one request (frames are capped at 1 MiB, JSON-escaped).
+/// Largest text sent to the daemon in one request (frames are capped at 1 MiB).
 const CHUNK: usize = 128 << 10;
+/// How much two pieces of a line longer than that share, so a value at the edge is whole in one of them.
+const OVERLAP: usize = 32 << 10;
 
 /// The least sure finding to show.
 #[derive(clap::ValueEnum, Clone, Copy, PartialEq, Eq)]
@@ -120,7 +122,11 @@ struct Found {
 
 pub(crate) enum Source {
     Redactor(Redactor),
-    Daemon(Client),
+    Daemon {
+        client: Client,
+        /// Whether the user was told that it stopped answering.
+        warned: bool,
+    },
     None,
 }
 
@@ -142,7 +148,10 @@ fn source(o: &Opts, no_vault: bool) -> Result<Source, Fail> {
             Ok(Response::Keys { .. })
         )
     {
-        return Ok(Source::Daemon(c));
+        return Ok(Source::Daemon {
+            client: c,
+            warned: false,
+        });
     }
     if !ls_vault::exists(&vault_cmds::dir()) {
         return Ok(Source::None);
@@ -179,48 +188,77 @@ impl Source {
                 .into_iter()
                 .map(|(n, off)| (line_of(data, off), n.to_string()))
                 .collect(),
-            Source::Daemon(c) => {
-                let mut ask = |bytes: &[u8]| -> Vec<String> {
-                    let text = String::from_utf8_lossy(bytes).into_owned();
-                    match c.call(&Request::ScanText { text }) {
-                        Ok(Response::Keys { keys }) => keys,
-                        _ => vec![],
-                    }
-                };
-                let mut out = Vec::new();
-                // Chunks of whole lines; a chunk with a hit is re-asked line by line to place
-                // it. shortcut: a value split over lines (or over a chunk edge) is reported at
-                // the chunk's first line, and a single line over 128 KiB is sent as is.
-                let (mut start, mut line) = (0, 1);
-                while start < data.len() {
-                    let mut end = start;
-                    while end < data.len() && (end == start || end - start < CHUNK) {
-                        end = data[end..]
-                            .iter()
-                            .position(|b| *b == b'\n')
-                            .map_or(data.len(), |i| end + i + 1);
-                    }
-                    let chunk = &data[start..end];
-                    let keys = ask(chunk);
-                    if !keys.is_empty() {
-                        let mut placed = false;
-                        for (i, l) in chunk.split_inclusive(|b| *b == b'\n').enumerate() {
-                            for k in ask(l) {
-                                out.push((line + i, k));
-                                placed = true;
-                            }
-                        }
-                        if !placed {
-                            out.extend(keys.into_iter().map(|k| (line, k)));
-                        }
-                    }
-                    line += chunk.iter().filter(|b| **b == b'\n').count();
-                    start = end;
+            Source::Daemon { client, warned } => in_pieces(data, |bytes| {
+                let text = String::from_utf8_lossy(bytes).into_owned();
+                if let Ok(Response::Keys { keys }) = client.call(&Request::ScanText { text }) {
+                    return keys;
                 }
-                out
-            }
+                if !std::mem::replace(warned, true) {
+                    eprintln!(
+                        "smith: the vault was locked or stopped answering, so not all text was compared with its values"
+                    );
+                }
+                vec![]
+            }),
         }
     }
+}
+
+/// The names `ask` finds in `data`, with their line. `ask` gets at most [`CHUNK`] bytes at once: whole lines, and then
+/// each line of a piece with a hit by itself, to place it. A longer line goes in pieces that overlap.
+/// shortcut: a value split over lines is reported at the piece's first line, and missed over a piece's edge.
+fn in_pieces(data: &[u8], mut ask: impl FnMut(&[u8]) -> Vec<String>) -> Vec<(usize, String)> {
+    let line_end = |from: usize| {
+        let rest = data[from..].iter().position(|b| *b == b'\n');
+        rest.map_or(data.len(), |i| from + i + 1)
+    };
+    let mut out = Vec::new();
+    let (mut start, mut line) = (0, 1);
+    while start < data.len() {
+        let mut end = line_end(start);
+        if end - start > CHUNK {
+            let mut keys = Vec::new();
+            let mut from = start;
+            loop {
+                let to = end.min(from + CHUNK);
+                keys.extend(ask(&data[from..to]));
+                if to == end {
+                    break;
+                }
+                from = to - OVERLAP;
+            }
+            keys.sort_unstable();
+            keys.dedup();
+            out.extend(keys.into_iter().map(|k| (line, k)));
+            line += 1;
+            start = end;
+            continue;
+        }
+        while end < data.len() {
+            let next = line_end(end);
+            if next - start > CHUNK {
+                break;
+            }
+            end = next;
+        }
+        let chunk = &data[start..end];
+        let keys = ask(chunk);
+        if !keys.is_empty() {
+            let mut placed = false;
+            for (i, l) in chunk.split_inclusive(|b| *b == b'\n').enumerate() {
+                for k in ask(l) {
+                    out.push((line + i, k));
+                    placed = true;
+                }
+            }
+            if !placed {
+                out.extend(keys.into_iter().map(|k| (line, k)));
+            }
+        }
+        line += chunk.iter().filter(|b| **b == b'\n').count();
+        start = end;
+    }
+    out
 }
 
 /// Binary (NUL in the first 8 KiB) or oversized content is not scanned.
@@ -389,7 +427,7 @@ fn scan_agents(src: &mut Source) -> Vec<Found> {
     for folder in scan_transcripts::folders() {
         let mut files = Vec::new();
         walk(&folder.path, &folder.path, &mut files);
-        files.retain(|f| f.extension().is_some_and(|e| e == "jsonl"));
+        files.retain(|f| scan_transcripts::kind(f).is_some());
         files.sort();
         for file in files {
             let mut seen: HashMap<u64, usize> = HashMap::new();
@@ -733,7 +771,7 @@ pub fn run(o: &Opts, a: ScanArgs) -> Result<ExitCode, Fail> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Confidence, Finding, annotation, placeholder, value};
+    use super::*;
 
     #[test]
     fn a_path_cannot_end_a_note_or_start_another_command() {
@@ -797,5 +835,29 @@ mod tests {
                 "{hit}"
             );
         }
+    }
+
+    #[test]
+    fn a_value_is_found_beside_and_inside_a_line_of_any_length() {
+        const VALUE: &[u8] = b"correct-horse-battery";
+        let long = |at: usize| {
+            let mut line = vec![b'a'; 2 << 20];
+            line[at..at + VALUE.len()].copy_from_slice(VALUE);
+            line
+        };
+        let look = |data: &[u8]| {
+            in_pieces(data, |piece| {
+                assert!(piece.len() <= CHUNK);
+                let hit = piece.windows(VALUE.len()).any(|w| w == VALUE);
+                hit.then(|| "KEY".to_owned()).into_iter().collect()
+            })
+        };
+        // The second place is on the edge of the first piece.
+        for at in [0, CHUNK - 5, (2 << 20) - VALUE.len()] {
+            let data = [b"one\ntwo ", VALUE, b"\n", &long(at), b"\nfour\n", VALUE].concat();
+            let lines: Vec<_> = look(&data).into_iter().map(|(line, _)| line).collect();
+            assert_eq!(lines, [2, 3, 5]);
+        }
+        assert!(look(b"").is_empty());
     }
 }

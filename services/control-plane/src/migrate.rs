@@ -867,6 +867,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "compare_environments",
         include_str!("../migrations/0173_compare_environments.sql"),
     ),
+    (
+        174,
+        "notification_channel_failing",
+        include_str!("../migrations/0174_notification_channel_failing.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

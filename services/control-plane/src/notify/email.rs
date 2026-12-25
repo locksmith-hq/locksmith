@@ -495,7 +495,7 @@ pub(super) fn account_message(
 const ACCOUNT_HEADER: &str = "Your account";
 
 /// What a notification's `object_name` is, as its row in the details is labelled.
-fn object_label(p: &Payload) -> &'static str {
+pub(super) fn object_label(p: &Payload) -> &'static str {
     match p.kind {
         Kind::HoneyTriggered => "Secret",
         Kind::SignInPassGiven | Kind::MemberCustomRoleChanged | Kind::MemberRoleChanged => "User",
@@ -517,6 +517,7 @@ fn object_label(p: &Payload) -> &'static str {
         Kind::SyncFailing => "Connection",
         Kind::RoleCreated | Kind::RoleChanged | Kind::RoleDeleted => "Role",
         Kind::AuditStreamFailing => "Destination",
+        Kind::NotificationChannelFailing => "App",
         Kind::SecretChangeRequested
         | Kind::SecretChangeDecided
         | Kind::LeaseCleanupFailed
@@ -542,7 +543,7 @@ fn object_label(p: &Payload) -> &'static str {
 }
 
 /// What the button of a notification's email says.
-fn button(kind: Kind) -> &'static str {
+pub(super) fn button(kind: Kind) -> &'static str {
     match kind {
         Kind::McpRequestOpened | Kind::AgentApprovalRequested => "Review the request",
         Kind::SecretChangeRequested => "Review the change",
@@ -568,6 +569,7 @@ fn footer(p: &Payload) -> String {
         Kind::McpServerNeedsAttention
         | Kind::McpServerReconnected
         | Kind::SyncFailing
+        | Kind::NotificationChannelFailing
         | Kind::LeaseCleanupFailed => "you are an owner or admin of this workspace in Locksmith",
         Kind::McpRequestOpened => "you can approve this request",
         // The agent's own user may only refuse when an admin set the limit that asks.

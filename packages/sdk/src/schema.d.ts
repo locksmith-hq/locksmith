@@ -4908,7 +4908,7 @@ export interface components {
             secret_public_id: string;
         };
         /** @enum {string} */
-        ActorType: "user" | "agent" | "service";
+        ActorType: "user" | "agent" | "serviceaccount" | "service";
         /** @description A registered agent. Never carries its enrollment secret or the secret's hash. */
         Agent: {
             /** Format: date-time */
@@ -5399,7 +5399,7 @@ export interface components {
         /** @description One audit event. */
         AuditEvent: {
             /**
-             * @description `agent:<id>`, `user:<id>` or `service:<code>`. A user is named by public id, as is every id of a kind the API
+             * @description `agent:<id>`, `user:<id>`, `serviceaccount:<id>` or `service:<code>`. A user is named by public id, as is every id of a kind the API
              *     names by public id (an id of a row that is gone, or no longer visible, reads `unknown`).
              */
             actor: string;
@@ -9299,7 +9299,7 @@ export interface components {
             /** @description What a hold stops: `changes`, `agents`, `relay`. */
             stops?: string[] | null;
         };
-        /** @description Who acted: a person (their email), an agent (its name) or Locksmith itself. */
+        /** @description Who acted: a person (their email), an agent or a service account (its name) or Locksmith itself. */
         PayloadActor: {
             id: string;
             name: string;
@@ -16560,9 +16560,9 @@ export interface operations {
                 cursor?: string;
                 /** @description Event codes, comma-separated. `relay.*` matches every code that starts with `relay.`. */
                 kind?: string;
-                /** @description Actors, comma-separated: `agent:<id>`, `user:<id>` or `service:<code>`. */
+                /** @description Actors, comma-separated: `agent:<id>`, `user:<id>`, `serviceaccount:<id>` or `service:<code>`. */
                 actor?: string;
-                /** @description Kinds of actor, comma-separated: `agent`, `user` or `service`. */
+                /** @description Kinds of actor, comma-separated: `agent`, `user`, `serviceaccount` or `service`. */
                 actor_type?: string;
                 /** @description Targets, comma-separated: `secret:<id>`, `agent:<id>`, `grant:<id>`, ... */
                 target?: string;

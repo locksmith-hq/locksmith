@@ -482,6 +482,7 @@
         "enum": [
           "user",
           "agent",
+          "serviceaccount",
           "service"
         ],
         "type": "string"
@@ -1768,7 +1769,7 @@
         "description": "One audit event.",
         "properties": {
           "actor": {
-            "description": "`agent:<id>`, `user:<id>` or `service:<code>`. A user is named by public id, as is every id of a kind the API\nnames by public id (an id of a row that is gone, or no longer visible, reads `unknown`).",
+            "description": "`agent:<id>`, `user:<id>`, `serviceaccount:<id>` or `service:<code>`. A user is named by public id, as is every id of a kind the API\nnames by public id (an id of a row that is gone, or no longer visible, reads `unknown`).",
             "type": "string"
           },
           "at": {
@@ -12570,7 +12571,7 @@
         "type": "object"
       },
       "PayloadActor": {
-        "description": "Who acted: a person (their email), an agent (its name) or Locksmith itself.",
+        "description": "Who acted: a person (their email), an agent or a service account (its name) or Locksmith itself.",
         "properties": {
           "id": {
             "type": "string"
@@ -24174,7 +24175,7 @@
             }
           },
           {
-            "description": "Actors, comma-separated: `agent:<id>`, `user:<id>` or `service:<code>`.",
+            "description": "Actors, comma-separated: `agent:<id>`, `user:<id>`, `serviceaccount:<id>` or `service:<code>`.",
             "in": "query",
             "name": "actor",
             "required": false,
@@ -24183,7 +24184,7 @@
             }
           },
           {
-            "description": "Kinds of actor, comma-separated: `agent`, `user` or `service`.",
+            "description": "Kinds of actor, comma-separated: `agent`, `user`, `serviceaccount` or `service`.",
             "in": "query",
             "name": "actor_type",
             "required": false,

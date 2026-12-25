@@ -346,10 +346,12 @@ impl Channel {
 pub enum ActorType {
     User,
     Agent,
+    /// A service account: a CI job, a server or Terraform.
+    ServiceAccount,
     Service,
 }
 
-/// Who acted: a person (their email), an agent (its name) or Locksmith itself.
+/// Who acted: a person (their email), an agent or a service account (its name) or Locksmith itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct PayloadActor {
     #[serde(rename = "type")]

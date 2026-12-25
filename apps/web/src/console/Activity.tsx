@@ -301,9 +301,10 @@ const OUTCOMES: [label: string, result: "ok" | "failed" | "pending"][] = [
   ["Refused or failed", "failed"],
   ["In progress", "pending"],
 ];
-const ACTOR_TYPES: [label: string, type: "user" | "agent" | "service"][] = [
+const ACTOR_TYPES: [label: string, type: "user" | "agent" | "serviceaccount" | "service"][] = [
   ["Users", "user"],
   ["Agents", "agent"],
+  ["Service accounts", "serviceaccount"],
   ["Locksmith", "service"],
 ];
 const AGENT_TYPES = AGENT_TYPE;

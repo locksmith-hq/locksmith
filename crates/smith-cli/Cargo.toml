@@ -61,10 +61,14 @@ keyring = { version = "3.6", default-features = false, features = ["apple-native
 
 # `smith run` pty relay and signal forwarding (Unix only; refused on Windows for now, x1 task 2.1).
 [target.'cfg(unix)'.dependencies]
+# `smith ssh`: the agent protocol and public keys.
+ls-ssh = { path = "../ls-ssh" }
 portable-pty = "0.9.0"
 signal-hook = "0.4.6"
 
 [dev-dependencies]
+# `smith ssh`: a stand-in gateway that checks and signs a login.
+ls-ssh = { path = "../ls-ssh", features = ["verify"] }
 wiremock = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

@@ -49,10 +49,10 @@ PY
 
 # Lockfiles: cargo rewrites the versions of workspace members (no network needed beyond what is cached).
 cargo metadata --format-version 1 >/dev/null
-# The desktop app is paused (owner, 2026-12-19): its lockfile is refreshed when it can be, and a failure there never
-# stops a release cut (gap H-22).
+# The desktop app is not part of a release yet: its lockfile is refreshed when it can be, and a failure there never stops
+# a release cut (gap H-22).
 (cd apps/desktop/src-tauri && cargo metadata --format-version 1 >/dev/null) ||
-  echo "warning: the paused desktop app's Cargo.lock was not refreshed" >&2
+  echo "warning: the desktop app's Cargo.lock was not refreshed" >&2
 
 # Only the lines this script rewrites: a third-party dependency may share the number.
 left=$(grep -lE "^version = \"$o\"|version = \"$o\", path = " Cargo.toml crates/*/Cargo.toml services/*/Cargo.toml \

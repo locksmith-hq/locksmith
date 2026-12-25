@@ -31,6 +31,10 @@ impl Home {
 
     /// The state file `smith login --agent` writes (same shape, mode 0600).
     fn login(&self, gw: &MockServer, expires_in: i64) {
+        self.write("agent.json", gw, expires_in);
+    }
+
+    fn write(&self, file: &str, gw: &MockServer, expires_in: i64) {
         let exp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -41,7 +45,8 @@ impl Home {
             "control_plane_url": "http://127.0.0.1:1", "gateway_url": gw.uri(),
         })
         .to_string();
-        let p = self.0.join("agent.json");
+        let p = self.0.join(file);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -61,8 +66,13 @@ impl Drop for Home {
 
 /// Send `msgs` (one JSON-RPC message per line) and return (raw stdout+stderr, parsed replies).
 async fn mcp(home: &Home, msgs: Vec<Value>) -> (String, Vec<Value>) {
+    mcp_as(home, &[], msgs).await
+}
+
+async fn mcp_as(home: &Home, args: &[&str], msgs: Vec<Value>) -> (String, Vec<Value>) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_locksmith-mcp"));
-    c.env("LOCKSMITH_HOME", &home.0)
+    c.args(args)
+        .env("LOCKSMITH_HOME", &home.0)
         .env("LOCKSMITH_RUNTIME_DIR", home.0.join("run"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -337,4 +347,73 @@ async fn local_vault_tools_unchanged_by_remote_mode() {
     assert!(!err && t.contains("locksmith_issue_token"), "{t}");
     assert_no_token(&raw);
     assert!(gw.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_the_app_set_up_uses_its_own_identity() {
+    let (home, gw, other) = (
+        Home::new(),
+        MockServer::start().await,
+        MockServer::start().await,
+    );
+    Mock::given(method("GET"))
+        .and(path("/v1/grants"))
+        .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "agent_id": "a", "grants": [] })),
+        )
+        .expect(1)
+        .mount(&gw)
+        .await;
+    // The computer also has an agent somebody signed in by hand, at another gateway: it is not used.
+    home.login(&other, 900);
+    home.write("agents/claude-code.json", &gw, 900);
+    let (raw, r) = mcp_as(
+        &home,
+        &["--agent", "claude-code"],
+        vec![call(1, "list_grants", json!({}))],
+    )
+    .await;
+    let (err, t) = result(&r[0]);
+    assert!(!err, "{t}");
+    assert_no_token(&raw);
+    assert!(other.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_hears_why_the_app_got_it_no_token() {
+    let (home, gw) = (Home::new(), MockServer::start().await);
+    // Its last token has ended, and somebody signed in by hand: that one is never used in its place.
+    home.login(&gw, 900);
+    home.write("agents/codex.json", &gw, -5);
+    let app = ls_connector::identity::Identities::at(&home.0);
+    let answered = std::sync::atomic::AtomicBool::new(false);
+    let refused = async {
+        while app.wanted().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        std::fs::write(app.dir().join("codex.refused"), "this agent is blocked").unwrap();
+        answered.store(true, std::sync::atomic::Ordering::Relaxed);
+    };
+    let msgs = vec![call(1, "list_grants", json!({}))];
+    let ((raw, r), ()) = tokio::join!(mcp_as(&home, &["--agent=codex"], msgs), refused);
+    let (err, t) = result(&r[0]);
+    assert!(err && t.contains("this agent is blocked"), "{t}");
+    assert!(answered.into_inner());
+    assert_no_token(&raw);
+    assert!(gw.received_requests().await.unwrap().is_empty());
+}
+
+#[test]
+fn an_agent_id_that_names_another_file_stops_the_server() {
+    for bad in [&["--agent", "../agent"][..], &["--agent"], &["--agent="]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_locksmith-mcp"))
+            .args(bad)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{bad:?}");
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--agent takes an id"));
+    }
 }

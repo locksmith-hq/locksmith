@@ -212,7 +212,8 @@ impl Limits {
             }
             if !r.paths.iter().all(|p| path_pattern_ok(p)) {
                 return Err(format!(
-                    "rule {n}: a path starts with `/`, has no spaces and may end in `*`"
+                    "rule {n}: a path starts with `/` and may end in `*`; it has no spaces, `?`, `#`, `\\`, `.` or `..` \
+                     segments, broken escapes, or escaped `/`, `\\` or `%`"
                 ));
             }
             if let Some(rate) = r.rate {
@@ -299,8 +300,8 @@ impl Limits {
     /// The first matching rule's decision; no match denies once there is any rule.
     ///
     /// The path is compared in one canonical form, so that a deny or approve rule can't be stepped around by
-    /// writing the same route another way: unreserved `%XX` escapes are decoded, repeated `/` collapse, a
-    /// trailing `/` is dropped and letters compare without case. A path that can't be put in that form safely
+    /// writing the same route another way: a character and its `%XX` escape are the same, repeated `/` collapse, a
+    /// trailing `/` is dropped and letters compare without case. The rules' own paths are put in that form too. A path that can't be put in that form safely
     /// (an encoded `/` or `\`, a `.` or `..` segment, a broken escape) is denied whatever the rules say.
     ///
     /// Some servers drop `;x=1` from a path segment before they route, others keep it. The gateway can't know which one
@@ -393,6 +394,8 @@ fn path_pattern_ok(p: &str) -> bool {
         && !p
             .bytes()
             .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+        // A rule no call can meet would look like it protects something.
+        && canonical_pattern(p).is_some()
 }
 
 fn host_matches(pattern: &str, host: &str) -> bool {
@@ -409,20 +412,37 @@ fn host_matches(pattern: &str, host: &str) -> bool {
 
 /// `path` is already canonical (see [`canonical_path`]); the pattern is put in the same form here.
 fn path_matches(pattern: &str, path: &str) -> bool {
-    match pattern.strip_suffix('*') {
-        Some(prefix) => {
-            let prefix = collapse_slashes(prefix).to_ascii_lowercase();
+    match canonical_pattern(pattern) {
+        Some(Pattern::Exact(p)) => path == p,
+        Some(Pattern::Prefix(prefix)) => {
             // `/v1/charges/*` also covers `/v1/charges`, which a trailing `/` would otherwise lose.
             path.starts_with(&prefix)
                 || prefix
                     .strip_suffix('/')
                     .is_some_and(|p| !p.is_empty() && path == p)
         }
-        None => match canonical_path(pattern) {
-            Some(p) => path == p,
-            None => false,
-        },
+        None => false,
     }
+}
+
+/// A path pattern in the form of [`canonical_path`].
+enum Pattern {
+    Exact(String),
+    Prefix(String),
+}
+
+/// `None` for a pattern no call can match: a `?` or `#`, or a path [`canonical_path`] refuses.
+fn canonical_pattern(pattern: &str) -> Option<Pattern> {
+    if pattern.contains(['?', '#']) {
+        return None;
+    }
+    let Some(prefix) = pattern.strip_suffix('*') else {
+        return canonical_path(pattern).map(Pattern::Exact);
+    };
+    let prefix = one_spelling(prefix)?;
+    // The last segment goes on after the `*`: `/v1/.*` is every name that starts with a dot.
+    let whole = prefix.rsplit_once('/').map_or("", |(whole, _)| whole);
+    (!has_dot_segment(whole)).then_some(Pattern::Prefix(prefix))
 }
 
 fn collapse_slashes(p: &str) -> String {
@@ -439,45 +459,68 @@ fn collapse_slashes(p: &str) -> String {
 /// A request path in the one form rules compare against, or `None` when it can't be put in that form safely.
 fn canonical_path(raw: &str) -> Option<String> {
     let raw = raw.split(['?', '#']).next().unwrap_or_default();
-    let bytes = raw.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'%' {
-            let hex = bytes.get(i + 1..i + 3)?;
-            let v = u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?;
-            if v == b'/' || v == b'\\' || v == b'%' || v.is_ascii_control() {
-                return None;
-            }
-            if v.is_ascii_alphanumeric() || matches!(v, b'-' | b'.' | b'_' | b'~') {
-                decoded.push(v.to_ascii_lowercase());
-            } else {
-                // Any other escape stays escaped, in one case.
-                decoded.push(b'%');
-                decoded.extend(hex.iter().map(u8::to_ascii_uppercase));
-            }
-            i += 3;
-            continue;
-        }
-        if b == b'\\' || b.is_ascii_control() {
-            return None;
-        }
-        decoded.push(b.to_ascii_lowercase());
-        i += 1;
-    }
-    let path = String::from_utf8(decoded).ok()?;
-    if !path.starts_with('/') {
-        return None;
-    }
-    let mut out = collapse_slashes(&path);
-    if out.split('/').any(|seg| seg == "." || seg == "..") {
+    let mut out = one_spelling(raw)?;
+    if has_dot_segment(&out) {
         return None;
     }
     if out.len() > 1 && out.ends_with('/') {
         out.pop();
     }
     Some(out)
+}
+
+fn has_dot_segment(path: &str) -> bool {
+    path.split('/').any(|seg| seg == "." || seg == "..")
+}
+
+/// `raw` with every character written in one way, whichever way it came: letters in lower case, visible ASCII as it is
+/// and everything else as an upper-case `%XX`, so `:` and `%3A`, or `\u{e9}` and `%C3%89`, are the same. Repeated `/`
+/// collapse. `None` for a broken escape, a control character, a `\`, or an escaped `/` or `%`.
+fn one_spelling(raw: &str) -> Option<String> {
+    if !raw.starts_with('/') {
+        return None;
+    }
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let mut b = bytes[i];
+        i += 1;
+        if b == b'%' {
+            let digit = |at: usize| char::from(*bytes.get(at)?).to_digit(16);
+            b = u8::try_from(digit(i)? * 16 + digit(i + 1)?).ok()?;
+            if b == b'/' || b == b'%' {
+                return None;
+            }
+            i += 2;
+        }
+        if b == b'\\' || b.is_ascii_control() {
+            return None;
+        }
+        decoded.push(b);
+    }
+    let mut out = String::with_capacity(decoded.len());
+    for chunk in decoded.utf8_chunks() {
+        for c in chunk.valid().chars().flat_map(char::to_lowercase) {
+            // A decoded `?` or `#` is part of the path, so it stays apart from the ones that end it.
+            if c.is_ascii_graphic() && !matches!(c, '?' | '#') {
+                out.push(c);
+            } else {
+                escape(c.encode_utf8(&mut [0; 4]).as_bytes(), &mut out);
+            }
+        }
+        escape(chunk.invalid(), &mut out);
+    }
+    Some(collapse_slashes(&out))
+}
+
+fn escape(bytes: &[u8], out: &mut String) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    for b in bytes {
+        out.push('%');
+        out.push(char::from(HEX[usize::from(b >> 4)]));
+        out.push(char::from(HEX[usize::from(b & 15)]));
+    }
 }
 
 /// A canonical path as a server that drops path parameters (`;x=1`, RFC 3986 section 3.3) reads it.
@@ -490,15 +533,12 @@ enum Parameters {
 }
 
 fn without_parameters(path: &str) -> Parameters {
-    if !path.contains(';') && !path.contains("%3B") {
+    if !path.contains(';') {
         return Parameters::None;
     }
     let plain: Vec<&str> = path
         .split('/')
-        .map(|seg| {
-            let end = seg.find(';').into_iter().chain(seg.find("%3B")).min();
-            &seg[..end.unwrap_or(seg.len())]
-        })
+        .map(|seg| seg.split(';').next().unwrap_or_default())
         .collect();
     // Written again as a request would be: an emptied segment collapses and dots are refused.
     match canonical_path(&plain.join("/")) {
@@ -554,6 +594,66 @@ mod tests {
 
     fn call<'a>(method: &'a str, host: &'a str, path: &'a str) -> Call<'a> {
         Call { method, host, path }
+    }
+
+    #[test]
+    fn a_rule_and_a_call_meet_however_each_is_written() {
+        for (rule, paths) in [
+            (
+                "/caf\u{e9}/*",
+                vec!["/caf%C3%A9/x", "/caf%c3%a9", "/CAF%C3%89/x"],
+            ),
+            ("/caf%c3%a9/*", vec!["/caf%C3%A9/x", "/caf\u{e9}/x"]),
+            ("/caf\u{e9}", vec!["/caf%C3%A9", "/caf%C3%89/"]),
+            ("/v1/@me/*", vec!["/v1/@me/1", "/v1/%40me/1"]),
+            ("/v1/%40me/*", vec!["/v1/@me/1", "/v1/%40me"]),
+            ("/x+y/*", vec!["/x%2By/1", "/x%2by/1", "/x+y/1"]),
+            (
+                "/v1/x:destroy",
+                vec!["/v1/x:destroy", "/v1/x%3Adestroy", "/v1/%78%3adestroy"],
+            ),
+            ("/v1/x%3Adestroy", vec!["/v1/x:destroy"]),
+            ("/a%20b/*", vec!["/a%20b/c"]),
+            ("/v1/%61dmin/*", vec!["/v1/admin/x"]),
+            ("/v1/.*", vec!["/v1/.env"]),
+            ("/v1/%FF*", vec!["/v1/%ff1"]),
+        ] {
+            let l = doc(serde_json::json!({"v": 1, "rules": [
+                {"paths": [rule], "effect": "deny"},
+                {"effect": "allow"},
+            ]}));
+            for path in paths {
+                assert_eq!(
+                    l.decide(call("GET", "h.example.com", path)),
+                    Decision::Deny { rule: Some(0) },
+                    "{rule} {path}"
+                );
+            }
+            for path in ["/", "/v1/other", "/cafe/x", "/x%20y/1", "/v1/x%3Fdestroy"] {
+                assert_eq!(
+                    l.decide(call("GET", "h.example.com", path)),
+                    Decision::Allow {
+                        rule: 1,
+                        rate: None
+                    },
+                    "{rule} {path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_path_no_call_can_have_is_refused_in_a_rule() {
+        for bad in [
+            "/a%", "/a%2*", "/a%zz/*", "/a%2Fb", "/a%5cb/*", "/a\\b", "/a%25", "/a/../b", "/a/./*",
+            "/a%00*", "/a?b=1", "/a?b=*", "/a#b*",
+        ] {
+            let l: Limits = serde_json::from_value(serde_json::json!({"v": 1, "rules": [
+                {"paths": [bad], "effect": "deny"},
+            ]}))
+            .unwrap();
+            assert!(l.validate().is_err(), "{bad}");
+        }
     }
 
     #[test]

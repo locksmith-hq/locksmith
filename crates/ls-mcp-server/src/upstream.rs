@@ -282,6 +282,27 @@ fn secret_value(s: &str) -> bool {
     false
 }
 
+/// `text` with every character that hides or reorders others written out (`\u{202e}`), so what a person reads is what
+/// the text holds. Newlines and tabs stay.
+pub fn visible(text: &str) -> String {
+    let hidden = |c: char| {
+        (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+            || matches!(c,
+                '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
+                | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+    };
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if hidden(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// A preview of a call's arguments for the person deciding it: at most [`PREVIEW_KEYS`] top-level names in order,
 /// each with its value cut to [`PREVIEW_VALUE`] characters; a value whose name or text looks like a credential is
 /// masked ([`secret_name`], [`secret_value`]), and
@@ -295,12 +316,9 @@ pub fn args_preview(
         return out;
     };
     for (name, value) in args.iter().take(PREVIEW_KEYS) {
-        let name: String = name
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(PREVIEW_VALUE)
-            .collect();
-        let shown = if secret_name(&name) {
+        let plain: String = name.chars().filter(|c| !c.is_control()).collect();
+        let name: String = visible(&plain).chars().take(PREVIEW_VALUE).collect();
+        let shown = if secret_name(&plain) || secret_name(&name) {
             Value::String("••••".to_owned())
         } else {
             match value {
@@ -308,12 +326,14 @@ pub fn args_preview(
                 Value::Array(a) => Value::String(format!("[{} items]", a.len())),
                 Value::String(s) if secret_value(s) => Value::String("••••".to_owned()),
                 Value::String(s) => {
-                    let cut: String = s
+                    let start: String = s
                         .chars()
                         .filter(|c| !c.is_control())
-                        .take(PREVIEW_VALUE)
+                        .take(PREVIEW_VALUE + 1)
                         .collect();
-                    if s.chars().count() > PREVIEW_VALUE {
+                    let text = visible(&start);
+                    let cut: String = text.chars().take(PREVIEW_VALUE).collect();
+                    if s.chars().count() > PREVIEW_VALUE || text.len() > cut.len() {
                         Value::String(format!("{cut}…"))
                     } else {
                         Value::String(cut)
@@ -469,6 +489,23 @@ mod tests {
                     .collect();
             assert_eq!(args_preview(Some(&args))["query"], plain, "{plain}");
         }
+    }
+
+    #[test]
+    fn a_preview_writes_out_what_would_hide_or_reorder_its_text() {
+        let args: serde_json::Map<String, serde_json::Value> = serde_json::from_value(
+            serde_json::json!({ "to\u{202e}": "a\u{200b}b\n", "pass\u{200b}word": "x", "long": "\u{200b}".repeat(60) }),
+        )
+        .unwrap();
+        let p = args_preview(Some(&args));
+        assert_eq!(p[r"to\u{202e}"], r"a\u{200b}b");
+        let long = p["long"].as_str().unwrap();
+        assert!(long.ends_with('…') && long.chars().count() == PREVIEW_VALUE + 1);
+        // Ordinary text in any script stays as it is.
+        assert_eq!(
+            visible("Zo\u{eb} \u{5e9}\u{5dc}\u{5d5}\u{5dd}\n"),
+            "Zo\u{eb} \u{5e9}\u{5dc}\u{5d5}\u{5dd}\n"
+        );
     }
 
     #[test]

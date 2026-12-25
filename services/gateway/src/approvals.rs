@@ -24,6 +24,7 @@ use std::time::Duration;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use ls_mcp_server::upstream::visible;
 use ls_redact::shapes::{REDACTED, Redactor};
 use reqwest::header::{CONTENT_TYPE, HeaderMap};
 use serde::{Deserialize, Serialize};
@@ -606,27 +607,6 @@ fn readable(kind: &str, text: &str) -> String {
         REDACT.scrub(text).into_owned()
     };
     visible(&shown)
-}
-
-/// `text` with every character that hides or reorders others written out (`\u{202e}`), so what a person reads is what
-/// is sent. Decoding a JSON or form body can bring in such characters, and controls the control plane refuses.
-fn visible(text: &str) -> String {
-    let hidden = |c: char| {
-        (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-            || matches!(c,
-                '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
-                | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
-    };
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if hidden(c) {
-            out.extend(c.escape_unicode());
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// Deepest JSON read by field; a deeper body is shown as plain text, scanned for credentials.

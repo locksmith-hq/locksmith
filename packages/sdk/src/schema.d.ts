@@ -7662,7 +7662,8 @@ export interface components {
             changed_at: string | null;
             /**
              * @description The tool's description as the server last gave it (at most 2000 characters), refreshed each time the gateway
-             *     lists the tools. The server's own words: untrusted, shown as plain text. `null` when it gave none, or before
+             *     lists the tools. The server's own words: untrusted, shown as plain text, with characters that hide or reorder
+             *     others written out (`\u{202e}`). `null` when it gave none, or before
              *     the gateway first sent it.
              */
             description: string | null;
@@ -7704,7 +7705,7 @@ export interface components {
             schema_changed_at: string | null;
             /**
              * @description What that change was, one line per parameter (`path: now required`), at most 20. The names are the server's own:
-             *     untrusted, shown as plain text.
+             *     untrusted, shown as plain text, with characters that hide or reorder others written out.
              */
             schema_changes: string[];
             title: string | null;

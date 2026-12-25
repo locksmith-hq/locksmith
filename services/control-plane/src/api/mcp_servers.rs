@@ -2106,7 +2106,8 @@ pub struct McpTool {
     #[schema(required = true)]
     pub title: Option<String>,
     /// The tool's description as the server last gave it (at most 2000 characters), refreshed each time the gateway
-    /// lists the tools. The server's own words: untrusted, shown as plain text. `null` when it gave none, or before
+    /// lists the tools. The server's own words: untrusted, shown as plain text, with characters that hide or reorder
+    /// others written out (`\u{202e}`). `null` when it gave none, or before
     /// the gateway first sent it.
     #[schema(required = true)]
     pub description: Option<String>,
@@ -2149,7 +2150,7 @@ pub struct McpTool {
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub schema_changed_at: Option<OffsetDateTime>,
     /// What that change was, one line per parameter (`path: now required`), at most 20. The names are the server's own:
-    /// untrusted, shown as plain text.
+    /// untrusted, shown as plain text, with characters that hide or reorder others written out.
     pub schema_changes: Vec<String>,
     /// When the server last changed the tool's description. Newer than `reviewed_at`: it waits for a review.
     #[serde(with = "time::serde::rfc3339::option")]
@@ -2190,11 +2191,16 @@ fn tool_from_row(r: &PgRow) -> Result<McpTool, ApiError> {
     let schema_changed_at: Option<OffsetDateTime> = r.try_get("schema_changed_at")?;
     let current: Option<String> = r.try_get("input_schema")?;
     let previous: Option<String> = r.try_get("previous_input_schema")?;
+    // The server's own words, read by the person who reviews the tool: nothing in them stays hidden.
+    let shown = |column: &str| -> Result<Option<String>, ApiError> {
+        let text: Option<String> = r.try_get(column)?;
+        Ok(text.as_deref().map(ls_mcp_server::upstream::visible))
+    };
     Ok(McpTool {
         name: r.try_get("name")?,
-        title: r.try_get("title")?,
-        description: r.try_get("description")?,
-        previous_description: r.try_get("previous_description")?,
+        title: shown("title")?,
+        description: shown("description")?,
+        previous_description: shown("previous_description")?,
         read_only_hint: r.try_get("read_only_hint")?,
         destructive_hint: r.try_get("destructive_hint")?,
         risk: risk_of(r, "risk")?.into(),

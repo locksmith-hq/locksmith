@@ -108,6 +108,7 @@ pub const REQUEST_ID_HEADER: &str = "x-request-id";
         (name = "announcements", description = "Notes from whoever runs this Locksmith to its users, by plan; human bearer token only"),
         (name = "notifications", description = "The caller's inbox, and the org's notification rules and channels (owners and admins)"),
         (name = "agents", description = "Agent identities, their relay grants, agent tokens and the token-signing JWKS"),
+        (name = "service-accounts", description = "Service accounts: the identities of CI jobs, servers and Terraform"),
         (name = "workload-identities", description = "Workload identity trust policies and the exchange of an external OIDC token for an agent token"),
         (name = "diagnostics", description = "The install's own recent logs, searched and exported by its owners and admins (diagnostics.export); self-hosted installs only"),
         (name = "internal", description = "Service-to-service routes for the gateway; service token only, never exposed to users or agents"),

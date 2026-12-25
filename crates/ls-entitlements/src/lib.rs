@@ -147,6 +147,8 @@ pub enum Limit {
     EnvironmentsPerProject,
     Agents,
     WorkloadIdentities,
+    /// Identities of CI jobs and servers.
+    ServiceAccounts,
     RelayedRequestsPerMonth,
     AuditDays,
     /// Decoy secrets in a workspace.
@@ -162,12 +164,13 @@ pub enum Limit {
 }
 
 impl Limit {
-    pub const ALL: [Limit; 12] = [
+    pub const ALL: [Limit; 13] = [
         Limit::Users,
         Limit::Projects,
         Limit::EnvironmentsPerProject,
         Limit::Agents,
         Limit::WorkloadIdentities,
+        Limit::ServiceAccounts,
         Limit::RelayedRequestsPerMonth,
         Limit::AuditDays,
         Limit::Decoys,
@@ -184,6 +187,7 @@ impl Limit {
             Limit::EnvironmentsPerProject => "environments_per_project",
             Limit::Agents => "agents",
             Limit::WorkloadIdentities => "workload_identities",
+            Limit::ServiceAccounts => "service_accounts",
             Limit::RelayedRequestsPerMonth => "relayed_requests_per_month",
             Limit::AuditDays => "audit_days",
             Limit::Decoys => "decoys",

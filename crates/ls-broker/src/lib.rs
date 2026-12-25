@@ -16,7 +16,6 @@ pub mod source;
 pub enum Role {
     Smith,
     Mcp,
-    Desktop,
     /// Anything that failed attestation: only `Ping` is served.
     Unknown,
 }
@@ -26,7 +25,6 @@ impl Role {
         match self {
             Role::Smith => "smith",
             Role::Mcp => "locksmith-mcp",
-            Role::Desktop => "locksmith-desktop",
             Role::Unknown => "unknown",
         }
     }
@@ -38,20 +36,15 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// Pin `smith`, `locksmith-mcp` and `locksmith-desktop` found in `dir` (missing ones are
-    /// skipped). A binary replaced on disk after this point is not trusted until restart.
+    /// Pin `smith` and `locksmith-mcp` found in `dir` (missing ones are skipped). A binary replaced on disk after this point is not trusted until restart.
     pub fn from_dir(dir: &Path) -> Manifest {
-        let entries = [
-            ("smith", Role::Smith),
-            ("locksmith-mcp", Role::Mcp),
-            ("locksmith-desktop", Role::Desktop),
-        ]
-        .into_iter()
-        .filter_map(|(name, role)| {
-            let p = dir.join(name);
-            pin(&p).ok().map(|d| (d, role, p))
-        })
-        .collect();
+        let entries = [("smith", Role::Smith), ("locksmith-mcp", Role::Mcp)]
+            .into_iter()
+            .filter_map(|(name, role)| {
+                let p = dir.join(name);
+                pin(&p).ok().map(|d| (d, role, p))
+            })
+            .collect();
         Manifest { entries }
     }
 
@@ -419,7 +412,7 @@ impl Leases {
 
     /// Active leases for `smith status`.
     /// Active leases plus up to `ended` most recently created ended ones (revoked or expired),
-    /// for the desktop's "struck from the schedule" view. Memory only, like every lease.
+    /// for a view of what just ended. Memory only, like every lease.
     pub fn with_recent(&self, now: i64, ended: usize) -> Vec<LeaseInfo> {
         let mut out = self.active(now);
         out.extend(

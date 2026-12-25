@@ -133,6 +133,20 @@ agents.others (Reserved)
   check api/agent_approvals.rs 1
   check api/workload_identities.rs 2
 
+service_accounts.manage (Reserved)
+  route create_service_account
+  route create_service_account_trust
+  route delete_service_account
+  route delete_service_account_trust
+  route get_service_account
+  route list_service_account_trusts
+  route list_service_accounts
+  route pause_service_account
+  route rename_service_account
+  route resume_service_account
+  check api/service_account_trusts.rs 3
+  check api/service_accounts.rs 6
+
 mcp.rules (Grantable)
   route update_mcp_tool_setting
   field McpServer: header, secret_id, secret_version, template
@@ -214,3 +228,112 @@ projects.all (Reserved)
   check hub_connections.rs 1
   check policy.rs 1
   check secret_changes.rs 1
+
+api_keys.manage (Reserved)
+  route set_api_key_settings
+  check api/api_keys.rs 4
+
+# What an API key may call, by what the key must have. `Agents` and `SendOut` are given to no key yet.
+
+Any
+  route get_current_api_key
+  route get_current_org
+  route get_entitlements
+  route get_my_permissions
+
+Area(Projects, View)
+  route get_environment
+  route get_project
+  route list_all_environments
+  route list_environments
+  route list_projects
+
+Area(Projects, Change)
+  route create_environment
+  route delete_environment
+  route delete_project
+  route update_environment
+  route update_project
+
+EveryProject(Projects, Change)
+  route create_project
+
+Area(Secrets, View)
+  route get_secret
+  route get_secret_write
+  route list_all_secrets
+  route list_secret_usages
+  route list_secret_versions
+  route list_secrets
+
+Area(Secrets, Change)
+  route create_sealed_secret_version
+  route create_secret
+  route create_secret_version
+  route delete_secret
+  route get_seal_key
+  route restore_secret_version
+  route update_secret
+
+Area(AgentAccess, View)
+  route get_agent
+  route get_agent_pause
+  route get_agent_session
+  route list_access_grants
+  route list_agent_grants
+  route list_agent_profiles
+  route list_agent_scope_grants
+  route list_agent_sessions
+  route list_agents
+  route list_all_agent_grants
+
+Area(AgentAccess, Change)
+  route block_agent
+  route revoke_agent_session
+  route revoke_all_agent_sessions
+
+Area(AgentSetup, View)
+  route get_mcp_server
+  route list_bindings
+  route list_gateway_bindings
+  route list_mcp_rules
+  route list_mcp_server_tools
+  route list_mcp_servers
+
+Area(Users, View)
+  route get_member
+  route list_invites
+  route list_members
+
+Area(AuditLog, View)
+  route get_audit_ledger
+  route get_audit_status
+  route list_audit_events
+
+Agents
+  route create_agent
+  route create_agent_grant
+  route delete_agent
+  route delete_agent_grant
+  route give_grants
+  route revoke_agent_scope_grant
+  route rotate_agent_enrollment_secret
+  route set_agent_grant_limits
+  route set_agent_limits
+
+SendOut
+  route create_connection
+  route create_gateway_binding
+  route create_integration_credential
+  route create_kubernetes_cluster
+  route create_share
+  route create_sync
+  route delete_connection
+  route delete_gateway_binding
+  route delete_sync
+  route remove_kubernetes_cluster
+  route replace_gateway_binding
+  route revoke_share
+  route run_sync
+  route update_connection
+  route update_sync

@@ -221,6 +221,11 @@ impl ConsoleSessions {
         })
     }
 
+    /// The console's OAuth client at the issuer.
+    pub fn client_id(&self) -> &str {
+        &self.client.client_id
+    }
+
     pub fn store(&self) -> &dyn SessionStore {
         self.store.as_ref()
     }

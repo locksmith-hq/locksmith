@@ -1,11 +1,12 @@
-//! High-confidence generic secret patterns (a gitleaks subset). Used when the vault cannot be
-//! consulted, and by `smith scan` alongside the vault-aware matcher. Only patterns with a
-//! distinctive prefix are included, so normal source code does not match.
+//! The few key formats that cannot be anything else. Used by the prompt guard, with or without a vault, and by
+//! `smith scan` in front of the larger set in [`crate::rules`]. Only patterns with a distinctive prefix are
+//! included, so normal source code does not match.
 
 use regex::Regex;
+use std::ops::Range;
 use std::sync::OnceLock;
 
-const RULES: &[(&str, &str)] = &[
+pub(crate) const RULES: &[(&str, &str)] = &[
     ("aws-access-key-id", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
     ("github-token", r"\bgh[pousr]_[A-Za-z0-9]{36,255}\b"),
     (
@@ -40,12 +41,16 @@ fn compiled() -> &'static [(&'static str, Regex)] {
     })
 }
 
+/// Rule id and place of every generic match, rule by rule.
+pub(crate) fn spans(text: &str) -> impl Iterator<Item = (&'static str, Range<usize>)> {
+    compiled()
+        .iter()
+        .flat_map(move |(id, re)| re.find_iter(text).map(move |m| (*id, m.range())))
+}
+
 /// Rule id and byte offset of every generic match.
 pub fn find(text: &str) -> Vec<(&'static str, usize)> {
-    let mut out: Vec<_> = compiled()
-        .iter()
-        .flat_map(|(id, re)| re.find_iter(text).map(move |m| (*id, m.start())))
-        .collect();
+    let mut out: Vec<_> = spans(text).map(|(id, at)| (id, at.start)).collect();
     out.sort_by_key(|(_, o)| *o);
     out
 }

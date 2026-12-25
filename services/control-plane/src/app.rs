@@ -108,6 +108,7 @@ pub const REQUEST_ID_HEADER: &str = "x-request-id";
         (name = "announcements", description = "Notes from whoever runs this Locksmith to its users, by plan; human bearer token only"),
         (name = "notifications", description = "The caller's inbox, and the org's notification rules and channels (owners and admins)"),
         (name = "agents", description = "Agent identities, their relay grants, agent tokens and the token-signing JWKS"),
+        (name = "service-accounts", description = "Service accounts: the identities of CI jobs, servers and Terraform"),
         (name = "workload-identities", description = "Workload identity trust policies and the exchange of an external OIDC token for an agent token"),
         (name = "diagnostics", description = "The install's own recent logs, searched and exported by its owners and admins (diagnostics.export); self-hosted installs only"),
         (name = "internal", description = "Service-to-service routes for the gateway; service token only, never exposed to users or agents"),
@@ -142,6 +143,18 @@ impl Modify for DevOrgSecurity {
             ))),
         );
         components.add_security_scheme(
+            "service_account",
+            SecurityScheme::Http(
+                Http::builder()
+                    .scheme(HttpAuthScheme::Bearer)
+                    .bearer_format("JWT")
+                    .description(Some(
+                        "A service account token from POST /v1/service-account-tokens: a CI job or a server, for 15 minutes.",
+                    ))
+                    .build(),
+            ),
+        );
+        components.add_security_scheme(
             "service_token",
             SecurityScheme::Http(
                 Http::builder()
@@ -168,9 +181,20 @@ pub struct AgentOAuth {
     /// grant may ask for as its `resource`. Unset: the issuer's origin when the issuer is
     /// `<gateway>/v1/oauth`.
     pub gateway_url: Option<String>,
+    /// The address scripts call this API at (`LOCKSMITH_PUBLIC_API_URL`), when it is neither the console's nor the
+    /// issuer's. Without a trailing slash.
+    pub public_api_url: Option<String>,
 }
 
 impl AgentOAuth {
+    /// What an identity token of a CI job must be made for: `/v1/oauth` at the address the job calls, which is how
+    /// `smith` and the Terraform provider ask for it.
+    pub fn job_audience(&self) -> String {
+        self.public_api_url
+            .as_ref()
+            .map_or_else(|| self.issuer.clone(), |url| format!("{url}/v1/oauth"))
+    }
+
     /// From `LOCKSMITH_CONSOLE_URL` and the optional `LOCKSMITH_OAUTH_ISSUER`.
     pub fn new(console_url: &str, issuer: Option<&str>) -> Self {
         let console_url = console_url.trim().trim_end_matches('/').to_owned();
@@ -182,6 +206,7 @@ impl AgentOAuth {
             console_url,
             issuer,
             gateway_url: None,
+            public_api_url: None,
         }
     }
 }
@@ -207,6 +232,7 @@ pub struct AppState {
     seal_keys: Option<Arc<dyn SealKeySource>>,
     share_rewrap: Option<Arc<dyn ShareRewrap>>,
     cluster_rewrap: Option<Arc<dyn ClusterRewrap>>,
+    read_rewrap: Option<Arc<dyn crate::read_rewrap::ReadRewrap>>,
     version_reseal: Option<Arc<dyn crate::version_restore::VersionReseal>>,
     mcp_check: Option<Arc<dyn McpCheck>>,
     mcp_registry: Option<Arc<crate::mcp_registry_live::Live>>,
@@ -220,6 +246,7 @@ pub struct AppState {
     deliverer: Option<Arc<dyn crate::delivery::Deliverer>>,
     agent_oauth: Option<Arc<AgentOAuth>>,
     mailer: Option<Arc<dyn Mailer>>,
+    welcomes: bool,
     single: Option<Arc<crate::install::SingleWorkspace>>,
     /// The most workspaces one user may create and still own (decision WA-3); `None` is no limit.
     max_owned_workspaces: Option<u32>,
@@ -258,6 +285,7 @@ impl AppState {
             seal_keys: None,
             share_rewrap: None,
             cluster_rewrap: None,
+            read_rewrap: None,
             version_reseal: None,
             mcp_check: None,
             mcp_registry: None,
@@ -271,6 +299,7 @@ impl AppState {
             deliverer: None,
             agent_oauth: None,
             mailer: None,
+            welcomes: false,
             single: None,
             max_owned_workspaces: None,
             update_check: None,
@@ -541,6 +570,16 @@ impl AppState {
         self.cluster_rewrap.as_ref()
     }
 
+    /// Where the secrets a service account reads are sealed to its job (the gateway). Without one, a read answers `503`.
+    pub fn with_read_rewrap(mut self, source: Arc<dyn crate::read_rewrap::ReadRewrap>) -> Self {
+        self.read_rewrap = Some(source);
+        self
+    }
+
+    pub fn read_rewrap(&self) -> Option<&Arc<dyn crate::read_rewrap::ReadRewrap>> {
+        self.read_rewrap.as_ref()
+    }
+
     /// Where "Restore this version" re-seals an older value as a new version (the gateway). Without one, restoring
     /// a version answers `503`.
     pub fn with_version_reseal(
@@ -705,6 +744,17 @@ impl AppState {
     pub fn with_mailer(mut self, mailer: Arc<dyn Mailer>) -> Self {
         self.mailer = Some(mailer);
         self
+    }
+
+    /// Email a user who signs up on their own how to start. A self-hosted install does not: its people are invited.
+    pub fn with_welcome_email(mut self) -> Self {
+        self.welcomes = true;
+        self
+    }
+
+    /// Whether a user who signs up gets the welcome email.
+    pub fn welcomes(&self) -> bool {
+        self.welcomes
     }
 
     /// Read release toggles from `flags` (a hosted build's store). Without one, every flag answers with the
@@ -931,6 +981,7 @@ pub fn with_layers(router: Router<AppState>, state: AppState) -> Router {
         edge.clone(),
         crate::authz::refusals::record,
     ));
+    let router = router.route_layer(axum::middleware::from_fn(crate::api_keys::remember));
     let inner = router.with_state(state).layer(
         ServiceBuilder::new()
             .layer(SetRequestIdLayer::new(id_header.clone(), MakeRequestUuid))

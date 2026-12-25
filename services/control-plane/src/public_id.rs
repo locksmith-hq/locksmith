@@ -63,8 +63,12 @@ pub enum Kind {
     McpAccount,
     OAuthFlow,
     Device,
+    ServiceAccount,
+    ServiceAccountTrust,
     ScanSource,
     ScanFinding,
+    ApiKey,
+    ServiceAccountGrant,
 }
 
 /// The kinds the API already names by public id. Each later slice adds its kinds; the audit log translates the ids
@@ -81,7 +85,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 45] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -121,8 +125,12 @@ impl Kind {
         Self::McpAccount,
         Self::OAuthFlow,
         Self::Device,
+        Self::ServiceAccount,
+        Self::ServiceAccountTrust,
         Self::ScanSource,
         Self::ScanFinding,
+        Self::ApiKey,
+        Self::ServiceAccountGrant,
     ];
 
     /// The prefix before the underscore.
@@ -167,8 +175,12 @@ impl Kind {
             Self::McpAccount => "mca",
             Self::OAuthFlow => "oaf",
             Self::Device => "dev",
+            Self::ServiceAccount => "svc",
+            Self::ServiceAccountTrust => "sat",
             Self::ScanSource => "scs",
             Self::ScanFinding => "fnd",
+            Self::ApiKey => "key",
+            Self::ServiceAccountGrant => "sag",
         }
     }
 
@@ -215,8 +227,12 @@ impl Kind {
             Self::McpAccount => "mcp_server_accounts",
             Self::OAuthFlow => "integration_oauth_flows",
             Self::Device => "user_devices",
+            Self::ServiceAccount => "service_accounts",
+            Self::ServiceAccountTrust => "service_account_trusts",
             Self::ScanSource => "scan_sources",
             Self::ScanFinding => "scan_findings",
+            Self::ApiKey => "api_keys",
+            Self::ServiceAccountGrant => "service_account_grants",
         }
     }
 
@@ -315,6 +331,7 @@ impl Kind {
             "secret" => Self::Secret,
             "grant" => Self::Grant,
             "workload" => Self::WorkloadIdentity,
+            "serviceaccount" => Self::ServiceAccount,
             _ => return None,
         })
     }
@@ -325,6 +342,8 @@ impl Kind {
             "member_id" | "user_id" => Self::User,
             "org_id" => Self::Org,
             "session_id" => Self::Session,
+            "trust_id" => Self::ServiceAccountTrust,
+            "api_key_id" | "new_api_key_id" | "via_key_id" => Self::ApiKey,
             "invite_id" => Self::Invite,
             "agent_id" => Self::Agent,
             "secret_id" => Self::Secret,
@@ -450,7 +469,11 @@ mod tests {
             include_str!("../migrations/0113_integration_oauth.sql"),
             include_str!("../migrations/0157_mcp_oauth.sql"),
             include_str!("../migrations/0170_user_devices.sql"),
-            include_str!("../migrations/0174_secret_scanning.sql"),
+            include_str!("../migrations/0174_service_accounts.sql"),
+            include_str!("../migrations/0180_service_account_trusts.sql"),
+            include_str!("../migrations/0175_secret_scanning.sql"),
+            include_str!("../migrations/0176_api_keys.sql"),
+            include_str!("../migrations/0182_service_account_grants.sql"),
         ];
         for k in Kind::ALL {
             // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).

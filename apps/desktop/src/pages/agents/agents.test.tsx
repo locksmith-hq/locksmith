@@ -1,0 +1,137 @@
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { clearMocks } from "@tauri-apps/api/mocks";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { mockApp, tell } from "../../app-mock";
+import * as home from "../home";
+import type { Agent } from "./computer";
+import * as page from ".";
+
+const now = () => Math.floor(Date.now() / 1000);
+const agent = (id: string, name: string, rest: Partial<Agent> = {}): Agent => ({
+  id,
+  name,
+  protected: "yes",
+  folders: [],
+  since: null,
+  seen: null,
+  put_back: null,
+  problem: null,
+  ...rest,
+});
+
+let agents: Agent[] | null;
+let failed: string;
+let approvals: { status: number; body: unknown };
+
+beforeEach(() => {
+  agents = [];
+  failed = "";
+  approvals = { status: 200, body: { items: [] } };
+  mockApp((command) => {
+    if (command === "api") return { status: approvals.status, body: JSON.stringify(approvals.body) };
+    if (failed) throw { kind: "unavailable", message: failed };
+    return agents;
+  });
+});
+afterEach(async () => {
+  cleanup();
+  await new Promise((r) => setTimeout(r)); // listeners are taken off a moment after unmount
+  clearMocks();
+});
+
+const row = async (name: string) => (await screen.findByText(name)).closest<HTMLElement>("[role=listitem]")!;
+const Count = () => <output>{String(page.useCount())}</output>;
+
+test("an agent shows by itself, with where it works and whether it is protected", async () => {
+  agents = null;
+  render(<page.Page />);
+  expect(await screen.findByText("Looking for agents")).toBeVisible();
+  agents = [];
+  await tell("agents");
+  expect(await screen.findByText("No agents yet")).toBeVisible();
+  agents = [
+    agent("claude-code", "Claude Code", { since: now() - 300, folders: ["api", "web"] }),
+    agent("codex", "Codex", { seen: now() - 7200, folders: ["a", "b", "c", "d"] }),
+    agent("cursor", "Cursor"),
+  ];
+  await tell("agents");
+  const working = await screen.findByRole("region", { name: "Working now" });
+  expect(within(working).getAllByRole("listitem")).toHaveLength(1);
+  expect(await row("Claude Code")).toHaveTextContent("In api and web, started 5m agoProtected");
+  expect(await row("Codex")).toHaveTextContent("In a, b and 2 more, last seen 2h ago");
+  expect(await row("Cursor")).toHaveTextContent("Not seen running yet");
+  expect(screen.queryByRole("button", { name: /connect|register|add/i })).toBeNull();
+});
+
+test("says what is missing, and counts only what the user can do something about", async () => {
+  agents = [
+    agent("a", "Codex", { protected: "after_review" }),
+    agent("b", "Claude Code", { protected: "after_restart", since: now() }),
+    agent("c", "Gemini CLI", { protected: "hooks_off" }),
+    agent("d", "Kiro", { protected: "unconfirmed" }),
+    agent("e", "Cursor", { protected: "no", problem: "~/.cursor/hooks.json: it is not valid JSON" }),
+    agent("f", "Cline"),
+  ];
+  render(
+    <>
+      <page.Page />
+      <Count />
+    </>,
+  );
+  expect(await row("Codex")).toHaveTextContent("Type /hooks in Codex");
+  expect(await row("Claude Code")).toHaveTextContent("Close Claude Code and open it again.");
+  expect(await row("Gemini CLI")).toHaveTextContent("switch every hook off");
+  expect(await row("Kiro")).toHaveTextContent("not confirmed");
+  expect(await row("Cursor")).toHaveTextContent("Not protected");
+  expect(await row("Cursor")).toHaveTextContent("~/.cursor/hooks.json: it is not valid JSON");
+  expect(screen.getByRole("status")).toHaveTextContent("3");
+});
+
+test("a list that cannot be read says why, on both pages", async () => {
+  failed = "The app could not finish that.";
+  render(<page.Page />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(failed);
+  cleanup();
+  render(<home.Page go={() => {}} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(failed);
+  expect(screen.queryByText("Looking for agents")).toBeNull();
+});
+
+test("Home starts with what waits for the user", async () => {
+  const waits = (n: number) => ({
+    id: `apv_${n}`,
+    agent_name: `Agent ${n}`,
+    preview: { method: "POST", host: "api.example.com" },
+  });
+  approvals.body = { items: [1, 2, 3, 4].map(waits) };
+  agents = [
+    agent("cursor", "Cursor", { since: now() - 60, put_back: now() - 120 }),
+    agent("codex", "Codex", { protected: "after_review", put_back: now() - 3 * 86_400 }),
+  ];
+  const go = vi.fn();
+  render(<home.Page go={go} />);
+  const list = await screen.findByRole("region", { name: "For you" });
+  expect(await within(list).findByText("Agent 1 waits for your answer")).toBeVisible();
+  expect(within(list).getAllByText("POST api.example.com")).toHaveLength(3);
+  expect(await within(list).findByText(/The hook of Cursor was removed/)).toBeVisible();
+  expect(within(list).queryByText(/The hook of Codex/)).toBeNull(); // old news
+  await userEvent.click(within(list).getAllByRole("button", { name: "Review" })[0]!);
+  await userEvent.click(within(list).getByRole("button", { name: "See all 4 approvals" }));
+  expect(go.mock.calls).toEqual([["approvals"], ["approvals"]]);
+  expect(await row("2 agents found")).toHaveTextContent("1 protected, 1 needs something from you");
+  await userEvent.click(screen.getByRole("button", { name: "See agents" }));
+  expect(go).toHaveBeenLastCalledWith("agents");
+});
+
+test("Home without agents or approvals says so, and a failed read of approvals does not hide the agents", async () => {
+  render(<home.Page go={() => {}} />);
+  expect(await screen.findByText("No agents yet")).toBeVisible();
+  cleanup();
+  approvals = { status: 503, body: { title: "Locksmith is starting" } };
+  agents = [agent("cursor", "Cursor", { since: now() })];
+  render(<home.Page go={() => {}} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Locksmith is starting");
+  expect(await screen.findByText("1 agent found")).toBeVisible();
+  expect(home.useCount()).toBeUndefined();
+});

@@ -22,6 +22,7 @@ ls-platform = { path = "../ls-platform" }
 ls-vault = { path = "../ls-vault" }
 ls-ipc = { path = "../ls-ipc" }
 ls-broker = { path = "../ls-broker" }
+ls-agents = { path = "../ls-agents" }
 clap = { version = "4.5", features = ["derive", "env"] }
 clap_complete = "4.5"
 rpassword = "7"
@@ -29,7 +30,7 @@ semver = "1"
 serde_json = { workspace = true }
 zeroize = "1"
 toml = "1.2.1"
-# `smith init --mcp-gateway`: edit a Codex config.toml in place (comments and order kept).
+# Edits `.locksmith.toml` in place (comments and order kept).
 toml_edit = "0.25.19"
 serde = { workspace = true }
 base64 = "0.23.0"
@@ -60,10 +61,14 @@ keyring = { version = "3.6", default-features = false, features = ["apple-native
 
 # `smith run` pty relay and signal forwarding (Unix only; refused on Windows for now, x1 task 2.1).
 [target.'cfg(unix)'.dependencies]
+# `smith ssh`: the agent protocol and public keys.
+ls-ssh = { path = "../ls-ssh" }
 portable-pty = "0.9.0"
 signal-hook = "0.4.6"
 
 [dev-dependencies]
+# `smith ssh`: a stand-in gateway that checks and signs a login.
+ls-ssh = { path = "../ls-ssh", features = ["verify"] }
 wiremock = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

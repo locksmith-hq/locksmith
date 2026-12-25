@@ -775,6 +775,8 @@ impl CallAudit {
             EventKind::GitFetch(_)
             | EventKind::GitPush(_)
             | EventKind::GitDenied(_)
+            | EventKind::SshSigned
+            | EventKind::SshDenied(_)
             | EventKind::DbDenied(_)
             | EventKind::DbOpened
             | EventKind::DbClosed(_) => true,
@@ -2398,6 +2400,7 @@ mod tests {
             ],
             aws_bindings: Vec::new(),
             gcp_bindings: Vec::new(),
+            ssh_bindings: Vec::new(),
             pg: Vec::new(),
             git_bindings: Vec::new(),
             mcp_upstreams: Vec::new(),
@@ -2584,6 +2587,8 @@ mod tests {
                     EventKind::GitFetch(_)
                     | EventKind::GitPush(_)
                     | EventKind::GitDenied(_)
+                    | EventKind::SshSigned
+                    | EventKind::SshDenied(_)
                     | EventKind::DbDenied(_)
                     | EventKind::DbOpened
                     | EventKind::DbClosed(_)
@@ -2611,6 +2616,8 @@ mod tests {
                     EventKind::GitFetch(_)
                     | EventKind::GitPush(_)
                     | EventKind::GitDenied(_)
+                    | EventKind::SshSigned
+                    | EventKind::SshDenied(_)
                     | EventKind::DbDenied(_)
                     | EventKind::DbOpened
                     | EventKind::DbClosed(_)
@@ -3511,6 +3518,7 @@ mod tests {
                 bindings: Vec::new(),
                 aws_bindings: Vec::new(),
                 gcp_bindings: Vec::new(),
+                ssh_bindings: Vec::new(),
                 pg: Vec::new(),
                 git_bindings: Vec::new(),
                 mcp_upstreams: Vec::new(),

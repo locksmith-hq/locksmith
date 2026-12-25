@@ -433,6 +433,7 @@ async fn start_gateway_with(
             bindings: Vec::new(),
             aws_bindings: Vec::new(),
             gcp_bindings: Vec::new(),
+            ssh_bindings: Vec::new(),
             pg: Vec::new(),
             git_bindings,
             mcp_upstreams: Vec::new(),

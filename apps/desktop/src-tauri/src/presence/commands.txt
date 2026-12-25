@@ -1,0 +1,4 @@
+# The commands of this part, one per line; `build.rs` lets the window call them.
+approve
+send_code
+enter_code

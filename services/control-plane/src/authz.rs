@@ -18,6 +18,7 @@
 //!
 //! These checks never gate unlock, export, or reading and writing secrets.
 
+pub mod key_access;
 pub mod refusals;
 pub mod roles;
 pub mod routes;
@@ -51,6 +52,7 @@ pub enum Permission {
     AgentsGrant,
     AgentsTrust,
     AgentsOthers,
+    ServiceAccountsManage,
     McpRules,
     McpServers,
     BindingsManage,
@@ -63,6 +65,7 @@ pub enum Permission {
     ScanningManage,
     AuditView,
     ProjectsAll,
+    ApiKeysManage,
     /// One that another build adds ([`roles::RoleSource::permissions`]).
     Registered(&'static roles::Registered),
 }
@@ -86,6 +89,7 @@ impl Area {
     pub const WORKSPACE: Self = Self("workspace");
     pub const USERS: Self = Self("users");
     pub const AGENTS: Self = Self("agents");
+    pub const SERVICE_ACCOUNTS: Self = Self("service_accounts");
     pub const MCP: Self = Self("mcp");
     pub const SECRETS: Self = Self("secrets");
     pub const AUDIT: Self = Self("audit");
@@ -147,7 +151,7 @@ impl Spec {
 
 impl Permission {
     /// Every permission of this repository.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 35] = [
         Self::WorkspaceSettings,
         Self::WorkspaceDelete,
         Self::DiagnosticsExport,
@@ -169,6 +173,7 @@ impl Permission {
         Self::AgentsGrant,
         Self::AgentsTrust,
         Self::AgentsOthers,
+        Self::ServiceAccountsManage,
         Self::McpRules,
         Self::McpServers,
         Self::BindingsManage,
@@ -181,6 +186,7 @@ impl Permission {
         Self::ScanningManage,
         Self::AuditView,
         Self::ProjectsAll,
+        Self::ApiKeysManage,
     ];
 
     pub const fn spec(self) -> Spec {
@@ -292,6 +298,11 @@ impl Permission {
                 Area::AGENTS,
                 "remove and limit the agents other users connected, and change limits an owner or admin set",
             ),
+            Self::ServiceAccountsManage => reserved(
+                "service_accounts.manage",
+                Area::SERVICE_ACCOUNTS,
+                "create, pause and delete service accounts, the identities of CI jobs and servers",
+            ),
             Self::McpRules => grantable(
                 "mcp.rules",
                 Area::MCP,
@@ -354,6 +365,11 @@ impl Permission {
                 Area::SECRETS,
                 "manage every project, production included",
             ),
+            Self::ApiKeysManage => reserved(
+                "api_keys.manage",
+                Area::USERS,
+                "see and revoke every user's API keys, and set whether users may have them",
+            ),
         }
     }
 
@@ -411,7 +427,10 @@ impl OrgBinding {
     /// The `403` for a caller who does not hold `permission`, with its trace.
     pub fn refuse(&self, permission: Permission) -> ApiError {
         let error = if self.user.is_some() && !self.held.allows(permission) {
-            ApiError::new(Kind::Forbidden, "This app is not authorized to do this.")
+            match self.held.key() {
+                Some(_) => ApiError::not_with_api_key(),
+                None => ApiError::new(Kind::Forbidden, "This app is not authorized to do this."),
+            }
         } else {
             permission.refusal()
         };

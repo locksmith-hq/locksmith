@@ -352,7 +352,8 @@ impl Provider for GithubProvider {
     async fn options(&self, field_name: &str, scope: &Scope) -> Result<Vec<Choice>, ProviderError> {
         let owner = field(scope, "owner");
         let mut out: Vec<Choice> = match field_name {
-            "repository" => {
+            // By name for a sync's target, by number for a trust: a name can be taken over by another owner.
+            "repository" | "repository_id" => {
                 // An installation token lists the installation's repositories; a user's token, the user's.
                 let (path, items) = if self.app {
                     ("/installation/repositories", "repositories")
@@ -371,12 +372,13 @@ impl Provider for GithubProvider {
                         })
                     })
                     .filter_map(|r| {
-                        let name = r.get("name")?.as_str()?.to_owned();
-                        let full = r.get("full_name")?.as_str()?.to_owned();
-                        Some(Choice {
-                            value: name,
-                            label: full,
-                        })
+                        let value = if field_name == "repository" {
+                            r.get("name")?.as_str()?.to_owned()
+                        } else {
+                            r.get("id")?.as_u64()?.to_string()
+                        };
+                        let label = r.get("full_name")?.as_str()?.to_owned();
+                        Some(Choice { value, label })
                     })
                     .collect()
             }

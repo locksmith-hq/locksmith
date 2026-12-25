@@ -4,25 +4,34 @@
 //   npm run templates -w @locksmith/emails
 import { render } from "@react-email/components";
 import { createElement as h } from "react";
-import { Action, Details, Eyebrow, Layout, Paragraph, Title } from "./brand.js";
+import { Action, Code, Details, Eyebrow, Layout, Paragraph, Steps, Title } from "./brand.js";
+import type { IconName } from "./icon.js";
 
 /** How loud the line above the title is: `urgent` needs someone now, `warning` may need someone. */
 export type NotificationTone = "brand" | "warning" | "urgent";
 export const NOTIFICATION_TONES: readonly NotificationTone[] = ["brand", "warning", "urgent"];
 
 export interface NotificationEmailProps {
-  /** The workspace's name, beside the logo. */
+  /** The workspace's name. Only the plain-text form starts with it: here a row says it where it matters. */
   workspace: string;
   /** The product area, above the title. */
   product: string;
-  /** A small picture before the product: the shield beside "Security". */
-  icon?: "shield" | null;
+  /** A small picture before the product: a card beside "Billing". */
+  icon?: IconName | null;
   tone: NotificationTone;
   title: string;
-  /** One or two sentences; also the line an inbox shows next to the subject. */
+  /** Something is broken: a red warning sign before the title. Its tone is `urgent`. */
+  failed?: boolean;
+  /** One or two sentences; also the line an inbox shows next to the subject, after the code when there is one. */
   body: string;
+  /** A one-time code, shown large under the body. */
+  code?: string | null;
+  /** The line an inbox shows next to the subject, when it is not the body. */
+  preview?: string;
   /** The facts of the event, as label and value. */
   rows: readonly (readonly [string, string])[];
+  /** The rows are steps to take: a number and what to do. */
+  steps?: boolean;
   /** Where the button goes, or null for no button. */
   href: string | null;
   /** What the button says: "Open in Locksmith" unless something more exact fits. */
@@ -34,11 +43,12 @@ export interface NotificationEmailProps {
 export function NotificationEmail(p: NotificationEmailProps) {
   return h(
     Layout,
-    { preview: p.body, tag: p.workspace, footer: p.footer },
+    { preview: p.preview ?? (p.code ? `${p.code} is your code. ${p.body}` : p.body), footer: p.footer },
     h(Eyebrow, { tone: p.tone, icon: p.icon ?? null }, p.product),
-    h(Title, null, p.title),
+    h(Title, { failed: p.failed }, p.title),
     h(Paragraph, null, p.body),
-    h(Details, { rows: p.rows }),
+    p.code ? h(Code, null, p.code) : null,
+    h(p.steps ? Steps : Details, { rows: p.rows }),
     p.href ? h(Action, { href: p.href }, p.action ?? "Open in Locksmith") : null,
   );
 }

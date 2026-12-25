@@ -121,6 +121,25 @@ pub mod kind {
     /// An external workload token was exchanged for an agent token, or refused (D4 task 3.2).
     pub const WORKLOAD_IDENTITY_EXCHANGED: Code = Code::new("workload_identity.exchanged");
     pub const WORKLOAD_IDENTITY_DENIED: Code = Code::new("workload_identity.denied");
+    /// A service account, the identity of a CI job or a server, was made, renamed, paused, resumed or deleted.
+    pub const SERVICE_ACCOUNT_CREATED: Code = Code::new("service_account.created");
+    pub const SERVICE_ACCOUNT_RENAMED: Code = Code::new("service_account.renamed");
+    pub const SERVICE_ACCOUNT_PAUSED: Code = Code::new("service_account.paused");
+    pub const SERVICE_ACCOUNT_RESUMED: Code = Code::new("service_account.resumed");
+    pub const SERVICE_ACCOUNT_DELETED: Code = Code::new("service_account.deleted");
+    /// A way for a service account to sign in was added or removed.
+    pub const SERVICE_ACCOUNT_TRUST_ADDED: Code = Code::new("service_account.trust_added");
+    pub const SERVICE_ACCOUNT_TRUST_REMOVED: Code = Code::new("service_account.trust_removed");
+    /// What a service account may read was given (or renewed) or taken away.
+    pub const SERVICE_ACCOUNT_READ_GIVEN: Code = Code::new("service_account.read_given");
+    pub const SERVICE_ACCOUNT_READ_REMOVED: Code = Code::new("service_account.read_removed");
+    /// A CI job or a server signed in as a service account, or was refused.
+    pub const SERVICE_ACCOUNT_SIGNED_IN: Code = Code::new("service_account.signed_in");
+    pub const SERVICE_ACCOUNT_SIGN_IN_REFUSED: Code = Code::new("service_account.sign_in_refused");
+    /// A service account asked for a secret it may not read.
+    pub const SERVICE_ACCOUNT_READ_REFUSED: Code = Code::new("service_account.read_refused");
+    /// A service account was given a secret's value, sealed to its job.
+    pub const SECRET_READ: Code = Code::new("secret.read");
     /// A human signed in (T1 task 5.1). Actor `user:<id>`.
     pub const AUTH_SIGN_IN: Code = Code::new("auth.sign_in");
     pub const AUTH_SIGN_OUT: Code = Code::new("auth.sign_out");
@@ -241,6 +260,9 @@ pub mod kind {
     /// A secret was created (its name and description only; a value is a version). Targets the secret and records
     /// `project_id` and `environment_id`; never its name.
     pub const SECRET_CREATED: Code = Code::new("secret.created");
+    /// A secret got another name, which breaks whatever reads the old one. Targets the secret and records `project_id`
+    /// and `environment_id`; never the old or the new name.
+    pub const SECRET_RENAMED: Code = Code::new("secret.renamed");
     /// A new version of a secret's value was saved: sealed in the person's browser from the console (T7), or sent to
     /// the API and encrypted there. Targets the secret and records the version number; never the value or its
     /// ciphertext.
@@ -471,6 +493,18 @@ pub mod kind {
     pub const ORG_AGENT_SIGN_IN_CHANGED: Code = Code::new("org.agent_sign_in_changed");
     /// An owner or admin changed after how many idle days an MCP client's agent sign-in ends (`days`, 0: off).
     pub const ORG_AGENT_IDLE_CHANGED: Code = Code::new("org.agent_idle_changed");
+    /// A user made an API key (`api_key_id`, `expires_at`).
+    pub const API_KEY_CREATED: Code = Code::new("api_key.created");
+    /// A user replaced their API key (`api_key_id`) with a new one (`new_api_key_id`).
+    pub const API_KEY_REPLACED: Code = Code::new("api_key.replaced");
+    /// A user's (`member_id`) API key was revoked by them, or by whoever manages keys.
+    pub const API_KEY_REVOKED: Code = Code::new("api_key.revoked");
+    /// Somebody who found a user's (`member_id`) API key ended it.
+    pub const API_KEY_REPORTED: Code = Code::new("api_key.reported");
+    /// Whether users may have API keys (`enabled`) and the longest a new one lasts (`days`) changed.
+    pub const API_KEY_SETTINGS_CHANGED: Code = Code::new("api_key.settings_changed");
+    /// A key now ends sooner, because the workspace's longest expiration became shorter.
+    pub const API_KEY_SHORTENED: Code = Code::new("api_key.shortened");
     /// An owner or admin changed how long an agent identity's enrollment secret lasts (`days`).
     pub const ORG_CREDENTIAL_DAYS_CHANGED: Code = Code::new("org.credential_days_changed");
 
@@ -504,6 +538,18 @@ pub mod kind {
     /// (`stream_id`, `host`). A paused one resumes from where it stopped.
     pub const AUDIT_STREAM_PAUSED: Code = Code::new("audit_stream.paused");
     pub const AUDIT_STREAM_RECOVERED: Code = Code::new("audit_stream.recovered");
+    /// A chat channel that gets the workspace's alerts was connected, changed (`change`: `events`, `paused`, `resumed`
+    /// or `reconnected`), removed, or sent a test message. Targets the org and records `channel_id` and `channel` (the
+    /// app: `slack` or `teams`); never the channel's name or its address.
+    pub const NOTIFICATION_CHANNEL_ADDED: Code = Code::new("notification_channel.added");
+    pub const NOTIFICATION_CHANNEL_CHANGED: Code = Code::new("notification_channel.changed");
+    pub const NOTIFICATION_CHANNEL_REMOVED: Code = Code::new("notification_channel.removed");
+    pub const NOTIFICATION_CHANNEL_TESTED: Code = Code::new("notification_channel.tested");
+    /// Alerts no longer reach a chat channel (`channel_id`, `channel` and `reason`, a static code), written once until
+    /// one gets through again. A channel that failed for a week is paused.
+    pub const NOTIFICATION_CHANNEL_FAILING: Code = Code::new("notification_channel.failing");
+    pub const NOTIFICATION_CHANNEL_PAUSED: Code = Code::new("notification_channel.paused");
+    pub const NOTIFICATION_CHANNEL_RECOVERED: Code = Code::new("notification_channel.recovered");
     /// A dynamic secret (one whose credential is made when it is used) was set up, changed or deleted. Targets the
     /// secret and records `project_id` and `environment_id`; never the connection it uses.
     pub const DYNAMIC_SECRET_CREATED: Code = Code::new("dynamic_secret.created");
@@ -622,6 +668,7 @@ pub mod kind {
         SECRET_CREATED,
         SECRET_VERSION_CREATED,
         SECRET_DELETED,
+        SECRET_RENAMED,
         SECRET_CHANGE_REQUESTED,
         SECRET_CHANGE_DECIDED,
         AGENT_REFUSED,
@@ -661,6 +708,19 @@ pub mod kind {
         SHARE_CREATED,
         SHARE_OPENED,
         SHARE_REVOKED,
+        SERVICE_ACCOUNT_CREATED,
+        SERVICE_ACCOUNT_RENAMED,
+        SERVICE_ACCOUNT_PAUSED,
+        SERVICE_ACCOUNT_RESUMED,
+        SERVICE_ACCOUNT_DELETED,
+        SERVICE_ACCOUNT_TRUST_ADDED,
+        SERVICE_ACCOUNT_TRUST_REMOVED,
+        SERVICE_ACCOUNT_READ_GIVEN,
+        SERVICE_ACCOUNT_READ_REMOVED,
+        SERVICE_ACCOUNT_SIGNED_IN,
+        SERVICE_ACCOUNT_SIGN_IN_REFUSED,
+        SERVICE_ACCOUNT_READ_REFUSED,
+        SECRET_READ,
         KUBERNETES_CLUSTER_ADDED,
         KUBERNETES_CLUSTER_REMOVED,
         KUBERNETES_DELIVERED,
@@ -723,6 +783,12 @@ pub mod kind {
         AGENT_SIGN_IN_ENDING,
         ORG_AGENT_SIGN_IN_CHANGED,
         ORG_AGENT_IDLE_CHANGED,
+        API_KEY_CREATED,
+        API_KEY_REPLACED,
+        API_KEY_REVOKED,
+        API_KEY_REPORTED,
+        API_KEY_SETTINGS_CHANGED,
+        API_KEY_SHORTENED,
         ORG_CREDENTIAL_DAYS_CHANGED,
         CERTIFICATE_AUTHORITY_CREATED,
         CERTIFICATE_AUTHORITY_ACTIVATED,
@@ -737,6 +803,13 @@ pub mod kind {
         AUDIT_STREAM_FAILING,
         AUDIT_STREAM_PAUSED,
         AUDIT_STREAM_RECOVERED,
+        NOTIFICATION_CHANNEL_ADDED,
+        NOTIFICATION_CHANNEL_CHANGED,
+        NOTIFICATION_CHANNEL_REMOVED,
+        NOTIFICATION_CHANNEL_TESTED,
+        NOTIFICATION_CHANNEL_FAILING,
+        NOTIFICATION_CHANNEL_PAUSED,
+        NOTIFICATION_CHANNEL_RECOVERED,
         DYNAMIC_SECRET_CREATED,
         DYNAMIC_SECRET_CHANGED,
         DYNAMIC_SECRET_DELETED,
@@ -848,16 +921,26 @@ pub mod attr {
     pub const PERMISSION: Code = Code::new("permission");
     /// A member role (`owner`, `admin`, `member`).
     pub const ROLE: Code = Code::new("role");
+    /// The trust a service account signs in through.
+    pub const TRUST_ID: Code = Code::new("trust_id");
     /// The id of an agent session (T8), never its token or `jti`.
     pub const SESSION_ID: Code = Code::new("session_id");
+    /// The API key an event is about.
+    pub const API_KEY_ID: Code = Code::new("api_key_id");
+    /// The API key that takes the place of `api_key_id`.
+    pub const NEW_API_KEY_ID: Code = Code::new("new_api_key_id");
+    /// The API key the actor did it with.
+    pub const VIA_KEY_ID: Code = Code::new("via_key_id");
     /// How many live sessions a revoke-all ended (T8).
     pub const SESSIONS_REVOKED: Code = Code::new("sessions_revoked");
     /// The key of a workspace hold, such as `billing.suspension` (a [`Text`](super::Text)).
     pub const HOLD: Code = Code::new("hold");
     /// What a workspace hold stops, comma separated (a [`Text`](super::Text)).
     pub const STOPS: Code = Code::new("stops");
-    /// A notification channel (`inbox`, `email`, `slack`) (N1).
+    /// A notification channel (`inbox`, `email`, `slack`, `teams`) (N1).
     pub const CHANNEL: Code = Code::new("channel");
+    /// One of the org's chat channels for alerts.
+    pub const CHANNEL_ID: Code = Code::new("channel_id");
     /// A group of an org's members (Team).
     pub const GROUP_ID: Code = Code::new("group_id");
     /// A project, for events about access to it (project roles).
@@ -1019,7 +1102,11 @@ pub mod attr {
         ROLE_ID,
         PERMISSION,
         ROLE,
+        TRUST_ID,
         SESSION_ID,
+        API_KEY_ID,
+        NEW_API_KEY_ID,
+        VIA_KEY_ID,
         SESSIONS_REVOKED,
         HOLD,
         STOPS,
@@ -1086,6 +1173,7 @@ pub mod attr {
         EFFECT,
         RISK,
         STREAM_ID,
+        CHANNEL_ID,
         FROM_SEQ,
         TO_SEQ,
         FORMAT,
@@ -1119,6 +1207,8 @@ pub mod service {
     pub const SECURITY: Code = Code::new("security");
     /// Audit streaming: the sender that delivers the ledger to a workspace's destinations.
     pub const AUDIT_STREAM: Code = Code::new("audit_stream");
+    /// Chat channels: the sender that posts the workspace's alerts to Slack and Microsoft Teams.
+    pub const NOTIFICATIONS: Code = Code::new("notifications");
 
     /// Every service code: the allow-list a request string is checked against.
     pub const ALL: &[Code] = &[
@@ -1128,6 +1218,7 @@ pub mod service {
         SERVER_COMMAND,
         SECURITY,
         AUDIT_STREAM,
+        NOTIFICATIONS,
     ];
 
     /// The code spelled `s`, if it is on the allow-list.
@@ -1141,16 +1232,19 @@ pub mod service {
 pub enum Actor {
     Agent(Uuid),
     User(Uuid),
+    /// A CI job, a server or Terraform, signed in as a service account.
+    ServiceAccount(Uuid),
     /// A Locksmith service acting on its own (`gateway`, `control_plane`).
     Service(Code),
 }
 
 impl Actor {
-    /// The stored form: `agent:<uuid>`, `user:<uuid>` or `service:<code>`.
+    /// The stored form: `agent:<uuid>`, `user:<uuid>`, `serviceaccount:<uuid>` or `service:<code>`.
     pub fn to_text(&self) -> String {
         match self {
             Self::Agent(id) => format!("agent:{}", id.hyphenated()),
             Self::User(id) => format!("user:{}", id.hyphenated()),
+            Self::ServiceAccount(id) => format!("serviceaccount:{}", id.hyphenated()),
             Self::Service(c) => format!("service:{}", c.as_str()),
         }
     }
@@ -1164,6 +1258,7 @@ pub enum Target {
     Agent(Uuid),
     Grant(Uuid),
     WorkloadIdentity(Uuid),
+    ServiceAccount(Uuid),
 }
 
 impl Target {
@@ -1175,6 +1270,7 @@ impl Target {
             Self::Agent(id) => ("agent", id),
             Self::Grant(id) => ("grant", id),
             Self::WorkloadIdentity(id) => ("workload", id),
+            Self::ServiceAccount(id) => ("serviceaccount", id),
         };
         format!("{t}:{}", id.hyphenated())
     }

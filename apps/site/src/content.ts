@@ -3,7 +3,7 @@
 // line; when a section is ready to grow (pricing, docs, customers), add its words here and its file to App.tsx.
 //
 // The names, ids and times inside the product pictures (the hero's pieces, the app window, the secrets table)
-// are made up for the picture. They follow the desktop app's own demo data in apps/desktop/src/mock.ts.
+// are made up for the picture.
 
 export const REPO = "https://github.com/locksmith-hq/locksmith";
 export const DOCS = "https://docs.withlocksmith.com/";
@@ -153,7 +153,7 @@ export const CALLS = [
 
 export const FRAME = {
   title: "Every agent session on one screen",
-  lead: "Open the console between agent runs. It shows what each agent did and with which key, and you can stop it in one step.",
+  lead: "The desktop app shows what each agent on your computer did and with which secret, and you can revoke a session there.",
 } as const;
 
 export const WAYS = {
@@ -356,8 +356,8 @@ export const PRODUCTS = {
     {
       id: "desktop",
       name: "Desktop app",
-      text: "For macOS and Linux: see what each agent did, with which key, and stop it. Paused for now: use the web console.",
-      state: "Paused",
+      text: "For macOS and Linux: see what the agents on your computer do, answer their requests, and find keys left in files.",
+      state: "In progress",
     },
     {
       id: "cli",
@@ -395,7 +395,7 @@ export const PRODUCTS = {
       text: "A typed client for the Locksmith API.",
       state: "In progress",
     },
-  ] satisfies { id: string; name: string; text: string; state: "Built" | "In progress" | "Paused" }[],
+  ] satisfies { id: string; name: string; text: string; state: "Built" | "In progress" }[],
 } as const;
 
 /**
@@ -574,9 +574,18 @@ export const PRODUCT_PAGES = {
   points: {
     console: SECRETS.items,
     desktop: [
-      { name: "What each agent did", text: "Every agent session, what it did and which key it used, on one screen." },
-      { name: "Stop it in one step", text: "Revoking a session takes effect at once." },
-      { name: "macOS and Linux", text: "A desktop app, built with Tauri." },
+      {
+        name: "Agents appear by themselves",
+        text: "It finds the coding agents on your computer and sets up their protection. There is nothing to register.",
+      },
+      {
+        name: "Approve with Touch ID",
+        text: "When an agent needs your approval, you see the exact call. Linux asks for your password instead.",
+      },
+      {
+        name: "No secrets on the computer",
+        text: "It shows names, never values. A key left in a file can be moved to your workspace.",
+      },
     ],
     cli: [
       {

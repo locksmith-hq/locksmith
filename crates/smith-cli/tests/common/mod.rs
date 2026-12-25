@@ -198,3 +198,22 @@ impl Home {
         d
     }
 }
+
+/// A GitHub token over `body` (30 characters), with the checksum GitHub ends its tokens with: one without it is no token.
+pub fn github(body: &str) -> String {
+    const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let mut crc = u32::MAX;
+    for b in body.bytes() {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    let mut left = !crc;
+    let mut end = [0; 6];
+    for place in end.iter_mut().rev() {
+        *place = DIGITS[(left % 62) as usize];
+        left /= 62;
+    }
+    format!("{}{body}{}", "ghp_", String::from_utf8_lossy(&end))
+}

@@ -403,6 +403,11 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         // Access, not a change: governed by `agents`.
         "/v1/agent-tokens",
         "/v1/workload-tokens",
+        // A service account is not an agent, and what it signs in for is reading, which no hold stops. Its changes
+        // still pass this gate.
+        "/v1/service-account-tokens",
+        // Reading, which no hold stops.
+        "/v1/service-account-reads",
     ];
     const SHAPED: &[(Method, &str)] = &[
         (Method::POST, "/v1/orgs"),
@@ -416,6 +421,8 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         (Method::DELETE, "/v1/orgs/current/members/*/agent-block"),
         (Method::DELETE, "/v1/orgs/current/members/*"),
         (Method::DELETE, "/v1/orgs/current/invites/*"),
+        (Method::DELETE, "/v1/api-keys/*"),
+        (Method::POST, "/v1/api-keys/revoke"),
         (Method::DELETE, "/v1/shares/*"),
         (Method::DELETE, "/v1/agents/*/grants/*"),
         (Method::DELETE, "/v1/access-grants/*"),
@@ -425,6 +432,10 @@ pub fn changes_exempt(method: &Method, path: &str) -> bool {
         (Method::DELETE, "/v1/agents/*"),
         (Method::POST, "/v1/agents/*/enrollment-secret"),
         (Method::DELETE, "/v1/workload-identities/*"),
+        (Method::DELETE, "/v1/service-accounts/*"),
+        (Method::DELETE, "/v1/service-accounts/*/trusts/*"),
+        (Method::DELETE, "/v1/service-accounts/*/grants/*"),
+        (Method::PUT, "/v1/service-accounts/*/pause"),
         (Method::DELETE, "/v1/gateway-bindings/*"),
         (Method::DELETE, "/v1/connections/*"),
         (Method::DELETE, "/v1/kubernetes-clusters/*"),
@@ -455,6 +466,7 @@ fn changes_internal_exempt(path: &str) -> bool {
         "/internal/v1/mcp/upstream-calls",
         "/internal/v1/mcp/agent-clients",
         "/internal/v1/secrets",
+        "/internal/v1/service-account-reads",
     ]
     .iter()
     .any(|p| under(path, p))
@@ -572,6 +584,8 @@ mod tests {
             (Method::DELETE, "/v1/agents/a1"),
             (Method::POST, "/v1/agents/a1/enrollment-secret"),
             (Method::DELETE, "/v1/workload-identities/w1"),
+            (Method::DELETE, "/v1/service-accounts/s1"),
+            (Method::PUT, "/v1/service-accounts/s1/pause"),
             (Method::DELETE, "/v1/gateway-bindings/b1"),
             (Method::DELETE, "/v1/connections/c1"),
             (Method::DELETE, "/v1/kubernetes-clusters/k1"),
@@ -586,6 +600,12 @@ mod tests {
                 "{m} {p} revokes access or signs someone in"
             );
         }
+        assert!(!open(Method::POST, "/v1/service-accounts"));
+        assert!(!open(Method::PATCH, "/v1/service-accounts/s1"));
+        assert!(
+            !open(Method::DELETE, "/v1/service-accounts/s1/pause"),
+            "resuming gives access back"
+        );
         assert!(!open(Method::PATCH, "/v1/connections/c1"));
         assert!(!open(Method::POST, "/v1/kubernetes-clusters"));
         assert!(!open(Method::PUT, "/v1/gateway-bindings/b1"));

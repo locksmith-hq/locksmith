@@ -7,6 +7,10 @@
 
 pub mod adapters;
 pub mod generic;
+mod guess;
+pub mod ignore;
+mod random;
+pub mod rules;
 pub mod shell;
 
 use std::path::{Path, PathBuf};

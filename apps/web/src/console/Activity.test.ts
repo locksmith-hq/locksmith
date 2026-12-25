@@ -81,7 +81,7 @@ describe("auditFilterOf", () => {
         f: {
           event: ["Grants", "Secret use by agents"],
           outcome: ["Refused or failed"],
-          by: ["Agents"],
+          by: ["Agents", "Service accounts"],
           project: ["pay"],
           env: ["production"],
           secret: ["STRIPE_KEY"],
@@ -95,7 +95,7 @@ describe("auditFilterOf", () => {
     expect(f).toEqual({
       kind: ["relay.*", "credential.*", "git.*", "aws.*", "gcp.*", "db.*", "lease.*", "grant.*"],
       result: ["failed"],
-      actor_type: ["agent"],
+      actor_type: ["agent", "serviceaccount"],
       project: ["p1"],
       environment: ["e1"],
       target: ["secret:s1"],

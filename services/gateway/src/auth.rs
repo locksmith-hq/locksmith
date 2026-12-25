@@ -363,8 +363,8 @@ impl AgentAuth {
         self.sessions.clone()
     }
 
-    /// Note a session for the console's Sessions page: `kind` is `http`, `git`, `aws`, `pg` or
-    /// `mcp`; `slug` the secret id it uses, or `agent` for the agent MCP endpoint.
+    /// Note a session for the console's Sessions page: `kind` is `http`, `git`, `aws`, `gcp`, `ssh`,
+    /// `pg` or `mcp`; `slug` the secret id it uses, or `agent` for the agent MCP endpoint.
     /// Counts one call.
     pub fn touch(&self, agent: &AgentIdentity, kind: &'static str, slug: impl Into<String>) {
         self.sessions.touch(agent, kind, slug);
@@ -492,6 +492,22 @@ impl AgentAuth {
             claims.exp,
             blocked,
         ))
+    }
+
+    /// Verify a service account token, for any org. An agent's token is refused, and nothing here says what the account
+    /// may do: the control plane does.
+    pub async fn verify_service(
+        &self,
+        token: &str,
+    ) -> Result<agent_token::ServiceClaims, AuthError> {
+        let header = agent_token::header(token).map_err(|_| AuthError::Malformed)?;
+        let key = self.key_for(&header.kid).await?;
+        agent_token::verify_service(token, &key).map_err(|e| match e {
+            VerifyError::Expired => AuthError::Expired,
+            VerifyError::WrongAudience => AuthError::WrongAudience,
+            VerifyError::BadSignature => AuthError::BadSignature,
+            VerifyError::Malformed => AuthError::Malformed,
+        })
     }
 
     async fn key_for(&self, kid: &str) -> Result<Arc<DecodingKey>, AuthError> {

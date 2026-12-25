@@ -124,6 +124,40 @@ fn kinds(ledger: &[(String, String, Option<String>, String)], kind: &str) -> usi
     ledger.iter().filter(|e| e.0 == kind).count()
 }
 
+/// A notice names the service account that acted, and says what it was once the account is gone.
+#[tokio::test]
+async fn a_notice_names_the_service_account_that_acted() {
+    let Setup { w, bob, .. } = setup().await;
+    let as_bob = || w.as_("bob").org(bob.org);
+    let mut last = Uuid::nil();
+    for name in ["deploy", "gone"] {
+        let made = as_bob()
+            .post("/v1/service-accounts", json!({ "name": name }))
+            .await
+            .expect(StatusCode::CREATED);
+        last = made.body["id"].as_str().unwrap().parse().unwrap();
+        let event = audit::agents_paused(Actor::ServiceAccount(last), bob.org, true);
+        ledger(&w, bob.org, event).await;
+    }
+    as_bob()
+        .delete(&format!("/v1/service-accounts/{last}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let page = inbox(&w, "bob").await;
+    let mut names: Vec<&str> = items(&page)
+        .iter()
+        .filter(|i| i["payload"]["actor"]["type"] == "service")
+        .inspect(|i| {
+            let name = i["payload"]["actor"]["name"].as_str().unwrap();
+            let body = i["body"].as_str().unwrap();
+            assert!(body.contains(name), "{body}");
+        })
+        .map(|i| i["payload"]["actor"]["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["A service account", "deploy"], "{page}");
+}
+
 #[tokio::test]
 async fn a_pause_reaches_the_owners_inbox_and_email_with_the_same_words_and_nobody_else() {
     let Setup { w, outbox, bob, .. } = setup().await;
@@ -180,7 +214,7 @@ async fn a_pause_reaches_the_owners_inbox_and_email_with_the_same_words_and_nobo
             .iter()
             .map(|i| i.content_id.as_str())
             .collect::<Vec<_>>(),
-        ["locksmith-logo"]
+        ["locksmith-logo", "locksmith-relay-urgent"]
     );
     let last = deliveries(&w, bob.org).await.pop().unwrap();
     assert_eq!((last.0.as_str(), last.1), ("sent", 1));
@@ -1405,6 +1439,58 @@ async fn a_new_workspace_gets_the_emails_the_catalog_says() {
             rule.map(|r| r["enabled"].clone()),
             Some(json!(sent == "on")),
             "{id}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn every_owner_hears_that_the_sign_in_rules_changed_and_what_that_means() {
+    let Setup {
+        w,
+        outbox,
+        bob,
+        alice,
+    } = setup().await;
+    w.plant(bob.org, alice.id, "owner").await;
+    let before = ls_control_plane::users::SignInRules {
+        allow_password: true,
+        allow_google: true,
+        allow_github: false,
+        require_email_code: true,
+    };
+    let rules = |code: bool, github: bool| ls_control_plane::users::SignInRules {
+        allow_password: true,
+        allow_google: true,
+        allow_github: github,
+        require_email_code: code,
+    };
+    let mailer: Arc<dyn Mailer> = outbox.clone();
+    for (after, title) in [
+        (
+            // The looser half of a change is what the owners are told.
+            rules(false, true),
+            "Two-factor authentication is no longer required",
+        ),
+        (rules(true, true), "Users can sign in another way"),
+    ] {
+        let event = audit::org_sign_in_rules_changed(bob.id, bob.org, &before, &after);
+        ledger(&w, bob.org, event).await;
+        ls_control_plane::notify::catch_up(
+            &w.pg.app_db(Default::default()),
+            bob.org,
+            Some(&mailer),
+            Some("https://console.example.test"),
+        )
+        .await;
+        let sent = std::mem::take(&mut *outbox.sent.lock().unwrap());
+        let told: Vec<_> = sent.iter().filter(|m| m.subject.contains(title)).collect();
+        assert_eq!(told.len(), 2, "{title}: {}", sent.len());
+        assert!(
+            told[0]
+                .text
+                .contains("https://console.example.test/#/settings/sign-in"),
+            "{}",
+            told[0].text
         );
     }
 }

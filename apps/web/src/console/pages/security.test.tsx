@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { ScanFinding } from "@locksmith/control-plane-client";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -37,7 +38,7 @@ vi.mock("../live", async (original) => ({
 }));
 
 const { pages } = await import("./security");
-const { lineUrl, repositoryIn, ruleName, useShown } = await import("./security-data");
+const { lineUrl, repositoryIn, ruleName, useShown, workflowFor } = await import("./security-data");
 const { changed } = await import("../live-updates");
 
 const open = (page: string, sub?: string) => {
@@ -161,6 +162,21 @@ test("a repository is added by its address, then shows the workflow to commit, w
   await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(say).toHaveBeenCalledWith("Removed acme/docs"));
   expect(screen.queryByText("acme/docs")).toBeNull();
+});
+
+test("the workflow gives the action in this repository every input it needs, and none it lacks", () => {
+  const file = workflowFor("lscan_abc");
+  const folder = /uses: locksmith-hq\/locksmith\/(\S+)@v\d+\.\d+\.\d+/.exec(file)![1]!;
+  const action = readFileSync(`../../${folder}/action.yml`, "utf8");
+  const inputs = action
+    .slice(action.indexOf("\ninputs:\n") + 8, action.indexOf("\nruns:\n"))
+    .split(/\n(?= {2}\S)/)
+    .slice(1);
+  const known = new Map(inputs.map((i) => [i.trim().split(":")[0]!, i.includes("required: true")]));
+  const given = [...file.slice(file.indexOf(folder)).matchAll(/^ {10}([a-z-]+): \S/gm)].map((m) => m[1]!);
+  expect(given.filter((i) => !known.has(i))).toEqual([]);
+  expect([...known].filter(([i, needed]) => needed && !given.includes(i))).toEqual([]);
+  expect(known.size).toBeGreaterThan(2);
 });
 
 test("a rule is found and turned off, and a path is ignored and scanned again", async () => {

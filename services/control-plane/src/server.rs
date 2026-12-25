@@ -316,6 +316,14 @@ where
                 return ExitCode::FAILURE;
             }
         }
+        // Service accounts: the gateway seals the secrets a CI job reads to that job.
+        match crate::read_rewrap::GatewayReadRewrap::new(url, token) {
+            Ok(g) => state = state.with_read_rewrap(Arc::new(g)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                return ExitCode::FAILURE;
+            }
+        }
         // Restore this version: the gateway re-seals an older value as the secret's next version.
         match crate::version_restore::GatewayVersionReseal::new(url, token) {
             Ok(g) => state = state.with_version_reseal(Arc::new(g)),
@@ -631,7 +639,11 @@ where
     // A self-hosted install with one workspace: invite-only, and a setup link while nobody has signed in.
     let mut update_check = None;
     let setup_announce = match &config.install {
-        crate::install::Install::Shared => None,
+        crate::install::Install::Shared => {
+            // Anyone may sign up here, so someone new hears how to start. In a one-workspace install users are invited.
+            state = state.with_welcome_email();
+            None
+        }
         crate::install::Install::Single { workspace_name } => {
             let single = Arc::new(crate::install::SingleWorkspace::new(workspace_name.clone()));
             state = state.with_single_workspace(single.clone());

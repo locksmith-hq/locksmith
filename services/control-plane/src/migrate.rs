@@ -869,8 +869,38 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         174,
+        "service accounts",
+        include_str!("../migrations/0174_service_accounts.sql"),
+    ),
+    (
+        175,
         "secret_scanning",
-        include_str!("../migrations/0174_secret_scanning.sql"),
+        include_str!("../migrations/0175_secret_scanning.sql"),
+    ),
+    (
+        176,
+        "api_keys",
+        include_str!("../migrations/0176_api_keys.sql"),
+    ),
+    (
+        177,
+        "notification_channel_failing",
+        include_str!("../migrations/0177_notification_channel_failing.sql"),
+    ),
+    (
+        179,
+        "invite_reminders",
+        include_str!("../migrations/0179_invite_reminders.sql"),
+    ),
+    (
+        180,
+        "service account trusts",
+        include_str!("../migrations/0180_service_account_trusts.sql"),
+    ),
+    (
+        182,
+        "service account read grants",
+        include_str!("../migrations/0182_service_account_grants.sql"),
     ),
 ];
 

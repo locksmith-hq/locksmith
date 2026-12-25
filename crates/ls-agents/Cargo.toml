@@ -1,0 +1,21 @@
+[package]
+name = "ls-agents"
+description = "Finds coding agents on this computer and sets up Locksmith's hooks and MCP server in their settings"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+sha2 = "0.11"
+toml = "1.2.1"
+# Edits a Codex config.toml in place (comments and order kept).
+toml_edit = "0.25.19"
+# Edits an agent's JSON settings in place: comments, order and layout stay as the user wrote them.
+jsonc-parser = { version = "0.34.2", default-features = false, features = ["cst", "serde_json"] }
+# The user's own processes, without administrator rights (`/proc` on Linux, libproc on macOS).
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }

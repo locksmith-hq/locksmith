@@ -1,0 +1,87 @@
+The key formats in src/rules.json are derived from three open catalogs and were changed by scripts/gen-scan-rules.py:
+keywords, entropy, confidence and pairs are set anew, some patterns are rewritten and many are left out.
+
+===== Betterleaks (MIT) =====
+
+MIT License
+
+Copyright (c) 2026 Zachary Rice
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+===== Kingfisher (Apache-2.0) =====
+
+Kingfisher
+Copyright MongoDB, Inc.
+
+Some of its rules are derived from Veles / OSV-SCALIBR
+(https://github.com/google/osv-scalibr), Copyright 2026 Google LLC.
+
+Licensed under the Apache License, Version 2.0; the text is in LICENSE-APACHE
+at the top of this repository.
+
+===== Titus and NoseyParker (Apache-2.0) =====
+
+Titus
+Copyright 2026 Praetorian Security, Inc.
+
+This product includes software developed at Praetorian Security, Inc.
+(https://www.praetorian.com/).
+
+================================================================================
+
+Detection rules in pkg/rule/rules/ are derived from NoseyParker
+(https://github.com/praetorian-inc/noseyparker), which is licensed under the
+Apache License, Version 2.0.
+
+NoseyParker
+Copyright 2023-2026 Praetorian Security, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+================================================================================
+
+Additional detection rules in pkg/rule/rules/ (prefixed with "kingfisher.") are
+derived from Kingfisher (https://github.com/mongodb/kingfisher), which is
+licensed under the Apache License, Version 2.0.
+
+Kingfisher
+Copyright MongoDB, Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.

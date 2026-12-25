@@ -17,23 +17,24 @@ describe("the notification email template the Rust API fills in", () => {
     for (const tone of ["brand", "warning", "urgent"]) {
       const p = t.tones[tone]!;
       for (const slot of [
-        SLOT.workspace,
         SLOT.icon,
-        SLOT.iconPreload,
         SLOT.product,
+        SLOT.failed,
         SLOT.title,
         SLOT.body,
         SLOT.preview,
         SLOT.previewPad,
+        SLOT.code,
       ])
         expect([tone, slot, count(p.head, slot)]).toEqual([tone, slot, 1]);
       expect([count(p.row, SLOT.label), count(p.row, SLOT.value)]).toEqual([1, 1]);
       expect([count(p.action, SLOT.href), count(p.action, SLOT.action)]).toEqual([1, 1]);
+      expect(count(p.code, SLOT.codeValue)).toBe(1);
       expect(count(p.tail, SLOT.footer)).toBe(1);
       expect(p.head).toContain(SLOT.icon + SLOT.product);
-      const shield = p.icons.shield!;
-      expect(shield.html).toContain(`cid:${shield.image.content_id}`);
-      expect(shield.image.content).toMatch(/^iVBOR/);
+      expect(count(p.icon, SLOT.iconId)).toBe(1);
+      for (const [section, icon] of Object.entries(t.sections))
+        expect([section, p.icons[icon]?.slice(0, 5)]).toEqual([section, "iVBOR"]);
     }
     expect(t.inline.map((i) => i.content_id)).toEqual(["locksmith-logo"]);
   });

@@ -144,6 +144,8 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "agent_sessions",
             "agents",
             "announcements",
+            "api_key_projects",
+            "api_keys",
             "audit_checkpoint_jobs",
             "audit_checkpoints",
             "audit_events",
@@ -172,6 +174,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "hub_connection_places",
             "hub_connection_tokens",
             "hub_connections",
+            "identity_token_uses",
             "integration_checks",
             "integration_connection_projects",
             "integration_connections",
@@ -231,6 +234,9 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "secret_shares",
             "secret_versions",
             "secrets",
+            "service_account_grants",
+            "service_account_trusts",
+            "service_accounts",
             "setup_progress",
             "sign_in_passes",
             "user_devices",
@@ -252,7 +258,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 101);
+    assert_eq!(policies, 107);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -941,6 +947,8 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "agent_profiles",
             "agent_sessions",
             "agents",
+            "api_key_projects",
+            "api_keys",
             "audit_stream_destinations",
             "authenticators",
             "certificate_authorities",
@@ -1004,6 +1012,9 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "secret_shares",
             "secret_versions",
             "secrets",
+            "service_account_grants",
+            "service_account_trusts",
+            "service_accounts",
             "setup_progress",
             "sign_in_passes",
             "user_devices",

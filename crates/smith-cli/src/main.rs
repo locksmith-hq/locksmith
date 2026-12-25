@@ -33,8 +33,10 @@ mod mcp_bridge;
 mod precommit;
 mod run_cmd;
 mod scan_cmd;
+mod scan_history;
 mod server_cmd;
 mod session;
+mod ssh_cmd;
 mod support_bundle;
 mod user_login;
 mod util;
@@ -153,6 +155,11 @@ enum Cmd {
     Gcp {
         #[command(subcommand)]
         cmd: gcp_cmd::GcpCmd,
+    },
+    /// Log in to servers over SSH with keys this machine does not have.
+    Ssh {
+        #[command(subcommand)]
+        cmd: ssh_cmd::SshCmd,
     },
     /// Run the GitHub CLI with a token injected (contained: visible to `gh` only, output redacted).
     Gh(git_cmd::GhArgs),
@@ -327,6 +334,7 @@ fn run(cli: Cli) -> Result<ExitCode, Fail> {
         Some(Cmd::Gh(a)) => git_cmd::gh(a),
         Some(Cmd::Aws { cmd }) => aws_cmd::run(&ro, cmd),
         Some(Cmd::Gcp { cmd }) => gcp_cmd::run(cmd),
+        Some(Cmd::Ssh { cmd }) => ssh_cmd::run(cli.json, cmd),
         Some(Cmd::Db { cmd }) => db_cmd::run(cli.json, cmd),
         Some(Cmd::Token { cmd }) => http_cmd::token(cli.json, cmd),
         Some(Cmd::Http { cmd }) => http_cmd::http(&ro, cmd),

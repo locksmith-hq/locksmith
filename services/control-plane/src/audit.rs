@@ -69,7 +69,13 @@ pub async fn append(
     );
     // audit.append (ls-flows): every failed append alerts.
     let flow = span.in_scope(|| ls_flows::catalog::AUDIT_APPEND.start());
-    let appended = match append_in_tx(c, org_id, event)
+    // Done with an API key: the event says which, beside its user.
+    let through = crate::api_keys::in_use().map(|key| {
+        let mut event = event.clone();
+        event.attrs = event.attrs.id(attr::VIA_KEY_ID, key);
+        event
+    });
+    let appended = match append_in_tx(c, org_id, through.as_ref().unwrap_or(event))
         .instrument(flow.span().clone())
         .instrument(span.clone())
         .await
@@ -556,6 +562,23 @@ pub fn secret_created(
     )
 }
 
+/// `secret.renamed`: ids only, never the old or the new name.
+pub fn secret_renamed(
+    actor: Actor,
+    project_id: Uuid,
+    environment_id: Uuid,
+    secret_id: Uuid,
+) -> Event {
+    admin(
+        kind::SECRET_RENAMED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::ENVIRONMENT_ID, environment_id),
+    )
+}
+
 /// `secret.version_created` for a restore: who brought an older version's value back as `version`. Ids and
 /// version numbers only, never the material.
 pub fn secret_version_restored(actor: Actor, secret_id: Uuid, version: u32, from: u32) -> Event {
@@ -937,6 +960,72 @@ pub fn org_agent_sign_in_changed(actor: Actor, org_id: Uuid, days: i64) -> Event
     )
 }
 
+fn api_key(kind: Code, actor: Actor, org_id: Uuid, key: Uuid, attrs: Attrs) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::Org(org_id),
+        attrs.id(attr::API_KEY_ID, key),
+    )
+}
+
+/// `api_key.created`: a user made an API key. Never its name.
+pub fn api_key_created(user: Uuid, org_id: Uuid, key: Uuid, ends: OffsetDateTime) -> Event {
+    let attrs = Attrs::new().int(attr::EXPIRES_AT, ends.unix_timestamp());
+    api_key(kind::API_KEY_CREATED, Actor::User(user), org_id, key, attrs)
+}
+
+/// `api_key.replaced`: `new` took the place of `old`.
+pub fn api_key_replaced(user: Uuid, org_id: Uuid, old: Uuid, new: Uuid) -> Event {
+    let attrs = Attrs::new().id(attr::NEW_API_KEY_ID, new);
+    api_key(
+        kind::API_KEY_REPLACED,
+        Actor::User(user),
+        org_id,
+        old,
+        attrs,
+    )
+}
+
+/// `api_key.revoked`: `member`'s key was ended by them, or by whoever manages keys.
+pub fn api_key_revoked(actor: Actor, org_id: Uuid, key: Uuid, member: Uuid) -> Event {
+    let attrs = Attrs::new().id(attr::MEMBER_ID, member);
+    api_key(kind::API_KEY_REVOKED, actor, org_id, key, attrs)
+}
+
+/// `api_key.reported`: somebody who found `member`'s key ended it. Who is not known.
+pub fn api_key_reported(org_id: Uuid, key: Uuid, member: Uuid) -> Event {
+    let attrs = Attrs::new().id(attr::MEMBER_ID, member);
+    let actor = Actor::Service(ls_audit::service::CONTROL_PLANE);
+    api_key(kind::API_KEY_REPORTED, actor, org_id, key, attrs)
+}
+
+/// `api_key.shortened`: `member`'s key now ends in `days_left` days, because the workspace's limit became shorter.
+pub fn api_key_shortened(
+    actor: Actor,
+    org_id: Uuid,
+    key: Uuid,
+    member: Uuid,
+    days_left: i64,
+) -> Event {
+    let attrs = Attrs::new()
+        .id(attr::MEMBER_ID, member)
+        .int(attr::DAYS_LEFT, days_left);
+    api_key(kind::API_KEY_SHORTENED, actor, org_id, key, attrs)
+}
+
+/// `api_key.settings_changed`: whether users may have API keys, and the longest a new one lasts.
+pub fn api_key_settings_changed(actor: Actor, org_id: Uuid, on: bool, days: i64) -> Event {
+    admin(
+        kind::API_KEY_SETTINGS_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .code(attr::ENABLED, on_off(on))
+            .int(attr::DAYS, days),
+    )
+}
+
 /// `org.agent_idle_changed`: after how many idle days an MCP client's agent sign-in ends (0: never).
 pub fn org_agent_idle_changed(actor: Actor, org_id: Uuid, days: i64) -> Event {
     admin(
@@ -1023,11 +1112,153 @@ pub fn workload_identity_deleted(actor: Actor, policy_id: Uuid, agent_id: Option
     )
 }
 
+/// `service_account.*`: a user made, renamed, paused, resumed or deleted an account. Its name never goes to the ledger.
+pub fn service_account_changed(kind: Code, actor: Actor, id: Uuid) -> Event {
+    admin(kind, actor, Target::ServiceAccount(id), Attrs::new())
+}
+
+/// `service_account.trust_added` and `.trust_removed`: the account, the trust and the issuer's host.
+pub fn service_account_trust_changed(
+    kind: Code,
+    actor: Actor,
+    id: Uuid,
+    trust: Uuid,
+    issuer: &str,
+) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::ServiceAccount(id),
+        trust_attrs(trust, issuer),
+    )
+}
+
+/// `service_account.read_given` and `.read_removed`: the values of one secret, or of a whole environment, which an
+/// account may read from now on or no longer.
+pub fn service_account_read_changed(kind: Code, actor: Actor, f: &ServiceGrantFacts) -> Event {
+    let mut attrs = Attrs::new()
+        .id(attr::PROJECT_ID, f.project_id)
+        .id(attr::ENVIRONMENT_ID, f.environment_id);
+    if let Some(s) = f.secret_id {
+        attrs = attrs.id(attr::SECRET_ID, s);
+    }
+    if f.includes_restricted {
+        attrs = attrs.code(attr::MODE, Code::new("includes_restricted"));
+    }
+    attrs = attrs.int(attr::EXPIRES_AT, f.expires_at.unix_timestamp());
+    admin(kind, actor, Target::ServiceAccount(f.account), attrs)
+}
+
+/// What [`service_account_read_changed`] records.
+pub struct ServiceGrantFacts {
+    pub account: Uuid,
+    pub project_id: Uuid,
+    pub environment_id: Uuid,
+    pub secret_id: Option<Uuid>,
+    pub includes_restricted: bool,
+    pub expires_at: time::OffsetDateTime,
+}
+
+/// `service_account.signed_in`: a CI job or a server became the account, with the claims its trust names and which run
+/// it was, all from the verified identity token.
+pub fn service_account_signed_in(
+    id: Uuid,
+    trust: Uuid,
+    issuer: &str,
+    claims: &[(String, String)],
+) -> Event {
+    let mut attrs = trust_attrs(trust, issuer);
+    if let Some(t) = claims_text(claims) {
+        attrs = attrs.text(attr::CLAIMS, t);
+    }
+    admin(
+        kind::SERVICE_ACCOUNT_SIGNED_IN,
+        Actor::ServiceAccount(id),
+        Target::ServiceAccount(id),
+        attrs,
+    )
+}
+
+/// `secret.read`: a service account was given a secret's value, sealed to its job. `run` is what its token says of the
+/// job, from the verified identity token.
+pub fn secret_read(
+    account: Uuid,
+    trust: Uuid,
+    secret: Uuid,
+    version: u32,
+    run: Option<ls_audit::Text>,
+) -> Event {
+    let mut attrs = Attrs::new()
+        .int(attr::VERSION, version.into())
+        .id(attr::TRUST_ID, trust);
+    if let Some(run) = run {
+        attrs = attrs.text(attr::CLAIMS, run);
+    }
+    admin(
+        kind::SECRET_READ,
+        Actor::ServiceAccount(account),
+        Target::Secret(secret),
+        attrs,
+    )
+}
+
+/// `service_account.read_refused`: it asked for something it may not read. The names it asked for are not recorded.
+pub fn service_account_read_refused(
+    account: Uuid,
+    trust: Uuid,
+    reason: Code,
+    run: Option<ls_audit::Text>,
+) -> Event {
+    let mut attrs = Attrs::new()
+        .id(attr::TRUST_ID, trust)
+        .code(attr::REASON, reason);
+    if let Some(run) = run {
+        attrs = attrs.text(attr::CLAIMS, run);
+    }
+    Event {
+        kind: kind::SERVICE_ACCOUNT_READ_REFUSED,
+        actor: Actor::ServiceAccount(account),
+        target: Some(Target::ServiceAccount(account)),
+        outcome: outcome::DENIED,
+        attrs,
+    }
+}
+
+/// `service_account.sign_in_refused`: the actor is the control plane, because nobody was authenticated. `claims` is
+/// empty unless the token had verified.
+pub fn service_account_sign_in_refused(
+    id: Uuid,
+    trust: Uuid,
+    issuer: &str,
+    reason: Code,
+    claims: &[(String, String)],
+) -> Event {
+    let mut attrs = trust_attrs(trust, issuer).code(attr::REASON, reason);
+    if let Some(t) = claims_text(claims) {
+        attrs = attrs.text(attr::CLAIMS, t);
+    }
+    Event {
+        kind: kind::SERVICE_ACCOUNT_SIGN_IN_REFUSED,
+        actor: Actor::Service(Code::new("control_plane")),
+        target: Some(Target::ServiceAccount(id)),
+        outcome: outcome::DENIED,
+        attrs,
+    }
+}
+
+fn trust_attrs(trust: Uuid, issuer: &str) -> Attrs {
+    let attrs = Attrs::new().id(attr::TRUST_ID, trust);
+    match issuer_host(issuer) {
+        Some(h) => attrs.host(attr::ISSUER, h),
+        None => attrs,
+    }
+}
+
 /// `name=value` pairs joined by single spaces, for the ledger's bounded text attribute. A pair is
 /// kept only when its name is `[A-Za-z0-9_.:-]+` and its value is non-empty printable ASCII
 /// without spaces (so the encoding is unambiguous); pairs that do not fit in
 /// [`ls_audit::Text::MAX_LEN`] are dropped whole, never cut. `None` when nothing is left.
-fn claims_text(claims: &[(String, String)]) -> Option<ls_audit::Text> {
+pub fn claims_text(claims: &[(String, String)]) -> Option<ls_audit::Text> {
     let mut out = String::new();
     for (name, value) in claims {
         let name_ok = !name.is_empty()
@@ -1504,10 +1735,31 @@ pub fn authenticator_removed_by_server(user: Uuid) -> Event {
     }
 }
 
-/// `org.sign_in_rules_changed`: the methods the org now accepts and whether it requires a code.
+/// What a change of the sign-in rules did, as `org.sign_in_rules_changed` says it: the loosest part of it, because the
+/// owners are told of one.
+pub const RULE_CHANGES: [&str; 4] = ["code_off", "method_on", "code_on", "method_off"];
+
+fn rule_change(before: &crate::users::SignInRules, after: &crate::users::SignInRules) -> Code {
+    let on = |was: bool, is: bool| is && !was;
+    if on(after.require_email_code, before.require_email_code) {
+        Code::new("code_off")
+    } else if on(before.allow_password, after.allow_password)
+        || on(before.allow_google, after.allow_google)
+        || on(before.allow_github, after.allow_github)
+    {
+        Code::new("method_on")
+    } else if on(before.require_email_code, after.require_email_code) {
+        Code::new("code_on")
+    } else {
+        Code::new("method_off")
+    }
+}
+
+/// `org.sign_in_rules_changed`: the methods the org now accepts, whether it requires a code, and what changed.
 pub fn org_sign_in_rules_changed(
     user: Uuid,
     org_id: Uuid,
+    before: &crate::users::SignInRules,
     rules: &crate::users::SignInRules,
 ) -> Event {
     let allow = match (rules.allow_github, rules.allow_google, rules.allow_password) {
@@ -1526,7 +1778,8 @@ pub fn org_sign_in_rules_changed(
         Target::Org(org_id),
         Attrs::new()
             .code(attr::ALLOW, allow)
-            .code(attr::ENABLED, on_off(rules.require_email_code)),
+            .code(attr::ENABLED, on_off(rules.require_email_code))
+            .code(attr::CHANGE, rule_change(before, rules)),
     )
 }
 

@@ -26,7 +26,7 @@ use crate::db::Database;
 use crate::db::sql::{self, PgConnection};
 use crate::notify::email::Message;
 use crate::notify::mailer::OutboundMail;
-use crate::problem::ApiError;
+use crate::problem::{ApiError, Kind};
 
 /// Digits in a code (MF-2).
 pub const CODE_DIGITS: usize = 6;
@@ -542,6 +542,24 @@ pub async fn proven_within(
     .await
 }
 
+/// `403` with `why` for a session that is not the console's: a token `smith login` got sits where an agent can use it.
+/// One whose issuer does not say who it was made for passes, and still needs the code.
+pub fn from_console(
+    state: &crate::app::AppState,
+    s: &crate::auth::HumanSession,
+    why: &'static str,
+) -> Result<(), ApiError> {
+    let other = match (s.client_id.as_deref(), state.console_sessions()) {
+        (Some(id), Some(console)) => id != console.client_id(),
+        (Some(id), None) => id == "smith-cli",
+        (None, _) => false,
+    };
+    if other {
+        return Err(ApiError::new(Kind::Forbidden, why));
+    }
+    Ok(())
+}
+
 /// A step-up: `Ok` when this sign-in entered a code in the last [`STEP_UP_WITHIN`], otherwise `403`
 /// step-up-required, which the console answers by sending a code (`POST /v1/me/sign-in-code/step-up`), asking for
 /// it and trying again. With an authenticator app the code is the app's. Without one, a Locksmith that cannot send
@@ -714,10 +732,12 @@ pub(crate) fn code_mail(code: &str) -> Message {
     Message::account(
         "Security code",
         "Your Locksmith code",
-        &format!("Enter {code} in Locksmith to confirm it is you. It works for {minutes} minutes."),
+        &format!(
+            "Enter this code in Locksmith to confirm it is you. It works for {minutes} minutes."
+        ),
         FOOTER,
     )
-    .with_rows(vec![("Code".to_owned(), code.to_owned())])
+    .with_code(code)
 }
 
 fn mail(to: &str, code: &str, id: Uuid) -> OutboundMail {

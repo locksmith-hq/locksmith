@@ -142,20 +142,7 @@ async fn process_org(
         let Some(kind) = Kind::parse(ev.try_get("kind")?) else {
             continue;
         };
-        // The owners' own agent pause is told as `agents.paused`/`agents.resumed`.
-        if matches!(kind, Kind::WorkspaceHeld | Kind::WorkspaceReleased)
-            && hold_attr(ev.try_get("attrs")?).as_deref() == Some(crate::holds::key::ADMIN_AGENTS)
-        {
-            continue;
-        }
-        // Every touch of a decoy is a trip, but a run of them is told once (the alerting trip).
-        if kind == Kind::HoneyTriggered && crate::security::decoy::is_repeat(ev.try_get("attrs")?) {
-            continue;
-        }
-        // A call held for a person's yes is told once, as the approval that asks for it.
-        if matches!(kind, Kind::RelayDenied | Kind::GitDenied)
-            && is_told_as_approval(&mut *c, org_id, ev).await?
-        {
+        if is_told_otherwise(&mut *c, org_id, kind, ev).await? {
             continue;
         }
         // Kinds about one request or one agent reach only the people it concerns; a rule naming
@@ -180,6 +167,7 @@ async fn process_org(
                             | Kind::McpServerReconnected
                             | Kind::SyncFailing
                             | Kind::LeaseCleanupFailed
+                            | Kind::NotificationChannelFailing
                     ) =>
                 {
                     owners_and_admins.clone()
@@ -195,9 +183,12 @@ async fn process_org(
             }
         }
         if kind.always_told() {
-            // Every owner, on every channel this deployment has; no rule adds to it or takes from it.
-            recipients = owners
+            // On every channel this deployment has; no rule adds to it or takes from it.
+            recipients = scoped
+                .as_ref()
+                .unwrap_or(&owners)
                 .iter()
+                .filter(|u| members.contains(u))
                 .map(|user| {
                     let mut channels = vec![Channel::Inbox];
                     if email {
@@ -210,7 +201,7 @@ async fn process_org(
         if recipients.is_empty() {
             continue;
         }
-        let payload = payload(&mut *c, org_id, kind, ev).await?;
+        let payload = payload(&mut *c, org_id, kind, ev, Users::ByEmail).await?;
         let stored = serde_json::to_string(&payload).map_err(|e| sql::Error::Encode(e.into()))?;
         for (user, channels) in recipients {
             let id: Uuid = sql::query_scalar(
@@ -256,6 +247,26 @@ async fn process_org(
     })
 }
 
+/// Whether an event is told through another one, so telling this one too would repeat it.
+pub(super) async fn is_told_otherwise(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    kind: Kind,
+    ev: &sql::PgRow,
+) -> Result<bool, sql::Error> {
+    Ok(match kind {
+        // The owners' own agent pause is told as `agents.paused`/`agents.resumed`.
+        Kind::WorkspaceHeld | Kind::WorkspaceReleased => {
+            hold_attr(ev.try_get("attrs")?).as_deref() == Some(crate::holds::key::ADMIN_AGENTS)
+        }
+        // Every touch of a decoy is a trip, but a run of them is told once (the alerting trip).
+        Kind::HoneyTriggered => crate::security::decoy::is_repeat(ev.try_get("attrs")?),
+        // A call held for a person's yes is told once, as the approval that asks for it.
+        Kind::RelayDenied | Kind::GitDenied => is_told_as_approval(c, org_id, ev).await?,
+        _ => false,
+    })
+}
+
 /// Whether a refused call or push waited for a person's approval that was open at that moment: `agent.approval_requested`
 /// tells it to whoever decides. A call refused because nobody could be asked has no approval, so it is still told here.
 async fn is_told_as_approval(
@@ -290,6 +301,57 @@ async fn is_told_as_approval(
     .await
 }
 
+/// The user whose agent an event targets, or `None` for an agent identity (or no agent).
+async fn person_of_agent(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    ev: &sql::PgRow,
+) -> Result<Option<Uuid>, sql::Error> {
+    Ok(owner_of_agent(c, org_id, ev).await?.flatten())
+}
+
+/// The agent an event targets: `None` when there is none any more, `Some(None)` for an agent identity.
+async fn owner_of_agent(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    ev: &sql::PgRow,
+) -> Result<Option<Option<Uuid>>, sql::Error> {
+    let Some(agent) = parse_ref(ev.try_get("target")?)
+        .filter(|(k, _)| k == "agent")
+        .and_then(|(_, id)| Uuid::try_parse(&id).ok())
+    else {
+        return Ok(None);
+    };
+    sql::query_scalar("SELECT owner_user_id FROM agents WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(agent)
+        .fetch_optional(c)
+        .await
+}
+
+/// Whether an owner or admin set the limit that an `agent.approval_requested` comes from.
+async fn asked_by_admin(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    ev: &sql::PgRow,
+) -> Result<bool, sql::Error> {
+    match id_attr(ev.try_get("attrs")?, "request_id") {
+        Some(approval) => crate::api::agent_approvals::is_asked_by_admin(c, org_id, approval).await,
+        None => Ok(false),
+    }
+}
+
+/// Whether owners and admins decide the approval an `agent.approval_requested` asks for: a user's own agent asks that
+/// user alone, unless an owner or admin set the limit. No for an agent that is gone: whose it was is not known.
+pub(super) async fn is_for_admins(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    ev: &sql::PgRow,
+) -> Result<bool, sql::Error> {
+    Ok(asked_by_admin(&mut *c, org_id, ev).await?
+        || owner_of_agent(c, org_id, ev).await? == Some(None))
+}
+
 /// Who an event about one request or one agent concerns, or `None` for kinds told by the rules
 /// alone. Never the person who acted: they know.
 /// * `mcp.request_opened`: who may decide it. Owners and admins, and for a request about one
@@ -302,6 +364,7 @@ async fn is_told_as_approval(
 /// * `secret.change_requested`: who may decide it (owners, admins and `secret_change_deciders`: the project's admins,
 ///   unless a private build says otherwise).
 /// * `secret.change_decided`: the user who asked.
+/// * `api_key.shortened`: the key's user, also when they shortened it themselves.
 /// * `rotation.*`: owners, admins and the project's admins.
 async fn scoped_audience(
     c: &mut PgConnection,
@@ -348,27 +411,9 @@ async fn scoped_audience(
             }
         }
         Kind::AgentApprovalRequested | Kind::AgentApprovalDecided => {
-            let agent = match parse_ref(ev.try_get("target")?) {
-                Some((k, id)) if k == "agent" => Uuid::try_parse(&id).ok(),
-                _ => None,
-            };
-            let person: Option<Uuid> = match agent {
-                Some(agent) => sql::query_scalar(
-                    "SELECT owner_user_id FROM agents WHERE org_id = $1 AND id = $2",
-                )
-                .bind(org_id)
-                .bind(agent)
-                .fetch_optional(&mut *c)
-                .await?
-                .flatten(),
-                None => None,
-            };
-            let asked_by_admin = match id_attr(ev.try_get("attrs")?, "request_id") {
-                Some(approval) if kind == Kind::AgentApprovalRequested => {
-                    crate::api::agent_approvals::is_asked_by_admin(c, org_id, approval).await?
-                }
-                _ => false,
-            };
+            let person = person_of_agent(&mut *c, org_id, ev).await?;
+            let asked_by_admin =
+                kind == Kind::AgentApprovalRequested && asked_by_admin(c, org_id, ev).await?;
             match (kind, person) {
                 // The agent's own person may refuse the call, and only they can say what the agent is doing.
                 (_, Some(person)) if asked_by_admin => {
@@ -433,20 +478,33 @@ async fn scoped_audience(
                 None => Vec::new(),
             }
         }
+        Kind::ApiKeyShortened => id_attr(ev.try_get("attrs")?, "member_id")
+            .into_iter()
+            .collect(),
         _ => return Ok(None),
     };
     people.sort_unstable();
     people.dedup();
-    people.retain(|u| Some(*u) != actor);
+    // An admin who shortens keys saw how many there are, not that one is theirs, so they are told of their own.
+    if kind != Kind::ApiKeyShortened {
+        people.retain(|u| Some(*u) != actor);
+    }
     Ok(Some(people))
 }
 
 /// A ledger reference (`user:<id>`, `agent:<id>`, `service:<code>`, ...), lowercased.
-fn parse_ref(reference: Option<&str>) -> Option<(String, String)> {
+pub(super) fn parse_ref(reference: Option<&str>) -> Option<(String, String)> {
     let (kind, id) = reference?.split_once(':')?;
     let kind = kind.to_ascii_lowercase();
     let known = [
-        "user", "agent", "service", "org", "grant", "secret", "workload",
+        "user",
+        "agent",
+        "service",
+        "serviceaccount",
+        "org",
+        "grant",
+        "secret",
+        "workload",
     ];
     let plain = (1..=64).contains(&id.len())
         && id
@@ -456,7 +514,7 @@ fn parse_ref(reference: Option<&str>) -> Option<(String, String)> {
 }
 
 /// The secret an event is about, when its target is one.
-fn secret_target(target: &Option<(String, String)>) -> Option<Uuid> {
+pub(super) fn secret_target(target: &Option<(String, String)>) -> Option<Uuid> {
     match target {
         Some((kind, id)) if kind == "secret" => Uuid::try_parse(id).ok(),
         _ => None,
@@ -464,7 +522,7 @@ fn secret_target(target: &Option<(String, String)>) -> Option<Uuid> {
 }
 
 /// The project a stored secret is in.
-async fn project_of_secret(
+pub(super) async fn project_of_secret(
     c: &mut PgConnection,
     org_id: Uuid,
     secret: Uuid,
@@ -502,7 +560,7 @@ fn int_attr(attrs: &str, key: &str) -> Option<u64> {
 }
 
 /// An `id` attribute of a ledger event (`{"<key>": {"id": "<uuid>"}}`), or `None`.
-fn id_attr(attrs: &str, key: &str) -> Option<Uuid> {
+pub(super) fn id_attr(attrs: &str, key: &str) -> Option<Uuid> {
     let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
     Uuid::try_parse(v.get(key)?.get("id")?.as_str()?).ok()
 }
@@ -533,7 +591,7 @@ fn text_attr(attrs: &str, key: &str) -> Option<String> {
 }
 
 /// A `code` attribute (`{"<key>": {"code": "..."}}`), or `None`.
-fn code_attr(attrs: &str, key: &str) -> Option<String> {
+pub(super) fn code_attr(attrs: &str, key: &str) -> Option<String> {
     let v = serde_json::from_str::<serde_json::Value>(attrs).ok()?;
     Some(v.get(key)?.get("code")?.as_str()?.to_owned())
 }
@@ -598,36 +656,53 @@ async fn secret_name(
     Ok(row.map(|(env, name)| format!("{env} / {name}")))
 }
 
-/// A member's email, visible while they are a member of the bound org (migration 0025).
-async fn member_email(c: &mut PgConnection, id: Uuid) -> Result<Option<String>, sql::Error> {
-    Ok(
-        sql::query_scalar::<_, Option<String>>("SELECT email FROM users WHERE id = $1")
+/// How a payload names users.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Users {
+    /// By email: the inbox and email, which only members of the workspace read.
+    ByEmail,
+    /// By display name, never an email: a chat channel, which may have guests from other companies.
+    ByDisplayName,
+}
+
+/// A user's name, visible while they are a member of the bound org (migration 0025).
+async fn user_name(
+    c: &mut PgConnection,
+    id: Uuid,
+    users: Users,
+) -> Result<Option<String>, sql::Error> {
+    let row: Option<(Option<String>, Option<String>)> =
+        sql::query_as("SELECT email, display_name FROM users WHERE id = $1")
             .bind(id)
             .fetch_optional(c)
-            .await?
-            .flatten(),
-    )
+            .await?;
+    Ok(row.and_then(|(email, display_name)| match users {
+        Users::ByEmail => email,
+        // Some sign-in providers fill the display name with the email.
+        Users::ByDisplayName => display_name.filter(|n| !n.contains('@')),
+    }))
 }
 
 /// The allow-listed payload: typed columns and names looked up by id. `attrs` is read for one
 /// integer (a revoke's count) or one id (the member a sign-in pass was given to) only.
-async fn payload(
+pub(super) async fn payload(
     c: &mut PgConnection,
     org_id: Uuid,
     kind: Kind,
     ev: &sql::PgRow,
+    users: Users,
 ) -> Result<Payload, sql::Error> {
     let actor = parse_ref(ev.try_get("actor")?);
     let target = parse_ref(ev.try_get("target")?);
     let actor = match actor {
-        Some((kind, id)) => self::actor(&mut *c, org_id, &kind, id).await?,
+        Some((kind, id)) => self::actor(&mut *c, org_id, &kind, id, users).await?,
         None => None,
     };
     let object_name = if kind == Kind::ProductionAccessGiven {
         // The user by email, or the group by name.
         let attrs: &str = ev.try_get("attrs")?;
         match (id_attr(attrs, "member_id"), id_attr(attrs, "group_id")) {
-            (Some(member), _) => member_email(&mut *c, member).await?,
+            (Some(member), _) => user_name(&mut *c, member, users).await?,
             (None, Some(group)) => {
                 sql::query_scalar("SELECT name FROM groups WHERE org_id = $1 AND id = $2")
                     .bind(org_id)
@@ -642,7 +717,7 @@ async fn payload(
         Kind::SignInPassGiven | Kind::MemberCustomRoleChanged | Kind::MemberRoleChanged
     ) {
         match id_attr(ev.try_get("attrs")?, "member_id") {
-            Some(member) => member_email(&mut *c, member).await?,
+            Some(member) => user_name(&mut *c, member, users).await?,
             None => None,
         }
     } else if kind == Kind::SecurityAlert {
@@ -650,7 +725,7 @@ async fn payload(
         let attrs: &str = ev.try_get("attrs")?;
         match parse_ref(text_attr(attrs, "subject").as_deref()) {
             Some((k, id)) if k == "user" => match Uuid::try_parse(&id) {
-                Ok(user) => member_email(&mut *c, user).await?,
+                Ok(user) => user_name(&mut *c, user, users).await?,
                 Err(_) => None,
             },
             Some((k, id)) => object_name(&mut *c, org_id, &k, &id).await?,
@@ -735,6 +810,17 @@ async fn payload(
             .flatten(),
             None => None,
         }
+    } else if kind == Kind::ApiKeyShortened {
+        match id_attr(ev.try_get("attrs")?, "api_key_id") {
+            Some(key) => {
+                sql::query_scalar("SELECT name FROM api_keys WHERE org_id = $1 AND id = $2")
+                    .bind(org_id)
+                    .bind(key)
+                    .fetch_optional(&mut *c)
+                    .await?
+            }
+            None => None,
+        }
     } else if kind == Kind::SyncFailing {
         // The connection the sync writes through, by name.
         match id_attr(ev.try_get("attrs")?, "connection_id") {
@@ -749,6 +835,13 @@ async fn payload(
             }
             None => None,
         }
+    } else if kind == Kind::NotificationChannelFailing {
+        // The app the channel is in: its own name is on the Channels page.
+        code_attr(ev.try_get("attrs")?, "channel").and_then(|app| match app.as_str() {
+            "slack" => Some("Slack".to_owned()),
+            "teams" => Some("Microsoft Teams".to_owned()),
+            _ => None,
+        })
     } else if kind == Kind::HoneyTriggered {
         // The decoy, by name.
         match &target {
@@ -772,7 +865,9 @@ async fn payload(
             let attrs: &str = ev.try_get("attrs")?;
             int_attr(attrs, "days_left").or_else(|| int_attr(attrs, "days_before"))
         }
-        Kind::AgentSignInEnding => int_attr(ev.try_get("attrs")?, "days_left"),
+        Kind::AgentSignInEnding | Kind::ApiKeyShortened => {
+            int_attr(ev.try_get("attrs")?, "days_left")
+        }
         Kind::ProjectRestored => int_attr(ev.try_get("attrs")?, "changes"),
         _ => None,
     };
@@ -879,7 +974,12 @@ async fn payload(
         let role = text_attr(ev.try_get("attrs")?, "role")
             .filter(|r| WORKSPACE_ROLES.contains(&r.as_str()));
         (None, None, role)
-    } else if kind == Kind::SyncFailing {
+    } else if kind == Kind::SignInRulesChanged {
+        // What changed, as a code the words switch on.
+        let change = code_attr(ev.try_get("attrs")?, "change")
+            .filter(|c| crate::audit::RULE_CHANGES.contains(&c.as_str()));
+        (None, None, change)
+    } else if matches!(kind, Kind::SyncFailing | Kind::NotificationChannelFailing) {
         // Why, as a code the words switch on.
         (None, None, code_attr(ev.try_get("attrs")?, "reason"))
     } else if matches!(
@@ -895,8 +995,14 @@ async fn payload(
             None => None,
         };
         (secret, None, code_attr(ev.try_get("attrs")?, "reason"))
-    } else if kind == Kind::AuditStreamFailing {
-        // The destination, by host only.
+    } else if matches!(
+        kind,
+        Kind::AuditStreamFailing
+            | Kind::SsoConnectionAdded
+            | Kind::SsoConnectionChanged
+            | Kind::SsoConnectionRemoved
+    ) {
+        // The destination or the sign-in provider, by host only.
         (None, host_attr(ev.try_get("attrs")?, "host"), None)
     } else if matches!(kind, Kind::SecurityAlert | Kind::AgentQuarantined) {
         // The rule, as a code the words switch on.
@@ -996,6 +1102,7 @@ async fn payload(
             }
             _ => payload_link(kind, reason.as_deref()),
         };
+    let link = with_public_id(&mut *c, link, kind.link()).await?;
     Ok(Payload {
         kind,
         actor,
@@ -1009,6 +1116,27 @@ async fn payload(
         occurred_at: iso_millis(ev.try_get::<OffsetDateTime, _>("at")?),
         link,
     })
+}
+
+/// `link` with the row it names (`/secrets/<uuid>/rotation`) by its public id, the only id the console knows: the edge
+/// layer swaps uuids in API answers, but not in an email. A row that has none leaves the kind's own page.
+async fn with_public_id(
+    c: &mut PgConnection,
+    link: String,
+    page: &str,
+) -> Result<String, sql::Error> {
+    let Some((segment, id)) = link
+        .split('/')
+        .find_map(|s| Uuid::try_parse(s).ok().map(|id| (s.to_owned(), id)))
+    else {
+        return Ok(link);
+    };
+    let public: Option<String> =
+        sql::query_scalar("SELECT public_id FROM public_ids WHERE id = $1")
+            .bind(id)
+            .fetch_optional(c)
+            .await?;
+    Ok(public.map_or_else(|| page.to_owned(), |p| link.replacen(&segment, &p, 1)))
 }
 
 /// The console page a notification opens: the kind's own page, except an expiring authority,
@@ -1028,6 +1156,7 @@ async fn actor(
     org_id: Uuid,
     kind: &str,
     id: String,
+    users: Users,
 ) -> Result<Option<PayloadActor>, sql::Error> {
     if kind == "service" {
         return Ok(Some(PayloadActor {
@@ -1047,19 +1176,30 @@ async fn actor(
                 .await?
                 .unwrap_or_else(|| "An agent".to_owned()),
         }),
-        "user" => {
-            // Visible while the person is a member of the bound org (migration 0025).
-            let email: Option<String> = sql::query_scalar("SELECT email FROM users WHERE id = $1")
-                .bind(uuid)
-                .fetch_optional(c)
-                .await?
-                .flatten();
+        "serviceaccount" => {
+            let name: Option<String> = sql::query_scalar(
+                "SELECT name FROM service_accounts WHERE org_id = $1 AND id = $2",
+            )
+            .bind(org_id)
+            .bind(uuid)
+            .fetch_optional(c)
+            .await?;
             Some(PayloadActor {
-                kind: ActorType::User,
+                kind: ActorType::Service,
                 id,
-                name: email.unwrap_or_else(|| "A member".to_owned()),
+                name: name.unwrap_or_else(|| "A service account".to_owned()),
             })
         }
+        "user" => Some(PayloadActor {
+            kind: ActorType::User,
+            id,
+            name: user_name(c, uuid, users)
+                .await?
+                .unwrap_or_else(|| match users {
+                    Users::ByEmail => "A member".to_owned(),
+                    Users::ByDisplayName => "A user".to_owned(),
+                }),
+        }),
         _ => None,
     })
 }

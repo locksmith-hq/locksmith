@@ -19,8 +19,10 @@ import {
   lineUrl,
   reasonLabel,
   ruleName,
+  secretHref,
   secs,
   stateLabel,
+  storedAs,
   type FindingState,
   type Reason,
 } from "./security-data";
@@ -49,6 +51,30 @@ export const Sure = ({ level }: { level: string }) => (
     {confidenceOf(level).label}
   </span>
 );
+
+/** Which stored secret a finding is: one in use matters most, so it stands out. */
+export const Stored = ({ finding }: { finding: ScanFinding }) => {
+  const as = storedAs(finding);
+  return as ? (
+    <div className="stored" data-old={as.inUse ? undefined : ""}>
+      {as.text}
+    </div>
+  ) : null;
+};
+
+/** What to do about a key, by which stored secret it is. */
+function steps(f: ScanFinding): string[] {
+  const off =
+    "Turn this one off there. Deleting the line is not enough: everyone with the repository still has it in the history.";
+  if (f.stored === "current")
+    return ["Create a new key where this one was issued, and save it as a new version of the secret.", off];
+  if (f.stored === "old")
+    return [
+      "A newer value is stored already. Check where this one was issued that it is off: everyone with the repository " +
+        "still has it in the history.",
+    ];
+  return ["Create a new key where this one was issued, and save it in Locksmith.", off];
+}
 
 type Closed = Exclude<FindingState, "open">;
 /** Who closed a finding. A user who left the workspace is not in the member list. */
@@ -214,6 +240,31 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
           <Facts
             items={[
               { label: "Repository", value: f.source },
+              ...(f.stored
+                ? [
+                    {
+                      label: "Stored secret",
+                      value: (
+                        <>
+                          <Stored finding={f} />
+                          {f.matches.map((m) => (
+                            <div key={m.secret_id} className="small">
+                              <a className="ls-link" href={secretHref(m)}>
+                                {m.project} / {m.environment} / <span className="mono">{m.name}</span>
+                              </a>{" "}
+                              <span className="text-muted-foreground">
+                                {m.current ? "current version" : `version ${m.version}, replaced since`}
+                              </span>
+                            </div>
+                          ))}
+                          {f.matches.length === 0 && (
+                            <div className="small text-muted-foreground">You do not have access to it.</div>
+                          )}
+                        </>
+                      ),
+                    },
+                  ]
+                : []),
               {
                 label: "File",
                 value: (
@@ -260,11 +311,9 @@ export function FindingView({ id, say }: { id: string; say: (note: string) => vo
           <Card variant="panel" className="panel block" role="region" aria-labelledby="fd-do">
             <h2 id="fd-do">What to do</h2>
             <ol className="sc-steps">
-              <li>Create a new key where this one was issued, and save it in Locksmith.</li>
-              <li>
-                Turn this one off there. Deleting the line is not enough: everyone with the repository still has it in
-                the history.
-              </li>
+              {steps(f).map((s) => (
+                <li key={s}>{s}</li>
+              ))}
               <li>Mark the finding as resolved.</li>
             </ol>
           </Card>

@@ -83,6 +83,26 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Try again in a moment; if it keeps failing, tell the human.",
     ),
     (
+        "host_key_mismatch",
+        "The SSH server did not prove it has the host key saved for it, so the login was not signed.",
+        "Do not retry or turn host key checks off. Tell the human: the server was replaced, or something else answers at its address.",
+    ),
+    (
+        "user_not_allowed",
+        "The key logs in as one user on that SSH server, and the login names another.",
+        "Log in as the user `smith ssh list` shows for the server.",
+    ),
+    (
+        "not_a_login",
+        "Only a login to the saved SSH server is signed with that key, and this was not one.",
+        "Use `smith ssh` to log in; the key signs no files, commits or forwarded connections.",
+    ),
+    (
+        "ssh_key_unusable",
+        "The saved SSH key could not be used: it has no value, or it is not the private half of the public key saved with the server.",
+        "Tell the human to add the server again with a new key.",
+    ),
+    (
         "sts_unreachable",
         "The gateway could not reach AWS to start a session.",
         "Try again in a moment; if it keeps failing, tell the human.",
@@ -385,6 +405,10 @@ mod tests {
             "gcp_refused",
             "gcp_identity_missing",
             "gcp_unreachable",
+            "host_key_mismatch",
+            "user_not_allowed",
+            "not_a_login",
+            "ssh_key_unusable",
             "aws_identity_missing",
             "sts_unreachable",
             "aws_key_refused",

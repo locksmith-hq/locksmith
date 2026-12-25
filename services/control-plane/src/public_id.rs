@@ -64,6 +64,8 @@ pub enum Kind {
     OAuthFlow,
     Device,
     ServiceAccount,
+    ScanSource,
+    ScanFinding,
 }
 
 /// The kinds the API already names by public id. Each later slice adds its kinds; the audit log translates the ids
@@ -80,7 +82,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 42] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -121,6 +123,8 @@ impl Kind {
         Self::OAuthFlow,
         Self::Device,
         Self::ServiceAccount,
+        Self::ScanSource,
+        Self::ScanFinding,
     ];
 
     /// The prefix before the underscore.
@@ -166,6 +170,8 @@ impl Kind {
             Self::OAuthFlow => "oaf",
             Self::Device => "dev",
             Self::ServiceAccount => "svc",
+            Self::ScanSource => "scs",
+            Self::ScanFinding => "fnd",
         }
     }
 
@@ -213,6 +219,8 @@ impl Kind {
             Self::OAuthFlow => "integration_oauth_flows",
             Self::Device => "user_devices",
             Self::ServiceAccount => "service_accounts",
+            Self::ScanSource => "scan_sources",
+            Self::ScanFinding => "scan_findings",
         }
     }
 
@@ -331,6 +339,8 @@ impl Kind {
             "environment_id" => Self::Environment,
             "share_id" => Self::Share,
             "cluster_id" => Self::KubernetesCluster,
+            "scan_source_id" => Self::ScanSource,
+            "finding_id" => Self::ScanFinding,
             "ca_id" | "parent_id" => Self::CertificateAuthority,
             "certificate_id" => Self::Certificate,
             _ => return None,
@@ -446,6 +456,7 @@ mod tests {
             include_str!("../migrations/0157_mcp_oauth.sql"),
             include_str!("../migrations/0170_user_devices.sql"),
             include_str!("../migrations/0174_service_accounts.sql"),
+            include_str!("../migrations/0175_secret_scanning.sql"),
         ];
         for k in Kind::ALL {
             // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).

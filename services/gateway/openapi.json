@@ -225,7 +225,7 @@
       "Grant": {
         "properties": {
           "allowed_origin": {
-            "description": "The origin this gateway sends the secret to (https://*.amazonaws.com for calls it signs for AWS, https://*.googleapis.com for Google Cloud); null when this gateway has no binding for it",
+            "description": "The origin this gateway sends the secret to (https://*.amazonaws.com for calls it signs for AWS, https://*.googleapis.com for Google Cloud, ssh://user@host:port for an SSH key); null when this gateway has no binding for it",
             "type": [
               "string",
               "null"
@@ -498,6 +498,123 @@
           "upstreams"
         ],
         "type": "object"
+      },
+      "SshSignRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "secret_id",
+          "host_key",
+          "session_id",
+          "host_signature",
+          "data"
+        ],
+        "properties": {
+          "secret_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The server's key"
+          },
+          "host_key": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "The key of the server that was reached"
+          },
+          "session_id": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "The session of the connection"
+          },
+          "host_signature": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "The server's signature over the session, as OpenSSH's session-bind@openssh.com gives it"
+          },
+          "data": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "The login to sign (RFC 4252, section 7)"
+          }
+        }
+      },
+      "SshSignature": {
+        "type": "object",
+        "required": [
+          "signature"
+        ],
+        "properties": {
+          "signature": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "The signature in SSH's form"
+          }
+        }
+      },
+      "SshServer": {
+        "type": "object",
+        "required": [
+          "secret_id",
+          "name",
+          "host",
+          "port",
+          "user",
+          "host_key",
+          "public_key"
+        ],
+        "properties": {
+          "secret_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_id": {
+            "type": "string",
+            "description": "The key's public id (`sec_...`)"
+          },
+          "name": {
+            "type": "string",
+            "description": "The key's name"
+          },
+          "project": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "user": {
+            "type": "string",
+            "description": "The one user the key logs in as"
+          },
+          "host_key": {
+            "type": "string",
+            "description": "The server's own public key"
+          },
+          "public_key": {
+            "type": "string",
+            "description": "The public half of the key"
+          }
+        }
+      },
+      "SshServerList": {
+        "type": "object",
+        "required": [
+          "servers"
+        ],
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SshServer"
+            }
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -940,6 +1057,95 @@
         "tags": [
           "agent"
         ]
+      }
+    },
+    "/v1/ssh/sign": {
+      "post": {
+        "operationId": "sign_ssh_login",
+        "tags": [
+          "agent"
+        ],
+        "summary": "Sign one login to an SSH server with a key the agent never holds",
+        "security": [
+          {
+            "agent_token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SshSignRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The signature, for this login only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshSignature"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "502": {
+            "$ref": "#/components/responses/Upstream"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/v1/ssh/servers": {
+      "get": {
+        "operationId": "list_ssh_servers",
+        "tags": [
+          "agent"
+        ],
+        "summary": "The SSH servers the calling agent may log in to",
+        "security": [
+          {
+            "agent_token": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SshServerList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Refused"
+          },
+          "502": {
+            "$ref": "#/components/responses/Upstream"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
       }
     }
   },

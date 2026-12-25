@@ -65,6 +65,7 @@ pub(crate) mod policies;
 pub(crate) mod projects;
 mod reseal;
 mod responses;
+pub(crate) mod scan;
 mod sealed;
 pub mod sealed_versions;
 pub(crate) mod secrets;
@@ -318,6 +319,13 @@ fn router_part_3() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(service_accounts::pause, service_accounts::resume))
         .routes(routes!(workload_tokens::exchange))
+        .routes(routes!(scan::create_source, scan::list_sources))
+        .routes(routes!(scan::delete_source))
+        .routes(routes!(scan::list_findings))
+        .routes(routes!(scan::decide, scan::get_finding))
+        .routes(routes!(scan::get_settings, scan::set_settings))
+        .routes(routes!(scan::start_job))
+        .routes(routes!(scan::report))
         .routes(routes!(session::sign_in))
         .routes(routes!(console_auth::login))
         .routes(routes!(console_auth::callback))

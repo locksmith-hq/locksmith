@@ -218,11 +218,11 @@ const RESEAL_PAGE: i32 = 500;
 /// Seal every authenticator secret that is still under a key being replaced under the current one, so the old key can
 /// be dropped and nobody has to set up their app again. Returns how many users have an authenticator. A user whose
 /// secret cannot be moved does not stop the others; then the answer is an error and the old key must stay. Safe to
-/// repeat.
+/// repeat. The workspaces' scan keys ([`crate::scan`]) are under the same key and are moved first.
 pub async fn reseal_all(db: &Database, signer: Arc<AgentTokenSigner>) -> Result<usize, ApiError> {
     let mut after = Uuid::nil();
     let mut seen = 0;
-    let mut failed = None;
+    let mut failed = crate::scan::reseal_all(db, &signer).await.err();
     loop {
         let users: Vec<Uuid> = db
             .with_account(Uuid::nil(), move |c| {

@@ -31,7 +31,8 @@ use futures_util::StreamExt as _;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use ls_envelope::{
     Binding, DataKey, Header, MAX_FOUND, MAX_FOUND_TOTAL, Purpose, SealKeyKind, SealPrivateKey,
-    SealedShare, SecretKey32, WrapError, WrappedDek, comparable, open_found, open_version,
+    SealedShare, SecretKey32, WrapError, WrappedDek, canonical, comparable, open_found,
+    open_version,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -52,8 +53,8 @@ pub const BATCH: usize = 100;
 /// How many versions are opened at once.
 const AT_ONCE: usize = 8;
 /// A version not done after this long is left for the next call, so that this one stores the marks it made and answers
-/// while its caller still waits.
-const TIME: Duration = Duration::from_secs(6);
+/// while its caller still waits. The control plane gives a call 3.5 s (`BATCH_TIME` in its `scan_marks.rs`).
+const TIME: Duration = Duration::from_secs(3);
 /// Largest answer read from the control plane.
 const MAX_RESPONSE: usize = 64 * 1024;
 /// Largest report of found keys: the most that is sealed in one, with the fingerprints, as base64, and room for the rest.
@@ -79,9 +80,10 @@ impl Marker {
         ))
     }
 
-    /// `None` for a value too short or too long to compare. Spaces and line ends around it do not count.
+    /// `None` for a value too short or too long to compare.
     fn mark(&self, value: &[u8]) -> Option<String> {
-        let value = value.trim_ascii();
+        let value = canonical(value);
+        let value = value.expose();
         if !comparable(value.len()) {
             return None;
         }

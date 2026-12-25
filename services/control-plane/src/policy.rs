@@ -267,10 +267,7 @@ pub async fn secret_facts(
 
 /// Whether the caller sees the secret's name: any role on its project, or a grant on it.
 pub fn may_see(reach: &Reach, f: &SecretFacts) -> bool {
-    reach.scope.role_on(f.project_id).is_some()
-        || reach
-            .granted(f.project_id, f.environment_id, f.secret_id)
-            .is_some()
+    reach.sees(f.project_id, f.environment_id, f.secret_id)
 }
 
 /// Whether the caller (and so every agent that follows them) may use the secret: they hold a

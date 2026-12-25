@@ -55,7 +55,9 @@ Neither prints a secret, a key's name, a header, a body or an address.
 | `smith scan` | Scan files for vault secrets, more than 700 key formats, and passwords and keys known only by the name beside them (names only, never values). |
 | `smith scan --since <commit>` | Scan only what the commits after this one added, for a CI job. |
 | `smith scan --history` | Scan what every commit added. A key that was removed later is still in the history, so replace it. |
+| `smith scan --transcripts` | Scan what Claude Code and Codex wrote down of their sessions on this computer. A key an agent read or printed stays there. Nothing is sent. |
 | `smith scan --report <source>` | In a GitHub Actions job: also tell the workspace where keys were found, never the keys. |
+| `smith scan --report <source> --seal-key <sha256>` | Also send the found keys sealed to the workspace's public key with this SHA-256, so its gateway can tell which stored secret each one is. When the server has another key, nothing is sent sealed. |
 | `smith scan --confidence <level>` | Show findings from this level up: `high`, `medium` (the default) or `low`. |
 | `smith scan --fail-on <level>` | Fail only on findings from this level up; less sure ones are shown all the same. |
 
@@ -111,6 +113,9 @@ docs/**/*.md aws-access-key-id
 | `smith logout` | Forget the user and the agent sign-in on this machine, and end the user's at the sign-in service (`--user` or `--agent` for only one). |
 | `smith grants` | List the secrets this agent may use (names and hosts, never values). |
 | `smith relay <url>` | Call an upstream through the gateway, which attaches the granted secret; output is redacted. |
+| `smith ssh list` | List the SSH servers this agent may log in to. |
+| `smith ssh connect <server> [-- <cmd>]` | Log in to a server, or run one command there. See [SSH servers](../agent-gateway/ssh.md). |
+| `smith ssh run -- <cmd>` | Run a command whose own `ssh`, `scp`, `sftp` and Git log in to those servers. |
 | `smith kms <operation> <key>` | Encrypt, decrypt, sign, verify or MAC with a Locksmith key (`kms_…`) the agent was given; the key never leaves Locksmith. See [Keys (KMS)](../self-hosting/kms.md#use-a-key-from-an-agent). |
 | `smith mcp bridge <name>` | Serve a gateway-held MCP server over stdio, so the agent's MCP file holds no credential. |
 

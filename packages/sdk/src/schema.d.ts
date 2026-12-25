@@ -4334,6 +4334,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/writes/{client_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What became of a write the client named (never the value) */
+        get: operations["get_secret_write"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{project_id}/integration-credentials": {
         parameters: {
             query?: never;
@@ -5009,7 +5026,8 @@ export interface components {
             /**
              * Format: password
              * @description Exchange at `POST /v1/agent-tokens`. Shown only in this response; only its Argon2id
-             *     hash is stored, so it cannot be read back. Not a vault secret.
+             *     hash is stored, so it cannot be read back. Not a vault secret. Empty when the agent was registered with
+             *     `with_enrollment_secret: false`.
              */
             readonly enrollment_secret: string;
         };
@@ -7951,6 +7969,12 @@ export interface components {
              */
             expires_at?: string | null;
             name: string;
+            /**
+             * @description `false` registers the agent with no enrollment secret, for one that signs in another way (a CI or cloud
+             *     identity). `POST /v1/agents/{agent_id}/enrollment-secret` can still make one later. `allowed_cidrs` limits the
+             *     secret, so it cannot be set without one. The default is `true`.
+             */
+            with_enrollment_secret?: boolean;
         };
         /**
          * @description A block: a `duration`, or an `until` time of your own (in the future, at most a year away).
@@ -8408,6 +8432,11 @@ export interface components {
         NewProject: {
             description?: string;
             name: string;
+            /**
+             * @description `false` makes the project without the workspace's default environments, for a client that creates its own.
+             *     The default is `true`.
+             */
+            with_default_environments?: boolean;
         };
         /**
          * @description Body of `PUT /v1/projects/{project_id}/avatar`: an image data URL, or null to remove the
@@ -8515,6 +8544,11 @@ export interface components {
         NewSealedVersion: {
             /** @description A0-7 `secret-payload` blob, base64. */
             ciphertext: string;
+            /**
+             * @description The client's own name for this write, such as `2026-12`: letters, digits and `._:-`. A repeat of a name that was
+             *     saved, or that still waits for approval, answers that write and saves nothing. Never derive it from the value.
+             */
+            client_ref?: string | null;
             /** @description The seal key the data key was sealed to (`SealKey.key_ref`). */
             key_ref: string;
             /**
@@ -9946,6 +9980,23 @@ export interface components {
             /** @description A0-7 `dek-wrap` blob (the KMS-wrapped data key), standard base64 with padding. */
             wrapped_dek: string;
         };
+        /** @description A write of a secret's value, by the name the client gave it. Never the value. */
+        SecretWrite: {
+            /** @description The change that holds or held it. Only when not `saved`. */
+            change_id?: string | null;
+            client_ref: string;
+            state: components["schemas"]["SecretWriteState"];
+            /**
+             * Format: int32
+             * @description The version it became. Only when `saved`.
+             */
+            version?: number | null;
+        };
+        /**
+         * @description What became of a write a client named.
+         * @enum {string}
+         */
+        SecretWriteState: "saved" | "waiting_for_approval" | "not_applied";
         /** @description A tool as the gateway saw it in the server's `tools/list`. */
         SeenTool: {
             /**
@@ -31055,6 +31106,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description A write with this `client_ref` was already saved: that version. Nothing new was stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretVersion"];
+                };
+            };
             /** @description Created; version metadata only */
             201: {
                 headers: {
@@ -31491,6 +31551,71 @@ export interface operations {
                 };
             };
             /** @description Service or key service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_secret_write: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                project_id: string;
+                /** @description Environment id */
+                environment_id: string;
+                /** @description Secret id */
+                secret_id: string;
+                /** @description The `client_ref` the write was sent with */
+                client_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretWrite"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

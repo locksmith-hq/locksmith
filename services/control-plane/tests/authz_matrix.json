@@ -144,6 +144,8 @@
   "get_secret_aws_role real": [404,404,404,404],
   "get_secret_gcp_access missing": [404,404,404,404],
   "get_secret_gcp_access real": [404,404,404,404],
+  "get_secret_write missing": [404,404,404,404],
+  "get_secret_write real": [404,404,404,404],
   "get_sign_in_code missing": [200,200,200,401],
   "get_sign_in_rules missing": [200,200,200,401],
   "get_workload_identity missing": [404,404,404,404],

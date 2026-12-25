@@ -269,6 +269,7 @@ fn router_part_2() -> OpenApiRouter<AppState> {
         .routes(routes!(hub_oauth::revoke_connection))
         .routes(routes!(sealed::key))
         .routes(routes!(sealed::create))
+        .routes(routes!(sealed::written))
         .routes(routes!(agents::create, agents::list))
         .routes(routes!(agents::get_one, agents::delete))
         .routes(routes!(agents::rotate_enrollment))

@@ -71,6 +71,15 @@ const LOADS_CODE: &[&str] = &[
     "PYTHONPATH",
     "PYTHONHOME",
     "PYTHONSTARTUP",
+    "PYTHONWARNINGS",
+    "BROWSER",
+    "LUA_INIT",
+    "ERL_AFLAGS",
+    "ERL_FLAGS",
+    "ERL_ZFLAGS",
+    "PHPRC",
+    "PHP_INI_SCAN_DIR",
+    "TF_CLI_CONFIG_FILE",
     "PERL5OPT",
     "PERL5LIB",
     "PERL5DB",
@@ -267,8 +276,10 @@ pub fn run(a: ServerArgs, job: Job) -> Result<ExitCode, Fail> {
         .collect::<Result<Vec<_>, Fail>>()?;
     drop(items);
     eprintln!(
-        "smith: {} secret(s) of {project}/{env} for this command",
-        vars.len()
+        "smith: {} secret(s) of {}/{} for this command",
+        vars.len(),
+        crate::util::plain(&project),
+        crate::util::plain(&env)
     );
     let code = run_cmd::exec(&job.cmd, &vars, &redactor);
     drop(folder);

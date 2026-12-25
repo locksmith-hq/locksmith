@@ -48,6 +48,9 @@ use crate::service_trust::Trusted;
 use crate::share_rewrap::LINK_PUBLIC_KEY_LEN;
 use crate::workload;
 
+/// How much longer than it verifies an identity token is remembered: the database's clock may be ahead of this server's.
+const CLOCK_MARGIN_SECS: i64 = 300;
+
 /// What a job sends to sign in. No `Debug`.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -275,6 +278,8 @@ enum Refusal {
     Claims,
     /// `rate_limit_source` or `rate_limit_policy`.
     RateLimited(&'static str),
+    /// The trust let in as many jobs as it may in a minute. Told as it is: the caller proved who it is.
+    Busy,
     Paused,
     /// No key that works has this text.
     UnknownKey,
@@ -294,6 +299,7 @@ impl Refusal {
             Self::UnknownTrust => "unknown_trust",
             Self::Token(label) | Self::RateLimited(label) => label,
             Self::Claims => "claims",
+            Self::Busy => "rate_limit_policy",
             Self::Paused => "paused",
             Self::UnknownKey => "unknown_key",
             Self::UserKey => "user_key",
@@ -308,6 +314,10 @@ impl Refusal {
             Self::NotConfigured => ApiError::new(
                 Kind::Unavailable,
                 "service account sign-in is not configured",
+            ),
+            Self::Busy => ApiError::new(
+                Kind::TooManyRequests,
+                "Too many sign-ins with this trust in the last minute. Wait and try again.",
             ),
             Self::Database(kind) => ApiError::bare(kind),
             Self::Internal => ApiError::bare(Kind::Internal),
@@ -338,16 +348,12 @@ async fn run(
     ) else {
         return Err(Refusal::NotConfigured);
     };
-    // Limits run before any database or issuer work, and are not written to the audit log: a flood must not become
-    // ledger writes.
+    // The caller's own limit runs before any database or issuer work.
     let limits = state.workload_abuse();
     if source.is_some_and(|ip| !limits.allow_source(ip)) {
         return Err(Refusal::RateLimited("rate_limit_source"));
     }
     let (org_id, id) = workload::parse_trust_handle(&input.trust).ok_or(Refusal::Malformed)?;
-    if !limits.allow_policy(id) {
-        return Err(Refusal::RateLimited("rate_limit_policy"));
-    }
     let span = tracing::Span::current();
     span.record("trust_id", tracing::field::display(id));
     span.record("org_id", tracing::field::display(org_id));
@@ -374,9 +380,16 @@ async fn run(
             }
         }
     };
+    // The trust's limits come after the check, and refusals have their own: its handle is no secret, so whoever knows it
+    // could otherwise keep the real jobs out. A flood of refusals does not become ledger writes.
     if let Some(refusal) = refused {
-        record_refused(state, org_id, &trust, refusal.reason(), &named).await;
+        if limits.allow_refusal(id) {
+            record_refused(state, org_id, &trust, refusal.reason(), &named).await;
+        }
         return Err(refusal);
+    }
+    if !limits.allow_policy(id) {
+        return Err(Refusal::Busy);
     }
     let used = verified
         .ok()
@@ -436,7 +449,7 @@ fn identity_use(issuer: &str, claims: &Map<String, Value>) -> Option<([u8; 32], 
     h.update(issuer.as_bytes());
     h.update([0]);
     h.update(jti.as_bytes());
-    let ends = exp.saturating_add(i64::try_from(LEEWAY_SECS).ok()?);
+    let ends = exp.saturating_add(i64::try_from(LEEWAY_SECS).ok()? + CLOCK_MARGIN_SECS);
     Some((h.finalize().into(), ends))
 }
 

@@ -121,7 +121,12 @@ pub enum Source {
     /// `<base>/<file>` over HTTP(S).
     Http(String),
     /// Latest release assets of `owner/repo` via the GitHub API (works for private repos with a token).
-    GitHub { repo: String, token: Option<String> },
+    GitHub {
+        /// Base URL of the API, `https://api.github.com`.
+        api: String,
+        repo: String,
+        token: Option<String>,
+    },
 }
 
 impl Source {
@@ -129,6 +134,7 @@ impl Source {
     pub fn parse(s: &str) -> Self {
         match s.strip_prefix("github://") {
             Some(repo) => Source::GitHub {
+                api: "https://api.github.com".to_string(),
                 repo: repo.trim_end_matches('/').to_string(),
                 token: std::env::var("GH_TOKEN")
                     .or_else(|_| std::env::var("GITHUB_TOKEN"))
@@ -163,16 +169,16 @@ impl Source {
                 }
                 Ok(Box::new(resp.into_body().into_reader()))
             }
-            Source::GitHub { repo, token } => {
+            Source::GitHub { api, repo, token } => {
                 let auth = |r: ureq::RequestBuilder<ureq::typestate::WithoutBody>| match token {
                     Some(t) => r.header("Authorization", &format!("Bearer {t}")),
                     None => r,
                 };
                 // `releases/latest` skips GitHub pre-releases, and every 0.x release is one: pick from the list.
-                let api = format!("https://api.github.com/repos/{repo}/releases?per_page=100");
+                let list = format!("{api}/repos/{repo}/releases?per_page=100");
                 let mut resp = auth(
                     agent
-                        .get(&api)
+                        .get(&list)
                         .header("Accept", "application/vnd.github+json"),
                 )
                 .call()

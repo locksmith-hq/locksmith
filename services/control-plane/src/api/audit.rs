@@ -45,7 +45,7 @@ pub struct AuditEvent {
     /// The area of the console the event belongs to: `secrets`, `gateway` or `workspace` (the
     /// `category` filter's values).
     pub category: &'static str,
-    /// `agent:<id>`, `user:<id>` or `service:<code>`. A user is named by public id, as is every id of a kind the API
+    /// `agent:<id>`, `user:<id>`, `serviceaccount:<id>` or `service:<code>`. A user is named by public id, as is every id of a kind the API
     /// names by public id (an id of a row that is gone, or no longer visible, reads `unknown`).
     pub actor: String,
     /// `secret:<id>`, `agent:<id>`, `grant:<id>`, ...; absent when the event has no target.
@@ -79,9 +79,9 @@ pub struct AuditEventParams {
     cursor: Option<String>,
     /// Event codes, comma-separated. `relay.*` matches every code that starts with `relay.`.
     kind: Option<String>,
-    /// Actors, comma-separated: `agent:<id>`, `user:<id>` or `service:<code>`.
+    /// Actors, comma-separated: `agent:<id>`, `user:<id>`, `serviceaccount:<id>` or `service:<code>`.
     actor: Option<String>,
-    /// Kinds of actor, comma-separated: `agent`, `user` or `service`.
+    /// Kinds of actor, comma-separated: `agent`, `user`, `serviceaccount` or `service`.
     actor_type: Option<String>,
     /// Targets, comma-separated: `secret:<id>`, `agent:<id>`, `grant:<id>`, ...
     target: Option<String>,
@@ -164,6 +164,7 @@ const GATEWAY_CODES: &[&str] = &[
     "policy.",
     "production_access.",
     "workload_identity.",
+    "service_account.",
     "workload.",
     "member.agents_blocked",
     "member.agents_unblocked",
@@ -263,7 +264,7 @@ impl AuditEventParams {
             kind_prefixes,
             actors: list("actor", self.actor.as_deref(), is_ref)?,
             actor_types: list("actor_type", self.actor_type.as_deref(), |v| {
-                matches!(v, "agent" | "user" | "service")
+                matches!(v, "agent" | "user" | "serviceaccount" | "service")
             })?,
             targets: list("target", self.target.as_deref(), is_ref)?,
             results: list("result", self.result.as_deref(), |v| {

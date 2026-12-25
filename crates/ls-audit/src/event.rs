@@ -121,6 +121,12 @@ pub mod kind {
     /// An external workload token was exchanged for an agent token, or refused (D4 task 3.2).
     pub const WORKLOAD_IDENTITY_EXCHANGED: Code = Code::new("workload_identity.exchanged");
     pub const WORKLOAD_IDENTITY_DENIED: Code = Code::new("workload_identity.denied");
+    /// A service account, the identity of a CI job or a server, was made, renamed, paused, resumed or deleted.
+    pub const SERVICE_ACCOUNT_CREATED: Code = Code::new("service_account.created");
+    pub const SERVICE_ACCOUNT_RENAMED: Code = Code::new("service_account.renamed");
+    pub const SERVICE_ACCOUNT_PAUSED: Code = Code::new("service_account.paused");
+    pub const SERVICE_ACCOUNT_RESUMED: Code = Code::new("service_account.resumed");
+    pub const SERVICE_ACCOUNT_DELETED: Code = Code::new("service_account.deleted");
     /// A human signed in (T1 task 5.1). Actor `user:<id>`.
     pub const AUTH_SIGN_IN: Code = Code::new("auth.sign_in");
     pub const AUTH_SIGN_OUT: Code = Code::new("auth.sign_out");
@@ -670,6 +676,11 @@ pub mod kind {
         SHARE_CREATED,
         SHARE_OPENED,
         SHARE_REVOKED,
+        SERVICE_ACCOUNT_CREATED,
+        SERVICE_ACCOUNT_RENAMED,
+        SERVICE_ACCOUNT_PAUSED,
+        SERVICE_ACCOUNT_RESUMED,
+        SERVICE_ACCOUNT_DELETED,
         KUBERNETES_CLUSTER_ADDED,
         KUBERNETES_CLUSTER_REMOVED,
         KUBERNETES_DELIVERED,
@@ -1155,16 +1166,19 @@ pub mod service {
 pub enum Actor {
     Agent(Uuid),
     User(Uuid),
+    /// A CI job, a server or Terraform, signed in as a service account.
+    ServiceAccount(Uuid),
     /// A Locksmith service acting on its own (`gateway`, `control_plane`).
     Service(Code),
 }
 
 impl Actor {
-    /// The stored form: `agent:<uuid>`, `user:<uuid>` or `service:<code>`.
+    /// The stored form: `agent:<uuid>`, `user:<uuid>`, `serviceaccount:<uuid>` or `service:<code>`.
     pub fn to_text(&self) -> String {
         match self {
             Self::Agent(id) => format!("agent:{}", id.hyphenated()),
             Self::User(id) => format!("user:{}", id.hyphenated()),
+            Self::ServiceAccount(id) => format!("serviceaccount:{}", id.hyphenated()),
             Self::Service(c) => format!("service:{}", c.as_str()),
         }
     }
@@ -1178,6 +1192,7 @@ pub enum Target {
     Agent(Uuid),
     Grant(Uuid),
     WorkloadIdentity(Uuid),
+    ServiceAccount(Uuid),
 }
 
 impl Target {
@@ -1189,6 +1204,7 @@ impl Target {
             Self::Agent(id) => ("agent", id),
             Self::Grant(id) => ("grant", id),
             Self::WorkloadIdentity(id) => ("workload", id),
+            Self::ServiceAccount(id) => ("serviceaccount", id),
         };
         format!("{t}:{}", id.hyphenated())
     }

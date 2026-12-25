@@ -869,8 +869,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         174,
+        "service accounts",
+        include_str!("../migrations/0174_service_accounts.sql"),
+    ),
+    (
+        176,
         "api_keys",
-        include_str!("../migrations/0174_api_keys.sql"),
+        include_str!("../migrations/0176_api_keys.sql"),
     ),
 ];
 

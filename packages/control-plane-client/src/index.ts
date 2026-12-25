@@ -34,7 +34,7 @@ export type AuditCategory = "secrets" | "gateway" | "workspace";
 export interface AuditFilter {
   kind?: string[];
   actor?: string[];
-  actor_type?: ("agent" | "user" | "service")[];
+  actor_type?: ("agent" | "user" | "serviceaccount" | "service")[];
   target?: string[];
   result?: ("ok" | "pending" | "failed")[];
   /** Project ids: events about their secrets. */

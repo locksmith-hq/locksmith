@@ -182,7 +182,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,

@@ -51,6 +51,8 @@ pub enum BindingKind {
     Aws,
     /// Sign calls in to Google Cloud with a cloud role.
     Gcp,
+    /// Sign logins to an SSH server.
+    Ssh,
     /// Proxy an upstream MCP server with per-tool decisions. There is no `secret_id` on this kind:
     /// the gateway keeps the upstream credential's id to itself.
     Mcp,
@@ -97,7 +99,7 @@ pub enum BindingTls {
 pub struct BindingSummary {
     pub kind: BindingKind,
     /// Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the
-    /// identity provider (`gcp`).
+    /// identity provider (`gcp`), the user and server (`ssh`).
     pub name: String,
     /// `http`: the exact upstream origin.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -108,13 +110,13 @@ pub struct BindingSummary {
     /// `git`: `owner` or `owner/repo`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
-    /// `pg`, `git`: the upstream host.
+    /// `pg`, `git`, `ssh`: the upstream host.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
-    /// `pg`: the upstream port.
+    /// `pg`, `ssh`: the upstream port.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
-    /// `pg`: the bound database user.
+    /// `pg`: the bound database user; `ssh`: the user on the server.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
     /// `pg`: the bound database.
@@ -156,7 +158,7 @@ pub struct BindingSummary {
 pub struct PublishedBinding {
     pub kind: BindingKind,
     /// Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the
-    /// identity provider (`gcp`).
+    /// identity provider (`gcp`), the user and server (`ssh`).
     pub name: String,
     /// `http`: the exact upstream origin.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -167,13 +169,13 @@ pub struct PublishedBinding {
     /// `git`: `owner` or `owner/repo`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
-    /// `pg`, `git`: the upstream host.
+    /// `pg`, `git`, `ssh`: the upstream host.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
-    /// `pg`: the upstream port.
+    /// `pg`, `ssh`: the upstream port.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
-    /// `pg`: the bound database user.
+    /// `pg`: the bound database user; `ssh`: the user on the server.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
     /// `pg`: the bound database.
@@ -470,7 +472,7 @@ mod tests {
 
     #[test]
     fn tools_and_default_decision_are_refused_on_every_other_kind() {
-        for kind in ["http", "git", "pg", "aws", "gcp"] {
+        for kind in ["http", "git", "pg", "aws", "gcp", "ssh"] {
             for extra in [
                 ("tools", serde_json::json!([])),
                 ("default_decision", serde_json::json!("allow")),

@@ -40,6 +40,10 @@ pub enum Action {
     Database {
         database: String,
     },
+    Ssh {
+        user: String,
+        port: u16,
+    },
     CloudCredentials {
         role: String,
     },
@@ -105,6 +109,11 @@ pub fn sentence(a: &Approval, pass: Pass) -> String {
             shown(database, 60),
             shown(&p.host, 60)
         ),
+        Some(Action::Ssh { user, port }) => format!(
+            "let {agent} log in to {}{cut} as {} on port {port}",
+            shown(&p.host, 60),
+            shown(user, 64)
+        ),
         Some(Action::CloudCredentials { role }) => {
             format!("give {agent} credentials for {}", shown(role, 120))
         }
@@ -154,6 +163,8 @@ mod tests {
         let del = json!({"ref": "refs/heads/b", "change": "delete"});
         let db = json!({"method": "CONNECT", "host": "db.acme.example", "path": "/",
                         "action": {"kind": "database", "database": "orders", "role": "app"}});
+        let ssh = json!({"method": "CONNECT", "host": "web-1.acme.example", "path": "/",
+                         "action": {"kind": "ssh", "user": "deploy", "port": 2222}});
         let cloud = json!({"method": "ASSUME", "host": "sts.amazonaws.com", "path": "/",
                            "action": {"kind": "cloud_credentials", "provider": "aws", "role": "arn:aws:iam::1:role/x",
                                       "duration_secs": 900}});
@@ -183,6 +194,11 @@ mod tests {
                 db,
                 Pass::Rule { minutes: 60 },
                 "let “Claude Code” connect to orders on db.acme.example with STRIPE_KEY, and again for 1 hour",
+            ),
+            (
+                ssh,
+                Pass::Rule { minutes: 60 },
+                "let “Claude Code” log in to web-1.acme.example as deploy on port 2222 with STRIPE_KEY, and again for 1 hour",
             ),
             (
                 cloud,

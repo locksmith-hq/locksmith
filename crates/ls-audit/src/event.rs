@@ -97,6 +97,10 @@ pub mod kind {
     pub const GCP_CREDENTIALS_ISSUED: Code = Code::new("gcp.credentials.issued");
     /// A refused or failed request for one.
     pub const GCP_CREDENTIALS_DENIED: Code = Code::new("gcp.credentials.denied");
+    /// The gateway signed an agent's login to an SSH server (`host`, `port`).
+    pub const SSH_LOGIN_SIGNED: Code = Code::new("ssh.login.signed");
+    /// A login the gateway did not sign.
+    pub const SSH_LOGIN_DENIED: Code = Code::new("ssh.login.denied");
     /// A refused session on the gateway's Postgres listener (D3).
     pub const DB_SESSION_DENIED: Code = Code::new("db.session.denied");
     /// A relayed Postgres session was established (D3).
@@ -603,6 +607,8 @@ pub mod kind {
         AWS_CREDENTIALS_DENIED,
         GCP_CREDENTIALS_ISSUED,
         GCP_CREDENTIALS_DENIED,
+        SSH_LOGIN_SIGNED,
+        SSH_LOGIN_DENIED,
         DB_SESSION_DENIED,
         DB_SESSION_OPENED,
         DB_SESSION_CLOSED,

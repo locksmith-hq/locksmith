@@ -193,6 +193,8 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::AWS_CREDENTIALS_DENIED,
             k::GCP_CREDENTIALS_ISSUED,
             k::GCP_CREDENTIALS_DENIED,
+            k::SSH_LOGIN_SIGNED,
+            k::SSH_LOGIN_DENIED,
             k::DB_SESSION_DENIED,
             k::DB_SESSION_OPENED,
             k::DB_SESSION_CLOSED,

@@ -65,6 +65,10 @@ function facts({ preview: p, secret_name, expires_at }: Approval) {
     add("Database", action.database);
     add("Host", p.host);
     add("User", action.role ?? "Made for each connection");
+  } else if (action?.kind === "ssh") {
+    add("Server", p.host);
+    add("Port", String(action.port));
+    add("User", action.user);
   } else if (action?.kind === "cloud_credentials") {
     add("Role", action.role);
     if (action.region) add("Region", action.region);

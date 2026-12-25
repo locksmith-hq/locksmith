@@ -629,6 +629,10 @@ pub struct OrgBindingsDocument {
     #[schema(value_type = Vec<std::collections::HashMap<String, Value>>)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub gcp_binding: Vec<Value>,
+    /// Absent when there is none, for the same reason.
+    #[schema(value_type = Vec<std::collections::HashMap<String, Value>>)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ssh_binding: Vec<Value>,
     #[schema(value_type = Vec<std::collections::HashMap<String, Value>>)]
     pub mcp_upstream: Vec<Value>,
     /// The `after` of the next page; absent on the last one, and without `paged`.
@@ -713,15 +717,20 @@ pub async fn document(
                     git_binding: Vec::new(),
                     aws_binding: Vec::new(),
                     gcp_binding: Vec::new(),
+                    ssh_binding: Vec::new(),
                     mcp_upstream,
                     next,
                 };
                 for r in &rows {
                     let mut spec: Value = json_column(r, "spec")?;
                     let kind = stored_kind(r)?;
-                    // Git and AWS requests name no version, so the document does: a new value reaches agents without
-                    // anyone editing the binding. A version in the spec was set on purpose and stays.
-                    if let (BindingKind::Git | BindingKind::Aws, Some(newest), Some(fields)) = (
+                    // Git, AWS and SSH requests name no version, so the document does: a new value reaches agents
+                    // without anyone editing the binding. A version in the spec was set on purpose and stays.
+                    if let (
+                        BindingKind::Git | BindingKind::Aws | BindingKind::Ssh,
+                        Some(newest),
+                        Some(fields),
+                    ) = (
                         kind,
                         r.try_get::<Option<i32>, _>("newest")?,
                         spec.as_object_mut(),
@@ -759,6 +768,7 @@ pub async fn document(
                         BindingKind::Git => doc.git_binding.push(spec),
                         BindingKind::Aws => doc.aws_binding.push(spec),
                         BindingKind::Gcp => doc.gcp_binding.push(spec),
+                        BindingKind::Ssh => doc.ssh_binding.push(spec),
                         // Moved to `mcp_servers` (migration 0074); none is left.
                         BindingKind::Mcp => {}
                     }

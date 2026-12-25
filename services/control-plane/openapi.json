@@ -631,7 +631,7 @@
             "type": "boolean"
           },
           "can_approve_once": {
-            "description": "Whether it can be approved for this once (`call`). A database connection is approved for a while instead.",
+            "description": "Whether it can be approved for this once (`call`). A connection to a database or an SSH server is approved for a while instead.",
             "type": "boolean"
           },
           "created_at": {
@@ -1783,7 +1783,8 @@
           "http",
           "git_push",
           "database",
-          "cloud_credentials"
+          "cloud_credentials",
+          "ssh"
         ],
         "type": "string"
       },
@@ -2478,6 +2479,7 @@
           "pg",
           "aws",
           "gcp",
+          "ssh",
           "mcp"
         ],
         "type": "string"
@@ -2562,7 +2564,7 @@
             ]
           },
           "host": {
-            "description": "`pg`, `git`: the upstream host.",
+            "description": "`pg`, `git`, `ssh`: the upstream host.",
             "type": [
               "string",
               "null"
@@ -2581,7 +2583,7 @@
             ]
           },
           "name": {
-            "description": "Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the\nidentity provider (`gcp`).",
+            "description": "Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the\nidentity provider (`gcp`), the user and server (`ssh`).",
             "type": "string"
           },
           "origin": {
@@ -2592,7 +2594,7 @@
             ]
           },
           "port": {
-            "description": "`pg`: the upstream port.",
+            "description": "`pg`, `ssh`: the upstream port.",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -2644,7 +2646,7 @@
             ]
           },
           "user": {
-            "description": "`pg`: the bound database user.",
+            "description": "`pg`: the bound database user; `ssh`: the user on the server.",
             "type": [
               "string",
               "null"
@@ -2882,7 +2884,7 @@
             "type": "string"
           },
           "method": {
-            "description": "Upper case. `PUSH`, `CONNECT` and `ASSUME` for a push, a database and cloud credentials.",
+            "description": "Upper case. `PUSH`, `CONNECT` and `ASSUME` for a push, a database or SSH server, and cloud credentials.",
             "maxLength": 16,
             "type": "string"
           },
@@ -4529,6 +4531,7 @@
           "git",
           "aws",
           "gcp",
+          "ssh",
           "mcp"
         ],
         "type": "string"
@@ -5022,6 +5025,32 @@
               "provider",
               "role",
               "duration_secs",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "ssh"
+                ],
+                "type": "string"
+              },
+              "port": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "user": {
+                "description": "The user on the server.",
+                "maxLength": 64,
+                "type": "string"
+              }
+            },
+            "required": [
+              "user",
+              "port",
               "kind"
             ],
             "type": "object"
@@ -10657,7 +10686,7 @@
             "type": "string"
           },
           "approval_id": {
-            "description": "The approval that let it through (`apv_...`; for `relay.attempt`, `relay.outcome`, `git.push`,\n`db.session.opened`, `aws.credentials.issued` and `gcp.credentials.issued`): the event then\nnames it (`request_id`) and who gave it (`approved_by`).",
+            "description": "The approval that let it through (`apv_...`; for `relay.attempt`, `relay.outcome`, `git.push`,\n`db.session.opened`, `aws.credentials.issued`, `gcp.credentials.issued` and `ssh.login.signed`): the event then\nnames it (`request_id`) and who gave it (`approved_by`).",
             "type": [
               "string",
               "null"
@@ -10782,7 +10811,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/RelayRefusal",
-                "description": "What refused the call (`relay.denied` and `git.denied` with outcome `denied` only). Without it the URL's host is not the\nsecret's."
+                "description": "What refused the call (`relay.denied`, `git.denied` and `ssh.login.denied` with outcome `denied` only). Without it the URL's host is not the\nsecret's."
               },
               {
                 "type": "null"
@@ -11811,6 +11840,17 @@
           "org_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "ssh_binding": {
+            "description": "Absent when there is none, for the same reason.",
+            "items": {
+              "additionalProperties": {},
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -12005,7 +12045,7 @@
                   "type": "boolean"
                 },
                 "can_approve_once": {
-                  "description": "Whether it can be approved for this once (`call`). A database connection is approved for a while instead.",
+                  "description": "Whether it can be approved for this once (`call`). A connection to a database or an SSH server is approved for a while instead.",
                   "type": "boolean"
                 },
                 "created_at": {
@@ -14235,7 +14275,7 @@
             ]
           },
           "host": {
-            "description": "`pg`, `git`: the upstream host.",
+            "description": "`pg`, `git`, `ssh`: the upstream host.",
             "type": [
               "string",
               "null"
@@ -14254,7 +14294,7 @@
             ]
           },
           "name": {
-            "description": "Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the\nidentity provider (`gcp`).",
+            "description": "Display name: the database name (`pg`), the origin or host (`http`, `git`), the role (`aws`), the\nidentity provider (`gcp`), the user and server (`ssh`).",
             "type": "string"
           },
           "origin": {
@@ -14265,7 +14305,7 @@
             ]
           },
           "port": {
-            "description": "`pg`: the upstream port.",
+            "description": "`pg`, `ssh`: the upstream port.",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -14325,7 +14365,7 @@
             ]
           },
           "user": {
-            "description": "`pg`: the bound database user.",
+            "description": "`pg`: the bound database user; `ssh`: the user on the server.",
             "type": [
               "string",
               "null"
@@ -14673,6 +14713,8 @@
           "aws.credentials.denied",
           "gcp.credentials.issued",
           "gcp.credentials.denied",
+          "ssh.login.signed",
+          "ssh.login.denied",
           "db.session.denied",
           "db.session.opened",
           "db.session.closed",
@@ -14729,7 +14771,10 @@
           "approval_denied",
           "approvals_busy",
           "binding_required",
-          "binding_unavailable"
+          "binding_unavailable",
+          "host_key_mismatch",
+          "user_not_allowed",
+          "not_a_login"
         ],
         "type": "string"
       },

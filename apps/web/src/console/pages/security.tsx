@@ -19,6 +19,7 @@ import { Input } from "@locksmith-hq/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { PagerBar } from "@locksmith-hq/ui/pager-bar";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
+import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Skeleton } from "@locksmith-hq/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
@@ -43,7 +44,7 @@ import {
   type FindingState,
   type Shown,
 } from "./security-data";
-import { FINDINGS, FindingView, Path, Sure, findingHref } from "./securityFinding";
+import { FINDINGS, FindingView, Path, Stored, Sure, findingHref } from "./securityFinding";
 import "./security.css";
 
 const SOURCES = "#/app/scan/sources";
@@ -169,7 +170,7 @@ function FindingList({ say }: Pick<PageProps, "say">) {
             </Button>
           }
         >
-          A scan runs in the repository&apos;s own CI job. Locksmith learns where a key is, never the key or the code.
+          A scan runs in the repository&apos;s own CI job. Locksmith gets no access to the code.
         </EmptyState>
       </section>
     );
@@ -269,6 +270,7 @@ function FindingList({ say }: Pick<PageProps, "say">) {
                       {f.places > 1 && (
                         <div className="small text-muted-foreground">In {plural(f.places, "place")}</div>
                       )}
+                      <Stored finding={f} />
                     </TableCell>
                     <TableCell>
                       {f.source}
@@ -372,7 +374,8 @@ function AddSource({ onClose, onAdded }: { onClose: () => void; onAdded: (s: Sca
         <ModalHeader>
           <ModalTitle>Add a repository</ModalTitle>
           <ModalDescription>
-            Its own CI job scans it. Locksmith gets no access to the code, and learns where a key is, never the key.
+            Its own CI job scans it, and Locksmith gets no access to the code. Keys it finds are sent sealed, compared
+            with your stored secrets in the gateway, and not kept.
           </ModalDescription>
         </ModalHeader>
         <ModalBody>
@@ -589,6 +592,25 @@ function Rules({ say }: PageProps) {
     const locked = !manages() || busy;
     body = (
       <>
+        <Card variant="panel" className="panel block mb-6" role="region" aria-labelledby="sc-stored">
+          <h2 id="sc-stored">Stored secrets</h2>
+          <SettingRow
+            title="Compare found keys with stored secrets"
+            about="Shows which secret leaked and whether it is still in use. Scans send the keys sealed, so only the gateway can open them, and it keeps none."
+          >
+            <Switch
+              label="Compare found keys with stored secrets"
+              checked={saved.match_stored !== false}
+              disabled={locked}
+              onChange={(on) =>
+                void save(
+                  (now) => ({ ...now, match_stored: on }),
+                  on ? "Found keys are compared from the next scan" : "Found keys are not compared any more",
+                )
+              }
+            />
+          </SettingRow>
+        </Card>
         <div className="sc-filters">
           <InputGroup className="h-8 w-full sm:w-64">
             <InputGroupAddon>

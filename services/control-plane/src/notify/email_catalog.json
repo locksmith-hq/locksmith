@@ -1,5 +1,232 @@
 [
   {
+    "id": "account.welcome",
+    "group": "Your account",
+    "name": "Welcome",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "After sign-up",
+        "subject": "Your Locksmith account is ready",
+        "action": "Open Locksmith",
+        "steps": true,
+        "workspace": "Your account",
+        "product": "Welcome",
+        "icon": "invite",
+        "tone": "brand",
+        "title": "Your Locksmith account is ready",
+        "body": "Three steps get your first agent working without ever seeing a secret.",
+        "rows": [
+          [
+            "1",
+            "Create a project and add a secret"
+          ],
+          [
+            "2",
+            "Connect your agent"
+          ],
+          [
+            "3",
+            "Give it access to that secret"
+          ]
+        ],
+        "href": "https://console.acme.test/#/",
+        "footer": "Locksmith sent this once, because you created an account."
+      }
+    ]
+  },
+  {
+    "id": "account.access",
+    "group": "Your account",
+    "name": "Your access changed",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Now an owner",
+        "subject": "You are now an owner of Acme",
+        "action": "Open Locksmith",
+        "workspace": "Acme",
+        "product": "Your account",
+        "icon": "invite",
+        "tone": "brand",
+        "title": "You are now an owner of Acme",
+        "body": "olivia@acme.test changed your role. Owners manage everything in the workspace, its billing and other owners included.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "olivia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/",
+        "footer": "Locksmith sent this about your own account."
+      },
+      {
+        "when": "Now an admin",
+        "subject": "You are now an admin of Acme",
+        "action": "Open Locksmith",
+        "workspace": "Acme",
+        "product": "Your account",
+        "icon": "invite",
+        "tone": "brand",
+        "title": "You are now an admin of Acme",
+        "body": "olivia@acme.test changed your role. Admins manage the workspace's users, projects and agents.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "olivia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/",
+        "footer": "Locksmith sent this about your own account."
+      },
+      {
+        "when": "Now a member",
+        "subject": "You are now a member of Acme",
+        "action": "Open Locksmith",
+        "workspace": "Acme",
+        "product": "Your account",
+        "icon": "invite",
+        "tone": "brand",
+        "title": "You are now a member of Acme",
+        "body": "olivia@acme.test changed your role. Members work with the projects they have access to and do not manage the workspace.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "olivia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/",
+        "footer": "Locksmith sent this about your own account."
+      },
+      {
+        "when": "Removed",
+        "subject": "You no longer have access to Acme",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Your account",
+        "icon": "invite",
+        "tone": "warning",
+        "title": "You no longer have access to Acme",
+        "body": "olivia@acme.test removed you from the workspace, and the agents you connected there are deleted. Your account and your other workspaces stay as they are.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "olivia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": null,
+        "footer": "Locksmith sent this about your own account."
+      }
+    ]
+  },
+  {
+    "id": "account.workspace_deleted",
+    "group": "Your account",
+    "name": "Workspace deleted",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Deleted",
+        "subject": "The Acme workspace was deleted",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Workspace",
+        "icon": "building",
+        "tone": "urgent",
+        "title": "The Acme workspace was deleted",
+        "body": "olivia@acme.test deleted it. Its agents are stopped and nobody can open it. If this was a mistake, write to support@withlocksmith.com now, while its data is still kept.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "olivia@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": null,
+        "footer": "You get this email because you owned this workspace in Locksmith. Every owner gets it, and it cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "account.invite_reminder",
+    "group": "Your account",
+    "name": "Invite about to end",
+    "to": "The user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Named",
+        "subject": "Your invite to Acme ends soon",
+        "action": "Join the workspace",
+        "workspace": "Acme",
+        "product": "Invite",
+        "icon": "invite",
+        "tone": "brand",
+        "title": "Your invite to Acme ends soon",
+        "body": "Olivia Owner invited you to the Acme workspace on Locksmith. The invite works for less than two more days. Create your account with this email address to join. This is the only reminder.",
+        "rows": [],
+        "href": "https://console.acme.test/#/invite/sample",
+        "footer": "Locksmith sent this because an owner or admin of a Locksmith workspace invited this address. If you did not expect it, ignore this email."
+      },
+      {
+        "when": "Inviter gone",
+        "subject": "Your invite to Acme ends soon",
+        "action": "Join the workspace",
+        "workspace": "Acme",
+        "product": "Invite",
+        "icon": "invite",
+        "tone": "brand",
+        "title": "Your invite to Acme ends soon",
+        "body": "The invite works for less than two more days. Create your account with this email address to join. This is the only reminder.",
+        "rows": [],
+        "href": "https://console.acme.test/#/invite/sample",
+        "footer": "Locksmith sent this because an owner or admin of a Locksmith workspace invited this address. If you did not expect it, ignore this email."
+      }
+    ]
+  },
+  {
     "id": "account.invite",
     "group": "Your account",
     "name": "Invite to a workspace",
@@ -4049,6 +4276,409 @@
         ],
         "href": "https://console.acme.test/#/projects",
         "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when someone's access changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "org.sign_in_rules_changed",
+    "group": "Roles and access",
+    "name": "Sign-in rules changed",
+    "to": "Every owner",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Two-factor no longer required",
+        "subject": "Two-factor authentication is no longer required",
+        "action": "Review the rules",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "Two-factor authentication is no longer required",
+        "body": "dana@acme.test changed the sign-in rules of this workspace. Users can now sign in without a second factor.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/settings/sign-in",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when the way users sign in changes, and this cannot be turned off."
+      },
+      {
+        "when": "Two-factor now required",
+        "subject": "Two-factor authentication is now required",
+        "action": "Review the rules",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "brand",
+        "title": "Two-factor authentication is now required",
+        "body": "dana@acme.test changed the sign-in rules of this workspace. Every user now needs a second factor to sign in.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/settings/sign-in",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when the way users sign in changes, and this cannot be turned off."
+      },
+      {
+        "when": "Sign-in method turned on",
+        "subject": "Users can sign in another way",
+        "action": "Review the rules",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "Users can sign in another way",
+        "body": "dana@acme.test changed the sign-in rules of this workspace. A sign-in method that was off is on again.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/settings/sign-in",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when the way users sign in changes, and this cannot be turned off."
+      },
+      {
+        "when": "Sign-in method turned off",
+        "subject": "A sign-in method was turned off",
+        "action": "Review the rules",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "brand",
+        "title": "A sign-in method was turned off",
+        "body": "dana@acme.test changed the sign-in rules of this workspace. Users who sign in that way need another one.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/settings/sign-in",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when the way users sign in changes, and this cannot be turned off."
+      },
+      {
+        "when": "Any other change",
+        "subject": "The sign-in rules changed",
+        "action": "Review the rules",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "The sign-in rules changed",
+        "body": "dana@acme.test changed the sign-in rules of this workspace. If nobody planned it, check them now.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/settings/sign-in",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when the way users sign in changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "org.sign_in_rules_reset",
+    "group": "Roles and access",
+    "name": "Sign-in rules reset on the server",
+    "to": "Every owner",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Reset",
+        "subject": "The sign-in rules were reset",
+        "action": "Review the rules",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "The sign-in rules were reset",
+        "body": "Someone with access to the server reset them: every sign-in method is on, and two-factor authentication is no longer required. If nobody planned it, check who can reach the server.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/settings/sign-in",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when the way users sign in changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "sso.connection_added",
+    "group": "Roles and access",
+    "name": "Single sign-on added",
+    "to": "Every owner",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Added",
+        "subject": "Single sign-on was added",
+        "action": "Review the connection",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "Single sign-on was added",
+        "body": "dana@acme.test added a single sign-on connection of this workspace. If nobody planned it, check it now.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Host",
+            "login.acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/settings/sso",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when the way users sign in changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "sso.connection_changed",
+    "group": "Roles and access",
+    "name": "Single sign-on changed",
+    "to": "Every owner",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Changed",
+        "subject": "Single sign-on changed",
+        "action": "Review the connection",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "Single sign-on changed",
+        "body": "dana@acme.test changed the single sign-on connection of this workspace. If nobody planned it, check it now.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Host",
+            "login.acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/settings/sso",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when the way users sign in changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "sso.connection_removed",
+    "group": "Roles and access",
+    "name": "Single sign-on removed",
+    "to": "Every owner",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Removed",
+        "subject": "Single sign-on was removed",
+        "action": "Review the connection",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "Single sign-on was removed",
+        "body": "dana@acme.test removed the single sign-on connection of this workspace. If nobody planned it, check it now.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Host",
+            "login.acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/settings/sso",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when the way users sign in changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "sso.settings_changed",
+    "group": "Roles and access",
+    "name": "Single sign-on rules changed",
+    "to": "Every owner",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "Changed",
+        "subject": "The single sign-on rules changed",
+        "action": "Review the rules",
+        "workspace": "Acme",
+        "product": "Security",
+        "icon": "shield",
+        "tone": "warning",
+        "title": "The single sign-on rules changed",
+        "body": "dana@acme.test changed who has to use single sign-on in this workspace. If nobody planned it, check it now.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/settings/sso",
+        "footer": "You get this email because you own this workspace in Locksmith. Every owner is told when the way users sign in changes, and this cannot be turned off."
+      }
+    ]
+  },
+  {
+    "id": "api_key.shortened",
+    "group": "Workspace",
+    "name": "API key ends sooner",
+    "to": "The key's user",
+    "sent": "always",
+    "variants": [
+      {
+        "when": "In 7 days",
+        "subject": "Backup script now ends in 7 days",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "API keys",
+        "icon": "key",
+        "tone": "warning",
+        "title": "Backup script now ends in 7 days",
+        "body": "The workspace allows API keys for a shorter time than before, so yours ends sooner. Replace it in your user settings before then, and put the new key where this one is used.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "API key",
+            "Backup script"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/account",
+        "footer": "You get this email because this API key is yours, and it cannot be turned off."
+      },
+      {
+        "when": "Tomorrow",
+        "subject": "Backup script now ends tomorrow",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "API keys",
+        "icon": "key",
+        "tone": "warning",
+        "title": "Backup script now ends tomorrow",
+        "body": "The workspace allows API keys for a shorter time than before, so yours ends sooner. Replace it in your user settings before then, and put the new key where this one is used.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "API key",
+            "Backup script"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/account",
+        "footer": "You get this email because this API key is yours, and it cannot be turned off."
       }
     ]
   },

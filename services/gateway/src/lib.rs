@@ -58,6 +58,7 @@ pub mod pki_sign;
 pub mod rate_limit;
 pub mod relay;
 pub mod reseal;
+pub mod scan_match;
 pub mod seal_versions;
 pub mod server;
 pub mod share_rewrap;

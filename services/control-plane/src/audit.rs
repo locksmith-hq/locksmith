@@ -1000,6 +1000,20 @@ pub fn api_key_reported(org_id: Uuid, key: Uuid, member: Uuid) -> Event {
     api_key(kind::API_KEY_REPORTED, actor, org_id, key, attrs)
 }
 
+/// `api_key.shortened`: `member`'s key now ends in `days_left` days, because the workspace's limit became shorter.
+pub fn api_key_shortened(
+    actor: Actor,
+    org_id: Uuid,
+    key: Uuid,
+    member: Uuid,
+    days_left: i64,
+) -> Event {
+    let attrs = Attrs::new()
+        .id(attr::MEMBER_ID, member)
+        .int(attr::DAYS_LEFT, days_left);
+    api_key(kind::API_KEY_SHORTENED, actor, org_id, key, attrs)
+}
+
 /// `api_key.settings_changed`: whether users may have API keys, and the longest a new one lasts.
 pub fn api_key_settings_changed(actor: Actor, org_id: Uuid, on: bool, days: i64) -> Event {
     admin(
@@ -1101,6 +1115,72 @@ pub fn workload_identity_deleted(actor: Actor, policy_id: Uuid, agent_id: Option
 /// `service_account.*`: a user made, renamed, paused, resumed or deleted an account. Its name never goes to the ledger.
 pub fn service_account_changed(kind: Code, actor: Actor, id: Uuid) -> Event {
     admin(kind, actor, Target::ServiceAccount(id), Attrs::new())
+}
+
+/// `service_account.trust_added` and `.trust_removed`: the account, the trust and the issuer's host.
+pub fn service_account_trust_changed(
+    kind: Code,
+    actor: Actor,
+    id: Uuid,
+    trust: Uuid,
+    issuer: &str,
+) -> Event {
+    admin(
+        kind,
+        actor,
+        Target::ServiceAccount(id),
+        trust_attrs(trust, issuer),
+    )
+}
+
+/// `service_account.signed_in`: a CI job or a server became the account, with the claims its trust names and which run
+/// it was, all from the verified identity token.
+pub fn service_account_signed_in(
+    id: Uuid,
+    trust: Uuid,
+    issuer: &str,
+    claims: &[(String, String)],
+) -> Event {
+    let mut attrs = trust_attrs(trust, issuer);
+    if let Some(t) = claims_text(claims) {
+        attrs = attrs.text(attr::CLAIMS, t);
+    }
+    admin(
+        kind::SERVICE_ACCOUNT_SIGNED_IN,
+        Actor::ServiceAccount(id),
+        Target::ServiceAccount(id),
+        attrs,
+    )
+}
+
+/// `service_account.sign_in_refused`: the actor is the control plane, because nobody was authenticated. `claims` is
+/// empty unless the token had verified.
+pub fn service_account_sign_in_refused(
+    id: Uuid,
+    trust: Uuid,
+    issuer: &str,
+    reason: Code,
+    claims: &[(String, String)],
+) -> Event {
+    let mut attrs = trust_attrs(trust, issuer).code(attr::REASON, reason);
+    if let Some(t) = claims_text(claims) {
+        attrs = attrs.text(attr::CLAIMS, t);
+    }
+    Event {
+        kind: kind::SERVICE_ACCOUNT_SIGN_IN_REFUSED,
+        actor: Actor::Service(Code::new("control_plane")),
+        target: Some(Target::ServiceAccount(id)),
+        outcome: outcome::DENIED,
+        attrs,
+    }
+}
+
+fn trust_attrs(trust: Uuid, issuer: &str) -> Attrs {
+    let attrs = Attrs::new().id(attr::TRUST_ID, trust);
+    match issuer_host(issuer) {
+        Some(h) => attrs.host(attr::ISSUER, h),
+        None => attrs,
+    }
 }
 
 /// `name=value` pairs joined by single spaces, for the ledger's bounded text attribute. A pair is
@@ -1584,10 +1664,31 @@ pub fn authenticator_removed_by_server(user: Uuid) -> Event {
     }
 }
 
-/// `org.sign_in_rules_changed`: the methods the org now accepts and whether it requires a code.
+/// What a change of the sign-in rules did, as `org.sign_in_rules_changed` says it: the loosest part of it, because the
+/// owners are told of one.
+pub const RULE_CHANGES: [&str; 4] = ["code_off", "method_on", "code_on", "method_off"];
+
+fn rule_change(before: &crate::users::SignInRules, after: &crate::users::SignInRules) -> Code {
+    let on = |was: bool, is: bool| is && !was;
+    if on(after.require_email_code, before.require_email_code) {
+        Code::new("code_off")
+    } else if on(before.allow_password, after.allow_password)
+        || on(before.allow_google, after.allow_google)
+        || on(before.allow_github, after.allow_github)
+    {
+        Code::new("method_on")
+    } else if on(before.require_email_code, after.require_email_code) {
+        Code::new("code_on")
+    } else {
+        Code::new("method_off")
+    }
+}
+
+/// `org.sign_in_rules_changed`: the methods the org now accepts, whether it requires a code, and what changed.
 pub fn org_sign_in_rules_changed(
     user: Uuid,
     org_id: Uuid,
+    before: &crate::users::SignInRules,
     rules: &crate::users::SignInRules,
 ) -> Event {
     let allow = match (rules.allow_github, rules.allow_google, rules.allow_password) {
@@ -1606,7 +1707,8 @@ pub fn org_sign_in_rules_changed(
         Target::Org(org_id),
         Attrs::new()
             .code(attr::ALLOW, allow)
-            .code(attr::ENABLED, on_off(rules.require_email_code)),
+            .code(attr::ENABLED, on_off(rules.require_email_code))
+            .code(attr::CHANGE, rule_change(before, rules)),
     )
 }
 

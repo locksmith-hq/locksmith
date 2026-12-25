@@ -5,10 +5,11 @@ The look every Locksmith email shares, built on [react-email](https://react.emai
 
 | File | What it holds |
 |---|---|
-| `src/brand.ts` | `Layout` (logo, card, footer); text: `Eyebrow`, `Title`, `Paragraph`, `Heading`, `linkStyle`, `MoreLink`; structure: `Stats` (number tiles), `Callout` (a toned box), `SectionHeader` (title, count, hairline), `List` (dot, tag, title link, second line), `Details` (label and value rows), `Badge`; `Action` (the primary button); the colour tokens; `imagesIn(html)`, the pictures an email needs |
+| `src/brand.ts` | `Layout` (logo, card, footer); text: `Eyebrow`, `Title`, `Paragraph`, `Heading`, `linkStyle`, `MoreLink`; structure: `Stats` (number tiles), `Callout` (a toned box), `SectionHeader` (title, count, hairline), `List` (dot, tag, title link, second line), `Details` (label and value rows), `Steps` (what to do first, second and third), `Badge`; `Action` (the primary button); the colour tokens; `imagesIn(html)`, the pictures an email needs |
 | `src/notification.ts` | `NotificationEmail`: the email of one console notification, composed from the parts above |
 | `src/template.ts` | Renders `NotificationEmail` once per tone with placeholders, for the Rust API to fill in: `npm run templates -w @locksmith/emails` writes `services/control-plane/src/notify/email_template.json` and `email_samples.json` (real renders the API's tests compare against). `src/template.test.ts` fails when either file is out of date |
 | `src/catalog.ts` | Every email the API sends, each wording, from `services/control-plane/src/notify/email_catalog.json` (written by the API's own code), rendered to look at. `just emails` writes them as pages; `just e2e-emails` checks them in a browser |
+| `src/hosted.ts` | The logo and the icons the website serves from `apps/site/public/email`, for the emails whose sender takes no attachments. `npm run templates -w @locksmith/emails` writes them; never rename or remove one, sent emails name it |
 | `src/icon.ts` | The small icon beside a section's name: `SECTION_ICONS` says which section has which, and a new section needs a row there. The shapes are the console's lucide icons in `src/icons.generated.ts`: `npm run icons -w @locksmith/emails` draws them with Chromium |
 | `src/logo.ts` | The logo: the landing page's wordmark with its mark (`<Wordmark mark="left" />`, light theme) on its own white cover, 3x, generated: `npm run logo -w @locksmith/emails` draws it with Chromium |
 

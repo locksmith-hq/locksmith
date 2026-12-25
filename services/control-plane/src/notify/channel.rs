@@ -67,7 +67,13 @@ pub fn group(kind: Kind) -> Option<Group> {
         | Kind::MemberCustomRoleChanged
         | Kind::MemberRoleChanged
         | Kind::ProductionAccessGiven
-        | Kind::SignInPassGiven => Group::Security,
+        | Kind::SignInPassGiven
+        | Kind::SignInRulesChanged
+        | Kind::SignInRulesReset
+        | Kind::SsoConnectionAdded
+        | Kind::SsoConnectionChanged
+        | Kind::SsoConnectionRemoved
+        | Kind::SsoSettingsChanged => Group::Security,
         Kind::SyncFailing
         | Kind::AuditStreamFailing
         | Kind::LeaseCleanupFailed
@@ -92,6 +98,7 @@ pub fn group(kind: Kind) -> Option<Group> {
         | Kind::SecretChangeDecided
         | Kind::AgentApprovalDecided
         | Kind::AgentSignInEnding
+        | Kind::ApiKeyShortened
         | Kind::NotificationChannelFailing
         | Kind::Test => return None,
     })

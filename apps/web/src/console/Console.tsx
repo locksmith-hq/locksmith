@@ -212,6 +212,8 @@ const ProjectOverview = whenShown(() => import("./ProjectOverview").then((m) => 
 const CompareEnvironments = whenShown(() => import("./CompareEnvironments").then((m) => m.CompareEnvironments));
 const Environments = whenShown(() => import("./Environments").then((m) => m.Environments));
 const Settings = whenShown(() => import("./Settings").then((m) => m.Settings));
+const MyApiKeys = whenShown(() => import("./ApiKeys").then((m) => m.MyApiKeys));
+const WorkspaceApiKeys = whenShown(() => import("./ApiKeys").then((m) => m.WorkspaceApiKeys));
 const Diagnostics = whenShown(() => import("./Diagnostics").then((m) => m.Diagnostics));
 const AgentKey = whenShown(() => import("./NewAgent").then((m) => m.AgentKey));
 const NewAgent = whenShown(() => import("./NewAgent").then((m) => m.NewAgent));
@@ -627,6 +629,7 @@ function Account({
         </div>
       </Card>
       <Devices say={say} />
+      <MyApiKeys say={say} />
       <AccountActivity />
       <EmailCodeDialog
         api={signInCodes()}
@@ -1754,6 +1757,8 @@ export function Console() {
                       <Soon id="secrets" tab={route[1]} space="secrets-lobby" sub={route[2]} say={say} />
                     ) : page === "activity" && acl.can("audit.view") ? (
                       <WorkspaceActivity />
+                    ) : page === "api-keys" && acl.can("api_keys.manage") ? (
+                      <WorkspaceApiKeys say={say} />
                     ) : page === "diagnostics" && acl.can("diagnostics.export") && selfHosted() ? (
                       <Diagnostics say={say} />
                     ) : page === "members" && route[1] === "user" ? (

@@ -183,9 +183,12 @@ async fn process_org(
             }
         }
         if kind.always_told() {
-            // Every owner, on every channel this deployment has; no rule adds to it or takes from it.
-            recipients = owners
+            // On every channel this deployment has; no rule adds to it or takes from it.
+            recipients = scoped
+                .as_ref()
+                .unwrap_or(&owners)
                 .iter()
+                .filter(|u| members.contains(u))
                 .map(|user| {
                     let mut channels = vec![Channel::Inbox];
                     if email {
@@ -361,6 +364,7 @@ pub(super) async fn is_for_admins(
 /// * `secret.change_requested`: who may decide it (owners, admins and `secret_change_deciders`: the project's admins,
 ///   unless a private build says otherwise).
 /// * `secret.change_decided`: the user who asked.
+/// * `api_key.shortened`: the key's user, also when they shortened it themselves.
 /// * `rotation.*`: owners, admins and the project's admins.
 async fn scoped_audience(
     c: &mut PgConnection,
@@ -474,11 +478,17 @@ async fn scoped_audience(
                 None => Vec::new(),
             }
         }
+        Kind::ApiKeyShortened => id_attr(ev.try_get("attrs")?, "member_id")
+            .into_iter()
+            .collect(),
         _ => return Ok(None),
     };
     people.sort_unstable();
     people.dedup();
-    people.retain(|u| Some(*u) != actor);
+    // An admin who shortens keys saw how many there are, not that one is theirs, so they are told of their own.
+    if kind != Kind::ApiKeyShortened {
+        people.retain(|u| Some(*u) != actor);
+    }
     Ok(Some(people))
 }
 
@@ -784,6 +794,17 @@ pub(super) async fn payload(
             .flatten(),
             None => None,
         }
+    } else if kind == Kind::ApiKeyShortened {
+        match id_attr(ev.try_get("attrs")?, "api_key_id") {
+            Some(key) => {
+                sql::query_scalar("SELECT name FROM api_keys WHERE org_id = $1 AND id = $2")
+                    .bind(org_id)
+                    .bind(key)
+                    .fetch_optional(&mut *c)
+                    .await?
+            }
+            None => None,
+        }
     } else if kind == Kind::SyncFailing {
         // The connection the sync writes through, by name.
         match id_attr(ev.try_get("attrs")?, "connection_id") {
@@ -828,7 +849,9 @@ pub(super) async fn payload(
             let attrs: &str = ev.try_get("attrs")?;
             int_attr(attrs, "days_left").or_else(|| int_attr(attrs, "days_before"))
         }
-        Kind::AgentSignInEnding => int_attr(ev.try_get("attrs")?, "days_left"),
+        Kind::AgentSignInEnding | Kind::ApiKeyShortened => {
+            int_attr(ev.try_get("attrs")?, "days_left")
+        }
         Kind::ProjectRestored => int_attr(ev.try_get("attrs")?, "changes"),
         _ => None,
     };
@@ -935,6 +958,11 @@ pub(super) async fn payload(
         let role = text_attr(ev.try_get("attrs")?, "role")
             .filter(|r| WORKSPACE_ROLES.contains(&r.as_str()));
         (None, None, role)
+    } else if kind == Kind::SignInRulesChanged {
+        // What changed, as a code the words switch on.
+        let change = code_attr(ev.try_get("attrs")?, "change")
+            .filter(|c| crate::audit::RULE_CHANGES.contains(&c.as_str()));
+        (None, None, change)
     } else if matches!(kind, Kind::SyncFailing | Kind::NotificationChannelFailing) {
         // Why, as a code the words switch on.
         (None, None, code_attr(ev.try_get("attrs")?, "reason"))
@@ -951,8 +979,14 @@ pub(super) async fn payload(
             None => None,
         };
         (secret, None, code_attr(ev.try_get("attrs")?, "reason"))
-    } else if kind == Kind::AuditStreamFailing {
-        // The destination, by host only.
+    } else if matches!(
+        kind,
+        Kind::AuditStreamFailing
+            | Kind::SsoConnectionAdded
+            | Kind::SsoConnectionChanged
+            | Kind::SsoConnectionRemoved
+    ) {
+        // The destination or the sign-in provider, by host only.
         (None, host_attr(ev.try_get("attrs")?, "host"), None)
     } else if matches!(kind, Kind::SecurityAlert | Kind::AgentQuarantined) {
         // The rule, as a code the words switch on.

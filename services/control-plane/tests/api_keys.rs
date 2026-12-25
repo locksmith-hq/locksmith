@@ -568,6 +568,126 @@ async fn a_replaced_key_ends_now_or_a_little_later() {
     assert_eq!(w.count("api_keys", alice.org, own).await, 1);
 }
 
+#[tokio::test]
+async fn a_shorter_limit_reaches_old_keys_only_when_asked_and_never_at_once() {
+    let w = World::start().await;
+    let (alice, _) = team(&w).await;
+    let settings = "/v1/api-keys/settings";
+    let owner = || w.as_("alice").org(alice.org);
+    // Bob's first key is 60 days old, his second is new, and the third ends within the week anyway.
+    let (old, new, ending) = (
+        full(&w, "bob", alice.org).await,
+        full(&w, "bob", alice.org).await,
+        full(&w, "bob", alice.org).await,
+    );
+    let (old_id, ending_id) = (
+        w.internal_id(&old.id).await,
+        w.internal_id(&ending.id).await,
+    );
+    for (id, set) in [
+        (
+            old_id,
+            "created_at = now() - interval '60 days', expires_at = now() + interval '30 days'",
+        ),
+        (
+            ending_id,
+            "created_at = now() - interval '87 days', expires_at = now() + interval '3 days'",
+        ),
+    ] {
+        let mut c = w.pg.admin().await;
+        sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
+            "UPDATE api_keys SET {set} WHERE id = '{id}'"
+        )))
+        .execute(&mut c)
+        .await
+        .unwrap();
+    }
+
+    let seen = owner().get(settings).await;
+    let over = |days: i64| {
+        let all = seen.body["outlasting"].as_array().unwrap();
+        all.iter().find(|o| o["max_days"] == days).unwrap()["keys"].clone()
+    };
+    assert_eq!((over(30), over(90)), (json!(2), json!(0)));
+    // A member may read the rules, not how many keys others have.
+    let theirs = w.as_("bob").org(alice.org).get(settings).await;
+    assert_eq!(theirs.body["outlasting"], json!([]));
+
+    let left = "expires_at > now() + interval '29 days'";
+    owner()
+        .put(settings, json!({ "max_days": 30 }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(w.count("api_keys", alice.org, left).await, 2);
+
+    let shorter = json!({ "max_days": 30, "shorten_existing": true });
+    let r = owner().put(settings, shorter).await.expect(StatusCode::OK);
+    assert_eq!(
+        r.body["outlasting"][0],
+        json!({ "max_days": 30, "keys": 0 })
+    );
+    let week = format!(
+        "id = '{old_id}' AND expires_at BETWEEN now() + interval '6 days' AND now() + interval '7 days'"
+    );
+    assert_eq!(w.count("api_keys", alice.org, &week).await, 1);
+    assert_eq!(
+        w.count(
+            "api_keys",
+            alice.org,
+            "expires_at = created_at + interval '30 days'"
+        )
+        .await,
+        1
+    );
+    let untouched = format!("id = '{ending_id}' AND expires_at > now() + interval '2 days'");
+    assert_eq!(w.count("api_keys", alice.org, &untouched).await, 1);
+    for key in [&old, &new, &ending] {
+        assert_eq!(key.works(&w).await, StatusCode::OK);
+    }
+
+    // Its user hears of it, once for each key; the owner who did it does not. A longer limit gives nothing back.
+    owner()
+        .put(
+            settings,
+            json!({ "max_days": 365, "shorten_existing": true }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(w.count("api_keys", alice.org, &week).await, 1);
+    let told = |body: &Value| -> Vec<Value> {
+        let all = body["items"].as_array().unwrap();
+        all.iter()
+            .filter(|i| i["kind"] == "api_key.shortened")
+            .cloned()
+            .collect()
+    };
+    let bobs = told(
+        &w.as_("bob")
+            .org(alice.org)
+            .get("/v1/notifications")
+            .await
+            .body,
+    );
+    assert_eq!(bobs.len(), 2, "{bobs:?}");
+    assert!(
+        bobs.iter().any(|n| n.to_string().contains("in 7 days")),
+        "{bobs:?}"
+    );
+    assert!(told(&owner().get("/v1/notifications").await.body).is_empty());
+
+    // An owner who shortens a key of their own hears of that one.
+    full(&w, "alice", alice.org).await;
+    owner()
+        .put(
+            settings,
+            json!({ "max_days": 30, "shorten_existing": true }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    let own = told(&owner().get("/v1/notifications").await.body);
+    assert_eq!(own.len(), 1, "{own:?}");
+}
+
 #[derive(Default)]
 struct Outbox(Mutex<Vec<OutboundMail>>);
 

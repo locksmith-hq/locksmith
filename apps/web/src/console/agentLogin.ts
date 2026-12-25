@@ -66,3 +66,17 @@ export const agentLoginCommand = ({ controlPlane, gateway }: { controlPlane: str
 
 /** Where `smith` is downloaded: each release has a binary per platform and a signed manifest of their hashes. */
 export const SMITH_RELEASES = "https://github.com/locksmith-hq/locksmith/releases";
+
+/**
+ * Where a script with an API key calls the API: its public address when the install has one. `undefined` where the
+ * console's own address only takes the console's calls (`VITE_API_SIGNED_ORIGIN`), so no address that fails is shown.
+ */
+export function apiAddress(
+  here: string = location.href,
+  read: (name: "VITE_API_URL" | "VITE_GATEWAY_URL" | "VITE_PUBLIC_API_URL") => string | undefined = setting,
+  signedOrigin: boolean = import.meta.env.VITE_API_SIGNED_ORIGIN === "1",
+): string | undefined {
+  return (
+    absolute(read("VITE_PUBLIC_API_URL"), here) ?? (signedOrigin ? undefined : agentAddresses(here, read).controlPlane)
+  );
+}

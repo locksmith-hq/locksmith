@@ -19,6 +19,7 @@ const PAGE_WORDS: Record<string, string[]> = {
   "#/members": ["users", "invite", "members", "roles", "team"],
   "#/mcp": ["connect", "ai tool", "claude", "cursor", "codex", "mcp"],
   "#/access/mcp-servers": ["mcp servers", "mcp directory", "mcp registry", "add mcp server", "upstream", "tools"],
+  "#/api-keys": ["api key", "developer", "script", "terraform", "token"],
   "#/activity": ["audit", "log", "events", "history"],
   "#/notifications": ["alerts", "inbox"],
   "#/account": ["profile", "my account", "password", "avatar", "picture"],

@@ -93,11 +93,13 @@ jobs:
           base, user = sys.argv[1], int(sys.argv[2])
           out, work = base + "/out", base + "/work"
           kinds = ("exec fork exit open close create write unlink rename link truncate setmode setowner clone copyfile "
-                   "exchangedata mknod mmap uipc_connect uipc_bind signal").split()
+                   "exchangedata mknod mmap uipc_connect uipc_bind signal setextattr deleteextattr dup utimes").split()
           own = dict(process_group=0) if sys.version_info >= (3, 11) else dict(start_new_session=True)
-          print(subprocess.run(["/usr/bin/eslogger", "--list-events"], capture_output=True, text=True).stdout.replace("\n", " "))
+          known = subprocess.run(["/usr/bin/eslogger", "--list-events"], capture_output=True, text=True).stdout.split()
+          print(" ".join(known)); print("unknown here:", [k for k in kinds if k not in known])
+          kinds = [k for k in kinds if k in known]
           raw, net = open(base + "/raw", "wb"), open(out + "/net.txt", "wb")
-          packets = "(tcp[tcpflags] & tcp-syn != 0) or (ip6 and tcp and ip6[53] & 2 != 0) or udp"
+          packets = "(tcp[tcpflags] & (tcp-syn|tcp-ack) = tcp-syn) or (ip6[6] = 6 and ip6[53] & 0x12 = 2) or udp"
           t = subprocess.Popen(["/usr/sbin/tcpdump", "-i", "pktap,all", "-k", "NPD", "-tt", "-n", "-l", "-q", packets],
                                stdout=net, stderr=open(out + "/net.err", "wb"), **own)
           e = subprocess.Popen(["/usr/bin/eslogger", *kinds], stdout=raw, stderr=open(out + "/events.err", "wb"), **own)

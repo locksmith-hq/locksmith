@@ -146,6 +146,12 @@ pub mod kind {
     pub const SERVICE_ACCOUNT_READ_REFUSED: Code = Code::new("service_account.read_refused");
     /// A service account was given a secret's value, sealed to its job.
     pub const SECRET_READ: Code = Code::new("secret.read");
+    /// A user asked to export every value of the workspace, then approved or denied it with a fresh code.
+    pub const WORKSPACE_EXPORT_REQUESTED: Code = Code::new("workspace.export_requested");
+    pub const WORKSPACE_EXPORT_APPROVED: Code = Code::new("workspace.export_approved");
+    pub const WORKSPACE_EXPORT_DENIED: Code = Code::new("workspace.export_denied");
+    /// A secret's value left with an approved export, sealed to the user's command.
+    pub const SECRET_EXPORTED: Code = Code::new("secret.exported");
     /// A human signed in (T1 task 5.1). Actor `user:<id>`.
     pub const AUTH_SIGN_IN: Code = Code::new("auth.sign_in");
     pub const AUTH_SIGN_OUT: Code = Code::new("auth.sign_out");
@@ -732,6 +738,10 @@ pub mod kind {
         SERVICE_ACCOUNT_ACCESS_CHANGED,
         SERVICE_ACCOUNT_READ_REFUSED,
         SECRET_READ,
+        WORKSPACE_EXPORT_REQUESTED,
+        WORKSPACE_EXPORT_APPROVED,
+        WORKSPACE_EXPORT_DENIED,
+        SECRET_EXPORTED,
         KUBERNETES_CLUSTER_ADDED,
         KUBERNETES_CLUSTER_REMOVED,
         KUBERNETES_DELIVERED,
@@ -978,6 +988,8 @@ pub mod attr {
     /// Secret scanning: a repository, and one key found in it.
     pub const SCAN_SOURCE_ID: Code = Code::new("scan_source_id");
     pub const FINDING_ID: Code = Code::new("finding_id");
+    /// An export of a workspace's values.
+    pub const EXPORT_ID: Code = Code::new("export_id");
     /// A certificate authority, its parent, and a certificate it issued.
     pub const CA_ID: Code = Code::new("ca_id");
     pub const PARENT_ID: Code = Code::new("parent_id");
@@ -1140,6 +1152,7 @@ pub mod attr {
         CLUSTER_ID,
         SCAN_SOURCE_ID,
         FINDING_ID,
+        EXPORT_ID,
         CA_ID,
         PARENT_ID,
         CERTIFICATE_ID,

@@ -16,7 +16,8 @@
 //!
 //! What each route asks for is in [`routes`]. `authz.lock` lists the routes and the checks of every permission.
 //!
-//! These checks never gate unlock, export, or reading and writing secrets.
+//! These checks never gate unlock, or reading and writing secrets. Exporting every value of a workspace asks for
+//! `workspace.export`, which every owner and admin holds on every plan and during any hold.
 
 pub mod key_access;
 pub mod refusals;
@@ -66,6 +67,7 @@ pub enum Permission {
     AuditView,
     ProjectsAll,
     ApiKeysManage,
+    WorkspaceExport,
     /// One that another build adds ([`roles::RoleSource::permissions`]).
     Registered(&'static roles::Registered),
 }
@@ -151,7 +153,7 @@ impl Spec {
 
 impl Permission {
     /// Every permission of this repository.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::WorkspaceSettings,
         Self::WorkspaceDelete,
         Self::DiagnosticsExport,
@@ -187,6 +189,7 @@ impl Permission {
         Self::AuditView,
         Self::ProjectsAll,
         Self::ApiKeysManage,
+        Self::WorkspaceExport,
     ];
 
     pub const fn spec(self) -> Spec {
@@ -369,6 +372,11 @@ impl Permission {
                 "api_keys.manage",
                 Area::USERS,
                 "see and revoke every user's API keys, and set whether users may have them",
+            ),
+            Self::WorkspaceExport => reserved(
+                "workspace.export",
+                Area::SECRETS,
+                "export the value of every secret in the workspace",
             ),
         }
     }

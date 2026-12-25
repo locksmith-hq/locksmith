@@ -189,7 +189,7 @@ pub fn run(o: &Opts, a: MoveArgs) -> Result<(), Fail> {
     let older = found.iter().filter(|m| m.version > 1).count();
     let (mut places, mut items) = arrange(&a, &found)?;
     api.keep_signed_in()?;
-    locate(&api, &mut places)?;
+    locate(&mut api, &mut places)?;
     compare(&mut api, &places, &mut items, a.new_version)?;
 
     let to_move = |items: &[Item]| count(items, |s| matches!(s, State::Moves(_)));

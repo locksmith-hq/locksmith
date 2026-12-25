@@ -23,6 +23,7 @@ mod doctor_mcp;
 mod doctor_t8;
 mod doctor_workload;
 mod dotenv;
+mod export_cmd;
 mod gcp_cmd;
 mod git_cmd;
 mod hook_cmd;

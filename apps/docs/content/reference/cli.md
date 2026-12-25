@@ -49,6 +49,7 @@ Neither prints a secret, a key's name, a header, a body or an address.
 | `smith rm <name>` | Remove a secret and all its versions. |
 | `smith reveal <name>` | Copy a value to the clipboard. Refused to an AI agent, and without a terminal. |
 | `smith export --out <file>` | Write a project's secrets to a new file only you can read (`--format env` or `json`). |
+| `smith export --workspace --out <file>` | Write every value of your workspace to a new file only you can read, after you approve it in the console. See [Export a workspace](#export-a-workspace). |
 | `smith import dotenv <file>` | Move the values of a `.env` file into the vault. |
 | `smith run -- <cmd>` | Run a command with project secrets in its environment; output is redacted. |
 | `smith run --server -- <cmd>` | The same with secrets of a Locksmith server, for CI jobs and servers. `--files` gives files instead of values. |
@@ -103,6 +104,32 @@ smith vault move
 - `-p` and `-e` move one project or environment; `--to-project` and `--to-env` give it another place.
 - The vault is deleted only after the workspace confirms every secret, and only when you say yes or give
   `--delete-vault`. Its audit log is kept in a file, with the hashes that show whether a line was changed.
+
+### Export a workspace
+
+`smith export --workspace` writes the value of every secret in the workspace to one file, so you can always leave with
+what is yours. It works on every plan, also while the workspace is on hold. Owners and admins can use it.
+
+```sh
+smith login --user
+smith export --workspace --out secrets.json
+```
+
+1. The command prints an address and a code, then waits up to 10 minutes.
+2. Open the address, check that the page shows the same code, and choose **Approve export**. The console asks for a
+   two-factor authentication (2FA) code unless you entered one in the last 10 minutes. Only the user who ran the command
+   can approve it, and only in the console.
+3. The command reads the values and writes the file. Each value is sealed to a key that exists only in the command's
+   memory, so the server's API never sees it.
+
+- The file is JSON, by project, environment and name. `--format env` writes `NAME=value` lines instead, with a heading
+  for each environment. A value that is not text is written in base64.
+- Only the newest version of each secret is in it. Dynamic secrets and cloud roles hold no value, so the command lists
+  them instead.
+- The audit log names the export, who approved it, and each secret that left.
+- The file is readable by every program that runs as you, an AI agent included. Delete it as soon as you have used it.
+- On a self-hosted server that sends no email, a user with no authenticator app has no 2FA code to enter, so the
+  console asks for none. Add an authenticator app to have it asked.
 
 ## Sessions
 

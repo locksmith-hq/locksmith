@@ -148,7 +148,7 @@ pub fn refuse_names(items: &mut [Item], twice: &'static str) {
 }
 
 /// The workspace's ids of the places it has, by name (an id is a name too: `--to-project prj_…`).
-pub fn locate(api: &Api, places: &mut [Place]) -> Result<(), Fail> {
+pub fn locate(api: &mut Api, places: &mut [Place]) -> Result<(), Fail> {
     let is = |v: &Value, wanted: &str| text(v, "name") == wanted || text(v, "id") == wanted;
     let projects = api.list("/v1/projects", "list the projects")?;
     let mut envs: HashMap<String, Vec<Value>> = HashMap::new();
@@ -158,6 +158,7 @@ pub fn locate(api: &Api, places: &mut [Place]) -> Result<(), Fail> {
         };
         let id = text(project, "id").to_owned();
         if !envs.contains_key(&id) {
+            api.keep_signed_in()?;
             let path = format!("/v1/projects/{}/environments", encoded(&id));
             envs.insert(id.clone(), api.list(&path, "list the environments")?);
         }

@@ -123,8 +123,9 @@ export const DPA: LegalDoc = {
       body: (
         <>
           <p>
-            You can export Your Content at any time while the agreement runs, and for 30 days after it ends. Secret
-            values are exported on your own device, where your keys open them.
+            You can export Your Content at any time while the agreement runs, and for 30 days after it ends, unless you
+            ended it by deleting the workspace: export before you delete, or undo the deletion to export. Secret values
+            are exported on your own device, where your keys open them.
           </p>
           <p>
             When you delete a workspace, access to it ends at once, an owner can undo that for 30 days, and then we

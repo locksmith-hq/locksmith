@@ -323,6 +323,12 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
         tracing::info!(agent_id = %agent.agent_id, reason = "not_bound", "ssh login refused");
         return error(StatusCode::FORBIDDEN, "not_bound", &request_id);
     };
+    let call = Call {
+        relay: &relay,
+        agent,
+        binding,
+        request_id: &request_id,
+    };
     let grants = match (relay.grants())
         .grants_on(agent.agent_id, key_names([secret_id]))
         .await
@@ -330,16 +336,15 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
         Ok(g) => g,
         Err(e) => {
             tracing::warn!(reason = e.as_str(), "ssh: agent grants could not be read");
-            return error(StatusCode::BAD_GATEWAY, "grants_unavailable", &request_id);
+            let f = failure(
+                Outcome::GrantsUnavailable,
+                StatusCode::BAD_GATEWAY,
+                "grants_unavailable",
+            );
+            return call.refuse(f).await;
         }
     };
     relay.auth().touch(&agent, "ssh", secret_id.to_string());
-    let call = Call {
-        relay: &relay,
-        agent,
-        binding,
-        request_id: &request_id,
-    };
     let access = match database_access(&grants, secret_id, OffsetDateTime::now_utc()) {
         None => return call.refuse(NO_GRANT).await,
         Some(Effect::Deny) => return call.refuse(denied("limit_denied")).await,

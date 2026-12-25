@@ -141,6 +141,7 @@ struct Harness {
     audit: Arc<MemoryAudit>,
     material: Arc<FakeMaterial>,
     approvals: Arc<StubApprovals>,
+    grants: Arc<StubGrants>,
 }
 
 impl Harness {
@@ -244,7 +245,7 @@ impl Harness {
         let approvals = Arc::new(StubApprovals::default());
         let relay = Relay::new(
             auth,
-            stub,
+            stub.clone(),
             bindings,
             decryptor,
             Arc::new(StubResolver::with(&[(
@@ -268,6 +269,7 @@ impl Harness {
             audit,
             material,
             approvals,
+            grants: stub,
         }
     }
 

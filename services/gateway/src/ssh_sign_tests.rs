@@ -222,6 +222,20 @@ async fn a_request_that_names_no_server_or_makes_no_sense_is_refused() {
 }
 
 #[tokio::test]
+async fn a_login_is_refused_and_recorded_when_the_grants_cannot_be_read() {
+    let h = harness_with(&stored(), vec![relay_grant()], MemoryAudit::default());
+    h.grants.fail_next.store(2, Ordering::SeqCst);
+    let (status, answer) = sign(&h, login("deploy", 1)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(answer["error"], "grants_unavailable");
+    assert_eq!(
+        only(&h).kind,
+        EventKind::SshDenied(Outcome::GrantsUnavailable)
+    );
+    assert_eq!(h.fetches(), 0);
+}
+
+#[tokio::test]
 async fn a_login_waits_for_a_person_when_the_limits_ask() {
     let h = harness_with(&stored(), vec![limited("approve")], MemoryAudit::default());
     h.approvals.answers(Held::Waiting);

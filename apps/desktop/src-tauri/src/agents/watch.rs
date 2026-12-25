@@ -110,7 +110,7 @@ impl Watch {
             .iter()
             .map(|f| {
                 let report = self.set_up(f, programs.as_ref(), now, at);
-                self.view(f, &report, now)
+                self.view(f, &report, programs.is_some(), now)
             })
             .collect();
         self.save();
@@ -153,7 +153,7 @@ impl Watch {
         report
     }
 
-    fn view(&mut self, f: &Found, report: &Report, now: u64) -> View {
+    fn view(&mut self, f: &Found, report: &Report, usable: bool, now: u64) -> View {
         let memory = self.memory.entry(f.agent.id().to_owned()).or_default();
         let since = f.running.iter().map(|r| r.started_at).min();
         if since.is_some() {
@@ -165,7 +165,8 @@ impl Watch {
             name: f.agent.name(),
             protected: protected(
                 f.agent,
-                computer::has_hook(&self.settings, f.agent),
+                // A hook whose program is gone lets everything through.
+                usable && computer::has_hook(&self.settings, f.agent),
                 &report.notes,
                 memory.hooked,
                 since,
@@ -422,6 +423,21 @@ pub mod tests {
         assert_eq!(v[0].protected, Protected::No);
         assert_eq!(v[0].since, Some(1));
         assert!(!dir.hooks().exists());
+    }
+
+    #[test]
+    fn a_hook_whose_program_is_gone_protects_nothing() {
+        let dir = Folder::new();
+        dir.programs("app", "one");
+        let quiet = [found(CLAUDE, &[])];
+        let v = dir.watch().look(&quiet, 100, Instant::now());
+        assert_eq!(v[0].protected, Protected::Yes);
+        for gone in ["app", "data/bin"] {
+            fs::remove_dir_all(dir.0.join(gone)).unwrap();
+        }
+        let v = dir.watch().look(&quiet, 200, Instant::now());
+        assert!(dir.hooks().exists());
+        assert_eq!(v[0].protected, Protected::No);
     }
 
     #[test]

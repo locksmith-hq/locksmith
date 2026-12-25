@@ -51,7 +51,7 @@ const SAYS: Record<Agent["protected"], { badge: string; help?: (a: Agent) => str
     badge: "Not confirmed",
     help: (a) => `The Locksmith hook is in place, but it is not confirmed yet that ${a.name} obeys it.`,
   },
-  no: { badge: "Not protected", help: (a) => `${a.name} has no Locksmith hook, so it can read secret files.` },
+  no: { badge: "Not protected", help: (a) => `${a.name} has no working Locksmith hook, so it can read secret files.` },
 };
 
 function listed(names: string[]): string {

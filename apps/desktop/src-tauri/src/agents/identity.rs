@@ -48,22 +48,21 @@ impl Keeper {
 
     /// The agent reads the answer, a refusal too, from the folder.
     fn sign_in(&self, session: &Session, agent: &str, name: &str) {
-        for fresh in [false, true] {
-            let Ok(pass) = session.pass(fresh) else {
-                return;
-            };
-            let answer = self.here.sign_in(&SignIn {
-                server: &pass.server,
-                workspace: pass.workspace.as_deref(),
-                agent,
-                name,
-                user_token: &pass.token,
-            });
-            // The server no longer takes this access token: once more with a new one.
-            if !answer.is_err_and(|e| e.message.contains("sign-in has ended")) {
-                return;
-            }
-        }
+        let Ok(pass) = session.pass(false) else {
+            return;
+        };
+        let with = SignIn {
+            server: &pass.server,
+            workspace: pass.workspace.as_deref(),
+            agent,
+            name,
+            user_token: &pass.token,
+        };
+        // A new access token only for the same place: the user may have moved on meanwhile.
+        let _ = self.here.sign_in(&with, || {
+            let new = session.pass(true).ok()?;
+            (new.server == pass.server && new.workspace == pass.workspace).then_some(new.token)
+        });
     }
 }
 

@@ -37,6 +37,8 @@ tests/playwright/
     docs/                project `docs`: the docs site (apps/docs), built and served  (docs stack)
     forms/               project `forms`: every form modal of the console fits      (sample stack)
                          without scrolling (AGENTS.md, UI rules)
+    emails/              project `emails`: every email the API sends fits, reads    (emails stack)
+                         and links right, on a computer and a phone, light and dark
     upgrade/             projects `upgrade-before`, `upgrade-after`: an install    (upgrade stack)
                          made on the previous release, upgraded
     review/              project `review`: a walk of every console page, checks of weak spots, `--look` and `--explore`; runs only
@@ -55,7 +57,7 @@ A folder with only a README has no tests yet; the README says how to start it.
 
 Three things are named apart, each by one question:
 
-- **Stack: what is brought up**, named by the environment (`dev`, `selfhost`, `upgrade`, `docs`, `sample`, `desktop`). A script
+- **Stack: what is brought up**, named by the environment (`dev`, `selfhost`, `upgrade`, `docs`, `sample`, `emails`, `desktop`). A script
   brings it up before Playwright runs; `E2E_STACK` names it, and the config runs only the projects that need it. A new
   environment (a deployed one, say) is a new stack.
 - **Project: what is tested**, named by the surface, one folder each (`ui/web`, `backend/gateway`). A new surface is a

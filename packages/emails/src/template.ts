@@ -21,6 +21,7 @@ export const SLOT = {
   label: "@@LS_LABEL@@",
   value: "@@LS_VALUE@@",
   href: "@@LS_HREF@@",
+  action: "@@LS_ACTION@@",
   footer: "@@LS_FOOTER@@",
 } as const;
 
@@ -75,6 +76,7 @@ export async function buildTemplate(): Promise<EmailTemplate> {
       body: SLOT.preview,
       rows: [[SLOT.label, SLOT.value]],
       href: SLOT.href,
+      action: SLOT.action,
       footer: SLOT.footer,
     };
     const one = await renderNotificationEmail(base);
@@ -92,7 +94,11 @@ export async function buildTemplate(): Promise<EmailTemplate> {
     let at = 0;
     while (at < bare.length && one[at] === bare[at]) at += 1;
     const action = one.slice(at, at + one.length - bare.length);
-    if (one.slice(0, at) + one.slice(at + action.length) !== bare || !action.includes(SLOT.href))
+    if (
+      one.slice(0, at) + one.slice(at + action.length) !== bare ||
+      !action.includes(SLOT.href) ||
+      !action.includes(SLOT.action)
+    )
       fail("the button is not one piece");
     const [middle, tail] = around(afterRow, action);
 
@@ -191,6 +197,7 @@ const SAMPLES: NotificationEmailProps[] = [
       ["When", "Thu, 03 Dec 2026 10:00:00 GMT"],
     ],
     href: "https://console.example.test/#/access/sessions?a=1&b='2'",
+    action: `Review the "request"`,
     footer: FOOTER,
   },
   {

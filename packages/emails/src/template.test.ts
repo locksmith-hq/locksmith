@@ -28,7 +28,7 @@ describe("the notification email template the Rust API fills in", () => {
       ])
         expect([tone, slot, count(p.head, slot)]).toEqual([tone, slot, 1]);
       expect([count(p.row, SLOT.label), count(p.row, SLOT.value)]).toEqual([1, 1]);
-      expect(count(p.action, SLOT.href)).toBe(1);
+      expect([count(p.action, SLOT.href), count(p.action, SLOT.action)]).toEqual([1, 1]);
       expect(count(p.tail, SLOT.footer)).toBe(1);
       expect(p.head).toContain(SLOT.icon + SLOT.product);
       const shield = p.icons.shield!;

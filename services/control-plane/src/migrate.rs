@@ -857,6 +857,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "secret_write_refs",
         include_str!("../migrations/0171_secret_write_refs.sql"),
     ),
+    (
+        172,
+        "secret_write_ref_indexes",
+        include_str!("../migrations/0172_secret_write_ref_indexes.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

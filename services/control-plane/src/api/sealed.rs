@@ -600,7 +600,8 @@ pub enum SecretWriteState {
     Saved,
     /// It waits for another user's approval.
     WaitingForApproval,
-    /// It was held for approval and never applied: denied, withdrawn, expired, or overtaken by another change.
+    /// It was held for approval and never applied: denied, withdrawn, expired, overtaken by another change, or the
+    /// environment no longer asks for approval. Send it again.
     NotApplied,
 }
 
@@ -652,6 +653,9 @@ pub async fn written(
             Box::pin(async move {
                 versions::require_readable(c, &access, project_id, environment_id, secret_id)
                     .await?;
+                // The change before the version: an approval saves both at once, so one that lands between the two
+                // reads is found by the second.
+                let change = secret_changes::last_named(c, secret_id, &client_ref).await?;
                 if let Some(v) = versions::named(c, secret_id, &client_ref).await? {
                     return Ok(SecretWrite {
                         client_ref,
@@ -660,9 +664,7 @@ pub async fn written(
                         change_id: None,
                     });
                 }
-                let (change_id, waits) = secret_changes::last_named(c, secret_id, &client_ref)
-                    .await?
-                    .ok_or_else(ApiError::not_found)?;
+                let (change_id, waits) = change.ok_or_else(ApiError::not_found)?;
                 Ok::<_, ApiError>(SecretWrite {
                     client_ref,
                     state: if waits {

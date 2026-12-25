@@ -362,6 +362,29 @@ async fn a_named_write_that_waits_is_asked_for_once_and_tells_what_became_of_it(
 }
 
 #[tokio::test]
+async fn a_named_write_is_no_longer_stuck_once_approval_is_turned_off() {
+    let s = setup().await;
+    let secret = s.secret("API_KEY").await;
+    let change = s.held(s.save_as("carol", secret, 1, Some("a")).await).await;
+    s.setting(false).await;
+    let became = async || {
+        let path = format!("{}/writes/a", s.path(secret));
+        s.call("carol").get(&path).await.expect(StatusCode::OK).body["state"].clone()
+    };
+    assert_eq!(became().await, "not_applied");
+    s.save_as("carol", secret, 1, Some("a"))
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(became().await, "saved");
+    // Approving the old change now applies nothing over it.
+    assert_eq!(
+        s.decide(s.dave, change, true).await.unwrap_err(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(s.versions(secret).await, 1);
+}
+
+#[tokio::test]
 async fn a_change_taken_back_changes_nothing() {
     let s = setup().await;
     let secret = s.secret("API_KEY").await;

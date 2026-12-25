@@ -384,7 +384,8 @@ pub(crate) async fn hold(
     Ok(public_id)
 }
 
-/// The public id of the caller's own open value change that a client named `client_ref`, while it can still be approved.
+/// The public id of the caller's own open value change that a client named `client_ref`, while it can still be approved
+/// and the environment still asks for that: once approval is turned off, a repeat is saved like any other write.
 /// The caller holds the secret's lock.
 pub(crate) async fn waiting(
     c: &mut PgConnection,
@@ -395,7 +396,8 @@ pub(crate) async fn waiting(
     let next = next_version(c, secret_id).await?;
     Ok(sql::query_scalar(
         "SELECT public_id FROM secret_changes WHERE secret_id = $1 AND client_ref = $2 AND state = 'open' \
-         AND expires_at > now() AND next_version = $3 AND requested_by IS NOT DISTINCT FROM $4",
+         AND expires_at > now() AND next_version = $3 AND requested_by IS NOT DISTINCT FROM $4 \
+         AND (SELECT e.require_approval FROM environments e WHERE e.id = environment_id)",
     )
     .bind(secret_id)
     .bind(client_ref)
@@ -405,7 +407,8 @@ pub(crate) async fn waiting(
     .await?)
 }
 
-/// The newest value change a client named `client_ref`, by its public id, and whether it can still be approved.
+/// The newest value change a client named `client_ref`, by its public id, and whether a repeat would find it waiting
+/// ([`waiting`]) instead of being saved.
 pub(crate) async fn last_named(
     c: &mut PgConnection,
     secret_id: Uuid,
@@ -413,7 +416,8 @@ pub(crate) async fn last_named(
 ) -> Result<Option<(String, bool)>, ApiError> {
     let next = next_version(c, secret_id).await?;
     Ok(sql::query_as(
-        "SELECT public_id, state = 'open' AND expires_at > now() AND next_version = $3 FROM secret_changes \
+        "SELECT public_id, state = 'open' AND expires_at > now() AND next_version = $3 \
+             AND (SELECT e.require_approval FROM environments e WHERE e.id = environment_id) FROM secret_changes \
          WHERE secret_id = $1 AND client_ref = $2 ORDER BY id DESC LIMIT 1",
     )
     .bind(secret_id)

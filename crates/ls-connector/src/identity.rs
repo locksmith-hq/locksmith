@@ -104,13 +104,19 @@ impl Identities {
             .map_err(|_| fail("cannot create the folder for agents' sign-ins"))
     }
 
-    fn write(path: &Path, text: &str) -> Result<()> {
+    /// Puts the whole text there in one step: the other program may read the file at any moment.
+    fn write(&self, path: &Path, text: &str) -> Result<()> {
         use std::io::Write as _;
+        let tmp = self.dir.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
         ls_platform::fs::PrivateFile::new()
-            .truncate(true)
-            .open(path)
+            .create_new(true)
+            .open(&tmp)
             .and_then(|mut f| f.write_all(text.as_bytes()))
-            .map_err(|_| fail("cannot write to the folder for agents' sign-ins"))
+            .and_then(|()| std::fs::rename(&tmp, path))
+            .map_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+                fail("cannot write to the folder for agents' sign-ins")
+            })
     }
 
     /// The agent's token, asking the app for one and waiting up to `wait` when there is none that works.
@@ -130,7 +136,7 @@ impl Identities {
         }
         self.ready()?;
         let _ = std::fs::remove_file(&refusal);
-        Self::write(&want, "")?;
+        self.write(&want, "")?;
         let until = std::time::Instant::now() + wait;
         loop {
             if let Some(state) = fresh() {
@@ -189,7 +195,7 @@ impl Identities {
             Ok(_) => {
                 let _ = std::fs::remove_file(&refusal);
             }
-            Err(e) => Self::write(&refusal, &e.message)?,
+            Err(e) => self.write(&refusal, &e.message)?,
         }
         let _ = std::fs::remove_file(&want);
         answer
@@ -241,7 +247,7 @@ impl Identities {
             return Ok(id);
         }
         let id = uuid::Uuid::new_v4().to_string();
-        Self::write(&path, &id)?;
+        self.write(&path, &id)?;
         Ok(id)
     }
 
@@ -457,7 +463,7 @@ mod tests {
         let (_home, ids) = Home::new();
         ids.ready().unwrap();
         let want = ids.dir().join("codex.want");
-        Identities::write(&want, "").unwrap();
+        ids.write(&want, "").unwrap();
         let old = std::time::SystemTime::now() - Duration::from_secs(120);
         let f = std::fs::File::options().write(true).open(&want).unwrap();
         f.set_modified(old).unwrap();

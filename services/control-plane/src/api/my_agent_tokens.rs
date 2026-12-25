@@ -6,8 +6,10 @@
 //! nothing that renews it: the user's sign-in is the proof each time, so signing out ends the agent too.
 //!
 //! The program that asks names the agent and the computer. Neither is proof of anything: they only tell the user's own
-//! agents apart. So a made-up name or computer must not get an agent around what was decided about it: while one of the
-//! user's agents of that name is blocked no other is made, and a new one starts with the limits an owner or admin set.
+//! agents apart. What was decided about an agent holds for the same `client` on another computer: while it is blocked no
+//! other is made, and a new one starts with the limits an owner or admin set. That does not hold a user who wants
+//! around it, who can ask under another `client`, delete the agent and ask again, or allow an MCP client on the Connect
+//! page. The block on all of a user's agents (`memberships.agents_blocked_until`) does hold.
 
 use axum::Json;
 use axum::extract::State;

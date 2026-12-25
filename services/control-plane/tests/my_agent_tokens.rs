@@ -192,6 +192,9 @@ async fn a_block_cannot_be_walked_around_from_another_computer() {
     call(&w, org, "alice", DESKTOP)
         .await
         .expect(StatusCode::FORBIDDEN);
+    // It is a block of this agent, not of the user: another agent of alice's still gets a token, whatever it says it is.
+    let other = w.as_("alice").org(org).post(PATH, ask("codex", LAPTOP));
+    other.await.expect(StatusCode::OK);
     // Another user's is not held back by it.
     call(&w, org, "bob", LAPTOP).await.expect(StatusCode::OK);
 
@@ -206,12 +209,19 @@ async fn a_block_cannot_be_walked_around_from_another_computer() {
         &[org, alice],
     )
     .await;
-    for device in [LAPTOP, DESKTOP] {
-        call(&w, org, "alice", device)
+    for (client, device) in [
+        ("claude-code", LAPTOP),
+        ("claude-code", DESKTOP),
+        ("codex", LAPTOP),
+        ("made-up", LAPTOP),
+    ] {
+        w.as_("alice")
+            .org(org)
+            .post(PATH, ask(client, device))
             .await
             .expect(StatusCode::FORBIDDEN);
     }
-    assert_eq!(w.count("agents", org, "true").await, 2);
+    assert_eq!(w.count("agents", org, "true").await, 3);
 }
 
 #[tokio::test]

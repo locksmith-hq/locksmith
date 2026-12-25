@@ -99,6 +99,21 @@ you pick the repository and its environment from a list.
 Everything that runs inside the command can read the values, so run an AI agent in a job of its own. `smith` refuses
 to read from the server when it sees that an agent started it.
 
+### On a server without an identity token
+
+A plain server, or a CI service without OIDC, can use an [API key](../reference/api-keys.md#read-secrets-with-a-key) of
+the service account instead of a trust:
+
+```sh
+export LOCKSMITH_CONTROL_PLANE_URL=https://locksmith.example.com
+export LOCKSMITH_API_KEY=lssk_...   # a secret: keep it in the server's own secret store
+smith run --server --project shop --env staging -- ./start.sh
+```
+
+The key reads production secrets only if it was made with **Read production secrets**. The command doesn't get the
+variable, but code that runs as the same user may find the key where the server keeps it. With both set, `smith` uses
+the trust.
+
 ## Inside an agent session
 
 When an agent runs `smith run` inside a [session](../agent-gateway/sessions.md), the command runs through the daemon

@@ -61,6 +61,7 @@ pub struct AbuseGuard {
     limits: AbuseLimits,
     jti: Cache<[u8; 32], Duration>,
     per_policy: Cache<Uuid, Arc<AtomicU32>>,
+    refused: Cache<Uuid, Arc<AtomicU32>>,
     per_source: Cache<IpAddr, Arc<AtomicU32>>,
 }
 
@@ -93,6 +94,10 @@ impl AbuseGuard {
                 .max_capacity(RATE_KEYS)
                 .time_to_live(WINDOW)
                 .build(),
+            refused: Cache::builder()
+                .max_capacity(RATE_KEYS)
+                .time_to_live(WINDOW)
+                .build(),
             per_source: Cache::builder()
                 .max_capacity(RATE_KEYS)
                 .time_to_live(WINDOW)
@@ -112,6 +117,12 @@ impl AbuseGuard {
     /// Count one exchange attempt for `policy`; `false` when over the limit.
     pub fn allow_policy(&self, policy: Uuid) -> bool {
         hit(&self.per_policy, policy, self.limits.per_policy)
+    }
+
+    /// Count one refused attempt at `policy`, as often as [`Self::allow_policy`] but apart from it: whoever knows a
+    /// policy's handle, which is no secret, must not use up the attempts of those it lets in.
+    pub fn allow_refusal(&self, policy: Uuid) -> bool {
+        hit(&self.refused, policy, self.limits.per_policy)
     }
 
     /// Record `(issuer, jti)` for `ttl`. `false` when it was already recorded (a replay).
@@ -162,6 +173,9 @@ mod tests {
         assert!(g.allow_policy(a) && g.allow_policy(a));
         assert!(!g.allow_policy(a));
         assert!(g.allow_policy(b));
+        // Refusals are counted apart.
+        assert!(g.allow_refusal(a) && g.allow_refusal(a));
+        assert!(!g.allow_refusal(a));
         let ip: IpAddr = "192.0.2.1".parse().unwrap();
         assert!((0..100).all(|_| g.allow_source(ip)));
     }

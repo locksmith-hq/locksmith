@@ -58,6 +58,7 @@
   "create_service_account missing": [201,201,403,201],
   "create_service_account_api_key missing": [404,404,403,401],
   "create_service_account_token missing": [503,503,503,503],
+  "create_service_account_token_from_key missing": [400,400,400,400],
   "create_service_account_trust missing": [422,422,403,401],
   "create_share missing": [400,400,400,400],
   "create_sync missing": [404,404,404,404],

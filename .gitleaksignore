@@ -102,3 +102,6 @@ be7f56319a8c6dd5da0b45e16ba6554ae0242c24:apps/web/src/console/AddConnection.test
 aad98fc04c9db5d994a7d0704c59075413ae8146:crates/smith-cli/tests/agent.rs:generic-api-key:121
 # A made-up password in the transcript test of `smith scan`; joined at run time in a later commit of the same branch.
 9387f731e37e9b88c66a360402f03b199f42e857:crates/smith-cli/tests/scan.rs:generic-api-key:497
+# The made-up canary in the test of `smith vault move`; a constant of its own in a later commit of the same branch.
+24990b510c0e0a6550a47c25901aab986c64b0ff:crates/smith-cli/tests/vault_move.rs:generic-api-key:322
+24990b510c0e0a6550a47c25901aab986c64b0ff:crates/smith-cli/tests/vault_move.rs:generic-api-key:353

@@ -81,6 +81,9 @@ pub struct ApiKey {
     pub project_ids: Vec<Uuid>,
     /// The addresses it may be used from; empty for any.
     pub allowed_cidrs: Vec<String>,
+    /// A service account's key may read, in production environments too, the secrets its account was given. Always
+    /// `false` for a user's key, which reads no secret anywhere.
+    pub reads_production: bool,
     pub state: ApiKeyState,
     /// The key that takes its place, when it was replaced.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -228,7 +231,7 @@ macro_rules! key_cols {
                       ORDER BY p.project_id) \
            ELSE ARRAY(SELECT p.project_id FROM service_account_projects p WHERE p.org_id = s.org_id \
                       AND p.service_account_id = s.id ORDER BY p.project_id) END AS project_ids, \
-         coalesce(k.allowed_cidrs::text[], '{}') AS allowed_cidrs, k.created_at, k.expires_at, k.last_used_at, \
+         coalesce(k.allowed_cidrs::text[], '{}') AS allowed_cidrs, k.reads_production, k.created_at, k.expires_at, k.last_used_at, \
          k.last_used_ip, k.replaced_by, k.revoked_at IS NOT NULL AS revoked, k.expires_at <= now() AS expired \
          FROM api_keys k LEFT JOIN service_accounts s ON s.org_id = k.org_id AND s.id = k.service_account_id"
     };
@@ -258,6 +261,7 @@ fn from_row(r: &PgRow) -> sql::Result<ApiKey> {
         all_projects: r.try_get("all_projects")?,
         project_ids: r.try_get("project_ids")?,
         allowed_cidrs: r.try_get("allowed_cidrs")?,
+        reads_production: r.try_get("reads_production")?,
         state,
         replaced_by: r.try_get("replaced_by")?,
         created_at: utc(r, "created_at")?,
@@ -465,6 +469,8 @@ pub(super) struct Making {
     pub access: Option<Access>,
     pub project_ids: Vec<Uuid>,
     pub cidrs: Option<Vec<String>>,
+    /// Only for a service account's key.
+    pub reads_production: bool,
     pub lasts: Duration,
 }
 
@@ -508,8 +514,8 @@ pub(super) async fn insert(
     }
     sql::query(
         "INSERT INTO api_keys (id, org_id, user_id, name, token_hash, last4, access, all_projects, allowed_cidrs, expires_at, \
-           service_account_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7::text::jsonb, $8, $9::text[]::cidr[], now() + make_interval(secs => $10), $11)",
+           service_account_id, reads_production) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7::text::jsonb, $8, $9::text[]::cidr[], now() + make_interval(secs => $10), $11, $12)",
     )
     .bind(m.id)
     .bind(org.org_id)
@@ -526,6 +532,7 @@ pub(super) async fn insert(
     .bind(m.cidrs)
     .bind(m.lasts.as_seconds_f64())
     .bind(account)
+    .bind(m.reads_production)
     .execute(&mut *c)
     .await
     .map_err(|e| match e.as_database_error().and_then(|d| d.code()) {
@@ -616,6 +623,7 @@ pub async fn create(
                     access: Some(access),
                     project_ids: projects.into_iter().collect(),
                     cidrs,
+                    reads_production: false,
                     lasts,
                 };
                 let owner = KeyOwner::User(user);
@@ -626,6 +634,7 @@ pub async fn create(
                     owner,
                     made.id,
                     made.expires_at,
+                    made.reads_production,
                 );
                 audit::append(c, org.org_id, &event).await?;
                 Ok(made)
@@ -761,6 +770,7 @@ pub async fn replace(
                     access,
                     project_ids,
                     cidrs: (!before.allowed_cidrs.is_empty()).then_some(before.allowed_cidrs),
+                    reads_production: before.reads_production,
                     lasts,
                 };
                 let made = insert(c, org, owner, stored, making).await?;

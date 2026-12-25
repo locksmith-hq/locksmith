@@ -39,9 +39,9 @@ use crate::workload::{self, Condition, IssuerKind};
 /// A `last_used_at` write is skipped when the stored value is newer than this many seconds.
 const LAST_USED_THROTTLE_SECS: i64 = 300;
 
-/// The peer address of the connection, when the server provides it (`main` serves with connect
-/// info; in-process test requests have none, and then no per-source limit applies). Behind a
-/// reverse proxy this is the proxy's address; forwarded headers are deliberately not trusted.
+/// The address a sign-in is counted for ([`crate::caller::address`]): the caller's, also behind a reverse proxy, where the
+/// connection's own address is the same for everyone and one caller could use up the attempts of all. The connection's
+/// when the proxy names nobody. In-process test requests have none, and then no per-source limit applies.
 pub struct Peer(pub(crate) Option<IpAddr>);
 
 impl Peer {
@@ -50,16 +50,20 @@ impl Peer {
     }
 }
 
-impl<S: Send + Sync> FromRequestParts<S> for Peer {
+impl FromRequestParts<AppState> for Peer {
     type Rejection = std::convert::Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
-        Ok(Self(
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let named = crate::caller::address(state, &parts.extensions, &parts.headers);
+        Ok(Self(named.or_else(|| {
             parts
                 .extensions
                 .get::<ConnectInfo<SocketAddr>>()
-                .map(|ConnectInfo(a)| a.ip().to_canonical()),
-        ))
+                .map(|ConnectInfo(a)| a.ip().to_canonical())
+        })))
     }
 }
 

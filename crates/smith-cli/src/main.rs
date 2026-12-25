@@ -41,10 +41,13 @@ mod server_cmd;
 mod session;
 mod ssh_cmd;
 mod support_bundle;
+mod transfer;
 mod user_login;
 mod util;
 mod vault_cmds;
+mod vault_move;
 mod whoami;
+mod workspace;
 
 // Keep the diagnostics crates linked so their `inventory` checks register.
 use ls_broker as _; // daemon/platform/audit doctor checks

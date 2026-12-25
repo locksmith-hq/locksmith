@@ -995,8 +995,12 @@ pub fn api_key_created(
     owner: KeyOwner,
     key: Uuid,
     ends: OffsetDateTime,
+    reads_production: bool,
 ) -> Event {
-    let attrs = Attrs::new().int(attr::EXPIRES_AT, ends.unix_timestamp());
+    let mut attrs = Attrs::new().int(attr::EXPIRES_AT, ends.unix_timestamp());
+    if reads_production {
+        attrs = attrs.code(attr::MODE, Code::new("reads_production"));
+    }
     api_key(kind::API_KEY_CREATED, actor, org_id, owner, key, attrs)
 }
 
@@ -1210,6 +1214,30 @@ pub fn service_account_signed_in(
     )
 }
 
+/// `service_account.signed_in` with one of its API keys, to read.
+pub fn service_account_key_signed_in(id: Uuid, key: Uuid) -> Event {
+    admin(
+        kind::SERVICE_ACCOUNT_SIGNED_IN,
+        Actor::ServiceAccount(id),
+        Target::ServiceAccount(id),
+        Attrs::new().id(attr::VIA_KEY_ID, key),
+    )
+}
+
+/// `service_account.sign_in_refused` for a key that is right and may not be used: from this address, or while the
+/// account is paused.
+pub fn service_account_key_refused(id: Uuid, key: Uuid, reason: Code) -> Event {
+    Event {
+        kind: kind::SERVICE_ACCOUNT_SIGN_IN_REFUSED,
+        actor: Actor::Service(Code::new("control_plane")),
+        target: Some(Target::ServiceAccount(id)),
+        outcome: outcome::DENIED,
+        attrs: Attrs::new()
+            .id(attr::VIA_KEY_ID, key)
+            .code(attr::REASON, reason),
+    }
+}
+
 /// `service_account.access_changed`: what the account may do from now on, as `area=level` pairs.
 pub fn service_account_access_changed(
     actor: Actor,
@@ -1230,16 +1258,14 @@ pub fn service_account_access_changed(
 
 /// `secret.read`: a service account was given a secret's value, sealed to its job. `run` is what its token says of the
 /// job, from the verified identity token.
-pub fn secret_read(
+pub(crate) fn secret_read(
     account: Uuid,
-    trust: Uuid,
+    through: Through,
     secret: Uuid,
     version: u32,
     run: Option<ls_audit::Text>,
 ) -> Event {
-    let mut attrs = Attrs::new()
-        .int(attr::VERSION, version.into())
-        .id(attr::TRUST_ID, trust);
+    let mut attrs = signed_in_with(through).int(attr::VERSION, version.into());
     if let Some(run) = run {
         attrs = attrs.text(attr::CLAIMS, run);
     }
@@ -1252,15 +1278,13 @@ pub fn secret_read(
 }
 
 /// `service_account.read_refused`: it asked for something it may not read. The names it asked for are not recorded.
-pub fn service_account_read_refused(
+pub(crate) fn service_account_read_refused(
     account: Uuid,
-    trust: Uuid,
+    through: Through,
     reason: Code,
     run: Option<ls_audit::Text>,
 ) -> Event {
-    let mut attrs = Attrs::new()
-        .id(attr::TRUST_ID, trust)
-        .code(attr::REASON, reason);
+    let mut attrs = signed_in_with(through).code(attr::REASON, reason);
     if let Some(run) = run {
         attrs = attrs.text(attr::CLAIMS, run);
     }
@@ -1292,6 +1316,14 @@ pub fn service_account_sign_in_refused(
         target: Some(Target::ServiceAccount(id)),
         outcome: outcome::DENIED,
         attrs,
+    }
+}
+
+/// What the account that reads signed in with.
+fn signed_in_with(through: Through) -> Attrs {
+    match through {
+        Through::Trust(id) => Attrs::new().id(attr::TRUST_ID, id),
+        Through::Key(id) => Attrs::new().id(attr::VIA_KEY_ID, id),
     }
 }
 

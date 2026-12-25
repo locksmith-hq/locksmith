@@ -114,6 +114,23 @@ export async function sealValue(input: SealInput): Promise<SealedValue> {
   }
 }
 
+/**
+ * The hex SHA-256 of a seal key's public half, for a job outside the browser that seals to this key and to no other.
+ * Throws like `sealValue` when the pinned signer did not sign the key: the check is that one, with a throwaway value.
+ */
+export async function sealKeyDigest(verifyingKey: string, key: SealKey): Promise<string> {
+  await sealValue({
+    value: "-",
+    verifyingKey,
+    key,
+    environmentId: key.environment_id,
+    secretRef: key.org_ref,
+    version: 1,
+  });
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", fromB64(key.public_key).slice().buffer));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 // ---- Share links ----
 // A share link carries a 32-byte link key after `#` (base64url), so no server ever sees it. The API is given the
 // key's public half, the lookup (a hash of the key, to find the share with) and, for a pasted value, the sealed value.

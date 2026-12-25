@@ -66,7 +66,8 @@ unchanged. For the others, point the library at the address yourself.
 | SSH keys | `smith ssh` |
 
 A secret needs a [binding](../agent-gateway/http-relay.md) that names its service. The gateway takes requests up to 1 MB
-and answers up to 10 MB, and gives an answer when it is whole, so streamed answers arrive at their end.
+and answers up to 10 MB. It gives an answer when it is whole, so streamed answers arrive at their end, and it ends a call
+that takes longer than 30 seconds: a long model answer fails with a `502`.
 
 ## In a CI job or on a server
 
@@ -88,7 +89,8 @@ you pick the repository and its environment from a list.
   `LOCKSMITH_IDENTITY_TOKEN`, or its file's path in `LOCKSMITH_IDENTITY_TOKEN_FILE`. It must be made for the audience
   the trust shows. The command gets neither variable.
 - The `keys` list of `.locksmith.toml` or `--only` names the secrets. Without either, the command gets every secret of
-  the environment the account was given.
+  the environment the account was given. Name them in a CI job. When you don't, `smith` leaves out names that make
+  programs run other code, such as `PATH` or `NODE_OPTIONS`, but no such list can be complete.
 - It is all or nothing: when the account may not read one of the named secrets, the command does not start.
 - With `--files`, each variable holds the path of a file with the value. The files are in a private folder that is
   removed when the command ends.

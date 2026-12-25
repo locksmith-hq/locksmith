@@ -168,6 +168,7 @@ async fn desktop() -> Option<Desktop> {
 async fn smith(d: &Desktop, home: &Home, args: &[&str]) -> (i32, String, String) {
     let mut c = home.cmd(args);
     c.env("DBUS_SESSION_BUS_ADDRESS", &d.address)
+        .env("LOCKSMITH_ENROLLMENT_SECRET", "not-for-the-command")
         .env_remove("LOCKSMITH_CONTROL_PLANE_URL")
         .env_remove("SMITH_OIDC_ISSUER")
         .stdin(Stdio::null());
@@ -261,12 +262,12 @@ async fn a_terminal_command_uses_a_secret_it_never_holds() {
 
     let call = r#"curl -sS -w ' %{http_code}' -H "Authorization: Bearer $OPENAI_API_KEY" "#;
     let script = format!(
-        "echo \"$OPENAI_API_KEY.$SIGNING_KEY.\"; {call} -d '{{\"n\":1}}' \"$OPENAI_BASE_URL/files?a=1\"; exit 7"
+        "env | grep -c ^LOCKSMITH_; echo \"$OPENAI_API_KEY.$SIGNING_KEY.\"; {call} -d '{{\"n\":1}}' \"$OPENAI_BASE_URL/files?a=1\"; exit 7"
     );
     let (code, out, err) = run(&script).await;
     assert_eq!(code, 7, "{out}{err}");
     assert_eq!(
-        out, "locksmith_placeholder_OPENAI_API_KEY..\nmade 201",
+        out, "0\nlocksmith_placeholder_OPENAI_API_KEY..\nmade 201",
         "{err}"
     );
     assert!(
@@ -281,6 +282,8 @@ async fn a_terminal_command_uses_a_secret_it_never_holds() {
         (&json!("POST"), &json!("{\"n\":1}"))
     );
     assert!(!sent.to_string().contains("placeholder"), "{sent}");
+    // So a rotation reaches a command that is running: the gateway takes the newest.
+    assert!(sent.get("version").is_none(), "{sent}");
     // No sign-in of the agent is left on the computer.
     let kept = std::fs::read_dir(home.0.join("config/agents")).map_or(0, |f| {
         f.flatten().filter(|f| f.file_name() != "device").count()

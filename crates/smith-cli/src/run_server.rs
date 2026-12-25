@@ -77,22 +77,46 @@ const LOADS_CODE: &[&str] = &[
     "JDK_JAVA_OPTIONS",
     "_JAVA_OPTIONS",
     "DOTNET_STARTUP_HOOKS",
+    "CLASSPATH",
+    "MAVEN_OPTS",
+    "MAVEN_ARGS",
+    "GRADLE_OPTS",
+    "GRADLE_USER_HOME",
+    "RUSTC",
     "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "RUSTDOC",
+    "RUSTFLAGS",
+    "GOFLAGS",
+    "MAKEFLAGS",
     "GIT_SSH",
     "GIT_SSH_COMMAND",
     "GIT_ASKPASS",
+    "GIT_EDITOR",
+    "GIT_SEQUENCE_EDITOR",
+    "GIT_PAGER",
+    "GIT_TEMPLATE_DIR",
     "GIT_EXEC_PATH",
     "GIT_EXTERNAL_DIFF",
     "GIT_PROXY_COMMAND",
     "EDITOR",
     "VISUAL",
     "PAGER",
+    // Where programs look for the settings and startup files that name what to run.
+    "HOME",
+    "USERPROFILE",
+    "XDG_CONFIG_HOME",
+    "XDG_CONFIG_DIRS",
+    "ZDOTDIR",
 ];
 const LOADS_CODE_PREFIX: &[&str] = &["LD_", "DYLD_", "BASH_FUNC_", "GIT_CONFIG", "NPM_CONFIG_"];
 
 pub fn loads_code(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    LOADS_CODE.contains(&upper.as_str()) || LOADS_CODE_PREFIX.iter().any(|p| upper.starts_with(p))
+    LOADS_CODE.contains(&upper.as_str())
+        || LOADS_CODE_PREFIX.iter().any(|p| upper.starts_with(p))
+        // Many of Cargo's settings name a program; its registry tokens are ordinary secrets.
+        || (upper.starts_with("CARGO_") && !upper.ends_with("_TOKEN"))
 }
 
 /// A name that can be a variable, and a file in the private folder.
@@ -321,10 +345,23 @@ mod tests {
         ] {
             assert!(!fits(bad), "{bad:?}");
         }
-        for name in ["PATH", "LD_PRELOAD", "bash_env", "GIT_SSH_COMMAND"] {
+        for name in [
+            "PATH",
+            "LD_PRELOAD",
+            "bash_env",
+            "GIT_SSH_COMMAND",
+            "GIT_EDITOR",
+            "HOME",
+            "MAVEN_OPTS",
+            "CARGO_BUILD_RUSTC_WRAPPER",
+        ] {
             assert!(loads_code(name), "{name}");
         }
-        assert!(!loads_code("DATABASE_URL") && !loads_code("GIT_TOKEN"));
+        assert!(
+            !loads_code("DATABASE_URL")
+                && !loads_code("GIT_TOKEN")
+                && !loads_code("CARGO_REGISTRY_TOKEN")
+        );
     }
 
     #[cfg(unix)]

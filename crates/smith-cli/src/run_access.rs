@@ -62,7 +62,6 @@ fn fail(m: impl Into<String>) -> Fail {
 struct Served {
     name: String,
     secret_id: String,
-    version: u32,
     /// Where the gateway sends it: `https://api.stripe.com`.
     origin: String,
 }
@@ -152,16 +151,14 @@ fn usable(g: &Value) -> Result<Served, &'static str> {
     {
         return Err("it is not for one https address");
     }
-    let version = g["current_version"]
-        .as_u64()
-        .and_then(|v| u32::try_from(v).ok())
-        .ok_or("no value was saved yet")?;
+    if g["current_version"].as_u64().is_none() {
+        return Err("no value was saved yet");
+    }
     let secret_id =
         ls_connector::uuid_like(text("secret_id")).map_err(|_| "the gateway did not name it")?;
     Ok(Served {
         name: text("secret_name").to_owned(),
         secret_id,
-        version,
         origin: origin.to_owned(),
     })
 }
@@ -276,7 +273,8 @@ fn to_relay(req: Request, served: &[Served]) -> Result<(RelayRequest, &Served), 
         .collect();
     let relay = RelayRequest {
         secret_id: s.secret_id.clone(),
-        version: s.version,
+        // The newest at each call: the secret may be rotated while the command runs.
+        version: None,
         method: req.method,
         url,
         headers,
@@ -467,7 +465,11 @@ pub fn run(org: Option<&str>, job: Job) -> Result<ExitCode, Fail> {
     });
 
     let mut cmd = std::process::Command::new(&job.cmd[0]);
-    cmd.args(&job.cmd[1..]).envs(vars);
+    cmd.args(&job.cmd[1..]);
+    for k in crate::run_cmd::own_vars() {
+        cmd.env_remove(k);
+    }
+    cmd.envs(vars);
     for k in ["NO_PROXY", "no_proxy"] {
         let now = std::env::var(k).ok();
         cmd.env(k, crate::gcp_cmd::no_proxy(now.as_deref()));
@@ -513,7 +515,6 @@ mod tests {
         Served {
             name: name.into(),
             secret_id: A.into(),
-            version: 3,
             origin: origin.into(),
         }
     }

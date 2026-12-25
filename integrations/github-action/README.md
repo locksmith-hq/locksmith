@@ -37,6 +37,8 @@ jobs:
 
 - The values exist only while that command runs. No later step has them, and nothing is written to `GITHUB_ENV`
   except the account's trust and the server's address.
+- Name the secrets the command needs, with `--only` or the `keys` of `.locksmith.toml`. Without either it gets every
+  secret of the environment the account was given, so whoever may add one there can set a variable in this job.
 - The command, and any code it runs, can read them. **Run an AI agent in a different job**, without the environment
   the trust names: the same job has the same access.
 - `control-plane-url` is the server's own address, the one the trust shows. The identity token is made for it.

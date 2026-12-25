@@ -298,12 +298,17 @@ fn spawn_fail(prog: &str, e: &dyn std::fmt::Display, missing: bool) -> i32 {
     if missing { 127 } else { 126 }
 }
 
+/// The variables that are for `smith` alone, credentials among them (`LOCKSMITH_API_KEY`): no command gets them.
+pub(crate) fn own_vars() -> Vec<OsString> {
+    std::env::vars_os()
+        .map(|(k, _)| k)
+        .filter(|k| k.as_encoded_bytes().starts_with(b"LOCKSMITH_"))
+        .collect()
+}
+
 #[cfg(unix)]
 pub(crate) fn exec(cmd: &[String], vars: &[(OsString, Vec<u8>)], r: &Redactor) -> i32 {
-    let stale: Vec<OsString> = std::env::vars_os()
-        .map(|(k, _)| k)
-        .filter(|k| k.as_bytes().starts_with(b"LOCKSMITH_"))
-        .collect();
+    let stale = own_vars();
     if std::io::stdout().is_terminal() {
         pty(cmd, vars, &stale, r)
     } else {

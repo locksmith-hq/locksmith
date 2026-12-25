@@ -47,13 +47,6 @@ const grant = (agent_id: string, secret_id: string, limits: object | null = null
 });
 
 export default {
-  "GET /v1/me": { user_id: "usr_dana", email: "dana@acme.example", display_name: "Dana Reyes", live_updates: null },
-  "GET /v1/agents": {
-    items: [
-      { id: "agt_claude", name: "Claude Code", owner_user_id: "usr_dana" },
-      { id: "agt_codex", name: "Codex", owner_user_id: "usr_dana" },
-    ],
-  },
   "GET /v1/projects": { items: [project("prj_api", "acme-api"), project("prj_web", "acme-web")] },
   "GET /v1/projects/prj_api/environments": {
     items: [environment("env_dev", "prj_api", "development"), environment("env_prod", "prj_api", "production", true)],

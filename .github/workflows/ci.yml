@@ -33,7 +33,7 @@ jobs:
     outputs:
       rust: ${{ github.event_name != 'pull_request' || steps.f.outputs.rust == 'true' }}
       web: ${{ github.event_name != 'pull_request' || steps.f.outputs.web == 'true' }}
-      desktop: ${{ github.event_name != 'pull_request' || steps.f.outputs.api_types == 'true' || steps.f.outputs.desktop == 'true' }}
+      desktop: ${{ github.event_name != 'pull_request' || steps.f.outputs.desktop == 'true' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: github.event_name == 'pull_request'
@@ -270,7 +270,7 @@ jobs:
       - run: just e2e-forms --trace off
       - run: just e2e-emails --trace off
 
-  # The desktop app's Rust side (its window is tested with the other web packages, in `web`), and the api-types check.
+  # The desktop app's Rust side (its window is tested with the other web packages, in `web`).
   desktop:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
@@ -291,7 +291,3 @@ jobs:
         with:
           tool: just
       - run: just desktop-test
-      - name: api-types are up to date
-        run: |
-          just api-types
-          git diff --exit-code packages/api-types

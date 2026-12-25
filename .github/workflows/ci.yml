@@ -291,3 +291,11 @@ jobs:
         with:
           tool: just
       - run: just desktop-test
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # The script fails when the package lacks something the app needs once installed.
+      - name: Build the Linux package
+        run: just desktop-package --debug --bundles deb

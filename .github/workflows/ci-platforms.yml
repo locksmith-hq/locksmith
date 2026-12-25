@@ -74,8 +74,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: tauri build (macOS app bundle)
-        working-directory: apps/desktop
-        run: npm exec -- tauri build --debug --bundles app --config '{"bundle":{"active":true}}'
+        run: scripts/desktop-package.sh --debug --bundles app
 
   # Paused until the owner decides to build for Windows: set the repository variable WINDOWS_CI=true
   # to run it again. Its job name stays, because a skipped required check counts as passed.

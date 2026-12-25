@@ -30,4 +30,7 @@ Rust tells the window `live` (the topics that changed; none means read everythin
 
 - `npm run dev` here opens the window in a browser with sample data (`?signed-out` for the sign-in page);
   `npm exec -- tauri dev` runs the app.
+- `just desktop-package` builds the packages for this computer: a `.deb` and an `.rpm`, or `Locksmith.app` and a
+  `.dmg`. They carry `smith` and `locksmith-mcp`, and on Linux the files polkit needs. They are not signed by Apple and
+  not part of a release yet.
 - `npm test` here, and `just desktop-test` for the Rust side.

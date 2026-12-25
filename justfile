@@ -179,6 +179,10 @@ dev app:
 dev-stack *args:
     bash scripts/dev-stack.sh {{args}}
 
+# Build the desktop app's packages for this computer (.deb and .rpm, or .app and .dmg); add --debug for a quick one.
+desktop-package *args:
+    scripts/desktop-package.sh {{args}}
+
 # Build and install Locksmith.app (smith, locksmithd, locksmith-mcp, desktop) locally on macOS.
 desktop-install:
     bash scripts/dev-install-desktop.sh

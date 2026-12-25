@@ -343,6 +343,12 @@ pub async fn prepare_with(
         unwrapper: shared.unwrapper.clone(),
         fixed_org: config.bindings.as_ref().map(|b| b.org_id),
     });
+    // Secret scanning: the control plane asks this gateway which stored secret a found key is.
+    let scan_match = crate::scan_match::router(crate::scan_match::MatchState {
+        control_plane: control_plane.clone(),
+        unwrapper: shared.unwrapper.clone(),
+        fixed_org: config.bindings.as_ref().map(|b| b.org_id),
+    });
     // Certificate authorities: the control plane asks this gateway to sign a certificate or a revocation list.
     let pki = crate::pki_sign::router(crate::pki_sign::PkiState {
         control_plane: control_plane.clone(),
@@ -480,6 +486,7 @@ pub async fn prepare_with(
                 .merge(rewrap)
                 .merge(cluster_rewrap)
                 .merge(restores)
+                .merge(scan_match)
                 .merge(pki)
                 .merge(syncs)
                 .merge(deliveries)

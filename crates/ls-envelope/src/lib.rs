@@ -27,6 +27,7 @@
 
 #[cfg(feature = "kms")]
 mod awskms;
+mod found;
 pub mod header;
 mod hpke_wrap;
 #[cfg(feature = "kms")]
@@ -41,6 +42,9 @@ mod wrap;
 
 #[cfg(feature = "kms")]
 pub use awskms::{AAD_CONTEXT_KEY, AwsCredentials, AwsKms};
+pub use found::{
+    Found, MAX_FOUND, MAX_FOUND_LEN, MIN_FOUND_LEN, comparable, open_found, seal_found,
+};
 pub use header::{Binding, FormatField, Header, KeyId, Purpose};
 pub use hpke_wrap::{
     HPKE_ENC_LEN, HPKE_WRAPPED_DEK_LEN, SealKeyKind, SealPrivateKey, SealPublicKey,

@@ -56,6 +56,8 @@ struct Variant {
     action: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    failed: bool,
     #[serde(flatten)]
     content: Content,
 }
@@ -658,6 +660,7 @@ fn variant(when: &'static str, m: Message) -> Variant {
         subject: m.subject,
         action: m.button,
         code: m.code,
+        failed: m.failed,
         content: m.content,
     }
 }
@@ -891,9 +894,20 @@ fn email_catalog_emails_are_whole() {
         for m in messages {
             let (title, footer) = (m.content.title.clone(), m.content.footer.clone());
             let (href, button) = (m.content.href.clone(), m.button);
-            let (rows, code) = (m.content.rows.clone(), m.code.clone());
+            let (rows, code, failed) = (m.content.rows.clone(), m.code.clone(), m.failed);
             let mail = m.rendered();
             let at = format!("{}: {title}", entry.id);
+            // The logo, and the icon beside the section's name.
+            assert_eq!(
+                mail.inline.len(),
+                2 + usize::from(failed),
+                "{at}: no icon for its section (SECTION_ICONS in packages/emails)"
+            );
+            assert!(
+                mail.html
+                    .contains(&format!("cid:{}", mail.inline[1].content_id)),
+                "{at}"
+            );
             assert!(!mail.html.contains("@@LS_"), "{at}: a placeholder is left");
             assert!(mail.html.len() < GMAIL_CLIP, "{at}: Gmail would cut it off");
             assert!(mail.subject.contains(&title), "{at}: {}", mail.subject);

@@ -10,6 +10,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "icons": "tsx --tsconfig tsconfig.json scripts/icons.tsx",
     "logo": "tsx --tsconfig tsconfig.json scripts/logo.tsx",
     "lint": "oxlint -c ../../.oxlintrc.json .",
     "test": "vitest run --coverage",
@@ -26,6 +27,7 @@
   "devDependencies": {
     "@playwright/test": "^1.63.0",
     "@types/react": "^19.3.3",
+    "lucide-react": "^1.82.0",
     "tsx": "^4.21.0",
     "typescript": "7.0.2",
     "vitest": "^5.1.0"

@@ -1578,7 +1578,7 @@ pub(crate) fn invite_mail(
     token: &str,
     from: &InviteFrom,
 ) -> crate::notify::email::Message {
-    use crate::notify::email::{Content, Message, Tone};
+    use crate::notify::email::{Content, Message, Tone, icon_for};
     let link = format!("{}/#/invite/{token}", console.trim_end_matches('/'));
     let title = match &from.workspace {
         Some(w) => format!("Join {w} on Locksmith"),
@@ -1600,7 +1600,7 @@ pub(crate) fn invite_mail(
                 .clone()
                 .unwrap_or_else(|| "Locksmith".to_owned()),
             product: "Invite".to_owned(),
-            icon: None,
+            icon: icon_for("Invite"),
             tone: Tone::Brand,
             title,
             body,

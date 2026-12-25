@@ -111,6 +111,9 @@ docs/**/*.md aws-access-key-id
 | `smith logout` | Forget the user and the agent sign-in on this machine, and end the user's at the sign-in service (`--user` or `--agent` for only one). |
 | `smith grants` | List the secrets this agent may use (names and hosts, never values). |
 | `smith relay <url>` | Call an upstream through the gateway, which attaches the granted secret; output is redacted. |
+| `smith ssh list` | List the SSH servers this agent may log in to. |
+| `smith ssh connect <server> [-- <cmd>]` | Log in to a server, or run one command there. See [SSH servers](../agent-gateway/ssh.md). |
+| `smith ssh run -- <cmd>` | Run a command whose own `ssh`, `scp`, `sftp` and Git log in to those servers. |
 | `smith kms <operation> <key>` | Encrypt, decrypt, sign, verify or MAC with a Locksmith key (`kms_…`) the agent was given; the key never leaves Locksmith. See [Keys (KMS)](../self-hosting/kms.md#use-a-key-from-an-agent). |
 | `smith mcp bridge <name>` | Serve a gateway-held MCP server over stdio, so the agent's MCP file holds no credential. |
 

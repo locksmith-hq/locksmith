@@ -296,6 +296,33 @@ const FORMS: Form[] = [
     at: "#/environments",
     open: ["Add environment"],
   },
+  {
+    file: "ServiceAccounts.tsx",
+    name: "New service account",
+    at: "#/service-accounts",
+    open: ["New service account"],
+  },
+  {
+    file: "ServiceAccounts.tsx",
+    name: "Add an OIDC trust",
+    at: "#/service-accounts/svc_shop",
+    open: ["Add OIDC trust"],
+    fill: async (form, page, measure) => {
+      // Every field with its message under it, for each platform.
+      await button(form, "Add trust").click();
+      await measure();
+      for (const platform of ["GitHub Actions", "GitLab CI/CD", "Other OIDC issuer"]) {
+        await pick(form, page, "Platform", platform);
+        await measure();
+      }
+    },
+  },
+  {
+    file: "ServiceAccounts.tsx",
+    name: "Give secret access",
+    at: "#/service-accounts/svc_shop",
+    open: ["Give access"],
+  },
 ];
 
 /**
@@ -314,6 +341,7 @@ const NOT_OPENED: Record<string, [count: number, why: string]> = {
   "Grants.tsx": [2, "one field, how long the grant lasts"],
   "KubernetesClusters.tsx": [1, "a name and an environment; needs the API"],
   "PasswordReset.tsx": [2, "a page"],
+  "ServiceAccounts.tsx": [1, "one field, the new name"],
   "Settings.tsx": [1, "on the settings page"],
   "ShareConnection.tsx": [1, "the list of projects to share with; needs the API"],
   "SignIn.tsx": [1, "a page"],

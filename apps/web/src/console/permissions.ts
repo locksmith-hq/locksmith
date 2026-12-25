@@ -31,6 +31,7 @@ export type PermissionKey =
   | "bindings.manage"
   | "connections.manage"
   | "github_app.manage"
+  | "service_accounts.manage"
   | "audit.view"
   | "certificates.manage"
   | "api_keys.manage"

@@ -35,6 +35,10 @@ import {
   type KmsGrant,
   type KmsKey,
   type KubernetesCluster,
+  type ServiceAccount,
+  type ServiceAccountGrant,
+  type ServiceAccountTrust,
+  type Trusted,
   type KmsKeyUpdate,
   type KmsDefaults,
   type KmsKeyVersion,
@@ -226,6 +230,20 @@ export const projectIdOf = (name: string): string | undefined => ids.project.get
 export const projectNameOf = (id: string): string | undefined => {
   for (const [name, v] of ids.project) if (v === id) return name;
   return undefined;
+};
+/** Secrets a service account may read: one, or every secret of an environment (`secretId` null). */
+export interface AccountAccess {
+  id: string;
+  project: string;
+  env: string;
+  secretId: string | null;
+  includesRestricted: boolean;
+  active: boolean;
+  expiresAt: string;
+}
+export type GiveAccountAccess = Pick<AccountAccess, "project" | "env" | "secretId" | "includesRestricted"> & {
+  /** Null for the longest the API allows. */
+  expiresAt: string | null;
 };
 /** A Kubernetes cluster that pulls an environment, with the environment's name. */
 export type LiveCluster = KubernetesCluster & { env: string };
@@ -1243,8 +1261,8 @@ export const remote = {
     return api!.checkConnection(connectionId);
   },
   /** A picker's choices for a sync's target field, listed through the connection. */
-  connectionOptions(connectionId: string, field: string): Promise<ConnectionChoice[]> {
-    return api!.connectionOptions(connectionId, field);
+  connectionOptions(connectionId: string, field: string, repository?: string): Promise<ConnectionChoice[]> {
+    return api!.connectionOptions(connectionId, field, repository);
   },
   /** A project's Kubernetes clusters, each with its environment's name. */
   async listClusters(project: string): Promise<LiveCluster[]> {
@@ -1275,6 +1293,52 @@ export const remote = {
   },
   removeCluster(clusterId: string): Promise<void> {
     return api!.removeKubernetesCluster(clusterId);
+  },
+  serviceAccounts(): Promise<ServiceAccount[]> {
+    return api!.listServiceAccounts();
+  },
+  createServiceAccount(name: string): Promise<ServiceAccount> {
+    return api!.createServiceAccount(name);
+  },
+  renameServiceAccount(accountId: string, name: string): Promise<ServiceAccount> {
+    return api!.renameServiceAccount(accountId, name);
+  },
+  pauseServiceAccount(accountId: string, paused: boolean): Promise<ServiceAccount> {
+    return api!.setServiceAccountPaused(accountId, paused);
+  },
+  deleteServiceAccount(accountId: string): Promise<void> {
+    return api!.deleteServiceAccount(accountId);
+  },
+  serviceAccountTrusts(accountId: string): Promise<ServiceAccountTrust[]> {
+    return api!.listServiceAccountTrusts(accountId);
+  },
+  /** The API wants a code entered in the last few minutes: whoever it lets in reads what the account was given. */
+  addServiceAccountTrust(accountId: string, trusted: Trusted): Promise<ServiceAccountTrust> {
+    return withFreshCode(() => api!.createServiceAccountTrust(accountId, trusted));
+  },
+  removeServiceAccountTrust(accountId: string, trustId: string): Promise<void> {
+    return api!.deleteServiceAccountTrust(accountId, trustId);
+  },
+  /** What a service account may read, by the names the console shows. */
+  async serviceAccountAccess(accountId: string): Promise<AccountAccess[]> {
+    return (await api!.listServiceAccountGrants(accountId)).map(toAccountAccess);
+  },
+  /** The API wants a code entered in the last few minutes: it lets something read values. */
+  async giveServiceAccountAccess(accountId: string, give: GiveAccountAccess): Promise<AccountAccess> {
+    return toAccountAccess(
+      await withFreshCode(() =>
+        api!.giveServiceAccountGrant(accountId, {
+          project_id: id("project", give.project),
+          environment_id: id("env", `${give.project}/${give.env}`),
+          secret_id: give.secretId,
+          includes_restricted: give.includesRestricted,
+          expires_at: give.expiresAt,
+        }),
+      ),
+    );
+  },
+  removeServiceAccountAccess(accountId: string, accessId: string): Promise<void> {
+    return api!.removeServiceAccountGrant(accountId, accessId);
   },
   /** A project's syncs, each with its environment's name. */
   async listSyncs(project: string): Promise<(Sync & { env: string })[]> {
@@ -1847,6 +1911,19 @@ const nameOf = (map: Map<string, string>, value: string) => [...map].find(([, v]
 /** An environment's name within its project, from its id; null for none (a whole project). */
 const envName = (project: string, envId: string | null | undefined) =>
   envId ? (nameOf(ids.env, envId) ?? `${project}/${envId}`).split("/").slice(1).join("/") : null;
+
+function toAccountAccess(g: ServiceAccountGrant): AccountAccess {
+  const project = nameOf(ids.project, g.project_id) ?? g.project_id;
+  return {
+    id: g.id,
+    project,
+    env: envName(project, g.environment_id) ?? g.environment_id,
+    secretId: g.secret_id ?? null,
+    includesRestricted: g.includes_restricted,
+    active: g.active,
+    expiresAt: g.expires_at,
+  };
+}
 
 /** An agent's grant on a whole environment or project as the Grants page keeps it. */
 function toAgentScope(a: AgentScopeGrant): seed.AgentScopeGrant {

@@ -275,11 +275,13 @@ fn no_secret_field_in_any_response_schema() {
         );
     }
 
-    const ALLOWED: [(&str, &str); 7] = [
+    const ALLOWED: [(&str, &str); 8] = [
         ("AgentEnrollment", "enrollment_secret"),
         ("AgentToken", "access_token"),
         // The 15-minute token a CI job gets for its platform's identity token.
         ("ServiceAccountToken", "access_token"),
+        // The same 15-minute agent token, for an agent on the signed-in user's own computer.
+        ("MyAgentToken", "access_token"),
         // The agent sign-in's token response (RFC 6749): the agent token and its refresh token.
         ("OAuthToken", "access_token"),
         ("OAuthToken", "refresh_token"),

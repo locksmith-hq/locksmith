@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Local dev install (macOS): build smith, locksmithd, locksmith-mcp and the desktop app, put them all in one
-# Locksmith.app (the daemon attests locksmith-desktop only when it sits next to locksmithd),
+# Locksmith.app (smith starts the locksmithd beside it),
 # and link smith into ~/.local/bin. Debug builds; not signed for distribution.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

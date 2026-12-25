@@ -78,7 +78,7 @@ pub struct AgentClaims {
 }
 
 /// The claims of a service account token: what a CI job or a server holds after it signed in. Ids, times and the
-/// fingerprint of a public key, never a secret or a name.
+/// fingerprint of a public key, and which run it is; never a secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceClaims {
@@ -98,6 +98,14 @@ pub struct ServiceClaims {
     /// The base64url SHA-256 of the public key values may be sealed to. Without one no value can be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// Which run it is, as the audit log words it, from the verified identity token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+}
+
+/// What [`ServiceClaims::key`] holds of a public key.
+pub fn key_fingerprint(public_key: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(public_key))
 }
 
 /// The JWS header. Nothing else is accepted (no `crit`, `jku` or embedded key).
@@ -417,6 +425,7 @@ impl AgentTokenSigner {
                 trust: grant.trust,
                 first: grant.first,
                 key: grant.key,
+                run: grant.run,
             })
         })
     }
@@ -448,6 +457,7 @@ pub struct ServiceGrant {
     pub trust: Uuid,
     pub first: bool,
     pub key: Option<String>,
+    pub run: Option<String>,
 }
 
 /// RFC 7638 thumbprint of an `AKP` JWK: SHA-256 over the required members (`alg`, `kty`, `pub`)
@@ -512,6 +522,7 @@ mod tests {
             trust,
             first: true,
             key: key.map(str::to_owned),
+            run: Some("run_id=777".to_owned()),
         };
         let now = OffsetDateTime::now_utc();
         let minted = s.mint_service(grant(Some("abc")), now).unwrap();

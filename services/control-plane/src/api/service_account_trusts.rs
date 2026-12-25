@@ -59,12 +59,12 @@ pub struct ServiceAccountTrusts {
 
 /// The audience of every identity token a service account signs in with: this server's own address. It is never a
 /// setting of the trust, so a changed file in a pull request cannot collect a token for another server.
-pub(super) fn audience(state: &AppState) -> Option<&str> {
-    state.agent_oauth().map(|o| o.issuer.as_str())
+pub(super) fn audience(state: &AppState) -> Option<String> {
+    state.agent_oauth().map(|o| o.job_audience())
 }
 
 fn own_address(state: &AppState) -> Result<String, ApiError> {
-    audience(state).map(str::to_owned).ok_or_else(|| {
+    audience(state).ok_or_else(|| {
         ApiError::new(
             Kind::Unavailable,
             "this server does not know its own address (LOCKSMITH_CONSOLE_URL)",

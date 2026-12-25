@@ -130,9 +130,16 @@ pub mod kind {
     /// A way for a service account to sign in was added or removed.
     pub const SERVICE_ACCOUNT_TRUST_ADDED: Code = Code::new("service_account.trust_added");
     pub const SERVICE_ACCOUNT_TRUST_REMOVED: Code = Code::new("service_account.trust_removed");
+    /// What a service account may read was given (or renewed) or taken away.
+    pub const SERVICE_ACCOUNT_READ_GIVEN: Code = Code::new("service_account.read_given");
+    pub const SERVICE_ACCOUNT_READ_REMOVED: Code = Code::new("service_account.read_removed");
     /// A CI job or a server signed in as a service account, or was refused.
     pub const SERVICE_ACCOUNT_SIGNED_IN: Code = Code::new("service_account.signed_in");
     pub const SERVICE_ACCOUNT_SIGN_IN_REFUSED: Code = Code::new("service_account.sign_in_refused");
+    /// A service account asked for a secret it may not read.
+    pub const SERVICE_ACCOUNT_READ_REFUSED: Code = Code::new("service_account.read_refused");
+    /// A service account was given a secret's value, sealed to its job.
+    pub const SECRET_READ: Code = Code::new("secret.read");
     /// A human signed in (T1 task 5.1). Actor `user:<id>`.
     pub const AUTH_SIGN_IN: Code = Code::new("auth.sign_in");
     pub const AUTH_SIGN_OUT: Code = Code::new("auth.sign_out");
@@ -706,8 +713,12 @@ pub mod kind {
         SERVICE_ACCOUNT_DELETED,
         SERVICE_ACCOUNT_TRUST_ADDED,
         SERVICE_ACCOUNT_TRUST_REMOVED,
+        SERVICE_ACCOUNT_READ_GIVEN,
+        SERVICE_ACCOUNT_READ_REMOVED,
         SERVICE_ACCOUNT_SIGNED_IN,
         SERVICE_ACCOUNT_SIGN_IN_REFUSED,
+        SERVICE_ACCOUNT_READ_REFUSED,
+        SECRET_READ,
         KUBERNETES_CLUSTER_ADDED,
         KUBERNETES_CLUSTER_REMOVED,
         KUBERNETES_DELIVERED,

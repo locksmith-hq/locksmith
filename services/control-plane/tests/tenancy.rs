@@ -234,6 +234,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
             "secret_shares",
             "secret_versions",
             "secrets",
+            "service_account_grants",
             "service_account_trusts",
             "service_accounts",
             "setup_progress",
@@ -257,7 +258,7 @@ async fn migrations_apply_once_and_restart_as_owner_applies_nothing() {
     .fetch_one(&mut admin)
     .await
     .unwrap();
-    assert_eq!(policies, 106);
+    assert_eq!(policies, 107);
 
     let value_like: Vec<String> = sql::query_scalar(
         "SELECT table_name || '.' || column_name FROM information_schema.columns
@@ -1011,6 +1012,7 @@ async fn secret_versions_are_isolated_append_only_and_cascade() {
             "secret_shares",
             "secret_versions",
             "secrets",
+            "service_account_grants",
             "service_account_trusts",
             "service_accounts",
             "setup_progress",

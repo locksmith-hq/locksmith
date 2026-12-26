@@ -7,9 +7,7 @@ export function useCount(): number | undefined {
   return useAgents().data?.filter(isWaiting).length;
 }
 
-const rows = (agents: Agent[]) => agents.map((a) => <AgentRow key={a.id} agent={a} />);
-
-export function Page() {
+export function Page({ go }: { go: (page: string) => void }) {
   const { data, error } = useAgents();
   if (error) {
     return (
@@ -26,6 +24,7 @@ export function Page() {
       </EmptyState>
     );
   }
+  const rows = (agents: Agent[]) => agents.map((a) => <AgentRow key={a.id} agent={a} go={go} />);
   const working = data.filter((a) => a.since !== null);
   const others = data.filter((a) => a.since === null);
   return (

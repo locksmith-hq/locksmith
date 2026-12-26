@@ -631,3 +631,78 @@ fn a_sign_in_is_recorded_once_the_server_has_started_and_so_is_signing_out() {
     assert!(server.soon("/v1/auth/sign-out").contains("Bearer at-1"));
     assert!(server.soon("/revoke").contains("token=rt-1"));
 }
+
+#[derive(Default)]
+struct Drawer(Mutex<HashMap<String, String>>);
+
+impl Entries for Arc<Drawer> {
+    fn read(&self, key: &str) -> Result<Option<Zeroizing<String>>> {
+        Ok(self.0.lock().unwrap().get(key).cloned().map(Zeroizing::new))
+    }
+    fn write(&self, key: &str, value: &str) -> Result<()> {
+        self.0.lock().unwrap().insert(key.into(), value.into());
+        Ok(())
+    }
+    fn delete(&self, key: &str) -> Result<()> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
+fn sign_in_at(workspace: Option<&str>) -> About {
+    About {
+        server: "https://ls.example".into(),
+        console: None,
+        issuer: "https://id.example".into(),
+        client_id: default_client(),
+        resource: None,
+        workspace: workspace.map(str::to_owned),
+    }
+}
+
+#[test]
+fn the_sign_in_is_one_entry_of_the_keychain() {
+    let drawer = Arc::new(Drawer::default());
+    let names = || {
+        let mut all: Vec<_> = drawer.0.lock().unwrap().keys().cloned().collect();
+        all.sort();
+        all
+    };
+    let store = Keystore(drawer.clone());
+    assert!(store.load().unwrap().is_none());
+    assert!(
+        store.save_about(&sign_in_at(None)).is_err(),
+        "nobody is signed in"
+    );
+    store
+        .save(&SecretString::from("rt-1"), &sign_in_at(None))
+        .unwrap();
+    store.save_about(&sign_in_at(Some("org_a"))).unwrap();
+    assert_eq!(names(), [SESSION_KEY]);
+    let (refresh, about) = store.load().unwrap().unwrap();
+    assert_eq!(refresh.expose_secret(), "rt-1");
+    assert_eq!(about, sign_in_at(Some("org_a")));
+    store.clear().unwrap();
+    assert!(names().is_empty() && store.load().unwrap().is_none());
+}
+
+#[test]
+fn a_sign_in_of_an_earlier_version_is_moved_and_one_that_is_broken_is_not() {
+    let drawer = Arc::new(Drawer::default());
+    let store = Keystore(drawer.clone());
+    drawer.write(ABOUT_KEY, "not json").unwrap();
+    assert!(store.load().unwrap().is_none());
+    let about = serde_json::to_string(&sign_in_at(Some("org_a"))).unwrap();
+    drawer.write(ABOUT_KEY, &about).unwrap();
+    assert!(store.load().unwrap().is_none(), "it has no refresh token");
+    drawer.write(REFRESH_KEY, "rt-1").unwrap();
+    drawer.write("access-token", "at-1").unwrap();
+    for _ in 0..2 {
+        let (refresh, about) = store.load().unwrap().unwrap();
+        assert_eq!(refresh.expose_secret(), "rt-1");
+        assert_eq!(about, sign_in_at(Some("org_a")));
+        assert_eq!(drawer.0.lock().unwrap().len(), 1);
+    }
+    drawer.write(SESSION_KEY, "{}").unwrap();
+    assert!(store.load().unwrap().is_none());
+}

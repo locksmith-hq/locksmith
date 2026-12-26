@@ -83,7 +83,7 @@ export function Page({ go }: { go: (page: PageId) => void }) {
       {working.length > 0 && (
         <Group title="Working now">
           {working.map((a) => (
-            <AgentRow key={a.id} agent={a} />
+            <AgentRow key={a.id} agent={a} go={go} />
           ))}
         </Group>
       )}

@@ -171,7 +171,7 @@ fn main() {
     // A private build adds its own parts here; the open build adds none.
     let builder = paid::plugins(builder);
     builder
-        .manage(Arc::new(Session::new(session::Keystore)))
+        .manage(Arc::new(Session::new(session::Keystore(session::System))))
         .manage(Live::default())
         .invoke_handler(tauri::generate_handler![
             sign_in,

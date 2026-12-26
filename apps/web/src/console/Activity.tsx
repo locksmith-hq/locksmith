@@ -106,7 +106,7 @@ const KIND_LABEL: Record<string, string> = {
   "recording.secret_read": "Secrets read by an agent",
   "recording.changed": "Recording changed on its computer",
   "recording.cut": "Recorder stopped while an agent worked",
-  "recording.expired": "Old recording removed",
+  "recording.expired": "Recording expired",
   "session.revoked": "Session ended",
   "auth.sign_in": "Signed in",
   "auth.sign_out": "Signed out",
@@ -578,7 +578,13 @@ const dayName = (ts: number) => {
   return localDay(ts);
 };
 
-/** Runs of the same thing by the same actor on one day, three or more in a row; every other event is alone. */
+/** What went wrong on a recorded computer. The recorder did its work, so the outcome is `ok`. */
+const ALARMING = new Set(["recording.secret_read", "recording.changed", "recording.cut", "recorder.quiet"]);
+
+/**
+ * Runs of the same thing by the same actor on one day, three or more in a row; every other event is alone. So is one
+ * with a recording: a run has no place for the link to it.
+ */
 export function runsOf(events: Event[]): Event[][] {
   const same = (a: Event, b: Event) =>
     a.actor === b.actor &&
@@ -587,7 +593,8 @@ export function runsOf(events: Event[]): Event[][] {
     a.target === b.target &&
     a.host === b.host &&
     a.about === b.about &&
-    a.recording === b.recording &&
+    !a.recording &&
+    !b.recording &&
     dayName(a.at) === dayName(b.at);
   const runs: Event[][] = [];
   for (const e of events) {
@@ -611,7 +618,7 @@ const Log = ({ events, framed }: { events: Event[]; framed?: boolean }) => {
       e.outcome === "pending"
         ? "pending"
         : e.outcome === "ok"
-          ? /revoked|removed|deleted|blocked/i.test(label) || e.label === "recording.secret_read"
+          ? /revoked|removed|deleted|blocked/i.test(label) || ALARMING.has(e.label)
             ? "revoked"
             : "allowed"
           : "blocked";

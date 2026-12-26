@@ -229,22 +229,25 @@ test("secrets that an agent read name the file and the computer, and open the re
   expect(recordedOf(attrs)).toEqual({ about: "/p/.env on dana-laptop", recording: "rcd_12ab" });
   expect(recordedOf({ computer: { text: "ci" }, recording_id: { text: "../account" } })).toEqual({ about: "ci" });
   expect(recordedOf(null)).toEqual({});
-  const had = seed.events.splice(0);
-  seed.events.push({
-    seq: 1,
-    at: Date.now() / 1000,
-    label: "recording.secret_read",
+  const event = (seq: number, label: string): seed.Event => ({
+    seq,
+    at: Date.now() / 1000 - seq,
+    label,
     target: "org:o1",
     actor: "service:recorder",
     outcome: "ok",
     digest: "0",
     ...recordedOf(attrs),
   });
+  const had = seed.events.splice(0);
+  // The same file again and again: each one keeps its link.
+  seed.events.push(...[1, 2, 3].map((n) => event(n, "recording.secret_read")));
+  seed.events.push(event(4, "recording.changed"), event(5, "recording.cut"), event(6, "recording.expired"));
   render(createElement(ActivityLog, { framed: true }));
-  const link = screen.getByRole("link", { name: "/p/.env on dana-laptop" });
-  expect(link.getAttribute("href")).toBe("#/access/recordings/rcd_12ab");
-  expect(link.closest("li")!.dataset.kind).toBe("revoked");
-  seed.events.splice(0, 1, ...had);
+  const links = screen.getAllByRole("link", { name: "/p/.env on dana-laptop" });
+  expect(links.map((l) => l.getAttribute("href"))).toEqual(Array(6).fill("#/access/recordings/rcd_12ab"));
+  expect(links.map((l) => l.closest("li")!.dataset.kind)).toEqual([...Array(5).fill("revoked"), "allowed"]);
+  seed.events.splice(0, seed.events.length, ...had);
 });
 
 test("the framed log shows a run of refusals as one row that counts them", () => {

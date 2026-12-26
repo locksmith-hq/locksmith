@@ -13,11 +13,11 @@ import type { Plan, PlanId } from "./plans";
 
 /**
  * A page a paid build adds to a product's menu, with its tabs. Each tab is a page of `pages`, by the key
- * "<product>/<tab>" ("secrets-lobby/<tab>" in Secret Management, whose "secrets/" pages are a project's), which draws its
- * own locked notice where the plan does not have it. A tab whose page the build does not have is left out.
+ * "<product>/<tab>" ("secrets-lobby/<tab>" in Secret Management, whose "secrets/" pages are a project's, and
+ * "hub/<tab>" in Administration, where a tab's address is "#/<tab>"), which draws its own locked notice where the plan does not have it. A tab whose page the build does not have is left out.
  */
 export interface MenuPage {
-  /** The product's id (`products` in ./data.ts) and the page it comes after; without one it is last. */
+  /** The product's id (`products` in ./data.ts), or "workspace" for Administration, and the page it comes after; without one it is last. */
   product: string;
   after?: string;
   id: string;

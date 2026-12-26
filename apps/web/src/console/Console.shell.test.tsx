@@ -38,6 +38,7 @@ test.each([
   ["secrets", "secrets-lobby/made", "#/sm/made", "#/sm/overview"],
   ["access", "access/made", "#/access/made", "#/access/sessions"],
   ["scan", "scan/made", "#/app/scan/made", "#/app/scan/overview"],
+  ["workspace", "hub/made", "#/made", "#/members"],
 ])("a page a paid build adds to %s opens from its menu", async (product, key, href, from) => {
   paid.pages[key] = () => <p>The made page</p>;
   paid.menu = [{ product, id: "made", label: "Made", icon: "doc", tabs: [["made", "All made"]] }];

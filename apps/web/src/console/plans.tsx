@@ -163,6 +163,13 @@ export const FEATURES = {
     about:
       "Restore a project to how it was at an earlier moment: deleted secrets, environments, bindings and settings come back. Restoring one secret's earlier version is in every plan.",
   },
+  linkedWorkspaces: {
+    plan: "Enterprise",
+    key: "linked_workspaces",
+    title: "Linked workspaces",
+    about:
+      "Give each team or subsidiary a workspace of its own on your company's contract. You see its users and usage, never its projects or secrets.",
+  },
 } as const satisfies Record<string, { plan: PlanId; key: string; title: string; about: string }>;
 export type Feature = keyof typeof FEATURES;
 

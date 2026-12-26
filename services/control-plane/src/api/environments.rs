@@ -20,7 +20,7 @@ use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{DeleteErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{
     CursorParams, Page, PageParams, Paged, all, common_cols, created, deleted_or_404,
-    exists_or_404, one, utc, validate_description, validate_name, validate_rename,
+    exists_or_404, one, utc, validate_description, validate_name_length, validate_rename,
     validate_slug_name,
 };
 use crate::app::AppState;
@@ -108,7 +108,7 @@ impl EnvironmentPatch {
             ));
         }
         if let Some(n) = &self.name {
-            validate_name(n)?;
+            validate_name_length(n)?;
         }
         if let Some(d) = &self.description {
             validate_description(d)?;

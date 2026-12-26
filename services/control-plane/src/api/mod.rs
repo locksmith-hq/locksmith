@@ -678,6 +678,13 @@ pub(crate) fn validate_visible(field: &str, name: &str) -> Result<(), ApiError> 
 
 /// Names must be non-blank, bounded and with nothing hidden in them; descriptions bounded.
 pub(crate) fn validate_name(name: &str) -> Result<(), ApiError> {
+    validate_name_length(name)?;
+    validate_visible("name", name)
+}
+
+/// The part of [`validate_name`] that holds for a name we did not choose or already have: one from a provider's import,
+/// or one a `PATCH` or a whole list sends back unchanged.
+pub(crate) fn validate_name_length(name: &str) -> Result<(), ApiError> {
     if name.trim().is_empty() {
         return Err(ApiError::validation("`name` must not be empty"));
     }
@@ -686,7 +693,7 @@ pub(crate) fn validate_name(name: &str) -> Result<(), ApiError> {
             "`name` must be at most {MAX_NAME_CHARS} characters"
         )));
     }
-    validate_visible("name", name)
+    Ok(())
 }
 
 /// A project's or environment's name is part of an address in the console and of a `smith` command.
@@ -759,7 +766,7 @@ impl Patch {
             ));
         }
         if let Some(n) = &self.name {
-            validate_name(n)?;
+            validate_name_length(n)?;
         }
         if let Some(d) = &self.description {
             validate_description(d)?;

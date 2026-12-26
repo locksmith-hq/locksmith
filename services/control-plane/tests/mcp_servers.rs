@@ -213,6 +213,9 @@ async fn questions_from_a_server_are_forms_only_until_links_name_their_hosts() {
         .expect(StatusCode::OK)
         .body;
     assert_eq!(renamed["user_input"], changed["user_input"]);
+    let hidden = json!({ "display_name": "Lin\u{200b}ear" });
+    let refused = olga().patch(&path, hidden).await;
+    refused.expect(StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -458,6 +461,7 @@ async fn bad_servers_taken_slugs_and_used_secrets_are_refused_and_a_member_chang
         with("url", json!("https://mcp.example.com/mcp#frag")),
         with("slug", json!("Bad Slug")),
         with("display_name", json!(" ")),
+        with("display_name", json!("Git\u{200b}Hub")),
         with("catalog_key", json!("nope")),
         with("credential", json!({ "auth": "none", "secret_id": s1 })),
         with("credential", json!({ "auth": "secret_header" })),

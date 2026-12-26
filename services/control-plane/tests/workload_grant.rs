@@ -931,7 +931,7 @@ async fn wag_each_platform_agent_is_an_agent_with_the_platform_access() {
     };
 
     let triage = agent_of(&present(&w.app, &sign_in("agent_T", "Ticket triage")).await);
-    let reports = agent_of(&present(&w.app, &sign_in("agent_R", "Reports")).await);
+    let reports = agent_of(&present(&w.app, &sign_in("agent_R", "Rep\u{200b}orts\u{202e}")).await);
     let again = agent_of(&present(&w.app, &sign_in("agent_T", "Ticket triage")).await);
     assert_ne!(triage, reports);
     assert_eq!(triage, again, "the same platform agent keeps its agent");

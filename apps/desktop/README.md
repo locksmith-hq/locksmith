@@ -34,6 +34,10 @@ Each page and each Rust part is a folder of its own, so two pieces of work do no
 Rust tells the window `live` (the topics that changed; none means read everything), `offline`, `signed-out` and
 `open-page`.
 
+A click on the menu bar icon opens the panel, and the other button opens the icon's menu. Some Linux desktops (GNOME) open
+the menu on every click, so whatever the panel leads to is in the menu too. On Wayland the desktop, not the app, decides
+where the panel appears.
+
 ## Paid pages
 
 This app is the free product. Paid pages (the Agent Audit recordings pages) live in the private `locksmith-cloud`
@@ -49,10 +53,6 @@ imports from them, so the open app builds and runs with the folders empty, like 
   and generates the `mod` declarations and the plugin registration into `OUT_DIR`; the committed `src-tauri/src/paid.rs`
   seam includes that and exposes `plugins(builder)`, which `main.rs` always calls. So a private build only adds the
   git-ignored content and never edits a committed file, and the open build (no `parts.txt`) registers nothing.
-
-A click on the menu bar icon opens the panel, and the other button opens the icon's menu. Some Linux desktops (GNOME) open
-the menu on every click, so whatever the panel leads to is in the menu too. On Wayland the desktop, not the app, decides
-where the panel appears.
 
 ## Commands
 

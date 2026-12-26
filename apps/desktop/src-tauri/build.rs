@@ -14,7 +14,13 @@ const PARTS: &[&str] = &["agents", "findings", "panel", "presence", "settings"];
 /// `pub fn init() -> tauri::plugin::TauriPlugin<R>`, and allows its commands in a git-ignored `capabilities/paid.json`.
 /// The open build has no `parts.txt`, so this is empty and nothing changes.
 fn paid_parts() -> Vec<String> {
-    println!("cargo:rerun-if-changed=src/paid/parts.txt");
+    // Cargo counts a `rerun-if-changed` path that does not exist as always changed, so watching `parts.txt` directly
+    // would rebuild this crate on every `cargo` run in the open build, where the file is always absent. Watch it only
+    // once it exists; a private build that adds it to an already-built tree sets LOCKSMITH_PAID_PARTS to force this run.
+    println!("cargo:rerun-if-env-changed=LOCKSMITH_PAID_PARTS");
+    if Path::new("src/paid/parts.txt").exists() {
+        println!("cargo:rerun-if-changed=src/paid/parts.txt");
+    }
     std::fs::read_to_string("src/paid/parts.txt")
         .unwrap_or_default()
         .lines()

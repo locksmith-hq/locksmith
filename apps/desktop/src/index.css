@@ -6,6 +6,8 @@
 @import "@locksmith-hq/ui/styles/fonts.css";
 /* Tailwind must see the classes written inside the kit's components. */
 @source "../../../design-system/ui/src";
+/* The paid pages a private build copies in: git-ignored, so Tailwind skips them unless named here. */
+@source "./paid";
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }

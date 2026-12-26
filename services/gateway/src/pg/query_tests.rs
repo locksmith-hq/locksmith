@@ -177,7 +177,7 @@ async fn a_read_changes_nothing_however_it_is_written() {
             "25001",
         ),
         (
-            "DO $$ BEGIN PERFORM set_config('transaction_read_only', 'off', false); DELETE FROM app.t; END $$",
+            "DO $$ BEGIN PERFORM set_config('transaction_read_only', 'off', true); DELETE FROM app.t; END $$",
             "25001",
         ),
         ("DO $$ BEGIN COMMIT; DELETE FROM app.t; END $$", "2D000"),

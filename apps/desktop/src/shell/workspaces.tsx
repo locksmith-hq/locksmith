@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { unwrap } from "@locksmith/sdk";
+import { Check } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Loader } from "@locksmith-hq/ui/loader";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@locksmith-hq/ui/select";
 import { api, chooseWorkspace, messageOf, type Session } from "../lib/bridge";
 import { useRead } from "../lib/read";
+import { Choice, Problem, Selector, Tile } from "./Selector";
 
 const read = async () => unwrap(await api.GET("/v1/orgs", { params: { query: { limit: 100 } } })).items;
 
@@ -14,7 +15,7 @@ interface Props {
   onDone: (s: Session) => void;
 }
 
-/** Picks the workspace for a new sign-in: the first one, which the sidebar can change. Nothing to ask. */
+/** Picks the workspace for a new sign-in: the first one, which the workspace menu can change. Nothing to ask. */
 export function FirstWorkspace({ onDone }: { onDone: Props["onDone"] }) {
   const { data, error, again } = useRead(read, []);
   const [failed, setFailed] = useState("");
@@ -48,40 +49,79 @@ export function FirstWorkspace({ onDone }: { onDone: Props["onDone"] }) {
   return <Loader fill label="Loading your workspace" />;
 }
 
-/** The workspace shown, in the sidebar: a name, or a choice when the user has several. */
+const roleName = (role: string) => role.charAt(0).toUpperCase() + role.slice(1);
+
+/** The open workspace's picture. The server gives only that one, so the others in the menu show their first letter. */
+function useIcon(workspace: string | null) {
+  const { data, again } = useRead(
+    async () => ({ workspace, icon: unwrap(await api.GET("/v1/orgs/current/icon")).icon }),
+    [],
+  );
+  const stale = data !== undefined && data.workspace !== workspace;
+  useEffect(() => {
+    if (stale) again();
+  }, [stale, workspace, again]);
+  return data;
+}
+
+/** The open workspace, at the top right as in the console, and the user's others to change to. */
 export function WorkspaceSwitcher({ session, onDone }: Props) {
   const { data } = useRead(read, []);
+  const picture = useIcon(session.workspace);
   const [failed, setFailed] = useState("");
-  const lost = data && !data.some((w) => w.id === session.workspace);
+  const open = data?.find((w) => w.id === session.workspace);
+  const lost = data && !open;
   useEffect(() => {
     // The user left it, or it is gone: open one they still have.
     if (lost) onDone({ ...session, workspace: null });
   }, [lost, onDone, session]);
-  if (!data || lost) return null;
-  if (data.length < 2) return <span className="truncate px-2 text-sm text-muted-foreground">{data[0]?.name}</span>;
-  const choose = (id: string) => {
-    setFailed("");
-    chooseWorkspace(id).then(onDone, (e: unknown) => setFailed(messageOf(e)));
-  };
+  if (!data || !open) return null;
+  const face = (w: typeof open) =>
+    picture?.icon && picture.workspace === w.id ? <img src={picture.icon} alt="" /> : w.name[0];
   return (
-    <>
-      <Select value={session.workspace ?? ""} onValueChange={choose}>
-        <SelectTrigger className="w-full" aria-label="Workspace">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {data.map((w) => (
-            <SelectItem key={w.id} value={w.id}>
-              {w.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {failed && (
-        <p role="alert" className="px-2 text-xs text-(--destructive-text)">
-          {failed}
-        </p>
+    <Selector
+      title={`Switch workspace, ${open.name}`}
+      align="end"
+      className="h-9"
+      summary={
+        <>
+          <Tile brand>{face(open)}</Tile>
+          <span className="max-w-[28ch] truncate">{open.name}</span>
+        </>
+      }
+    >
+      {(shut) => (
+        <>
+          {/* A long list scrolls; the error stays in sight under it. */}
+          <div className="flex min-h-0 flex-col gap-1 overflow-y-auto">
+            {data.map((w) => (
+              <Choice
+                key={w.id}
+                aria-current={w === open || undefined}
+                onClick={() => {
+                  if (w === open) return shut();
+                  setFailed("");
+                  chooseWorkspace(w.id).then(
+                    (s) => {
+                      shut();
+                      onDone(s);
+                    },
+                    (e: unknown) => setFailed(messageOf(e)),
+                  );
+                }}
+              >
+                <Tile>{face(w)}</Tile>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{w.name}</span>
+                  <small className="block text-[11.5px] font-medium text-muted-foreground">{roleName(w.role)}</small>
+                </span>
+                {w === open && <Check className="size-4 text-(--brand-text)" />}
+              </Choice>
+            ))}
+          </div>
+          <Problem>{failed}</Problem>
+        </>
       )}
-    </>
+    </Selector>
   );
 }

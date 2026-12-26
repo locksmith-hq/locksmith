@@ -1,6 +1,6 @@
 //! Starting at login. The app is useful only while it runs, so it is on from the first run; the user's own choice is
 //! never changed after that. And the way to the workspace's bill, which is a page of the console: the app shows no price
-//! and takes no payment. A Tauri plugin; its commands are named in `commands.txt`.
+//! and takes no payment. Also the computer's name, which stays in the window. A Tauri plugin; its commands are named in `commands.txt`.
 
 use crate::error::{Kind, Result, err};
 use crate::http::Http;
@@ -24,6 +24,7 @@ pub fn login_item() -> TauriPlugin<Wry> {
 pub fn init() -> TauriPlugin<Wry> {
     Builder::new("settings")
         .invoke_handler(tauri::generate_handler![
+            computer_name,
             starts_at_login,
             set_starts_at_login,
             has_billing,
@@ -37,6 +38,45 @@ fn failed<E>(_: E) -> crate::error::Error {
         Kind::Unavailable,
         "The system did not let Locksmith change its login item.",
     )
+}
+
+/// The name the user knows this computer by; empty when the system tells none. Shown, never sent anywhere.
+#[tauri::command]
+async fn computer_name() -> Result<String> {
+    crate::blocking(|| Ok(name_of_computer())).await
+}
+
+#[cfg(target_os = "macos")]
+fn name_of_computer() -> String {
+    // The name in System Settings, "Dana's MacBook Pro"; the host name would be "Danas-MacBook-Pro.local".
+    std::process::Command::new("/usr/sbin/scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn name_of_computer() -> String {
+    let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+    linux_name(
+        &read("/etc/machine-info"),
+        &read("/proc/sys/kernel/hostname"),
+    )
+}
+
+/// The name set in the desktop's settings (`PRETTY_HOSTNAME`), else the host name.
+#[cfg(not(target_os = "macos"))]
+fn linux_name(machine_info: &str, hostname: &str) -> String {
+    machine_info
+        .lines()
+        .filter_map(|l| l.strip_prefix("PRETTY_HOSTNAME="))
+        .map(|v| v.trim().trim_matches(['"', '\'']))
+        .find(|v| !v.is_empty())
+        .unwrap_or(hostname.trim())
+        .to_owned()
 }
 
 #[tauri::command]
@@ -151,6 +191,17 @@ mod tests {
         assert!(!billed(&session).unwrap());
         server.answer("/config.json", &[(503, "busy")]);
         assert_eq!(billed(&session).unwrap_err().kind, Kind::Unavailable);
+    }
+
+    #[test]
+    fn the_computer_has_the_name_its_user_gave_it() {
+        assert!(!name_of_computer().is_empty());
+        #[cfg(not(target_os = "macos"))]
+        {
+            let info = "CHASSIS=laptop\nPRETTY_HOSTNAME=\"Dana's laptop\"\n";
+            assert_eq!(linux_name(info, "dana-1\n"), "Dana's laptop");
+            assert_eq!(linux_name("PRETTY_HOSTNAME=\n", "dana-1\n"), "dana-1");
+        }
     }
 
     #[test]

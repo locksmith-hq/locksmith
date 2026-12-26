@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
-import { useAppearance } from "@locksmith-hq/ui/appearance";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Loader } from "@locksmith-hq/ui/loader";
+import { AppearanceProvider } from "./lib/appearance";
 import { messageOf, on, session as readSession, type Session } from "./lib/bridge";
 import { Shell } from "./shell/Shell";
 import { SignIn } from "./shell/SignIn";
 import { FirstWorkspace } from "./shell/workspaces";
 
 export function App() {
-  useAppearance({ storageKey: "locksmith.appearance" });
+  return (
+    <AppearanceProvider>
+      <Window />
+    </AppearanceProvider>
+  );
+}
+
+function Window() {
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
   const read = useCallback(() => {

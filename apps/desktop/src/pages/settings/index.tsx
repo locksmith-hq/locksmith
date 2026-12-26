@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { unwrap } from "@locksmith/sdk";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { AppearanceToggle, useAppearance } from "@locksmith-hq/ui/appearance";
+import { AppearanceToggle } from "@locksmith-hq/ui/appearance";
 import { Button } from "@locksmith-hq/ui/button";
 import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Switch } from "@locksmith-hq/ui/switch";
+import { useSharedAppearance } from "../../lib/appearance";
 import { api, call, messageOf, session, signOut } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import { Plan } from "./Plan";
@@ -14,7 +15,7 @@ export const useCount = (): number | undefined => undefined;
 const COMMAND = "plugin:settings|";
 
 export function Page() {
-  const [appearance, setAppearance] = useAppearance({ storageKey: "locksmith.appearance" });
+  const [appearance, setAppearance] = useSharedAppearance();
   const server = useRead(session, []).data?.server;
   const email = useRead(async () => unwrap(await api.GET("/v1/me")).email, []).data;
   const login = useRead(() => call<boolean>(`${COMMAND}starts_at_login`), []);

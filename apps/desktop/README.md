@@ -15,6 +15,9 @@ The app shows the workspace's plan in Settings but no price, and it takes no pay
 console's billing page from there, on the workspace the app shows (`#/workspace/<id>/billing`). A self-hosted install has
 no bill, so no button.
 
+The window is laid out as the console, with one thing of its own: the top bar names this computer and the agents working
+on it (`src/shell/Computer.tsx`), where the console has its projects.
+
 ## Where a change goes
 
 Each page and each Rust part is a folder of its own, so two pieces of work do not touch the same file.
@@ -23,7 +26,7 @@ Each page and each Rust part is a folder of its own, so two pieces of work do no
 |---|---|
 | `src/pages/<page>/` | One page: `index.tsx` exports `Page` and `useCount` (the number beside its name); `sample.ts` has its sample data |
 | `src/panel/` | The panel under the menu bar icon: a webview of its own, with fewer rights than the window (`capabilities/panel.json`) |
-| `src/shell/` | Sign-in, workspace, sidebar and the list of pages |
+| `src/shell/` | Sign-in, the workspace and user menus (laid out as in the console), sidebar and the list of pages |
 | `src/lib/` | `bridge.ts`, the only way to Rust and the API; `read.ts`, a read that stays fresh from live updates, never a timer |
 | `src-tauri/src/<part>/` | One part (`agents`, `findings`, `panel`, `presence`, `settings`), a Tauri plugin: list its commands in `commands.txt`, handle them in `mod.rs`, call them with `call("plugin:<part>\|<command>")` |
 | `src-tauri/src/` | What the parts share: `session.rs` (`Session::pass` gives the token), `api.rs` (`send`), `live.rs`, `tray.rs` |

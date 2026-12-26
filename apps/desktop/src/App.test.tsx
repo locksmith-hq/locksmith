@@ -11,11 +11,21 @@ import { PAGES } from "./shell/pages";
 
 const OUT: Session = { signed_in: false, server: null, workspace: null };
 const IN: Session = { signed_in: true, server: "https://locksmith.example.com", workspace: "org_a" };
-const ACME = { id: "org_a", name: "Acme" };
-const SIDE = { id: "org_b", name: "Side projects" };
+const ACME = { id: "org_a", name: "Acme", role: "owner" };
+const SIDE = { id: "org_b", name: "Side projects", role: "member" };
+
+const PICTURE = "data:image/png;base64,iVBORw0KGgo=";
+
+const workspaceMenu = () => screen.findByRole("button", { name: /^Switch workspace/ });
+const userMenu = () => screen.findByRole("button", { name: /your account$/i });
 
 let session: Session;
 let orgs: { status: number; body: unknown };
+let me: object;
+let plan: string | null;
+let billed: boolean;
+let computer: string;
+let agents: object[] | null;
 /** A command that answers with an error, by name. */
 let refuse: Record<string, string>;
 let calls: [string, unknown][];
@@ -23,6 +33,11 @@ let calls: [string, unknown][];
 beforeEach(() => {
   session = IN;
   orgs = { status: 200, body: { items: [ACME, SIDE] } };
+  me = { display_name: "Dana Levi", email: "dana@acme.example", avatar: null };
+  plan = null;
+  billed = true;
+  computer = "Dana's MacBook Pro";
+  agents = null;
   refuse = {};
   calls = [];
   mockApp((command, args) => {
@@ -36,10 +51,19 @@ beforeEach(() => {
     }
     if (command === "choose_workspace") session = { ...session, workspace: a.id! };
     if (command === "plugin:findings|found") return { at: 0, files: 0, left_out: [], findings: [] };
+    if (command === "api" && a.path === "/v1/orgs/current/icon")
+      return { status: 200, body: JSON.stringify({ icon: session.workspace === "org_a" ? PICTURE : null }) };
+    if (command === "api" && a.path === "/v1/me") return { status: 200, body: JSON.stringify(me) };
+    if (command === "plugin:settings|computer_name") return computer;
+    if (command === "plugin:agents|agents") return agents;
+    if (command === "plugin:settings|has_billing") return billed;
     if (command === "api" && a.path!.startsWith("/v1/orgs"))
       return { status: orgs.status, body: JSON.stringify(orgs.body) };
-    if (command === "api" && a.path === "/v1/entitlements") return { status: 503, body: "{}" };
-    if (command === "api") return { status: 200, body: JSON.stringify({ items: [], email: "dana@acme.example" }) };
+    if (command === "api" && a.path === "/v1/entitlements")
+      return plan
+        ? { status: 200, body: JSON.stringify({ plan: { id: plan.toLowerCase(), name: plan }, limits: {}, usage: {} }) }
+        : { status: 503, body: "{}" };
+    if (command === "api") return { status: 200, body: JSON.stringify({ items: [] }) };
     if (command.startsWith("plugin:")) return null;
     return session;
   });
@@ -98,7 +122,7 @@ test("every page opens from the sidebar under its own name", async () => {
       .getAllByRole("button")
       .map((b) => b.textContent),
   ).toEqual(["Home", "Approvals", "Sessions", "Agents", "Secrets", "Findings"]);
-  for (const { name } of PAGES) {
+  for (const { name } of PAGES.filter((p) => p.id !== "settings")) {
     await userEvent.click(screen.getByRole("button", { name }));
     expect(screen.getByRole("heading", { level: 1, name })).toBeVisible();
     expect(screen.getByRole("button", { name })).toHaveAttribute("aria-current", "page");
@@ -123,28 +147,43 @@ test("says when the server cannot be reached, until it can", async () => {
   expect(screen.queryByText(/cannot be reached/)).toBeNull();
 });
 
-test("changes the workspace in the sidebar", async () => {
+test("the workspace menu shows the open one with its picture and role, and changes to another", async () => {
   render(<App />);
-  await userEvent.click(await screen.findByRole("combobox", { name: "Workspace" }));
-  await userEvent.click(await screen.findByRole("option", { name: "Side projects" }));
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "Workspace" })).toHaveTextContent("Side projects"));
+  const menu = await workspaceMenu();
+  expect(menu).toHaveTextContent("Acme");
+  await waitFor(() => expect(menu.querySelector("img")).toHaveAttribute("src", PICTURE));
+  await userEvent.click(menu);
+  expect(await screen.findByRole("button", { name: /^Acme ?Owner$/ })).toHaveAttribute("aria-current", "true");
+  await userEvent.click(screen.getByRole("button", { name: /^Side projects ?Member$/ }));
+  await waitFor(async () => expect(await workspaceMenu()).toHaveTextContent("Side projects"));
   expect(calls).toContainEqual(["choose_workspace", { id: "org_b" }]);
+  // Neither the menu nor the last workspace's picture stays.
+  await waitFor(() => expect(screen.queryByRole("button", { name: /^Acme ?Owner$/ })).toBeNull());
+  expect((await workspaceMenu()).querySelector("img")).toBeNull();
+});
+
+test("picking the open workspace only closes the menu", async () => {
+  render(<App />);
+  await userEvent.click(await workspaceMenu());
+  await userEvent.click(await screen.findByRole("button", { name: /^Acme ?Owner$/ }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: /^Acme ?Owner$/ })).toBeNull());
+  expect(calls.some(([c]) => c === "choose_workspace")).toBe(false);
 });
 
 test("a failed switch says why and keeps the workspace", async () => {
   refuse.choose_workspace = "The keychain is locked.";
   render(<App />);
-  await userEvent.click(await screen.findByRole("combobox", { name: "Workspace" }));
-  await userEvent.click(await screen.findByRole("option", { name: "Side projects" }));
+  await userEvent.click(await workspaceMenu());
+  await userEvent.click(await screen.findByRole("button", { name: /^Side projects ?Member$/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent("The keychain is locked.");
-  expect(screen.getByRole("combobox", { name: "Workspace" })).toHaveTextContent("Acme");
+  expect(await workspaceMenu()).toHaveTextContent("Acme");
 });
 
 test("a workspace the user is no longer in gives way to one they have", async () => {
   session = { ...IN, workspace: "org_gone" };
   render(<App />);
   await waitFor(() => expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]));
-  expect(await screen.findByRole("combobox", { name: "Workspace" })).toHaveTextContent("Acme");
+  expect(await workspaceMenu()).toHaveTextContent("Acme");
 });
 
 test("a first workspace that could not be saved is tried again", async () => {
@@ -157,16 +196,75 @@ test("a first workspace that could not be saved is tried again", async () => {
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
 });
 
-test("one workspace is a name, not a choice", async () => {
-  orgs.body = { items: [ACME] };
+test("the top bar names this computer and the agents working on it, and opens Agents", async () => {
+  const agent = { protected: "yes", folders: [], seen: null, put_back: null, problem: null };
+  agents = [
+    { ...agent, id: "codex", name: "Codex", since: 1 },
+    { ...agent, id: "kiro", name: "Kiro", since: null },
+  ];
   render(<App />);
-  expect(await screen.findByText("Acme")).toBeVisible();
-  expect(screen.queryByRole("combobox", { name: "Workspace" })).toBeNull();
+  await userEvent.click(await screen.findByRole("button", { name: /^Dana's MacBook Pro ?1 agent working$/ }));
+  expect(screen.getByRole("heading", { level: 1, name: "Agents" })).toBeVisible();
+  agents = [];
+  await tell("agents");
+  expect(await screen.findByRole("button", { name: /No agents working$/ })).toBeVisible();
+});
+
+test("a computer without a name is this computer", async () => {
+  computer = "";
+  render(<App />);
+  expect(await screen.findByRole("button", { name: "This computer" })).toBeVisible();
+});
+
+test("the user menu shows who is signed in and the plan, and opens Settings", async () => {
+  plan = "Free";
+  render(<App />);
+  const menu = await userMenu();
+  await waitFor(() => expect(menu).toHaveTextContent(/Dana.*Free.*dana@acme\.example/));
+  await userEvent.click(menu);
+  await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  expect(menu).toHaveAttribute("aria-current", "page");
+});
+
+test("a self-hosted server on Free names no plan, and a user without a name is their email", async () => {
+  plan = "Free";
+  billed = false;
+  me = { display_name: null, email: "dana@acme.example", avatar: null };
+  render(<App />);
+  const menu = await screen.findByRole("button", { name: "dana@acme.example, your account" });
+  await waitFor(() => expect(calls.some(([c]) => c === "plugin:settings|has_billing")).toBe(true));
+  expect(menu).not.toHaveTextContent("Free");
+});
+
+test("the appearance is one choice, in Settings and in the user menu", async () => {
+  render(<App />);
+  const menu = await userMenu();
+  await tell("open-page", "settings");
+  const inSettings = within(screen.getByRole("main"));
+  await userEvent.click(inSettings.getByRole("radio", { name: "Dark" }));
+  await userEvent.click(menu);
+  const inMenu = within(await screen.findByRole("dialog"));
+  expect(inMenu.getByRole("radio", { name: "Dark" })).toBeChecked();
+  await userEvent.click(inMenu.getByRole("radio", { name: "System" }));
+  await userEvent.keyboard("{Escape}");
+  expect(await inSettings.findByRole("radio", { name: "System" })).toBeChecked();
+});
+
+test("the user menu signs out, and says why when it cannot", async () => {
+  render(<App />);
+  await userEvent.click(await userMenu());
+  refuse.sign_out = "The keychain is locked.";
+  await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The keychain is locked.");
+  refuse = {};
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByRole("heading", { name: "Sign in" })).toBeVisible();
 });
 
 test("signing out in Settings goes back to the sign-in page, and a failure says why", async () => {
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  await tell("open-page", "settings");
   expect(await screen.findByText("dana@acme.example on https://locksmith.example.com")).toBeVisible();
   refuse.sign_out = "The keychain is locked.";
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));

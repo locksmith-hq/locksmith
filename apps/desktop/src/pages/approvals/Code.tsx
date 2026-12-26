@@ -9,9 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@locksmith-hq/ui/dialog";
-import { Field, FieldLabel } from "@locksmith-hq/ui/field";
-import { Input } from "@locksmith-hq/ui/input";
 import { useCode } from "../../lib/code";
+import { CodeField } from "../../shell/CodeField";
 
 interface Props {
   /** The request the code is for. */
@@ -21,7 +20,8 @@ interface Props {
 }
 
 export function Code({ what, onEntered, onClose }: Props) {
-  const { app, code, setCode, busy, error, submit, sendAgain } = useCode({ onEntered });
+  const entry = useCode({ onEntered });
+  const { app, recovery, ready, busy, error, submit, sendAgain } = entry;
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -30,25 +30,16 @@ export function Code({ what, onEntered, onClose }: Props) {
           <DialogHeader>
             <DialogTitle>Two-factor authentication (2FA)</DialogTitle>
             <DialogDescription className="wrap-anywhere">
-              {app === false ? "Enter the code we emailed you" : "Enter the code from your authenticator app"} to
-              approve {what}.
+              {app === false
+                ? "Enter the code we emailed you"
+                : recovery
+                  ? "Enter one of your recovery codes"
+                  : "Enter the code from your authenticator app"}{" "}
+              to approve {what}.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
-            <Field>
-              <FieldLabel required htmlFor="approve-code">
-                Code
-              </FieldLabel>
-              <Input
-                id="approve-code"
-                required
-                autoFocus
-                autoComplete="one-time-code"
-                spellCheck={false}
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-              />
-            </Field>
+            <CodeField of={entry} />
             {error && (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>
@@ -61,7 +52,7 @@ export function Code({ what, onEntered, onClose }: Props) {
                 Send another code
               </Button>
             )}
-            <Button type="submit" disabled={busy || !code.trim()}>
+            <Button type="submit" disabled={!ready}>
               Continue
             </Button>
           </DialogFooter>

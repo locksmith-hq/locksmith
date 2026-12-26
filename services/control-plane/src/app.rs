@@ -25,6 +25,7 @@ use crate::auth::external::ExternalVerifier;
 use crate::auth::human::HumanAuth;
 use crate::auth::{OrgBinding, ServiceToken};
 use crate::cluster_rewrap::ClusterRewrap;
+use crate::database_check::DatabaseCheck;
 use crate::db::Database;
 use crate::integration_check::IntegrationCheck;
 use crate::issuer_admin::IssuerAdmin;
@@ -237,6 +238,7 @@ pub struct AppState {
     read_rewrap: Option<Arc<dyn crate::read_rewrap::ReadRewrap>>,
     version_reseal: Option<Arc<dyn crate::version_restore::VersionReseal>>,
     mcp_check: Option<Arc<dyn McpCheck>>,
+    database_check: Option<Arc<dyn DatabaseCheck>>,
     mcp_registry: Option<Arc<crate::mcp_registry_live::Live>>,
     integration_check: Option<Arc<dyn IntegrationCheck>>,
     oauth_apps: Option<Arc<dyn crate::oauth_apps::OAuthApps>>,
@@ -293,6 +295,7 @@ impl AppState {
             read_rewrap: None,
             version_reseal: None,
             mcp_check: None,
+            database_check: None,
             mcp_registry: None,
             integration_check: None,
             oauth_apps: None,
@@ -633,6 +636,16 @@ impl AppState {
 
     pub fn mcp_check(&self) -> Option<&Arc<dyn McpCheck>> {
         self.mcp_check.as_ref()
+    }
+
+    /// The gateway that says what a saved database's user can do. Without one, no database can be tested.
+    pub fn with_database_check(mut self, check: Arc<dyn DatabaseCheck>) -> Self {
+        self.database_check = Some(check);
+        self
+    }
+
+    pub fn database_check(&self) -> Option<&Arc<dyn DatabaseCheck>> {
+        self.database_check.as_ref()
     }
 
     /// Reads the MCP Registry live for Smith MCP's directory. Without it the directory lists the daily mirror only.

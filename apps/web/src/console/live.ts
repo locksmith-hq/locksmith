@@ -49,6 +49,7 @@ import {
   type NewConnection,
   type NewSync,
   type Sync,
+  type DatabaseAccount,
   type GatewayBinding,
   type GatewayBindingUpdate,
   type FindingDecision,
@@ -802,6 +803,10 @@ export const remote = {
   },
   async createBinding(body: NewGatewayBinding) {
     return api!.createGatewayBinding(body);
+  },
+  /** Has the gateway sign in to a saved database once and say what its user can do. */
+  testDatabase(bindingId: string): Promise<DatabaseAccount> {
+    return api!.testGatewayBinding(bindingId);
   },
   async replaceBinding(id: string, body: GatewayBindingUpdate) {
     return api!.replaceGatewayBinding(id, body);

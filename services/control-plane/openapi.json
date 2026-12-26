@@ -3763,6 +3763,62 @@
         },
         "type": "object"
       },
+      "DatabaseAccount": {
+        "description": "What the saved user of a database may do, as the database says it.",
+        "properties": {
+          "become_superuser": {
+            "description": "May switch to a role that is a superuser. The `query_database` tool does not refuse it.",
+            "type": "boolean"
+          },
+          "bypass_rls": {
+            "description": "Row-level security does not hold it back.",
+            "type": "boolean"
+          },
+          "create_db": {
+            "description": "May make databases.",
+            "type": "boolean"
+          },
+          "create_role": {
+            "description": "May make users and change their rights.",
+            "type": "boolean"
+          },
+          "readable": {
+            "description": "Tables and views it can read, at least one column of each.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "replication": {
+            "type": "boolean"
+          },
+          "server_files": {
+            "description": "May read or write the server's files or run its programs.",
+            "type": "boolean"
+          },
+          "superuser": {
+            "description": "The user is itself a superuser. The `query_database` tool refuses it.",
+            "type": "boolean"
+          },
+          "writable": {
+            "description": "Tables and views it can change, or owns.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "superuser",
+          "become_superuser",
+          "create_role",
+          "create_db",
+          "bypass_rls",
+          "replication",
+          "server_files",
+          "readable",
+          "writable"
+        ],
+        "type": "object"
+      },
       "DecisionsAnswer": {
         "properties": {
           "reachable": {
@@ -29919,6 +29975,127 @@
           }
         ],
         "summary": "Replace a gateway binding",
+        "tags": [
+          "gateway"
+        ]
+      }
+    },
+    "/v1/gateway-bindings/{binding_id}/test": {
+      "post": {
+        "description": "The gateway signs in as an agent's query would and answers what the user may do. It reads none of your tables and changes nothing. Only for a binding of kind `pg`.",
+        "operationId": "test_gateway_binding",
+        "parameters": [
+          {
+            "description": "Binding id",
+            "in": "path",
+            "name": "binding_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseAccount"
+                }
+              }
+            },
+            "description": "What the user may do"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The gateway did not get in; the message says what to check"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No gateway answered"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Test a database's saved user",
         "tags": [
           "gateway"
         ]

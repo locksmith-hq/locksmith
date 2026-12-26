@@ -433,6 +433,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "create_gateway_binding",
             "delete_gateway_binding",
             "replace_gateway_binding",
+            "test_gateway_binding",
             "test_secret_aws_role",
             "test_secret_gcp_access",
         ],

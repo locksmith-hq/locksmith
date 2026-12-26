@@ -40,6 +40,7 @@ import { providerIcon } from "@locksmith/integrations";
 import { useEffect, useState } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { TestCloudRole, TestGcpAccess } from "../CloudRole";
+import { TestDatabase } from "../DatabaseTest";
 import { DatabaseAddress, DatabaseOptions, DatabaseUser } from "../DatabaseFields";
 import { FormSteps } from "../FormSteps";
 import { KeyField, ServerFields } from "../SshFields";
@@ -1122,6 +1123,7 @@ function DomainPanel({
                         </Badge>
                         <span className="mono truncate text-xs">{b.name}</span>
                       </span>
+                      {canEdit && b.kind === "pg" && <TestDatabase b={b} />}
                     </span>
                     {canEdit && (
                       <ItemActions>

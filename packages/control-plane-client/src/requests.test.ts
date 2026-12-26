@@ -197,6 +197,7 @@ const CASES: Record<string, Case[]> = {
       { provider: "p" },
       { project_number: "123" },
     ],
+    [(c) => c.testGatewayBinding("b_1"), "POST /v1/gateway-bindings/b_1/test", undefined, { superuser: false }],
     [(c) => c.getGcpServiceAccount(), "GET /v1/integrations/gcp-service-account", undefined, { email: "e" }],
     [(c) => c.getGithubApp(), "GET /v1/integrations/github-app", undefined, { state: "none" }],
     [

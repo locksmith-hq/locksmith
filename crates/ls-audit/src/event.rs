@@ -361,6 +361,9 @@ pub mod kind {
     pub const BINDING_CREATED: Code = Code::new("binding.created");
     pub const BINDING_UPDATED: Code = Code::new("binding.updated");
     pub const BINDING_DELETED: Code = Code::new("binding.deleted");
+    /// A user tested a database's saved user: the gateway signed in once. Records `binding_id` and `secret_id`, and
+    /// `reason` when it did not get in; never the user's name or what it may do.
+    pub const BINDING_TESTED: Code = Code::new("binding.tested");
     /// The shared gateway pinned a secret that had no binding to the first host an agent relayed it to (GW-2).
     /// The actor is the agent; records `binding_id`, `binding_kind`, `secret_id` and `host`, never the template.
     pub const BINDING_PINNED: Code = Code::new("binding.pinned");
@@ -740,6 +743,7 @@ pub mod kind {
         BINDING_UPDATED,
         BINDING_DELETED,
         BINDING_PINNED,
+        BINDING_TESTED,
         POLICY_CHANGED,
         PRODUCTION_ACCESS_GIVEN,
         PRODUCTION_ACCESS_REMOVED,

@@ -211,6 +211,7 @@ mod tests {
             ("binding.updated", kind::BINDING_UPDATED),
             ("binding.deleted", kind::BINDING_DELETED),
             ("binding.pinned", kind::BINDING_PINNED),
+            ("binding.tested", kind::BINDING_TESTED),
         ] {
             let mut v = base();
             v["kind"] = json!(kind_in);

@@ -13,6 +13,7 @@
 //!   `query_database`, behind the same checks and events as the listener ([`access`]).
 
 mod access;
+pub mod account_check;
 pub mod client;
 pub mod listener;
 mod query;

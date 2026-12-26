@@ -34,6 +34,8 @@ let waits: boolean;
 let managed: string | null;
 /** The two-factor code the server waits for; null when it wants none. */
 let wants: string | null;
+/** Only this workspace wants the code; null: every one, and the list of them too. */
+let wantedBy: string | null;
 let status: { proven: boolean; authenticator: boolean; can_send: boolean } & Record<string, unknown>;
 let stop: (why: unknown) => void;
 
@@ -49,7 +51,14 @@ beforeEach(() => {
   waits = false;
   managed = null;
   wants = null;
-  status = { proven: false, authenticator: false, can_send: true, email_hint: "d•••@acme.example" };
+  wantedBy = null;
+  status = {
+    proven: false,
+    authenticator: false,
+    can_send: true,
+    email_hint: "d•••@acme.example",
+    ask_every_sign_in: false,
+  };
   calls = [];
   mockApp((command, args) => {
     calls.push([command, args]);
@@ -68,7 +77,10 @@ beforeEach(() => {
       wants = null;
     }
     if (command === "api" && a.path === "/v1/me/sign-in-code") return { status: 200, body: JSON.stringify(status) };
-    if (command === "api" && wants && a.path !== "/v1/me")
+    // A code works for 10 minutes.
+    if (command === "plugin:presence|send_code") status.code_expires_at = new Date(Date.now() + 600_000).toISOString();
+    const asked = wantedBy ? session.workspace === wantedBy && !a.path?.startsWith("/v1/orgs?") : a.path !== "/v1/me";
+    if (command === "api" && wants && asked)
       return { status: 403, body: JSON.stringify({ type: "urn:locksmith:problem:second-step-required" }) };
     if (command === "plugin:findings|found") return { at: 0, files: 0, left_out: [], findings: [] };
     if (command === "api" && a.path === "/v1/orgs/current/icon")
@@ -454,4 +466,44 @@ test("a server that cannot send email says so, and the user can try again or sig
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeVisible();
+});
+
+test("no code is sent while the window is closed, and an expired one is replaced when it opens again", async () => {
+  let hidden = true;
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+  try {
+    wants = "042917";
+    render(<App />);
+    const field = await codeField();
+    expect(sent()).toBe(0);
+    hidden = false;
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(sent()).toBe(1));
+    await userEvent.type(field, "0429");
+    status.code_expires_at = new Date(Date.now() - 1000).toISOString();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(sent()).toBe(2));
+  } finally {
+    Reflect.deleteProperty(document, "hidden");
+  }
+});
+
+test("a workspace that wants a code leaves the user's other workspaces open", async () => {
+  wants = "042917";
+  wantedBy = "org_a";
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Open Side projects" }));
+  expect(await workspaceMenu()).toHaveTextContent("Side projects");
+  expect(calls).toContainEqual(["choose_workspace", { id: "org_b" }]);
+});
+
+test("a user given a sign-in pass opens the workspace without a code, and is sent no second one", async () => {
+  wants = "042917";
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "try again" }));
+  await codeField(); // no pass yet
+  expect(sent()).toBe(1);
+  wants = null;
+  await userEvent.click(await screen.findByRole("button", { name: "try again" }));
+  expect(await workspaceMenu()).toHaveTextContent("Acme");
 });

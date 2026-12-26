@@ -8,12 +8,17 @@ const NO_EMAIL =
 
 const send = () => call<void>("plugin:presence|send_code");
 
-/** Whether a code sent before can still be entered for a minute or more. */
-const isLive = (expires?: string | null) => !!expires && Date.parse(expires) - Date.now() > 60_000;
+const read = async () => unwrap(await api.GET("/v1/me/sign-in-code"));
+
+/** Whether a code sent before can still be entered. */
+const isLive = (expires?: string | null) => !!expires && Date.parse(expires) > Date.now();
 
 interface Options {
   onEntered: () => void;
-  /** Finishes a sign-in: done at once when it has its code already, and a code that still works is not sent again. */
+  /**
+   * Finishes a sign-in: done at once when it has its code already. A code is sent only while the window shows, and not
+   * while the last one still works: a sign-in's proof can run out with the window closed and nobody there to read it.
+   */
   signIn?: boolean;
 }
 
@@ -21,6 +26,8 @@ interface Options {
 export function useCode({ onEntered, signIn = false }: Options) {
   /** Whether the codes come from an authenticator app; undefined until the server said. */
   const [app, setApp] = useState<boolean>();
+  /** The user asks for a code at every sign-in themselves, so nobody can let them in without one. */
+  const [own, setOwn] = useState(true);
   /** Where the code went, partly hidden. */
   const [email, setEmail] = useState<string | null>();
   const [code, setCode] = useState("");
@@ -29,26 +36,49 @@ export function useCode({ onEntered, signIn = false }: Options) {
   const entered = useRef(onEntered);
   entered.current = onEntered;
 
+  const working = useRef(false);
   const run = useCallback((work: () => Promise<void>) => {
+    working.current = true;
     setBusy(true);
     setError("");
     work()
       .catch((e: unknown) => setError(messageOf(e)))
-      .finally(() => setBusy(false));
+      .finally(() => {
+        working.current = false;
+        setBusy(false);
+      });
   }, []);
   const start = useCallback(
     () =>
       run(async () => {
-        const s = unwrap(await api.GET("/v1/me/sign-in-code"));
+        const s = await read();
         if (signIn && s.proven) return entered.current();
         if (!s.authenticator && s.can_send === false) throw new Error(NO_EMAIL);
         setApp(s.authenticator);
+        setOwn(s.ask_every_sign_in);
         setEmail(s.email_hint);
-        if (!s.authenticator && !(signIn && isLive(s.code_expires_at))) await send();
+        if (s.authenticator || (signIn && (document.hidden || isLive(s.code_expires_at)))) return;
+        await send();
       }),
     [run, signIn],
   );
   useEffect(start, [start]);
+  useEffect(() => {
+    if (!signIn || app !== false) return;
+    const back = () => {
+      if (working.current) return;
+      read().then(
+        (s) => {
+          if (working.current) return;
+          if (s.proven) entered.current();
+          else if (!isLive(s.code_expires_at)) run(send);
+        },
+        () => {}, // the user can still enter the code, or ask for another and see why not
+      );
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [signIn, app, run]);
 
   const submit = (e: SubmitEvent) => {
     e.preventDefault();
@@ -57,5 +87,5 @@ export function useCode({ onEntered, signIn = false }: Options) {
       entered.current();
     });
   };
-  return { app, email, code, setCode, busy, error, submit, start, sendAgain: () => run(send) };
+  return { app, own, email, code, setCode, busy, error, submit, start, sendAgain: () => run(send) };
 }

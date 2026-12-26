@@ -39,7 +39,7 @@ sha2 = "0.11"
 secrecy = "0.10"
 url = "2"
 base64 = "0.23"
-zeroize = "1.9"
+zeroize = { version = "1.9", features = ["serde"] }
 # No feature of its own: the client is `ls-http`'s (post-quantum TLS, no redirects).
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "blocking"] }
 # User sign-in: PKCE authorization code flow in the system browser; the refresh token stays in the OS keystore.

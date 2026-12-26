@@ -140,10 +140,10 @@ struct Saved<'a> {
     about: &'a About,
 }
 
-/// No `Debug`: it holds the refresh token, which goes into a `SecretString` at once.
+/// No `Debug`: it holds the refresh token, wiped also when the rest can't be read.
 #[derive(Deserialize)]
 struct Loaded {
-    refresh: String,
+    refresh: Zeroizing<String>,
     about: About,
 }
 
@@ -171,14 +171,18 @@ impl<E: Entries> Keystore<E> {
 
 impl<E: Entries> Store for Keystore<E> {
     fn save(&self, refresh: &SecretString, about: &About) -> Result<()> {
+        let failed = || err(Kind::Unavailable, "Could not save the sign-in.");
         let all = Saved {
             refresh: refresh.expose_secret(),
             about,
         };
-        let json = serde_json::to_string(&all)
-            .map(Zeroizing::new)
-            .map_err(|_| err(Kind::Unavailable, "Could not save the sign-in."))?;
-        self.0.write(SESSION_KEY, &json)
+        // Large enough from the start (JSON writes a byte as six at most): one that grows leaves a copy of the token.
+        let rest = serde_json::to_vec(about).map_err(|_| failed())?.len();
+        let most = all.refresh.len() * 6 + rest + 64;
+        let mut json = Zeroizing::new(Vec::with_capacity(most));
+        serde_json::to_writer(&mut *json, &all).map_err(|_| failed())?;
+        let json = std::str::from_utf8(&json).map_err(|_| failed())?;
+        self.0.write(SESSION_KEY, json)
     }
 
     fn save_about(&self, about: &About) -> Result<()> {
@@ -192,7 +196,7 @@ impl<E: Entries> Store for Keystore<E> {
         };
         Ok(serde_json::from_str::<Loaded>(&all)
             .ok()
-            .map(|l| (SecretString::from(l.refresh), l.about)))
+            .map(|l| (SecretString::from(l.refresh.as_str()), l.about)))
     }
 
     fn clear(&self) -> Result<()> {

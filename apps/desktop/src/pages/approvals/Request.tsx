@@ -163,7 +163,7 @@ export function Request({ approval: a, onBusy, onAnswer }: Props) {
     run("deny", async () => {
       const path = { approval_id: a.id };
       unwrap(await api.POST("/v1/agent-approvals/{approval_id}/deny", { params: { path }, body: {} }));
-      onAnswer(`Denied. ${a.agent_name} is told no for the next hour.`);
+      onAnswer(`Declined. ${a.agent_name} is told no for the next hour.`);
     });
 
   return (
@@ -198,10 +198,10 @@ export function Request({ approval: a, onBusy, onAnswer }: Props) {
       ) : (
         <p className="text-sm text-muted-foreground">
           {a.approvals_needed > 1
-            ? "It waits for other approvers. You can deny it."
+            ? "It waits for other approvers. You can decline it."
             : a.chosen_approvers
-              ? "This environment's approvers, or an owner or admin, approve it. You can deny it."
-              : "An owner or admin set this limit, so one of them approves it. You can deny it."}
+              ? "This environment's approvers, or an owner or admin, approve it. You can decline it."
+              : "An owner or admin set this limit, so one of them approves it. You can decline it."}
         </p>
       )}
       {error && (
@@ -217,7 +217,7 @@ export function Request({ approval: a, onBusy, onAnswer }: Props) {
           </Button>
         )}
         <Button type="button" variant="outline" disabled={!!busy} onClick={deny}>
-          Deny
+          Decline
         </Button>
       </div>
       {code && chosen && (

@@ -64,8 +64,8 @@ test("denies, and goes to the next request only when the user does", async () =>
   render(<Panel />);
   expect(await button("2 more are waiting")).toBeVisible();
   list.body = { items: [PUSH, DATABASE] };
-  await userEvent.click(await button("Deny"));
-  expect(await screen.findByRole("status")).toHaveTextContent(/denied/i);
+  await userEvent.click(await button("Decline"));
+  expect(await screen.findByRole("status")).toHaveTextContent(/declined/i);
   expect(calls).toEqual([[`/v1/agent-approvals/${HTTP.id}/deny`, undefined]]);
   await userEvent.click(await button("Next request"));
   expect(await button("Approve")).toBeVisible();
@@ -99,11 +99,11 @@ test("a request that goes while the system asks about it is not replaced under t
   await userEvent.click(await button("Approve"));
   await waiting([PUSH]);
   act(() => void window.dispatchEvent(new Event("focus")));
-  expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
   expect(await button("Next request")).toBeVisible();
   await act(async () => answer("approved"));
   expect(screen.getByText(/api\.stripe\.com/)).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
 });
 
 test("a refresh that fails leaves the open request and what became of it", async () => {

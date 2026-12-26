@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { Sessions, type SessionsDb } from "./Sessions";
 import type { Session } from "./data";
+import { setPermissions } from "./permissions";
 
 const db = (over: Partial<SessionsDb> = {}): SessionsDb => ({
   sessions: [],
@@ -51,4 +52,32 @@ test("filters picked before the list emptied are still shown when sessions come 
   expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
   rerender(<Sessions db={db({ sessions: [one] })} />);
   expect(screen.getByRole("button", { name: "Clear filters" })).toBeTruthy();
+});
+
+test("only someone who sees everybody's sessions can filter them by user", () => {
+  const now = Math.floor(Date.now() / 1000);
+  const one: Session = {
+    id: "s1",
+    agent: "ci-bot",
+    project: "",
+    env: "",
+    secrets: [],
+    started: now - 60,
+    expires: now + 600,
+    state: "active",
+  };
+  const users = (keys: string[]) => {
+    setPermissions(keys);
+    const { unmount } = render(<Sessions db={db({ sessions: [one] })} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Filter/ }));
+    const shown = [screen.queryByText("User"), screen.queryByText("Status")].map(Boolean);
+    unmount();
+    return shown;
+  };
+  try {
+    expect(users(["agents.view"])).toEqual([true, true]);
+    expect(users([])).toEqual([false, true]);
+  } finally {
+    setPermissions(null);
+  }
 });

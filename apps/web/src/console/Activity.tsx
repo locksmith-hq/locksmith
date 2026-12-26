@@ -97,6 +97,16 @@ const KIND_LABEL: Record<string, string> = {
   "agent.unblocked": "Agent unblocked",
   "agent.refused": "Agent refused while paused",
   "agent.quarantined": "Agent blocked by a security alert",
+  "recorder.added": "Computer added to Agent Audit",
+  "recorder.stopped": "Recordings from a computer stopped",
+  "recorder.quiet": "No contact from a computer for a week",
+  "recorder_key.added": "Enrollment key added",
+  "recorder_key.stopped": "Enrollment key stopped",
+  "recording.read": "Recording opened",
+  "recording.secret_read": "Secrets read by an agent",
+  "recording.changed": "Recording changed on its computer",
+  "recording.cut": "Recorder stopped while an agent worked",
+  "recording.expired": "Old recording removed",
   "session.revoked": "Session ended",
   "auth.sign_in": "Signed in",
   "auth.sign_out": "Signed out",
@@ -335,6 +345,7 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
   ["Grants", ["grant.*"], "gateway"],
   ["Agents", ["agent.*", "agents.*", "member.agents_blocked", "member.agents_unblocked"], "gateway"],
   ["Sessions", ["session.*"], "gateway"],
+  ["Agent Audit", ["recorder.*", "recorder_key.*", "recording.*"], "gateway"],
   ["Bindings", ["binding.*"], "gateway"],
   ["Policies", ["policy.*", "production_access.*"], "gateway"],
   ["Machines", ["workload.*", "workload_identity.*"], "gateway"],
@@ -489,6 +500,7 @@ const REFUSALS = new Set(["no_grant", "grants_unavailable", "denied", "denied_ad
 export function eventLabel(kind: string, outcome: string): string {
   if (kind === "relay.outcome" && outcome !== "ok" && outcome !== "pending")
     return REFUSALS.has(outcome) ? "Secret use refused" : "Secret use failed";
+  if (kind === "recording.secret_read" && outcome !== "ok") return "Agent refused a file with secrets";
   return KIND_LABEL[kind] ?? kind;
 }
 
@@ -574,6 +586,8 @@ export function runsOf(events: Event[]): Event[][] {
     a.outcome === b.outcome &&
     a.target === b.target &&
     a.host === b.host &&
+    a.about === b.about &&
+    a.recording === b.recording &&
     dayName(a.at) === dayName(b.at);
   const runs: Event[][] = [];
   for (const e of events) {
@@ -597,12 +611,12 @@ const Log = ({ events, framed }: { events: Event[]; framed?: boolean }) => {
       e.outcome === "pending"
         ? "pending"
         : e.outcome === "ok"
-          ? /revoked|removed|deleted|blocked/i.test(label)
+          ? /revoked|removed|deleted|blocked/i.test(label) || e.label === "recording.secret_read"
             ? "revoked"
             : "allowed"
           : "blocked";
     const k = LOG_KIND[kind];
-    const about = [e.target && targetName(e.target), e.host].filter(Boolean).join(" → ");
+    const about = [e.about ?? (e.target && targetName(e.target)), e.host].filter(Boolean).join(" → ");
     const target = [about, e.approvedBy && `approved by ${refName(e.approvedBy)}`].filter(Boolean).join(", ");
     const day = dayName(e.at);
     const prev = runs[i - 1]?.[0];
@@ -647,7 +661,11 @@ const Log = ({ events, framed }: { events: Event[]; framed?: boolean }) => {
               className={`mono min-w-0 truncate max-[860px]:col-start-3 max-[860px]:text-xs ${target ? "" : "max-[860px]:hidden"} ${k.tgt}`}
               title={target}
             >
-              {target}
+              {e.recording ? (
+                <a href={`#/access/recordings/${e.recording}`}>{target || "Open the recording"}</a>
+              ) : (
+                target
+              )}
             </span>
             <span
               className="min-w-0 truncate text-right text-[12.5px] text-muted-foreground max-[860px]:hidden"

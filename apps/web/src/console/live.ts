@@ -315,7 +315,19 @@ const toEvent = (e: AuditEvent): seed.Event => ({
   digest: e.digest.slice(0, 8),
   ...hostOf(e.attrs),
   ...approverOf(e.attrs),
+  ...recordedOf(e.attrs),
 });
+/** Which computer's recording an event is about, and the file it names: `{"computer": {"text": "dana-laptop"}}`. */
+export function recordedOf(attrs: unknown): Pick<seed.Event, "about" | "recording"> {
+  const text = (k: string) => {
+    const v = (attrs as Record<string, { text?: unknown } | undefined> | null | undefined)?.[k]?.text;
+    return typeof v === "string" ? v : "";
+  };
+  const about = [text("file"), text("computer")].filter(Boolean).join(" on ");
+  // It goes into a link.
+  const recording = /^rcd_[a-zA-Z0-9]{1,40}$/.exec(text("recording_id"))?.[0];
+  return { ...(text("computer") && { about }), ...(recording && { recording }) };
+}
 /** Who let a held call through, as a reference (`user:<id>`). */
 export const approverOf = (attrs: unknown): { approvedBy?: string } => {
   const by = (attrs as { approved_by?: { id?: unknown } } | null | undefined)?.approved_by?.id;

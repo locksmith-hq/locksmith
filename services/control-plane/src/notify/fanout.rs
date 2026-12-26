@@ -642,7 +642,35 @@ const ALERT_RULES: &[&str] = &[
     crate::audit::LEAKED_KEY.as_str(),
     "permission_refusals",
     "sign_in_failures",
+    "secret_read",
+    "secret_refused",
+    "recording_changed",
+    "recording_cut",
+    "recorder_quiet",
 ];
+
+/// The rules about a computer that records what agents do on it.
+pub(super) fn of_a_computer(rule: Option<&str>) -> bool {
+    matches!(
+        rule,
+        Some(
+            "secret_read"
+                | "secret_refused"
+                | "recording_changed"
+                | "recording_cut"
+                | "recorder_quiet"
+        )
+    )
+}
+
+/// The recording an alert is about, by its public id: letters and digits only, because it goes into a link.
+fn recording_attr(attrs: &str) -> Option<String> {
+    text_attr(attrs, "recording_id").filter(|id| {
+        id.strip_prefix("rcd_").is_some_and(|rest| {
+            (1..=40).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+    })
+}
 
 /// A `text` attribute (`{"<key>": {"text": "..."}}`), or `None`.
 fn text_attr(attrs: &str, key: &str) -> Option<String> {
@@ -806,6 +834,9 @@ pub(super) async fn payload(
                         .bind(source)
                         .fetch_optional(&mut *c)
                         .await?
+                }
+                None if of_a_computer(code_attr(attrs, "rule").as_deref()) => {
+                    text_attr(attrs, "computer")
                 }
                 None => None,
             },
@@ -1190,6 +1221,13 @@ pub(super) async fn payload(
                     None => kind.link().to_owned(),
                 }
             }
+            // The recording itself, where what the agent did before and after is.
+            Kind::SecurityAlert if of_a_computer(reason.as_deref()) => {
+                match recording_attr(ev.try_get("attrs")?) {
+                    Some(recording) => format!("/access/recordings/{recording}"),
+                    None => payload_link(kind, reason.as_deref()),
+                }
+            }
             _ => payload_link(kind, reason.as_deref()),
         };
     let link = with_public_id(&mut *c, link, kind.link()).await?;
@@ -1236,6 +1274,8 @@ pub(super) fn payload_link(kind: Kind, reason: Option<&str>) -> String {
         "/app/certs/authorities".to_owned()
     } else if kind == Kind::SecurityAlert && reason == Some(crate::audit::LEAKED_KEY.as_str()) {
         "/app/scan/findings".to_owned()
+    } else if kind == Kind::SecurityAlert && of_a_computer(reason) {
+        "/access/computers".to_owned()
     } else {
         kind.link_for(reason).to_owned()
     }
@@ -1354,6 +1394,23 @@ mod tests {
             payload_link(Kind::SecurityAlert, Some("leaked_key")),
             "/app/scan/findings"
         );
+        assert_eq!(
+            payload_link(Kind::SecurityAlert, Some("recorder_quiet")),
+            "/access/computers"
+        );
+    }
+
+    #[test]
+    fn only_the_id_of_a_recording_goes_into_a_link() {
+        let attrs = |id: &str| serde_json::json!({ "recording_id": { "text": id } }).to_string();
+        assert_eq!(
+            recording_attr(&attrs("rcd_12ab")).as_deref(),
+            Some("rcd_12ab")
+        );
+        for bad in ["rcd_", "rcd_a/../b", "rcd_a?x", "usr_12ab", ""] {
+            assert_eq!(recording_attr(&attrs(bad)), None, "{bad}");
+        }
+        assert_eq!(recording_attr("{}"), None);
     }
 
     #[test]

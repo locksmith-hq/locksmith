@@ -587,6 +587,7 @@ pub(super) fn object_label(p: &Payload) -> &'static str {
         Kind::SecurityAlert => match p.reason.as_deref() {
             Some("sign_in_failures" | "permission_refusals") => "User",
             Some("leaked_key") => "Repository",
+            rule if super::fanout::of_a_computer(rule) => "Computer",
             _ => "Agent",
         },
         Kind::CertificateExpiring if p.reason.as_deref() == Some("authority") => {

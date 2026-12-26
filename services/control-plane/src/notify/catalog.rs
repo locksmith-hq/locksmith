@@ -320,6 +320,21 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
                     .reason("leaked_key")
                     .object("acme/billing")
                     .count(3),
+                case("An agent read a file with secrets")
+                    .reason("secret_read")
+                    .object("dana-laptop"),
+                case("An agent was refused a file with secrets")
+                    .reason("secret_refused")
+                    .object("dana-laptop"),
+                case("A recording changed on its computer")
+                    .reason("recording_changed")
+                    .object("dana-laptop"),
+                case("Recording stopped while an agent worked")
+                    .reason("recording_cut")
+                    .object("dana-laptop"),
+                case("A recorded computer that went quiet")
+                    .reason("recorder_quiet")
+                    .object("dana-laptop"),
                 case("Any other rule").object("deploy-bot"),
             ],
         ),

@@ -3,6 +3,7 @@ import type { Agent, Event, Member, Secret } from "./data";
 import { createElement } from "react";
 import { render, screen } from "@testing-library/react";
 import * as seed from "./data";
+import { recordedOf } from "./live";
 import { ActivityLog, auditFilterOf, eventLabel, matchesSample, runsOf, type Lookup } from "./Activity";
 
 const agent = (name: string, type: "person" | "agent_identity", email?: string, product?: string): Agent => ({
@@ -134,6 +135,8 @@ describe("eventLabel", () => {
       expect(eventLabel(kind, "ok")).not.toBe(kind);
     expect(eventLabel("decoy.created", "ok")).toBe("Decoy secret made");
     expect(eventLabel("org.domain_verified", "ok")).toBe("Domain verified");
+    expect(eventLabel("recording.secret_read", "ok")).toBe("Secrets read by an agent");
+    expect(eventLabel("recording.secret_read", "denied")).toBe("Agent refused a file with secrets");
   });
 });
 
@@ -219,6 +222,29 @@ test("three or more of the same event in a row are one run, and no event is lost
     n % 2 ? e(n, { label: "relay.outcome", outcome: "ok" }) : e(n, { label: "relay.attempt", outcome: "pending" }),
   );
   expect(runsOf(sent)).toHaveLength(6);
+});
+
+test("secrets that an agent read name the file and the computer, and open the recording", () => {
+  const attrs = { file: { text: "/p/.env" }, computer: { text: "dana-laptop" }, recording_id: { text: "rcd_12ab" } };
+  expect(recordedOf(attrs)).toEqual({ about: "/p/.env on dana-laptop", recording: "rcd_12ab" });
+  expect(recordedOf({ computer: { text: "ci" }, recording_id: { text: "../account" } })).toEqual({ about: "ci" });
+  expect(recordedOf(null)).toEqual({});
+  const had = seed.events.splice(0);
+  seed.events.push({
+    seq: 1,
+    at: Date.now() / 1000,
+    label: "recording.secret_read",
+    target: "org:o1",
+    actor: "service:recorder",
+    outcome: "ok",
+    digest: "0",
+    ...recordedOf(attrs),
+  });
+  render(createElement(ActivityLog, { framed: true }));
+  const link = screen.getByRole("link", { name: "/p/.env on dana-laptop" });
+  expect(link.getAttribute("href")).toBe("#/access/recordings/rcd_12ab");
+  expect(link.closest("li")!.dataset.kind).toBe("revoked");
+  seed.events.splice(0, 1, ...had);
 });
 
 test("the framed log shows a run of refusals as one row that counts them", () => {

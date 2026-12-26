@@ -6,7 +6,8 @@ import type { LegalDoc } from "./types";
 // measures follow the code: browser sealing (packages/seal, ls-envelope), X-Wing seal keys and PQ TLS (post-quantum
 // PR #928), KMS-wrapped keys, row-level security (every product table), the hash-chained signed audit ledger, holds,
 // telemetry scrubbing (no-secrets-in-telemetry), gitleaks, cargo-deny, Trivy and image attestations (release guide).
-// Deletion follows migration 0028 and the purge that is not built yet. A draft for counsel to review.
+// Deletion follows migrations 0028 and 0190; Locksmith Cloud does not run the purge of single deleted
+// items yet. A draft for counsel to review.
 export const DPA: LegalDoc = {
   id: "dpa",
   title: "Data processing agreement",
@@ -122,16 +123,19 @@ export const DPA: LegalDoc = {
       body: (
         <>
           <p>
-            You can export Your Content at any time while the agreement runs, and for 30 days after it ends. Secret
-            values are exported on your own device, where your keys open them.
+            You can export Your Content at any time while the agreement runs, and for 30 days after it ends, unless you
+            ended it by deleting the workspace: export before you delete, or undo the deletion to export. Secret values
+            are exported on your own device, where your keys open them.
           </p>
           <p>
-            When you delete data, or the agreement ends and the export window closes, the data leaves the Service at
-            once: it moves to a separate store that no read can return, and is to be purged <F name="purgeAfter" />{" "}
-            later. The purge does not run yet; until it does, deleted data stays in that store, protected as Annex 2
-            describes, and we will purge it sooner when you ask in writing. Database backups roll off within{" "}
-            <F name="backupRetention" />. We may keep data longer only where the law requires it, and then only for that
-            purpose.
+            When you delete a workspace, access to it ends at once, an owner can undo that for 30 days, and then we
+            erase it. We keep its billing records and its audit log, in which a person whose account is erased is an
+            internal id only. When the agreement ends, we delete the workspace once the export window closes. A single
+            item you delete moves at once to a separate store that no read can return, and is to be purged{" "}
+            <F name="purgeAfter" /> later. That purge does not run yet; until it does, the item stays in that store,
+            protected as Annex 2 describes, at most until the workspace is erased, and we will purge it sooner when you
+            ask in writing. Database backups roll off within <F name="backupRetention" />. We may keep data longer only
+            where the law requires it, and then only for that purpose.
           </p>
         </>
       ),

@@ -2158,6 +2158,9 @@ pub struct McpTool {
     /// What that change was, one line per parameter (`path: now required`), at most 20. The names are the server's own:
     /// untrusted, shown as plain text, with characters that hide or reorder others written out.
     pub schema_changes: Vec<String>,
+    /// Every parameter that differs from what a review last saw, also one that refuses no call, at most 20, those that
+    /// can refuse a call first. Empty unless `schema_changed_at` is set.
+    pub parameter_changes: Vec<crate::mcp_schema::McpParameterChange>,
     /// When the server last changed the tool's description. Newer than `reviewed_at`: it waits for a review.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
@@ -2197,6 +2200,16 @@ fn tool_from_row(r: &PgRow) -> Result<McpTool, ApiError> {
     let schema_changed_at: Option<OffsetDateTime> = r.try_get("schema_changed_at")?;
     let current: Option<String> = r.try_get("input_schema")?;
     let previous: Option<String> = r.try_get("previous_input_schema")?;
+    let (schema_changes, parameter_changes) = match (schema_changed_at, previous, current) {
+        (Some(_), Some(old), Some(new)) => {
+            let (old, new) = (json(&old)?, json(&new)?);
+            (
+                crate::mcp_schema::breaks(&old, &new),
+                crate::mcp_schema::parameter_changes(&old, &new),
+            )
+        }
+        _ => (Vec::new(), Vec::new()),
+    };
     // The server's own words, read by the person who reviews the tool: nothing in them stays hidden.
     let shown = |column: &str| -> Result<Option<String>, ApiError> {
         let text: Option<String> = r.try_get(column)?;
@@ -2219,12 +2232,8 @@ fn tool_from_row(r: &PgRow) -> Result<McpTool, ApiError> {
         previous_destructive_hint: r.try_get("previous_destructive_hint")?,
         hints_changed_at: r.try_get("hints_changed_at")?,
         schema_changed_at,
-        schema_changes: match (schema_changed_at, previous, current) {
-            (Some(_), Some(old), Some(new)) => {
-                crate::mcp_schema::breaks(&json(&old)?, &json(&new)?)
-            }
-            _ => Vec::new(),
-        },
+        schema_changes,
+        parameter_changes,
     })
 }
 

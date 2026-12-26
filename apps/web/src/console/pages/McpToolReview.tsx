@@ -2,10 +2,11 @@
 // hints are shown. The table says it in one quiet line; the window it opens shows what changed and takes the decision.
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import type { McpServer, McpServerTool } from "@locksmith/control-plane-client";
 import { diffWordsWithSpace } from "diff";
-import { ArrowRight, PencilLine, Search, Trash2 } from "lucide-react";
+import { Asterisk, Circle, CircleDashed, Minus, PencilLine, Plus, Search, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { ServerLogo } from "./mcp-logo";
@@ -48,15 +49,37 @@ export function OperationBadge({ operation }: { operation: Operation }) {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="grid gap-2">
-      <h3 className="text-sm font-medium">{title}</h3>
+      <h3 className="m-0! text-sm font-medium">{title}</h3>
       {children}
     </section>
   );
 }
 
-const BOX = "rounded-lg border border-border bg-background px-3 py-2.5 leading-relaxed";
+const BOX = "m-0 rounded-xl border border-border bg-card px-4 py-2.5 leading-relaxed";
 const REMOVED = "rounded-sm bg-(--destructive-weak) text-(--destructive-text)";
 const ADDED = "rounded-sm bg-(--success-weak) text-(--success-text) no-underline";
+
+const MARKS = {
+  added: { icon: Plus, label: "Added", tone: "bg-(--success-weak) text-(--success-text)" },
+  removed: { icon: Minus, label: "Removed", tone: "bg-(--destructive-weak) text-(--destructive-text)" },
+  changed: { icon: Circle, label: "Changed", tone: "bg-muted text-muted-foreground" },
+} as const;
+type Change = keyof typeof MARKS;
+
+/** A green plus for what came, a red minus for what went. */
+function ChangeMark({ change }: { change: Change }) {
+  const { icon: Mark, label, tone } = MARKS[change];
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      className={`inline-grid size-5 shrink-0 place-items-center rounded-sm ${tone}`}
+    >
+      <Mark aria-hidden strokeWidth={2.5} className={change === "changed" ? "size-1.5 fill-current" : "size-3.5"} />
+    </span>
+  );
+}
 
 const REVERTED = "Changed, then changed back to what was reviewed.";
 
@@ -67,14 +90,14 @@ function DescriptionChange({ before, now }: { before: string | null; now: string
     return (
       <>
         <p className={BOX}>{now ?? "No description"}</p>
-        <p className="text-xs text-muted-foreground">The earlier description was not recorded.</p>
+        <p className="m-0 text-xs text-muted-foreground">The earlier description was not recorded.</p>
       </>
     );
   if (before === (now ?? ""))
     return (
       <>
         <p className={BOX}>{now || "No description"}</p>
-        <p className="text-xs text-muted-foreground">{REVERTED}</p>
+        <p className="m-0 text-xs text-muted-foreground">{REVERTED}</p>
       </>
     );
   const parts = diffWordsWithSpace(before, now ?? "");
@@ -83,8 +106,14 @@ function DescriptionChange({ before, now }: { before: string | null; now: string
   if (kept < Math.min(before.length, (now ?? "").length) / 2)
     return (
       <div className={`grid gap-2 ${BOX}`}>
-        <del className={`${REMOVED} px-1`}>{before}</del>
-        <ins className={`${ADDED} px-1`}>{now || "No description"}</ins>
+        <div className="flex items-baseline gap-2">
+          <ChangeMark change="removed" />
+          <del className={`${REMOVED} px-1`}>{before}</del>
+        </div>
+        <div className="flex items-baseline gap-2">
+          <ChangeMark change="added" />
+          <ins className={`${ADDED} px-1`}>{now || "No description"}</ins>
+        </div>
       </div>
     );
   return (
@@ -106,28 +135,112 @@ function DescriptionChange({ before, now }: { before: string | null; now: string
   );
 }
 
-function Lines({ rows }: { rows: { name: string; mono?: boolean; value: ReactNode }[] }) {
+const HEAD = "bg-muted/50 py-2!";
+
+type Row = { name: string; mono?: boolean; change: Change; detail?: string; before?: ReactNode; now?: ReactNode };
+
+const NONE = (
+  <span className="text-muted-foreground">
+    <span aria-hidden>–</span>
+    <span className="sr-only">None</span>
+  </span>
+);
+
+type Group = { title: string; rows: Row[] };
+
+/** What changed, before and now, in one table so the columns line up from the first group to the last. */
+function Compare({ groups }: { groups: Group[] }) {
   return (
-    <ul className="m-0 grid list-none divide-y divide-border rounded-lg border border-border bg-background p-0">
-      {rows.map((r, i) => (
-        // One parameter can have several lines, so its name is no key.
-        <li key={i} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2">
-          <span className={r.mono ? "mono text-xs [overflow-wrap:anywhere]" : undefined}>{r.name}</span>
-          <span className="flex items-center gap-2 text-muted-foreground">{r.value}</span>
-        </li>
-      ))}
-    </ul>
+    // The table scrolls sideways by itself, which would let the window squash it: this keeps its full height.
+    <div>
+      <Table aria-label="What changed" className="table-fixed">
+        <TableHeader>
+          <TableRow>
+            <TableHead className={HEAD}>{groups[0]?.title}</TableHead>
+            <TableHead className={`hidden w-32 sm:table-cell ${HEAD}`}>Before</TableHead>
+            <TableHead className={`w-28 sm:w-32 ${HEAD}`}>Now</TableHead>
+          </TableRow>
+        </TableHeader>
+        {groups.map((g, at) => (
+          <TableBody key={g.title}>
+            {at > 0 && (
+              <TableRow>
+                <TableHead scope="rowgroup" colSpan={3} className={`border-t border-border ${HEAD}`}>
+                  {g.title}
+                </TableHead>
+              </TableRow>
+            )}
+            {g.rows.map((r, i) => (
+              // Rows never move while the window is open, and two shortened names can be the same.
+              <TableRow key={i}>
+                <TableCell className="py-1.5! whitespace-normal" colSpan={r.before || r.now ? undefined : 3}>
+                  <span className="flex items-center gap-2.5">
+                    <ChangeMark change={r.change} />
+                    <span className="grid min-w-0">
+                      <span
+                        className={`[overflow-wrap:anywhere] ${r.mono ? "mono text-xs" : ""} ${r.change === "removed" ? "text-muted-foreground line-through" : ""}`}
+                      >
+                        {r.name}
+                      </span>
+                      {r.detail && <span className="text-xs text-muted-foreground">{r.detail}</span>}
+                    </span>
+                  </span>
+                </TableCell>
+                {(r.before || r.now) && (
+                  <>
+                    <TableCell className="hidden py-1.5! text-muted-foreground sm:table-cell">
+                      {r.before ?? NONE}
+                    </TableCell>
+                    <TableCell className="py-1.5!">
+                      {r.now ?? NONE}
+                      {/* A phone has no room for the column. */}
+                      {r.before && (
+                        <span className="flex items-center gap-1 text-xs text-muted-foreground sm:hidden">
+                          was {r.before}
+                        </span>
+                      )}
+                    </TableCell>
+                  </>
+                )}
+              </TableRow>
+            ))}
+          </TableBody>
+        ))}
+      </Table>
+    </div>
   );
 }
 
-/** The parameter and what happened to it, from the API's `path: now required` line. */
-const parameterLine = (line: string) => {
-  const cut = line.lastIndexOf(": ");
-  // A line that names no parameter is a sentence of its own.
-  if (cut < 0) return { name: line.charAt(0).toUpperCase() + line.slice(1), value: null };
-  const what = line.slice(cut + 2);
-  return { name: line.slice(0, cut), mono: true, value: what.charAt(0).toUpperCase() + what.slice(1) };
-};
+/** Whether a call must send the parameter: an amber star, or a quiet dashed ring when it may be left out. */
+function Requirement({ required }: { required: boolean }) {
+  const Mark = required ? Asterisk : CircleDashed;
+  return (
+    <span className={`flex items-center gap-1.5 ${required ? "text-(--warning-text)" : "text-muted-foreground"}`}>
+      <Mark aria-hidden className="size-3.5 shrink-0" />
+      {required ? "Required" : "Optional"}
+    </span>
+  );
+}
+
+/** A detail that starts with a parameter's path keeps the server's own letters: `owner` and `Owner` are two names. */
+const sentence = (text: string) => (text.includes(": ") ? text : text.charAt(0).toUpperCase() + text.slice(1));
+
+/** One changed parameter: came, went or changed, what else is different, and whether a call must send it. */
+function parameterRow(c: McpServerTool["parameter_changes"][number]): Row {
+  const details = c.details.map(sentence).join(", ");
+  // A change to the parameters as a whole is a sentence of its own.
+  if (c.name === null) return { name: details || "Other rules accept more than before", change: "changed" };
+  return {
+    name: c.name,
+    mono: true,
+    change: c.change,
+    // A change that is neither stricter nor about being required only accepts more.
+    detail:
+      details || (c.change === "changed" && c.required === c.was_required ? "Accepts more than before" : undefined),
+    before: c.was_required === null ? undefined : <Requirement required={c.was_required} />,
+    now: c.required === null ? undefined : <Requirement required={c.required} />,
+  };
+}
 
 /** A changed tool: the conflict with the server's hints if there is one, what changed, and the one decision to take. */
 export function ToolReview({
@@ -154,7 +267,15 @@ export function ToolReview({
 }) {
   const [picked, setPicked] = useState<Operation | null>(operationOf(t));
   const changes = changesSinceReview(t);
-  const hints = hintChanges(t);
+  const changed: Group[] = [];
+  if (changes.includes("schema")) changed.push({ title: "Parameters", rows: t.parameter_changes.map(parameterRow) });
+  if (changes.includes("hints"))
+    changed.push({
+      title: "Server hints",
+      rows: hintChanges(t).map((h) => ({ name: h.label, change: "changed", before: h.before, now: h.now })),
+    });
+  const groups = changed.filter((g) => g.rows.length > 0);
+  const reverted = changed.filter((g) => g.rows.length === 0).map((g) => g.title);
   const above = hintsAbove(t);
   const current = operationOf(t);
   return (
@@ -163,43 +284,22 @@ export function ToolReview({
         icon={<ServerLogo catalogKey={server.catalog_key} icon={server.icon} name={server.display_name} size={20} />}
       >
         <ModalTitle className="mono">{skillName(t)}</ModalTitle>
-        <ModalDescription>{status}</ModalDescription>
+        <ModalDescription>
+          {status}. {reviewed ? `Last reviewed by ${reviewed}` : "Nobody has reviewed this yet"}.
+        </ModalDescription>
       </ModalHeader>
-      <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-6 pb-2">
+      <ModalBody className="grid grid-cols-[minmax(0,1fr)] content-start gap-5 pb-2">
         {changes.includes("description") && (
           <Section title="Description">
             <DescriptionChange before={t.previous_description} now={t.description} />
           </Section>
         )}
-        {changes.includes("schema") && (
-          <Section title="Parameters">
-            {t.schema_changes.length === 0 ? (
-              <p className={BOX}>Changed in a way that may refuse calls</p>
-            ) : (
-              <Lines rows={t.schema_changes.map(parameterLine)} />
-            )}
+        {groups.length > 0 && <Compare groups={groups} />}
+        {reverted.map((title) => (
+          <Section key={title} title={title}>
+            <p className={BOX}>{REVERTED}</p>
           </Section>
-        )}
-        {changes.includes("hints") && (
-          <Section title="Server hints">
-            {hints.length === 0 ? (
-              <p className={BOX}>{REVERTED}</p>
-            ) : (
-              <Lines
-                rows={hints.map((h) => ({
-                  name: h.label,
-                  value: (
-                    <>
-                      {h.before}
-                      <ArrowRight aria-label="to" className="size-3.5" />
-                      <span className="font-medium text-foreground">{h.now}</span>
-                    </>
-                  ),
-                }))}
-              />
-            )}
-          </Section>
-        )}
+        ))}
         <Section title="Operation">
           {admin ? (
             <ToggleGroup
@@ -221,14 +321,11 @@ export function ToolReview({
             <span className="text-muted-foreground">Not set</span>
           )}
           {above && current && (
-            <p className="text-muted-foreground">
+            <p className="m-0 text-muted-foreground">
               Reviewed as {operationLabel(current)}, but the server marks it as{" "}
               <span className="font-medium text-foreground">{operationLabel(above)}</span>.
             </p>
           )}
-          <p className="text-xs text-muted-foreground">
-            {reviewed ? `Last reviewed by ${reviewed}` : "Nobody has reviewed this yet"}
-          </p>
         </Section>
       </ModalBody>
       <ModalFooter className="flex-wrap">

@@ -104,6 +104,10 @@ test('console text says "user", never "person" or "people"', () => {
 });
 
 // A field that must be filled in has a star (`required` on its label), and nothing says "optional".
+// One place is no field: the review of an MCP tool says of each of the tool's own parameters that it is Required or
+// Optional.
+const TOOL_PARAMETER = /^pages\/McpToolReview\.tsx:\d+: Optional$/;
+
 test('no field says "optional"', () => {
-  expect(hits(OPTIONAL)).toEqual([]);
+  expect(hits(OPTIONAL).filter((h) => !TOOL_PARAMETER.test(h))).toEqual([]);
 });

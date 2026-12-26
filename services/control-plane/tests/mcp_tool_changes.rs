@@ -124,6 +124,13 @@ async fn a_breaking_schema_and_a_changed_or_added_hint_hold_calls_until_a_review
         t["schema_changes"],
         json!(["page: removed", "repo: now required"])
     );
+    assert_eq!(
+        t["parameter_changes"],
+        json!([
+            { "name": "page", "change": "removed", "required": null, "was_required": false, "details": [] },
+            { "name": "repo", "change": "added", "required": true, "was_required": null, "details": [] },
+        ])
+    );
     assert_eq!(t["risk"], "read", "the review stays on the tool");
     assert_ne!(t["reviewed_at"], Value::Null);
     // Going back is no way around the review.

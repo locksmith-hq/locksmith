@@ -8,7 +8,9 @@
 use std::collections::BTreeSet;
 
 use ls_mcp_server::upstream::visible;
+use serde::Serialize;
 use serde_json::{Map, Value};
+use utoipa::ToSchema;
 
 /// Most differences listed; the rest are only counted as a break.
 pub const MAX_LISTED: usize = 20;
@@ -31,6 +33,129 @@ pub fn breaks(old: &Value, new: &Value) -> Vec<String> {
     found.0
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ParameterChangeKind {
+    Added,
+    Removed,
+    Changed,
+}
+
+/// One parameter of a tool that differs from what a review last saw.
+#[derive(Debug, PartialEq, Eq, Serialize, ToSchema)]
+pub struct McpParameterChange {
+    /// The parameter's name, the server's own: untrusted, shown as plain text. `null` when the change is to the
+    /// parameters as a whole.
+    #[schema(required = true)]
+    pub name: Option<String>,
+    pub change: ParameterChangeKind,
+    /// Whether a call must send it now; `null` for a removed one and for the parameters as a whole.
+    #[schema(required = true)]
+    pub required: Option<bool>,
+    /// Whether a call had to send it before; `null` for an added one and for the parameters as a whole.
+    #[schema(required = true)]
+    pub was_required: Option<bool>,
+    /// What else can refuse a call that worked, in plain words (`now integer`). Empty for a change that is only about
+    /// being required, or that only accepts more.
+    pub details: Vec<String>,
+}
+
+/// Every parameter that differs between `old` and `new`, also one that breaks no call, so a review sees the whole
+/// change. At most [`MAX_LISTED`], those that can refuse a call first.
+pub fn parameter_changes(old: &Value, new: &Value) -> Vec<McpParameterChange> {
+    if old == new {
+        return Vec::new();
+    }
+    let whole = |details| McpParameterChange {
+        name: None,
+        change: ParameterChangeKind::Changed,
+        required: None,
+        was_required: None,
+        details,
+    };
+    let (Some(old_map), Some(new_map)) = (object(old), object(new)) else {
+        return vec![whole(breaks(old, new))];
+    };
+    if old_map.contains_key(DIGEST) || new_map.contains_key(DIGEST) {
+        return vec![whole(breaks(old, new))];
+    }
+    let none = Map::new();
+    let of = |m: &Map<String, Value>| {
+        m.get("properties")
+            .and_then(Value::as_object)
+            .unwrap_or(&none)
+            .clone()
+    };
+    let (was, is) = (of(&old_map), of(&new_map));
+    let (was_required, required) = (
+        strings(old_map.get("required")),
+        strings(new_map.get("required")),
+    );
+    let names: BTreeSet<&String> = was.keys().chain(is.keys()).collect();
+    let mut changes: Vec<McpParameterChange> = Vec::new();
+    for name in &names {
+        let (before, now) = (was.get(*name), is.get(*name));
+        let (must_before, must_now) = (was_required.contains(*name), required.contains(*name));
+        if before == now && must_before == must_now {
+            continue;
+        }
+        let mut details = Found(Vec::new());
+        if let (Some(before), Some(now)) = (before, now) {
+            schema(before, now, "", &mut details);
+        }
+        changes.push(McpParameterChange {
+            name: Some(plain(name).chars().take(MAX_PATH).collect()),
+            change: match (before, now) {
+                (None, _) => ParameterChangeKind::Added,
+                (_, None) => ParameterChangeKind::Removed,
+                _ => ParameterChangeKind::Changed,
+            },
+            required: now.map(|_| must_now),
+            was_required: before.map(|_| must_before),
+            details: details.0,
+        });
+    }
+    // What is left: rules for the parameters together, and required names that no property describes.
+    let rest = |m: &Map<String, Value>, required: &BTreeSet<String>| {
+        let mut m = m.clone();
+        m.remove("properties");
+        let undescribed: Vec<Value> = required
+            .iter()
+            .filter(|n| !names.contains(n))
+            .map(|n| n.as_str().into())
+            .collect();
+        m.insert("required".to_owned(), undescribed.into());
+        m
+    };
+    let (rest_old, rest_new) = (rest(&old_map, &was_required), rest(&new_map, &required));
+    if rest_old != rest_new {
+        let mut others = Found(Vec::new());
+        schema(
+            &Value::Object(rest_old),
+            &Value::Object(rest_new),
+            "",
+            &mut others,
+        );
+        // Without details it only accepts more, which is still a change: an empty list means there is none.
+        changes.push(whole(others.0));
+    }
+    let harmless = |c: &McpParameterChange| {
+        c.change != ParameterChangeKind::Removed
+            && c.details.is_empty()
+            && (c.required != Some(true) || c.was_required == Some(true))
+    };
+    changes.sort_by_key(harmless);
+    changes.truncate(MAX_LISTED);
+    changes
+}
+
+/// Names, and types in a difference, come from the server: one line of plain text that hides nothing, whatever they
+/// hold.
+fn plain(text: &str) -> String {
+    let line: String = text.chars().filter(|c| !c.is_control()).collect();
+    visible(&line)
+}
+
 struct Found(Vec<String>);
 
 impl Found {
@@ -38,12 +163,6 @@ impl Found {
         if self.0.len() >= MAX_LISTED {
             return;
         }
-        // Names, and types in `what`, come from the server: one line of plain text that hides nothing, whatever they
-        // hold.
-        let plain = |text: &str| {
-            let line: String = text.chars().filter(|c| !c.is_control()).collect();
-            visible(&line)
-        };
         let path: String = plain(path).chars().take(MAX_PATH).collect();
         let what = plain(what);
         self.0.push(if path.is_empty() {
@@ -234,6 +353,68 @@ mod tests {
 
     fn of(properties: Value, required: Value) -> Value {
         json!({ "type": "object", "properties": properties, "required": required })
+    }
+
+    #[test]
+    fn a_review_sees_each_parameter_that_changed_and_whether_it_is_required() {
+        let text = json!({ "type": "string" });
+        let old = of(
+            json!({ "kept": text, "gone": text, "strict": text, "eased": text, "typed": text }),
+            json!(["kept", "gone", "eased"]),
+        );
+        let new = of(
+            json!({ "kept": text, "strict": text, "eased": text, "typed": { "type": "integer" },
+                    "extra": text, "must\n": text }),
+            json!(["kept", "strict", "must\n"]),
+        );
+        let seen: Vec<_> = parameter_changes(&old, &new)
+            .into_iter()
+            .map(|c| {
+                (
+                    c.name.unwrap(),
+                    c.change,
+                    c.was_required,
+                    c.required,
+                    c.details,
+                )
+            })
+            .collect();
+        use ParameterChangeKind::{Added, Changed, Removed};
+        let row = |name: &str, change, was, is, details: &[&str]| {
+            let details: Vec<String> = details.iter().map(|d| (*d).to_owned()).collect();
+            (name.to_owned(), change, was, is, details)
+        };
+        // Those that can refuse a call come first.
+        assert_eq!(
+            seen,
+            [
+                row("gone", Removed, Some(true), None, &[]),
+                row("must", Added, None, Some(true), &[]),
+                row("strict", Changed, Some(false), Some(true), &[]),
+                row("typed", Changed, Some(false), Some(false), &["now integer"]),
+                row("eased", Changed, Some(true), Some(false), &[]),
+                row("extra", Added, None, Some(false), &[]),
+            ]
+        );
+        assert_eq!(parameter_changes(&old, &old), []);
+    }
+
+    #[test]
+    fn a_change_to_the_parameters_as_a_whole_names_none() {
+        let old = of(json!({ "a": {} }), json!([]));
+        let mut new = old.clone();
+        new["additionalProperties"] = json!(false);
+        let found = parameter_changes(&old, &new);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, None);
+        assert_eq!(found[0].details, ["*: no longer accepted"]);
+        let looser = parameter_changes(&new, &old);
+        assert_eq!(looser.len(), 1);
+        assert_eq!(looser[0].name, None);
+        assert!(looser[0].details.is_empty());
+        let large = parameter_changes(&old, &json!({ "$sha256": "x" }));
+        assert_eq!(large[0].name, None);
+        assert_eq!(large[0].details, ["the parameters changed"]);
     }
 
     #[test]

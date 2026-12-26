@@ -8181,6 +8181,50 @@
         ],
         "type": "string"
       },
+      "McpParameterChange": {
+        "description": "One parameter of a tool that differs from what a review last saw.",
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/ParameterChangeKind"
+          },
+          "details": {
+            "description": "What else can refuse a call that worked, in plain words (`now integer`). Empty for a change that is only about\nbeing required, or that only accepts more.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "The parameter's name, the server's own: untrusted, shown as plain text. `null` when the change is to the\nparameters as a whole.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "required": {
+            "description": "Whether a call must send it now; `null` for a removed one and for the parameters as a whole.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "was_required": {
+            "description": "Whether a call had to send it before; `null` for an added one and for the parameters as a whole.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "change",
+          "required",
+          "was_required",
+          "details"
+        ],
+        "type": "object"
+      },
       "McpProbe": {
         "properties": {
           "catalog_key": {
@@ -9052,6 +9096,13 @@
           "name": {
             "type": "string"
           },
+          "parameter_changes": {
+            "description": "Every parameter that differs from what a review last saw, also one that refuses no call, at most 20, those that\ncan refuse a call first. Empty unless `schema_changed_at` is set.",
+            "items": {
+              "$ref": "#/components/schemas/McpParameterChange"
+            },
+            "type": "array"
+          },
           "previous_description": {
             "description": "What the description said before the server changed it (see `changed_at`), so a review can show the old text\nnext to the new. Further changes before anyone reviews it keep this text, so it stays the last text a review\nsaw (or the first the gateway saw). The server's own words: untrusted, shown as plain text. `null` when it\nnever changed, or when the gateway had not sent the text before the change.",
             "type": [
@@ -9134,6 +9185,7 @@
           "hints_changed_at",
           "schema_changed_at",
           "schema_changes",
+          "parameter_changes",
           "changed_at"
         ],
         "type": "object"
@@ -13598,6 +13650,14 @@
           "items"
         ],
         "type": "object"
+      },
+      "ParameterChangeKind": {
+        "enum": [
+          "added",
+          "removed",
+          "changed"
+        ],
+        "type": "string"
       },
       "PasswordResetDone": {
         "additionalProperties": false,

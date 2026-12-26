@@ -26,7 +26,7 @@ const SAMPLE: WorkspaceExportView = {
 
 const ENDED: Record<Exclude<WorkspaceExportView["state"], "waiting">, [title: string, body: string]> = {
   approved: ["Export approved", "The command is writing the file. Delete that file as soon as you have used it."],
-  denied: ["Export denied", "The command was given no value."],
+  denied: ["Export declined", "The command was given no value."],
   expired: ["Export expired", "It was not approved in time, or a newer one took its place. Run the command again."],
 };
 
@@ -128,7 +128,7 @@ export function ExportRequest({ org, id, workspace }: { org: string; id: string;
         )}
         <div className="flex justify-end gap-2">
           <Button variant="outline" disabled={busy !== null} onClick={() => void decide(false)}>
-            {busy === "deny" ? "Denying" : "Deny"}
+            {busy === "deny" ? "Declining" : "Decline"}
           </Button>
           <Button disabled={busy !== null} onClick={() => void decide(true)}>
             {busy === "approve" ? "Approving" : "Approve export"}

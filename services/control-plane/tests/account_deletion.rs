@@ -597,3 +597,64 @@ async fn the_sign_in_is_removed_at_the_issuer_and_a_failure_there_is_not_taken_f
     let company = sign_in("https://login.company.test", "here");
     assert_eq!(admin.remove(&company).await, Ok(()));
 }
+
+/// A paid build can keep a workspace from being deleted, such as one others are linked to: neither its owner nor the
+/// deletion of its last member's account removes it, and the owner reads why.
+#[tokio::test]
+async fn a_workspace_the_build_keeps_is_not_deleted() {
+    let (w, ..) = world().await;
+    w.person("alice").await;
+    let team = team(&w, &[]).await;
+    let id = w.public_id("orgs", team).await;
+    let mut owner = w.pg.admin().await;
+    sql::query("SET ROLE locksmith_owner")
+        .execute(&mut owner)
+        .await
+        .unwrap();
+    sql::query(
+        "CREATE OR REPLACE FUNCTION workspace_deletion_blocked() RETURNS text \
+         LANGUAGE sql STABLE AS $$ SELECT 'Unlink its linked workspaces first.'::text $$",
+    )
+    .execute(&mut owner)
+    .await
+    .unwrap();
+    drop(owner);
+    let refused = w
+        .as_("alice")
+        .org(team)
+        .delete(&format!("/v1/orgs/{id}"))
+        .await
+        .expect(StatusCode::CONFLICT);
+    assert_eq!(
+        refused.body["detail"],
+        "Unlink its linked workspaces first."
+    );
+    let preview = w
+        .as_("alice")
+        .get("/v1/me/deletion")
+        .await
+        .expect(StatusCode::OK);
+    let kept = preview.body["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(kept["outcome"], "kept");
+    assert_eq!(kept["reason"], "Unlink its linked workspaces first.");
+    let refused = delete_account(&w, "alice")
+        .await
+        .expect(StatusCode::CONFLICT);
+    let named = format!(
+        "{}: Unlink its linked workspaces first.",
+        kept["name"].as_str().unwrap()
+    );
+    let detail = refused.body["detail"].as_str().unwrap();
+    assert!(detail.contains(&named), "{detail}");
+    w.as_("alice")
+        .org(team)
+        .get("/v1/orgs/current")
+        .await
+        .expect(StatusCode::OK);
+}

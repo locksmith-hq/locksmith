@@ -952,6 +952,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "approval_policies",
         include_str!("../migrations/0192_approval_policies.sql"),
     ),
+    (
+        193,
+        "linked_workspaces",
+        include_str!("../migrations/0193_linked_workspaces.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

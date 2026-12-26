@@ -445,3 +445,22 @@ test("a page a paid build adds sits after the page it names, for whoever opens o
   expect(labels("secrets", { project: undefined, ...has("secrets-lobby/reports") })).toContain("Reports");
   expect(labels("secrets", { project: undefined, ...has("secrets/reports") })).not.toContain("Reports");
 });
+
+test("a page a paid build adds to Administration has an address of its own there", () => {
+  const menu = [
+    {
+      product: "workspace",
+      after: "members",
+      id: "reports",
+      label: "Reports",
+      icon: "doc" as const,
+      tabs: [["reports", "All reports"]] as [string, string][],
+    },
+  ];
+  const pages = (over?: Partial<NavInput>) => navModel(input({ menu, ...over })).workspace.pages.map((p) => p.label);
+  const at = pages().indexOf("Reports");
+  expect(pages()[at - 1]).toBe("User Management");
+  expect(where("reports/r-1", { menu })).toEqual(["Administration", "Reports", "All reports"]);
+  expect(pages({ hasPage: (key) => key !== "hub/reports" })).not.toContain("Reports");
+  expect(pages({ opensPaid: (key) => key !== "hub/reports" })).not.toContain("Reports");
+});

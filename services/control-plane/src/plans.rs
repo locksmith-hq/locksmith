@@ -43,6 +43,8 @@ pub enum Source {
     Assigned,
     Trial,
     Billing,
+    /// Another workspace's plan, which this one is linked to.
+    Linked,
 }
 
 /// One entry per limit key. Null is unlimited.
@@ -80,6 +82,9 @@ pub struct Limits {
     /// Repositories scanned for secrets.
     #[schema(required = true)]
     pub scan_repositories: Option<i64>,
+    /// Workspaces linked to this one (counted by the paid build, which has them).
+    #[schema(required = true)]
+    pub linked_workspaces: Option<i64>,
 }
 
 impl Limits {
@@ -99,6 +104,7 @@ impl Limits {
             Limit::SsoConnections => self.sso_connections,
             Limit::RestoreDays => self.restore_days,
             Limit::ScanRepositories => self.scan_repositories,
+            Limit::LinkedWorkspaces => self.linked_workspaces,
         }
     }
 
@@ -118,6 +124,7 @@ impl Limits {
             Limit::SsoConnections => &mut self.sso_connections,
             Limit::RestoreDays => &mut self.restore_days,
             Limit::ScanRepositories => &mut self.scan_repositories,
+            Limit::LinkedWorkspaces => &mut self.linked_workspaces,
         }
     }
 
@@ -264,6 +271,7 @@ pub async fn read(c: &mut PgConnection, org_id: Uuid) -> Result<Entitlements, Ap
         None => Source::Default,
         Some("trial") => Source::Trial,
         Some("billing") => Source::Billing,
+        Some("linked") => Source::Linked,
         Some(_) => Source::Assigned,
     };
     let seats: Option<i32> = row.try_get("seats")?;
@@ -414,6 +422,7 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
             "days of project history to restore",
         ),
         Limit::ScanRepositories => ("scanned repository", "scanned repositories"),
+        Limit::LinkedWorkspaces => ("linked workspace", "linked workspaces"),
     };
     let noun = if max == 1 { one } else { many };
     // Users and open invites share the limit, and a licence's limit can be above its seats (the
@@ -436,21 +445,54 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
 /// Refuses creating one more of `what` when the plan's limit would be passed: `403
 /// plan-limit`. Unlimited answers at once without counting. Two creates in the same workspace
 /// wait for each other here (a transaction-scoped advisory lock), so they cannot both take the
-/// last free place.
+/// last free place. Neither can two workspaces that share their seats.
 pub async fn room(c: &mut PgConnection, org_id: Uuid, what: Counted) -> Result<(), ApiError> {
+    room_or_seat(c, org_id, what, None).await
+}
+
+/// [`room`] for one more user, by email. A user who already has a seat in a workspace that shares its seats with this
+/// one takes no other, so they are let in even when every seat is taken.
+pub async fn room_for_user(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    email: &str,
+) -> Result<(), ApiError> {
+    room_or_seat(c, org_id, Counted::Users, Some(email)).await
+}
+
+async fn room_or_seat(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    what: Counted,
+    email: Option<&str>,
+) -> Result<(), ApiError> {
     let plan = read(&mut *c, org_id).await?;
     let limit = what.limit();
     let Some(max) = plan.limits.get(limit) else {
         return Ok(());
     };
-    sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(format!("plan-limit:{org_id}:{}", limit.key()))
-        .execute(&mut *c)
-        .await?;
-    if used(c, what).await? + 1 > max {
-        return Err(over(&plan.plan, limit, max));
+    // Users wait on the workspace whose seats this one uses; everything else on this one.
+    sql::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended( \
+           'plan-limit:' || CASE WHEN $2 = 'users' THEN seat_pool() ELSE $1 END || ':' || $2, 0))",
+    )
+    .bind(org_id)
+    .bind(limit.key())
+    .execute(&mut *c)
+    .await?;
+    if used(c, what).await? < max {
+        return Ok(());
     }
-    Ok(())
+    if let Some(email) = email {
+        let held: bool = sql::query_scalar("SELECT seat_already_held($1)")
+            .bind(email)
+            .fetch_one(&mut *c)
+            .await?;
+        if held {
+            return Ok(());
+        }
+    }
+    Err(over(&plan.plan, limit, max))
 }
 
 #[cfg(test)]

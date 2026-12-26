@@ -34,7 +34,7 @@ use crate::db::bind_org;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::invite_token::{InviteToken, PresentedInvite, TokenHash};
 use crate::notify::told;
-use crate::plans::{self, Counted};
+use crate::plans;
 use crate::problem::{ApiError, Kind};
 use crate::project_access::{Access, Caller, InviteAccess, InviteProjectRole, ProjectRole};
 use crate::public_id::Kind as PublicKind;
@@ -369,6 +369,15 @@ pub fn above(target: OrgRole) -> Permission {
         OrgRole::Owner => Permission::OwnersManage,
         OrgRole::Admin | OrgRole::Member => Permission::MembersRoles,
     }
+}
+
+/// `address` as an invite keeps it, trimmed and lower case, or `400`.
+pub(crate) fn clean_email(address: &str) -> Result<String, ApiError> {
+    let email = address.trim().to_lowercase();
+    if email.chars().count() > MAX_EMAIL_CHARS || !is_email(&email) {
+        return Err(ApiError::validation("invalid field: email"));
+    }
+    Ok(email)
 }
 
 /// An address as zod's `z.email()` accepted it, so an invite made before and after the move to
@@ -835,10 +844,7 @@ pub(crate) async fn make_invite(
     session: Option<&HumanSession>,
     input: NewInvite,
 ) -> Result<InviteCreated, ApiError> {
-    let email = input.email.trim().to_lowercase();
-    if email.chars().count() > MAX_EMAIL_CHARS || !is_email(&email) {
-        return Err(ApiError::validation("invalid field: email"));
-    }
+    let email = clean_email(&input.email)?;
     let me = org.require_user(Permission::MembersInvite)?;
     // Inviting someone into a role above member gives that role, so it takes the permission to give it.
     match input.role {
@@ -849,8 +855,6 @@ pub(crate) async fn make_invite(
     if input.role != OrgRole::Member {
         second_step::require_step_up(state, session.ok_or_else(ApiError::forbidden)?).await?;
     }
-    let (token, token_hash) =
-        InviteToken::mint().ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
     let org_id = org.org_id;
     let role = input.role;
     let policy = state.sign_in_policy();
@@ -875,7 +879,7 @@ pub(crate) async fn make_invite(
         }
     }
     let (groups, projects) = (input.groups, input.projects);
-    let invite = state
+    let opened = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
@@ -885,61 +889,91 @@ pub(crate) async fn make_invite(
                 } else {
                     InviteAccess::default()
                 };
-                // One open invite per address, and none for a member: a second one would only
-                // be a second seat and a second row for the same person.
-                let taken = sql::query(
+                open_invite(c, &policy, org_id, me, &email, role, &access).await
+            })
+        })
+        .await?;
+    Ok(opened.send(state).await)
+}
+
+/// An invite written and not yet mailed. No `Debug`: it carries the token.
+pub(crate) struct OpenedInvite {
+    invite: Invite,
+    token: InviteToken,
+    from: InviteFrom,
+}
+
+/// Writes an invite of `email` to the bound workspace, from `me`: `409` when the address is a member, is invited already
+/// or may not be invited, `403 plan-limit` when there is no room, `429` past the daily cap. The caller has checked who
+/// may do it and the address ([`clean_email`]), and mails it after the commit ([`OpenedInvite::send`]).
+pub(crate) async fn open_invite(
+    c: &mut PgConnection,
+    policy: &std::sync::Arc<dyn crate::sign_in_policy::SignInPolicy>,
+    org_id: Uuid,
+    me: Uuid,
+    email: &str,
+    role: OrgRole,
+    access: &InviteAccess,
+) -> Result<OpenedInvite, ApiError> {
+    let (token, token_hash) =
+        InviteToken::mint().ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
+    // One open invite per address, and none for a member: a second one would only
+    // be a second seat and a second row for the same person.
+    let taken = sql::query(
                     "SELECT EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id \
                        WHERE m.org_id = $1 AND lower(u.email) = $2) AS member, \
                      EXISTS (SELECT 1 FROM invites WHERE org_id = $1 AND lower(email) = $2 \
                        AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()) AS invited",
                 )
                 .bind(org_id)
-                .bind(&email)
+                .bind(email)
                 .fetch_one(&mut *c)
                 .await?;
-                if taken.try_get::<bool, _>("member")? {
-                    return Err(ApiError::conflict("this address is already a member"));
-                }
-                if taken.try_get::<bool, _>("invited")? {
-                    return Err(ApiError::conflict(
-                        "this address already has an open invite",
-                    ));
-                }
-                // A paid build refuses addresses a company's directory manages (they join by single sign-on).
-                if let Some(why) = policy.invite_refusal(c, org_id, &email).await? {
-                    return Err(ApiError::conflict(why));
-                }
-                // An expired invite no longer holds the address: it is revoked, so the new one may take its
-                // place (the database keeps one open invite per address, migration 0091).
-                sql::query(
-                    "UPDATE invites SET revoked_at = now() WHERE org_id = $1 AND email = $2 \
+    if taken.try_get::<bool, _>("member")? {
+        return Err(ApiError::conflict("this address is already a member"));
+    }
+    if taken.try_get::<bool, _>("invited")? {
+        return Err(ApiError::conflict(
+            "this address already has an open invite",
+        ));
+    }
+    // A paid build refuses addresses a company's directory manages (they join by single sign-on).
+    if let Some(why) = policy.invite_refusal(c, org_id, email).await? {
+        return Err(ApiError::conflict(why));
+    }
+    // An expired invite no longer holds the address: it is revoked, so the new one may take its
+    // place (the database keeps one open invite per address, migration 0091).
+    sql::query(
+        "UPDATE invites SET revoked_at = now() WHERE org_id = $1 AND email = $2 \
                      AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at <= now()",
-                )
-                .bind(org_id)
-                .bind(&email)
-                .execute(&mut *c)
-                .await?;
-                // Each invite may send an email: a workspace makes at most so many a day, revoked ones included. One
-                // invite of the workspace at a time counts and inserts, so concurrent requests cannot pass the cap.
-                sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-                    .bind(format!("invites-per-day:{org_id}"))
-                    .execute(&mut *c)
-                    .await?;
-                let lately: i64 = sql::query_scalar(
-                    "SELECT count(*) FROM invites WHERE org_id = $1 AND created_at > now() - interval '1 day'",
-                )
-                .bind(org_id)
-                .fetch_one(&mut *c)
-                .await?;
-                if lately >= MAX_INVITES_PER_DAY {
-                    return Err(ApiError::new(
-                        Kind::TooManyRequests,
-                        format!("a workspace can send at most {MAX_INVITES_PER_DAY} invites a day; try again tomorrow"),
-                    ));
-                }
-                // An open invite holds a place: accepting it later is never refused.
-                plans::room(c, org_id, Counted::Users).await?;
-                let row = sql::query(concat!(
+    )
+    .bind(org_id)
+    .bind(email)
+    .execute(&mut *c)
+    .await?;
+    // Each invite may send an email: a workspace makes at most so many a day, revoked ones included. One
+    // invite of the workspace at a time counts and inserts, so concurrent requests cannot pass the cap.
+    sql::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("invites-per-day:{org_id}"))
+        .execute(&mut *c)
+        .await?;
+    let lately: i64 = sql::query_scalar(
+        "SELECT count(*) FROM invites WHERE org_id = $1 AND created_at > now() - interval '1 day'",
+    )
+    .bind(org_id)
+    .fetch_one(&mut *c)
+    .await?;
+    if lately >= MAX_INVITES_PER_DAY {
+        return Err(ApiError::new(
+            Kind::TooManyRequests,
+            format!(
+                "a workspace can send at most {MAX_INVITES_PER_DAY} invites a day; try again tomorrow"
+            ),
+        ));
+    }
+    // An open invite holds a place: accepting it later is never refused.
+    plans::room_for_user(c, org_id, email).await?;
+    let row = sql::query(concat!(
                     "INSERT INTO invites (org_id, email, role, token_hash, invited_by, expires_at, access) \
                      VALUES ($1, $2, $3, $4, $5, now() + interval '7 days', $6::text::jsonb) RETURNING ",
                     invite_cols!()
@@ -949,7 +983,7 @@ pub(crate) async fn make_invite(
                 .bind(role.as_str())
                 .bind(token_hash.as_slice())
                 .bind(me)
-                .bind(serde_json::to_string(&access).map_err(|_| ApiError::bare(Kind::Internal))?)
+                .bind(serde_json::to_string(access).map_err(|_| ApiError::bare(Kind::Internal))?)
                 .fetch_one(&mut *c)
                 .await
                 .map_err(|e| {
@@ -963,45 +997,58 @@ pub(crate) async fn make_invite(
                         e.into()
                     }
                 })?;
-                let invite = invite_from_row(&row)?;
-                let event = audit::member_invited(me, org_id, invite.key, role_text(role)?);
-                audit::append(c, org_id, &event).await?;
-                // Who invited, and to which workspace, for the email.
-                let from = sql::query(
-                    "SELECT o.name AS workspace, coalesce(nullif(u.display_name, ''), u.email) AS inviter \
+    let invite = invite_from_row(&row)?;
+    let event = audit::member_invited(me, org_id, invite.key, role_text(role)?);
+    audit::append(c, org_id, &event).await?;
+    // Who invited, and to which workspace, for the email.
+    let from = sql::query(
+        "SELECT o.name AS workspace, coalesce(nullif(u.display_name, ''), u.email) AS inviter \
                        FROM orgs o LEFT JOIN users u ON u.id = $2 WHERE o.id = $1",
-                )
-                .bind(org_id)
-                .bind(me)
-                .fetch_optional(&mut *c)
-                .await?;
-                let from = InviteFrom {
-                    workspace: from.as_ref().and_then(|r| r.try_get("workspace").ok()),
-                    inviter: from.as_ref().and_then(|r| r.try_get("inviter").ok()),
-                };
-                Ok::<_, ApiError>((invite, from))
-            })
-        })
-        .await?;
-    let (invite, from) = invite;
-    // A server that sends email mails the link too (the hosted service through its queue); the inviter can still pass
-    // it on, and does when no email went (T6 decision 4).
-    let mut emailed = false;
-    if let (Some(mailer), Some(console)) = (state.mailer().cloned(), state.emailed_console_url()) {
-        let mail = invite_mail(console, token.link_text(), &from)
-            .to(&invite.email, format!("invite-{}", invite.key));
-        match mailer.send(&mail).await {
-            Ok(()) => emailed = true,
-            Err(e) => {
-                tracing::warn!(error.type = e.code.as_str(), "invite email not sent");
-            }
-        }
-    }
-    Ok(InviteCreated {
+    )
+    .bind(org_id)
+    .bind(me)
+    .fetch_optional(&mut *c)
+    .await?;
+    let from = InviteFrom {
+        workspace: from.as_ref().and_then(|r| r.try_get("workspace").ok()),
+        inviter: from.as_ref().and_then(|r| r.try_get("inviter").ok()),
+    };
+    Ok(OpenedInvite {
         invite,
         token,
-        emailed,
+        from,
     })
+}
+
+impl OpenedInvite {
+    /// Mails the link where the server sends email.
+    pub(crate) async fn send(self, state: &AppState) -> InviteCreated {
+        let Self {
+            invite,
+            token,
+            from,
+        } = self;
+        // A server that sends email mails the link too (the hosted service through its queue); the inviter can still pass
+        // it on, and does when no email went (T6 decision 4).
+        let mut emailed = false;
+        if let (Some(mailer), Some(console)) =
+            (state.mailer().cloned(), state.emailed_console_url())
+        {
+            let mail = invite_mail(console, token.link_text(), &from)
+                .to(&invite.email, format!("invite-{}", invite.key));
+            match mailer.send(&mail).await {
+                Ok(()) => emailed = true,
+                Err(e) => {
+                    tracing::warn!(error.type = e.code.as_str(), "invite email not sent");
+                }
+            }
+        }
+        InviteCreated {
+            invite,
+            token,
+            emailed,
+        }
+    }
 }
 
 /// `GET /v1/orgs/current/invites`: every invite of the org, pending or not, ordered by id, for

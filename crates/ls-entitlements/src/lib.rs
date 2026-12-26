@@ -28,7 +28,7 @@ pub enum Feature {
     AuditStreaming,
     OwnKey,
     DedicatedDatabase,
-    SubOrganizations,
+    LinkedWorkspaces,
     /// Security watch (Team): decoy secrets, the alerts when one is touched or a person's sign-in codes are
     /// guessed, and the security page.
     SecurityWatch,
@@ -66,7 +66,7 @@ impl Feature {
         Feature::AuditStreaming,
         Feature::OwnKey,
         Feature::DedicatedDatabase,
-        Feature::SubOrganizations,
+        Feature::LinkedWorkspaces,
         Feature::SecurityWatch,
         Feature::SecurityResponse,
         Feature::McpApprovals,
@@ -93,7 +93,7 @@ impl Feature {
             Feature::AuditStreaming => "Audit log streaming",
             Feature::OwnKey => "Bring your own key",
             Feature::DedicatedDatabase => "Dedicated database",
-            Feature::SubOrganizations => "Sub-organizations",
+            Feature::LinkedWorkspaces => "Linked workspaces",
             Feature::SecurityWatch => "Security monitoring",
             Feature::SecurityResponse => "Security response",
             Feature::McpApprovals => "Approval of MCP server access",
@@ -121,7 +121,7 @@ impl Feature {
             Feature::AuditStreaming => "audit_streaming",
             Feature::OwnKey => "own_key",
             Feature::DedicatedDatabase => "dedicated_database",
-            Feature::SubOrganizations => "sub_organizations",
+            Feature::LinkedWorkspaces => "linked_workspaces",
             Feature::SecurityWatch => "security_watch",
             Feature::SecurityResponse => "security_response",
             Feature::McpApprovals => "mcp_approvals",
@@ -163,10 +163,12 @@ pub enum Limit {
     RestoreDays,
     /// Repositories scanned for secrets.
     ScanRepositories,
+    /// Workspaces linked to this one. The open build links none; the paid build counts them.
+    LinkedWorkspaces,
 }
 
 impl Limit {
-    pub const ALL: [Limit; 14] = [
+    pub const ALL: [Limit; 15] = [
         Limit::Users,
         Limit::Projects,
         Limit::EnvironmentsPerProject,
@@ -181,6 +183,7 @@ impl Limit {
         Limit::SsoConnections,
         Limit::RestoreDays,
         Limit::ScanRepositories,
+        Limit::LinkedWorkspaces,
     ];
 
     pub fn key(self) -> &'static str {
@@ -199,6 +202,7 @@ impl Limit {
             Limit::SsoConnections => "sso_connections",
             Limit::RestoreDays => "restore_days",
             Limit::ScanRepositories => "scan_repositories",
+            Limit::LinkedWorkspaces => "linked_workspaces",
         }
     }
 

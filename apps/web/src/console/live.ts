@@ -2194,8 +2194,9 @@ export async function accountEvents(
 export interface DeletionWorkspace {
   id: string;
   name: string;
-  /** `needs_owner` and `install` stop the deletion until someone else is an owner. */
-  outcome: "left" | "deleted" | "needs_owner" | "install";
+  /** `needs_owner` and `install` stop the deletion until someone else is an owner; `kept` stops it for `reason`. */
+  outcome: "left" | "deleted" | "needs_owner" | "install" | "kept";
+  reason?: string;
   other_members: number;
   secret_count: number;
 }

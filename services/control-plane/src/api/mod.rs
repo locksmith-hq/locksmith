@@ -104,6 +104,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+pub use members::InviteCreated;
+
 use crate::app::AppState;
 use crate::db::sql::{self, PgArguments, PgConnection, PgRow, Postgres, Row};
 use crate::problem::ApiError;

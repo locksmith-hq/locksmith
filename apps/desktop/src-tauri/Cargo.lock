@@ -2584,6 +2584,7 @@ dependencies = [
  "ls-http",
  "oauth2",
  "open",
+ "plist",
  "reqwest",
  "robius-authentication",
  "secrecy",

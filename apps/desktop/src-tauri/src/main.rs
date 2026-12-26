@@ -13,6 +13,7 @@ mod error;
 mod findings;
 mod http;
 mod live;
+mod managed;
 mod panel;
 mod presence;
 mod session;
@@ -38,11 +39,15 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
         .map_err(|_| err(Kind::Unavailable, "The app could not finish that."))?
 }
 
-/// Signs in to the Locksmith server at `server`, in the browser.
+/// Signs in to the Locksmith server at `server`, or to the one the company set, in the browser.
 #[tauri::command]
 async fn sign_in(app: AppHandle, session: Shared<'_>, server: String) -> Result<View> {
     let s = session.inner().clone();
-    let view = blocking(move || s.sign_in(&server, &session::SystemBrowser)).await?;
+    let view = blocking(move || {
+        let server = managed::server()?.unwrap_or(server);
+        s.sign_in(&server, &session::SystemBrowser)
+    })
+    .await?;
     tray::show_window(&app);
     listen(&app);
     Ok(view)

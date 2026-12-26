@@ -412,7 +412,7 @@ fn no_issuer() -> crate::error::Error {
 }
 
 /// https, or http on this computer only; an address typed without a scheme gets https.
-fn address(raw: &str) -> Result<String> {
+pub(crate) fn address(raw: &str) -> Result<String> {
     let raw = raw.trim();
     let full = if raw.contains("://") {
         raw.to_owned()

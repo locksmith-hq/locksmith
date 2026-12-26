@@ -25,6 +25,7 @@ pub fn init() -> TauriPlugin<Wry> {
     Builder::new("settings")
         .invoke_handler(tauri::generate_handler![
             computer_name,
+            managed_server,
             starts_at_login,
             set_starts_at_login,
             has_billing,
@@ -38,6 +39,12 @@ fn failed<E>(_: E) -> crate::error::Error {
         Kind::Unavailable,
         "The system did not let Locksmith change its login item.",
     )
+}
+
+/// The server the company set for this computer, if it did.
+#[tauri::command]
+async fn managed_server() -> Result<Option<String>> {
+    crate::blocking(crate::managed::server).await
 }
 
 /// The name the user knows this computer by; empty when the system tells none. Shown, never sent anywhere.

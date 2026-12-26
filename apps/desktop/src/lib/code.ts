@@ -10,6 +10,9 @@ const send = () => call<void>("plugin:presence|send_code");
 
 const read = async () => unwrap(await api.GET("/v1/me/sign-in-code"));
 
+/** The digits of an emailed code and of an authenticator app's. */
+export const DIGITS = 6;
+
 /** Whether a code sent before can still be entered. */
 const isLive = (expires?: string | null) => !!expires && Date.parse(expires) > Date.now();
 
@@ -31,6 +34,8 @@ export function useCode({ onEntered, signIn = false }: Options) {
   /** Where the code went, partly hidden. */
   const [email, setEmail] = useState<string | null>();
   const [code, setCode] = useState("");
+  /** The user enters one of their recovery codes in place of the authenticator app's. */
+  const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const entered = useRef(onEntered);
@@ -80,12 +85,47 @@ export function useCode({ onEntered, signIn = false }: Options) {
     return () => window.removeEventListener("focus", back);
   }, [signIn, app, run]);
 
-  const submit = (e: SubmitEvent) => {
-    e.preventDefault();
+  const whole = (typed: string) => (recovery ? typed.trim() !== "" : typed.length === DIGITS);
+  const enter = (typed: string) => {
+    if (working.current || !whole(typed)) return;
     run(async () => {
-      await call<void>("plugin:presence|enter_code", { code: code.trim() });
+      try {
+        await call<void>("plugin:presence|enter_code", { code: typed.trim() });
+      } catch (e) {
+        // Any other failure says nothing about the code, so the user can send it again.
+        if ((e as { kind?: string } | null)?.kind === "bad_request") setCode("");
+        throw e;
+      }
       entered.current();
     });
   };
-  return { app, own, email, code, setCode, busy, error, submit, start, sendAgain: () => run(send) };
+  const submit = (e: SubmitEvent) => {
+    e.preventDefault();
+    enter(code);
+  };
+  const type = (typed: string) => {
+    setCode(typed);
+    if (typed) setError("");
+  };
+  const switchRecovery = () => {
+    setRecovery(!recovery);
+    setCode("");
+    setError("");
+  };
+  return {
+    app,
+    own,
+    email,
+    code,
+    type,
+    enter,
+    recovery,
+    switchRecovery,
+    ready: !busy && whole(code),
+    busy,
+    error,
+    submit,
+    start,
+    sendAgain: () => run(send),
+  };
 }

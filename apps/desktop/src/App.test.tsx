@@ -435,16 +435,21 @@ test("a sign-in that needs a two-factor code asks for the emailed one, then open
   await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
   const field = await codeField();
   expect(screen.getByText("d•••@acme.example")).toBeVisible();
-  await userEvent.type(field, "111111{Enter}");
+  // The last digit sends it; a wrong code leaves the boxes empty for the next one.
+  await userEvent.type(field, "111111");
   expect(await screen.findByText("That code is not right.")).toBeVisible();
-  // Coming back from the mail app neither sends another code nor empties the field.
+  expect(field).toHaveValue("");
+  // Coming back from the mail app neither sends another code nor empties the boxes.
+  await userEvent.type(field, "0429");
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   act(() => void window.dispatchEvent(new Event("focus")));
-  expect(field).toHaveValue("111111");
+  expect(field).toHaveValue("0429");
   expect(sent()).toBe(1);
   await userEvent.click(screen.getByRole("button", { name: "Send another code" }));
   expect(sent()).toBe(2);
   await userEvent.clear(field);
-  await userEvent.type(field, " 042917{Enter}");
+  await userEvent.click(field);
+  await userEvent.paste("042 917");
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]);
 });
@@ -453,10 +458,34 @@ test("the open window asks for a code when the last one ran out, and none is ema
   wants = "042917";
   status.authenticator = true;
   render(<App />);
-  await userEvent.type(await codeField(), "042917{Enter}");
+  await codeField();
   expect(screen.queryByRole("button", { name: "Send another code" })).toBeNull();
+  await userEvent.type(await codeField(), "042917");
   expect(await workspaceMenu()).toHaveTextContent("Acme");
   expect(sent()).toBe(0);
+});
+
+test("a user without their authenticator app enters a recovery code", async () => {
+  wants = "K7QF-2M9X";
+  status.authenticator = true;
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Use a recovery code" }));
+  expect(screen.getByText("Enter one of your recovery codes. Each works once.")).toBeVisible();
+  await userEvent.type(screen.getByRole("textbox", { name: /Recovery code/ }), " K7QF-2M9X{Enter}");
+  expect(await workspaceMenu()).toHaveTextContent("Acme");
+});
+
+test("a code the server could not check stays, so the user can send it again", async () => {
+  wants = "042917";
+  refuse["plugin:presence|enter_code"] = "Could not reach Locksmith.";
+  render(<App />);
+  await userEvent.type(await codeField(), "042917");
+  expect(await screen.findByText("Could not reach Locksmith.")).toBeVisible();
+  expect(await codeField()).toHaveValue("042917");
+  expect(await codeField()).toBeRequired();
+  refuse = {};
+  await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await workspaceMenu()).toHaveTextContent("Acme");
 });
 
 test("a code that still works is not sent again", async () => {

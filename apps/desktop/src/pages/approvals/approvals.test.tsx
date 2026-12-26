@@ -179,12 +179,10 @@ test("an approval that needs a code asks for the emailed one, then approves agai
   await userEvent.click(button("Approve"));
   expect(await screen.findByText(/Enter the code we emailed you/)).toBeVisible();
   const field = screen.getByRole("textbox", { name: /Code/ });
-  await userEvent.type(field, "111111{Enter}");
+  await userEvent.type(field, "111111");
   expect(await screen.findByText("That code is not right.")).toBeVisible();
   await userEvent.click(button("Send another code"));
-  await userEvent.clear(field);
   await userEvent.type(field, "042917");
-  await userEvent.click(button("Continue"));
   expect(await screen.findByRole("status")).toHaveTextContent("Approved");
   expect(calls.filter(([c]) => c === "plugin:presence|send_code")).toHaveLength(2);
 });
@@ -197,6 +195,8 @@ test("a user with an authenticator app is sent no code, and closing the window a
   await userEvent.click(button("Approve"));
   expect(await screen.findByText(/from your authenticator app/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Send another code" })).toBeNull();
+  await userEvent.click(button("Use a recovery code"));
+  expect(screen.getByText(/one of your recovery codes/)).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(calls.map(([c]) => c)).toEqual(["plugin:presence|approve", "api"]);

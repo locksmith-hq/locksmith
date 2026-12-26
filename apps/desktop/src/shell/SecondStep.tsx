@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
-import { Field, FieldLabel } from "@locksmith-hq/ui/field";
-import { Input } from "@locksmith-hq/ui/input";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import type { Session } from "../lib/bridge";
 import { useCode } from "../lib/code";
+import { CodeField } from "./CodeField";
 import { EntryCard } from "./EntryCard";
 import { Others, SignOut } from "./ways-out";
 
@@ -20,10 +19,8 @@ interface Props {
 
 /** The whole window while the server wants a two-factor code for this sign-in: right after it, or when one ran out. */
 export function SecondStep({ session, onSession, onEntered }: Props) {
-  const { app, own, email, code, setCode, busy, error, submit, start, sendAgain } = useCode({
-    onEntered,
-    signIn: true,
-  });
+  const entry = useCode({ onEntered, signIn: true });
+  const { app, own, email, recovery, ready, busy, error, submit, start, sendAgain } = entry;
   const [failed, setFailed] = useState("");
   const problem = failed || error;
   if (app === undefined && !problem) return <Loader fill label="Loading your workspace" />;
@@ -33,28 +30,17 @@ export function SecondStep({ session, onSession, onEntered }: Props) {
         {app !== undefined && (
           <>
             <p className="text-center text-sm wrap-anywhere text-muted-foreground">
-              {app ? (
-                "Enter the code from your authenticator app, or a recovery code."
+              {recovery ? (
+                "Enter one of your recovery codes. Each works once."
+              ) : app ? (
+                "Enter the code from your authenticator app."
               ) : (
                 <>
                   Enter the code we emailed to <span className="text-foreground">{email ?? "you"}</span>.
                 </>
               )}
             </p>
-            <Field>
-              <FieldLabel required htmlFor="sign-in-code">
-                Code
-              </FieldLabel>
-              <Input
-                id="sign-in-code"
-                required
-                autoFocus
-                autoComplete="one-time-code"
-                spellCheck={false}
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-              />
-            </Field>
+            <CodeField of={entry} />
           </>
         )}
         {problem && (
@@ -67,7 +53,7 @@ export function SecondStep({ session, onSession, onEntered }: Props) {
             Try again
           </Button>
         ) : (
-          <Button type="submit" size="lg" disabled={busy || !code.trim()}>
+          <Button type="submit" size="lg" disabled={!ready}>
             {busy && <Spinner />}
             Continue
           </Button>

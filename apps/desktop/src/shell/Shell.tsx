@@ -17,6 +17,7 @@ import {
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { on, type Session } from "../lib/bridge";
 import { isPage, PAGES, type PageEntry, type PageId } from "./pages";
+import { Computer } from "./Computer";
 import { UserMenu } from "./UserMenu";
 import { WorkspaceSwitcher } from "./workspaces";
 
@@ -80,9 +81,10 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
       </Sidebar>
       <div className="flex min-w-0 flex-1 flex-col">
         <header
-          aria-label="Workspace"
-          className="flex h-[52px] shrink-0 items-center justify-end border-b border-border px-6"
+          aria-label="This computer and workspace"
+          className="flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-border pr-6 pl-5"
         >
+          <Computer open={() => go("agents")} />
           <WorkspaceSwitcher session={session} onDone={onSession} />
         </header>
         <main className="min-h-0 flex-1 overflow-auto px-8 py-7">

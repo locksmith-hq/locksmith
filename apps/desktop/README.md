@@ -15,6 +15,9 @@ The app shows the workspace's plan in Settings but no price, and it takes no pay
 console's billing page from there, on the workspace the app shows (`#/workspace/<id>/billing`). A self-hosted install has
 no bill, so no button.
 
+The window is laid out as the console, with one thing of its own: the top bar names this computer and the agents working
+on it (`src/shell/Computer.tsx`), where the console has its projects.
+
 ## Where a change goes
 
 Each page and each Rust part is a folder of its own, so two pieces of work do not touch the same file.

@@ -24,6 +24,8 @@ let orgs: { status: number; body: unknown };
 let me: object;
 let plan: string | null;
 let billed: boolean;
+let computer: string;
+let agents: object[] | null;
 /** A command that answers with an error, by name. */
 let refuse: Record<string, string>;
 let calls: [string, unknown][];
@@ -34,6 +36,8 @@ beforeEach(() => {
   me = { display_name: "Dana Levi", email: "dana@acme.example", avatar: null };
   plan = null;
   billed = true;
+  computer = "Dana's MacBook Pro";
+  agents = null;
   refuse = {};
   calls = [];
   mockApp((command, args) => {
@@ -50,6 +54,8 @@ beforeEach(() => {
     if (command === "api" && a.path === "/v1/orgs/current/icon")
       return { status: 200, body: JSON.stringify({ icon: session.workspace === "org_a" ? PICTURE : null }) };
     if (command === "api" && a.path === "/v1/me") return { status: 200, body: JSON.stringify(me) };
+    if (command === "plugin:settings|computer_name") return computer;
+    if (command === "plugin:agents|agents") return agents;
     if (command === "plugin:settings|has_billing") return billed;
     if (command === "api" && a.path!.startsWith("/v1/orgs"))
       return { status: orgs.status, body: JSON.stringify(orgs.body) };
@@ -188,6 +194,26 @@ test("a first workspace that could not be saved is tried again", async () => {
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+});
+
+test("the top bar names this computer and the agents working on it, and opens Agents", async () => {
+  const agent = { protected: "yes", folders: [], seen: null, put_back: null, problem: null };
+  agents = [
+    { ...agent, id: "codex", name: "Codex", since: 1 },
+    { ...agent, id: "kiro", name: "Kiro", since: null },
+  ];
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: /^Dana's MacBook Pro ?1 agent working$/ }));
+  expect(screen.getByRole("heading", { level: 1, name: "Agents" })).toBeVisible();
+  agents = [];
+  await tell("agents");
+  expect(await screen.findByRole("button", { name: /No agents working$/ })).toBeVisible();
+});
+
+test("a computer without a name is this computer", async () => {
+  computer = "";
+  render(<App />);
+  expect(await screen.findByRole("button", { name: "This computer" })).toBeVisible();
 });
 
 test("the user menu shows who is signed in and the plan, and opens Settings", async () => {

@@ -162,11 +162,17 @@ export function passLine(a: AgentApproval): string | null {
   return a.spent_at ? `${once}: used` : `${once}, until ${localDateTime(a.pass_until)}`;
 }
 
+/** How many approvals a call that needs several has, in words. */
+const progress = (a: Pick<AgentApproval, "approvals_needed" | "approvals_given">) =>
+  a.approvals_needed > 1 ? `${a.approvals_given} of ${a.approvals_needed} approvals` : null;
+
 /** Who approves a call that the reader may only refuse. */
-const whoApproves = (a: Pick<AgentApproval, "chosen_approvers">) =>
-  a.chosen_approvers
-    ? "This environment's approvers, or an owner or admin, approve it."
-    : "An owner or admin set this limit and approves it.";
+const whoApproves = (a: Pick<AgentApproval, "chosen_approvers" | "approvals_needed">) =>
+  a.approvals_needed > 1
+    ? "It waits for other approvers."
+    : a.chosen_approvers
+      ? "This environment's approvers, or an owner or admin, approve it."
+      : "An owner or admin set this limit and approves it.";
 
 /** Rows that match a search of the agent, the key and the call. */
 export function matching(rows: readonly AgentApproval[], q: string): AgentApproval[] {
@@ -248,7 +254,13 @@ export function Approvals({
     setRows((rs) => (rs ?? []).map((x) => (x.id === a.id ? a : x)).filter((x) => state === "all" || x.state === state));
     setOpen(null);
     const what = `${a.agent_name}'s ${WORDS[a.kind].thing}`;
-    say(a.state === "approved" ? `Approved ${what}` : `Refused ${what}`);
+    say(
+      a.state === "approved"
+        ? `Approved ${what}`
+        : a.state === "open"
+          ? `Approval recorded: ${what} has ${progress(a)}`
+          : `Refused ${what}`,
+    );
   };
   return (
     <section className="grid gap-4">
@@ -308,6 +320,7 @@ export function Approvals({
                   <span className="truncate font-mono text-[13px]">{callLine(a)}</span>
                   <span className="text-[13px] text-muted-foreground">
                     {a.secret_name ? `With ${a.secret_name}, ` : ""}asked {ago(Date.parse(a.created_at) / 1000)}
+                    {a.state === "open" && progress(a) && `. ${progress(a)}`}
                     {a.state === "open" && !a.can_approve && `. ${whoApproves(a)}`}
                   </span>
                 </button>
@@ -394,6 +407,12 @@ export function Approvals({
                 <dd>{localDateTime(chosen.created_at)}</dd>
                 {chosen.state === "open" ? (
                   <>
+                    {progress(chosen) && (
+                      <>
+                        <dt>Approvals</dt>
+                        <dd>{`${chosen.approvals_given} of ${chosen.approvals_needed}`}</dd>
+                      </>
+                    )}
                     <dt>Closes</dt>
                     <dd>{localDateTime(chosen.expires_at)}</dd>
                   </>
@@ -623,6 +642,8 @@ function Decide({
 }) {
   const words = WORDS[a.kind];
   const once = a.can_approve_once;
+  // With several approvals it is approved once, or for an hour where once is not possible.
+  const several = a.approvals_needed > 1;
   const [scope, setScope] = useState<"call" | "rule">(once ? "call" : "rule");
   const [minutes, setMinutes] = useState(60);
   const [note, setNote] = useState("");
@@ -661,7 +682,12 @@ function Decide({
         ) : (
           approve && <WhatItSends a={a} />
         )}
-        {approve && !a.can_approve_for_a_while ? (
+        {approve && several && (
+          <p className="m-0 text-[13px]">
+            This needs {a.approvals_needed} approvals and has {a.approvals_given}. It goes through with the last one.
+          </p>
+        )}
+        {approve && (!a.can_approve_for_a_while || (several && once)) ? (
           <p className="m-0 text-[13px] text-muted-foreground">
             {words.once}. {words.exact}
             {a.preview.method === "DELETE" && " Deletes are approved one at a time."}
@@ -669,9 +695,9 @@ function Decide({
         ) : approve && !once ? (
           <div className="grid gap-1.5">
             <p className="m-0 text-[13px] text-muted-foreground">
-              {words.same}, for as long as you choose. {words.differs}
+              {words.same}, for {several ? "an hour" : "as long as you choose"}. {words.differs}
             </p>
-            <ForHowLong minutes={minutes} onChange={setMinutes} />
+            {!several && <ForHowLong minutes={minutes} onChange={setMinutes} />}
           </div>
         ) : approve ? (
           <FieldSet>

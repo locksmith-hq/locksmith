@@ -113,6 +113,24 @@ test("a request with chosen approvers says who approves it", async () => {
   expect(button("Deny")).toBeEnabled();
 });
 
+test("a request that needs several approvals says how many it has, and waits for the rest", async () => {
+  list.body = { items: [{ ...HTTP, approvals_needed: 3, approvals_given: 1 }] };
+  answers["plugin:presence|approve"] = () => ({ waiting: { left: 1 } });
+  render(<Page />);
+  expect(await screen.findByText("1 of 3")).toBeVisible();
+  await userEvent.click(button("Approve"));
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Approval recorded. Claude Code waits for 1 more approval.",
+  );
+});
+
+test("whoever gave their approval can only deny what waits for the others", async () => {
+  list.body = { items: [{ ...HTTP, can_approve: false, approvals_needed: 2, approvals_given: 1 }] };
+  render(<Page />);
+  expect(await screen.findByText(/It waits for other approvers/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+});
+
 test("a request an owner's limit holds can only be denied", async () => {
   render(<Page />);
   await userEvent.click(await screen.findByRole("button", { name: /Cursor/ }));

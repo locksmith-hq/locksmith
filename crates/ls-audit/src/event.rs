@@ -119,6 +119,8 @@ pub mod kind {
     /// time (`decision`).
     pub const AGENT_APPROVAL_REQUESTED: Code = Code::new("agent.approval_requested");
     pub const AGENT_APPROVAL_DECIDED: Code = Code::new("agent.approval_decided");
+    /// One of the approvals that an agent's call needs was given, and it still waits for more.
+    pub const AGENT_APPROVAL_GIVEN: Code = Code::new("agent.approval_given");
     /// A workload identity trust policy was created or deleted (D4 task 1.3).
     pub const WORKLOAD_IDENTITY_CREATED: Code = Code::new("workload_identity.created");
     pub const WORKLOAD_IDENTITY_DELETED: Code = Code::new("workload_identity.deleted");
@@ -296,6 +298,12 @@ pub mod kind {
     /// A waiting change was decided or closed: as above, with `decision` (`approved`, `denied`, `withdrawn`, `expired` or
     /// `outdated`). An approved change also writes its own event, in the name of the user who asked.
     pub const SECRET_CHANGE_DECIDED: Code = Code::new("secret.change_decided");
+    /// One of the approvals that a waiting change needs was given: as above, with `decision` (`next_step` when other users
+    /// approve next, `more_needed`, or `last`, which `secret.change_decided` follows). Written by a paid build.
+    pub const SECRET_CHANGE_APPROVAL_GIVEN: Code = Code::new("secret.change_approval_given");
+    /// The user who asked for a change applied it without the approvals it needs, in an emergency. `secret.change_decided`
+    /// follows. Never the reason they gave: the change keeps it. Written by a paid build.
+    pub const SECRET_CHANGE_BYPASSED: Code = Code::new("secret.change_bypassed");
     /// The gateway refused an agent's request because the org's agents are paused (T8). Targets the agent;
     /// `reason` names the refusal. Never the token or anything of the request.
     pub const AGENT_REFUSED: Code = Code::new("agent.refused");
@@ -640,6 +648,7 @@ pub mod kind {
         GRANT_LIMITED,
         AGENT_APPROVAL_REQUESTED,
         AGENT_APPROVAL_DECIDED,
+        AGENT_APPROVAL_GIVEN,
         WORKLOAD_IDENTITY_CREATED,
         WORKLOAD_IDENTITY_DELETED,
         WORKLOAD_IDENTITY_EXCHANGED,
@@ -702,6 +711,8 @@ pub mod kind {
         SECRET_RENAMED,
         SECRET_CHANGE_REQUESTED,
         SECRET_CHANGE_DECIDED,
+        SECRET_CHANGE_APPROVAL_GIVEN,
+        SECRET_CHANGE_BYPASSED,
         AGENT_REFUSED,
         NOTIFICATION_RULES_CHANGED,
         NOTIFICATION_DELIVERY_FAILED,

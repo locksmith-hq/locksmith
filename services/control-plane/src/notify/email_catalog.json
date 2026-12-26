@@ -2799,7 +2799,7 @@
         "icon": "key",
         "tone": "warning",
         "title": "dana@acme.test wants to change the value of production / STRIPE_KEY",
-        "body": "Changes there need approval. Nothing changes until someone approves it; it closes after a week.",
+        "body": "Changes there need approval. Nothing changes until it is approved, and it closes if nobody decides in time.",
         "rows": [
           [
             "Workspace",
@@ -2830,7 +2830,7 @@
         "icon": "key",
         "tone": "warning",
         "title": "dana@acme.test wants to restore an older version of production / STRIPE_KEY",
-        "body": "Changes there need approval. Nothing changes until someone approves it; it closes after a week.",
+        "body": "Changes there need approval. Nothing changes until it is approved, and it closes if nobody decides in time.",
         "rows": [
           [
             "Workspace",
@@ -2861,7 +2861,7 @@
         "icon": "key",
         "tone": "warning",
         "title": "dana@acme.test wants to rename production / STRIPE_KEY",
-        "body": "Changes there need approval. Nothing changes until someone approves it; it closes after a week.",
+        "body": "Changes there need approval. Nothing changes until it is approved, and it closes if nobody decides in time.",
         "rows": [
           [
             "Workspace",
@@ -2892,7 +2892,7 @@
         "icon": "key",
         "tone": "warning",
         "title": "dana@acme.test wants to delete production / STRIPE_KEY",
-        "body": "Changes there need approval. Nothing changes until someone approves it; it closes after a week.",
+        "body": "Changes there need approval. Nothing changes until it is approved, and it closes if nobody decides in time.",
         "rows": [
           [
             "Workspace",
@@ -3025,7 +3025,7 @@
         "icon": "key",
         "tone": "warning",
         "title": "Your change to production / STRIPE_KEY was not approved in time",
-        "body": "Nobody decided it within a week, so it closed and nothing changed. Save it again if you still need it.",
+        "body": "It did not get its approval in time, so it closed and nothing changed. Save it again if you still need it.",
         "rows": [
           [
             "Workspace",
@@ -3042,6 +3042,86 @@
         ],
         "href": "https://console.acme.test/#/secrets",
         "footer": "You get this email because you asked for this change. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "secret.change_approval_given",
+    "group": "Secret Management",
+    "name": "Secret change to approve next",
+    "to": "Whoever approves next",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Next step",
+        "subject": "A change to production / STRIPE_KEY needs your approval next",
+        "action": "Review the change",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": "key",
+        "tone": "warning",
+        "title": "A change to production / STRIPE_KEY needs your approval next",
+        "body": "dana@acme.test approved it. Nothing changes until every step is approved.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you can approve this change. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "secret.change_bypassed",
+    "group": "Secret Management",
+    "name": "Secret changed without approval",
+    "to": "Owners, admins and the environment's approvers",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Emergency bypass",
+        "subject": "dana@acme.test changed production / STRIPE_KEY without approval",
+        "action": "Review the change",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": "key",
+        "tone": "warning",
+        "title": "dana@acme.test changed production / STRIPE_KEY without approval",
+        "body": "They used the emergency bypass, so the change is in effect. The reason they gave is with it.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/secrets",
+        "footer": "You get this email because you can approve changes there. An owner can turn email alerts off in Notifications, in the console."
       }
     ]
   },

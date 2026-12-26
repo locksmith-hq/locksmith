@@ -152,6 +152,9 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::MCP_REQUEST_DECIDED,
             k::SECRET_CHANGE_REQUESTED,
             k::SECRET_CHANGE_DECIDED,
+            k::SECRET_CHANGE_APPROVAL_GIVEN,
+            k::SECRET_CHANGE_BYPASSED,
+            k::AGENT_APPROVAL_GIVEN,
         ],
     ),
     (

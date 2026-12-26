@@ -21,6 +21,8 @@ const row = (over: Partial<AgentApproval> = {}): AgentApproval => ({
   decision_note: "",
   can_approve: true,
   chosen_approvers: false,
+  approvals_needed: 1,
+  approvals_given: 0,
   can_approve_once: true,
   can_approve_for_a_while: true,
   pass_until: null,
@@ -75,6 +77,23 @@ test("a call sent to chosen approvers says so to the agent's own user, who can s
   await waitFor(() => expect(screen.getByText(/This environment's approvers, or an owner or admin/)).toBeTruthy());
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+});
+
+test("a call that needs several approvals says how many it has, and is approved once", async () => {
+  const two = row({ approvals_needed: 2, approvals_given: 1 });
+  render(<Approvals say={vi.fn()} load={async () => [two]} />);
+  await screen.findByText(/1 of 2 approvals/);
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.textContent).toContain("This needs 2 approvals and has 1");
+  expect(screen.queryByRole("radio")).toBeNull();
+});
+
+test("whoever gave their approval is told that others have to", async () => {
+  const mine = row({ can_approve: false, approvals_needed: 2, approvals_given: 1 });
+  render(<Approvals say={vi.fn()} load={async () => [mine]} />);
+  await screen.findByText(/1 of 2 approvals. It waits for other approvers/);
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
 });
 
 test("nothing waiting says so", async () => {

@@ -1448,6 +1448,7 @@ test("an environment change is named after what it changed", () => {
   const label = (attrs: Record<string, { code: string }>) => labelOf({ kind: "environment.changed", attrs });
   expect(label({ change: { code: "approvers" } })).toBe("environment.approvers_set");
   expect(label({ change: { code: "agent_approvers" } })).toBe("environment.agent_approvers_set");
+  expect(label({ change: { code: "approval_policy" } })).toBe("environment.approval_policy_set");
   expect(label({ require_approval: { code: "on" } })).toBe("environment.approval_on");
   expect(label({ change: { code: "agent_limits" } })).toBe("environment.agent_limits_set");
   expect(label({ change: { code: "comparison" } })).toBe("environment.comparison_set");

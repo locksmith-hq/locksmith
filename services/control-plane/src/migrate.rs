@@ -949,8 +949,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         192,
+        "approval_policies",
+        include_str!("../migrations/0192_approval_policies.sql"),
+    ),
+    (
+        193,
         "postgres_bindings",
-        include_str!("../migrations/0192_postgres_bindings.sql"),
+        include_str!("../migrations/0193_postgres_bindings.sql"),
     ),
 ];
 

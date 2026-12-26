@@ -9,7 +9,7 @@ import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { api } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import type { PageId } from "../../shell/pages";
-import { AgentRow, Group, isActive, isWaiting, Row, useAgents } from "../agents/computer";
+import { AgentRow, Group, isRunning, isWaiting, Row, useAgents } from "../agents/computer";
 
 type Approval = components["schemas"]["AgentApproval"];
 
@@ -30,7 +30,7 @@ export function Page({ go }: { go: (page: PageId) => void }) {
   const approvals = useRead(waiting, ["approvals"]);
   const open = approvals.data ?? [];
   const all = agents.data ?? [];
-  const active = all.filter(isActive);
+  const active = all.filter(isRunning);
   const blocked = all.filter((a) => a.protected === "yes").length;
   const toFinish = all.filter(isWaiting).length;
   const back = all.filter((a) => a.put_back !== null && Date.now() / 1000 - a.put_back < NEWS);

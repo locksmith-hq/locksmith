@@ -1,7 +1,7 @@
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Loader } from "@locksmith-hq/ui/loader";
-import { AgentRow, Group, isActive, isWaiting, useAgents, type Agent } from "./computer";
+import { AgentRow, Group, isRunning, isWaiting, useAgents, type Agent } from "./computer";
 
 export function useCount(): number | undefined {
   return useAgents().data?.filter(isWaiting).length;
@@ -26,8 +26,8 @@ export function Page({ go }: { go: (page: string) => void }) {
   }
   const rows = (agents: Agent[]) => agents.map((a) => <AgentRow key={a.id} agent={a} go={go} />);
   const waiting = data.filter(isWaiting);
-  const active = data.filter((a) => !isWaiting(a) && isActive(a));
-  const idle = data.filter((a) => !isWaiting(a) && !isActive(a));
+  const active = data.filter((a) => !isWaiting(a) && isRunning(a));
+  const idle = data.filter((a) => !isWaiting(a) && !isRunning(a));
   return (
     <>
       {waiting.length > 0 && <Group title="Needs you">{rows(waiting)}</Group>}

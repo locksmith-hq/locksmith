@@ -61,7 +61,7 @@ test("an agent shows by itself, with where it works and whether it is protected"
   await tell("agents");
   const working = await screen.findByRole("region", { name: "Running now" });
   expect(within(working).getAllByRole("listitem")).toHaveLength(1);
-  expect(await row("Claude Code")).toHaveTextContent("In api and web, started 5m agoActive");
+  expect(await row("Claude Code")).toHaveTextContent("In api and web, started 5m agoRunning");
   expect(await row("Codex")).toHaveTextContent("In a, b and 2 more, last seen 2h agoIdle");
   expect(await row("Cursor")).toHaveTextContent("Not seen running yet");
   expect(screen.queryByRole("button", { name: /connect|register|add/i })).toBeNull();

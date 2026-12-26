@@ -8,7 +8,7 @@ import { Loader } from "@locksmith-hq/ui/loader";
 import { unwrap } from "@locksmith/sdk";
 import { api, call, messageOf, on, session as readSession, type Session } from "../lib/bridge";
 import { useRead } from "../lib/read";
-import { AgentRow, Group, isActive, useAgents } from "../pages/agents/computer";
+import { AgentRow, Group, isRunning, useAgents } from "../pages/agents/computer";
 import { read as readApprovals } from "../pages/approvals";
 import { Answer } from "../pages/approvals/Answer";
 import type { Approval } from "../pages/approvals/words";
@@ -75,7 +75,7 @@ function SignedIn({ session }: { session: Session }) {
     const stops = [on("offline", () => setOffline(true)), on("live", () => setOffline(false))];
     return () => stops.forEach((stop) => stop());
   }, []);
-  const active = agents.data?.filter(isActive) ?? [];
+  const active = agents.data?.filter(isRunning) ?? [];
   const count = active.length === 1 ? "1 agent running" : `${active.length || "No"} agents running`;
   return (
     <>

@@ -34,18 +34,18 @@ export function useAgents(): Read<Agent[] | null> {
 /** The user can do something so that the agent no longer reads secret files. Hooks off is their own choice. */
 export const isWaiting = (a: Agent) => ["after_restart", "after_review", "no"].includes(a.protected);
 
-export const isActive = (a: Agent) => a.since !== null;
+export const isRunning = (a: Agent) => a.since !== null;
 
 type Status = { badge: string; variant?: "default" | "secondary" | "destructive"; help?: string };
 
 /**
  * One word for what the user wants to know: is it open, and is there something wrong? An agent that cannot read secret
- * files is just Active or Idle; any other says so, and what to do about it.
+ * files is just Running or Idle; any other says so, and what to do about it.
  */
 function statusOf(a: Agent): Status {
   switch (a.protected) {
     case "yes":
-      return isActive(a) ? { badge: "Active", variant: "default" } : { badge: "Idle" };
+      return isRunning(a) ? { badge: "Running", variant: "default" } : { badge: "Idle" };
     case "after_restart":
       return {
         badge: "Restart needed",

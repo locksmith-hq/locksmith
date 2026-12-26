@@ -283,6 +283,10 @@ pub fn describe(p: &Payload) -> Described {
             };
             d.body = "One of its limits asks an owner or admin before this call. It closes after a day without an answer.".to_owned();
         }
+        Kind::SecretChangeApprovalGiven => {
+            let secret = p.secret_name.as_deref().unwrap_or("a secret");
+            d.title = format!("A change to {secret} waits for its next approval");
+        }
         _ => {}
     }
     // A stand-in for a name ("a secret was not rotated") starts the title when there is none.

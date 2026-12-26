@@ -75,6 +75,23 @@ fn approves_after_the_user_confirmed_what_the_server_says() {
 }
 
 #[test]
+fn an_approval_that_is_not_the_last_says_how_many_are_left() {
+    let _alone = alone();
+    let server = Server::start();
+    listing(&server, &[request("apv_1", json!({}))]);
+    // The server's count, not the one the window had: somebody else may have approved meanwhile.
+    for (state, given, want) in [
+        ("open", 1, Outcome::Waiting { left: 2 }),
+        ("approved", 3, Outcome::Approved),
+    ] {
+        let body = json!({ "state": state, "approvals_needed": 3, "approvals_given": given });
+        server.answer(APPROVE, &[(200, &body.to_string())]);
+        let done = approve_with(&server.signed_in(), &user(Ok(())), "apv_1", Pass::Call);
+        assert_eq!(done.unwrap(), want);
+    }
+}
+
+#[test]
 fn nothing_is_sent_when_the_user_does_not_confirm() {
     let _alone = alone();
     let server = Server::start();

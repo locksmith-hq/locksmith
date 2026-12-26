@@ -146,10 +146,13 @@ export function Request({ approval: a, onBusy, onAnswer }: Props) {
   };
   const approve = (pass: Pass, label: string) =>
     run("approve", async () => {
-      const outcome = await call<"approved" | "code_needed">("plugin:presence|approve", { id: a.id, pass });
+      const outcome = await call<"approved" | "code_needed" | { waiting: { left: number } }>(
+        "plugin:presence|approve",
+        { id: a.id, pass },
+      );
       if (outcome === "code_needed") return setCode(true);
-      const left = a.approvals_needed - a.approvals_given - 1;
-      if (left > 0) {
+      if (typeof outcome === "object") {
+        const { left } = outcome.waiting;
         return onAnswer(
           `Approval recorded. ${a.agent_name} waits for ${left} more ${left === 1 ? "approval" : "approvals"}.`,
         );

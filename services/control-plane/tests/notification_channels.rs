@@ -181,6 +181,35 @@ async fn a_secrets_event_names_its_project_by_public_id_and_can_hide_every_name(
 }
 
 #[tokio::test]
+async fn a_channel_hears_of_an_approval_only_when_another_step_waits() {
+    let (w, bob) = bob().await;
+    let mut m = w.pg.make(bob.org).await;
+    let place = m.place("shop", "live").await;
+    let secret = m.secret(place.env, "AWS_KEY").await;
+    let start = end(&w, bob.org).await;
+    for decision in ["more_needed", "next_step", "last"] {
+        let given = audit::secret_change_approval_given(
+            Actor::User(bob.id),
+            secret,
+            Uuid::now_v7(),
+            Code::new("value"),
+            Code::new(decision),
+        );
+        ledger(&w, bob.org, given).await;
+    }
+    let notices = since(&w, bob.org, start).await;
+    let [next] = notices.as_slice() else {
+        panic!("{notices:?}");
+    };
+    assert_eq!(next.group, Group::Requests);
+    // The change itself is not in the database here, so its secret has no name.
+    assert_eq!(
+        channel::describe(&next.payload).title,
+        "A change to a secret waits for its next approval"
+    );
+}
+
+#[tokio::test]
 async fn what_only_one_user_is_told_never_reaches_a_channel() {
     let (w, bob) = bob().await;
     let mut m = w.pg.make(bob.org).await;

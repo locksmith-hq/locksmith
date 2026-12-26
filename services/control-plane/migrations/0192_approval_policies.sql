@@ -6,8 +6,9 @@
 --   only when `secret_change_deciders()` names them.
 -- * `agent_call_may_approve(approval, user)`: the policy lets this user give an approval now. Asked besides every other
 --   check of the API, never in place of one.
--- * `agent_call_approve(approval, user)`: records the user's approval and answers whether it was the last one needed. The
---   call waits on while it was not. Called with the approval locked, after the checks.
+-- * `agent_call_approve(approval, user, note)`: records the user's approval with their note, and answers whether it was the
+--   last one needed (`complete`) and the notes of all who approved (`notes`), which the decided call keeps. The call
+--   waits on while it was not the last. Called with the approval locked, after the checks.
 -- * `agent_call_approvals(approval)`: how many approvals the call needs, and how many it has.
 --
 -- All read under the caller's row-level security: the bound workspace's rows only. The notifications are the ledger's
@@ -25,10 +26,10 @@ CREATE FUNCTION agent_call_may_approve(approval uuid, voter uuid) RETURNS boolea
     SET search_path = public, pg_temp
     AS $$ SELECT true $$;
 
-CREATE FUNCTION agent_call_approve(approval uuid, voter uuid) RETURNS boolean
+CREATE FUNCTION agent_call_approve(approval uuid, voter uuid, note text, OUT complete boolean, OUT notes text)
     LANGUAGE sql VOLATILE SECURITY INVOKER
     SET search_path = public, pg_temp
-    AS $$ SELECT true $$;
+    AS $$ SELECT true, note $$;
 
 CREATE FUNCTION agent_call_approvals(approval uuid, OUT needed integer, OUT given integer)
     LANGUAGE sql STABLE SECURITY INVOKER
@@ -36,9 +37,9 @@ CREATE FUNCTION agent_call_approvals(approval uuid, OUT needed integer, OUT give
     AS $$ SELECT 1, 0 $$;
 
 REVOKE ALL ON FUNCTION secret_change_by_policy(uuid), agent_call_may_approve(uuid, uuid),
-    agent_call_approve(uuid, uuid), agent_call_approvals(uuid) FROM PUBLIC;
+    agent_call_approve(uuid, uuid, text), agent_call_approvals(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION secret_change_by_policy(uuid), agent_call_may_approve(uuid, uuid),
-    agent_call_approve(uuid, uuid), agent_call_approvals(uuid) TO locksmith_app;
+    agent_call_approve(uuid, uuid, text), agent_call_approvals(uuid) TO locksmith_app;
 
 CREATE OR REPLACE FUNCTION notification_defaults_for_org() RETURNS trigger
     LANGUAGE plpgsql SECURITY INVOKER

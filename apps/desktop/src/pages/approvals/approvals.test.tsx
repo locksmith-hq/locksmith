@@ -115,7 +115,7 @@ test("a request with chosen approvers says who approves it", async () => {
 
 test("a request that needs several approvals says how many it has, and waits for the rest", async () => {
   list.body = { items: [{ ...HTTP, approvals_needed: 3, approvals_given: 1 }] };
-  answers["plugin:presence|approve"] = () => "approved";
+  answers["plugin:presence|approve"] = () => ({ waiting: { left: 1 } });
   render(<Page />);
   expect(await screen.findByText("1 of 3")).toBeVisible();
   await userEvent.click(button("Approve"));

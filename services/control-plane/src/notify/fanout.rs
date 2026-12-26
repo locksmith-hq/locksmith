@@ -265,6 +265,10 @@ pub(super) async fn is_told_otherwise(
         Kind::HoneyTriggered => crate::security::decoy::is_repeat(ev.try_get("attrs")?),
         // A call held for a person's yes is told once, as the approval that asks for it.
         Kind::RelayDenied | Kind::GitDenied => is_told_as_approval(c, org_id, ev).await?,
+        // Only the end of a step asks somebody else: the others were asked already, and the last is told as decided.
+        Kind::SecretChangeApprovalGiven => {
+            code_attr(ev.try_get("attrs")?, "decision").as_deref() != Some("next_step")
+        }
         _ => false,
     })
 }
@@ -474,11 +478,6 @@ async fn scoped_audience(
                 .fetch_all(&mut *c)
                 .await?
             } else {
-                if kind == Kind::SecretChangeApprovalGiven
-                    && code_attr(attrs, "decision").as_deref() != Some("next_step")
-                {
-                    return Ok(Some(Vec::new()));
-                }
                 let mut deciders: Vec<Uuid> =
                     sql::query_scalar("SELECT secret_change_deciders($1)")
                         .bind(change)

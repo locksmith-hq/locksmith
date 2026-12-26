@@ -49,6 +49,10 @@ pub enum Pass {
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Approved,
+    /// The approval counts, and the call needs so many more from other users.
+    Waiting {
+        left: u32,
+    },
     /// Nothing is approved yet: the server wants a two-factor code first ([`enter_code`]), then the approval again.
     CodeNeeded,
 }
@@ -94,11 +98,27 @@ fn approve_with(session: &Session, asker: &dyn Ask, id: &str, pass: Pass) -> Res
     let path = format!("/v1/agent-approvals/{}/approve", approval.id);
     let answer = api::send(session, "POST", &path, Some(&body))?;
     match answer.status {
-        200 => Ok(Outcome::Approved),
+        200 => Ok(what_became(&answer)),
         403 if problem(&answer).ends_with(":step-up-required") => Ok(Outcome::CodeNeeded),
         403 => Err(not_yours()),
         404 | 409 => Err(no_longer_open()),
         status => Err(refused(status)),
+    }
+}
+
+/// What the server says of an approval it took: another user may have given one while the system asked.
+fn what_became(answer: &api::Answer) -> Outcome {
+    #[derive(Deserialize)]
+    struct Taken {
+        state: String,
+        approvals_needed: u32,
+        approvals_given: u32,
+    }
+    match serde_json::from_str::<Taken>(&answer.body) {
+        Ok(a) if a.state == "open" => Outcome::Waiting {
+            left: a.approvals_needed.saturating_sub(a.approvals_given).max(1),
+        },
+        _ => Outcome::Approved,
     }
 }
 

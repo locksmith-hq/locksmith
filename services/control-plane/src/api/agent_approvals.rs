@@ -1604,6 +1604,7 @@ async fn decide(
                 }
                 // With a policy, one of the approvals it asks for: the call goes through with the last.
                 let mut complete = true;
+                let mut note = note;
                 if let Some((scope, minutes)) = scope {
                     let needed: i32 =
                         sql::query_scalar("SELECT needed FROM agent_call_approvals($1)")
@@ -1621,11 +1622,15 @@ async fn decide(
                             "this needs more than one approval, so it is approved for an hour at most"
                         }));
                     }
-                    complete = sql::query_scalar("SELECT agent_call_approve($1, $2)")
-                        .bind(approval_id)
-                        .bind(org.user)
-                        .fetch_one(&mut *c)
-                        .await?;
+                    let given =
+                        sql::query("SELECT complete, notes FROM agent_call_approve($1, $2, $3)")
+                            .bind(approval_id)
+                            .bind(org.user)
+                            .bind(&note)
+                            .fetch_one(&mut *c)
+                            .await?;
+                    complete = given.try_get("complete")?;
+                    note = given.try_get("notes")?;
                 }
                 if complete {
                     let (state_to, scope_text, minutes, decision) = match scope {

@@ -1452,15 +1452,15 @@ async fn a_role_that_approves_agents_calls_only_refuses_where_others_were_chosen
 async fn need(w: &World, needed: i32) {
     let mut c = w.pg.admin().await;
     for made in [
-        "CREATE TABLE test_votes (approval uuid, voter uuid, PRIMARY KEY (approval, voter))".to_owned(),
+        "CREATE TABLE test_votes (approval uuid, voter uuid, note text, PRIMARY KEY (approval, voter))".to_owned(),
         "GRANT SELECT, INSERT ON test_votes TO locksmith_app".to_owned(),
         "CREATE OR REPLACE FUNCTION agent_call_may_approve(approval uuid, voter uuid) RETURNS boolean LANGUAGE sql STABLE \
          AS $f$ SELECT NOT EXISTS (SELECT 1 FROM test_votes v WHERE v.approval = $1 AND v.voter = $2) $f$"
             .to_owned(),
         format!(
-            "CREATE OR REPLACE FUNCTION agent_call_approve(approval uuid, voter uuid) RETURNS boolean LANGUAGE sql VOLATILE \
-             AS $f$ INSERT INTO test_votes VALUES ($1, $2); \
-             SELECT count(*) >= {needed} FROM test_votes v WHERE v.approval = $1 $f$"
+            "CREATE OR REPLACE FUNCTION agent_call_approve(approval uuid, voter uuid, note text, OUT complete boolean, \
+             OUT notes text) LANGUAGE sql VOLATILE AS $f$ INSERT INTO test_votes VALUES ($1, $2, $3); \
+             SELECT count(*) >= {needed}, string_agg(v.note, ' ' ORDER BY v.note) FROM test_votes v WHERE v.approval = $1 $f$"
         ),
         format!(
             "CREATE OR REPLACE FUNCTION agent_call_approvals(approval uuid, OUT needed integer, OUT given integer) \
@@ -1496,7 +1496,10 @@ async fn a_call_that_needs_two_approvals_waits_for_both() {
     assert_eq!(approve(&one, longer).await, StatusCode::BAD_REQUEST);
 
     let first = as_in(&w, "adam", x.id)
-        .post(&format!("{APPROVALS}/{one}/approve"), json!({}))
+        .post(
+            &format!("{APPROVALS}/{one}/approve"),
+            json!({ "note": "Checked the amount." }),
+        )
         .await
         .expect(StatusCode::OK)
         .body;
@@ -1512,8 +1515,19 @@ async fn a_call_that_needs_two_approvals_waits_for_both() {
     // One user is one approval.
     let again = approves(&w, "adam", x.id, &one, json!({})).await;
     assert_eq!(again, StatusCode::FORBIDDEN);
-    let last = approves(&w, "olga", x.id, &one, json!({})).await;
-    assert_eq!(last, StatusCode::OK);
+    let last = as_in(&w, "olga", x.id)
+        .post(
+            &format!("{APPROVALS}/{one}/approve"),
+            json!({ "note": "Fine." }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    // What the others wrote is kept with the last note.
+    assert_eq!(
+        (&last["state"], &last["decision_note"]),
+        (&json!("approved"), &json!("Checked the amount. Fine."))
+    );
     assert_eq!(hold(&w, x.id, bot, key, '1').await.0, "pass");
 
     // A connection is approved for an hour at most, and one refusal is enough.

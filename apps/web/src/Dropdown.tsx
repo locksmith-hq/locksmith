@@ -29,6 +29,8 @@ export interface DropdownProps {
   autoFocus?: boolean;
   id?: string;
   className?: string;
+  /** `sm` for a table row. */
+  size?: "sm" | "default";
   "aria-label"?: string;
 }
 

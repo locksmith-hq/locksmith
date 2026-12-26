@@ -167,6 +167,16 @@ impl Browser for SystemBrowser {
     }
 }
 
+/// The way the user chose to sign in, so the browser goes straight there. Without one the sign-in service asks.
+#[derive(Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Way {
+    Github,
+    Google,
+    /// The company's own sign-in page, found by the user's work email.
+    Sso(String),
+}
+
 /// An access token in memory, with the moment it is renewed.
 struct Access {
     token: SecretString,
@@ -265,8 +275,8 @@ impl Session {
     }
 
     /// Signs in to the server at `address`. Blocks until the user finishes in the browser or it times out.
-    pub fn sign_in(&self, address: &str, browser: &dyn Browser) -> Result<View> {
-        self.sign_in_within(address, browser, SIGN_IN_TIMEOUT)
+    pub fn sign_in(&self, address: &str, way: Option<&Way>, browser: &dyn Browser) -> Result<View> {
+        self.sign_in_within(address, way, browser, SIGN_IN_TIMEOUT)
     }
 
     /// Stops the sign-in that waits for the browser. What the browser still sends is not used.
@@ -277,6 +287,7 @@ impl Session {
     fn sign_in_within(
         &self,
         address: &str,
+        way: Option<&Way>,
         browser: &dyn Browser,
         timeout: Duration,
     ) -> Result<View> {
@@ -284,9 +295,10 @@ impl Session {
         let stopped = || self.attempt.load(Ordering::SeqCst) != mine;
         let http = Http::new()?;
         let mut about = settings(&http, address)?;
+        let hints = way.map_or(Ok(Vec::new()), |w| hints(&http, &about, w))?;
         let found = discover(&http, &about.issuer)?;
         // The lock is not held while the user is in the browser: the window still asks for the session.
-        let answer = authorize(&http, &found, &about, browser, timeout, &stopped)?;
+        let answer = authorize(&http, &found, &about, &hints, browser, timeout, &stopped)?;
         let refresh = answer.refresh_token().ok_or_else(|| {
             err(
                 Kind::Unavailable,
@@ -503,11 +515,55 @@ fn discover(http: &Http, issuer: &str) -> Result<Endpoints> {
     })
 }
 
+/// What tells the sign-in service which way the user chose, as the console tells it (`apps/web/src/console/auth.ts`).
+fn hints(http: &Http, about: &About, way: &Way) -> Result<Vec<(&'static str, String)>> {
+    let cognito = about.issuer.starts_with("https://cognito-idp.");
+    let name = if cognito {
+        "identity_provider"
+    } else {
+        "kc_idp_hint"
+    };
+    Ok(match way {
+        Way::Github => vec![(name, if cognito { "GitHub" } else { "github" }.into())],
+        Way::Google => vec![(name, if cognito { "Google" } else { "google" }.into())],
+        Way::Sso(email) => vec![
+            (name, connection(http, &about.server, email)?),
+            ("login_hint", email.clone()),
+        ],
+    })
+}
+
+/// The single sign-on connection of the email's company.
+fn connection(http: &Http, server: &str, email: &str) -> Result<String> {
+    let body = serde_json::json!({ "email": email }).to_string();
+    let (status, answer) = http
+        .post_json(&format!("{server}/v1/sso/discover"), body)
+        .ok()
+        .filter(|(status, _)| *status < 500 && *status != 429)
+        .ok_or_else(|| {
+            err(
+                Kind::Unavailable,
+                "Locksmith couldn't be reached. Try again.",
+            )
+        })?;
+    answer
+        .filter(|_| status == 200)
+        .and_then(|a| a.get("connection")?.as_str().map(str::to_owned))
+        .filter(|c| !c.is_empty())
+        .ok_or_else(|| {
+            err(
+                Kind::BadRequest,
+                "Single sign-on isn't set up for this address. Sign in another way, or ask your admin.",
+            )
+        })
+}
+
 /// The browser round trip, and the code exchanged for tokens.
 fn authorize(
     http: &Http,
     found: &Endpoints,
     about: &About,
+    hints: &[(&'static str, String)],
     browser: &dyn Browser,
     timeout: Duration,
     stopped: &dyn Fn() -> bool,
@@ -528,6 +584,9 @@ fn authorize(
         .add_scopes(["openid", "email", "profile"].map(|s| Scope::new(s.into())));
     if let Some(r) = &about.resource {
         req = req.add_extra_param("resource", r);
+    }
+    for (name, value) in hints {
+        req = req.add_extra_param(*name, value);
     }
     let (page, state) = req.url();
     if stopped() {

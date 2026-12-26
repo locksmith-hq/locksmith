@@ -98,9 +98,9 @@ afterEach(async () => {
 test("signs in to Locksmith Cloud with one click, and opens the first workspace by itself", async () => {
   session = OUT;
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
-  expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com" }]);
+  expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com", way: "google" }]);
   expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]);
 });
 
@@ -116,7 +116,28 @@ test("signs in to a self-hosted server with only its address, and can go back to
   await userEvent.type(screen.getByLabelText(/Server address/), "locksmith.example.com");
   await userEvent.click(go);
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
-  expect(calls).toContainEqual(["sign_in", { server: "locksmith.example.com" }]);
+  expect(calls).toContainEqual(["sign_in", { server: "locksmith.example.com", way: null }]);
+});
+
+test("offers the console's other ways to sign in, and finds the company's single sign-on by email", async () => {
+  session = OUT;
+  refuse.sign_in = "Single sign-on isn't set up for this address.";
+  render(<App />);
+  for (const [name, way] of [
+    ["GitHub", "github"],
+    ["email", null],
+  ] as const) {
+    await userEvent.click(await screen.findByRole("button", { name: `Continue with ${name}` }));
+    expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com", way }]);
+  }
+  await userEvent.click(await screen.findByRole("button", { name: "Continue with SSO" }));
+  await userEvent.type(screen.getByLabelText(/Organization email/), "dana@acme.example{Enter}");
+  expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com", way: { sso: "dana@acme.example" } }]);
+  expect(await screen.findByText(/isn't set up/)).toBeVisible();
+  expect(screen.getByLabelText(/Organization email/)).toHaveValue("dana@acme.example"); // to correct a typo
+  await userEvent.click(screen.getByRole("button", { name: "Other ways to sign in" }));
+  expect(screen.getByRole("button", { name: "Continue with Google" })).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("a server the company set is shown and leaves nothing to choose", async () => {
@@ -126,7 +147,7 @@ test("a server the company set is shown and leaves nothing to choose", async () 
   expect(await screen.findByText("locksmith.acme.example")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Use a self-hosted server" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
-  await waitFor(() => expect(calls).toContainEqual(["sign_in", { server: managed }]));
+  await waitFor(() => expect(calls).toContainEqual(["sign_in", { server: managed, way: null }]));
 });
 
 test("a company server that cannot be read stops the sign-in until it can", async () => {
@@ -134,10 +155,10 @@ test("a company server that cannot be read stops the sign-in until it can", asyn
   refuse["plugin:settings|managed_server"] = "Ask your IT team.";
   render(<App />);
   expect(await screen.findByText("Ask your IT team.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Continue in browser" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Continue/ })).toBeNull();
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect(await screen.findByRole("button", { name: "Continue in browser" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeEnabled();
   expect(screen.queryByText("Ask your IT team.")).toBeNull();
 });
 
@@ -145,10 +166,10 @@ test("a sign-in left in the browser can be cancelled", async () => {
   session = OUT;
   waits = true;
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
   expect(await screen.findByRole("button", { name: /Finish in your browser$/ })).toBeDisabled();
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(await screen.findByRole("button", { name: "Continue in browser" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeEnabled();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -156,9 +177,9 @@ test("says why a sign-in failed and lets the user try again", async () => {
   session = OUT;
   refuse.sign_in = "Sign-in was cancelled in the browser.";
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
   expect(await screen.findByText("Sign-in was cancelled in the browser.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Continue in browser" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Continue with Google" })).toBeEnabled();
 });
 
 test("a sign-in that cannot be read is an error with a way to try again", async () => {
@@ -326,7 +347,7 @@ test("the user menu signs out, and says why when it cannot", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("The keychain is locked.");
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
-  expect(await screen.findByRole("heading", { name: "Sign in" })).toBeVisible();
+  expect(await screen.findByRole("region", { name: "Sign in" })).toBeVisible();
 });
 
 test("signing out in Settings goes back to the sign-in page, and a failure says why", async () => {
@@ -338,7 +359,7 @@ test("signing out in Settings goes back to the sign-in page, and a failure says 
   expect(await screen.findByText("The keychain is locked.")).toBeVisible();
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
-  expect(await screen.findByRole("heading", { name: "Sign in" })).toBeVisible();
+  expect(await screen.findByRole("region", { name: "Sign in" })).toBeVisible();
 });
 
 test("a request goes to Rust as a path, never with a token or an address", async () => {
@@ -383,7 +404,7 @@ test("a sign-in that needs a two-factor code asks for the emailed one, then open
   session = OUT;
   wants = "042917";
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
   const field = await codeField();
   expect(screen.getByText("d•••@acme.example")).toBeVisible();
   await userEvent.type(field, "111111{Enter}");
@@ -432,5 +453,5 @@ test("a server that cannot send email says so, and the user can try again or sig
   expect(await screen.findByText("The keychain is locked.")).toBeVisible();
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
-  expect(await screen.findByRole("button", { name: "Continue in browser" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeVisible();
 });

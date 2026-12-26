@@ -39,13 +39,18 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
         .map_err(|_| err(Kind::Unavailable, "The app could not finish that."))?
 }
 
-/// Signs in to the Locksmith server at `server`, or to the one the company set, in the browser.
+/// Signs in to the Locksmith server at `server`, or to the one the company set, in the browser: the `way` the user chose.
 #[tauri::command]
-async fn sign_in(app: AppHandle, session: Shared<'_>, server: String) -> Result<View> {
+async fn sign_in(
+    app: AppHandle,
+    session: Shared<'_>,
+    server: String,
+    way: Option<session::Way>,
+) -> Result<View> {
     let s = session.inner().clone();
     let view = blocking(move || {
         let server = managed::server()?.unwrap_or(server);
-        s.sign_in(&server, &session::SystemBrowser)
+        s.sign_in(&server, way.as_ref(), &session::SystemBrowser)
     })
     .await?;
     tray::show_window(&app);

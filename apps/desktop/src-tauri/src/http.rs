@@ -2,6 +2,7 @@
 //! the adapter `oauth2` needs. Every answer read is bounded.
 
 use crate::error::{Kind, Result, err};
+use sha2::Digest;
 use std::io::Read;
 use std::time::Duration;
 
@@ -47,6 +48,37 @@ impl Http {
             .map_err(|_| ())?;
         Ok(serde_json::from_slice(&body).ok())
     }
+
+    /// Posts JSON without a sign-in. The status, and the answer when it is JSON; `Err`: no answer.
+    pub fn post_json(
+        &self,
+        url: &str,
+        body: String,
+    ) -> std::result::Result<(u16, Option<serde_json::Value>), ()> {
+        let resp = self
+            .0
+            .post(url)
+            .header("accept", "application/json")
+            .header("content-type", "application/json")
+            .header("x-amz-content-sha256", body_hash(&body))
+            .body(body)
+            .send()
+            .map_err(|_| ())?;
+        let status = resp.status().as_u16();
+        let mut body = Vec::new();
+        resp.take(MAX_SETTINGS)
+            .read_to_end(&mut body)
+            .map_err(|_| ())?;
+        Ok((status, serde_json::from_slice(&body).ok()))
+    }
+}
+
+/// The cloud API's edge signs each request and needs the hash of its body, an empty one too; others ignore it.
+pub fn body_hash(body: &str) -> String {
+    sha2::Sha256::digest(body)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }
 
 /// Hands every status answer to `oauth2` as it is, so a refusal reads as one and not as a broken connection.

@@ -7,7 +7,6 @@
 use crate::error::{Kind, Result, err};
 use crate::session::{Pass, Session};
 use serde::Serialize;
-use sha2::Digest;
 use std::io::Read;
 use url::Url;
 
@@ -88,12 +87,10 @@ pub fn send(session: &Session, method: &str, path: &str, body: Option<&str>) -> 
         if let Some(w) = pass.workspace.as_ref().filter(|_| !own) {
             req = req.header("x-locksmith-org", w);
         }
-        // The cloud API's edge signs each request and needs the hash of its body, an empty one too; others ignore it.
-        let hash: String = sha2::Sha256::digest(body.unwrap_or_default().as_bytes())
-            .iter()
-            .map(|x| format!("{x:02x}"))
-            .collect();
-        req = req.header("x-amz-content-sha256", hash);
+        req = req.header(
+            "x-amz-content-sha256",
+            crate::http::body_hash(body.unwrap_or_default()),
+        );
         if let Some(b) = body {
             req = req
                 .header("content-type", "application/json")

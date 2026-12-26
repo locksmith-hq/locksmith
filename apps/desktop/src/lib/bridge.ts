@@ -44,7 +44,9 @@ export function on<T>(event: string, fn: (payload: T) => void): () => void {
 export const session = () => call<Session>("session");
 /** The server the company set for this computer, if it did. Signing in always goes there. */
 export const managedServer = () => call<string | null>("plugin:settings|managed_server");
-export const signIn = (server: string) => call<Session>("sign_in", { server });
+/** The way to sign in the user chose; none leaves it to the sign-in page. `sso` holds the user's work email. */
+export type Way = "github" | "google" | { sso: string };
+export const signIn = (server: string, way?: Way) => call<Session>("sign_in", { server, way: way ?? null });
 /** Stops a sign-in that waits for the browser: its `signIn` fails. */
 export const cancelSignIn = () => call<void>("cancel_sign_in");
 export const signOut = () => call<Session>("sign_out");

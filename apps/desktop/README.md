@@ -11,6 +11,10 @@ Two rules hold everywhere:
   `src-tauri/src/api.rs` lists the API paths it may use. It cannot approve a request: approving asks the user through the
   system first, in Rust (`presence`).
 
+The app shows the workspace's plan in Settings but no price, and it takes no payment: owners and admins open the
+console's billing page from there, on the workspace the app shows (`#/workspace/<id>/billing`). A self-hosted install has
+no bill, so no button.
+
 ## Where a change goes
 
 Each page and each Rust part is a folder of its own, so two pieces of work do not touch the same file.

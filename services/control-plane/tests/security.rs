@@ -388,6 +388,60 @@ async fn a_security_alert_reaches_the_owner_by_name_and_says_what_to_do() {
 }
 
 #[tokio::test]
+async fn an_agent_that_read_secrets_is_told_with_its_computer_and_a_link_to_the_recording() {
+    let s = setup().await;
+    let text = |v: &str| ls_audit::Text::parse(v).unwrap();
+    for (rule, recording) in [
+        ("secret_read", Some("rcd_12ab")),
+        ("secret_refused", Some("../../account")),
+        ("recorder_quiet", None),
+    ] {
+        let mut attrs = Attrs::new()
+            .code(attr::RULE, Code::new(rule))
+            .text(Code::new("computer"), text("dana-laptop"));
+        if let Some(id) = recording {
+            attrs = attrs.text(Code::new("recording_id"), text(id));
+        }
+        let event = Event {
+            kind: kind::SECURITY_ALERT,
+            actor: Actor::Service(ls_audit::service::SECURITY),
+            target: Some(Target::Org(s.bob.org)),
+            outcome: outcome::OK,
+            attrs,
+        };
+        ledger(&s.w, s.bob.org, event).await;
+    }
+    let page = inbox(&s.w).await;
+    let mut got: Vec<(&str, &str)> = of_kind(&page, "security.alert")
+        .into_iter()
+        .map(|a| {
+            (
+                a["title"].as_str().unwrap(),
+                a["payload"]["link"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        [
+            (
+                "An agent read secrets on dana-laptop",
+                "/access/recordings/rcd_12ab"
+            ),
+            (
+                "An agent tried to read secrets on dana-laptop",
+                "/access/computers"
+            ),
+            (
+                "dana-laptop has not sent anything for a week",
+                "/access/computers"
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_failing_audit_stream_reaches_the_owner_with_its_host() {
     let s = setup().await;
     let failing = Event {

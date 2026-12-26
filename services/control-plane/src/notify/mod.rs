@@ -1318,6 +1318,35 @@ pub fn describe(p: &Payload) -> Described {
                 "Security",
             )
         }
+        Kind::SecurityAlert if fanout::of_a_computer(p.reason.as_deref()) => {
+            let on = p.object_name.as_deref().unwrap_or("a computer");
+            let (title, body) = match p.reason.as_deref() {
+                Some("secret_read") => (
+                    format!("An agent read secrets on {on}"),
+                    "It opened a file that holds secrets, so treat them as known to the agent and to the service that runs its model. Open the recording to see which file and why. If the agent did not need it, replace those secrets.",
+                ),
+                Some("secret_refused") => (
+                    format!("An agent tried to read secrets on {on}"),
+                    "The computer refused it, so nothing was read. Open the recording to see which file it wanted and what it was doing.",
+                ),
+                Some("recording_changed") => (
+                    format!("A recording was changed on {on}"),
+                    "The file on the computer no longer matches what arrived here. Somebody edited, cut short or deleted it. Locksmith keeps what arrived first.",
+                ),
+                Some("recording_cut") => (
+                    format!("Recording was stopped on {on} while an agent worked"),
+                    "What the agent did after that is not known. Ask who stopped it, and start it again.",
+                ),
+                _ => (
+                    format!(
+                        "{} has not sent anything for a week",
+                        p.object_name.as_deref().unwrap_or("A computer")
+                    ),
+                    "What agents do there may not be recorded. Check that the computer is in use and that recording still runs on it.",
+                ),
+            };
+            words(title, body.to_owned(), Level::Urgent, "Security")
+        }
         // A rule this build has no words for: say what is known and send them to the page.
         Kind::SecurityAlert => words(
             match p.object_name.as_deref() {

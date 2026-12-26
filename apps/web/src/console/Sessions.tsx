@@ -20,6 +20,7 @@ import { AGENT_TYPE, AgentName, agentTitle } from "./agentName";
 import type { Agent, Session } from "./data";
 import * as seed from "./data";
 import { Head, Icon, ScopeNote, SectionHead, agentLogoOf, ago, plural } from "./kit";
+import { can } from "./permissions";
 import { useScope } from "./scope";
 
 /** What a session reported by the gateway is for, in words. */
@@ -204,7 +205,10 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
               defaultValue={filters}
               onChange={setFilters}
               filters={[
-                { key: "person", label: "User", options: options((r) => personOf(r.agent)) },
+                // The API gives a member only the sessions of their own agents.
+                ...(can("agents.view")
+                  ? [{ key: "person", label: "User", options: options((r) => personOf(r.agent)) }]
+                  : []),
                 { key: "status", label: "Status", options: ["Live", "Blocked", "Ended"] },
                 { key: "type", label: "Agent", options: [TYPE_LABEL.person, TYPE_LABEL.agent_identity] },
                 { key: "client", label: "Client", options: options((r) => r.product || "Unknown") },

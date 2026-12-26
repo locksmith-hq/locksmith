@@ -213,6 +213,10 @@ export interface Event {
   host?: string;
   /** Who approved the call the event belongs to (`user:<id>`). */
   approvedBy?: string;
+  /** What it was about in words, for an event that no reference names: a file on a computer. */
+  about?: string;
+  /** The recording it is in, by public id. */
+  recording?: string;
 }
 
 /** A project that has just been created: a copy of the workspace's default environments. */

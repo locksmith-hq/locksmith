@@ -387,6 +387,8 @@ mod tests {
                 Some("denied"),
                 Some("sign_in_failures"),
                 Some("denied_burst"),
+                Some("secret_read"),
+                Some("recorder_quiet"),
                 Some("call"),
                 Some("given"),
             ] {

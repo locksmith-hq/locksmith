@@ -168,6 +168,9 @@ const GATEWAY_CODES: &[&str] = &[
     "workload_identity.",
     "service_account.",
     "workload.",
+    "recorder.",
+    "recorder_key.",
+    "recording.",
     "member.agents_blocked",
     "member.agents_unblocked",
 ];
@@ -936,6 +939,8 @@ mod tests {
             ("agents.paused", "gateway"),
             ("member.agents_blocked", "gateway"),
             ("session.revoked", "gateway"),
+            ("recorder.added", "gateway"),
+            ("recording.secret_read", "gateway"),
             ("member.invited", "workspace"),
             ("auth.sign_in", "workspace"),
             ("project_role.set", "workspace"),

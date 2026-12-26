@@ -1217,9 +1217,15 @@ async fn pg_shared_gateway_serves_the_org_of_the_token() {
         }
     }
 
-    // Only ORG_A's bindings can be read.
+    // ORG_A's bindings can be read, ORG_B's cannot, and a third org is deleted.
+    let deleted = Uuid::now_v7();
     let cp = MockServer::start().await;
     let org = ORG_A.to_string();
+    Mock::given(path("/internal/v1/gateway/org-bindings"))
+        .and(header("x-locksmith-org", ORG_B.to_string().as_str()))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&cp)
+        .await;
     Mock::given(path("/internal/v1/gateway/org-bindings"))
         .and(header("x-locksmith-org", org.as_str()))
         .respond_with(ResponseTemplate::new(200).set_body_json(bindings_json(ORG_A)))
@@ -1253,6 +1259,7 @@ async fn pg_shared_gateway_serves_the_org_of_the_token() {
     for (password, code) in [
         ("not a token".to_owned(), "28P01"),
         (token(&s, ORG_B, AGENT_A), "08001"),
+        (token(&s, deleted, AGENT_A), "28000"),
         (token(&s, ORG_A, AGENT_A), "3D000"),
     ] {
         let msgs = login(addr, &connector, "orders", &password).await;

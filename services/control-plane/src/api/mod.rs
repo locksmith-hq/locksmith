@@ -97,6 +97,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ls_mcp_server::upstream::hidden;
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, UtcOffset};
 use utoipa::{IntoParams, ToSchema};
@@ -650,7 +651,32 @@ pub(crate) async fn project_exists(c: &mut PgConnection, project_id: Uuid) -> Re
     .await
 }
 
-/// Names must be non-blank and bounded; descriptions bounded.
+/// Refuses a name with a character that draws nothing or reorders the others: it can look like another name, or read as
+/// something it is not. Joiners stay between letters that are not ASCII, where Persian, Hindi and emoji need them, and
+/// so does the selector that gives a symbol its colour.
+pub(crate) fn validate_visible(field: &str, name: &str) -> Result<(), ApiError> {
+    let chars: Vec<char> = name.chars().collect();
+    let shapes = |at: usize| {
+        let drawn = |i: Option<usize>| {
+            i.and_then(|i| chars.get(i))
+                .is_some_and(|c| !c.is_ascii() && (*c == '\u{fe0f}' || !hidden(*c)))
+        };
+        match chars[at] {
+            '\u{fe0f}' => drawn(at.checked_sub(1)),
+            '\u{200c}' | '\u{200d}' => drawn(at.checked_sub(1)) && drawn(Some(at + 1)),
+            _ => false,
+        }
+    };
+    match (0..chars.len()).find(|&i| (chars[i].is_control() || hidden(chars[i])) && !shapes(i)) {
+        None => Ok(()),
+        Some(i) => Err(ApiError::validation(format!(
+            "`{field}` has a hidden character (U+{:04X}): type the name instead of pasting it",
+            u32::from(chars[i])
+        ))),
+    }
+}
+
+/// Names must be non-blank, bounded and with nothing hidden in them; descriptions bounded.
 pub(crate) fn validate_name(name: &str) -> Result<(), ApiError> {
     if name.trim().is_empty() {
         return Err(ApiError::validation("`name` must not be empty"));
@@ -660,7 +686,7 @@ pub(crate) fn validate_name(name: &str) -> Result<(), ApiError> {
             "`name` must be at most {MAX_NAME_CHARS} characters"
         )));
     }
-    Ok(())
+    validate_visible("name", name)
 }
 
 /// A project's or environment's name is part of an address in the console and of a `smith` command.
@@ -888,6 +914,41 @@ impl<T> Paged<T> {
         Self {
             items: paged.items.into_iter().map(|(_, t)| t).collect(),
             next: paged.next,
+        }
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::validate_name;
+
+    #[test]
+    fn a_name_with_a_hidden_character_is_refused_and_every_script_is_not() {
+        for bad in [
+            "pay\u{200b}ments",
+            "\u{202e}stnemyap",
+            "pay\u{2066}ments",
+            "pay\u{feff}",
+            "pay\nments",
+            "pay\tments",
+            // Joiners and the colour selector join nothing here.
+            "pay\u{200d}ments",
+            "payments\u{200d}",
+            "\u{200c}payments",
+            "pay\u{fe0f}",
+        ] {
+            assert!(validate_name(bad).is_err(), "{bad:?}");
+        }
+        for good in [
+            "Acme (EU) & Söhne",
+            "\u{5ea}\u{5e9}\u{5dc}\u{5d5}\u{5de}\u{5d9}\u{5dd}",
+            "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}",
+            "\u{915}\u{94d}\u{200d}\u{937}",
+            "Ops \u{2764}\u{fe0f}",
+            "\u{2764}\u{fe0f}\u{200d}\u{1f525} Ops",
+            "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        ] {
+            assert!(validate_name(good).is_ok(), "{good:?}");
         }
     }
 }

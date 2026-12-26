@@ -212,6 +212,11 @@ const NOT_READY: Refusal = Refusal::answer(
     "the gateway cannot serve this workspace right now",
     "org_unavailable",
 );
+const DELETED: Refusal = Refusal::answer(
+    sqlstate::INVALID_AUTHORIZATION,
+    "this workspace was deleted",
+    "workspace_deleted",
+);
 const UNREACHABLE: Refusal = Refusal::answer(
     sqlstate::UNABLE_TO_CONNECT,
     "the upstream database is unavailable",
@@ -287,6 +292,7 @@ impl PgRelays {
                     tracing::info!(reason = e.as_str(), "pg: agent token refused");
                     Err(token_refused(e))
                 }
+                Err(NoApp::Deleted) => Err(DELETED),
                 Err(NoApp::Unavailable) => Err(NOT_READY),
             },
         }

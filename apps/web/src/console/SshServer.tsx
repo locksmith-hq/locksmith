@@ -155,6 +155,7 @@ export function AddSshServer({
                   inert={saving}
                   value={typed}
                   onValueChange={setTyped}
+                  placeholder="Web server 1"
                   environment={env}
                   taken={saving ? [] : taken}
                 />

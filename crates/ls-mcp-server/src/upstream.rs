@@ -283,7 +283,7 @@ fn secret_value(s: &str) -> bool {
 }
 
 /// Draws nothing, or changes the order of what is around it. Newlines and tabs are not hidden.
-fn hidden(c: char) -> bool {
+pub fn hidden(c: char) -> bool {
     (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
         || matches!(c,
             '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}'

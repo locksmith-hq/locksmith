@@ -223,6 +223,9 @@ async fn create_refuses_a_bad_token_an_unverified_email_and_a_bad_name_and_creat
     for body in [
         json!({}),
         json!({ "name": "  " }),
+        json!({ "name": "Acme\u{200b}" }),
+        json!({ "name": "Acme \u{202e}yap" }),
+        json!({ "name": "Acme\nPay" }),
         json!({ "name": "A", "extra": 1 }),
     ] {
         post("alice", body).await.expect(StatusCode::BAD_REQUEST);

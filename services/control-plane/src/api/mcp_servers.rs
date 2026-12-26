@@ -698,7 +698,7 @@ fn display_name(s: &str) -> Result<(), ApiError> {
             "`display_name` must be 1 to 100 characters",
         ));
     }
-    Ok(())
+    super::validate_visible("display_name", s)
 }
 
 pub(crate) fn server_url(s: &str) -> Result<(), ApiError> {

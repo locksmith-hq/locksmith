@@ -96,6 +96,7 @@ export function AddCloudRole({
             inert={saving}
             value={typed}
             onValueChange={setTyped}
+            placeholder="AWS deploy role"
             environment={env}
             taken={saving ? [] : taken}
           />

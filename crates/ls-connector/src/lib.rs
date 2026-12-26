@@ -411,6 +411,9 @@ fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
             " (the person who connected this agent is no longer a member of this workspace, so it \
              can no longer use the workspace's keys; if you were added back, sign in again)"
         }
+        403 if error_slug(body) == "workspace_deleted" => {
+            " (this workspace was deleted; its agents work again only if an owner restores it)"
+        }
         403 if error_slug(body) == AGENTS_PAUSED => {
             " (an admin paused this workspace's agents; ask them to resume agents)"
         }
@@ -1127,6 +1130,12 @@ mod tests {
                 .contains("no longer a member of this workspace"),
             "{}",
             removed.message
+        );
+        let deleted = super::http_fail(forbidden, br#"{"error":"workspace_deleted"}"#, "grants");
+        assert!(
+            deleted.message.contains("workspace was deleted"),
+            "{}",
+            deleted.message
         );
         // A hold reads the same on sign-in (`423`) and on every gateway call (`403`).
         let relay_held = super::http_fail(forbidden, br#"{"error":"workspace_held"}"#, "grants");

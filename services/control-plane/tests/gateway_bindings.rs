@@ -1077,3 +1077,20 @@ async fn an_ssh_server_is_bound_to_its_key_and_its_logins_are_recorded() {
             .unwrap();
     assert!(used);
 }
+
+#[tokio::test]
+async fn the_document_of_a_deleted_workspace_is_a_404_so_the_gateway_tells_its_agents_to_stop() {
+    let w = world().await;
+    let org = w.person("alice").await.org;
+    gateway(&w, org).get(DOCUMENT).await.expect(StatusCode::OK);
+    let id = w.public_id("orgs", org).await;
+    w.as_("alice")
+        .org(org)
+        .delete(&format!("/v1/orgs/{id}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    gateway(&w, org)
+        .get(DOCUMENT)
+        .await
+        .expect(StatusCode::NOT_FOUND);
+}

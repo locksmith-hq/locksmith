@@ -46,32 +46,16 @@ pub struct Place {
     pub tools: &'static [&'static str],
 }
 
-const fn file(at: &'static str, tools: &'static [&'static str]) -> Place {
-    Place {
-        at: At::File(at),
-        kind: Kind::Login,
-        sure: Sure::Yes,
-        tools,
-    }
-}
-
-const fn folder(at: &'static str, tools: &'static [&'static str]) -> Place {
-    Place {
-        at: At::Folder(at),
-        kind: Kind::Login,
-        sure: Sure::Yes,
-        tools,
-    }
-}
-
-const fn look_inside(mut p: Place) -> Place {
-    p.sure = Sure::LookInside;
-    p
-}
-
-const fn of(kind: Kind, mut p: Place) -> Place {
-    p.kind = kind;
-    p
+/// One line of [`PLACES`]: where, what, whether the name is enough, and the programs made for it.
+macro_rules! place {
+    ($at:ident $path:literal, $kind:ident, $sure:ident, $tools:expr) => {
+        Place {
+            at: At::$at($path),
+            kind: Kind::$kind,
+            sure: Sure::$sure,
+            tools: $tools,
+        }
+    };
 }
 
 const SSH: &[&str] = &[
@@ -93,54 +77,48 @@ const DOCKER: &[&str] = &["docker", "docker-buildx", "docker-compose", "podman"]
 
 /// Files at a fixed place. Files known by their name wherever they are (`.env`, `server.key`) are in [`find`].
 pub const PLACES: &[Place] = &[
-    of(Kind::PrivateKey, folder(".ssh", SSH)),
-    of(Kind::PrivateKey, folder(".gnupg/private-keys-v1.d", GPG)),
-    of(Kind::PrivateKey, file(".gnupg/secring.gpg", GPG)),
+    place!(Folder ".ssh", PrivateKey, Yes, SSH),
+    place!(Folder ".gnupg/private-keys-v1.d", PrivateKey, Yes, GPG),
+    place!(File ".gnupg/secring.gpg", PrivateKey, Yes, GPG),
     // Clouds.
-    file(".aws/credentials", AWS),
-    folder(".aws/sso/cache", AWS),
-    folder(".aws/cli/cache", AWS),
-    folder(".aws/login/cache", AWS),
-    file(".config/gcloud/credentials.db", GCLOUD),
-    file(".config/gcloud/access_tokens.db", GCLOUD),
-    file(
-        ".config/gcloud/application_default_credentials.json",
-        GCLOUD,
-    ),
-    folder(".config/gcloud/legacy_credentials", GCLOUD),
-    file(".azure/msal_token_cache.json", &["az"]),
-    file(".azure/msal_token_cache.bin", &["az"]),
-    file(".azure/accesstokens.json", &["az"]),
-    file(".azure/service_principal_entries.json", &["az"]),
-    file(".azure/service_principal_entries.bin", &["az"]),
-    file(".terraform.d/credentials.tfrc.json", &["terraform", "tofu"]),
-    file(".vault-token", &["vault", "bao"]),
-    file(".kube/config", &["kubectl", "helm", "k9s"]),
+    place!(File ".aws/credentials", Login, Yes, AWS),
+    place!(Folder ".aws/sso/cache", Login, Yes, AWS),
+    place!(Folder ".aws/cli/cache", Login, Yes, AWS),
+    place!(Folder ".aws/login/cache", Login, Yes, AWS),
+    place!(File ".config/gcloud/credentials.db", Login, Yes, GCLOUD),
+    place!(File ".config/gcloud/access_tokens.db", Login, Yes, GCLOUD),
+    place!(File ".config/gcloud/application_default_credentials.json", Login, Yes, GCLOUD),
+    place!(Folder ".config/gcloud/legacy_credentials", Login, Yes, GCLOUD),
+    place!(File ".azure/msal_token_cache.json", Login, Yes, &["az"]),
+    place!(File ".azure/msal_token_cache.bin", Login, Yes, &["az"]),
+    place!(File ".azure/accesstokens.json", Login, Yes, &["az"]),
+    place!(File ".azure/service_principal_entries.json", Login, Yes, &["az"]),
+    place!(File ".azure/service_principal_entries.bin", Login, Yes, &["az"]),
+    place!(File ".terraform.d/credentials.tfrc.json", Login, Yes, &["terraform", "tofu"]),
+    place!(File ".vault-token", Login, Yes, &["vault", "bao"]),
+    place!(File ".kube/config", Login, Yes, &["kubectl", "helm", "k9s"]),
     // Code hosts and registries.
-    file(".netrc", &["git", "git-remote-https", "curl", "wget"]),
-    file(".git-credentials", GIT),
-    file(".config/git/credentials", GIT),
-    file(".config/gh/hosts.yml", &["gh"]),
-    look_inside(file(".config/glab-cli/config.yml", &["glab"])),
-    look_inside(file(".docker/config.json", DOCKER)),
-    look_inside(file(".npmrc", NPM)),
-    file(".pypirc", &["twine", "uv", "pip", "pip3"]),
-    file(".cargo/credentials.toml", &["cargo"]),
-    file(".cargo/credentials", &["cargo"]),
-    file(".gem/credentials", &["gem", "bundle"]),
+    place!(File ".netrc", Login, Yes, &["git", "git-remote-https", "curl", "wget"]),
+    place!(File ".git-credentials", Login, Yes, GIT),
+    place!(File ".config/git/credentials", Login, Yes, GIT),
+    place!(File ".config/gh/hosts.yml", Login, Yes, &["gh"]),
+    place!(File ".config/glab-cli/config.yml", Login, LookInside, &["glab"]),
+    place!(File ".docker/config.json", Login, LookInside, DOCKER),
+    place!(File ".npmrc", Login, LookInside, NPM),
+    place!(File ".pypirc", Login, Yes, &["twine", "uv", "pip", "pip3"]),
+    place!(File ".cargo/credentials.toml", Login, Yes, &["cargo"]),
+    place!(File ".cargo/credentials", Login, Yes, &["cargo"]),
+    place!(File ".gem/credentials", Login, Yes, &["gem", "bundle"]),
     // Databases.
-    file(
-        ".pgpass",
-        &["psql", "pg_dump", "pg_restore", "createdb", "dropdb"],
-    ),
-    file(".cache/huggingface/token", &["hf", "huggingface-cli"]),
+    place!(File ".pgpass", Login, Yes, &["psql", "pg_dump", "pg_restore", "createdb", "dropdb"]),
+    place!(File ".cache/huggingface/token", Login, Yes, &["hf", "huggingface-cli"]),
     // The agents' own sign-in. Each agent opens its own; what it starts has no reason to.
-    file(".claude/.credentials.json", &["claude"]),
-    file(".codex/auth.json", &["codex"]),
-    file(".gemini/oauth_creds.json", &["gemini"]),
-    file(".local/share/opencode/auth.json", &["opencode"]),
-    of(Kind::PasswordStore, folder(".password-store", &["pass"])),
-    of(Kind::PasswordStore, folder(".local/share/keyrings", &[])),
+    place!(File ".claude/.credentials.json", Login, Yes, &["claude"]),
+    place!(File ".codex/auth.json", Login, Yes, &["codex"]),
+    place!(File ".gemini/oauth_creds.json", Login, Yes, &["gemini"]),
+    place!(File ".local/share/opencode/auth.json", Login, Yes, &["opencode"]),
+    place!(Folder ".password-store", PasswordStore, Yes, &["pass"]),
+    place!(Folder ".local/share/keyrings", PasswordStore, Yes, &[]),
 ];
 
 /// Ends of a file name that say it is an example: `.env.example`, `.env.local.sample`.

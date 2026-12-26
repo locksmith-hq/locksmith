@@ -1668,6 +1668,11 @@ export const remote = {
     });
     return { actions: page.items.map(toAction), next: page.next ?? null };
   },
+  /** One page of the agents' database sessions (opened, closed and refused), newest first. */
+  async databaseSessionEvents(cursor: string | null) {
+    const page = await api!.listAuditEvents({ cursor, limit: 100, filter: { kind: ["db.session.*"] } });
+    return { events: page.items, next: page.next ?? null };
+  },
   /** The agent sessions of the last day (live ones first on the page), as the gateway last reported them. */
   async sessions(): Promise<seed.Session[]> {
     return (await api!.listAgentSessions()).map(toSession);

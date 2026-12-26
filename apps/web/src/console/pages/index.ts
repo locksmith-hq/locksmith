@@ -62,6 +62,7 @@ const LIVE: ReadonlySet<string> = new Set([
   ...LAZY_PAGES.security,
   "hub/notifications",
   "secrets/syncs",
+  "broker/sessions",
 ]);
 
 /** Whether a page may render in a workspace connected to the API. Paid pages bring their own data. */

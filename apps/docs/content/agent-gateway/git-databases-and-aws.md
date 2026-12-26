@@ -58,6 +58,9 @@ password is taken from the URL: the binding says which server, database and user
 - The connection is always encrypted, and the server's certificate is checked. If a public authority did not issue it,
   choose **Not checked**.
 - A database saved as **Read only** refuses writes through Locksmith. The user's own rights are the real limit.
+- **Access Broker**, **Sessions** lists every database session with its agent, length and result, never the query text.
+  **End session** stops one that is still open within 10 seconds, with everything else the agent does in that session. The
+  agent can connect again until you remove its access.
 - A query only reads, unless the agent asks to write. The change is then saved when the statement ends well, or not at
   all.
 - What an agent may read and change is what the database user may. Save one user that only reads, and another for the

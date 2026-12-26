@@ -134,7 +134,7 @@ export function foldAttempts(actions: readonly Action[]): Action[] {
 }
 
 /** `no_grant` → `No grant`. */
-const words = (code: string) => {
+export const shownCode = (code: string) => {
   const s = code.replace(/[._]/g, " ");
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
@@ -187,7 +187,7 @@ export function titleOf(a: Action): string {
     case "agent.refused":
       return "Request refused";
     default:
-      return words(a.kind);
+      return shownCode(a.kind);
   }
 }
 
@@ -218,13 +218,13 @@ export function resultOf(a: Action): string {
   if (a.outcome === "pending") return "In progress";
   if (a.outcome === "ok") {
     if (a.status !== undefined) return `Answered ${a.status}`;
-    if (a.kind === "db.session.closed" && a.reason) return words(a.reason);
+    if (a.kind === "db.session.closed" && a.reason) return shownCode(a.reason);
     if (a.kind === "mcp.upstream_outcome" || a.kind === "mcp.call") return "Answered";
     return "Allowed";
   }
-  const why = a.reason && a.reason !== a.outcome ? `: ${words(a.reason)}` : "";
+  const why = a.reason && a.reason !== a.outcome ? `: ${shownCode(a.reason)}` : "";
   const status = a.status !== undefined ? ` (${a.status})` : "";
-  return `${words(a.outcome)}${status}${why}`;
+  return `${shownCode(a.outcome)}${status}${why}`;
 }
 
 /** The lamp of the action on the timeline. */
@@ -235,7 +235,7 @@ export const toneOf = (a: Action): "live" | "warning" | "danger" | undefined =>
       ? "warning"
       : "danger";
 
-const kb = (n: number) =>
+export const kb = (n: number) =>
   n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 
 /** Numbers worth a glance: how long a database session lasted and what it moved, how long a credential lives. */

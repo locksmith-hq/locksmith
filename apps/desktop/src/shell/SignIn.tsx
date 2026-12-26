@@ -8,8 +8,15 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { messageOf, signIn, type Session } from "../lib/bridge";
 
-/** The whole window while nobody is signed in. The password is typed in the browser, never here. */
+/** Where Locksmith Cloud is. */
+const CLOUD = "app.withlocksmith.com";
+
+/**
+ * The whole window while nobody is signed in. To Locksmith Cloud, unless the user gives their own server. The
+ * password is typed in the browser, never here.
+ */
 export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
+  const [own, setOwn] = useState(false);
   const [server, setServer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -18,7 +25,7 @@ export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
     e.preventDefault();
     setBusy(true);
     setError("");
-    signIn(server)
+    signIn(own ? server : CLOUD)
       .then(onDone, (x: unknown) => setError(messageOf(x)))
       .finally(() => setBusy(false));
   };
@@ -33,24 +40,38 @@ export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
-        <Field>
-          <FieldLabel required htmlFor="server">
-            Server address
-          </FieldLabel>
-          <Input
-            id="server"
-            required
-            autoFocus
-            placeholder="locksmith.example.com"
-            spellCheck={false}
-            autoCapitalize="off"
-            value={server}
-            onChange={(e) => setServer(e.target.value)}
-          />
-        </Field>
-        <Button type="submit" disabled={busy || !server.trim()}>
+        {own && (
+          <Field>
+            <FieldLabel required htmlFor="server">
+              Server address
+            </FieldLabel>
+            <Input
+              id="server"
+              required
+              autoFocus
+              placeholder="locksmith.example.com"
+              spellCheck={false}
+              autoCapitalize="off"
+              value={server}
+              onChange={(e) => setServer(e.target.value)}
+            />
+          </Field>
+        )}
+        <Button type="submit" disabled={busy || (own && !server.trim())}>
           {busy ? <Spinner /> : <ArrowUpRight />}
           {busy ? "Finish in your browser" : "Continue in browser"}
+        </Button>
+        <Button
+          type="button"
+          variant="link"
+          className="self-center"
+          disabled={busy}
+          onClick={() => {
+            setOwn(!own);
+            setError("");
+          }}
+        >
+          {own ? "Use Locksmith Cloud" : "Use a self-hosted server"}
         </Button>
       </form>
     </main>

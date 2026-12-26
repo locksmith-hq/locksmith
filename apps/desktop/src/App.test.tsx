@@ -74,23 +74,36 @@ afterEach(async () => {
   clearMocks();
 });
 
-test("signs in with only the server's address, and opens the first workspace by itself", async () => {
+test("signs in to Locksmith Cloud with one click, and opens the first workspace by itself", async () => {
   session = OUT;
   render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com" }]);
+  expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]);
+});
+
+test("signs in to a self-hosted server with only its address, and can go back to Locksmith Cloud", async () => {
+  session = OUT;
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Use a self-hosted server" }));
+  await userEvent.click(screen.getByRole("button", { name: "Use Locksmith Cloud" }));
+  expect(screen.queryByLabelText(/Server address/)).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Use a self-hosted server" }));
   const go = await screen.findByRole("button", { name: "Continue in browser" });
   expect(go).toBeDisabled();
   await userEvent.type(screen.getByLabelText(/Server address/), "locksmith.example.com");
   await userEvent.click(go);
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   expect(calls).toContainEqual(["sign_in", { server: "locksmith.example.com" }]);
-  expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]);
 });
 
 test("says why a sign-in failed and lets the user try again", async () => {
   session = OUT;
   refuse.sign_in = "Sign-in was cancelled in the browser.";
   render(<App />);
-  await userEvent.type(await screen.findByLabelText(/Server address/), "x.example{Enter}");
+  await userEvent.click(await screen.findByRole("button", { name: "Use a self-hosted server" }));
+  await userEvent.type(screen.getByLabelText(/Server address/), "x.example{Enter}");
   expect(await screen.findByText("Sign-in was cancelled in the browser.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Continue in browser" })).toBeEnabled();
 });

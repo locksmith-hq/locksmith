@@ -5,7 +5,7 @@
 
 mod identity;
 mod programs;
-mod watch;
+pub mod watch;
 
 use crate::session::Session;
 use ls_connector::identity::Identities;

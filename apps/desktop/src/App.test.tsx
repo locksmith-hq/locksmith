@@ -31,6 +31,7 @@ let refuse: Record<string, string>;
 let calls: [string, unknown][];
 /** The browser never answers a sign-in. */
 let waits: boolean;
+let managed: string | null;
 let stop: (why: unknown) => void;
 
 beforeEach(() => {
@@ -43,6 +44,7 @@ beforeEach(() => {
   agents = null;
   refuse = {};
   waits = false;
+  managed = null;
   calls = [];
   mockApp((command, args) => {
     calls.push([command, args]);
@@ -60,6 +62,7 @@ beforeEach(() => {
     if (command === "api" && a.path === "/v1/orgs/current/icon")
       return { status: 200, body: JSON.stringify({ icon: session.workspace === "org_a" ? PICTURE : null }) };
     if (command === "api" && a.path === "/v1/me") return { status: 200, body: JSON.stringify(me) };
+    if (command === "plugin:settings|managed_server") return managed;
     if (command === "plugin:settings|computer_name") return computer;
     if (command === "plugin:agents|agents") return agents;
     if (command === "plugin:settings|has_billing") return billed;
@@ -85,9 +88,41 @@ test("signs in to Locksmith Cloud with one click, and opens the first workspace 
   render(<App />);
   await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
-  // It never asks for a server.
   expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com" }]);
   expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]);
+});
+
+test("signs in to a self-hosted server with only its address, and can go back to Locksmith Cloud", async () => {
+  session = OUT;
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Use a self-hosted server" }));
+  await userEvent.click(screen.getByRole("button", { name: "Use Locksmith Cloud" }));
+  expect(screen.queryByLabelText(/Server address/)).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Use a self-hosted server" }));
+  const go = screen.getByRole("button", { name: "Continue in browser" });
+  expect(go).toBeDisabled();
+  await userEvent.type(screen.getByLabelText(/Server address/), "locksmith.example.com");
+  await userEvent.click(go);
+  expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  expect(calls).toContainEqual(["sign_in", { server: "locksmith.example.com" }]);
+});
+
+test("a server the company set is shown and leaves nothing to choose", async () => {
+  session = OUT;
+  managed = "https://locksmith.acme.example";
+  render(<App />);
+  expect(await screen.findByText("locksmith.acme.example")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Use a self-hosted server" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
+  await waitFor(() => expect(calls).toContainEqual(["sign_in", { server: managed }]));
+});
+
+test("a company server that cannot be read stops the sign-in and says why", async () => {
+  session = OUT;
+  refuse["plugin:settings|managed_server"] = "Ask your IT team.";
+  render(<App />);
+  expect(await screen.findByText("Ask your IT team.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Continue in browser" })).toBeDisabled();
 });
 
 test("a sign-in left in the browser can be cancelled", async () => {

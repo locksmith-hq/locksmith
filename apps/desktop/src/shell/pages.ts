@@ -21,6 +21,8 @@ interface PageModule {
   Page: ComponentType<{ go: (page: PageId) => void }>;
   /** A hook: how many things wait on this page, shown beside its name. Undefined or 0: nothing. */
   useCount: () => number | undefined;
+  /** What stands beside the page's title. */
+  Tools?: ComponentType;
 }
 
 export interface PageEntry extends PageModule {
@@ -33,7 +35,7 @@ export interface PageEntry extends PageModule {
 
 // The open product's pages, in sidebar order, without Settings: it stays last so the shell draws it in the footer.
 const OPEN: readonly PageEntry[] = [
-  { id: "home", name: "Home", icon: LayoutGrid, Page: home.Page, useCount: home.useCount },
+  { id: "home", name: "Home", icon: LayoutGrid, Page: home.Page, Tools: home.Tools, useCount: home.useCount },
   { id: "approvals", name: "Approvals", icon: ShieldCheck, Page: approvals.Page, useCount: approvals.useCount },
   { id: "sessions", name: "Sessions", icon: Activity, Page: sessions.Page, useCount: sessions.useCount },
   { id: "agents", name: "Agents", icon: Bot, Page: agents.Page, useCount: agents.useCount },

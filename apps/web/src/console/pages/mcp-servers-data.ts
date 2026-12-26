@@ -303,15 +303,19 @@ export const policyWithout = (p: McpChangePolicy, e: McpChangeException): McpCha
 type Who = Pick<McpChangeException, "subject_kind" | "subject_id">;
 export const sameSubject = (a: Who, b: Who) => a.subject_kind === b.subject_kind && a.subject_id === b.subject_id;
 
-/** A hint in words: what the server says, or that it says nothing. */
-export const hintsText = (readOnly: boolean | null, destructive: boolean | null): string => {
-  const said = [
-    readOnly === null ? "" : readOnly ? "read-only" : "not read-only",
-    destructive === null ? "" : destructive ? "destructive" : "not destructive",
-  ].filter(Boolean);
-  const text = said.join(", ");
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : "No hints";
-};
+/** The server's hints that changed, old next to new. A hint the server does not give is "Not stated", not a no. */
+export function hintChanges(
+  t: Pick<
+    McpServerTool,
+    "read_only_hint" | "destructive_hint" | "previous_read_only_hint" | "previous_destructive_hint"
+  >,
+): { label: string; before: string; now: string }[] {
+  const word = (v: boolean | null) => (v === null ? "Not stated" : v ? "Yes" : "No");
+  return [
+    { label: "Read-only", before: word(t.previous_read_only_hint), now: word(t.read_only_hint) },
+    { label: "Destructive", before: word(t.previous_destructive_hint), now: word(t.destructive_hint) },
+  ].filter((h) => h.before !== h.now);
+}
 
 /** How many tools wait for a person's eye: not reviewed yet, or changed since. */
 export const toolsToReview = (tools: readonly McpServerTool[]): number =>

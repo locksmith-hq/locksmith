@@ -20,6 +20,7 @@
     "@locksmith/seal": "*",
     "@locksmith/service-catalog": "*",
     "cn": "^0.5.2",
+    "diff": "^10.0.1",
     "eventsource-parser": "^3.1.1",
     "lucide-react": "^1.82.0",
     "oidc-client-ts": "^3.5.0",

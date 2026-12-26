@@ -50,7 +50,7 @@ const waiting = async (items: Approval[]) => {
 
 test("shows who works now, in which workspace, and approves the request that waits", async () => {
   render(<Panel />);
-  expect(await screen.findByRole("heading", { name: "3 agents working" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "3 agents running" })).toBeVisible();
   expect(await screen.findByText("Acme")).toBeVisible();
   expect(screen.getByText("Cursor")).toBeVisible();
   expect(screen.queryByText("Gemini CLI")).toBeNull(); // not running
@@ -124,7 +124,7 @@ test("signed out, it leads to the window, and follows a sign-in", async () => {
   expect(calls).toEqual([["plugin:panel|open_window", { page: "home" }]]);
   session = { signed_in: true, server: "https://locksmith.example.com", workspace: "org_acme" };
   await tell("live", []);
-  expect(await screen.findByRole("heading", { name: "3 agents working" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "3 agents running" })).toBeVisible();
   session = { signed_in: false, server: null, workspace: null };
   await tell("signed-out");
   expect(await button("Sign in")).toBeVisible();
@@ -138,10 +138,10 @@ test("counts none and one, and says when Locksmith cannot be reached", async () 
   expect(await screen.findByRole("alert")).toBeVisible();
   agents = [];
   await tell("agents");
-  expect(await screen.findByRole("heading", { name: "No agents working" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "No agents running" })).toBeVisible();
   agents = agentSamples["plugin:agents|agents"]().slice(0, 1);
   await tell("agents");
-  expect(await screen.findByRole("heading", { name: "1 agent working" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "1 agent running" })).toBeVisible();
   await tell("offline");
   expect(screen.getByText(/cannot be reached/)).toBeVisible();
   await tell("live", ["approvals"]);

@@ -8,7 +8,7 @@ import { Loader } from "@locksmith-hq/ui/loader";
 import { unwrap } from "@locksmith/sdk";
 import { api, call, messageOf, on, session as readSession, type Session } from "../lib/bridge";
 import { useRead } from "../lib/read";
-import { AgentRow, Group, useAgents } from "../pages/agents/computer";
+import { AgentRow, Group, isActive, useAgents } from "../pages/agents/computer";
 import { read as readApprovals } from "../pages/approvals";
 import { Answer } from "../pages/approvals/Answer";
 import type { Approval } from "../pages/approvals/words";
@@ -75,8 +75,8 @@ function SignedIn({ session }: { session: Session }) {
     const stops = [on("offline", () => setOffline(true)), on("live", () => setOffline(false))];
     return () => stops.forEach((stop) => stop());
   }, []);
-  const working = agents.data?.filter((a) => a.since !== null) ?? [];
-  const count = working.length === 1 ? "1 agent working" : `${working.length || "No"} agents working`;
+  const active = agents.data?.filter(isActive) ?? [];
+  const count = active.length === 1 ? "1 agent running" : `${active.length || "No"} agents running`;
   return (
     <>
       <header className="flex items-center gap-3 border-b border-border px-4 py-3 text-sm">
@@ -97,9 +97,9 @@ function SignedIn({ session }: { session: Session }) {
             <AlertDescription>{agents.error}</AlertDescription>
           </Alert>
         )}
-        {working.length > 0 && (
-          <Group title="Working now">
-            {working.map((a) => (
+        {active.length > 0 && (
+          <Group title="Running now">
+            {active.map((a) => (
               <AgentRow key={a.id} agent={a} />
             ))}
           </Group>

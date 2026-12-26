@@ -78,7 +78,12 @@ async fn a_switch_flipped_in_the_org_settings_applies_to_the_next_list_and_call(
     let sid = session(&h).await;
     assert_eq!(
         names(&list(&h, &sid).await),
-        ["check_approval", "explain_block", "relay_http_request"]
+        [
+            "check_approval",
+            "explain_block",
+            "query_database",
+            "relay_http_request"
+        ]
     );
     // Off by the org: hidden and refused by name.
     let refused = call_tool(&h, &sid, "list_my_keys", json!({})).await;
@@ -92,6 +97,7 @@ async fn a_switch_flipped_in_the_org_settings_applies_to_the_next_list_and_call(
             "explain_block",
             "issue_short_lived_credential",
             "list_my_keys",
+            "query_database",
             "relay_http_request"
         ]
     );

@@ -90,6 +90,7 @@ fn matches(schema_name: &str, value: &Value) {
 #[test]
 fn serialized_bodies_match_the_document() {
     let full = GrantView {
+        database: Some("orders".into()),
         secret_id: Uuid::nil(),
         public_id: Some("sec_x".into()),
         secret_name: "OPENAI".into(),
@@ -101,6 +102,7 @@ fn serialized_bodies_match_the_document() {
         current_version: Some(2),
     };
     let bare = GrantView {
+        database: None,
         secret_id: Uuid::nil(),
         public_id: None,
         secret_name: "GITHUB".into(),

@@ -170,6 +170,7 @@ fn key_item(g: &GrantView) -> Value {
         "environment": g.environment,
         "mode": g.mode,
         "allowed_origin": g.allowed_origin,
+        "database": g.database,
         "current_version": g.current_version,
         "grant_expires_at": g.expires_at.and_then(|t| {
             t.format(&time::format_description::well_known::Rfc3339).ok()
@@ -494,6 +495,7 @@ pub(crate) async fn call(
     match name {
         "list_my_keys" => list_my_keys(relay, agent, args).await,
         "relay_http_request" => relay_http_request(relay, agent, args).await,
+        "query_database" => crate::pg::query_database(relay, agent, args).await,
         "check_approval" => check_approval(relay, agent, args).await,
         // Reached only when the switch is on (`mcp_endpoint` authorizes against the registry).
         "issue_short_lived_credential" => issue_short_lived_credential(relay, agent, args).await,

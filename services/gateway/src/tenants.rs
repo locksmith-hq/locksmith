@@ -434,6 +434,9 @@ pub(crate) mod tests {
             )
             .unwrap(),
             mcp_apps: Default::default(),
+            pg_connector: Arc::new(
+                crate::pg::Connector::new(ls_http::tls_config().unwrap()).unwrap(),
+            ),
             control_plane,
             jwks,
             unwrapper: Arc::new(transit),

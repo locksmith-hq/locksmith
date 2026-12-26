@@ -22,11 +22,9 @@
 //! to the client are fixed texts: they never echo the token, the database name or a parameter.
 //! Logs carry slugs and ids only.
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use bytes::{Buf, BufMut, BytesMut};
@@ -43,21 +41,13 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
-use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+use super::access::{self, Denied, Recorded};
 use super::upstream::CancelMap;
 use super::{FORWARDED_PARAMETERS, PgSession, PgUpstream};
-use ls_agent_token::limits::Effect;
-
-use crate::approvals::{HeldAction, Refused, Status};
-use crate::audit::{AuditError, CloseReason, EventKind, Outcome, RelayEvent, SessionClose};
-use crate::auth::{AgentIdentity, AuthError};
-use crate::config::PgBinding;
-use crate::credential::{self, Credential, CredentialError, CredentialRequest};
-use crate::decrypt::DecryptError;
-use crate::egress::{self, EgressError};
-use crate::grants::{database_access, key_names};
+use crate::approvals::Refused;
+use crate::auth::AuthError;
 use crate::org_app::OrgApp;
 use crate::relay::Relay;
 use crate::tenants::{NoApp, Tenants};
@@ -228,6 +218,17 @@ const UNREACHABLE: Refusal = Refusal::answer(
     "upstream_unreachable",
 );
 
+impl From<Denied> for Refusal {
+    fn from(d: Denied) -> Self {
+        match d {
+            Denied::Unknown => UNBOUND,
+            Denied::NoGrant | Denied::NotPermitted | Denied::GrantsUnavailable => NOT_PERMITTED,
+            Denied::Unreachable => UNREACHABLE,
+            Denied::Held(refused) => Self::Held(refused),
+        }
+    }
+}
+
 /// A token that could not be checked yet is not a bad one: `psql` would drop it and ask for another.
 fn token_refused(e: AuthError) -> Refusal {
     match e {
@@ -390,8 +391,7 @@ impl PgListener {
         }
     }
 
-    /// One authorized session: `db.session.opened` before any upstream connect (no event, no
-    /// session), the relay raced against the revocation watcher, then `db.session.closed`.
+    /// One authorized session, recorded and watched ([`Recorded`]).
     async fn run_session(&self, accepted: Accepted) {
         let Accepted {
             serving,
@@ -402,140 +402,12 @@ impl PgListener {
         // Kept here, not by the upstream leg: the credential's source hears that the session is over
         // only once both legs are gone.
         let _hold = session.hold.take();
-        let agent = session.agent;
-        let (agent_id, secret_id, version) = (
-            agent.agent_id,
-            session.binding.secret_id,
-            session.binding.version,
-        );
-        let (host, port) = (session.binding.host.clone(), session.binding.port);
-        let (expires_at, stats) = (session.expires_at, session.stats.clone());
-        let approval = session.approval_id.clone();
-        let event = |kind, attempt_id| RelayEvent {
-            kind,
-            agent_id,
-            secret_id,
-            version,
-            method: None,
-            host: Some(host.clone()),
-            port: Some(port),
-            status: None,
-            attempt_id,
-            issued: None,
-            token_jti: agent.jti,
-            internal: false,
-            refused_by: None,
-            approval_id: None,
+        let Ok(recorded) = Recorded::open(relay, &session).await else {
+            refuse(&mut client, UNREACHABLE).await;
+            return;
         };
-        let mut opened = event(EventKind::DbOpened, None);
-        opened.approval_id = approval.clone();
-        let opened_id = match relay.audit().append(opened).await {
-            Ok(id) => id,
-            Err(e) => {
-                // Fail closed: the ledger could not record the session, so it does not start.
-                tracing::warn!(
-                    agent_id = %agent_id,
-                    secret_id = %secret_id,
-                    error = %e,
-                    "pg: db.session.opened not recorded, session refused"
-                );
-                refuse(&mut client, UNREACHABLE).await;
-                return;
-            }
-        };
-        let started = tokio::time::Instant::now();
-        let reason = tokio::select! {
-            () = self.upstream.serve(session, client) => stats.own_reason(),
-            r = self.watch(relay, agent, secret_id, approval.as_deref(), expires_at) => r,
-        };
-        let closed = SessionClose {
-            reason,
-            duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            bytes_in: stats.bytes_in.load(Ordering::Relaxed),
-            bytes_out: stats.bytes_out.load(Ordering::Relaxed),
-        };
-        tracing::info!(
-            agent_id = %agent_id,
-            secret_id = %secret_id,
-            reason = reason.as_str(),
-            duration_ms = closed.duration_ms,
-            "pg: session closed"
-        );
-        for _ in 0..3 {
-            match relay
-                .audit()
-                .append(event(EventKind::DbClosed(closed), Some(opened_id)))
-                .await
-            {
-                Ok(_) | Err(AuditError::Rejected) => return,
-                Err(AuditError::Unavailable) => {}
-            }
-        }
-        tracing::warn!(agent_id = %agent_id, "pg: db.session.closed event not recorded");
-    }
-
-    /// Returns when the session must end: the token or the credential expired, the org's agents were paused or
-    /// this session revoked (T8), or the grant is gone (or could not be read for three checks in
-    /// a row). Dropping the relay future closes both legs. Each check also reports the session
-    /// live for the console.
-    async fn watch(
-        &self,
-        relay: &Relay,
-        agent: AgentIdentity,
-        secret_id: Uuid,
-        approval: Option<&str>,
-        expires_at: i64,
-    ) -> CloseReason {
-        let agent_id = agent.agent_id;
-        let mut failures = 0u8;
-        loop {
-            relay.auth().keep_alive(&agent, "pg", secret_id.to_string());
-            tokio::time::sleep(self.options.watch_interval).await;
-            let now = time::OffsetDateTime::now_utc();
-            if now.unix_timestamp() >= expires_at {
-                return CloseReason::Expired;
-            }
-            match relay.auth().check_access(agent_id, agent.jti).await {
-                Ok(()) => {}
-                // Paused, revoked, blocked, or the state is unreadable: fail closed at once.
-                Err(e) => {
-                    tracing::info!(agent_id = %agent_id, reason = e.as_str(), "pg: session stopped");
-                    return CloseReason::Revoked;
-                }
-            }
-            match relay
-                .grants()
-                .grants_on_uncached(agent_id, key_names([secret_id]))
-                .await
-            {
-                Ok(g) => {
-                    let stands = match database_access(&g, secret_id, now) {
-                        Some(Effect::Allow) => Some(true),
-                        Some(Effect::Approve) => approved(relay, agent_id, approval).await,
-                        Some(Effect::Deny) | None => Some(false),
-                    };
-                    match stands {
-                        Some(true) => failures = 0,
-                        Some(false) => return CloseReason::Revoked,
-                        None => failures += 1,
-                    }
-                    if failures >= 3 {
-                        return CloseReason::Error;
-                    }
-                }
-                Err(e) => {
-                    failures += 1;
-                    tracing::warn!(
-                        reason = e.as_str(),
-                        failures,
-                        "pg: session grant re-check failed"
-                    );
-                    if failures >= 3 {
-                        return CloseReason::Error;
-                    }
-                }
-            }
-        }
+        let served = self.upstream.serve(session, client);
+        let _ = recorded.run(self.options.watch_interval, served).await;
     }
 
     /// TLS, startup and every check. `None` when the connection was refused (and answered).
@@ -628,225 +500,9 @@ impl PgListener {
             }
         };
         drop(token);
-        let session = check(relay, agent, token_exp, &database, client_parameters).await?;
+        let session = access::check(relay, agent, token_exp, &database, client_parameters).await?;
         Ok((serving, session))
     }
-}
-
-/// Whether the approval a session stands on still does; `None` when that can't be read. A session opened before the
-/// limits held databases has none, and ends.
-async fn approved(relay: &Relay, agent_id: Uuid, approval: Option<&str>) -> Option<bool> {
-    let Some(id) = approval else {
-        return Some(false);
-    };
-    let status = relay.approvals()?.status(agent_id, id).await?;
-    Some(status == Status::Approved)
-}
-
-/// What a connection held for a person's approval is asked with. A client opens connections as it needs them, so the
-/// approval is for the database and its user, and lasts.
-fn held_connection(agent: &AgentIdentity, binding: &PgBinding) -> HeldAction {
-    let port = binding.port.to_string();
-    let parts = [&binding.host, &port, &binding.database, &binding.user];
-    let sha256 = crate::approvals::digest(
-        b"locksmith.database.v1",
-        parts.map(|p: &String| p.as_bytes()),
-    );
-    let mut action = serde_json::json!({
-        "kind": "database",
-        "database": crate::approvals::shown_name(&binding.database),
-    });
-    if !binding.user.is_empty() {
-        action["role"] = crate::approvals::shown_name(&binding.user).into();
-    }
-    HeldAction {
-        agent_id: agent.agent_id,
-        token_jti: agent.jti,
-        secret_id: binding.secret_id,
-        rule_sha256: crate::approvals::limit_sha256("databases", Effect::Approve),
-        payload_sha256: sha256.clone(),
-        target_sha256: Some(sha256),
-        preview: serde_json::json!({
-            "method": "CONNECT",
-            "host": binding.host,
-            "path": format!("/{}", crate::approvals::shown_name(&binding.database)),
-            "action": action,
-        }),
-    }
-}
-
-/// Binding → relay grant and limits → address guard → a person's approval, when the limits ask → decrypt (design
-/// decision 4).
-async fn check(
-    relay: &Relay,
-    agent: AgentIdentity,
-    token_exp: i64,
-    database: &str,
-    client_parameters: BTreeMap<String, String>,
-) -> Result<PgSession, Refusal> {
-    let found = find(relay, agent, database).await?;
-    let binding = &*found;
-    let grants = match relay
-        .grants()
-        .grants_on(agent.agent_id, key_names([binding.secret_id]))
-        .await
-    {
-        Ok(g) => g,
-        Err(e) => {
-            tracing::warn!(reason = e.as_str(), "pg: agent grants could not be read");
-            deny(relay, agent, binding, Outcome::GrantsUnavailable).await;
-            return Err(NOT_PERMITTED);
-        }
-    };
-    let now = time::OffsetDateTime::now_utc();
-    let access = match database_access(&grants, binding.secret_id, now) {
-        Some(a) if a != Effect::Deny => a,
-        _ => {
-            deny(relay, agent, binding, Outcome::NoGrant).await;
-            return Err(NOT_PERMITTED);
-        }
-    };
-    drop(grants);
-    let addrs = match egress::check_host(
-        &binding.host,
-        binding.port,
-        binding.allow_private_hosts,
-        relay.internal_hosts(),
-        relay.resolver(),
-    )
-    .await
-    {
-        Ok((a, internal)) => {
-            if internal {
-                tracing::info!(
-                    upstream.internal = true,
-                    "postgres session to an internal host"
-                );
-            }
-            a
-        }
-        Err(EgressError::AddressNotAllowed | EgressError::HostNotAllowed) => {
-            deny(relay, agent, binding, Outcome::DeniedAddress).await;
-            return Err(NOT_PERMITTED);
-        }
-        Err(EgressError::Unresolvable) => {
-            deny(relay, agent, binding, Outcome::UpstreamUnreachable).await;
-            return Err(UNREACHABLE);
-        }
-    };
-    let mut approval_id = None;
-    if access == Effect::Approve {
-        match crate::approvals::ask(relay, held_connection(&agent, binding)).await {
-            Ok((id, mut pass)) => {
-                // It lasts, so there is no one-time pass to give back.
-                pass.used();
-                approval_id = id;
-            }
-            Err(refused) => {
-                deny(relay, agent, binding, Outcome::Denied).await;
-                return Err(Refusal::Held(refused));
-            }
-        }
-    }
-    let request = CredentialRequest {
-        agent,
-        binding,
-        addrs: &addrs,
-    };
-    let made = credential::credential(relay.credentials(), relay.decryptor(), request).await;
-    let Credential {
-        user,
-        password,
-        expires_at,
-        hold,
-    } = match made {
-        Ok(c) => c,
-        Err(e) => {
-            let (why, answer) = match e {
-                CredentialError::Stored(DecryptError::Material(_)) => {
-                    (Outcome::MaterialError, UNREACHABLE)
-                }
-                CredentialError::Unavailable => (Outcome::CredentialUnavailable, UNREACHABLE),
-                CredentialError::Stored(DecryptError::Unwrap(_) | DecryptError::Open) => {
-                    (Outcome::DecryptFailed, UNREACHABLE)
-                }
-                CredentialError::Refused => (Outcome::Denied, NOT_PERMITTED),
-            };
-            deny(relay, agent, binding, why).await;
-            return Err(answer);
-        }
-    };
-    Ok(PgSession {
-        agent,
-        binding: found.into_owned(),
-        addrs,
-        client_parameters,
-        user,
-        password,
-        expires_at: expires_at.map_or(token_exp, |end| end.min(token_exp)),
-        approval_id,
-        hold,
-        stats: Arc::default(),
-    })
-}
-
-/// Log and append one `db.session.denied` event. The host is the binding's (configuration).
-async fn deny(relay: &Relay, agent: AgentIdentity, binding: &PgBinding, why: Outcome) {
-    tracing::info!(
-        agent_id = %agent.agent_id,
-        secret_id = %binding.secret_id,
-        reason = why.as_str(),
-        "pg: session refused"
-    );
-    let ev = RelayEvent {
-        kind: EventKind::DbDenied(why),
-        agent_id: agent.agent_id,
-        secret_id: binding.secret_id,
-        version: binding.version,
-        method: None,
-        host: Some(binding.host.clone()),
-        port: Some(binding.port),
-        status: None,
-        attempt_id: None,
-        issued: None,
-        token_jti: agent.jti,
-        internal: false,
-        refused_by: None,
-        approval_id: None,
-    };
-    if let Err(e) = relay.audit().append(ev).await {
-        tracing::warn!(error = %e, "pg: db.session.denied event not recorded");
-    }
-}
-
-/// The binding `database` names: the org's own, else one of its credential source's.
-async fn find<'a>(
-    relay: &'a Relay,
-    agent: AgentIdentity,
-    database: &str,
-) -> Result<Cow<'a, PgBinding>, Refusal> {
-    if let Some(binding) = relay.bindings().pg_by_name(database) {
-        return Ok(Cow::Borrowed(binding));
-    }
-    let found = match relay.credentials() {
-        Some(source) => source.database(agent, database).await,
-        None => Ok(None),
-    };
-    // No binding, so no secret for the ledger to name: logs only.
-    let (reason, answer) = match found {
-        Ok(Some(mut binding)) => {
-            // Only the install's internal hosts open private addresses to a source's database.
-            binding.allow_private_hosts = false;
-            return Ok(Cow::Owned(binding));
-        }
-        Ok(None) => ("unbound", UNBOUND),
-        Err(CredentialError::Refused) => ("denied", NOT_PERMITTED),
-        Err(CredentialError::Stored(_) | CredentialError::Unavailable) => {
-            ("lookup_unavailable", UNREACHABLE)
-        }
-    };
-    tracing::info!(agent_id = %agent.agent_id, reason, "pg: session refused");
-    Err(answer)
 }
 
 /// The negotiation request a packet carries (`SSLRequest` or `GSSENCRequest`), if any.

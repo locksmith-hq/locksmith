@@ -71,7 +71,7 @@
 <body>
   <div class="frame">
     <h1>Connecting an agent over MCP: you approve once, it never sees a value</h1>
-    <p class="note">The agent's tools are <code>list_my_keys</code> (names, never values), <code>relay_http_request</code> (the gateway makes the call and redacts the answer), <code>explain_block</code> (why something was refused) and <code>check_approval</code> (whether a person has decided a call that waits for approval). Your company's other MCP servers are reached through the gateway too, at <code>/mcp/upstream/{name}</code>, where each tool is allowed, denied, hidden or held for approval.</p>
+    <p class="note">The agent's tools are <code>list_my_keys</code> (names, never values), <code>relay_http_request</code> (the gateway makes the call and redacts the answer), <code>query_database</code> (one SQL statement on a PostgreSQL database, with a login it never sees), <code>explain_block</code> (why something was refused) and <code>check_approval</code> (whether a person has decided a call that waits for approval). Your company's other MCP servers are reached through the gateway too, at <code>/mcp/upstream/{name}</code>, where each tool is allowed, denied, hidden or held for approval.</p>
     <p class="note">An agent the Locksmith app finds on your computer skips these steps. The app, where you are already signed in, asks <code>POST /v1/me/agent-tokens</code> for that agent's own 15-minute token and hands it to <code>locksmith-mcp --agent</code>. There is no refresh token, and the agent's program never reads your sign-in.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>

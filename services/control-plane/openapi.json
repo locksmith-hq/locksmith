@@ -8188,7 +8188,7 @@
             "$ref": "#/components/schemas/ParameterChangeKind"
           },
           "details": {
-            "description": "What else can refuse a call that worked, in plain words (`now integer`).",
+            "description": "What else can refuse a call that worked, in plain words (`now integer`). Empty for a change that is only about\nbeing required, or that only accepts more.",
             "items": {
               "type": "string"
             },

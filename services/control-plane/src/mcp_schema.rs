@@ -55,7 +55,8 @@ pub struct McpParameterChange {
     /// Whether a call had to send it before; `null` for an added one and for the parameters as a whole.
     #[schema(required = true)]
     pub was_required: Option<bool>,
-    /// What else can refuse a call that worked, in plain words (`now integer`).
+    /// What else can refuse a call that worked, in plain words (`now integer`). Empty for a change that is only about
+    /// being required, or that only accepts more.
     pub details: Vec<String>,
 }
 
@@ -127,14 +128,15 @@ pub fn parameter_changes(old: &Value, new: &Value) -> Vec<McpParameterChange> {
         m
     };
     let (rest_old, rest_new) = (rest(&old_map, &was_required), rest(&new_map, &required));
-    let mut others = Found(Vec::new());
-    schema(
-        &Value::Object(rest_old),
-        &Value::Object(rest_new),
-        "",
-        &mut others,
-    );
-    if !others.0.is_empty() {
+    if rest_old != rest_new {
+        let mut others = Found(Vec::new());
+        schema(
+            &Value::Object(rest_old),
+            &Value::Object(rest_new),
+            "",
+            &mut others,
+        );
+        // Without details it only accepts more, which is still a change: an empty list means there is none.
         changes.push(whole(others.0));
     }
     let harmless = |c: &McpParameterChange| {
@@ -406,6 +408,10 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, None);
         assert_eq!(found[0].details, ["*: no longer accepted"]);
+        let looser = parameter_changes(&new, &old);
+        assert_eq!(looser.len(), 1);
+        assert_eq!(looser[0].name, None);
+        assert!(looser[0].details.is_empty());
         let large = parameter_changes(&old, &json!({ "$sha256": "x" }));
         assert_eq!(large[0].name, None);
         assert_eq!(large[0].details, ["the parameters changed"]);

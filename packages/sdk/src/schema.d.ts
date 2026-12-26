@@ -8539,7 +8539,10 @@ export interface components {
         /** @description One parameter of a tool that differs from what a review last saw. */
         McpParameterChange: {
             change: components["schemas"]["ParameterChangeKind"];
-            /** @description What else can refuse a call that worked, in plain words (`now integer`). */
+            /**
+             * @description What else can refuse a call that worked, in plain words (`now integer`). Empty for a change that is only about
+             *     being required, or that only accepts more.
+             */
             details: string[];
             /**
              * @description The parameter's name, the server's own: untrusted, shown as plain text. `null` when the change is to the

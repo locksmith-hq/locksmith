@@ -234,7 +234,10 @@ async fn send_code(app: AppHandle, session: State<'_, Arc<Session>>) -> Result<(
 
 #[tauri::command]
 async fn enter_code(app: AppHandle, session: State<'_, Arc<Session>>, code: String) -> Result<()> {
-    run(app, session, move |s| enter_code_with(s, &code)).await
+    run(app.clone(), session, move |s| enter_code_with(s, &code)).await?;
+    // Live updates may have been refused until now, and would wait before trying again.
+    crate::listen(&app);
+    Ok(())
 }
 
 async fn run<T: Send + 'static>(

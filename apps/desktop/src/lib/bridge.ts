@@ -52,6 +52,15 @@ export const chooseWorkspace = (id: string) => call<Session>("choose_workspace",
 
 const ORIGIN = "http://api.invalid";
 
+const SECOND_STEP = "urn:locksmith:problem:second-step-required";
+const codeNeeded = new EventTarget();
+
+/** Hears that the server wants a two-factor code for this sign-in before it answers, until the returned function is called. */
+export function onCodeNeeded(fn: () => void): () => void {
+  codeNeeded.addEventListener("needed", fn);
+  return () => codeNeeded.removeEventListener("needed", fn);
+}
+
 /**
  * The Locksmith API, typed. Rust sends each request with the user's sign-in and workspace, and refuses what the
  * window may not ask for (`src-tauri/src/api.rs`).
@@ -67,6 +76,7 @@ export const api = createLocksmith({
       path: r.url.slice(ORIGIN.length),
       body,
     });
+    if (a.status === 403 && a.body.includes(SECOND_STEP)) codeNeeded.dispatchEvent(new Event("needed"));
     return new Response(a.body || null, { status: a.status, headers: { "content-type": "application/json" } });
   },
 });

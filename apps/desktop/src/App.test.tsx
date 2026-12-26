@@ -32,6 +32,9 @@ let calls: [string, unknown][];
 /** The browser never answers a sign-in. */
 let waits: boolean;
 let managed: string | null;
+/** The two-factor code the server waits for; null when it wants none. */
+let wants: string | null;
+let status: { proven: boolean; authenticator: boolean; can_send: boolean } & Record<string, unknown>;
 let stop: (why: unknown) => void;
 
 beforeEach(() => {
@@ -45,6 +48,8 @@ beforeEach(() => {
   refuse = {};
   waits = false;
   managed = null;
+  wants = null;
+  status = { proven: false, authenticator: false, can_send: true, email_hint: "d•••@acme.example" };
   calls = [];
   mockApp((command, args) => {
     calls.push([command, args]);
@@ -58,6 +63,13 @@ beforeEach(() => {
       void emit("signed-out");
     }
     if (command === "choose_workspace") session = { ...session, workspace: a.id! };
+    if (command === "plugin:presence|enter_code") {
+      if (a.code !== wants) throw { kind: "bad_request", message: "That code is not right." };
+      wants = null;
+    }
+    if (command === "api" && a.path === "/v1/me/sign-in-code") return { status: 200, body: JSON.stringify(status) };
+    if (command === "api" && wants && a.path !== "/v1/me")
+      return { status: 403, body: JSON.stringify({ type: "urn:locksmith:problem:second-step-required" }) };
     if (command === "plugin:findings|found") return { at: 0, files: 0, left_out: [], findings: [] };
     if (command === "api" && a.path === "/v1/orgs/current/icon")
       return { status: 200, body: JSON.stringify({ icon: session.workspace === "org_a" ? PICTURE : null }) };
@@ -362,4 +374,63 @@ test("a read runs again for its own topics, on open and on focus, and keeps the 
   fail = true;
   await tell("live", []);
   expect(await screen.findByText("4 No connection")).toBeVisible();
+});
+
+const sent = () => calls.filter(([c]) => c === "plugin:presence|send_code").length;
+const codeField = () => screen.findByRole("textbox", { name: /Code/ });
+
+test("a sign-in that needs a two-factor code asks for the emailed one, then opens the workspace", async () => {
+  session = OUT;
+  wants = "042917";
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
+  const field = await codeField();
+  expect(screen.getByText("d•••@acme.example")).toBeVisible();
+  await userEvent.type(field, "111111{Enter}");
+  expect(await screen.findByText("That code is not right.")).toBeVisible();
+  // Coming back from the mail app neither sends another code nor empties the field.
+  act(() => void window.dispatchEvent(new Event("focus")));
+  expect(field).toHaveValue("111111");
+  expect(sent()).toBe(1);
+  await userEvent.click(screen.getByRole("button", { name: "Send another code" }));
+  expect(sent()).toBe(2);
+  await userEvent.clear(field);
+  await userEvent.type(field, " 042917{Enter}");
+  expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]);
+});
+
+test("the open window asks for a code when the last one ran out, and none is emailed to an authenticator app", async () => {
+  wants = "042917";
+  status.authenticator = true;
+  render(<App />);
+  await userEvent.type(await codeField(), "042917{Enter}");
+  expect(screen.queryByRole("button", { name: "Send another code" })).toBeNull();
+  expect(await workspaceMenu()).toHaveTextContent("Acme");
+  expect(sent()).toBe(0);
+});
+
+test("a code that still works is not sent again", async () => {
+  wants = "042917";
+  status.code_expires_at = new Date(Date.now() + 300_000).toISOString();
+  render(<App />);
+  await codeField();
+  expect(sent()).toBe(0);
+});
+
+test("a server that cannot send email says so, and the user can try again or sign out", async () => {
+  wants = "042917";
+  status.can_send = false;
+  render(<App />);
+  expect(await screen.findByText(/cannot send email/)).toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  status.can_send = true;
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await codeField();
+  refuse.sign_out = "The keychain is locked.";
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByText("The keychain is locked.")).toBeVisible();
+  refuse = {};
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByRole("button", { name: "Continue in browser" })).toBeVisible();
 });

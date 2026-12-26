@@ -1,20 +1,29 @@
 #!/usr/bin/env bash
 # Builds the desktop app's packages for this computer: a .deb and an .rpm on Linux, Locksmith.app and a .dmg on macOS.
-#   scripts/desktop-package.sh [--debug] [--bundles deb,rpm|app,dmg]
+#   scripts/desktop-package.sh [--debug] [--bundles deb,rpm|app,dmg] [--program <file>]...
 #
 # `smith` and `locksmith-mcp` go in beside the app, which sets the agents up with them
 # (apps/desktop/src-tauri/src/agents/programs.rs). There is no AppImage: it cannot install the polkit files that approving
 # on Linux needs (src/presence). On macOS the app is signed ad hoc; APPLE_SIGNING_IDENTITY names a real certificate.
+#
+# `--program` puts one more program beside the app, already built for this computer. A private build ships what its own
+# parts run that way (the paid-page seam, apps/desktop/README.md).
 set -euo pipefail
+from=$PWD # a relative --program is from here
 cd "$(dirname "$0")/.."
 
 profile=release
 [[ $(uname) == Darwin ]] && bundles=app,dmg || bundles=deb,rpm
+extra=()
 while (($#)); do
   case "$1" in
     --debug) profile=debug ;;
     --bundles) bundles="${2:?--bundles needs a list}"; shift ;;
-    *) echo "usage: $0 [--debug] [--bundles <list>]" >&2; exit 2 ;;
+    --program)
+      file=${2:?--program needs a file}; [[ $file == /* ]] || file=$from/$file
+      [[ -f $file && -x $file ]] || { echo "not a program that is built: $file" >&2; exit 2; }
+      extra+=("$file"); shift ;;
+    *) echo "usage: $0 [--debug] [--bundles <list>] [--program <file>]..." >&2; exit 2 ;;
   esac
   shift
 done
@@ -28,20 +37,26 @@ mkdir -p "$app/binaries"
 for b in smith locksmith-mcp; do
   cp "${CARGO_TARGET_DIR:-target}/$profile/$b" "$app/binaries/$b-$triple"
 done
+programs=(smith locksmith-mcp)
+for file in ${extra[@]+"${extra[@]}"}; do
+  cp "$file" "$app/binaries/${file##*/}-$triple"
+  programs+=("${file##*/}")
+done
+# A later --config replaces the whole list of the one before.
+list=$(printf '"binaries/%s",' "${programs[@]}")
 
 out="${CARGO_TARGET_DIR:-$app/target}/$profile/bundle"
 rm -rf "$out" # an older version's packages would pass for this one's
 flags=(); [[ $profile == debug ]] && flags=(--debug)
-(cd apps/desktop && npm exec -- tauri build ${flags[@]+"${flags[@]}"} --bundles "$bundles" --config src-tauri/tauri.bundle.conf.json)
+(cd apps/desktop && npm exec -- tauri build ${flags[@]+"${flags[@]}"} --bundles "$bundles" --config src-tauri/tauri.bundle.conf.json \
+  --config "{\"bundle\":{\"externalBin\":[${list%,}]}}")
 
 # What the app looks for once installed: `has_all <package>`, with "<mode> <path>" lines on stdin.
 has_all() {
   local list want
   list=$(cat)
-  for want in \
+  for want in "${programs[@]/#/-rwxr-xr-x /usr/bin/}" \
     '-rwxr-xr-x /usr/bin/locksmith-desktop' \
-    '-rwxr-xr-x /usr/bin/smith' \
-    '-rwxr-xr-x /usr/bin/locksmith-mcp' \
     '-rwxr-xr-x /usr/lib/locksmith/approve' \
     '-rw-r--r-- /usr/share/polkit-1/actions/dev.locksmith.desktop.policy'; do
     grep -qxF -- "$want" <<<"$list" || { echo "not in the $1: $want" >&2; return 1; }
@@ -54,7 +69,7 @@ if [[ ",$bundles," == *,rpm,* ]]; then
   rpm -qplv "$out"/rpm/*.rpm | awk '{print $1, $NF}' | has_all .rpm
 fi
 if [[ ",$bundles," == *,app,* ]]; then
-  for b in locksmith-desktop smith locksmith-mcp; do
+  for b in locksmith-desktop "${programs[@]}"; do
     [[ -x "$out/macos/Locksmith.app/Contents/MacOS/$b" ]] || { echo "not in Locksmith.app: $b" >&2; exit 1; }
   done
   codesign --verify --deep --strict "$out/macos/Locksmith.app"

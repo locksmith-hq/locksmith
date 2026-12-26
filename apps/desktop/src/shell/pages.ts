@@ -27,6 +27,8 @@ export interface PageEntry extends PageModule {
   id: PageId;
   name: string;
   icon: LucideIcon;
+  /** What a paid page shows above the other pages (`../paid`). */
+  Notice?: ComponentType<{ go: (page: PageId) => void }>;
 }
 
 // The open product's pages, in sidebar order, without Settings: it stays last so the shell draws it in the footer.

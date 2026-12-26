@@ -2,11 +2,13 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks } from "@tauri-apps/api/mocks";
+import { Search } from "lucide-react";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { mockApp, tell } from "./app-mock";
 import { App } from "./App";
 import { api, type Session } from "./lib/bridge";
 import { useRead } from "./lib/read";
+import { registerPaid } from "./paid";
 import { pages } from "./shell/pages";
 
 const OUT: Session = { signed_in: false, server: null, workspace: null };
@@ -572,4 +574,24 @@ test("a user whose workspaces cannot be read, or who has none, can sign out", as
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(await screen.findByRole("region", { name: "Sign in" })).toBeVisible();
+});
+
+test("a paid page's notice is above every page but its own, and leads there", async () => {
+  registerPaid({
+    id: "extra",
+    name: "Extra",
+    icon: Search,
+    Page: () => <p>The extra page</p>,
+    useCount: () => undefined,
+    Notice: ({ go }) => (
+      <button type="button" onClick={() => go("extra")}>
+        Finish it
+      </button>
+    ),
+  });
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Finish it" }));
+  expect(await screen.findByText("The extra page")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Finish it" })).not.toBeInTheDocument();
 });

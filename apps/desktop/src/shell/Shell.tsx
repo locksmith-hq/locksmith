@@ -99,6 +99,7 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
               <AlertDescription>Locksmith cannot be reached. This window updates when it can.</AlertDescription>
             </Alert>
           )}
+          {all.map((p) => p.Notice && p.id !== page.id && <p.Notice key={`${p.id} ${session.workspace}`} go={go} />)}
           <PageHeader title={page.name} />
           <page.Page key={session.workspace} go={go} />
         </main>

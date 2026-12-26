@@ -64,40 +64,40 @@ fn in_file(file: &Path) -> Result<Option<String>> {
             ),
         )
     };
-    let text = match read(file) {
+    let text = match std::fs::read(file) {
         Ok(t) => t,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(bad()),
     };
-    let doc: serde_json::Value = serde_json::from_slice(&text).map_err(|_| bad())?;
-    match doc.get("server") {
+    #[cfg(target_os = "macos")]
+    let setting = in_plist(&text);
+    #[cfg(not(target_os = "macos"))]
+    let setting = in_json(&text);
+    match setting.ok_or_else(bad)? {
         None => Ok(None),
-        Some(v) => v
-            .as_str()
-            .and_then(|s| address(s).ok())
-            .map(Some)
-            .ok_or_else(bad),
+        Some(raw) => address(&raw).map(Some).map_err(|_| bad()),
     }
 }
 
-/// The file as JSON; a property list is often binary.
-#[cfg(target_os = "macos")]
-fn read(file: &Path) -> std::io::Result<Vec<u8>> {
-    std::fs::metadata(file)?;
-    let out = std::process::Command::new("/usr/bin/plutil")
-        .args(["-convert", "json", "-o", "-"])
-        .arg(file)
-        .output()?;
-    if out.status.success() {
-        Ok(out.stdout)
-    } else {
-        Err(ErrorKind::InvalidData.into())
+/// The key `server` of a property list, XML or binary; the file's other keys may hold anything. The outer `None` is a
+/// file that says nothing clear.
+#[cfg(any(target_os = "macos", test))]
+fn in_plist(text: &[u8]) -> Option<Option<String>> {
+    let doc = plist::Value::from_reader(std::io::Cursor::new(text)).ok()?;
+    match doc.as_dictionary()?.get("server") {
+        None => Some(None),
+        Some(v) => Some(Some(v.as_string()?.to_owned())),
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn read(file: &Path) -> std::io::Result<Vec<u8>> {
-    std::fs::read(file)
+/// The same of a JSON object.
+#[cfg(any(not(target_os = "macos"), test))]
+fn in_json(text: &[u8]) -> Option<Option<String>> {
+    let doc: serde_json::Value = serde_json::from_slice(text).ok()?;
+    match doc.as_object()?.get("server") {
+        None => Some(None),
+        Some(v) => Some(Some(v.as_str()?.to_owned())),
+    }
 }
 
 #[cfg(test)]
@@ -163,6 +163,31 @@ mod tests {
         ] {
             let e = in_file(&write(&at, name, &text)).unwrap_err();
             assert_eq!(e.kind, Kind::Unavailable, "{name}");
+        }
+    }
+
+    #[test]
+    fn only_a_clear_server_or_none_is_read() {
+        let list = |inner: &str| format!("<plist version=\"1.0\">{inner}</plist>").into_bytes();
+        let date = "<key>since</key><date>2026-12-26T10:00:00Z</date>";
+        let with_date = list(&format!(
+            "<dict>{date}<key>server</key><string>a.example</string></dict>"
+        ));
+        assert_eq!(in_plist(&with_date), Some(Some("a.example".into())));
+        assert_eq!(in_plist(&list(&format!("<dict>{date}</dict>"))), Some(None));
+        assert_eq!(in_json(br#"{"theme":1}"#), Some(None));
+        for unclear in [
+            "<string>a.example</string>",
+            "<dict><key>server</key><true/></dict>",
+        ] {
+            assert_eq!(in_plist(&list(unclear)), None, "{unclear}");
+        }
+        for unclear in [
+            r#""a.example""#,
+            r#"[{"server":"a.example"}]"#,
+            r#"{"server":1}"#,
+        ] {
+            assert_eq!(in_json(unclear.as_bytes()), None, "{unclear}");
         }
     }
 }

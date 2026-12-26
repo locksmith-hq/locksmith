@@ -117,12 +117,16 @@ test("a server the company set is shown and leaves nothing to choose", async () 
   await waitFor(() => expect(calls).toContainEqual(["sign_in", { server: managed }]));
 });
 
-test("a company server that cannot be read stops the sign-in and says why", async () => {
+test("a company server that cannot be read stops the sign-in until it can", async () => {
   session = OUT;
   refuse["plugin:settings|managed_server"] = "Ask your IT team.";
   render(<App />);
   expect(await screen.findByText("Ask your IT team.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Continue in browser" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Continue in browser" })).toBeNull();
+  refuse = {};
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("button", { name: "Continue in browser" })).toBeEnabled();
+  expect(screen.queryByText("Ask your IT team.")).toBeNull();
 });
 
 test("a sign-in left in the browser can be cancelled", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
@@ -24,9 +24,16 @@ export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
   const [error, setError] = useState("");
   const cancelled = useRef(false);
 
-  useEffect(() => {
-    managedServer().then(setManaged, (x: unknown) => setError(messageOf(x)));
+  const readManaged = useCallback(() => {
+    managedServer().then(
+      (s) => {
+        setError("");
+        setManaged(s);
+      },
+      (x: unknown) => setError(messageOf(x)),
+    );
   }, []);
+  useEffect(readManaged, [readManaged]);
 
   const submit = (e: SubmitEvent) => {
     e.preventDefault();
@@ -74,10 +81,16 @@ export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
             />
           </Field>
         )}
-        <Button type="submit" disabled={busy || managed === undefined || (own && !server.trim())}>
-          {busy ? <Spinner /> : <ArrowUpRight />}
-          {busy ? "Finish in your browser" : "Continue in browser"}
-        </Button>
+        {managed === undefined && error ? (
+          <Button type="button" onClick={readManaged}>
+            Try again
+          </Button>
+        ) : (
+          <Button type="submit" disabled={busy || managed === undefined || (own && !server.trim())}>
+            {busy ? <Spinner /> : <ArrowUpRight />}
+            {busy ? "Finish in your browser" : "Continue in browser"}
+          </Button>
+        )}
         {busy ? (
           <Button type="button" variant="link" className="self-center" onClick={cancel}>
             Cancel

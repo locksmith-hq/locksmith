@@ -38,5 +38,8 @@ export function registerPaid(page: PaidPage): void {
   if (!registered.some((p) => p.id === page.id)) registered.push(page);
 }
 
-/** The paid pages this build has, in the order they registered. Empty in the open build. */
-export const paidPages = (): readonly PaidPage[] => registered;
+/**
+ * The paid pages this build has, by name: their files load at the same time, so the order they register in changes from
+ * one start to the next. Empty in the open build.
+ */
+export const paidPages = (): readonly PaidPage[] => [...registered].sort((a, b) => a.name.localeCompare(b.name));

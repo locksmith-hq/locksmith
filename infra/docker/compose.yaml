@@ -6,8 +6,10 @@
 #   3. docker compose logs locksmith | grep setup     and open the link it prints: you become the owner.
 #
 # Keys are made on first start in the `data` volume. Back it up together with the database: without it no secret
-# can be opened. The `valkey` volume keeps console sessions and agents' short-lived credentials across restarts. Upgrade: change LOCKSMITH_VERSION (or download this file from the new release), then
-# `docker compose pull && docker compose up -d`; the server migrates the database at start.
+# can be opened. The `valkey` volume keeps console sessions and agents' short-lived credentials across restarts.
+# Upgrade: download this file from the new release (keep your own changes in `.env` and `compose.override.yaml`; a
+# LOCKSMITH_VERSION in `.env` must name the new version), then `docker compose pull && docker compose up -d`; the
+# server migrates the database at start.
 #
 # On a host other than localhost, browsers only seal secrets on an https:// address: put a TLS proxy in front and
 # set LOCKSMITH_URL, LOCKSMITH_AUTH_URL and LOCKSMITH_GATEWAY_URL to the https addresses, with no trailing slash

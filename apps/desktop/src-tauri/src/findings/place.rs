@@ -140,11 +140,27 @@ pub fn only_key(path: &str, text: &str, hit: &Range<usize>) -> Option<Range<usiz
             - text[end..]
                 .trim_start_matches(|c| part(c) || c == '=')
                 .len();
+        // What else stands beside it may be more of the key, such as the comma of an unquoted YAML password.
+        let after = text[end..].split('\n').next().unwrap_or_default();
+        let ended = after.trim().is_empty()
+            || after.starts_with(['"', '\'', '@'])
+            || (after.starts_with(char::is_whitespace) && after.trim_start().starts_with('#'))
+            || (is_shell(path)
+                && after.starts_with(|c: char| c.is_whitespace() || ";&|)".contains(c)));
+        let begun = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| c.is_whitespace() || "\"'=:".contains(c));
+        if !ended || !begun {
+            return None;
+        }
     }
     // Lines that hold nothing else go whole.
     let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
     let next = text[end..].find('\n').map_or(text.len(), |i| end + i + 1);
-    if text[line..start].trim().is_empty() && text[end..next].trim().is_empty() {
+    // After a `\` the line stays, empty: without it the next one would join the command.
+    let joined = text[..line].trim_end_matches(['\n', '\r']).ends_with('\\');
+    if !joined && text[line..start].trim().is_empty() && text[end..next].trim().is_empty() {
         (start, end) = (line, next);
     }
     let is_json = |t: &str| serde_json::from_str::<serde::de::IgnoredAny>(t).is_ok();
@@ -390,6 +406,17 @@ mod tests {
                 format!("[\"--token\", \"{KEY}\"]"),
                 "[\"--token\", \"\"]",
             ),
+            // The next command does not join this one.
+            (
+                ".zshrc",
+                format!("run --token \\\n  {KEY}\nexport A=1\n"),
+                "run --token \\\n  \nexport A=1\n",
+            ),
+            (
+                "a.conf",
+                format!("url = https://app:{KEY}@db/x\n"),
+                "url = https://app:@db/x\n",
+            ),
             // More of the key than the rule found.
             (".zshrc", format!("run x-{KEY}-y== z\n"), "run  z\n"),
             ("a.env", format!("A=1\n  {KEY}\r\nB=2\n"), "A=1\nB=2\n"),
@@ -444,6 +471,21 @@ mod tests {
                 path == "a.json",
                 "{text}"
             );
+        }
+        // What stands beside the key may be more of it.
+        for line in [
+            format!("password: {KEY},x4Vb8"),
+            format!("password: {KEY};x4Vb8"),
+            format!("password: {KEY} x4Vb8"),
+            format!("password: a#{KEY}"),
+        ] {
+            let from = line.find(KEY).unwrap();
+            let cut = only_key(
+                "a.yaml",
+                &format!("{line}\nb: 2\n"),
+                &(from..from + KEY.len()),
+            );
+            assert_eq!(cut, None, "{line}");
         }
         // JSON that would no longer be JSON.
         assert_eq!(only_key("a.json", "{\"a\": 12345678}", &(6..14)), None);

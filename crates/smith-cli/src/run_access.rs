@@ -134,6 +134,9 @@ fn usable(g: &Value) -> Result<Served, &'static str> {
     if origin.starts_with("ssh://") {
         return Err("it is an SSH key; use smith ssh");
     }
+    if origin.starts_with("postgresql://") {
+        return Err("it is a database login; use smith db connect with --gateway");
+    }
     if origin.contains(".amazonaws.com") {
         return Err("AWS calls are signed by the gateway; use smith relay, or smith aws setup");
     }
@@ -533,6 +536,7 @@ mod tests {
             grant("CLOUD", json!("https://*.amazonaws.com")),
             grant("GOOGLE", json!("https://*.googleapis.com")),
             grant("LOGIN", json!("ssh://me@a.test:22")),
+            grant("ORDERS", json!("postgresql://app@db.test:5432/orders")),
             grant("ODD", json!("https://a.test/x@b")),
             grant("LD_PRELOAD", json!("https://a.test")),
             other, empty, handed,
@@ -550,6 +554,7 @@ mod tests {
                 "LD_PRELOAD",
                 "LOGIN",
                 "ODD",
+                "ORDERS",
                 "UNBOUND"
             ]
         );

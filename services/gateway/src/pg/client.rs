@@ -7,7 +7,8 @@
 //!
 //! Statements are sent as written (the simple query protocol), so the caller quotes what it puts in one
 //! ([`quote_ident`], [`quote_literal`]). An error is its SQLSTATE only: a server's message can repeat a statement, and
-//! a statement can hold a password verifier.
+//! a statement can hold a password verifier. An agent's one statement, with its columns, its limits and the server's own
+//! error, is [`super::query`].
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -133,36 +134,46 @@ impl PgClients {
             host: server.host.clone(),
             tls: server.tls,
         };
-        let mut up = self
-            .connector
-            .connect(&target)
-            .await
-            .map_err(|_| PgClientError::Unreachable)?;
-        let parameters = BTreeMap::from([
-            ("application_name".to_owned(), "locksmith".to_owned()),
-            ("client_encoding".to_owned(), "UTF8".to_owned()),
-        ]);
-        let login = Login {
-            host: &server.host,
-            user,
-            database,
-            parameters: &parameters,
-            password,
-        };
-        authenticate(&mut up, &login).await?;
-        let mut client = PgClient { up, broken: false };
-        tokio::time::timeout(READY_TIMEOUT, client.ready())
-            .await
-            .map_err(|_| PgClientError::Unreachable)??;
-        Ok(client)
+        sign_in(&self.connector, &target, database, user, password).await
     }
+}
+
+/// Signs in to `database` at `target`, whose addresses the address guard accepted.
+pub(super) async fn sign_in(
+    connector: &Connector,
+    target: &Target,
+    database: &str,
+    user: &str,
+    password: &SecretBytes,
+) -> Result<PgClient, PgClientError> {
+    let mut up = connector
+        .connect(target)
+        .await
+        .map_err(|_| PgClientError::Unreachable)?;
+    let parameters = BTreeMap::from([
+        ("application_name".to_owned(), "locksmith".to_owned()),
+        ("client_encoding".to_owned(), "UTF8".to_owned()),
+    ]);
+    let login = Login {
+        host: &target.host,
+        user,
+        database,
+        parameters: &parameters,
+        password,
+    };
+    authenticate(&mut up, &login).await?;
+    let mut client = PgClient { up, broken: false };
+    tokio::time::timeout(READY_TIMEOUT, client.ready())
+        .await
+        .map_err(|_| PgClientError::Unreachable)??;
+    Ok(client)
 }
 
 /// One signed-in session. Dropping it closes the connection; [`PgClient::close`] says goodbye first.
 pub struct PgClient {
-    up: Upstream,
+    pub(super) up: Upstream,
     /// An answer was not read to its end: the next one could be mistaken for it.
-    broken: bool,
+    pub(super) broken: bool,
 }
 
 impl std::fmt::Debug for PgClient {

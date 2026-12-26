@@ -411,7 +411,12 @@ export const useTools = createStore<Tool[]>([
     "act",
   ),
   t("agent", "run_git", "Run a git command through a relay that holds the credential.", "act"),
-  t("agent", "run_db_query", "Run a database command through a relay that holds the credential.", "act"),
+  t(
+    "agent",
+    "query_database",
+    "Run one SQL statement on a PostgreSQL database. The agent never gets the password.",
+    "act",
+  ),
   t(
     "agent",
     "request_access",

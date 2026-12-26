@@ -28,6 +28,7 @@ use time::OffsetDateTime;
 use tracing::Instrument;
 use uuid::Uuid;
 
+use crate::config::PgBinding;
 use crate::decrypt::{BoxFuture, ControlPlane, Internal};
 use crate::relay::{Relay, error};
 use crate::ttl::MAX_CACHE_TTL;
@@ -784,6 +785,9 @@ pub struct GrantView {
     /// and is sent nowhere); `null` when this gateway has no binding for
     /// it (the grant cannot be used here).
     pub allowed_origin: Option<String>,
+    /// For the login of a database: the name `query_database` and the Postgres listener know it by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
     /// The secret's newest version, when the control plane reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_version: Option<u32>,
@@ -822,11 +826,19 @@ pub(crate) fn grant_views(relay: &Relay, grants: Vec<ListedGrant>) -> Vec<GrantV
                 }
                 _ => None,
             };
+            let database = match (to, cloud, server) {
+                (None, None, None) if g.mode == MODE_RELAY => {
+                    relay.bindings().pg_for_secret(g.secret_id)
+                }
+                _ => None,
+            };
             GrantView {
+                database: database.map(|b| b.name.clone()),
                 allowed_origin: to
                     .map(|b| b.origin.clone())
                     .or_else(|| cloud.map(|(origin, _)| origin.to_owned()))
-                    .or_else(|| server.map(crate::ssh_sign::SshBinding::origin)),
+                    .or_else(|| server.map(crate::ssh_sign::SshBinding::origin))
+                    .or_else(|| database.map(PgBinding::origin)),
                 secret_id: g.secret_id,
                 public_id: g.secret_public_id,
                 secret_name: g.secret_name,

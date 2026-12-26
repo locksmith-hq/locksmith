@@ -198,6 +198,56 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Retry later. If it keeps happening, tell the human.",
     ),
     (
+        "unknown_database",
+        "No database has that name for this agent, or its access has ended.",
+        "Use the database that list_my_keys gives; otherwise ask the human.",
+    ),
+    (
+        "sign_in_refused",
+        "The database refused the user or password saved in Locksmith.",
+        "Do not retry. Ask the human to check them.",
+    ),
+    (
+        "superuser_refused",
+        "The saved database user is a superuser, and agents do not query with one.",
+        "Do not retry. Ask the human to save a user with only the rights this agent needs.",
+    ),
+    (
+        "query_failed",
+        "The database refused the statement; its own error says why.",
+        "Fix the statement and send it again.",
+    ),
+    (
+        "query_timeout",
+        "The statement ran for more than 30 seconds and was stopped. Nothing was saved.",
+        "Narrow it down, or ask the human to run it.",
+    ),
+    (
+        "copy_refused",
+        "COPY to or from the client is not possible through the gateway.",
+        "Use SELECT or INSERT.",
+    ),
+    (
+        "too_many_queries",
+        "Too many database queries of the workspace are running.",
+        "Send it again when others have ended.",
+    ),
+    (
+        "access_ended",
+        "The agent's access to the database ended while the statement ran.",
+        "Stop and tell the human.",
+    ),
+    (
+        "connection_lost",
+        "The connection to the database broke before the end. Nothing was saved.",
+        "Retry later. If it keeps happening, tell the human.",
+    ),
+    (
+        "outcome_unknown",
+        "The connection broke while the changes were being saved, so they may or may not be there.",
+        "Read the data before you send the change again.",
+    ),
+    (
         "upstream_error",
         "The upstream service answered with an error.",
         "Check the request and retry later.",
@@ -413,6 +463,17 @@ mod tests {
             "sts_unreachable",
             "aws_key_refused",
             "sts_error",
+            "unknown_database",
+            "sign_in_refused",
+            "superuser_refused",
+            "query_failed",
+            "query_timeout",
+            "copy_refused",
+            "too_many_queries",
+            "access_ended",
+            "connection_lost",
+            "outcome_unknown",
+            "secret_too_short",
         ] {
             assert_eq!(lookup(code).rule, Some(code), "{code}");
         }

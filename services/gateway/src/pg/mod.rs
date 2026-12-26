@@ -8,9 +8,15 @@
 //!   cancel map); it plugs in through [`PgUpstream`].
 //!
 //! - [`client`]: the gateway's own session on a database server, for a build that administers one.
+//!
+//! - [`query`]: one statement of an agent on such a session, with its limits; [`tool`] runs it for the MCP tool
+//!   `query_database`, behind the same checks and events as the listener ([`access`]).
 
+mod access;
 pub mod client;
 pub mod listener;
+mod query;
+mod tool;
 pub mod upstream;
 
 use std::collections::BTreeMap;
@@ -28,6 +34,8 @@ use crate::decrypt::BoxFuture;
 
 pub use client::{PgClient, PgClientError, PgClients, PgServer, SqlState};
 pub use listener::{PgListener, PgListenerOptions, PgRelays, TlsSetupError, tls_acceptor};
+pub use tool::Databases;
+pub(crate) use tool::query_database;
 pub use upstream::{CancelMap, Connector, PgRelayUpstream};
 
 /// The client side of a session after TLS and authentication.

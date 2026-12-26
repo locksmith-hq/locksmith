@@ -156,6 +156,7 @@ async fn mcp_tools_list_has_the_default_on_agent_tools_only() {
             "check_approval",
             "explain_block",
             "list_my_keys",
+            "query_database",
             "relay_http_request"
         ]
     );

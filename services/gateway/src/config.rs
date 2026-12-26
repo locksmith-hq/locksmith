@@ -462,6 +462,16 @@ pub struct PgBinding {
     pub allow_private_hosts: bool,
 }
 
+impl PgBinding {
+    /// Where the gateway signs in with it, as an address without the password.
+    pub fn origin(&self) -> String {
+        format!(
+            "postgresql://{}@{}:{}/{}",
+            self.user, self.host, self.port, self.database
+        )
+    }
+}
+
 fn default_mcp_decision() -> ToolDecision {
     ToolDecision::Hide
 }
@@ -875,6 +885,11 @@ impl Bindings {
     /// The Postgres binding named `name`, if any.
     pub fn pg_by_name(&self, name: &str) -> Option<&PgBinding> {
         self.pg.iter().find(|b| b.name == name)
+    }
+
+    /// The Postgres binding whose login is `secret_id`, if any.
+    pub fn pg_for_secret(&self, secret_id: Uuid) -> Option<&PgBinding> {
+        self.pg.iter().find(|b| b.secret_id == secret_id)
     }
 
     /// The Git binding for `secret_id`, if any.

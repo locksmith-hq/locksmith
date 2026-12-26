@@ -36,6 +36,21 @@ never leaves the gateway.
 > [!WARNING]
 > The agent can run anything the database role allows. Bind a least-privilege role.
 
+### Queries over MCP
+
+An agent signed in to the gateway over MCP needs no database client. It calls `query_database` with the name of a
+Postgres binding or a [dynamic secret](../secrets/dynamic-secrets.md), and one SQL statement. The gateway signs in, runs
+it, and answers with the rows. The agent needs access to the secret, and its database limits and approvals apply.
+
+- A query only reads, unless the agent asks to write. The change is then saved when the statement ends well, or not at
+  all.
+- What an agent may read and change is what the database user may. Save one user that only reads, and another for the
+  agents that also write.
+- Agents can't query with a superuser, which could reach the server's own files and programs.
+- A query may run for 30 seconds and answers with at most 1,000 rows or 1 MB. `COPY` to or from the client is refused.
+- The audit log shows each query as a database session: who, which database, when and how long. It does not hold the SQL
+  text.
+
 ## AWS
 
 | Command | What it does |

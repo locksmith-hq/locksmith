@@ -321,7 +321,12 @@ const FORMS: Form[] = [
     at: "#/app/scan/findings/fnd_3",
     open: ["Not a secret"],
   },
-  { file: "pages/access.tsx", name: "Add machine", at: "#/secrets/acme-api/machines", open: ["Add machine"] },
+  {
+    file: "pages/access.tsx",
+    name: "Add machine identity",
+    at: "#/secrets/acme-api/machines",
+    open: ["Add machine identity"],
+  },
   {
     file: "Environments.tsx",
     name: "Add an environment",

@@ -7,7 +7,7 @@ test("the add form wants a free name and an https issuer", () => {
   expect(checkPlatform(ok, [])).toBeNull();
   expect(checkPlatform({ ...ok, name: " " }, [])?.field).toBe("name");
   expect(checkPlatform(ok, ["Claude agents"])?.message).toBe(
-    "Claude agents is taken by a platform or a machine. Pick another name",
+    "Claude agents is taken by a platform or a machine identity. Pick another name",
   );
   expect(checkPlatform({ ...ok, issuer: "identity.example.com" }, [])?.field).toBe("issuer");
   expect(checkPlatform({ ...ok, issuer: "http://identity.example.com" }, [])?.message).toBe(

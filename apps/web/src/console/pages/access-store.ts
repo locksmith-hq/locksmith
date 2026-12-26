@@ -64,7 +64,7 @@ const KIND_LABEL: Record<string, Kind> = {
   wag: "Agent platform",
 };
 
-/** Names a condition the way the Add machine form asks for it. */
+/** Names a condition the way the Add machine identity form asks for it. */
 const condition = (claim: string, pattern: string): [string, string] => {
   const sa = /^system:serviceaccount:([^:]+):([^:]+)$/.exec(pattern);
   if (claim === "sub" && sa) return ["Service account", `${sa[1]}/${sa[2]}`];

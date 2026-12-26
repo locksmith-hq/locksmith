@@ -12,8 +12,8 @@ test("a machine signs in as an agent: add a GitHub Actions workload identity, se
   await newAgent(page, agent);
 
   await open(page, `#/secrets/${project}/machines`);
-  await page.getByRole("button", { name: "Add machine" }).first().click();
-  const form = page.getByRole("form", { name: "Add machine" });
+  await page.getByRole("button", { name: "Add machine identity" }).first().click();
+  const form = page.getByRole("form", { name: "Add machine identity" });
   await form.getByPlaceholder("release-job").fill(machine);
   await form.getByRole("combobox", { name: "Signs in as" }).click();
   await page.getByRole("option", { name: agent }).click();
@@ -23,7 +23,7 @@ test("a machine signs in as an agent: add a GitHub Actions workload identity, se
   const created = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith("/v1/workload-identities"),
   );
-  await form.getByRole("button", { name: "Add machine" }).click();
+  await form.getByRole("button", { name: "Add machine identity" }).click();
   const sent = (await created).request().postDataJSON() as Record<string, unknown>;
   expect(sent).toMatchObject({
     name: machine,

@@ -1372,7 +1372,7 @@ test("every workspace shows, and one whose single sign-on the person came throug
 
 test("ledger refs a page does not know read as words, never raw ids", () => {
   expect(refName("grant:grt_removed")).toBe("An agent's grant");
-  expect(refName("workload:wid_unknown123456")).toBe("A machine");
+  expect(refName("workload:wid_unknown123456")).toBe("A workload identity");
   expect(refName("secret:sec_removed")).toBe("A hidden or removed secret");
   expect(refName("user:unknown")).toBe("Former user");
 });

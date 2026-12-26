@@ -97,7 +97,10 @@ export function checkPlatform(
 ): { field: PlatformField; message: string } | null {
   if (!f.name.trim()) return { field: "name", message: "Give the platform a name" };
   if (taken.includes(f.name.trim()))
-    return { field: "name", message: `${f.name.trim()} is taken by a platform or a machine. Pick another name` };
+    return {
+      field: "name",
+      message: `${f.name.trim()} is taken by a platform or a machine identity. Pick another name`,
+    };
   let url: URL;
   try {
     url = new URL(f.issuer.trim());

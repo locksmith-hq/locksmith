@@ -44,8 +44,8 @@ import type {
   McpToolRisk,
   NewMcpRule,
 } from "@locksmith/control-plane-client";
-import { ExternalLink } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { ChevronDown, ExternalLink, PencilLine, Search, Trash2 } from "lucide-react";
+import { Fragment, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { apiIdOf, apiNameOf, isLive, send, type remote } from "../live";
 import {
@@ -505,10 +505,27 @@ export function Problem({ message }: { message: string }) {
   ) : null;
 }
 
+const OPERATION_ICONS = {
+  read: { icon: Search, tone: "text-muted-foreground" },
+  write: { icon: PencilLine, tone: "text-warning" },
+  destructive: { icon: Trash2, tone: "text-destructive" },
+} as const;
+
+/** An operation's name after its icon, so queries, mutations and deletes tell apart at a glance. */
+function OperationName({ operation }: { operation: Operation }) {
+  const { icon: Mark, tone } = OPERATION_ICONS[operation];
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Mark aria-hidden className={`size-3.5 shrink-0 ${tone}`} data-operation={operation} />
+      {operationLabel(operation)}
+    </span>
+  );
+}
+
 function OperationBadge({ operation }: { operation: Operation }) {
   return (
     <Badge variant={operation === "destructive" ? "destructive" : operation === "write" ? "secondary" : "outline"}>
-      {operationLabel(operation)}
+      <OperationName operation={operation} />
     </Badge>
   );
 }
@@ -1344,6 +1361,8 @@ function ToolsTab({
 }) {
   const admin = setsRules();
   const words = KINDS[kind];
+  // The changed tool whose old and new text is open under its row.
+  const [opened, setOpened] = useState<string | null>(null);
   const notices = kind === "skill" ? skillNotices(tools, admin) : toolNotices(tools, admin, server.when_tool_changes);
   const review = (t: McpServerTool, risk: McpToolRisk) =>
     call((r) => r.reviewMcpTool(server.id, t.name, risk)).then(
@@ -1391,86 +1410,61 @@ function ToolsTab({
             <TableBody>
               {toolsInReviewOrder(tools).map((t) => {
                 const operation = operationOf(t);
-                const above = hintsAbove(t);
+                const above = t.risk === "unreviewed" ? null : hintsAbove(t);
+                const changed = changesSinceReview(t).length > 0;
+                const open = changed && opened === t.name;
+                const panel = `change-${t.name}`;
                 return (
-                  <TableRow
-                    key={t.name}
-                    data-unreviewed={t.risk === "unreviewed" || undefined}
-                    className={t.risk === "unreviewed" ? "bg-muted/50" : undefined}
-                  >
-                    <TableCell>
-                      <span className="grid gap-0.5">
-                        <span className="mono strong">{skillName(t)}</span>
-                        {t.title && <span className="text-xs text-muted-foreground">{t.title}</span>}
-                        {changedSinceReview(t) && (
-                          <span>
-                            <Pill tone="warning" title={`Changed ${ago(secs(lastChange(t)!))}`}>
-                              {holdsChanges(server.when_tool_changes, t) ? words.held : words.running}
-                            </Pill>
+                  <Fragment key={t.name}>
+                    <TableRow data-unreviewed={t.risk === "unreviewed" || undefined}>
+                      <TableCell>
+                        <span className="grid gap-0.5 sm:min-w-48">
+                          <span className="mono strong">
+                            {/* A long name wraps after an underscore, not in the middle of a word. */}
+                            {skillName(t)
+                              .split(/(?<=_)/)
+                              .map((part, i) => (
+                                <Fragment key={i}>
+                                  {i > 0 && <wbr />}
+                                  {part}
+                                </Fragment>
+                              ))}
                           </span>
-                        )}
-                      </span>
-                    </TableCell>
-                    <TableCell className="min-w-64 whitespace-normal">
-                      {/* The server's own words about the tool: shown as plain text, never as markup. */}
-                      {!changesSinceReview(t).includes("description") &&
-                        (t.description ? (
+                          {t.title && <span className="text-xs text-muted-foreground">{t.title}</span>}
+                        </span>
+                      </TableCell>
+                      <TableCell className="min-w-64">
+                        {/* The server's own words about the tool: shown as plain text, never as markup. */}
+                        {t.description ? (
                           <ClampedText lines={2} className="max-w-prose text-muted-foreground">
                             {t.description}
                           </ClampedText>
                         ) : (
                           <span className="text-muted-foreground">No description</span>
-                        ))}
-                      <ToolChange tool={t} />
-                    </TableCell>
-                    <TableCell>
-                      {admin ? (
-                        <Dropdown
-                          aria-label={`Operation of ${skillName(t)}`}
-                          placeholder="Not set"
-                          value={operation ?? ""}
-                          onChange={(v) => void review(t, v as McpToolRisk)}
-                        >
-                          {OPERATIONS.map((o) => (
-                            <Option key={o.id} value={o.id}>
-                              {o.label}
-                            </Option>
-                          ))}
-                          {t.risk !== "unreviewed" && <Option value="unreviewed">Clear review</Option>}
-                        </Dropdown>
-                      ) : operation ? (
-                        <OperationBadge operation={operation} />
-                      ) : (
-                        <span className="text-muted-foreground">Not set</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="small text-muted-foreground">
-                      {t.risk === "unreviewed" ? (
-                        <span className="flex flex-wrap items-center gap-2">
-                          <Pill tone="warning">Not reviewed</Pill>
-                          {admin && operation && (
-                            <Button
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <span className="grid justify-items-start gap-1.5">
+                          {admin ? (
+                            <Dropdown
                               size="sm"
-                              variant="outline"
-                              aria-label={`Confirm ${skillName(t)} as ${operationLabel(operation)}`}
-                              onClick={() => void review(t, operation)}
+                              className="w-34"
+                              aria-label={`Operation of ${skillName(t)}`}
+                              placeholder="Not set"
+                              value={operation ?? ""}
+                              onChange={(v) => void review(t, v as McpToolRisk)}
                             >
-                              Confirm
-                            </Button>
-                          )}
-                        </span>
-                      ) : (
-                        <span className="grid justify-items-start gap-1">
-                          {t.reviewed_at ? `${personName(t.reviewed_by)}, ${ago(secs(t.reviewed_at))}` : "—"}
-                          {admin && changedSinceReview(t) && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              aria-label={`Confirm ${skillName(t)} as ${operationLabel(t.risk)}`}
-                              onClick={() => void review(t, t.risk)}
-                            >
-                              Confirm
-                            </Button>
+                              {OPERATIONS.map((o) => (
+                                <Option key={o.id} value={o.id}>
+                                  <OperationName operation={o.id} />
+                                </Option>
+                              ))}
+                              {t.risk !== "unreviewed" && <Option value="unreviewed">Clear review</Option>}
+                            </Dropdown>
+                          ) : operation ? (
+                            <OperationBadge operation={operation} />
+                          ) : (
+                            <span className="text-muted-foreground">Not set</span>
                           )}
                           {above && (
                             <Pill
@@ -1481,9 +1475,69 @@ function ToolsTab({
                             </Pill>
                           )}
                         </span>
-                      )}
-                    </TableCell>
-                  </TableRow>
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">
+                        {changed ? (
+                          <span className="flex flex-wrap items-center gap-2 sm:min-w-62">
+                            <Pill tone="warning" title={`Changed ${ago(secs(lastChange(t)!))}`}>
+                              {holdsChanges(server.when_tool_changes, t) ? words.held : words.running}
+                            </Pill>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              aria-expanded={open}
+                              aria-controls={open ? panel : undefined}
+                              aria-label={`${admin ? "Review" : "See"} the change to ${skillName(t)}`}
+                              onClick={() => setOpened(open ? null : t.name)}
+                            >
+                              {admin ? "Review" : "See change"}
+                              <ChevronDown aria-hidden className={open ? "rotate-180" : undefined} />
+                            </Button>
+                          </span>
+                        ) : t.risk === "unreviewed" ? (
+                          <span className="flex flex-wrap items-center gap-2">
+                            <Pill tone="warning">Not reviewed</Pill>
+                            {admin && operation && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                aria-label={`Confirm ${skillName(t)} as ${operationLabel(operation)}`}
+                                onClick={() => void review(t, operation)}
+                              >
+                                Confirm
+                              </Button>
+                            )}
+                          </span>
+                        ) : t.reviewed_at ? (
+                          `${personName(t.reviewed_by)}, ${ago(secs(t.reviewed_at))}`
+                        ) : (
+                          "—"
+                        )}
+                      </TableCell>
+                    </TableRow>
+                    {open && (
+                      <TableRow id={panel} className="bg-muted/50">
+                        <TableCell colSpan={4}>
+                          <ToolChange tool={t}>
+                            {admin && operation && (
+                              <Button
+                                size="sm"
+                                aria-label={`Confirm ${skillName(t)} as ${operationLabel(operation)}`}
+                                onClick={() => void review(t, operation)}
+                              >
+                                Confirm as {operationLabel(operation)}
+                              </Button>
+                            )}
+                            {t.reviewed_at && (
+                              <span className="text-xs text-muted-foreground">
+                                Last reviewed by {personName(t.reviewed_by)}, {ago(secs(t.reviewed_at))}
+                              </span>
+                            )}
+                          </ToolChange>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </Fragment>
                 );
               })}
             </TableBody>
@@ -1494,53 +1548,54 @@ function ToolsTab({
   );
 }
 
-/** What the server changed on a tool since its review, old next to new. The server's words, so plain text only. */
-function ToolChange({ tool: t }: { tool: McpServerTool }) {
+/** What the server changed on a tool since its review, old beside new. The server's words, so plain text only. */
+function ToolChange({ tool: t, children }: { tool: McpServerTool; children?: ReactNode }) {
   const changes = changesSinceReview(t);
-  if (changes.length === 0) return null;
-  const line = (label: string, text: ReactNode) => (
-    <span className="grid gap-0.5">
+  const side = (label: string, text: string | null, none: string) => (
+    <div className="grid content-start gap-1">
       <span className="text-xs font-medium text-muted-foreground">{label}</span>
-      {text}
-    </span>
+      {text == null ? (
+        <span className="text-muted-foreground">{none}</span>
+      ) : (
+        <ClampedText className="max-w-prose">{text}</ClampedText>
+      )}
+    </div>
   );
-  const quiet = (text: string) => <span className="text-xs text-muted-foreground">{text}</span>;
-  const words = (text: string | null, none: string) =>
-    text == null ? quiet(none) : <ClampedText className="max-w-prose text-xs">{text}</ClampedText>;
   return (
-    <span
-      className="mt-1 grid max-w-prose gap-2 rounded-md border border-border bg-background p-2"
-      data-slot="tool-change"
-    >
-      {changes.includes("description") && (
-        <>
-          {/* An unknown old text (recorded before the console kept it) is not an empty one. */}
-          {line("Description before", words(t.previous_description, "Not recorded"))}
-          {line("Description now", words(t.description, "No description"))}
-        </>
-      )}
-      {changes.includes("schema") &&
-        line(
-          "Schema",
-          t.schema_changes.length === 0 ? (
-            quiet("Changed in a way that may refuse calls")
-          ) : (
-            <ul className="m-0 grid list-none gap-0.5 p-0">
-              {t.schema_changes.map((c) => (
-                <li key={c} className="mono text-xs [overflow-wrap:anywhere]">
-                  {c}
-                </li>
-              ))}
-            </ul>
-          ),
+    <div className="grid gap-4 py-1 font-normal" data-slot="tool-change">
+      <div className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
+        {changes.includes("description") && (
+          <>
+            {/* An unknown old text (recorded before the console kept it) is not an empty one. */}
+            {side("Description before", t.previous_description, "Not recorded")}
+            {side("Description now", t.description, "No description")}
+          </>
         )}
-      {changes.includes("hints") && (
-        <>
-          {line("Hints before", words(hintsText(t.previous_read_only_hint, t.previous_destructive_hint), ""))}
-          {line("Hints now", words(hintsText(t.read_only_hint, t.destructive_hint), ""))}
-        </>
-      )}
-    </span>
+        {changes.includes("hints") && (
+          <>
+            {side("Hints before", hintsText(t.previous_read_only_hint, t.previous_destructive_hint), "")}
+            {side("Hints now", hintsText(t.read_only_hint, t.destructive_hint), "")}
+          </>
+        )}
+        {changes.includes("schema") && (
+          <div className="grid gap-1 sm:col-span-2">
+            <span className="text-xs font-medium text-muted-foreground">Schema</span>
+            {t.schema_changes.length === 0 ? (
+              <span className="text-muted-foreground">Changed in a way that may refuse calls</span>
+            ) : (
+              <ul className="m-0 grid list-none gap-0.5 p-0">
+                {t.schema_changes.map((c) => (
+                  <li key={c} className="mono text-xs [overflow-wrap:anywhere]">
+                    {c}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-3 empty:hidden">{children}</div>
+    </div>
   );
 }
 

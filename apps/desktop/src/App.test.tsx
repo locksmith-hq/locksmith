@@ -83,46 +83,29 @@ afterEach(async () => {
 test("signs in to Locksmith Cloud with one click, and opens the first workspace by itself", async () => {
   session = OUT;
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Continue to Locksmith Cloud" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  // It never asks for a server.
   expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com" }]);
   expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]);
 });
 
-test("signs in to a self-hosted server with only its address, and can go back to Locksmith Cloud", async () => {
-  session = OUT;
-  render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Use a self-hosted server" }));
-  await userEvent.click(screen.getByRole("button", { name: "Use Locksmith Cloud" }));
-  expect(screen.queryByLabelText(/Server address/)).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Use a self-hosted server" }));
-  const go = await screen.findByRole("button", { name: "Continue in browser" });
-  expect(go).toBeDisabled();
-  await userEvent.type(screen.getByLabelText(/Server address/), "locksmith.example.com");
-  await userEvent.click(go);
-  expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
-  expect(calls).toContainEqual(["sign_in", { server: "locksmith.example.com" }]);
-});
-
-test("a sign-in left in the browser can be cancelled, to sign in somewhere else", async () => {
+test("a sign-in left in the browser can be cancelled", async () => {
   session = OUT;
   waits = true;
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Continue to Locksmith Cloud" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
   expect(await screen.findByRole("button", { name: /Finish in your browser$/ })).toBeDisabled();
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(await screen.findByRole("button", { name: "Continue to Locksmith Cloud" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Continue in browser" })).toBeEnabled();
   expect(screen.queryByRole("alert")).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Use a self-hosted server" }));
-  expect(screen.getByLabelText(/Server address/)).toBeVisible();
 });
 
 test("says why a sign-in failed and lets the user try again", async () => {
   session = OUT;
   refuse.sign_in = "Sign-in was cancelled in the browser.";
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Use a self-hosted server" }));
-  await userEvent.type(screen.getByLabelText(/Server address/), "x.example{Enter}");
+  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
   expect(await screen.findByText("Sign-in was cancelled in the browser.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Continue in browser" })).toBeEnabled();
 });

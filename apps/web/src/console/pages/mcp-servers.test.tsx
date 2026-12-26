@@ -303,7 +303,11 @@ test("the tools tab puts changed tools first, shows the old text next to the new
     within(table)
       .getAllByRole("columnheader")
       .map((h) => h.textContent),
-  ).toEqual(["Tool", "Operation", "Reviewed"]);
+  ).toEqual(["Tool", "Description", "Operation", "Reviewed"]);
+  // The description has its own cell, next to the tool's name; a tool without one says so.
+  expect(within(rows[0]!).getAllByRole("cell")[0]).not.toHaveTextContent("Merge a pull request.");
+  expect(within(rows[0]!).getAllByRole("cell")[1]).toHaveTextContent("Merge a pull request.");
+  expect(within(rows[1]!).getAllByRole("cell")[1]).toHaveTextContent("No description");
   expect(within(rows[2]!).getByRole("combobox", { name: "Operation of get_issue" })).toHaveTextContent("Query");
   // No hint and no review: no guess, and nothing to confirm.
   expect(within(rows[1]!).getByRole("combobox", { name: "Operation of run_workflow" })).toHaveTextContent("Not set");

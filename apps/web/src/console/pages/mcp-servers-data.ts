@@ -1199,7 +1199,10 @@ export function sampleState(secretId: string | null = null): SampleState {
         tool("create_page", "write", { description: "Create a page." }),
       ],
       [github.id]: [
-        tool("get_issue", "read", { description: "Get the details of one issue in a repository." }),
+        tool("get_issue", "read", {
+          description:
+            "Get the details of one issue in a repository: its title, body, state, labels, assignees and milestone, who opened it and when, and how many comments it has. Give the owner, the repository and the issue number. Use list_issues first when the number is not known, and get_issue_comments to read the discussion under it.",
+        }),
         tool("list_pull_requests", "read", { description: "List the pull requests of a repository." }),
         tool("create_issue", "write", { description: "Open a new issue in a repository." }),
         tool("merge_pull_request", "write", {

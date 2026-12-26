@@ -1383,6 +1383,7 @@ function ToolsTab({
             <TableHeader>
               <TableRow>
                 <TableHead>{words.column}</TableHead>
+                <TableHead>Description</TableHead>
                 <TableHead>Operation</TableHead>
                 <TableHead>Reviewed</TableHead>
               </TableRow>
@@ -1401,7 +1402,6 @@ function ToolsTab({
                       <span className="grid gap-0.5">
                         <span className="mono strong">{skillName(t)}</span>
                         {t.title && <span className="text-xs text-muted-foreground">{t.title}</span>}
-                        {/* The server's own words about the tool: shown as plain text, never as markup. */}
                         {changedSinceReview(t) && (
                           <span>
                             <Pill tone="warning" title={`Changed ${ago(secs(lastChange(t)!))}`}>
@@ -1409,13 +1409,19 @@ function ToolsTab({
                             </Pill>
                           </span>
                         )}
-                        {t.description && !changesSinceReview(t).includes("description") && (
-                          <ClampedText className="max-w-prose text-xs text-muted-foreground">
+                      </span>
+                    </TableCell>
+                    <TableCell className="min-w-64 whitespace-normal">
+                      {/* The server's own words about the tool: shown as plain text, never as markup. */}
+                      {!changesSinceReview(t).includes("description") &&
+                        (t.description ? (
+                          <ClampedText lines={2} className="max-w-prose text-muted-foreground">
                             {t.description}
                           </ClampedText>
-                        )}
-                        <ToolChange tool={t} />
-                      </span>
+                        ) : (
+                          <span className="text-muted-foreground">No description</span>
+                        ))}
+                      <ToolChange tool={t} />
                     </TableCell>
                     <TableCell>
                       {admin ? (

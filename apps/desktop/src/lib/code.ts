@@ -92,7 +92,8 @@ export function useCode({ onEntered, signIn = false }: Options) {
       try {
         await call<void>("plugin:presence|enter_code", { code: typed.trim() });
       } catch (e) {
-        setCode("");
+        // Any other failure says nothing about the code, so the user can send it again.
+        if ((e as { kind?: string } | null)?.kind === "bad_request") setCode("");
         throw e;
       }
       entered.current();

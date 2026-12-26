@@ -33,6 +33,7 @@ export function CodeField({ of }: { of: ReturnType<typeof useCode> }) {
       ) : (
         <InputOTP
           aria-label="Code"
+          aria-required
           maxLength={DIGITS}
           pattern="^[0-9]+$"
           autoComplete="one-time-code"

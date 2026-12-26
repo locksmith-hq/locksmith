@@ -475,6 +475,19 @@ test("a user without their authenticator app enters a recovery code", async () =
   expect(await workspaceMenu()).toHaveTextContent("Acme");
 });
 
+test("a code the server could not check stays, so the user can send it again", async () => {
+  wants = "042917";
+  refuse["plugin:presence|enter_code"] = "Could not reach Locksmith.";
+  render(<App />);
+  await userEvent.type(await codeField(), "042917");
+  expect(await screen.findByText("Could not reach Locksmith.")).toBeVisible();
+  expect(await codeField()).toHaveValue("042917");
+  expect(await codeField()).toBeRequired();
+  refuse = {};
+  await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await workspaceMenu()).toHaveTextContent("Acme");
+});
+
 test("a code that still works is not sent again", async () => {
   wants = "042917";
   status.code_expires_at = new Date(Date.now() + 300_000).toISOString();

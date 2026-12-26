@@ -77,7 +77,8 @@ export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const cancelled = useRef(false);
+  /** Which sign-in the page waits for. A cancelled one can end much later, when its last request does. */
+  const attempt = useRef(0);
 
   const readManaged = useCallback(() => {
     managedServer().then(
@@ -91,15 +92,17 @@ export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
   useEffect(readManaged, [readManaged]);
 
   const go = (server: string, way?: Way) => {
+    const mine = ++attempt.current;
+    const latest = () => mine === attempt.current;
     setBusy(true);
-    cancelled.current = false;
     setError("");
     signIn(server, way)
-      .then(onDone, (x: unknown) => !cancelled.current && setError(messageOf(x)))
-      .finally(() => setBusy(false));
+      .then(onDone, (x: unknown) => latest() && setError(messageOf(x)))
+      .finally(() => latest() && setBusy(false));
   };
   const cancel = () => {
-    cancelled.current = true;
+    attempt.current++;
+    setBusy(false);
     cancelSignIn().catch((x: unknown) => setError(messageOf(x)));
   };
   const show = (what?: "server" | "sso") => {

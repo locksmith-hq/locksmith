@@ -122,6 +122,18 @@ impl Server {
             .collect()
     }
 
+    /// The first request for `path`, which the app sends in the background.
+    fn soon(&self, path: &str) -> String {
+        let end = Instant::now() + SOON;
+        loop {
+            if let Some(r) = self.all(path).into_iter().next() {
+                return r;
+            }
+            assert!(Instant::now() < end, "nothing came to {path}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// The last request for `path`, whole.
     pub fn last(&self, path: &str) -> String {
         self.all(path).pop().unwrap_or_default()
@@ -268,7 +280,7 @@ fn the_server_can_name_the_apps_client() {
     let renewed = server.last("/token");
     assert!(renewed.contains("grant_type=refresh_token") && renewed.contains("client_id=7abc"));
     session.sign_out().unwrap();
-    assert!(server.last("/revoke").contains("client_id=7abc"));
+    assert!(server.soon("/revoke").contains("client_id=7abc"));
 }
 
 #[test]
@@ -414,7 +426,7 @@ fn signing_out_forgets_the_sign_in_and_ends_it_at_the_issuer() {
     let server = Server::start();
     let session = server.signed_in();
     assert!(!session.sign_out().unwrap().signed_in);
-    assert!(server.last("/revoke").contains("token=rt-0"));
+    assert!(server.soon("/revoke").contains("token=rt-0"));
     assert_eq!(session.pass(false).err().unwrap().kind, Kind::SignedOut);
     assert!(!session.sign_out().unwrap().signed_in);
 }
@@ -522,12 +534,12 @@ fn the_browser_goes_straight_to_the_way_the_user_chose() {
             ],
         ),
     ] {
-        let got = hints(&http, &about, &way).unwrap();
+        let got = hints(&http, &about, &way, &|| false).unwrap();
         let got: Vec<_> = got.iter().map(|(n, v)| (*n, v.as_str())).collect();
         assert_eq!(got, want);
     }
     assert!(
-        hints(&http, &server.about(), &Way::Email)
+        hints(&http, &server.about(), &Way::Email, &|| false)
             .unwrap()
             .is_empty()
     );
@@ -561,8 +573,12 @@ fn a_server_that_is_starting_is_asked_for_the_single_sign_on_again() {
         "/v1/sso/discover",
         &[(500, "{}"), (200, r#"{"connection":"c0ffee"}"#)],
     );
-    let found = connection(&Http::new().unwrap(), &server.url, "dana@acme.example");
-    assert_eq!(found.unwrap(), "c0ffee");
+    let http = Http::new().unwrap();
+    let find =
+        |stopped: &dyn Fn() -> bool| connection(&http, &server.url, "dana@acme.example", stopped);
+    assert_eq!(find(&|| true).unwrap_err().kind, Kind::Denied);
+    assert!(server.all("/v1/sso/discover").is_empty(), "cancelled");
+    assert_eq!(find(&|| false).unwrap(), "c0ffee");
 }
 
 #[test]
@@ -612,6 +628,6 @@ fn a_sign_in_is_recorded_once_the_server_has_started_and_so_is_signing_out() {
     assert_eq!(server.all(IN).len(), 2);
     assert!(server.last(IN).contains("Bearer at-1"));
     session.sign_out().unwrap();
-    assert!(server.last("/v1/auth/sign-out").contains("Bearer at-1"));
-    assert!(server.last("/revoke").contains("token=rt-1"));
+    assert!(server.soon("/v1/auth/sign-out").contains("Bearer at-1"));
+    assert!(server.soon("/revoke").contains("token=rt-1"));
 }

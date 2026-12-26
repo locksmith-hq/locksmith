@@ -300,7 +300,9 @@ impl Session {
         let stopped = || self.attempt.load(Ordering::SeqCst) != mine;
         let http = Http::new()?;
         let mut about = settings(&http, address)?;
-        let hints = way.map_or(Ok(Vec::new()), |w| hints(&Http::api()?, &about, w))?;
+        let hints = way.map_or(Ok(Vec::new()), |w| {
+            hints(&Http::api()?, &about, w, &stopped)
+        })?;
         let found = discover(&http, &about.issuer)?;
         // The lock is not held while the user is in the browser: the window still asks for the session.
         let answer = authorize(&http, &found, &about, &hints, browser, timeout, &stopped)?;
@@ -381,7 +383,7 @@ impl Session {
         Ok(access(&answer))
     }
 
-    /// Forgets the sign-in, then ends it at the issuer (RFC 7009) as far as that can be reached.
+    /// Forgets the sign-in at once, then ends it at the issuer and the server as far as they can be reached.
     pub fn sign_out(&self) -> Result<View> {
         let mut held = self.held();
         let stored = self.store.load().ok().flatten();
@@ -389,29 +391,9 @@ impl Session {
         self.store.clear()?;
         *held = Held::default();
         drop(held);
-        // The server notes it, and the two-factor code of this sign-in stops counting.
-        if let (Some(access), Some((_, about))) = (live, &stored)
-            && let Ok(http) = Http::new()
-        {
-            let pass = pass_of(about.clone(), access.token);
-            let _ = crate::api::request(&http, &pass, "POST", "/v1/auth/sign-out", Some("{}"));
-        }
-        if let Some((refresh, about)) = stored
-            && let Ok(http) = Http::new()
-            && let Ok(found) = discover(&http, &about.issuer)
-            && let Some(url) = found.revocation
-        {
-            let form = url::form_urlencoded::Serializer::new(String::new())
-                .append_pair("client_id", &about.client_id)
-                .append_pair("token_type_hint", "refresh_token")
-                .append_pair("token", refresh.expose_secret())
-                .finish();
-            let _ = http
-                .0
-                .post(url)
-                .header("content-type", "application/x-www-form-urlencoded")
-                .body(form)
-                .send();
+        // The user is signed out already: the rest can take as long as a sleeping server needs.
+        if let Some((refresh, about)) = stored {
+            std::thread::spawn(move || end(&refresh, about, live));
         }
         self.view()
     }
@@ -426,22 +408,54 @@ fn pass_of(about: About, token: SecretString) -> Pass {
     }
 }
 
+/// Tells the server about a sign-in, again while its database is starting. `None`: it did not answer.
+fn tell(pass: &Pass, path: &str, stopped: &dyn Fn() -> bool) -> Option<crate::api::Answer> {
+    let http = Http::api().ok()?;
+    let deadline = Instant::now() + WAKE_WAIT;
+    loop {
+        let said = crate::api::request(&http, pass, "POST", path, Some("{}")).ok()?;
+        // Only a 503 is asked again: the database was not reached, so nothing was recorded.
+        if said.status != 503 || stopped() || Instant::now() >= deadline {
+            return Some(said);
+        }
+        std::thread::sleep(RETRY_PAUSE);
+    }
+}
+
 /// Records the sign-in at the server, which may let this user no further: then nobody is signed in, and the error says
 /// why. A server that does not answer in time does not stop the sign-in: the window says so and tries again.
 fn record(about: &About, answer: &BasicTokenResponse, stopped: &dyn Fn() -> bool) -> Result<()> {
-    let http = Http::api()?;
     let pass = pass_of(about.clone(), access(answer).token);
-    let deadline = Instant::now() + WAKE_WAIT;
-    loop {
-        let said = crate::api::request(&http, &pass, "POST", "/v1/auth/sign-in", Some("{}"));
-        let Ok(said) = said else { return Ok(()) };
-        match said.status {
-            // Only a 503 is asked again: the database was not reached, so nothing was recorded.
-            503 if !stopped() && Instant::now() < deadline => std::thread::sleep(RETRY_PAUSE),
-            401 => return Err(err(Kind::Denied, "Sign-in was rejected. Try again.")),
-            403 => return refused(&said.body),
-            _ => return Ok(()),
-        }
+    match tell(&pass, "/v1/auth/sign-in", stopped) {
+        Some(a) if a.status == 401 => Err(err(Kind::Denied, "Sign-in was rejected. Try again.")),
+        Some(a) if a.status == 403 => refused(&a.body),
+        _ => Ok(()),
+    }
+}
+
+/// Ends a sign-in the app has forgotten: at the issuer (RFC 7009), then at the server, which notes it and stops
+/// counting its two-factor code.
+fn end(refresh: &SecretString, about: About, live: Option<Access>) {
+    if let Ok(http) = Http::new()
+        && let Ok(found) = discover(&http, &about.issuer)
+        && let Some(url) = found.revocation
+    {
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("client_id", &about.client_id)
+            .append_pair("token_type_hint", "refresh_token")
+            .append_pair("token", refresh.expose_secret())
+            .finish();
+        let _ = http
+            .0
+            .post(url)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(form)
+            .send();
+    }
+    if let Some(access) = live {
+        tell(&pass_of(about, access.token), "/v1/auth/sign-out", &|| {
+            false
+        });
     }
 }
 
@@ -570,7 +584,12 @@ fn discover(http: &Http, issuer: &str) -> Result<Endpoints> {
 }
 
 /// What tells the sign-in service which way the user chose, as the console tells it (`apps/web/src/console/auth.ts`).
-fn hints(http: &Http, about: &About, way: &Way) -> Result<Vec<(&'static str, String)>> {
+fn hints(
+    http: &Http,
+    about: &About,
+    way: &Way,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Vec<(&'static str, String)>> {
     let cognito = about.issuer.starts_with("https://cognito-idp.");
     let name = if cognito {
         "identity_provider"
@@ -588,18 +607,26 @@ fn hints(http: &Http, about: &About, way: &Way) -> Result<Vec<(&'static str, Str
             .collect(),
         Way::Email => asks("login").into_iter().collect(),
         Way::Sso(email) => vec![
-            (name, connection(http, &about.server, email)?),
+            (name, connection(http, &about.server, email, stopped)?),
             ("login_hint", email.clone()),
         ],
     })
 }
 
 /// The single sign-on connection of the email's company.
-fn connection(http: &Http, server: &str, email: &str) -> Result<String> {
+fn connection(
+    http: &Http,
+    server: &str,
+    email: &str,
+    stopped: &dyn Fn() -> bool,
+) -> Result<String> {
     let body = serde_json::json!({ "email": email }).to_string();
     // A server that is just starting can fail the first time.
     let mut tries = 0;
     let said = loop {
+        if stopped() {
+            return Err(cancelled());
+        }
         tries += 1;
         match http.post_json(&format!("{server}/v1/sso/discover"), body.clone()) {
             Ok((500.., _)) if tries < 3 => std::thread::sleep(RETRY_PAUSE),

@@ -66,7 +66,7 @@ beforeEach(() => {
   mockApp((command, args) => {
     calls.push([command, args]);
     if (command === "sign_in" && waits) return new Promise((_, no) => (stop = no));
-    if (command === "cancel_sign_in") return stop({ kind: "denied", message: "The sign-in was cancelled." });
+    if (command === "cancel_sign_in") return undefined; // the test ends the sign-in with `stop`
     if (refuse[command]) throw { kind: "unavailable", message: refuse[command] };
     const a = args as Record<string, string>;
     if (command === "sign_in") session = { signed_in: true, server: a.server!, workspace: null };
@@ -189,7 +189,13 @@ test("a sign-in left in the browser can be cancelled", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
   expect(await screen.findByRole("button", { name: /Finish in your browser$/ })).toBeDisabled();
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeEnabled();
+  const cancelled = stop;
+  // At once, though its last request still runs; when that ends, it does not touch the next sign-in.
+  await userEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
+  await act(async () => cancelled({ kind: "denied", message: "The sign-in was cancelled." }));
+  expect(screen.getByRole("button", { name: /Finish in your browser$/ })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Continue with Google" })).toBeEnabled();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 

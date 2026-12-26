@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "npm run build --workspace @locksmith-hq/ui && tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build",
     "test": "vitest run --coverage",
     "tauri": "tauri",
     "lint": "oxlint -c ../../.oxlintrc.json .",

@@ -1479,6 +1479,7 @@ function ToolsTab({
                       <TableCell className="text-muted-foreground">
                         {changed ? (
                           <span className="flex flex-wrap items-center gap-2 sm:min-w-62">
+                            {t.risk === "unreviewed" && <Pill tone="warning">Not reviewed</Pill>}
                             <Pill tone="warning" title={`Changed ${ago(secs(lastChange(t)!))}`}>
                               {holdsChanges(server.when_tool_changes, t) ? words.held : words.running}
                             </Pill>

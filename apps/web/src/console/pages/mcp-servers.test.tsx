@@ -290,6 +290,8 @@ test("the tools tab puts changed tools first, shows the old text next to the new
   const rows = within(table).getAllByRole("row").slice(1);
   expect(within(rows[0]!).getByText("merge_pull_request")).toBeTruthy();
   expect(within(rows[0]!).getByText("Changed, calls held")).toBeTruthy();
+  // Changed and never reviewed: it says both, so the server's hint does not pass for a reviewed operation.
+  expect(within(rows[0]!).getByText("Not reviewed")).toBeTruthy();
   // The review opens under the row: what the tool said before beside what it says now, as plain text, not markup.
   expect(within(table).queryByText("Description before")).toBeNull();
   const review = within(rows[0]!).getByRole("button", { name: "Review the change to merge_pull_request" });

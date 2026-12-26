@@ -49,6 +49,7 @@ pub mod mcp_schema;
 pub mod mcp_store;
 pub mod mcp_tools;
 pub mod migrate;
+pub mod new_workspace;
 pub mod notify;
 pub mod oauth_apps;
 pub mod oauth_clients;

@@ -31,7 +31,7 @@ pub const DEFAULT_CONSOLE_DIR: &str = "/usr/share/locksmith/console";
 /// The sign-in issuer as the browser reaches it. Unset: the API's `LOCKSMITH_OIDC_ISSUER`.
 pub const ENV_CONSOLE_OIDC_ISSUER: &str = "LOCKSMITH_CONSOLE_OIDC_ISSUER";
 /// The console's OAuth client id at that issuer.
-pub const ENV_CONSOLE_OIDC_CLIENT_ID: &str = "LOCKSMITH_CONSOLE_OIDC_CLIENT_ID";
+pub use ls_control_plane::config::ENV_CONSOLE_OIDC_CLIENT_ID;
 /// Optional: the `resource` the console asks the issuer for (the API's audience).
 pub const ENV_CONSOLE_OIDC_RESOURCE: &str = "LOCKSMITH_CONSOLE_OIDC_RESOURCE";
 /// Optional: `1` or `0` to show or hide the issuer's sign-up link.

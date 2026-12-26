@@ -87,7 +87,10 @@ pub const ENV_OIDC_JWKS_URL: &str = "LOCKSMITH_OIDC_JWKS_URL";
 /// (`/v1/auth/login`); it then needs the issuer settings, [`ENV_CONSOLE_URL`] and the two URLs
 /// below. Unset: the console signs in with bearer tokens only.
 pub const ENV_OIDC_CLIENT_ID: &str = "LOCKSMITH_OIDC_CLIENT_ID";
-/// That client's secret, for a confidential client (Cognito). Unset: a public client. Secret
+/// The console's OAuth client where the browser signs in by itself (a self-hosted install, which also gives it to the
+/// console). What only the console may do is refused to tokens of every other client.
+pub const ENV_CONSOLE_OIDC_CLIENT_ID: &str = "LOCKSMITH_CONSOLE_OIDC_CLIENT_ID";
+/// The secret of [`ENV_OIDC_CLIENT_ID`], for a confidential client (Cognito). Unset: a public client. Secret
 /// value: never logged.
 pub const ENV_OIDC_CLIENT_SECRET: &str = "LOCKSMITH_OIDC_CLIENT_SECRET";
 /// The issuer's authorization endpoint, as the browser reaches it.
@@ -335,6 +338,8 @@ pub struct Config {
     pub mail: Option<MailConfig>,
     /// Cookie sign-in for the console. `None` when `LOCKSMITH_OIDC_CLIENT_ID` is unset.
     pub console_sessions: Option<ConsoleSessionsConfig>,
+    /// [`ENV_CONSOLE_OIDC_CLIENT_ID`]. A public value.
+    pub console_client: Option<String>,
     /// The shared Redis store ([`ENV_REDIS_URL`]). `None`: process memory.
     pub redis: Option<RedisConfig>,
     /// The web console's origins allowed by CORS (`LOCKSMITH_WEB_ORIGINS`). Public values only.
@@ -738,6 +743,9 @@ impl Config {
             agent_oauth,
             mail,
             console_sessions,
+            console_client: get(ENV_CONSOLE_OIDC_CLIENT_ID)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty()),
             redis,
             web_origins,
         })
@@ -1360,6 +1368,16 @@ mod tests {
             c.mcp_resource_url.as_deref(),
             Some("https://hub.example/mcp")
         );
+    }
+
+    #[test]
+    fn the_console_client_is_read_and_an_empty_one_is_none() {
+        let client = |v| {
+            let c = Config::from_lookup(lookup(&with(&[(ENV_CONSOLE_OIDC_CLIENT_ID, v)])));
+            c.ok().unwrap().console_client
+        };
+        assert_eq!(client(" acme-console ").as_deref(), Some("acme-console"));
+        assert_eq!(client(" "), None);
     }
 
     #[test]

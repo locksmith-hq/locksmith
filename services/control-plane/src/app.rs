@@ -259,6 +259,7 @@ pub struct AppState {
     flags: Arc<dyn ls_flags::FlagReader>,
     checkpoint_key: Option<Arc<crate::checkpoint::CheckpointPublicKey>>,
     console_sessions: Option<Arc<crate::console_sessions::web::ConsoleSessions>>,
+    console_client: Option<Arc<str>>,
     code_store: Option<Arc<crate::console_sessions::RedisSessions>>,
     terms: Option<Arc<crate::terms::Terms>>,
     http_guard: Option<Arc<crate::http_guard::HttpGuard>>,
@@ -313,6 +314,7 @@ impl AppState {
             flags: Arc::new(ls_flags::Flags::code_defaults()),
             checkpoint_key: None,
             console_sessions: None,
+            console_client: None,
             code_store: None,
             terms: None,
             http_guard: None,
@@ -749,6 +751,19 @@ impl AppState {
     /// The console's cookie sessions, if configured.
     pub fn console_sessions(&self) -> Option<&crate::console_sessions::web::ConsoleSessions> {
         self.console_sessions.as_deref()
+    }
+
+    /// The console's OAuth client where the browser signs in by itself, without cookie sessions.
+    pub fn with_console_client(mut self, client_id: &str) -> Self {
+        self.console_client = Some(client_id.into());
+        self
+    }
+
+    /// The OAuth client the console's tokens are issued to, if this install says which it is.
+    pub fn console_client(&self) -> Option<&str> {
+        self.console_sessions()
+            .map(|c| c.client_id())
+            .or(self.console_client.as_deref())
     }
 
     /// Keep 2FA codes, and the sends their limits count, in the shared session store instead of

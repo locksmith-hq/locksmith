@@ -84,7 +84,7 @@ Read by `locksmith serve api` (the `locksmith` service). The compose file alread
 | `LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET` *secret* | *Helm*: a random secret made on install | That client's secret. Set this or `LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE`. |
 | `LOCKSMITH_ISSUER_ADMIN_CLIENT_SECRET_FILE` | *compose*: `/run/locksmith-issuer/client-secret` | A file that holds that client's secret. The server makes it with a new random secret when it is missing, and the bundled sign-in service reads the same file from a shared volume. |
 | `LOCKSMITH_CONSOLE_OIDC_ISSUER` | `LOCKSMITH_OIDC_ISSUER` | The issuer as the browser reaches it, when that differs from the one the server checks. |
-| `LOCKSMITH_CONSOLE_OIDC_CLIENT_ID` | *compose*: `locksmith-web` | The console's client id at the issuer. |
+| `LOCKSMITH_CONSOLE_OIDC_CLIENT_ID` | *compose*: `locksmith-web` | The console's client id at the issuer. What only the console may do, such as making an API key or approving an export, is refused to every other client. |
 | `LOCKSMITH_CONSOLE_OIDC_RESOURCE` | unset | The `resource` the console asks the issuer for, when the issuer needs one to put the API in the audience. |
 | `LOCKSMITH_CONSOLE_OIDC_SIGNUP` | unset | `1` or `0` to show or hide the sign-up link on the sign-in page. |
 | `LOCKSMITH_CONSOLE_FAVICONS` | off | The Bindings page shows the marks of the services it knows and a plain icon for the rest. `1` fetches the missing icons: the viewer's browser then asks Google's favicon service for the icon of each such public domain, which tells Google that domain. Private names, IP addresses and AWS accounts are never sent. |

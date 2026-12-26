@@ -5,7 +5,7 @@ import {
   HOLD_ALL,
   changedSinceReview,
   changesSinceReview,
-  hintsText,
+  hintChanges,
   holdsChanges,
   policyWith,
   policyWithout,
@@ -239,10 +239,19 @@ test("a tool is held only while its change is newer than its review", () => {
   expect(holdsChanges({ description: "run", schema: "run", hints: "hold" }, t)).toBe(true);
 });
 
-test("hints read as what the server says, or that it says nothing", () => {
-  expect(hintsText(null, null)).toBe("No hints");
-  expect(hintsText(true, null)).toBe("Read-only");
-  expect(hintsText(false, true)).toBe("Not read-only, destructive");
+test("a changed hint reads as before and now, and one the server never gave is not a no", () => {
+  const t = {
+    read_only_hint: null,
+    destructive_hint: true,
+    previous_read_only_hint: null,
+    previous_destructive_hint: null,
+  };
+  expect(hintChanges(t)).toEqual([{ label: "Destructive", before: "Not stated", now: "Yes" }]);
+  expect(hintChanges({ ...t, read_only_hint: false, previous_read_only_hint: true })[0]).toEqual({
+    label: "Read-only",
+    before: "Yes",
+    now: "No",
+  });
 });
 
 test("a server has one change exception per subject", () => {

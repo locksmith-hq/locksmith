@@ -145,7 +145,7 @@ the server's tools:
 
 By default each of them holds agents' calls to that tool until someone reviews it again: a call the rules allow needs
 approval instead, on plans with approvals, and on other plans the tool is hidden. The tool keeps its operation. On the
-**Tools** tab, click **Review** on its row to see what the server changed, then **Confirm** to keep the operation. A tool
+**Tools** tab, click **Review** on its row to see what the server changed, then confirm its operation or pick another one. A tool
 the rules hide stays hidden.
 
 Owners and admins choose this on the server's **Controls** tab, under **When a tool changes**. For each kind of change,

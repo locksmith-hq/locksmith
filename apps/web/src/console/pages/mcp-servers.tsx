@@ -44,7 +44,7 @@ import type {
   McpToolRisk,
   NewMcpRule,
 } from "@locksmith/control-plane-client";
-import { ChevronDown, ExternalLink, PencilLine, Search, Trash2 } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { Fragment, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { apiIdOf, apiNameOf, isLive, send, type remote } from "../live";
@@ -83,7 +83,6 @@ import {
   PLAN_FEATURE,
   KIND_CHOICES,
   OPERATIONS,
-  type Operation,
   SAMPLE_CATALOG,
   SAMPLE_REGISTRY,
   SUBJECTS,
@@ -130,7 +129,6 @@ import {
   toolsToReview,
   changedSinceReview,
   changesSinceReview,
-  hintsText,
   holdsChanges,
   lastChange,
   disconnectedSince,
@@ -148,6 +146,7 @@ import { AccountsTab, sampleAccounts } from "./McpAccounts";
 import { McpSignIn } from "./McpSignIn";
 import { SecretPicker } from "./secret-picker";
 import { ServerLogo } from "./mcp-logo";
+import { OperationBadge, OperationName, ToolReview } from "./McpToolReview";
 import { SubjectDropdown, ToolChangesCard } from "./McpToolChanges";
 import { McpDirectory } from "./mcp-directory";
 
@@ -503,31 +502,6 @@ export function Problem({ message }: { message: string }) {
       <AlertDescription>{message}</AlertDescription>
     </Alert>
   ) : null;
-}
-
-const OPERATION_ICONS = {
-  read: { icon: Search, tone: "text-muted-foreground" },
-  write: { icon: PencilLine, tone: "text-warning" },
-  destructive: { icon: Trash2, tone: "text-destructive" },
-} as const;
-
-/** An operation's name after its icon, so queries, mutations and deletes tell apart at a glance. */
-function OperationName({ operation }: { operation: Operation }) {
-  const { icon: Mark, tone } = OPERATION_ICONS[operation];
-  return (
-    <span className="inline-flex items-center gap-2">
-      <Mark aria-hidden className={`size-3.5 shrink-0 ${tone}`} data-operation={operation} />
-      {operationLabel(operation)}
-    </span>
-  );
-}
-
-function OperationBadge({ operation }: { operation: Operation }) {
-  return (
-    <Badge variant={operation === "destructive" ? "destructive" : operation === "write" ? "secondary" : "outline"}>
-      <OperationName operation={operation} />
-    </Badge>
-  );
 }
 
 /** A tool's reviewed operation, or that nobody reviewed it. */
@@ -1332,8 +1306,8 @@ const KINDS = {
     column: "Tool",
     one: "tool",
     empty: "No tools seen yet. They appear the first time an agent lists this server's tools through Locksmith.",
-    held: "Changed, calls held",
-    running: "Changed, calls running",
+    held: "calls held",
+    running: "calls running",
   },
   skill: {
     title: "Skills",
@@ -1341,8 +1315,8 @@ const KINDS = {
     one: "skill",
     empty:
       "No skills seen yet. They appear the first time an agent lists this server's skills through Locksmith. A skill is instructions and files an agent reads, so a rule allows or hides it by the name skill.<name>.",
-    held: "New version, hidden",
-    running: "New version, hidden",
+    held: "hidden from agents",
+    running: "hidden from agents",
   },
 } as const;
 
@@ -1361,13 +1335,19 @@ function ToolsTab({
 }) {
   const admin = setsRules();
   const words = KINDS[kind];
-  // The changed tool whose old and new text is open under its row.
+  // The changed tool whose review is open in the side panel.
   const [opened, setOpened] = useState<string | null>(null);
   const notices = kind === "skill" ? skillNotices(tools, admin) : toolNotices(tools, admin, server.when_tool_changes);
+  const openTool = tools.find((t) => t.name === opened && changedSinceReview(t));
+  const changeText = (t: McpServerTool) =>
+    `Changed ${ago(secs(lastChange(t)!))}, ${holdsChanges(server.when_tool_changes, t) ? words.held : words.running}`;
+  const reviewedText = (t: McpServerTool) =>
+    t.reviewed_at ? `${personName(t.reviewed_by)}, ${ago(secs(t.reviewed_at))}` : null;
   const review = (t: McpServerTool, risk: McpToolRisk) =>
     call((r) => r.reviewMcpTool(server.id, t.name, risk)).then(
       (next) => {
         setTools((l) => l.map((x) => (x.name === t.name ? next : x)));
+        setOpened(null);
         say(
           risk === "unreviewed"
             ? `${skillName(t)} is back to not reviewed`
@@ -1404,7 +1384,7 @@ function ToolsTab({
                 <TableHead>{words.column}</TableHead>
                 <TableHead>Description</TableHead>
                 <TableHead>Operation</TableHead>
-                <TableHead>Reviewed</TableHead>
+                <TableHead>Review</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1412,93 +1392,91 @@ function ToolsTab({
                 const operation = operationOf(t);
                 const above = t.risk === "unreviewed" ? null : hintsAbove(t);
                 const changed = changesSinceReview(t).length > 0;
-                const open = changed && opened === t.name;
-                const panel = `change-${t.name}`;
                 return (
-                  <Fragment key={t.name}>
-                    <TableRow data-unreviewed={t.risk === "unreviewed" || undefined}>
-                      <TableCell>
-                        <span className="grid gap-0.5 sm:min-w-48">
-                          <span className="mono strong">
-                            {/* A long name wraps after an underscore, not in the middle of a word. */}
-                            {skillName(t)
-                              .split(/(?<=_)/)
-                              .map((part, i) => (
-                                <Fragment key={i}>
-                                  {i > 0 && <wbr />}
-                                  {part}
-                                </Fragment>
-                              ))}
+                  <TableRow key={t.name} data-unreviewed={t.risk === "unreviewed" || undefined}>
+                    <TableCell>
+                      <span className="grid gap-0.5 sm:min-w-48">
+                        <span className="mono strong">
+                          {/* A long name wraps after an underscore, not in the middle of a word. */}
+                          {skillName(t)
+                            .split(/(?<=_)/)
+                            .map((part, i) => (
+                              <Fragment key={i}>
+                                {i > 0 && <wbr />}
+                                {part}
+                              </Fragment>
+                            ))}
+                        </span>
+                        {t.title && <span className="text-xs text-muted-foreground">{t.title}</span>}
+                      </span>
+                    </TableCell>
+                    <TableCell className="min-w-64">
+                      {/* The server's own words about the tool: shown as plain text, never as markup. */}
+                      {t.description ? (
+                        <ClampedText lines={2} className="max-w-prose text-muted-foreground">
+                          {t.description}
+                        </ClampedText>
+                      ) : (
+                        <span className="text-muted-foreground">No description</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <span className="grid justify-items-start gap-1">
+                        {/* A changed tool is decided in its panel, beside what changed. */}
+                        {admin && !changed ? (
+                          <Dropdown
+                            size="sm"
+                            className="w-34"
+                            aria-label={`Operation of ${skillName(t)}`}
+                            placeholder="Not set"
+                            value={operation ?? ""}
+                            onChange={(v) => void review(t, v as McpToolRisk)}
+                          >
+                            {OPERATIONS.map((o) => (
+                              <Option key={o.id} value={o.id}>
+                                <OperationName operation={o.id} />
+                              </Option>
+                            ))}
+                            {t.risk !== "unreviewed" && <Option value="unreviewed">Clear review</Option>}
+                          </Dropdown>
+                        ) : operation ? (
+                          <span className={admin ? "sm:pl-3" : undefined}>
+                            <OperationName operation={operation} />
                           </span>
-                          {t.title && <span className="text-xs text-muted-foreground">{t.title}</span>}
-                        </span>
-                      </TableCell>
-                      <TableCell className="min-w-64">
-                        {/* The server's own words about the tool: shown as plain text, never as markup. */}
-                        {t.description ? (
-                          <ClampedText lines={2} className="max-w-prose text-muted-foreground">
-                            {t.description}
-                          </ClampedText>
                         ) : (
-                          <span className="text-muted-foreground">No description</span>
+                          <span className={admin ? "text-muted-foreground sm:pl-3" : "text-muted-foreground"}>
+                            Not set
+                          </span>
                         )}
-                      </TableCell>
-                      <TableCell>
-                        <span className="grid justify-items-start gap-1.5">
-                          {admin ? (
-                            <Dropdown
-                              size="sm"
-                              className="w-34"
-                              aria-label={`Operation of ${skillName(t)}`}
-                              placeholder="Not set"
-                              value={operation ?? ""}
-                              onChange={(v) => void review(t, v as McpToolRisk)}
-                            >
-                              {OPERATIONS.map((o) => (
-                                <Option key={o.id} value={o.id}>
-                                  <OperationName operation={o.id} />
-                                </Option>
-                              ))}
-                              {t.risk !== "unreviewed" && <Option value="unreviewed">Clear review</Option>}
-                            </Dropdown>
-                          ) : operation ? (
-                            <OperationBadge operation={operation} />
-                          ) : (
-                            <span className="text-muted-foreground">Not set</span>
-                          )}
-                          {above && (
-                            <Pill
-                              tone="warning"
-                              title="The server's own hints are more dangerous than the reviewed operation"
-                            >
-                              Server says {operationLabel(above)}
-                            </Pill>
-                          )}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {changed ? (
-                          <span className="flex flex-wrap items-center gap-2 sm:min-w-62">
-                            {t.risk === "unreviewed" && <Pill tone="warning">Not reviewed</Pill>}
-                            <Pill tone="warning" title={`Changed ${ago(secs(lastChange(t)!))}`}>
-                              {holdsChanges(server.when_tool_changes, t) ? words.held : words.running}
-                            </Pill>
+                        {above && (
+                          <span
+                            className={`text-xs text-muted-foreground ${admin ? "sm:pl-3" : ""}`}
+                            title="The server's own hints are more dangerous than the reviewed operation"
+                          >
+                            Server says {operationLabel(above)}
+                          </span>
+                        )}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {changed || t.risk === "unreviewed" ? (
+                        <span className="flex flex-wrap items-center justify-between gap-2 sm:min-w-62">
+                          <span className="grid justify-items-start gap-1">
+                            <Pill tone="warning">{t.risk === "unreviewed" ? "Not reviewed" : "Needs review"}</Pill>
+                            {changed && <span className="text-xs">{changeText(t)}</span>}
+                          </span>
+                          {changed ? (
                             <Button
                               size="sm"
                               variant="outline"
-                              aria-expanded={open}
-                              aria-controls={open ? panel : undefined}
                               aria-label={`${admin ? "Review" : "See"} the change to ${skillName(t)}`}
-                              onClick={() => setOpened(open ? null : t.name)}
+                              onClick={() => setOpened(t.name)}
                             >
                               {admin ? "Review" : "See change"}
-                              <ChevronDown aria-hidden className={open ? "rotate-180" : undefined} />
                             </Button>
-                          </span>
-                        ) : t.risk === "unreviewed" ? (
-                          <span className="flex flex-wrap items-center gap-2">
-                            <Pill tone="warning">Not reviewed</Pill>
-                            {admin && operation && (
+                          ) : (
+                            admin &&
+                            operation && (
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -1507,96 +1485,33 @@ function ToolsTab({
                               >
                                 Confirm
                               </Button>
-                            )}
-                          </span>
-                        ) : t.reviewed_at ? (
-                          `${personName(t.reviewed_by)}, ${ago(secs(t.reviewed_at))}`
-                        ) : (
-                          "—"
-                        )}
-                      </TableCell>
-                    </TableRow>
-                    {open && (
-                      <TableRow id={panel} className="bg-muted/50">
-                        <TableCell colSpan={4}>
-                          <ToolChange tool={t}>
-                            {admin && operation && (
-                              <Button
-                                size="sm"
-                                aria-label={`Confirm ${skillName(t)} as ${operationLabel(operation)}`}
-                                onClick={() => void review(t, operation)}
-                              >
-                                Confirm as {operationLabel(operation)}
-                              </Button>
-                            )}
-                            {t.reviewed_at && (
-                              <span className="text-xs text-muted-foreground">
-                                Last reviewed by {personName(t.reviewed_by)}, {ago(secs(t.reviewed_at))}
-                              </span>
-                            )}
-                          </ToolChange>
-                        </TableCell>
-                      </TableRow>
-                    )}
-                  </Fragment>
+                            )
+                          )}
+                        </span>
+                      ) : (
+                        (reviewedText(t) ?? "—")
+                      )}
+                    </TableCell>
+                  </TableRow>
                 );
               })}
             </TableBody>
           </Table>
         </div>
       )}
-    </>
-  );
-}
-
-/** What the server changed on a tool since its review, old beside new. The server's words, so plain text only. */
-function ToolChange({ tool: t, children }: { tool: McpServerTool; children?: ReactNode }) {
-  const changes = changesSinceReview(t);
-  const side = (label: string, text: string | null, none: string) => (
-    <div className="grid content-start gap-1">
-      <span className="text-xs font-medium text-muted-foreground">{label}</span>
-      {text == null ? (
-        <span className="text-muted-foreground">{none}</span>
-      ) : (
-        <ClampedText className="max-w-prose">{text}</ClampedText>
+      {openTool && (
+        <ToolReview
+          key={openTool.name}
+          server={server}
+          tool={openTool}
+          status={changeText(openTool)}
+          reviewed={reviewedText(openTool)}
+          admin={admin}
+          onConfirm={(operation) => void review(openTool, operation)}
+          onClose={() => setOpened(null)}
+        />
       )}
-    </div>
-  );
-  return (
-    <div className="grid gap-4 py-1 font-normal" data-slot="tool-change">
-      <div className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
-        {changes.includes("description") && (
-          <>
-            {/* An unknown old text (recorded before the console kept it) is not an empty one. */}
-            {side("Description before", t.previous_description, "Not recorded")}
-            {side("Description now", t.description, "No description")}
-          </>
-        )}
-        {changes.includes("hints") && (
-          <>
-            {side("Hints before", hintsText(t.previous_read_only_hint, t.previous_destructive_hint), "")}
-            {side("Hints now", hintsText(t.read_only_hint, t.destructive_hint), "")}
-          </>
-        )}
-        {changes.includes("schema") && (
-          <div className="grid gap-1 sm:col-span-2">
-            <span className="text-xs font-medium text-muted-foreground">Schema</span>
-            {t.schema_changes.length === 0 ? (
-              <span className="text-muted-foreground">Changed in a way that may refuse calls</span>
-            ) : (
-              <ul className="m-0 grid list-none gap-0.5 p-0">
-                {t.schema_changes.map((c) => (
-                  <li key={c} className="mono text-xs [overflow-wrap:anywhere]">
-                    {c}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-3 empty:hidden">{children}</div>
-    </div>
+    </>
   );
 }
 

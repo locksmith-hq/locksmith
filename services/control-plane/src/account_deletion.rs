@@ -283,13 +283,20 @@ async fn leave(
 
 /// Marks the bound workspace deleted by `by`: from now on no request can act in it, and it is erased in
 /// [`UNDO_DAYS`] days. `with_user` is set when it goes with its only member's account. Open invites and MCP clients are
-/// revoked, because they are accepted or used without binding the workspace first.
+/// revoked, because they are accepted or used without binding the workspace first. `409` when the build says it cannot go
+/// now (`workspace_deletion_blocked()`, migration 0192).
 pub async fn delete_workspace(
     c: &mut PgConnection,
     org_id: Uuid,
     by: Uuid,
     with_user: Option<Uuid>,
 ) -> Result<(), ApiError> {
+    let blocked: Option<String> = sql::query_scalar("SELECT workspace_deletion_blocked()")
+        .fetch_one(&mut *c)
+        .await?;
+    if let Some(why) = blocked {
+        return Err(ApiError::conflict(why));
+    }
     for statement in [
         "UPDATE invites SET revoked_at = now() \
          WHERE org_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL",

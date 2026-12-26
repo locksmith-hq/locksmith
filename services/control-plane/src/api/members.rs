@@ -34,7 +34,7 @@ use crate::db::bind_org;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::invite_token::{InviteToken, PresentedInvite, TokenHash};
 use crate::notify::told;
-use crate::plans::{self, Counted};
+use crate::plans;
 use crate::problem::{ApiError, Kind};
 use crate::project_access::{Access, Caller, InviteAccess, InviteProjectRole, ProjectRole};
 use crate::public_id::Kind as PublicKind;
@@ -938,7 +938,7 @@ pub(crate) async fn make_invite(
                     ));
                 }
                 // An open invite holds a place: accepting it later is never refused.
-                plans::room(c, org_id, Counted::Users).await?;
+                plans::room_for_user(c, org_id, &email).await?;
                 let row = sql::query(concat!(
                     "INSERT INTO invites (org_id, email, role, token_hash, invited_by, expires_at, access) \
                      VALUES ($1, $2, $3, $4, $5, now() + interval '7 days', $6::text::jsonb) RETURNING ",

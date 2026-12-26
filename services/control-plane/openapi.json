@@ -17276,7 +17276,8 @@
           "default",
           "assigned",
           "trial",
-          "billing"
+          "billing",
+          "linked"
         ],
         "type": "string"
       },

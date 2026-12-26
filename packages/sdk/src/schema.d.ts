@@ -11823,7 +11823,7 @@ export interface components {
          * @description Who set the workspace's plan. `default` when the workspace has no plan of its own (Free).
          * @enum {string}
          */
-        Source: "default" | "assigned" | "trial" | "billing";
+        Source: "default" | "assigned" | "trial" | "billing" | "linked";
         /** @description A sign-in field as the gateway gets it: the secret and its current version, or a plain value. */
         SpecCredential: {
             field: string;

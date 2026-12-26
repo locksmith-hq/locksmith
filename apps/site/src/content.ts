@@ -442,7 +442,7 @@ export const PRICING = {
         "SAML single sign-on and SCIM",
         "Secret rotation and dynamic secrets",
         "Audit streaming",
-        "Sub-organizations",
+        "Linked workspaces",
       ],
     },
   ],

@@ -8078,6 +8078,11 @@ export interface components {
             kms_keys: number | null;
             /** Format: int64 */
             kms_operations_per_month: number | null;
+            /**
+             * Format: int64
+             * @description Workspaces linked to this one (counted by the paid build, which has them).
+             */
+            linked_workspaces: number | null;
             /** Format: int64 */
             projects: number | null;
             /** Format: int64 */

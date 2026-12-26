@@ -7029,6 +7029,14 @@
               "null"
             ]
           },
+          "linked_workspaces": {
+            "description": "Workspaces linked to this one (counted by the paid build, which has them).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "projects": {
             "format": "int64",
             "type": [
@@ -7104,7 +7112,8 @@
           "kms_operations_per_month",
           "sso_connections",
           "restore_days",
-          "scan_repositories"
+          "scan_repositories",
+          "linked_workspaces"
         ],
         "type": "object"
       },

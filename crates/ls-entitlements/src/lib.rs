@@ -163,10 +163,12 @@ pub enum Limit {
     RestoreDays,
     /// Repositories scanned for secrets.
     ScanRepositories,
+    /// Workspaces linked to this one. The open build links none; the paid build counts them.
+    LinkedWorkspaces,
 }
 
 impl Limit {
-    pub const ALL: [Limit; 14] = [
+    pub const ALL: [Limit; 15] = [
         Limit::Users,
         Limit::Projects,
         Limit::EnvironmentsPerProject,
@@ -181,6 +183,7 @@ impl Limit {
         Limit::SsoConnections,
         Limit::RestoreDays,
         Limit::ScanRepositories,
+        Limit::LinkedWorkspaces,
     ];
 
     pub fn key(self) -> &'static str {
@@ -199,6 +202,7 @@ impl Limit {
             Limit::SsoConnections => "sso_connections",
             Limit::RestoreDays => "restore_days",
             Limit::ScanRepositories => "scan_repositories",
+            Limit::LinkedWorkspaces => "linked_workspaces",
         }
     }
 

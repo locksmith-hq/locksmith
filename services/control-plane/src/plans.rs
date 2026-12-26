@@ -82,6 +82,9 @@ pub struct Limits {
     /// Repositories scanned for secrets.
     #[schema(required = true)]
     pub scan_repositories: Option<i64>,
+    /// Workspaces linked to this one (counted by the paid build, which has them).
+    #[schema(required = true)]
+    pub linked_workspaces: Option<i64>,
 }
 
 impl Limits {
@@ -101,6 +104,7 @@ impl Limits {
             Limit::SsoConnections => self.sso_connections,
             Limit::RestoreDays => self.restore_days,
             Limit::ScanRepositories => self.scan_repositories,
+            Limit::LinkedWorkspaces => self.linked_workspaces,
         }
     }
 
@@ -120,6 +124,7 @@ impl Limits {
             Limit::SsoConnections => &mut self.sso_connections,
             Limit::RestoreDays => &mut self.restore_days,
             Limit::ScanRepositories => &mut self.scan_repositories,
+            Limit::LinkedWorkspaces => &mut self.linked_workspaces,
         }
     }
 
@@ -417,6 +422,7 @@ pub fn over(plan: &Plan, limit: Limit, max: i64) -> ApiError {
             "days of project history to restore",
         ),
         Limit::ScanRepositories => ("scanned repository", "scanned repositories"),
+        Limit::LinkedWorkspaces => ("linked workspace", "linked workspaces"),
     };
     let noun = if max == 1 { one } else { many };
     // Users and open invites share the limit, and a licence's limit can be above its seats (the

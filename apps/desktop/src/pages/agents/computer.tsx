@@ -35,7 +35,7 @@ export function useAgents(): Read<Agent[] | null> {
 export const isWaiting = (a: Agent) => ["after_restart", "after_review", "no"].includes(a.protected);
 
 const SAYS: Record<Agent["protected"], { badge: string; help?: (a: Agent) => string }> = {
-  yes: { badge: "Protected" },
+  yes: { badge: "Active" },
   after_restart: {
     badge: "Restart needed",
     help: (a) => `Close ${a.name} and open it again. It started before its protection was added.`,
@@ -52,7 +52,7 @@ const SAYS: Record<Agent["protected"], { badge: string; help?: (a: Agent) => str
     badge: "Not confirmed",
     help: (a) => `The Locksmith hook is in place, but it is not confirmed yet that ${a.name} obeys it.`,
   },
-  no: { badge: "Not protected", help: (a) => `${a.name} has no working Locksmith hook, so it can read secret files.` },
+  no: { badge: "Not active", help: (a) => `${a.name} has no working Locksmith hook, so it can read secret files.` },
 };
 
 function listed(names: string[]): string {

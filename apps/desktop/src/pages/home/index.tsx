@@ -31,8 +31,8 @@ export function Page({ go }: { go: (page: PageId) => void }) {
   const open = approvals.data ?? [];
   const all = agents.data ?? [];
   const working = all.filter((a) => a.since !== null);
-  const protectedOnes = all.filter((a) => a.protected === "yes").length;
-  const unprotected = all.filter(isWaiting).length;
+  const active = all.filter((a) => a.protected === "yes").length;
+  const toFinish = all.filter(isWaiting).length;
   const back = all.filter((a) => a.put_back !== null && Date.now() / 1000 - a.put_back < NEWS);
   const error = agents.error ?? approvals.error;
   const looking = !agents.data && !agents.error;
@@ -99,8 +99,8 @@ export function Page({ go }: { go: (page: PageId) => void }) {
             }
           >
             <ItemDescription>
-              {`${protectedOnes} protected`}
-              {unprotected > 0 && `, ${unprotected} ${unprotected === 1 ? "needs" : "need"} something from you`}
+              {`Locksmith is active in ${active}`}
+              {toFinish > 0 && `, ${toFinish} ${toFinish === 1 ? "needs" : "need"} something from you`}
             </ItemDescription>
           </Row>
         </Group>

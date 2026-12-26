@@ -61,7 +61,7 @@ test("an agent shows by itself, with where it works and whether it is protected"
   await tell("agents");
   const working = await screen.findByRole("region", { name: "Working now" });
   expect(within(working).getAllByRole("listitem")).toHaveLength(1);
-  expect(await row("Claude Code")).toHaveTextContent("In api and web, started 5m agoProtected");
+  expect(await row("Claude Code")).toHaveTextContent("In api and web, started 5m agoActive");
   expect(await row("Codex")).toHaveTextContent("In a, b and 2 more, last seen 2h ago");
   expect(await row("Cursor")).toHaveTextContent("Not seen running yet");
   expect(screen.queryByRole("button", { name: /connect|register|add/i })).toBeNull();
@@ -86,7 +86,7 @@ test("says what is missing, and counts only what the user can do something about
   expect(await row("Claude Code")).toHaveTextContent("Close Claude Code and open it again.");
   expect(await row("Gemini CLI")).toHaveTextContent("switch every hook off");
   expect(await row("Kiro")).toHaveTextContent("not confirmed");
-  expect(await row("Cursor")).toHaveTextContent("Not protected");
+  expect(await row("Cursor")).toHaveTextContent("Not active");
   expect(await row("Cursor")).toHaveTextContent("~/.cursor/hooks.json: it is not valid JSON");
   expect(screen.getByRole("status")).toHaveTextContent("3");
 });
@@ -122,7 +122,7 @@ test("Home starts with what waits for the user", async () => {
   await userEvent.click(within(list).getAllByRole("button", { name: "Review" })[0]!);
   await userEvent.click(within(list).getByRole("button", { name: "See all 4 approvals" }));
   expect(go.mock.calls).toEqual([["approvals"], ["approvals"]]);
-  expect(await row("2 agents found")).toHaveTextContent("1 protected, 1 needs something from you");
+  expect(await row("2 agents found")).toHaveTextContent("Locksmith is active in 1, 1 needs something from you");
   await userEvent.click(screen.getByRole("button", { name: "See agents" }));
   expect(go).toHaveBeenLastCalledWith("agents");
 });

@@ -1,15 +1,18 @@
 import { useState } from "react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@locksmith-hq/ui/accordion";
+import { FolderInput, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@locksmith-hq/ui/item";
 import { Loader } from "@locksmith-hq/ui/loader";
+import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import { messageOf } from "../../lib/bridge";
-import { Details } from "./Details";
+import { Details, type Action } from "./Details";
 import { kindOf, lookOf } from "./kind";
 import { MoveKey } from "./MoveKey";
 import { openFile, removeKey, scan, useFindings, type Finding } from "./store";
@@ -48,9 +51,16 @@ export function Page() {
       setFailed({ id, why: messageOf(e) });
     }
   };
+  const actionsOf = (f: Finding): Action[] => [
+    ...(f.change ? [{ label: "Move to workspace", main: true, icon: FolderInput, run: () => setMoving(f) }] : []),
+    { label: "Open file", icon: SquareArrowOutUpRight, run: () => void run(f.id, openFile) },
+    ...(f.removes !== null
+      ? [{ label: "Remove from file", icon: Trash2, danger: true, run: () => setRemoving(f) }]
+      : []),
+  ];
   if (!report && !error) return <Loader label="Looking for keys in your files" />;
   return (
-    <>
+    <TooltipProvider delayDuration={300}>
       <div className="mb-5 flex min-h-9 items-center gap-3">
         <p className="min-w-0 flex-1 text-sm text-muted-foreground">
           {report && (
@@ -104,21 +114,22 @@ export function Page() {
                         <ItemDescription>{kindOf(f.rule)}</ItemDescription>
                       </ItemContent>
                     </AccordionTrigger>
-                    <ItemActions>
-                      <Button type="button" variant="ghost" size="sm" onClick={() => void run(f.id, openFile)}>
-                        Open file
-                      </Button>
-                      {f.change ? (
-                        <Button type="button" variant="outline" size="sm" onClick={() => setMoving(f)}>
-                          Move to workspace
-                        </Button>
-                      ) : f.removes !== null ? (
-                        <Button type="button" variant="outline" size="sm" onClick={() => setRemoving(f)}>
-                          Remove from file
-                        </Button>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">Remove it by hand</span>
-                      )}
+                    <ItemActions className="gap-1">
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Open ${f.file}`}
+                            onClick={() => void run(f.id, openFile)}
+                          >
+                            <SquareArrowOutUpRight />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Open file</TooltipContent>
+                      </Tooltip>
+                      <RowActions name={`${f.file}, line ${f.line}`} actions={actionsOf(f)} className="w-max" />
                     </ItemActions>
                   </Item>
                   {failed?.id === f.id && (
@@ -128,7 +139,7 @@ export function Page() {
                   )}
                   {/* Its own height, so text that wraps in a narrower window is not cut off. */}
                   <AccordionContent className="h-auto pr-4 pb-4 pl-14.5 [&_p:not(:last-child)]:mb-0">
-                    <Details finding={f} />
+                    <Details finding={f} actions={actionsOf(f)} />
                   </AccordionContent>
                 </li>
               </AccordionItem>
@@ -149,6 +160,6 @@ export function Page() {
         from this file stop working.
       </ConfirmDialog>
       {moving?.change && <MoveKey finding={moving} change={moving.change} onClose={() => setMoving(undefined)} />}
-    </>
+    </TooltipProvider>
   );
 }

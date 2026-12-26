@@ -1,11 +1,21 @@
+import type { LucideIcon } from "lucide-react";
+import { Button } from "@locksmith-hq/ui/button";
 import { Facts } from "@locksmith-hq/ui/facts";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
+import type { RowAction } from "@locksmith-hq/ui/row-actions";
 import type { Finding } from "./store";
+
+/** What can be done with a finding: in the menu of its row, and as buttons under its details. */
+export interface Action extends RowAction {
+  icon: LucideIcon;
+  /** The one to do first. */
+  main?: boolean;
+}
 
 const Mono = ({ children }: { children: string }) => <span className="font-mono text-xs">{children}</span>;
 
 /** What is known about a finding, and what to do about it. The key itself never reaches the window. */
-export function Details({ finding: f }: { finding: Finding }) {
+export function Details({ finding: f, actions }: { finding: Finding; actions: Action[] }) {
   const facts = [
     f.change && { label: "Name", value: <Mono>{f.change.name}</Mono> },
     f.change && { label: "In the file", value: <Mono>{f.change.before}</Mono> },
@@ -29,6 +39,20 @@ export function Details({ finding: f }: { finding: Finding }) {
             ? "Any program that can read this file can read the key. It cannot be moved from here, because that could break the file. Remove it, then replace it with a new one."
             : "Any program that can read this file can read the key. Taking it out could break the file, so remove it yourself, then replace it with a new one."}
       </p>
+      <div className="flex flex-wrap gap-2">
+        {actions.map(({ label, icon: Icon, run, danger, main }) => (
+          <Button
+            key={label}
+            type="button"
+            size="sm"
+            variant={danger ? "destructive" : main ? "default" : "outline"}
+            onClick={run}
+          >
+            <Icon />
+            {label}
+          </Button>
+        ))}
+      </div>
       {f.ignore && (
         <div className="grid gap-1.5 text-muted-foreground">
           <p>

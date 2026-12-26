@@ -90,11 +90,17 @@ afterEach(async () => {
 
 const Count = () => <output>{useCount() ?? "none"}</output>;
 
+/** Chooses an action in the menu of a finding's row. */
+async function choose(file: RegExp, action: string) {
+  await userEvent.click(await screen.findByRole("button", { name: new RegExp(`^Actions for .*${file.source}`) }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: action }));
+}
+
 async function openMove() {
   // The list may be the one an earlier test left, until this scan is read.
   act(() => show(found));
   render(<Page />);
-  await userEvent.click(await screen.findByRole("button", { name: "Move to workspace" }));
+  await choose(/\.env\.staging/, "Move to workspace");
   const dialog = await screen.findByRole("dialog", { name: "Move key to workspace" });
   await within(dialog).findByRole("combobox", { name: /Environment/ });
   return within(dialog);
@@ -114,7 +120,7 @@ test("a first scan that fails says why, and scanning again shows what is there",
   await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   const rows = within(await screen.findByRole("list", { name: "Findings" })).getAllByRole("listitem");
   expect(rows[0]).toHaveTextContent("~/code/acme-api/.env.staging, line 4Stripe live key");
-  expect(rows[1]).toHaveTextContent("~/dev.pem, line 1Private keyOpen fileRemove it by hand");
+  expect(rows[1]).toHaveTextContent("~/dev.pem, line 1Private key");
   expect(screen.getByRole("status")).toHaveTextContent("2");
   expect(screen.queryByText("Your home folder could not be read.")).toBeNull();
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: true }]);
@@ -123,7 +129,7 @@ test("a first scan that fails says why, and scanning again shows what is there",
 test("a finding opens to show what is known about it, and closes again", async () => {
   act(() => show(found));
   render(<Page />);
-  const row = await screen.findByRole("button", { name: /\.env\.staging/ });
+  const row = await screen.findByRole("button", { name: /^~.*\.env\.staging/ });
   expect(row).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByText("Confidence")).toBeNull();
   await userEvent.click(row);
@@ -134,7 +140,7 @@ test("a finding opens to show what is known about it, and closes again", async (
   expect(open.getByText("/.env.staging stripe-live-key")).toBeVisible();
 
   // Another one opens beside it. This one has less to say.
-  await userEvent.click(screen.getByRole("button", { name: /dev\.pem/ }));
+  await userEvent.click(screen.getByRole("button", { name: /^~.*dev\.pem/ }));
   const pem = within(screen.getByRole("region", { name: /dev\.pem/ }));
   expect(pem.getByText(/^Medium/)).toBeVisible();
   expect(pem.getByText(/remove it yourself/)).toBeVisible();
@@ -145,16 +151,34 @@ test("a finding opens to show what is known about it, and closes again", async (
   expect(screen.queryByText("acme_api")).toBeNull();
 });
 
+test("a finding offers only what can be done with it, in its menu and under its details", async () => {
+  found = report(KEY, { ...PEM, removes: 5 }, { ...PEM, id: 9, file: "~/odd.pem" });
+  act(() => show(found));
+  render(<Page />);
+  for (const [file, actions] of [
+    [/\.env\.staging/, ["Move to workspace", "Open file"]],
+    [/dev\.pem/, ["Open file", "Remove from file"]],
+    [/odd\.pem/, ["Open file"]],
+  ] as const) {
+    await userEvent.click(await screen.findByRole("button", { name: new RegExp(`^Actions for .*${file.source}`) }));
+    expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(actions);
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: new RegExp(`^~.*${file.source}`) }));
+    const open = within(screen.getByRole("region", { name: file }));
+    for (const name of actions) expect(open.getByRole("button", { name })).toBeVisible();
+  }
+});
+
 test("a finding's file opens, and one that cannot says why beside it", async () => {
   act(() => show(found));
   render(<Page />);
   const row = within((await screen.findAllByRole("listitem"))[1]!);
   refuse["plugin:findings|open_file"] = "The file is no longer there. Scan again.";
-  await userEvent.click(row.getByRole("button", { name: "Open file" }));
+  await userEvent.click(row.getByRole("button", { name: "Open ~/dev.pem" }));
   expect(await row.findByRole("alert")).toHaveTextContent("The file is no longer there. Scan again.");
   expect(calls).toContainEqual(["plugin:findings|open_file", { id: 8 }]);
   delete refuse["plugin:findings|open_file"];
-  await userEvent.click(row.getByRole("button", { name: "Open file" }));
+  await userEvent.click(row.getByRole("button", { name: "Open ~/dev.pem" }));
   await waitFor(() => expect(row.queryByRole("alert")).toBeNull());
 });
 
@@ -163,7 +187,7 @@ test("a key that cannot be moved is removed only after the user agrees", async (
   act(() => show(found));
   render(<Page />);
   const ask = async () => {
-    await userEvent.click(await screen.findByRole("button", { name: "Remove from file" }));
+    await choose(/dev\.pem/, "Remove from file");
     return within(await screen.findByRole("alertdialog", { name: "Remove the key from ~/dev.pem?" }));
   };
   let dialog = await ask();
@@ -280,7 +304,7 @@ test("a workspace with no project says so instead of offering empty pickers", as
   answers["/v1/projects"] = { items: [] };
   act(() => show(found));
   render(<Page />);
-  await userEvent.click(await screen.findByRole("button", { name: "Move to workspace" }));
+  await choose(/\.env\.staging/, "Move to workspace");
   expect(await screen.findByText("No projects yet")).toBeVisible();
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(screen.queryByRole("button", { name: "Move key" })).toBeNull();
@@ -290,7 +314,7 @@ test("projects that cannot be read say why", async () => {
   delete answers["/v1/projects"];
   act(() => show(found));
   render(<Page />);
-  await userEvent.click(await screen.findByRole("button", { name: "Move to workspace" }));
+  await choose(/\.env\.staging/, "Move to workspace");
   expect(await screen.findByText("Locksmith is starting")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Move key" })).toBeNull();
 });

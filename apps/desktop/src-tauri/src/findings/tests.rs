@@ -409,10 +409,113 @@ fn a_file_changed_since_the_scan_is_read_again_and_not_touched() {
 }
 
 #[test]
+fn a_key_that_cannot_be_moved_is_removed_and_the_rest_of_the_file_stays() {
+    let home = Home::new();
+    let edge = |s: &str| format!("-----{s} RSA {}-----", "PRIVATE KEY");
+    let body = "MIIEowIBAAKCAQEA0Zt7kQ2mLw9Rb4XcV8tY1pNd3sF6gH5j\n".repeat(3);
+    let pem = format!("before\n{}\n{body}{}\nafter\n", edge("BEGIN"), edge("END"));
+    home.write("a/dev.pem", &pem);
+    home.write("a/.env", &format!("STRIPE={}\n", stripe()));
+    let mut scan = home.scan();
+    let shown = scan.report(&home.0).findings;
+    assert_eq!([shown[0].removes, shown[1].removes], [Some(1), Some(5)]);
+    assert!(shown[1].change.is_none());
+    let json = serde_json::to_string(&shown).unwrap();
+    assert!(!json.contains("MIIE"), "{json}");
+
+    let (server, _) = workspace();
+    let e = scan
+        .move_key(&server.signed_in(), shown[1].id, &target("K"))
+        .unwrap_err();
+    assert!(e.message.contains("cannot be moved"), "{}", e.message);
+
+    home.write("a/dev.pem", &format!("new\n{pem}"));
+    let kept = scan.remove_keys(&[shown[1].id], &home.0);
+    assert_eq!(kept[0].file.as_deref(), Some("~/a/dev.pem"));
+    assert!(kept[0].why.contains("changed since the scan"));
+    assert_eq!(home.read("a/dev.pem"), format!("new\n{pem}"));
+
+    let id = scan.findings[1].id;
+    assert!(scan.remove_keys(&[id], &home.0).is_empty());
+    assert_eq!(home.read("a/dev.pem"), "new\nbefore\nafter\n");
+    assert_eq!(scan.findings.len(), 1);
+}
+
+#[test]
+fn many_keys_go_at_once_and_a_file_that_changed_keeps_all_of_its_own() {
+    let home = Home::new();
+    let key = stripe();
+    home.write("a/.env", &format!("A=1\nX={key}\nB=2\nY={key}\nZ={key}\n"));
+    home.write("b/.env", &format!("X={key}\nY={key}\n"));
+    let json = format!(r#"{{"api_key": "{key}", "args": ["--key", "{key}"], "n": 1}}"#);
+    home.write("c/.mcp.json", &json);
+    home.write("d/.env", &format!("STAYS={key}\n"));
+    let mut scan = home.scan();
+    let of = |scan: &Scan, file: &str| -> Vec<u64> {
+        let all = scan.report(&home.0).findings;
+        let its = all.iter().filter(|f| f.file == file);
+        its.map(|f| f.id).collect()
+    };
+    let (a, b) = (of(&scan, "~/a/.env"), of(&scan, "~/b/.env"));
+    let c = of(&scan, "~/c/.mcp.json");
+    assert_eq!([a.len(), b.len(), c.len()], [3, 2, 2]);
+    // Only the second key of this file moved to another line.
+    let changed = format!("X={key}\nNEW=1\nY={key}\n");
+    home.write("b/.env", &changed);
+
+    // In no order, one twice, and one of an older scan.
+    let ids = [a[2], c[1], b[0], a[0], b[1], c[0], a[0], 999];
+    let kept = scan.remove_keys(&ids, &home.0);
+    assert_eq!(home.read("a/.env"), "A=1\nB=2\nY=".to_owned() + &key + "\n");
+    assert_eq!(home.read("b/.env"), changed);
+    assert_eq!(
+        home.read("c/.mcp.json"),
+        r#"{"api_key": "", "args": ["--key", ""], "n": 1}"#
+    );
+    let files: Vec<_> = kept.iter().map(|k| k.file.as_deref()).collect();
+    assert_eq!(files, [Some("~/b/.env"), None]);
+    assert!(
+        kept.iter()
+            .all(|k| k.why.contains("changed since the scan"))
+    );
+    // What is left can be removed with its new numbers.
+    assert_eq!(scan.findings.len(), 4);
+    let rest = of(&scan, "~/b/.env");
+    assert!(scan.remove_keys(&rest, &home.0).is_empty());
+    assert_eq!(home.read("b/.env"), "NEW=1\n");
+}
+
+#[test]
+fn cuts_that_overlap_take_out_their_text_once() {
+    let home = Home::new();
+    home.write("a", "0123456789");
+    remove(
+        &home.0.join("a"),
+        b"0123456789",
+        vec![6..8, 1..5, 2..3, 4..6],
+    )
+    .unwrap();
+    assert_eq!(home.read("a"), "089");
+}
+
+#[test]
+fn only_the_file_of_a_finding_can_be_opened_and_only_while_it_is_there() {
+    let (home, _) = one_key();
+    let scan = home.scan();
+    let id = scan.findings[0].id;
+    let path = home.0.join("shop/.env");
+    assert_eq!(scan.file(id).unwrap(), path);
+    assert_eq!(scan.file(id + 1).unwrap_err().kind, Kind::BadRequest);
+    std::fs::remove_file(&path).unwrap();
+    let e = scan.file(id).unwrap_err();
+    assert!(e.message.contains("no longer there"), "{}", e.message);
+}
+
+#[test]
 fn a_file_written_during_the_move_keeps_what_was_written() {
     let (home, text) = one_key();
     let path = home.0.join("shop/.env");
-    assert!(remove(&path, b"something else", 0..1).is_err());
+    assert!(remove(&path, b"something else", vec![Range { start: 0, end: 1 }]).is_err());
     assert_eq!(home.read("shop/.env"), text);
     assert_eq!(std::fs::read_dir(home.0.join("shop")).unwrap().count(), 1);
 }

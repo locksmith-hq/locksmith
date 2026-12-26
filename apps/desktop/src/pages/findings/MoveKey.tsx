@@ -20,7 +20,7 @@ import { messageOf } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import { readEnvironments, readProjects, readSecrets, type Environment, type Project } from "../secrets/reads";
 import { kindOf, lookOf } from "./kind";
-import { moveKey, show, type Change, type Finding, type Outcome, type Report } from "./store";
+import { moveKey, scan, show, type Change, type Finding, type Outcome, type Report } from "./store";
 
 /** The project named like the repository, or the only one; else the user chooses. */
 function likelyProject(projects: Project[], repository: string | null) {
@@ -193,6 +193,8 @@ function Fields(p: {
       p.onDone({ ...done, name, place: `${project.name} / ${environment.name}` });
     } catch (x) {
       setFailed(messageOf(x));
+      // Behind the window, the list shows the file as it is now.
+      void scan(false);
     }
     setBusy(false);
     p.onBusy(false);

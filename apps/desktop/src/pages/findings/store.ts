@@ -22,8 +22,10 @@ export interface Finding {
   /** The line that hides it, and the file to add it to. */
   ignore: { file: string; line: string } | null;
   repository: string | null;
-  /** Null when the user has to take the key out by hand. */
+  /** Null when the key cannot be moved. */
   change: Change | null;
+  /** How many lines go when it is removed; null when the user has to do that. */
+  removes: number | null;
 }
 
 export interface Report {
@@ -63,6 +65,22 @@ export async function scan(again: boolean) {
 /** Moves a key to a new secret. The list changes only when the window that shows the outcome closes. */
 export const moveKey = (id: number, project: string, environment: string, name: string) =>
   call<{ outcome: Outcome; report: Report }>("plugin:findings|move_key", { id, project, environment, name });
+
+/** A file that still has its keys, and why. */
+export interface Kept {
+  file: string | null;
+  why: string;
+}
+
+/** Takes keys out of their files for good. Says which files could not be changed. */
+export async function removeKeys(ids: number[]): Promise<Kept[]> {
+  const { kept, report } = await call<{ kept: Kept[]; report: Report }>("plugin:findings|remove_keys", { ids });
+  show(report);
+  return kept;
+}
+
+/** Opens the finding's file in the user's text editor. */
+export const openFile = (id: number) => call<void>("plugin:findings|open_file", { id });
 
 export const show = (report: Report) => put({ ...state, report, error: undefined });
 

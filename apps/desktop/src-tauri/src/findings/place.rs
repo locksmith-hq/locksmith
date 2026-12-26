@@ -1,12 +1,14 @@
 //! How one found key is taken out of its file. Only a change that cannot break the file is offered: a whole
-//! `NAME=value` line goes, and a quoted value in JSON, TOML or YAML becomes empty. Any other place is left to the user.
+//! `NAME=value` line goes, and a quoted value in JSON, TOML or YAML becomes empty. In any other place [`only_key`]
+//! takes out the key alone, which the user has to agree to.
 
 use std::ops::Range;
+use zeroize::Zeroizing;
 
 const MASK: &str = "••••••••";
 
 /// The key to move and the change that removes it. Offsets into the file's text.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     /// A name for the secret, from the name it has in the file.
     pub name: String,
@@ -112,6 +114,63 @@ pub fn place(path: &str, text: &str, hit: &Range<usize>) -> Option<Place> {
         Format::Quoted => quoted(text, start..end, hit, false),
         f => assignment(text, start..end, hit, f == Format::Shell),
     }
+}
+
+/// What to take out of `text` so that the key at `hit` is gone and all else stays: for the keys [`place`] has no change
+/// for. The program that reads the file may miss it, so the user is asked first. None when the key's end is not sure.
+pub fn only_key(path: &str, text: &str, hit: &Range<usize>) -> Option<Range<usize>> {
+    let (mut start, mut end) = (hit.start, hit.end);
+    if text[hit.clone()].starts_with("-----BEGIN ") {
+        // The rule reads only the first characters of a private key.
+        let rest = &text[hit.end..];
+        let last = rest.find("-----END ")?;
+        let label = &rest[last + "-----END ".len()..];
+        let label = &label[..label.find("-----")?];
+        if !label.ends_with("PRIVATE KEY") || rest[..last].contains(['"', '\'', '-']) {
+            return None;
+        }
+        end += last + "-----END -----".len() + label.len();
+    } else if text[hit.clone()].contains('\n') {
+        return None;
+    } else {
+        // A rule may know only a part of the key.
+        let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+');
+        start = text[..start].trim_end_matches(part).len();
+        end = text.len()
+            - text[end..]
+                .trim_start_matches(|c| part(c) || c == '=')
+                .len();
+        // What else stands beside it may be more of the key, such as the comma of an unquoted YAML password.
+        let after = text[end..].split('\n').next().unwrap_or_default();
+        let ended = after.trim().is_empty()
+            || after.starts_with(['"', '\'', '@'])
+            || (after.starts_with(char::is_whitespace) && after.trim_start().starts_with('#'))
+            || (is_shell(path)
+                && after.starts_with(|c: char| c.is_whitespace() || ";&|)".contains(c)));
+        let begun = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| c.is_whitespace() || "\"'=:".contains(c));
+        if !ended || !begun {
+            return None;
+        }
+    }
+    // Lines that hold nothing else go whole.
+    let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    let next = text[end..].find('\n').map_or(text.len(), |i| end + i + 1);
+    // After a `\` the line stays, empty: without it the next one would join the command.
+    let joined = text[..line].trim_end_matches(['\n', '\r']).ends_with('\\');
+    if !joined && text[line..start].trim().is_empty() && text[end..next].trim().is_empty() {
+        (start, end) = (line, next);
+    }
+    let is_json = |t: &str| serde_json::from_str::<serde::de::IgnoredAny>(t).is_ok();
+    if path.ends_with(".json") && is_json(text) {
+        let left = Zeroizing::new(format!("{}{}", &text[..start], &text[end..]));
+        if !is_json(&left) {
+            return None;
+        }
+    }
+    Some(start..end)
 }
 
 fn assignment(text: &str, at: Range<usize>, hit: &Range<usize>, shell: bool) -> Option<Place> {
@@ -317,6 +376,119 @@ mod tests {
         );
         let yaml = format!("api_key: \"{KEY}\"\n");
         assert_eq!(cut("a.yaml", &yaml).unwrap().2, "api_key: \"\"\n");
+    }
+
+    #[test]
+    fn a_key_alone_goes_and_the_rest_stays() {
+        let pem = |kind: &str| {
+            let (a, b) = ("-----BEGIN", "PRIVATE KEY-----");
+            format!("{a} {kind}{b}\n{KEY}{KEY}{KEY}\nabc=\n-----END {kind}{b}")
+        };
+        let ec = pem("EC ");
+        for (path, text, left) in [
+            (
+                "a.yml",
+                format!("a: 1\ntoken: {KEY}\nb: 2\n"),
+                "a: 1\ntoken: \nb: 2\n",
+            ),
+            (
+                ".zshrc",
+                format!("run -H \"X: Bearer {KEY}\" x\n"),
+                "run -H \"X: Bearer \" x\n",
+            ),
+            (
+                ".zshrc",
+                format!("export K={KEY}; run\n"),
+                "export K=; run\n",
+            ),
+            (
+                "mcp.json",
+                format!("[\"--token\", \"{KEY}\"]"),
+                "[\"--token\", \"\"]",
+            ),
+            // The next command does not join this one.
+            (
+                ".zshrc",
+                format!("run --token \\\n  {KEY}\nexport A=1\n"),
+                "run --token \\\n  \nexport A=1\n",
+            ),
+            (
+                "a.conf",
+                format!("url = https://app:{KEY}@db/x\n"),
+                "url = https://app:@db/x\n",
+            ),
+            // More of the key than the rule found.
+            (".zshrc", format!("run x-{KEY}-y== z\n"), "run  z\n"),
+            ("a.env", format!("A=1\n  {KEY}\r\nB=2\n"), "A=1\nB=2\n"),
+            ("a.pem", format!("one\n{ec}\ntwo\n"), "one\ntwo\n"),
+            ("b.pem", ec.clone(), ""),
+            (
+                "a.yml",
+                format!("k: |\n  {}\nb: 2\n", ec.replace('\n', "\n  ")),
+                "k: |\nb: 2\n",
+            ),
+            (
+                "a.json",
+                format!("{{\"k\": \"{}\\n\"}}", ec.replace('\n', "\\n")),
+                "{\"k\": \"\\n\"}",
+            ),
+        ] {
+            let from = text.find("-----BEGIN").or(text.find(KEY)).unwrap();
+            let to = text.find(KEY).unwrap() + KEY.len();
+            let cut = only_key(path, &text, &(from..to)).expect(&text);
+            assert_eq!(format!("{}{}", &text[..cut.start], &text[cut.end..]), left);
+        }
+    }
+
+    #[test]
+    fn a_key_with_no_sure_end_is_left_to_the_user() {
+        let begin = format!("-----BEGIN {}", "PRIVATE KEY-----");
+        for (path, text) in [
+            ("a.pem", format!("{begin}\n{KEY}\n")),
+            (
+                "a.pem",
+                format!(
+                    "{begin}\n{KEY}\n{begin}\n{KEY}\n-----END {}",
+                    "PRIVATE KEY-----"
+                ),
+            ),
+            (
+                "a.pem",
+                format!("{begin}\n{KEY}\n-----END CERTIFICATE-----\n"),
+            ),
+            ("a.json", format!("{{\"a\": {KEY}")),
+            ("a.txt", format!("a\n{KEY}")),
+        ] {
+            let from = if path == "a.txt" {
+                0
+            } else {
+                text.find("-----BEGIN").or(text.find(KEY)).unwrap()
+            };
+            let to = text.find(KEY).unwrap() + KEY.len();
+            // Not JSON to begin with, so nothing there can break.
+            assert_eq!(
+                only_key(path, &text, &(from..to)).is_some(),
+                path == "a.json",
+                "{text}"
+            );
+        }
+        // What stands beside the key may be more of it.
+        for line in [
+            format!("password: {KEY},x4Vb8"),
+            format!("password: {KEY};x4Vb8"),
+            format!("password: {KEY} x4Vb8"),
+            format!("password: a#{KEY}"),
+        ] {
+            let from = line.find(KEY).unwrap();
+            let cut = only_key(
+                "a.yaml",
+                &format!("{line}\nb: 2\n"),
+                &(from..from + KEY.len()),
+            );
+            assert_eq!(cut, None, "{line}");
+        }
+        // JSON that would no longer be JSON.
+        assert_eq!(only_key("a.json", "{\"a\": 12345678}", &(6..14)), None);
     }
 
     #[test]

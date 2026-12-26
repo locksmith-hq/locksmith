@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { Cloud, Database, FileKey2, GitBranch, KeyRound, LockKeyhole, RectangleEllipsis, Webhook } from "lucide-react";
 import { kindOf, lookOf } from "./kind";
 import { Page, useCount } from "./index";
-import { show, type Finding, type Outcome, type Report } from "./store";
+import { severityOf } from "./severity";
+import { show, type Finding, type Kept, type Outcome, type Report } from "./store";
 
 const KEY: Finding = {
   id: 7,
@@ -17,6 +18,7 @@ const KEY: Finding = {
   ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.staging stripe-live-key" },
   repository: "acme_api",
   change: { name: "STRIPE_KEY", before: "STRIPE_KEY=••••••••", after: null },
+  removes: 1,
 };
 const PEM: Finding = {
   ...KEY,
@@ -29,6 +31,7 @@ const PEM: Finding = {
   ignore: null,
   repository: null,
   change: null,
+  removes: null,
 };
 const report = (...findings: Finding[]): Report => ({ at: Date.now(), files: 3, left_out: [], findings });
 
@@ -36,6 +39,7 @@ let found: Report;
 let outcome: Outcome;
 let refuse: Record<string, string>;
 let answers: Record<string, unknown>;
+let kept: Kept[];
 let calls: [string, unknown][];
 
 const environment = (id: string, name: string, production = false) => ({ id, name, production });
@@ -44,6 +48,7 @@ beforeEach(() => {
   found = report(KEY, PEM);
   outcome = "moved";
   refuse = {};
+  kept = [];
   calls = [];
   answers = {
     "/v1/projects": {
@@ -70,6 +75,12 @@ beforeEach(() => {
       if (refuse[command]) throw { kind: "unavailable", message: refuse[command] };
       if (command === "plugin:findings|found") return found;
       if (command === "plugin:findings|move_key") return { outcome, report: report(PEM) };
+      if (command === "plugin:findings|remove_keys") {
+        const { ids } = args as { ids: number[] };
+        if (!kept.length) found = report(...found.findings.filter((f) => !ids.includes(f.id)));
+        return { kept, report: found };
+      }
+      if (command === "plugin:findings|open_file") return undefined;
       const path = (args as { path: string }).path.split("?")[0]!;
       const body = answers[path];
       return body
@@ -87,11 +98,17 @@ afterEach(async () => {
 
 const Count = () => <output>{useCount() ?? "none"}</output>;
 
+/** Chooses an action in the menu of a finding's row. */
+async function choose(file: RegExp, action: string) {
+  await userEvent.click(await screen.findByRole("button", { name: new RegExp(`^Actions for .*${file.source}`) }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: action }));
+}
+
 async function openMove() {
   // The list may be the one an earlier test left, until this scan is read.
   act(() => show(found));
   render(<Page />);
-  await userEvent.click(await screen.findByRole("button", { name: "Move to workspace" }));
+  await choose(/\.env\.staging/, "Move to workspace");
   const dialog = await screen.findByRole("dialog", { name: "Move key to workspace" });
   await within(dialog).findByRole("combobox", { name: /Environment/ });
   return within(dialog);
@@ -109,9 +126,10 @@ test("a first scan that fails says why, and scanning again shows what is there",
   expect(screen.getByRole("status")).toHaveTextContent("none");
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
-  const rows = within(await screen.findByRole("list", { name: "Findings" })).getAllByRole("listitem");
-  expect(rows[0]).toHaveTextContent("~/code/acme-api/.env.staging, line 4Stripe live key");
-  expect(rows[1]).toHaveTextContent("~/dev.pem, line 1Private keyRemove it by hand");
+  const rows = within(await screen.findByRole("table")).getAllByRole("row");
+  expect(rows[0]).toHaveTextContent("File pathTypeConfidenceSeverityActions");
+  expect(rows[1]).toHaveTextContent("~/code/acme-api/.env.stagingLine 4Stripe live keyHighCritical");
+  expect(rows[2]).toHaveTextContent("~/dev.pemLine 1Private keyMediumCritical");
   expect(screen.getByRole("status")).toHaveTextContent("2");
   expect(screen.queryByText("Your home folder could not be read.")).toBeNull();
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: true }]);
@@ -120,18 +138,19 @@ test("a first scan that fails says why, and scanning again shows what is there",
 test("a finding opens to show what is known about it, and closes again", async () => {
   act(() => show(found));
   render(<Page />);
-  const row = await screen.findByRole("button", { name: /\.env\.staging/ });
+  const row = await screen.findByRole("button", { name: /^~.*\.env\.staging/ });
   expect(row).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByText("Confidence")).toBeNull();
+  expect(screen.queryByText("Rule")).toBeNull();
   await userEvent.click(row);
   const open = within(screen.getByRole("region", { name: /\.env\.staging/ }));
   for (const says of ["STRIPE_KEY", "STRIPE_KEY=••••••••", "acme_api", "stripe-live-key", "3d ago"])
     expect(open.getByText(says)).toBeVisible();
+  expect(open.getByText(/^Critical: it opens/)).toBeVisible();
   expect(open.getByText(/^High/)).toBeVisible();
   expect(open.getByText("/.env.staging stripe-live-key")).toBeVisible();
 
   // Another one opens beside it. This one has less to say.
-  await userEvent.click(screen.getByRole("button", { name: /dev\.pem/ }));
+  await userEvent.click(screen.getByRole("button", { name: /^~.*dev\.pem/ }));
   const pem = within(screen.getByRole("region", { name: /dev\.pem/ }));
   expect(pem.getByText(/^Medium/)).toBeVisible();
   expect(pem.getByText(/remove it yourself/)).toBeVisible();
@@ -140,6 +159,153 @@ test("a finding opens to show what is known about it, and closes again", async (
   await userEvent.click(row);
   expect(row).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByText("acme_api")).toBeNull();
+});
+
+test("a finding offers only what can be done with it, in its menu and under its details", async () => {
+  found = report(KEY, { ...PEM, removes: 5 }, { ...PEM, id: 9, file: "~/odd.pem" });
+  act(() => show(found));
+  render(<Page />);
+  for (const [file, actions] of [
+    [/\.env\.staging/, ["Move to workspace", "Open file", "Remove from file"]],
+    [/dev\.pem/, ["Open file", "Remove from file"]],
+    [/odd\.pem/, ["Open file"]],
+  ] as const) {
+    await userEvent.click(await screen.findByRole("button", { name: new RegExp(`^Actions for .*${file.source}`) }));
+    expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(actions);
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: new RegExp(`^~.*${file.source}`) }));
+    const open = within(screen.getByRole("region", { name: file }));
+    for (const name of actions) expect(open.getByRole("button", { name })).toBeVisible();
+  }
+});
+
+test("a finding's file opens, and one that cannot says why beside it", async () => {
+  act(() => show(found));
+  render(<Page />);
+  await screen.findByRole("table");
+  refuse["plugin:findings|open_file"] = "The file is no longer there. Scan again.";
+  await userEvent.click(screen.getByRole("button", { name: "Open ~/dev.pem" }));
+  // In the row under the finding, not above the table.
+  expect(await within(screen.getByRole("table")).findByRole("alert")).toHaveTextContent(
+    "The file is no longer there. Scan again.",
+  );
+  expect(calls).toContainEqual(["plugin:findings|open_file", { id: 8 }]);
+  delete refuse["plugin:findings|open_file"];
+  await userEvent.click(screen.getByRole("button", { name: "Open ~/dev.pem" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+test("a key is removed only after the user agrees", async () => {
+  found = report(KEY, { ...PEM, removes: 5 });
+  act(() => show(found));
+  render(<Page />);
+  const ask = async () => {
+    await choose(/dev\.pem/, "Remove from file");
+    return within(await screen.findByRole("alertdialog", { name: "Remove the key from ~/dev.pem?" }));
+  };
+  let dialog = await ask();
+  expect(dialog.getByText(/^Private key, lines 1 to 5\..* keeps no copy/)).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(calls.map(([c]) => c)).not.toContain("plugin:findings|remove_keys");
+
+  kept = [{ file: "~/dev.pem", why: "The file changed since the scan. Look at the finding again." }];
+  dialog = await ask();
+  found = report(KEY, { ...PEM, id: 9, line: 2, removes: 5 });
+  await userEvent.click(dialog.getByRole("button", { name: "Remove key" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("~/dev.pem: The file changed since the scan.");
+  // The finding as its file is now, which can be tried again.
+  expect(await screen.findByRole("button", { name: "~/dev.pem, line 2" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "~/dev.pem, line 1" })).toBeNull();
+
+  kept = [];
+  dialog = await ask();
+  await userEvent.click(dialog.getByRole("button", { name: "Remove key" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "~/dev.pem, line 2" })).toBeNull());
+  expect(calls).toContainEqual(["plugin:findings|remove_keys", { ids: [9] }]);
+  expect(screen.getByRole("button", { name: "~/code/acme-api/.env.staging, line 4" })).toBeVisible();
+});
+
+test("selected findings are removed together, and one the user has to remove cannot be selected", async () => {
+  const at = (id: number, file: string, rule = "stripe-live-key"): Finding => ({ ...KEY, id, line: id, file, rule });
+  found = report(at(1, "~/a/.env"), at(2, "~/a/.env"), at(3, "~/b/.env", "github-token"), { ...PEM, id: 4 });
+  act(() => show(found));
+  render(<Page />);
+  const box = (name: string) => screen.getByRole("checkbox", { name });
+  await screen.findByRole("button", { name: "~/b/.env, line 3" });
+  expect(box("Select ~/dev.pem, line 1")).toBeDisabled();
+  expect(screen.queryByRole("toolbar")).toBeNull();
+
+  await userEvent.click(box("Select ~/a/.env, line 1"));
+  expect(box("Select all")).toHaveAttribute("aria-checked", "mixed");
+  await userEvent.click(box("Select ~/a/.env, line 2"));
+  expect(screen.getByRole("toolbar")).toHaveTextContent("2 selected");
+  await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(screen.queryByRole("toolbar")).toBeNull();
+
+  await userEvent.click(box("Select all"));
+  expect(box("Select ~/dev.pem, line 1")).not.toBeChecked();
+  await userEvent.click(within(screen.getByRole("toolbar")).getByRole("button", { name: "Remove from files" }));
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Remove 3 keys from 2 files?" }));
+  expect(dialog.getByText("~/a/.env, line 1 and line 2")).toBeVisible();
+  expect(calls.map(([c]) => c)).not.toContain("plugin:findings|remove_keys");
+  await userEvent.click(dialog.getByRole("button", { name: "Remove 3 keys" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "~/b/.env, line 3" })).toBeNull());
+  expect(calls).toContainEqual(["plugin:findings|remove_keys", { ids: [1, 2, 3] }]);
+  expect(screen.getByRole("button", { name: "~/dev.pem, line 1" })).toBeVisible();
+  expect(screen.queryByRole("toolbar")).toBeNull();
+  expect(box("Select all")).toBeDisabled();
+});
+
+test("a removal that fails keeps the list and says why", async () => {
+  refuse["plugin:findings|remove_keys"] = "Your home folder could not be read.";
+  act(() => show(found));
+  render(<Page />);
+  await choose(/\.env\.staging/, "Remove from file");
+  await userEvent.click(await screen.findByRole("button", { name: "Remove key" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Your home folder could not be read.");
+  expect(screen.getByRole("button", { name: "~/code/acme-api/.env.staging, line 4" })).toBeVisible();
+});
+
+test("the worst findings come first, of one severity the surest, and a column sorts both ways", async () => {
+  const at = (id: number, rule: string, sure: boolean): Finding => ({ ...KEY, id, line: id, rule, sure });
+  found = report(
+    at(1, "aws-access-key-id", true),
+    at(2, "hard-coded-password", false),
+    at(3, "mongodb-connection-string", false),
+    at(4, "github-token", true),
+    at(5, "aws-secret-access-key", true),
+  );
+  act(() => show(found));
+  render(<Page />);
+  const table = within(await screen.findByRole("table"));
+  const lines = () => {
+    const rows = table.getAllByRole("row").slice(1);
+    return rows.map((r) => /Line (\d)/.exec(r.textContent!)![1]).join("");
+  };
+  expect(lines()).toBe("53421");
+  expect(table.getByRole("columnheader", { name: "Severity" })).toHaveAttribute("aria-sort", "descending");
+  for (const [column, direction, order] of [
+    ["Severity", "ascending", "12453"],
+    ["Confidence", "descending", "54132"],
+    ["Type", "ascending", "15432"],
+    ["File path", "ascending", "12345"],
+    ["File path", "descending", "54321"],
+    ["Severity", "descending", "53421"],
+  ] as const) {
+    await userEvent.click(table.getByRole("button", { name: column }));
+    expect(table.getByRole("columnheader", { name: column })).toHaveAttribute("aria-sort", direction);
+    expect(lines()).toBe(order);
+  }
+});
+
+test("a severity says what a key opens", () => {
+  for (const [name, rules] of Object.entries({
+    Critical: ["private-key", "gcp-service-account", "password-in-url", "stripe-live-key", "okta-api-token"],
+    High: ["openai-project-key", "npm-token", "google-api-key", "gcp-api-key", "gitlab-token", "n8n-public-api-key"],
+    Medium: ["slack-webhook-url", "hard-coded-secret"],
+    Low: ["paypal-client-id", "easypost-test-api-token", "mapbox-public-access-token", "azure-storage-account-name"],
+  }))
+    expect(rules.map((r) => severityOf(r).name)).toEqual(rules.map(() => name));
 });
 
 test("a clean computer has no findings, and folders left out are named", async () => {
@@ -156,7 +322,7 @@ test("the scan is read again when the user comes back to the window", async () =
   await waitFor(() => expect(screen.getByRole("button", { name: "Scan again" })).toBeEnabled());
   found = report(PEM);
   act(() => void window.dispatchEvent(new Event("focus")));
-  expect(await screen.findByText("~/dev.pem, line 1")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "~/dev.pem, line 1" })).toBeVisible();
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: false }]);
 });
 
@@ -234,7 +400,7 @@ test("a workspace with no project says so instead of offering empty pickers", as
   answers["/v1/projects"] = { items: [] };
   act(() => show(found));
   render(<Page />);
-  await userEvent.click(await screen.findByRole("button", { name: "Move to workspace" }));
+  await choose(/\.env\.staging/, "Move to workspace");
   expect(await screen.findByText("No projects yet")).toBeVisible();
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(screen.queryByRole("button", { name: "Move key" })).toBeNull();
@@ -244,7 +410,7 @@ test("projects that cannot be read say why", async () => {
   delete answers["/v1/projects"];
   act(() => show(found));
   render(<Page />);
-  await userEvent.click(await screen.findByRole("button", { name: "Move to workspace" }));
+  await choose(/\.env\.staging/, "Move to workspace");
   expect(await screen.findByText("Locksmith is starting")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Move key" })).toBeNull();
 });

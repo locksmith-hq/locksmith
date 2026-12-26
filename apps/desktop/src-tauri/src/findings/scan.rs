@@ -6,6 +6,7 @@
 use super::place::{self, Place};
 use ls_hooks::ignore::Ignore;
 use ls_hooks::rules::{self, Confidence};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use zeroize::Zeroizing;
@@ -74,7 +75,7 @@ pub struct File {
 }
 
 /// One key in one file. Never the key.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
     pub rule: &'static str,
     pub confidence: Confidence,
@@ -82,8 +83,23 @@ pub struct Key {
     pub line: usize,
     /// Where it starts in the file.
     pub offset: usize,
-    /// How to take it out; none when the user has to.
+    /// How to move it to the workspace; none when that could break the file or the key is not one line.
     pub place: Option<Place>,
+    /// What to take out when it cannot be moved; none when the user has to do it.
+    pub only: Option<Range<usize>>,
+    /// How many lines [`Key::cut`] is on.
+    pub lines: usize,
+}
+
+impl Key {
+    /// What removing the key takes out of the file.
+    pub fn cut(&self) -> Option<Range<usize>> {
+        self.place
+            .as_ref()
+            .map(|p| &p.cut)
+            .or(self.only.as_ref())
+            .cloned()
+    }
 }
 
 fn is_kept_here(path: &Path, name: &str) -> bool {
@@ -231,13 +247,20 @@ pub fn keys(file: &File, data: &[u8]) -> Vec<Key> {
         if place.is_some() && out.last().is_some_and(|k| k.place == place) {
             continue;
         }
-        out.push(Key {
+        let only = (exact && place.is_none())
+            .then(|| place::only_key(&within, &text, &hit.at))
+            .flatten();
+        let mut key = Key {
             rule: hit.rule,
             confidence: hit.confidence,
             line: text[..hit.at.start].matches('\n').count() + 1,
             offset: hit.at.start,
             place,
-        });
+            lines: 0,
+            only,
+        };
+        key.lines = key.cut().map_or(0, |c| text[c].lines().count());
+        out.push(key);
     }
     out
 }

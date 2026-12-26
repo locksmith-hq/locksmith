@@ -55,7 +55,7 @@ pub(super) struct Answer {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<Option<String>>>,
     pub truncated: Option<Truncated>,
-    /// What the server says it did (`INSERT 0 3`); none when the rows were cut short.
+    /// What the server says it did (`INSERT 0 3`); none when the rows of a read were cut short.
     pub command: Option<String>,
 }
 
@@ -271,9 +271,15 @@ fn request(statement: &Statement<'_>) -> Zeroizing<Vec<u8>> {
     parse.push(0);
     parse.extend_from_slice(statement.sql.as_bytes());
     parse.extend_from_slice(&[0, 0, 0]);
-    // One row more than asked for says whether there are more.
+    // One row more than asked for says whether there are more. A write has no limit: a SELECT that calls a function would
+    // stop at it, and what is saved would be half done.
+    let limit = if statement.write {
+        0
+    } else {
+        statement.max_rows + 1
+    };
     let mut execute = vec![0];
-    execute.extend_from_slice(&(statement.max_rows + 1).to_be_bytes());
+    execute.extend_from_slice(&limit.to_be_bytes());
     let mut out = Zeroizing::new(Vec::with_capacity(statement.sql.len() + 64));
     out.extend_from_slice(&Zeroizing::new(frame(b'P', &parse)));
     out.extend_from_slice(&frame(b'B', &[0; 8]));

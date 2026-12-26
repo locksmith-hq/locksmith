@@ -229,11 +229,12 @@ fn clean_error(e: ServerError, r: &Redactor) -> ServerError {
 }
 
 fn answered(answer: Answer, write: bool) -> Value {
-    // `INSERT 0 3`, `UPDATE 3`: the last word is the number of rows.
+    // `INSERT 0 3`, `UPDATE 3`: the last word is the number of rows. `SELECT 3` counts what it read.
     let affected = answer
         .command
         .as_deref()
         .filter(|_| write)
+        .filter(|c| !c.starts_with("SELECT"))
         .and_then(|c| c.rsplit(' ').next())
         .and_then(|n| n.parse::<u64>().ok());
     json!({

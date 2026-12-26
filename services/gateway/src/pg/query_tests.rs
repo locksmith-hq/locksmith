@@ -237,6 +237,30 @@ async fn a_write_is_saved_whole_or_not_at_all() {
         [some(&["9"])]
     );
 
+    // A SELECT that writes through a function runs for every row too, not only for the ones that are shown.
+    db.write("CREATE TABLE seen (id int)").await.ok().unwrap();
+    db.write(
+        "CREATE FUNCTION see(n int) RETURNS int LANGUAGE sql VOLATILE AS 'INSERT INTO seen VALUES (n) RETURNING id'",
+    )
+    .await
+    .ok()
+    .unwrap();
+    let a = db
+        .write("SELECT see(n) FROM generate_series(1, 50) n")
+        .await
+        .ok()
+        .unwrap();
+    assert_eq!((a.rows.len(), a.truncated), (3, Some(Truncated::Rows)));
+    assert_eq!(a.command.as_deref(), Some("SELECT 50"));
+    assert_eq!(
+        db.read("SELECT count(*) FROM seen")
+            .await
+            .ok()
+            .unwrap()
+            .rows,
+        [some(&["50"])]
+    );
+
     assert_eq!(
         code(db.write("INSERT INTO t VALUES (10), (1)").await),
         "23505"

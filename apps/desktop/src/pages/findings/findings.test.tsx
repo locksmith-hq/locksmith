@@ -126,9 +126,10 @@ test("a first scan that fails says why, and scanning again shows what is there",
   expect(screen.getByRole("status")).toHaveTextContent("none");
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
-  const rows = within(await screen.findByRole("list")).getAllByRole("listitem");
-  expect(rows[0]).toHaveTextContent("~/code/acme-api/.env.staging, line 4Stripe live key · High confidence");
-  expect(rows[1]).toHaveTextContent("~/dev.pem, line 1Private key · Medium confidence");
+  const rows = within(await screen.findByRole("table")).getAllByRole("row");
+  expect(rows[0]).toHaveTextContent("File pathConfidenceSeverityActions");
+  expect(rows[1]).toHaveTextContent("~/code/acme-api/.env.staging, line 4Stripe live keyHighCritical");
+  expect(rows[2]).toHaveTextContent("~/dev.pem, line 1Private keyMediumCritical");
   expect(screen.getByRole("status")).toHaveTextContent("2");
   expect(screen.queryByText("Your home folder could not be read.")).toBeNull();
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: true }]);
@@ -139,7 +140,7 @@ test("a finding opens to show what is known about it, and closes again", async (
   render(<Page />);
   const row = await screen.findByRole("button", { name: /^~.*\.env\.staging/ });
   expect(row).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByText("Confidence")).toBeNull();
+  expect(screen.queryByText("Rule")).toBeNull();
   await userEvent.click(row);
   const open = within(screen.getByRole("region", { name: /\.env\.staging/ }));
   for (const says of ["STRIPE_KEY", "STRIPE_KEY=••••••••", "acme_api", "stripe-live-key", "3d ago"])
@@ -181,14 +182,17 @@ test("a finding offers only what can be done with it, in its menu and under its 
 test("a finding's file opens, and one that cannot says why beside it", async () => {
   act(() => show(found));
   render(<Page />);
-  const row = within((await screen.findAllByRole("listitem"))[1]!);
+  await screen.findByRole("table");
   refuse["plugin:findings|open_file"] = "The file is no longer there. Scan again.";
-  await userEvent.click(row.getByRole("button", { name: "Open ~/dev.pem" }));
-  expect(await row.findByRole("alert")).toHaveTextContent("The file is no longer there. Scan again.");
+  await userEvent.click(screen.getByRole("button", { name: "Open ~/dev.pem" }));
+  // In the row under the finding, not above the table.
+  expect(await within(screen.getByRole("table")).findByRole("alert")).toHaveTextContent(
+    "The file is no longer there. Scan again.",
+  );
   expect(calls).toContainEqual(["plugin:findings|open_file", { id: 8 }]);
   delete refuse["plugin:findings|open_file"];
-  await userEvent.click(row.getByRole("button", { name: "Open ~/dev.pem" }));
-  await waitFor(() => expect(row.queryByRole("alert")).toBeNull());
+  await userEvent.click(screen.getByRole("button", { name: "Open ~/dev.pem" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
 test("a key is removed only after the user agrees", async () => {
@@ -233,9 +237,7 @@ test("selected findings are removed together, and one the user has to remove can
 
   await userEvent.click(box("Select ~/a/.env, line 1"));
   expect(box("Select all")).toHaveAttribute("aria-checked", "mixed");
-  expect(box("Select all Critical")).toHaveAttribute("aria-checked", "mixed");
-  expect(box("Select all High")).not.toBeChecked();
-  await userEvent.click(box("Select all Critical"));
+  await userEvent.click(box("Select ~/a/.env, line 2"));
   expect(screen.getByRole("toolbar")).toHaveTextContent("2 selected");
   await userEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(screen.queryByRole("toolbar")).toBeNull();
@@ -264,7 +266,7 @@ test("a removal that fails keeps the list and says why", async () => {
   expect(screen.getByText("~/code/acme-api/.env.staging, line 4")).toBeVisible();
 });
 
-test("findings are split by severity, the worst first, and the surest first in each", async () => {
+test("the worst findings come first, of one severity the surest, and a column sorts both ways", async () => {
   const at = (id: number, rule: string, sure: boolean): Finding => ({ ...KEY, id, line: id, rule, sure });
   found = report(
     at(1, "aws-access-key-id", true),
@@ -275,19 +277,24 @@ test("findings are split by severity, the worst first, and the surest first in e
   );
   act(() => show(found));
   render(<Page />);
-  await screen.findByRole("region", { name: "Critical" });
-  const groups = screen.getAllByRole("region").map((r) => [
-    r.getAttribute("aria-label"),
-    within(r)
-      .getAllByRole("listitem")
-      .map((i) => /line (\d)/.exec(i.textContent!)![1]),
-  ]);
-  expect(groups).toEqual([
-    ["Critical", ["5", "3"]],
-    ["High", ["4"]],
-    ["Medium", ["2"]],
-    ["Low", ["1"]],
-  ]);
+  const table = within(await screen.findByRole("table"));
+  const lines = () => {
+    const rows = table.getAllByRole("row").slice(1);
+    return rows.map((r) => /line (\d)/.exec(r.textContent!)![1]).join("");
+  };
+  expect(lines()).toBe("53421");
+  expect(table.getByRole("columnheader", { name: "Severity" })).toHaveAttribute("aria-sort", "descending");
+  for (const [column, direction, order] of [
+    ["Severity", "ascending", "12453"],
+    ["Confidence", "descending", "54132"],
+    ["File path", "ascending", "12345"],
+    ["File path", "descending", "54321"],
+    ["Severity", "descending", "53421"],
+  ] as const) {
+    await userEvent.click(table.getByRole("button", { name: column }));
+    expect(table.getByRole("columnheader", { name: column })).toHaveAttribute("aria-sort", direction);
+    expect(lines()).toBe(order);
+  }
 });
 
 test("a severity says what a key opens", () => {

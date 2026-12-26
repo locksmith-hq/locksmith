@@ -42,9 +42,26 @@ const RULES: [RegExp, Severity][] = [
 
 export const severityOf = (rule: string): Severity => RULES.find(([r]) => r.test(rule))?.[1] ?? HIGH;
 
-/** The findings of each severity that has any, the worst first, and in each the surest first. */
-export const bySeverity = (findings: Finding[]) =>
-  SEVERITIES.map((severity) => {
-    const its = findings.filter((f) => severityOf(f.rule) === severity);
-    return { severity, findings: [...its.filter((f) => f.sure), ...its.filter((f) => !f.sure)] };
-  }).filter((g) => g.findings.length > 0);
+/** Counts from the worst, 0. */
+const rank = (f: Finding) => SEVERITIES.indexOf(severityOf(f.rule));
+const byFile = (a: Finding, b: Finding) => a.file.localeCompare(b.file, "en", { numeric: true }) || a.line - b.line;
+const surest = (a: Finding, b: Finding) => Number(b.sure) - Number(a.sure);
+const worst = (a: Finding, b: Finding) => rank(a) - rank(b);
+
+/** The columns the table sorts by, each with the order it starts in. Equal ones stay the worst and surest first. */
+export const SORTS = {
+  file: { label: "File path", first: "ascending", by: byFile },
+  confidence: { label: "Confidence", first: "descending", by: surest },
+  severity: { label: "Severity", first: "descending", by: worst },
+} as const;
+
+export interface Sort {
+  key: keyof typeof SORTS;
+  /** The other way round than the column starts in. */
+  turned: boolean;
+}
+
+export const sorted = (findings: Finding[], { key, turned }: Sort) => {
+  const by = SORTS[key].by;
+  return [...findings].sort((a, b) => (turned ? by(b, a) : by(a, b)) || worst(a, b) || surest(a, b));
+};

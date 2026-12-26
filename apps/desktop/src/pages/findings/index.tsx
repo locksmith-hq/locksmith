@@ -1,24 +1,24 @@
-import { useState } from "react";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@locksmith-hq/ui/accordion";
-import { FolderInput, SquareArrowOutUpRight, Trash2 } from "lucide-react";
+import { Fragment, useState } from "react";
+import { ChevronDown, ChevronRight, FolderInput, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { ActionBar } from "@locksmith-hq/ui/action-bar";
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@locksmith-hq/ui/item";
+import { ItemMedia } from "@locksmith-hq/ui/item";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Spinner } from "@locksmith-hq/ui/spinner";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import { messageOf } from "../../lib/bridge";
 import { Details, type Action } from "./Details";
 import { kindOf, lookOf } from "./kind";
 import { MoveKey } from "./MoveKey";
-import { bySeverity } from "./severity";
+import { severityOf, SORTS, sorted, type Sort } from "./severity";
 import { openFile, removeKeys, scan, useFindings, type Finding } from "./store";
 
 export const useCount = (): number | undefined => useFindings().report?.findings.length;
@@ -30,31 +30,32 @@ const linesOf = ({ line, removes }: Finding) =>
 
 const canRemove = (f: Finding) => f.removes !== null;
 
-/** Selects all of `of` that can be removed, or none of them. */
-function SelectAll(p: {
-  label: string;
-  of: Finding[];
-  picked: Set<number>;
-  onPick: (ids: number[], on: boolean) => void;
-}) {
-  const ids = p.of.filter(canRemove).map((f) => f.id);
-  const on = ids.filter((id) => p.picked.has(id)).length;
-  return (
-    <Checkbox
-      aria-label={p.label}
-      disabled={!ids.length}
-      checked={on === 0 ? false : on === ids.length ? true : "indeterminate"}
-      onCheckedChange={() => p.onPick(ids, on < ids.length)}
-    />
-  );
-}
-
 function KindTile({ rule }: { rule: string }) {
   const { icon: Icon, color, tile } = lookOf(rule);
   return (
     <ItemMedia variant="icon" className={`${color} ${tile}`}>
       <Icon />
     </ItemMedia>
+  );
+}
+
+/** A column's name, which sorts by it, and the other way round when it already does. */
+function SortHead(p: { of: Sort["key"]; sort: Sort; onSort: (s: Sort) => void }) {
+  const { label, first } = SORTS[p.of];
+  const on = p.sort.key === p.of;
+  const now = p.sort.turned ? (first === "ascending" ? "descending" : "ascending") : first;
+  return (
+    <TableHead aria-sort={on ? now : undefined}>
+      <button
+        type="button"
+        className="ls-sort"
+        data-dir={on ? (now === "ascending" ? "asc" : "desc") : undefined}
+        onClick={() => p.onSort({ key: p.of, turned: on && !p.sort.turned })}
+      >
+        {label}
+        <ChevronDown />
+      </button>
+    </TableHead>
   );
 }
 
@@ -66,6 +67,8 @@ export function Page() {
   const [moving, setMoving] = useState<Finding>();
   const [removing, setRemoving] = useState<Finding[]>([]);
   const [picked, setPicked] = useState(new Set<number>());
+  const [sort, setSort] = useState<Sort>({ key: "severity", turned: false });
+  const [opened, setOpened] = useState(new Set<number>());
   const [failed, setFailed] = useState<{ id?: number; why: string }>();
   // What fails is said beside its finding, or above the list when its file changed and was read again.
   const run = async (id: number, action: (id: number) => Promise<void>) => {
@@ -86,10 +89,11 @@ export function Page() {
       setFailed({ why: messageOf(e) });
     }
   };
-  const pick = (ids: number[], on: boolean) =>
-    setPicked((was) => (on ? new Set([...was, ...ids]) : new Set([...was].filter((id) => !ids.includes(id)))));
+  const toggle = (ids: Set<number>, id: number) =>
+    ids.has(id) ? new Set([...ids].filter((i) => i !== id)) : new Set([...ids, id]);
   // A file read again gives its findings new numbers, so what was selected there no longer is.
-  const selected = report?.findings.filter((f) => canRemove(f) && picked.has(f.id)) ?? [];
+  const removable = report?.findings.filter(canRemove) ?? [];
+  const selected = removable.filter((f) => picked.has(f.id));
   const files = [...new Set(removing.map((f) => f.file))];
   const one = removing.length === 1 ? removing[0] : undefined;
   const actionsOf = (f: Finding): Action[] => [
@@ -138,86 +142,119 @@ export function Page() {
         </EmptyState>
       )}
       {report && report.findings.length > 0 && (
-        <div className="grid gap-6">
-          <div className="sticky -top-7 z-10 -mb-3 flex min-h-13 items-center gap-3 bg-background pl-[17px]">
-            <label className="flex items-center gap-2.5 text-sm">
-              <SelectAll label="Select all" of={report.findings} picked={picked} onPick={pick} />
-              Select all
-            </label>
-            <ActionBar count={selected.length} noun="findings" onClear={() => setPicked(new Set())} className="ml-auto">
+        <>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-px">
+                  <Checkbox
+                    aria-label="Select all"
+                    disabled={!removable.length}
+                    checked={selected.length > 0 && (selected.length === removable.length || "indeterminate")}
+                    onCheckedChange={(on) => setPicked(new Set(on === true ? removable.map((f) => f.id) : []))}
+                  />
+                </TableHead>
+                <SortHead of="file" sort={sort} onSort={setSort} />
+                <SortHead of="confidence" sort={sort} onSort={setSort} />
+                <SortHead of="severity" sort={sort} onSort={setSort} />
+                <TableHead className="w-px">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {sorted(report.findings, sort).map((f) => {
+                const name = `${f.file}, line ${f.line}`;
+                const severity = severityOf(f.rule);
+                const open = opened.has(f.id);
+                const why = failed?.id === f.id ? failed.why : undefined;
+                return (
+                  <Fragment key={f.id}>
+                    <TableRow
+                      data-state={selected.includes(f) ? "selected" : undefined}
+                      className={open || why ? "border-b-0" : undefined}
+                    >
+                      <TableCell>
+                        <Checkbox
+                          aria-label={`Select ${name}`}
+                          disabled={!canRemove(f)}
+                          checked={selected.includes(f)}
+                          onCheckedChange={() => setPicked(toggle(picked, f.id))}
+                        />
+                      </TableCell>
+                      <TableCell className="whitespace-normal">
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          aria-controls={open ? `finding-${f.id}` : undefined}
+                          className="flex w-full items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                          onClick={() => setOpened(toggle(opened, f.id))}
+                        >
+                          <ChevronRight
+                            className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
+                          />
+                          <KindTile rule={f.rule} />
+                          <span className="grid min-w-0 gap-0.5">
+                            <span className="font-mono font-medium wrap-anywhere">{name}</span>
+                            <span className="text-muted-foreground">{kindOf(f.rule)}</span>
+                          </span>
+                        </button>
+                      </TableCell>
+                      <TableCell>{f.sure ? "High" : "Medium"}</TableCell>
+                      <TableCell>
+                        <Pill tone={severity.tone} className={severity.look}>
+                          {severity.name}
+                        </Pill>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-1">
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Open ${f.file}`}
+                                onClick={() => void run(f.id, openFile)}
+                              >
+                                <SquareArrowOutUpRight />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>Open file</TooltipContent>
+                          </Tooltip>
+                          <RowActions name={name} actions={actionsOf(f)} className="w-max" />
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                    {(open || why) && (
+                      <TableRow className="hover:bg-transparent!">
+                        <TableCell />
+                        <TableCell colSpan={4} className="pt-0 pb-4 whitespace-normal">
+                          {why && (
+                            <Alert variant="destructive">
+                              <AlertDescription>{why}</AlertDescription>
+                            </Alert>
+                          )}
+                          {open && (
+                            <div id={`finding-${f.id}`} role="region" aria-label={name} className="pt-1 pl-6.5">
+                              <Details finding={f} actions={actionsOf(f)} />
+                            </div>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </TableBody>
+          </Table>
+          <div className="sticky bottom-0 z-10 mt-4 flex justify-center">
+            <ActionBar count={selected.length} noun="findings" onClear={() => setPicked(new Set())}>
               <Button type="button" variant="destructive" size="sm" onClick={() => setRemoving(selected)}>
                 <Trash2 />
                 Remove from {new Set(selected.map((f) => f.file)).size === 1 ? "file" : "files"}
               </Button>
             </ActionBar>
           </div>
-          {bySeverity(report.findings).map(({ severity, findings }) => (
-            <section key={severity.name} aria-label={severity.name}>
-              <h2 className="mb-2.5 flex items-center gap-2.5 pl-[17px] text-sm text-muted-foreground">
-                <SelectAll label={`Select all ${severity.name}`} of={findings} picked={picked} onPick={pick} />
-                <Pill tone={severity.tone} className={severity.look}>
-                  {severity.name}
-                </Pill>
-                {findings.length}
-              </h2>
-              <Accordion type="multiple" asChild>
-                <ul className="rounded-lg border">
-                  {findings.map((f) => (
-                    <AccordionItem key={f.id} value={String(f.id)} asChild>
-                      <li>
-                        <Item size="sm" className="flex-nowrap [&>h3]:min-w-0 [&>h3]:flex-1">
-                          <Checkbox
-                            aria-label={`Select ${f.file}, line ${f.line}`}
-                            disabled={!canRemove(f)}
-                            checked={canRemove(f) && picked.has(f.id)}
-                            onCheckedChange={(on) => pick([f.id], on === true)}
-                          />
-                          <AccordionTrigger className="min-w-0 items-center gap-2.5 py-0 hover:no-underline">
-                            <KindTile rule={f.rule} />
-                            <ItemContent className="min-w-0">
-                              <ItemTitle className="font-mono break-all">
-                                {f.file}, line {f.line}
-                              </ItemTitle>
-                              <ItemDescription>
-                                {kindOf(f.rule)} · {f.sure ? "High" : "Medium"} confidence
-                              </ItemDescription>
-                            </ItemContent>
-                          </AccordionTrigger>
-                          <ItemActions className="gap-1">
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  aria-label={`Open ${f.file}`}
-                                  onClick={() => void run(f.id, openFile)}
-                                >
-                                  <SquareArrowOutUpRight />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>Open file</TooltipContent>
-                            </Tooltip>
-                            <RowActions name={`${f.file}, line ${f.line}`} actions={actionsOf(f)} className="w-max" />
-                          </ItemActions>
-                        </Item>
-                        {failed?.id === f.id && (
-                          <Alert variant="destructive" className="mx-4 mb-3 w-auto">
-                            <AlertDescription>{failed.why}</AlertDescription>
-                          </Alert>
-                        )}
-                        {/* Its own height, so text that wraps in a narrower window is not cut off. */}
-                        <AccordionContent className="h-auto pr-4 pb-4 pl-21 [&_p:not(:last-child)]:mb-0">
-                          <Details finding={f} actions={actionsOf(f)} />
-                        </AccordionContent>
-                      </li>
-                    </AccordionItem>
-                  ))}
-                </ul>
-              </Accordion>
-            </section>
-          ))}
-        </div>
+        </>
       )}
       <ConfirmDialog
         open={removing.length > 0}

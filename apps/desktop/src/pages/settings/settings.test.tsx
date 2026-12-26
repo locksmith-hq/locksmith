@@ -59,7 +59,7 @@ const FREE = {
 };
 
 /** The page of a user with `role` in the open workspace; answers how often the bill was opened. */
-function planned(plan: object | null, { role = "owner", billed = true, broken = false } = {}) {
+function planned(plan: object | null, { role = "owner", billed = true, unknown = false, broken = false } = {}) {
   const opened = vi.fn();
   const body = (path: string) => {
     if (path === "/v1/entitlements") return plan;
@@ -77,7 +77,10 @@ function planned(plan: object | null, { role = "owner", billed = true, broken = 
     (command, args) => {
       if (command === "session") return { signed_in: true, server: "https://ls.example", workspace: "org_1" };
       if (command === "plugin:settings|starts_at_login") return true;
-      if (command === "plugin:settings|has_billing") return billed;
+      if (command === "plugin:settings|has_billing") {
+        if (unknown) throw { kind: "unavailable", message: "Could not reach Locksmith at https://ls.example." };
+        return billed;
+      }
       if (command === "plugin:settings|open_billing") {
         opened();
         if (broken) throw { kind: "unavailable", message: "Could not open the browser." };
@@ -102,17 +105,18 @@ test("an owner sees the plan with what is used of its limits, and upgrades in th
   expect(opened).toHaveBeenCalledOnce();
 });
 
-test("a paid plan is managed, not upgraded, and shows its seats and its end", async () => {
+test("a paid plan is managed, not upgraded, and shows the limit the server enforces and its end", async () => {
   planned({
     ...FREE,
     plan: { id: "team", name: "Team", rank: 1 },
     source: "trial",
-    seats: 8,
+    // The plan allows fewer users than the seats bought.
+    seats: 15,
     ends_at: "2027-01-15T12:00:00Z",
-    limits: { users: null, projects: null, agents: null },
+    limits: { users: 10, projects: null, agents: null },
   });
   expect(await screen.findByText("Team plan")).toBeVisible();
-  expect(screen.getByText(/^Trial until .*2027.*\. 2 of 8 users$/)).toBeVisible();
+  expect(screen.getByText(/^Trial until .*2027.*\. 2 of 10 users$/)).toBeVisible();
   expect(await screen.findByRole("button", { name: "Manage plan" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Upgrade" })).toBeNull();
 });
@@ -132,6 +136,10 @@ test("says why when the plan can't be read or the browser does not open", async 
   planned(null);
   expect(await screen.findByText("Plan")).toBeVisible();
   expect(screen.getByText(/Locksmith is busy/)).toBeVisible();
+  cleanup();
+  // An owner without the button is told what is missing.
+  planned(FREE, { unknown: true });
+  expect(await screen.findByText(/3 of 3 projects\. Could not reach Locksmith/)).toBeVisible();
   cleanup();
   planned(FREE, { broken: true });
   await userEvent.click(await screen.findByRole("button", { name: "Upgrade" }));

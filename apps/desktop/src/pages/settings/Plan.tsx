@@ -7,9 +7,9 @@ import { useRead } from "../../lib/read";
 type Entitlements = components["schemas"]["EntitlementsResponse"];
 
 /** What the workspace uses of each limit its plan has. */
-function used({ limits, seats, usage }: Entitlements): string {
+function used({ limits, usage }: Entitlements): string {
   const counts: [number, number | null, string][] = [
-    [usage.users, seats ?? limits.users, "users"],
+    [usage.users, limits.users, "users"],
     [usage.projects, limits.projects, "projects"],
     [usage.agents, limits.agents, "agents"],
   ];
@@ -46,7 +46,10 @@ export function Plan({ onError }: { onError: (message: string) => void }) {
     call("plugin:settings|open_billing").catch((e: unknown) => onError(messageOf(e)));
   };
   return (
-    <SettingRow title={`${data.plan.name} plan`} about={about(data)}>
+    <SettingRow
+      title={`${data.plan.name} plan`}
+      about={[about(data), !billing.data && billing.error].filter(Boolean).join(". ")}
+    >
       {billing.data && (
         <Button type="button" variant="outline" onClick={open}>
           {data.plan.id === "free" ? "Upgrade" : "Manage plan"}

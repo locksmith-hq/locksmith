@@ -50,7 +50,7 @@ test("shows what the newest request would send, and approves it once through the
   answers["plugin:presence|approve"] = () => new Promise((r) => (confirm = r));
   await userEvent.click(button("Approve"));
   expect(button("Confirm that it is you")).toBeDisabled();
-  expect(button("Deny")).toBeDisabled();
+  expect(button("Decline")).toBeDisabled();
   confirm("approved");
   expect(await screen.findByRole("status")).toHaveTextContent("Approved: once. Claude Code can try again now.");
   expect(calls).toEqual([["plugin:presence|approve", { id: "apv_1", pass: { scope: "call" } }]]);
@@ -58,7 +58,7 @@ test("shows what the newest request would send, and approves it once through the
 
 test.each([
   ["the system asks about it", "Approve", "plugin:presence|approve", "approved", "Approved: once."],
-  ["it is being denied", "Deny", "/v1/agent-approvals/apv_1/deny", { status: 200, body: "{}" }, "Denied."],
+  ["it is being declined", "Decline", "/v1/agent-approvals/apv_1/deny", { status: 200, body: "{}" }, "Declined."],
 ])("no other request can be opened while %s", async (_, name, command, answer, said) => {
   render(<Page />);
   await screen.findByLabelText("Body");
@@ -100,8 +100,8 @@ test("a question the user closed approves nothing and says so", async () => {
 test("denying is one click, and never approves", async () => {
   render(<Page />);
   await screen.findByLabelText("Body");
-  await userEvent.click(button("Deny"));
-  expect(await screen.findByRole("status")).toHaveTextContent("Denied.");
+  await userEvent.click(button("Decline"));
+  expect(await screen.findByRole("status")).toHaveTextContent("Declined.");
   expect(calls).toEqual([["api", { method: "POST", path: "/v1/agent-approvals/apv_1/deny", body: "{}" }]]);
 });
 
@@ -110,7 +110,7 @@ test("a request with chosen approvers says who approves it", async () => {
   render(<Page />);
   expect(await screen.findByText(/This environment's approvers, or an owner or admin, approve it/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-  expect(button("Deny")).toBeEnabled();
+  expect(button("Decline")).toBeEnabled();
 });
 
 test("a request that needs several approvals says how many it has, and waits for the rest", async () => {
@@ -124,19 +124,19 @@ test("a request that needs several approvals says how many it has, and waits for
   );
 });
 
-test("whoever gave their approval can only deny what waits for the others", async () => {
+test("whoever gave their approval can only decline what waits for the others", async () => {
   list.body = { items: [{ ...HTTP, can_approve: false, approvals_needed: 2, approvals_given: 1 }] };
   render(<Page />);
   expect(await screen.findByText(/It waits for other approvers/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
 });
 
-test("a request an owner's limit holds can only be denied", async () => {
+test("a request an owner's limit holds can only be declined", async () => {
   render(<Page />);
   await userEvent.click(await screen.findByRole("button", { name: /Cursor/ }));
   expect(screen.getByText(/An owner or admin set this limit/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-  expect(button("Deny")).toBeEnabled();
+  expect(button("Decline")).toBeEnabled();
   expect(screen.getByText("reporting")).toBeVisible();
 });
 

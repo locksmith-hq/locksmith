@@ -102,7 +102,7 @@ export function ExportRequest({ org, id, workspace }: { org: string; id: string;
             {item.code}
           </output>
           <span className="text-sm text-muted-foreground">
-            Your terminal must show the same code. If it does not, or you did not run the command, deny it.
+            Your terminal must show the same code. If it does not, or you did not run the command, decline it.
           </span>
         </div>
         <Facts

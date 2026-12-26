@@ -30,14 +30,14 @@ test("approving a request opens the session it asked for, recorded with who appr
   ).toBeInTheDocument();
 });
 
-test("a denied request opens nothing and can be cleared", async () => {
+test("a declined request opens nothing and can be cleared", async () => {
   const { user, say } = open("sessions");
-  await user.click(screen.getByRole("button", { name: "Deny Lea Fischer's request" }));
-  expect(say).toHaveBeenCalledWith("Denied Lea Fischer's request");
-  expect(screen.getByText("Denied by Tomer Levy")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Decline Lea Fischer's request" }));
+  expect(say).toHaveBeenCalledWith("Declined Lea Fischer's request");
+  expect(screen.getByText("Declined by Tomer Levy")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Terminate Lea Fischer/ })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Clear Lea Fischer's denied request" }));
-  expect(screen.queryByText("Denied by Tomer Levy")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Clear Lea Fischer's declined request" }));
+  expect(screen.queryByText("Declined by Tomer Levy")).toBeNull();
 });
 
 test("a session on production waits for a second user; one on staging opens at once", async () => {

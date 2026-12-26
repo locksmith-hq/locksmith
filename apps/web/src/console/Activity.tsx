@@ -249,7 +249,7 @@ const KIND_LABEL: Record<string, string> = {
   "workspace.released": "Workspace activity resumed",
   "workspace.export_requested": "Workspace export requested",
   "workspace.export_approved": "Workspace export approved",
-  "workspace.export_denied": "Workspace export denied",
+  "workspace.export_denied": "Workspace export declined",
   "service_account.created": "Service account created",
   "service_account.renamed": "Service account renamed",
   "service_account.paused": "Service account paused",

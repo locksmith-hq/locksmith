@@ -7,6 +7,7 @@ import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@locksmith-hq/ui/item";
 import { Loader } from "@locksmith-hq/ui/loader";
+import { Pill } from "@locksmith-hq/ui/pill";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
@@ -15,6 +16,7 @@ import { messageOf } from "../../lib/bridge";
 import { Details, type Action } from "./Details";
 import { kindOf, lookOf } from "./kind";
 import { MoveKey } from "./MoveKey";
+import { bySeverity } from "./severity";
 import { openFile, removeKey, scan, useFindings, type Finding } from "./store";
 
 export const useCount = (): number | undefined => useFindings().report?.findings.length;
@@ -99,53 +101,65 @@ export function Page() {
         </EmptyState>
       )}
       {report && report.findings.length > 0 && (
-        <Accordion type="multiple" asChild>
-          <ul className="rounded-lg border" aria-label="Findings">
-            {report.findings.map((f) => (
-              <AccordionItem key={f.id} value={String(f.id)} asChild>
-                <li>
-                  <Item size="sm" className="flex-nowrap [&>h3]:min-w-0 [&>h3]:flex-1">
-                    <AccordionTrigger className="min-w-0 items-center gap-2.5 py-0 hover:no-underline">
-                      <KindTile rule={f.rule} />
-                      <ItemContent className="min-w-0">
-                        <ItemTitle className="font-mono break-all">
-                          {f.file}, line {f.line}
-                        </ItemTitle>
-                        <ItemDescription>{kindOf(f.rule)}</ItemDescription>
-                      </ItemContent>
-                    </AccordionTrigger>
-                    <ItemActions className="gap-1">
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`Open ${f.file}`}
-                            onClick={() => void run(f.id, openFile)}
-                          >
-                            <SquareArrowOutUpRight />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Open file</TooltipContent>
-                      </Tooltip>
-                      <RowActions name={`${f.file}, line ${f.line}`} actions={actionsOf(f)} className="w-max" />
-                    </ItemActions>
-                  </Item>
-                  {failed?.id === f.id && (
-                    <Alert variant="destructive" className="mx-4 mb-3 w-auto">
-                      <AlertDescription>{failed.why}</AlertDescription>
-                    </Alert>
-                  )}
-                  {/* Its own height, so text that wraps in a narrower window is not cut off. */}
-                  <AccordionContent className="h-auto pr-4 pb-4 pl-14.5 [&_p:not(:last-child)]:mb-0">
-                    <Details finding={f} actions={actionsOf(f)} />
-                  </AccordionContent>
-                </li>
-              </AccordionItem>
-            ))}
-          </ul>
-        </Accordion>
+        <div className="grid gap-6">
+          {bySeverity(report.findings).map(({ severity, findings }) => (
+            <section key={severity.name} aria-label={severity.name}>
+              <h2 className="mb-2.5 flex items-center gap-2 text-sm text-muted-foreground">
+                <Pill tone={severity.tone}>{severity.name}</Pill>
+                {findings.length}
+              </h2>
+              <Accordion type="multiple" asChild>
+                <ul className="rounded-lg border">
+                  {findings.map((f) => (
+                    <AccordionItem key={f.id} value={String(f.id)} asChild>
+                      <li>
+                        <Item size="sm" className="flex-nowrap [&>h3]:min-w-0 [&>h3]:flex-1">
+                          <AccordionTrigger className="min-w-0 items-center gap-2.5 py-0 hover:no-underline">
+                            <KindTile rule={f.rule} />
+                            <ItemContent className="min-w-0">
+                              <ItemTitle className="font-mono break-all">
+                                {f.file}, line {f.line}
+                              </ItemTitle>
+                              <ItemDescription>
+                                {kindOf(f.rule)} · {f.sure ? "High" : "Medium"} confidence
+                              </ItemDescription>
+                            </ItemContent>
+                          </AccordionTrigger>
+                          <ItemActions className="gap-1">
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={`Open ${f.file}`}
+                                  onClick={() => void run(f.id, openFile)}
+                                >
+                                  <SquareArrowOutUpRight />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>Open file</TooltipContent>
+                            </Tooltip>
+                            <RowActions name={`${f.file}, line ${f.line}`} actions={actionsOf(f)} className="w-max" />
+                          </ItemActions>
+                        </Item>
+                        {failed?.id === f.id && (
+                          <Alert variant="destructive" className="mx-4 mb-3 w-auto">
+                            <AlertDescription>{failed.why}</AlertDescription>
+                          </Alert>
+                        )}
+                        {/* Its own height, so text that wraps in a narrower window is not cut off. */}
+                        <AccordionContent className="h-auto pr-4 pb-4 pl-14.5 [&_p:not(:last-child)]:mb-0">
+                          <Details finding={f} actions={actionsOf(f)} />
+                        </AccordionContent>
+                      </li>
+                    </AccordionItem>
+                  ))}
+                </ul>
+              </Accordion>
+            </section>
+          ))}
+        </div>
       )}
       <ConfirmDialog
         open={!!removing}

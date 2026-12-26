@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { Cloud, Database, FileKey2, GitBranch, KeyRound, LockKeyhole, RectangleEllipsis, Webhook } from "lucide-react";
 import { kindOf, lookOf } from "./kind";
 import { Page, useCount } from "./index";
+import { severityOf } from "./severity";
 import { show, type Finding, type Outcome, type Report } from "./store";
 
 const KEY: Finding = {
@@ -118,9 +119,9 @@ test("a first scan that fails says why, and scanning again shows what is there",
   expect(screen.getByRole("status")).toHaveTextContent("none");
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
-  const rows = within(await screen.findByRole("list", { name: "Findings" })).getAllByRole("listitem");
-  expect(rows[0]).toHaveTextContent("~/code/acme-api/.env.staging, line 4Stripe live key");
-  expect(rows[1]).toHaveTextContent("~/dev.pem, line 1Private key");
+  const rows = within(await screen.findByRole("list")).getAllByRole("listitem");
+  expect(rows[0]).toHaveTextContent("~/code/acme-api/.env.staging, line 4Stripe live key · High confidence");
+  expect(rows[1]).toHaveTextContent("~/dev.pem, line 1Private key · Medium confidence");
   expect(screen.getByRole("status")).toHaveTextContent("2");
   expect(screen.queryByText("Your home folder could not be read.")).toBeNull();
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: true }]);
@@ -136,6 +137,7 @@ test("a finding opens to show what is known about it, and closes again", async (
   const open = within(screen.getByRole("region", { name: /\.env\.staging/ }));
   for (const says of ["STRIPE_KEY", "STRIPE_KEY=••••••••", "acme_api", "stripe-live-key", "3d ago"])
     expect(open.getByText(says)).toBeVisible();
+  expect(open.getByText(/^Critical: it opens/)).toBeVisible();
   expect(open.getByText(/^High/)).toBeVisible();
   expect(open.getByText("/.env.staging stripe-live-key")).toBeVisible();
 
@@ -210,6 +212,42 @@ test("a key that cannot be moved is removed only after the user agrees", async (
   await waitFor(() => expect(screen.queryByText("~/dev.pem, line 2")).toBeNull());
   expect(calls).toContainEqual(["plugin:findings|remove_key", { id: 9 }]);
   expect(screen.getByText("~/code/acme-api/.env.staging, line 4")).toBeVisible();
+});
+
+test("findings are split by severity, the worst first, and the surest first in each", async () => {
+  const at = (id: number, rule: string, sure: boolean): Finding => ({ ...KEY, id, line: id, rule, sure });
+  found = report(
+    at(1, "aws-access-key-id", true),
+    at(2, "hard-coded-password", false),
+    at(3, "mongodb-connection-string", false),
+    at(4, "github-token", true),
+    at(5, "aws-secret-access-key", true),
+  );
+  act(() => show(found));
+  render(<Page />);
+  await screen.findByRole("region", { name: "Critical" });
+  const groups = screen.getAllByRole("region").map((r) => [
+    r.getAttribute("aria-label"),
+    within(r)
+      .getAllByRole("listitem")
+      .map((i) => /line (\d)/.exec(i.textContent!)![1]),
+  ]);
+  expect(groups).toEqual([
+    ["Critical", ["5", "3"]],
+    ["High", ["4"]],
+    ["Medium", ["2"]],
+    ["Low", ["1"]],
+  ]);
+});
+
+test("a severity says what a key opens", () => {
+  for (const [name, rules] of Object.entries({
+    Critical: ["private-key", "gcp-service-account", "password-in-url", "stripe-live-key", "okta-api-token"],
+    High: ["openai-project-key", "npm-token", "google-api-key", "gcp-api-key", "gitlab-token", "n8n-public-api-key"],
+    Medium: ["slack-webhook-url", "hard-coded-secret"],
+    Low: ["paypal-client-id", "easypost-test-api-token", "mapbox-public-access-token", "azure-storage-account-name"],
+  }))
+    expect(rules.map((r) => severityOf(r).name)).toEqual(rules.map(() => name));
 });
 
 test("a clean computer has no findings, and folders left out are named", async () => {

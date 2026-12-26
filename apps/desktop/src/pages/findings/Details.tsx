@@ -3,6 +3,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Facts } from "@locksmith-hq/ui/facts";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import type { RowAction } from "@locksmith-hq/ui/row-actions";
+import { severityOf } from "./severity";
 import type { Finding } from "./store";
 
 /** What can be done with a finding: in the menu of its row, and as buttons under its details. */
@@ -16,11 +17,13 @@ const Mono = ({ children }: { children: string }) => <span className="font-mono 
 
 /** What is known about a finding, and what to do about it. The key itself never reaches the window. */
 export function Details({ finding: f, actions }: { finding: Finding; actions: Action[] }) {
+  const severity = severityOf(f.rule);
   const facts = [
     f.change && { label: "Name", value: <Mono>{f.change.name}</Mono> },
     f.change && { label: "In the file", value: <Mono>{f.change.before}</Mono> },
     f.repository && { label: "Repository", value: f.repository },
     f.modified !== null && { label: "File changed", value: <TimeStamp at={f.modified} /> },
+    { label: "Severity", value: `${severity.name}: ${severity.why}` },
     {
       label: "Confidence",
       value: f.sure

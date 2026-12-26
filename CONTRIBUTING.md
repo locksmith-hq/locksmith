@@ -21,7 +21,7 @@ just up      # optional: local stack (Postgres, telemetry, mocks)
 
 - Use npm workspaces only; never pnpm or yarn. After changing a `package.json`, run `npm i` in that package's directory and commit the lockfile.
 - `cargo test -p <crate>` runs one crate's tests. `just dev <app>` runs one app.
-- The layout (`crates/`, `services/`, `apps/`, `packages/`, `integrations/`, `infra/`, `tests/`, `scripts/`) is described in [AGENTS.md](AGENTS.md) and enforced by `scripts/tree-check.sh`.
+- The layout, enforced by `scripts/tree-check.sh`: `crates/` (Rust libraries and binaries), `services/` (Rust backends), `apps/` (web, docs, site, desktop), `packages/` (shared TypeScript), `integrations/` (agent plugins), `design-system/` (the component kit), `infra/` (compose, helm), `tests/` (end-to-end and adversarial tests) and `scripts/` (tooling).
 
 ## Pull request workflow
 1. Fork the repository and create a branch from `main`.

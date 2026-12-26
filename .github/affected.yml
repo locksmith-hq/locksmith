@@ -5,8 +5,9 @@
 # Pushes to main, the nightly run (01:30 UTC) and manual runs never read this file: they run everything.
 # Two filters (image, platform) list what they need instead, because their jobs are slow and rarely affected.
 #
-# Pages and pictures under docs/ and the Markdown files at the root affect no job. docs/schemas/*.json and Markdown
-# elsewhere (apps/docs content, plugin skills, adversarial prompts) are inputs, so they are not excluded by type.
+# Pages and pictures under docs/ and the Markdown files at the root and right under apps/ affect no job.
+# docs/schemas/*.json and Markdown elsewhere (apps/docs content, plugin skills, adversarial prompts) are inputs, so they
+# are not excluded by type.
 #
 # The hygiene job runs on every pull request and is the only one that checks what `unread` lists. `just affected-check`
 # (scripts/affected.test.mjs, in hygiene) tests these rules; scripts/affected-crates.py then picks the crates to test.
@@ -24,7 +25,7 @@ unread: &unread
   - '!infra/README.md'
   - '!integrations/README.md'
   - '!docs/**/*.{md,html,svg,png,txt}'
-  - '!*.md'
+  - '!{,apps/}*.md'
 
 # Files only the TypeScript jobs read.
 web_only: &web_only

@@ -1226,6 +1226,41 @@ async fn every_owner_hears_of_a_new_admin_and_of_production_access() {
     }
 }
 
+/// An owner someone appointed from outside the workspace: its admins hear of it too, for it may have had no owner.
+#[tokio::test]
+async fn owners_and_admins_hear_of_an_owner_appointed_from_outside() {
+    let Setup { w, bob, .. } = setup().await;
+    let carol = w.person("carol").await;
+    let dave = w.person("dave").await;
+    let erin = w.person("erin").await;
+    w.plant(bob.org, carol.id, "admin").await;
+    w.plant(bob.org, dave.id, "owner").await;
+    w.plant(bob.org, erin.id, "member").await;
+    let text = |s: &str| Text::parse(s).unwrap();
+    let event = audit::owner_appointed(
+        dave.id,
+        bob.org,
+        dave.id,
+        text("owner"),
+        text("The last owner left"),
+    );
+    ledger(&w, bob.org, event).await;
+
+    for told in ["bob", "carol", "dave"] {
+        let page = w.as_(told).org(bob.org).get("/v1/notifications").await;
+        let page = page.expect(StatusCode::OK).body;
+        let one = &items(&page)[0];
+        let title = one["title"].as_str().unwrap();
+        assert!(title.ends_with(" is now an owner"), "{told}: {title}");
+        let body = one["body"].as_str().unwrap();
+        assert!(body.contains("from the main workspace"), "{told}: {body}");
+        // What someone wrote is in the log, not in a notice.
+        assert!(!page.to_string().contains("last owner left"), "{told}");
+    }
+    let page = w.as_("erin").org(bob.org).get("/v1/notifications").await;
+    assert!(items(&page.expect(StatusCode::OK).body).is_empty());
+}
+
 /// A build whose process sleeps between requests has a queue call this for the workspace that changed.
 #[tokio::test]
 async fn a_queued_job_notifies_one_org_and_says_when_a_failed_email_is_due_again() {

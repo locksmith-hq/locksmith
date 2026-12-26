@@ -13,6 +13,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use ls_audit::{GENESIS, Record, verify};
+use ls_control_plane::api::audit::whole_page;
 use ls_control_plane::app::{self, AppState};
 use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::db::{Database, PoolSettings};
@@ -1346,6 +1347,39 @@ async fn a_relay_to_an_internal_host_is_marked() {
     let first = &r.body["items"][0];
     assert_eq!(first["attrs"]["host"]["host"], "git.corp");
     assert_eq!(first["attrs"]["network"]["code"], "internal", "{}", r.raw);
+}
+
+/// A private build that let its user into this workspace's log reads the same pages as `GET /v1/audit/events`.
+#[tokio::test]
+async fn a_whole_page_is_what_an_admin_reads() {
+    let f = Fixture::start().await;
+    let (a, b) = (f.org("a").await, f.org("b").await);
+    let auth = bearer(TOKEN);
+    for org in [a, a, a, b] {
+        let one = attempt(Uuid::now_v7(), Uuid::now_v7());
+        let r = post_event(&f.app, Some(&auth), Some(org), &one).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    }
+    let db = f.pg.app_db(PoolSettings::default());
+    let read = |params: Value| {
+        db.with_org(a, move |c| {
+            Box::pin(async move {
+                let params = serde_json::from_value(params).unwrap();
+                whole_page(c, &params).await
+            })
+        })
+    };
+    let page = json!(read(json!({ "limit": 2 })).await.unwrap());
+    let r = dev(&f.app, "GET", "/v1/audit/events?limit=2", a, None).await;
+    assert_eq!(page, r.body);
+    let last = json!(
+        read(json!({ "limit": 2, "cursor": page["next"] }))
+            .await
+            .unwrap()
+    );
+    assert_eq!(last["items"].as_array().unwrap().len(), 1);
+    assert_eq!(last["items"][0]["seq"], 1);
+    assert!(read(json!({ "limit": 0 })).await.is_err());
 }
 
 /// S5 task 6.1: `GET /v1/audit/events` pages the bound org's events newest first and never shows

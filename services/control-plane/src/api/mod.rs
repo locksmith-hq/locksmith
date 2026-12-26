@@ -20,7 +20,7 @@ pub(crate) mod agent_sign_in;
 pub(crate) mod agents;
 mod announcements;
 pub(crate) mod api_keys;
-pub(crate) mod audit;
+pub mod audit;
 pub(crate) mod authenticator;
 pub mod aws_role;
 mod bindings;

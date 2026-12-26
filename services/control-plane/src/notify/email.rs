@@ -679,6 +679,11 @@ fn footer(p: &Payload) -> String {
         Kind::ApiKeyShortened | Kind::ApiKeyEnding => {
             return "You get this email because this API key is yours, and it cannot be turned off.".to_owned();
         }
+        Kind::MemberRoleChanged if p.reason.as_deref() == Some("appointed") => {
+            return "You get this email because you are an owner or admin of this workspace in Locksmith, and it cannot \
+                    be turned off."
+                .to_owned();
+        }
         k if k.always_told() => {
             return "You get this email because you own this workspace in Locksmith. Every owner is told when \
                     someone's access changes, and this cannot be turned off."

@@ -477,6 +477,22 @@ pub fn member_role_changed(user: Uuid, org_id: Uuid, member: Uuid, role: ls_audi
     membership(kind::MEMBER_ROLE_CHANGED, user, org_id, attrs)
 }
 
+/// `member.role_changed`, for an owner a private build let someone outside the workspace appoint. `reason` is what they
+/// wrote; it is also what tells this event from a change made in the workspace, so admins hear of it with the owners.
+pub fn owner_appointed(
+    user: Uuid,
+    org_id: Uuid,
+    member: Uuid,
+    role: ls_audit::Text,
+    reason: ls_audit::Text,
+) -> Event {
+    let changed = member_role_changed(user, org_id, member, role);
+    Event {
+        attrs: changed.attrs.clone().text(attr::REASON, reason),
+        ..changed
+    }
+}
+
 /// `member.removed`.
 pub fn member_removed(user: Uuid, org_id: Uuid, member: Uuid) -> Event {
     let attrs = Attrs::new().id(attr::MEMBER_ID, member);

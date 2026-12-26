@@ -479,82 +479,136 @@ pub async fn list_events(
     org: OrgBinding,
     ApiQuery(params): ApiQuery<AuditEventParams>,
 ) -> Result<Json<AuditEventPage>, ApiError> {
-    let limit = params.limit.unwrap_or(DEFAULT_PAGE_LIMIT);
-    if limit == 0 || limit > WHOLE_PAGE {
-        return Err(ApiError::validation(format!(
-            "`limit` must be between 1 and {WHOLE_PAGE}"
-        )));
-    }
-    let before = params
-        .cursor
-        .as_deref()
-        .map(|c| decode_cursor(c).ok_or_else(|| ApiError::validation("`cursor` is not valid")))
-        .transpose()?;
-    let mut f = params.filters()?;
+    let ask = Ask::of(&params)?;
     let access = state.access(org);
-    let mut rows = state
+    let page = state
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
                 // Owners and admins read every event. A member reads the events of the projects
                 // they may open, the events about themselves and those about their own agents.
-                let restricted = !org.has(Permission::AuditView);
-                let (visible, own_agents) = if restricted {
-                    let me = org.user.ok_or_else(ApiError::forbidden)?;
-                    (
-                        agent_rights::visible_projects(c, &org, &access, Permission::AuditView)
-                            .await?,
-                        agent_rights::own_agent_refs(c, me).await?,
-                    )
+                let reader = if org.has(Permission::AuditView) {
+                    Reader::default()
                 } else {
-                    (None, Vec::new())
+                    let me = org.user.ok_or_else(ApiError::forbidden)?;
+                    Reader {
+                        restricted: true,
+                        user: Some(me),
+                        visible: agent_rights::visible_projects(
+                            c,
+                            &org,
+                            &access,
+                            Permission::AuditView,
+                        )
+                        .await?,
+                        own_agents: agent_rights::own_agent_refs(c, me).await?,
+                    }
                 };
-                // Filters name rows by public id; the ledger holds uuids.
-                f.actors = to_ledger_refs(c, f.actors).await?;
-                f.targets = to_ledger_refs(c, f.targets).await?;
-                // A session that names no row matches no event.
-                let sessions: Vec<Uuid> = to_ledger_ids(c, PublicKind::Session, f.sessions)
-                    .await?
-                    .iter()
-                    .map(|id| Uuid::try_parse(id).unwrap_or(Uuid::nil()))
-                    .collect();
-                let rows = sql::query(LIST_SQL)
-                    .bind(before)
-                    .bind(i64::from(limit) + 1)
-                    .bind(f.kinds)
-                    .bind(f.kind_prefixes)
-                    .bind(f.actors)
-                    .bind(f.actor_types)
-                    .bind(f.targets)
-                    .bind(f.results)
-                    .bind(f.projects)
-                    .bind(f.environments)
-                    .bind(f.from)
-                    .bind(f.to)
-                    .bind(f.q)
-                    .bind(restricted)
-                    .bind(org.user)
-                    .bind(visible)
-                    .bind(own_agents)
-                    .bind(sessions)
-                    .bind(f.categories)
-                    .bind(SECRETS_CODES)
-                    .bind(GATEWAY_CODES)
-                    .fetch_all(&mut *c)
-                    .await?;
-                let mut events = all(&rows, event_from_row)?;
-                to_public(c, &mut events).await?;
-                Ok::<_, ApiError>(events)
+                read_page(c, ask, reader).await
             })
         })
         .await?;
-    let next = if rows.len() > limit as usize {
-        rows.truncate(limit as usize);
-        rows.last().map(|e| encode_cursor(e.seq))
+    Ok(Json(page))
+}
+
+/// One page of the log of the workspace `c` is bound to, every event of it: the whole answer of
+/// [`list_events`] to someone with `audit.view`. The caller has checked that its user may read this log.
+pub async fn whole_page(
+    c: &mut PgConnection,
+    params: &AuditEventParams,
+) -> Result<AuditEventPage, ApiError> {
+    read_page(c, Ask::of(params)?, Reader::default()).await
+}
+
+/// What a caller asked for, checked.
+struct Ask {
+    limit: u32,
+    before: Option<i64>,
+    filters: Filters,
+}
+
+impl Ask {
+    fn of(params: &AuditEventParams) -> Result<Self, ApiError> {
+        let limit = params.limit.unwrap_or(DEFAULT_PAGE_LIMIT);
+        if limit == 0 || limit > WHOLE_PAGE {
+            return Err(ApiError::validation(format!(
+                "`limit` must be between 1 and {WHOLE_PAGE}"
+            )));
+        }
+        let before = params
+            .cursor
+            .as_deref()
+            .map(|c| decode_cursor(c).ok_or_else(|| ApiError::validation("`cursor` is not valid")))
+            .transpose()?;
+        Ok(Self {
+            limit,
+            before,
+            filters: params.filters()?,
+        })
+    }
+}
+
+/// Which events the reader may see. The default is all of them.
+#[derive(Default)]
+struct Reader {
+    restricted: bool,
+    user: Option<Uuid>,
+    visible: Option<Vec<Uuid>>,
+    own_agents: Vec<String>,
+}
+
+async fn read_page(
+    c: &mut PgConnection,
+    ask: Ask,
+    reader: Reader,
+) -> Result<AuditEventPage, ApiError> {
+    let Ask {
+        limit,
+        before,
+        filters: f,
+    } = ask;
+    // Filters name rows by public id; the ledger holds uuids.
+    let actors = to_ledger_refs(c, f.actors).await?;
+    let targets = to_ledger_refs(c, f.targets).await?;
+    // A session that names no row matches no event.
+    let sessions: Vec<Uuid> = to_ledger_ids(c, PublicKind::Session, f.sessions)
+        .await?
+        .iter()
+        .map(|id| Uuid::try_parse(id).unwrap_or(Uuid::nil()))
+        .collect();
+    let rows = sql::query(LIST_SQL)
+        .bind(before)
+        .bind(i64::from(limit) + 1)
+        .bind(f.kinds)
+        .bind(f.kind_prefixes)
+        .bind(actors)
+        .bind(f.actor_types)
+        .bind(targets)
+        .bind(f.results)
+        .bind(f.projects)
+        .bind(f.environments)
+        .bind(f.from)
+        .bind(f.to)
+        .bind(f.q)
+        .bind(reader.restricted)
+        .bind(reader.user)
+        .bind(reader.visible)
+        .bind(reader.own_agents)
+        .bind(sessions)
+        .bind(f.categories)
+        .bind(SECRETS_CODES)
+        .bind(GATEWAY_CODES)
+        .fetch_all(&mut *c)
+        .await?;
+    let mut items = all(&rows, event_from_row)?;
+    to_public(c, &mut items).await?;
+    let next = if items.len() > limit as usize {
+        items.truncate(limit as usize);
+        items.last().map(|e| encode_cursor(e.seq))
     } else {
         None
     };
-    Ok(Json(AuditEventPage { items: rows, next }))
+    Ok(AuditEventPage { items, next })
 }
 
 /// The newest signed checkpoint of the org's chain.

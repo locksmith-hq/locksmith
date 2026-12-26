@@ -174,7 +174,8 @@ pub enum Kind {
     #[serde(rename = "member.custom_role_changed")]
     MemberCustomRoleChanged,
     /// A member became an owner, an admin or a plain member (the ledger's `member.role_changed`). Every owner is told,
-    /// whatever the rules say. The payload names the member (`object_name`) and the role they have now (`reason`).
+    /// whatever the rules say. The payload names the member (`object_name`) and the role they have now (`reason`), or
+    /// `appointed` for an owner someone outside the workspace appointed (a paid build), which admins are told of too.
     #[serde(rename = "member.role_changed")]
     MemberRoleChanged,
     /// A user or a group got production access on a project (the ledger's `production_access.given`). Every owner is
@@ -976,6 +977,18 @@ pub fn describe(p: &Payload) -> Described {
             words(
                 title,
                 format!("{body} Activity has the details."),
+                Level::Action,
+                "Security",
+            )
+        }
+        Kind::MemberRoleChanged if p.reason.as_deref() == Some("appointed") => {
+            let member = p.object_name.as_deref().unwrap_or("A user");
+            words(
+                format!("{member} is now an owner"),
+                format!(
+                    "{who} appointed {member} from the main workspace. Owners can do everything in the workspace. \
+                     Activity has the reason."
+                ),
                 Level::Action,
                 "Security",
             )

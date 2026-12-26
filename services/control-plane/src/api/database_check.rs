@@ -12,8 +12,8 @@ use crate::app::AppState;
 use crate::audit;
 use crate::auth::OrgBinding;
 use crate::authz::Permission;
-use crate::database_check::{DatabaseAccount, Outcome};
-use crate::db::sql;
+use crate::database_check::{CheckError, DatabaseAccount, Outcome};
+use crate::db::{Database, sql};
 use crate::gateway_binding_spec as spec;
 use crate::problem::{ApiError, Kind};
 
@@ -82,7 +82,25 @@ pub async fn test(
             "testing a database needs the gateway, and none is set up (LOCKSMITH_GATEWAY_URL)",
         )
     })?;
-    let (reason, answer) = match checker.run(org.org_id, secret_id).await {
+    // In its own task: a caller who leaves while the gateway signs in does not take the audit event along.
+    let db = state.db().clone();
+    tokio::spawn(async move {
+        let outcome = checker.run(org.org_id, secret_id).await;
+        record(&db, org, binding_id, secret_id, outcome).await
+    })
+    .await
+    .map_err(|_| ApiError::bare(Kind::Internal))?
+}
+
+/// Records the test, then says what it found.
+async fn record(
+    db: &Database,
+    org: OrgBinding,
+    binding_id: Uuid,
+    secret_id: Uuid,
+    outcome: Result<Outcome, CheckError>,
+) -> Result<Json<DatabaseAccount>, ApiError> {
+    let (reason, answer) = match outcome {
         Ok(Outcome::Account(account)) => (None, Ok(Json(account))),
         Ok(Outcome::Failed(reason)) => {
             let message = refused(&reason);
@@ -92,7 +110,10 @@ pub async fn test(
             tracing::warn!(org_id = %org.org_id, error.type = e.reason(), "database user not tested");
             (
                 Some("gateway_unavailable".to_owned()),
-                Err(unanswered("Locksmith did not answer: try again")),
+                Err(ApiError::new(
+                    Kind::Unavailable,
+                    "Locksmith did not answer: try again",
+                )),
             )
         }
     };
@@ -100,16 +121,14 @@ pub async fn test(
         .map(|r| Text::parse(&r))
         .transpose()
         .map_err(|_| ApiError::bare(Kind::Internal))?;
-    state
-        .db()
-        .with_org(org, move |c| {
-            Box::pin(async move {
-                let event =
-                    audit::binding_tested(org.actor(), org.org_id, binding_id, secret_id, reason);
-                audit::append(c, org.org_id, &event).await?;
-                Ok::<_, ApiError>(())
-            })
+    db.with_org(org, move |c| {
+        Box::pin(async move {
+            let event =
+                audit::binding_tested(org.actor(), org.org_id, binding_id, secret_id, reason);
+            audit::append(c, org.org_id, &event).await?;
+            Ok::<_, ApiError>(())
         })
-        .await?;
+    })
+    .await?;
     answer
 }

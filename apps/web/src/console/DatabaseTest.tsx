@@ -10,6 +10,7 @@ import type { Binding } from "./pages/bindings-data";
 /** What the sample workspace shows in place of a real database's answer. */
 const SAMPLE: DatabaseAccount = {
   superuser: false,
+  become_superuser: false,
   create_role: false,
   create_db: false,
   bypass_rls: false,
@@ -27,7 +28,14 @@ export function verdict(a: DatabaseAccount, readOnly: boolean): { bad: boolean; 
     return {
       bad: true,
       lines: [
-        "This user is a superuser, so agents' queries are refused. Save a user with only the rights agents need.",
+        "This user is a superuser. The query_database tool refuses it, but an agent that connects another way can do anything on the server. Save a user with only the rights agents need.",
+      ],
+    };
+  if (a.become_superuser)
+    return {
+      bad: true,
+      lines: [
+        "This user can become a superuser, and agents' queries run. An agent can then do anything on the server. Save a user with only the rights agents need.",
       ],
     };
   const powers = [

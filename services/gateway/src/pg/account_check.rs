@@ -47,7 +47,8 @@ WITH mine AS (
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
 )
-SELECT (SELECT bool_or(rolsuper) FROM mine),
+SELECT (SELECT rolsuper FROM mine WHERE rolname = current_user),
+       (SELECT bool_or(rolsuper AND rolname <> current_user) FROM mine),
        (SELECT bool_or(rolcreaterole) FROM mine),
        (SELECT bool_or(rolcreatedb) FROM mine),
        (SELECT bool_or(rolbypassrls) FROM mine),
@@ -72,7 +73,10 @@ pub struct AccountCheckState {
 /// What the database user may do.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub struct Account {
+    /// Itself: being a member of a superuser role does not count, because `query_database` lets that user in.
     pub superuser: bool,
+    /// May switch to another role that is a superuser.
+    pub become_superuser: bool,
     /// May make users and change their rights.
     pub create_role: bool,
     pub create_db: bool,
@@ -189,18 +193,21 @@ fn account(row: &Row) -> Option<Account> {
     let count = |i| text(i)?.parse().ok();
     Some(Account {
         superuser: flag(0)?,
-        create_role: flag(1)?,
-        create_db: flag(2)?,
-        bypass_rls: flag(3)?,
-        replication: flag(4)?,
-        server_files: flag(5)?,
-        readable: count(6)?,
-        writable: count(7)?,
+        become_superuser: flag(1)?,
+        create_role: flag(2)?,
+        create_db: flag(3)?,
+        bypass_rls: flag(4)?,
+        replication: flag(5)?,
+        server_files: flag(6)?,
+        readable: count(7)?,
+        writable: count(8)?,
     })
 }
 
 fn slug(e: PgClientError) -> &'static str {
     const NO_SUCH_DATABASE: &str = "3D000";
+    /// `statement_timeout` ran out: the server has very many tables or roles.
+    const QUERY_CANCELED: &str = "57014";
     match e {
         PgClientError::Address => "address_refused",
         PgClientError::Unreachable => "unreachable",
@@ -208,6 +215,7 @@ fn slug(e: PgClientError) -> &'static str {
             "database_missing"
         }
         PgClientError::SignIn(_) => "sign_in_refused",
+        PgClientError::Statement(code) if code.as_str() == QUERY_CANCELED => "timeout",
         PgClientError::Statement(_) | PgClientError::Broken => "failed",
     }
 }

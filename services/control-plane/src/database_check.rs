@@ -23,8 +23,10 @@ const MAX_ANSWER: usize = 16 * 1024;
 /// What the saved user of a database may do, as the database says it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct DatabaseAccount {
-    /// Agents' queries are refused for a superuser.
+    /// The user is itself a superuser. The `query_database` tool refuses it.
     pub superuser: bool,
+    /// May switch to a role that is a superuser. The `query_database` tool does not refuse it.
+    pub become_superuser: bool,
     /// May make users and change their rights.
     pub create_role: bool,
     /// May make databases.
@@ -189,8 +191,8 @@ mod tests {
     const ORG: Uuid = Uuid::from_u128(0x0198_c0de_0000_7000_8000_0000_0000_0002);
 
     fn account() -> serde_json::Value {
-        json!({ "superuser": false, "create_role": false, "create_db": false, "bypass_rls": false,
-                "replication": false, "server_files": false, "readable": 3, "writable": 0 })
+        json!({ "superuser": false, "become_superuser": false, "create_role": false, "create_db": false,
+                "bypass_rls": false, "replication": false, "server_files": false, "readable": 3, "writable": 0 })
     }
 
     async fn answered(status: u16, body: serde_json::Value) -> Result<Outcome, CheckError> {

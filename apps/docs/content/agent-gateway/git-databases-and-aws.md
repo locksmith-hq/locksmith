@@ -67,7 +67,8 @@ password is taken from the URL: the binding says which server, database and user
   all.
 - What an agent may read and change is what the database user may. Save one user that only reads, and another for the
   agents that also write.
-- Agents can't query with a superuser, which could reach the server's own files and programs.
+- `query_database` refuses a superuser, which could reach the server's own files and programs. It doesn't refuse a user
+  who may switch to a superuser role, so don't save one: **Test user** warns about it.
 - A query may run for 30 seconds and answers with at most 1,000 rows or 1 MB. `COPY` to or from the client is refused.
 - The audit log shows each query as a database session: who, which database, when and how long. It does not hold the SQL
   text.

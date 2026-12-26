@@ -6913,6 +6913,8 @@ export interface components {
         };
         /** @description What the saved user of a database may do, as the database says it. */
         DatabaseAccount: {
+            /** @description May switch to a role that is a superuser. The `query_database` tool does not refuse it. */
+            become_superuser: boolean;
             /** @description Row-level security does not hold it back. */
             bypass_rls: boolean;
             /** @description May make databases. */
@@ -6927,7 +6929,7 @@ export interface components {
             replication: boolean;
             /** @description May read or write the server's files or run its programs. */
             server_files: boolean;
-            /** @description Agents' queries are refused for a superuser. */
+            /** @description The user is itself a superuser. The `query_database` tool refuses it. */
             superuser: boolean;
             /**
              * Format: int64

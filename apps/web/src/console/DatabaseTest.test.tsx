@@ -16,6 +16,7 @@ afterEach(cleanup);
 
 const reader: DatabaseAccount = {
   superuser: false,
+  become_superuser: false,
   create_role: false,
   create_db: false,
   bypass_rls: false,
@@ -57,10 +58,13 @@ test("a refusal says what to check, and the next test replaces it", async () => 
 });
 
 test("a user with too many rights is called out", () => {
-  expect(verdict({ ...reader, superuser: true, writable: 9 }, false)).toEqual({
-    bad: true,
-    lines: ["This user is a superuser, so agents' queries are refused. Save a user with only the rights agents need."],
-  });
+  const root = verdict({ ...reader, superuser: true, become_superuser: true, writable: 9 }, false);
+  expect(root.bad).toBe(true);
+  expect(root.lines).toEqual([expect.stringMatching(/is a superuser. The query_database tool refuses it, but/)]);
+  // Its queries are not refused, so the page must not say so.
+  const deputy = verdict({ ...reader, become_superuser: true }, true);
+  expect(deputy.bad).toBe(true);
+  expect(deputy.lines).toEqual([expect.stringMatching(/can become a superuser, and agents' queries run/)]);
   expect(verdict(reader, true).bad).toBe(false);
   // A user that writes is wrong only where agents should only read.
   expect(verdict({ ...reader, writable: 1200 }, false)).toEqual({

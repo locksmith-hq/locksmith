@@ -118,6 +118,7 @@ async fn it_says_what_each_user_may_do() {
     let role = |name: &str| format!("{name}_{}", pg.database);
     let (reader, column, writer, boss) =
         (role("reader"), role("col"), role("writer"), role("boss"));
+    let (root, deputy) = (role("root"), role("deputy"));
     let login = format!("LOGIN PASSWORD '{PASSWORD}'");
     admin
         .run(&format!(
@@ -126,12 +127,14 @@ async fn it_says_what_each_user_may_do() {
              CREATE ROLE {reader} {login}; GRANT SELECT ON a, b TO {reader};
              CREATE ROLE {column} {login}; GRANT SELECT (x), UPDATE (y) ON a TO {column};
              CREATE ROLE {writer} {login} CREATEDB; ALTER TABLE b OWNER TO {writer};
-             CREATE ROLE {boss} {login} NOINHERIT; GRANT {writer}, pg_read_server_files TO {boss}"
+             CREATE ROLE {boss} {login} NOINHERIT; GRANT {writer}, pg_read_server_files TO {boss};
+             CREATE ROLE {root} {login} SUPERUSER; CREATE ROLE {deputy} {login}; GRANT {root} TO {deputy}"
         ))
         .await
         .unwrap();
     let plain = || Account {
         superuser: false,
+        become_superuser: false,
         create_role: false,
         create_db: false,
         bypass_rls: false,
@@ -184,6 +187,17 @@ async fn it_says_what_each_user_may_do() {
         assert_eq!(checked.account.unwrap(), expected, "{user}");
     }
 
+    // A superuser is refused by `query_database`; one who may only become a superuser is not, so the two differ.
+    for (user, expected) in [(&root, (true, false)), (&deputy, (false, true))] {
+        let app = app("127.0.0.1", pg.port, &pg.database, user, &hosts()).await;
+        let account = call(app, SECRET, TOKEN).await.1.unwrap().account.unwrap();
+        // A superuser counts as a member of every role, and this server has other superusers.
+        let become_superuser = account.become_superuser && !account.superuser;
+        assert_eq!((account.superuser, become_superuser), expected, "{user}");
+        assert!(account.server_files || user == &deputy);
+        assert_eq!((account.readable, account.writable), (3, 3), "{user}");
+    }
+
     let missing = app("127.0.0.1", pg.port, "no_such_db", &reader, &hosts()).await;
     assert_eq!(error(missing, SECRET).await, "database_missing");
     let nobody = app("127.0.0.1", pg.port, &pg.database, "nobody_here", &hosts()).await;
@@ -191,10 +205,15 @@ async fn it_says_what_each_user_may_do() {
     let nowhere = app("127.0.0.1", 1, &pg.database, &reader, &hosts()).await;
     assert_eq!(error(nowhere, SECRET).await, "unreachable");
 
+    // The server stopped a slow statement: it did answer as PostgreSQL does.
+    let slow = "BEGIN; SET LOCAL statement_timeout = 1; SELECT pg_sleep(5)";
+    assert_eq!(admin.run(slow).await.map_err(slug).err(), Some("timeout"));
+
     admin
         .run(&format!(
-            "ALTER TABLE b OWNER TO CURRENT_USER;
-             DROP OWNED BY {reader}, {column}, {writer}, {boss}; DROP ROLE {boss}, {reader}, {column}, {writer}"
+            "ROLLBACK; ALTER TABLE b OWNER TO CURRENT_USER;
+             DROP OWNED BY {reader}, {column}, {writer}, {boss}; DROP ROLE {boss}, {reader}, {column}, {writer};
+             DROP ROLE {deputy}, {root}"
         ))
         .await
         .unwrap();

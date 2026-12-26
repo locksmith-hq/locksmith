@@ -3766,6 +3766,10 @@
       "DatabaseAccount": {
         "description": "What the saved user of a database may do, as the database says it.",
         "properties": {
+          "become_superuser": {
+            "description": "May switch to a role that is a superuser. The `query_database` tool does not refuse it.",
+            "type": "boolean"
+          },
           "bypass_rls": {
             "description": "Row-level security does not hold it back.",
             "type": "boolean"
@@ -3792,7 +3796,7 @@
             "type": "boolean"
           },
           "superuser": {
-            "description": "Agents' queries are refused for a superuser.",
+            "description": "The user is itself a superuser. The `query_database` tool refuses it.",
             "type": "boolean"
           },
           "writable": {
@@ -3804,6 +3808,7 @@
         },
         "required": [
           "superuser",
+          "become_superuser",
           "create_role",
           "create_db",
           "bypass_rls",

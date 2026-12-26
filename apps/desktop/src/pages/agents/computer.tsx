@@ -58,15 +58,15 @@ function statusOf(a: Agent): Status {
       };
     case "hooks_off":
       return {
-        badge: "Can read secrets",
+        badge: "Unprotected",
         variant: "destructive",
-        help: `Hooks are switched off in the settings of ${a.name}. Switch them on to keep it away from secret files.`,
+        help: `Hooks are switched off in the settings of ${a.name}, so it can read secret files. Switch them on to stop that.`,
       };
     case "no":
       return {
-        badge: "Can read secrets",
+        badge: "Unprotected",
         variant: "destructive",
-        help: `${a.name} has no working Locksmith hook, so nothing keeps it away from secret files.`,
+        help: `${a.name} has no working Locksmith hook, so it can read secret files.`,
       };
     case "unconfirmed":
       return {

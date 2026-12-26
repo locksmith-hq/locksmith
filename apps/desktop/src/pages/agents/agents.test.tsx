@@ -88,7 +88,7 @@ test("says what is missing, and counts only what the user can do something about
   );
   expect(await row("Gemini CLI")).toHaveTextContent("Hooks are switched off");
   expect(await row("Kiro")).toHaveTextContent("Not verified");
-  expect(await row("Cursor")).toHaveTextContent("Can read secrets");
+  expect(await row("Cursor")).toHaveTextContent("Unprotected");
   expect(await row("Cursor")).toHaveTextContent("~/.cursor/hooks.json: it is not valid JSON");
   const needsYou = screen.getByRole("region", { name: "Needs you" });
   expect(within(needsYou).getAllByRole("listitem")).toHaveLength(3);

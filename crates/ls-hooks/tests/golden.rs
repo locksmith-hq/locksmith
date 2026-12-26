@@ -75,5 +75,5 @@ fn golden() {
         }
     }
     let _ = std::fs::remove_dir_all(&cwd);
-    assert!(n >= 89, "only {n} golden cases ran");
+    assert!(n >= 98, "only {n} golden cases ran");
 }

@@ -1,0 +1,14 @@
+{
+  "session_id": "s1",
+  "cwd": "__CWD__",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "mcp__shell__exec",
+  "tool_input": {
+    "args": {
+      "cmd": [
+        "cat",
+        ".env"
+      ]
+    }
+  }
+}

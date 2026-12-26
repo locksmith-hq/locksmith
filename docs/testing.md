@@ -22,6 +22,7 @@ One row per component directory. `just test <name>` runs the row's test command,
 | `crates/ls-flows` | Rust lib + bin | `just test ls-flows` | no | `just test-rust` | Critical flows: registry, failure events, counter; guards the generated Grafana rules (`cargo run -p ls-flows --bin flow-rules` regenerates) |
 | `crates/ls-http` | Rust lib | `just test ls-http` | no | `just test-rust` | Shared outbound TLS client policy |
 | `crates/ls-hooks` | Rust lib | `just test ls-hooks` | no | `just test-rust` |  |
+| `crates/ls-secret-files` | Rust lib | `just test ls-secret-files` | no | `just test-rust` | The one list of files that hold secrets; a new place is one line |
 | `crates/ls-mcp-server` | Rust lib | `just test ls-mcp-server` | no | `just test-rust` | Shared Hub and Agent MCP tool registry, switch check and no-value schema test |
 | `crates/ls-ipc` | Rust lib | `just test ls-ipc` | no | `just test-rust` |  |
 | `crates/ls-pki` | Rust lib | `just test ls-pki` | no | `just test-rust` | Certificate authority engine: post-quantum (ML-DSA) and composite certificates, CSRs, revocation lists; OpenSSL interop tests are `--ignored` and need OpenSSL 3.5+ in `LS_PKI_OPENSSL` |

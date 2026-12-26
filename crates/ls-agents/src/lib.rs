@@ -61,7 +61,10 @@ impl Protection {
     }
 }
 
-const CLAUDE_MATCHER: &str = "Bash|Read|Edit|MultiEdit|Grep|Glob";
+/// With `.*` in it Claude Code reads this as a regular expression, which matches anywhere in a name unless anchored.
+const CLAUDE_MATCHER: &str = "^(Bash|Read|Edit|MultiEdit|Grep|Glob|mcp__.*)$";
+/// The one written before MCP tools were judged.
+const CLAUDE_MATCHER_WAS: &str = "Bash|Read|Edit|MultiEdit|Grep|Glob";
 const CODEX_MATCHER: &str = "^Bash$";
 const MISSING: &str = "Locksmith hook unavailable: run smith doctor";
 
@@ -225,7 +228,12 @@ fn json_entry(a: Agent, event: &str, command: &str) -> Value {
         // OpenCode has no JSON config; `opencode_plugin` builds its plugin file.
         Agent::OpenCode => json!({"command": command}),
         _ => {
-            let hooks = json!([{"type": "command", "command": command, "timeout": 10}]);
+            let mut hook = json!({"type": "command", "command": command, "timeout": 10});
+            if a == Agent::ClaudeCode {
+                // A hook that crashes or hangs stops the call. Older versions than 2.1.295 ignore the key.
+                hook["onFailure"] = "block".into();
+            }
+            let hooks = json!([hook]);
             if event == "PreToolUse" {
                 let matcher = if a == Agent::Codex {
                     CODEX_MATCHER
@@ -317,6 +325,18 @@ pub fn hooks_json(a: Agent) -> Value {
     }
 }
 
+/// The Claude Code entry as it was written before it covered MCP tools and failures. One the user changed is left alone.
+fn before(want: &Value) -> Value {
+    let mut was = want.clone();
+    if let Some(m) = was.get_mut("matcher") {
+        *m = CLAUDE_MATCHER_WAS.into();
+    }
+    if let Some(hook) = was["hooks"][0].as_object_mut() {
+        hook.remove("onFailure");
+    }
+    was
+}
+
 /// Idempotent merge of our hooks into an agent config. Other settings and hooks are kept;
 /// text is returned unchanged when everything is already present. Errors on unparsable input
 /// rather than overwriting it. (JSON key order may change; TOML is appended to, so comments stay.)
@@ -359,8 +379,14 @@ pub fn merge_hooks(a: Agent, existing: Option<&str>) -> Result<String, String> {
             .or_insert_with(|| json!([]))
             .as_array_mut()
             .ok_or_else(|| format!("`hooks.{e}` is not an array"))?;
-        if !list.iter().any(|x| x.to_string().contains(&marker(a, e))) {
-            list.push(json_entry(a, e, &wrapper(a, e)));
+        let want = json_entry(a, e, &wrapper(a, e));
+        if a == Agent::ClaudeCode
+            && let Some(old) = list.iter_mut().find(|x| **x == before(&want))
+        {
+            *old = want;
+            changed = true;
+        } else if !list.iter().any(|x| x.to_string().contains(&marker(a, e))) {
+            list.push(want);
             changed = true;
         }
     }
@@ -1043,6 +1069,26 @@ mod tests {
         );
         assert!(merge_hooks(Agent::ClaudeCode, Some("{oops")).is_err());
         assert!(merge_hooks(Agent::Codex, Some("= =")).is_err());
+    }
+
+    #[test]
+    fn an_older_claude_code_hook_is_brought_up_to_date() {
+        let new = merge_hooks(Agent::ClaudeCode, None).unwrap();
+        assert!(new.contains("mcp__") && new.contains("\"onFailure\": \"block\""));
+        let mut old: Value = serde_json::from_str(&new).unwrap();
+        for e in ["PreToolUse", "UserPromptSubmit"] {
+            old["hooks"][e][0] = before(&old["hooks"][e][0]);
+        }
+        let old = old.to_string();
+        assert!(!old.contains("mcp__") && !old.contains("onFailure"));
+        assert_eq!(merge_hooks(Agent::ClaudeCode, Some(&old)).unwrap(), new);
+        // One the user changed stays theirs.
+        let theirs = old.replace("\"timeout\":10", "\"timeout\":30");
+        assert_ne!(theirs, old);
+        assert_eq!(
+            merge_hooks(Agent::ClaudeCode, Some(&theirs)).unwrap(),
+            theirs
+        );
     }
 
     #[test]

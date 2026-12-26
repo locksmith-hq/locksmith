@@ -45,8 +45,8 @@ test("denies, and a refused approval keeps the request with the reason", async (
   page();
   fireEvent.click(await screen.findByRole("button", { name: "Approve export" }));
   expect(await screen.findByText(/^Only the user who asked/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Deny" }));
-  expect(await screen.findByText("Export denied")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+  expect(await screen.findByText("Export declined")).toBeTruthy();
   expect(api.decideWorkspaceExport).toHaveBeenLastCalledWith("wex_1", false);
 });
 

@@ -69,14 +69,14 @@ test("a call an owner's or admin's limit holds can only be refused by the agent'
   render(<Approvals say={vi.fn()} load={async () => [row({ can_approve: false })]} />);
   await waitFor(() => expect(screen.getByText(/An owner or admin set this limit/)).toBeTruthy());
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Decline" })).toBeTruthy();
 });
 
 test("a call sent to chosen approvers says so to the agent's own user, who can still refuse it", async () => {
   render(<Approvals say={vi.fn()} load={async () => [row({ can_approve: false, chosen_approvers: true })]} />);
   await waitFor(() => expect(screen.getByText(/This environment's approvers, or an owner or admin/)).toBeTruthy());
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Decline" })).toBeTruthy();
 });
 
 test("a call that needs several approvals says how many it has, and is approved once", async () => {

@@ -38,7 +38,7 @@ type State = AgentApproval["state"];
 const STATE: Record<State, string> = {
   open: "Pending approval",
   approved: "Approved",
-  denied: "Denied",
+  denied: "Declined",
   expired: "Not answered",
   withdrawn: "Withdrawn",
 };
@@ -282,7 +282,7 @@ export function Approvals({
             <Dropdown aria-label="State" value={state} onChange={(v) => setState(v as State | "all")}>
               <Option value="open">Pending approval</Option>
               <Option value="approved">Approved</Option>
-              <Option value="denied">Denied</Option>
+              <Option value="denied">Declined</Option>
               <Option value="expired">Not answered</Option>
               <Option value="all">All</Option>
             </Dropdown>
@@ -337,7 +337,7 @@ export function Approvals({
                       type="button"
                       onClick={() => setDeciding({ a, approve: false })}
                     >
-                      Deny
+                      Decline
                     </Button>
                   </span>
                 )}
@@ -752,7 +752,7 @@ function Decide({
           Cancel
         </Button>
         <Button type="button" variant={approve ? "default" : "destructive"} disabled={busy} onClick={() => void go()}>
-          {approve ? "Approve" : "Deny"}
+          {approve ? "Approve" : "Decline"}
         </Button>
       </ModalFooter>
     </Modal>

@@ -162,9 +162,8 @@ test("a key that cannot be moved is removed only after the user agrees", async (
   found = report(KEY, { ...PEM, removes: 5 });
   act(() => show(found));
   render(<Page />);
-  const button = await screen.findByRole("button", { name: "Remove from file" });
   const ask = async () => {
-    await userEvent.click(button);
+    await userEvent.click(await screen.findByRole("button", { name: "Remove from file" }));
     return within(await screen.findByRole("alertdialog", { name: "Remove the key from ~/dev.pem?" }));
   };
   let dialog = await ask();
@@ -174,15 +173,18 @@ test("a key that cannot be moved is removed only after the user agrees", async (
 
   refuse["plugin:findings|remove_key"] = "The file changed since the scan. Look at the finding again.";
   dialog = await ask();
+  found = report(KEY, { ...PEM, id: 9, line: 2, removes: 5 });
   await userEvent.click(dialog.getByRole("button", { name: "Remove key" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("The file changed since the scan.");
-  expect(screen.getByText("~/dev.pem, line 1")).toBeVisible();
+  // The finding as its file is now, which can be tried again.
+  expect(await screen.findByText("~/dev.pem, line 2")).toBeVisible();
+  expect(screen.queryByText("~/dev.pem, line 1")).toBeNull();
 
   delete refuse["plugin:findings|remove_key"];
   dialog = await ask();
   await userEvent.click(dialog.getByRole("button", { name: "Remove key" }));
-  await waitFor(() => expect(screen.queryByText("~/dev.pem, line 1")).toBeNull());
-  expect(calls).toContainEqual(["plugin:findings|remove_key", { id: 8 }]);
+  await waitFor(() => expect(screen.queryByText("~/dev.pem, line 2")).toBeNull());
+  expect(calls).toContainEqual(["plugin:findings|remove_key", { id: 9 }]);
   expect(screen.getByText("~/code/acme-api/.env.staging, line 4")).toBeVisible();
 });
 

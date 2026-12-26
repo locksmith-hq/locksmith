@@ -30,17 +30,21 @@ function KindTile({ rule }: { rule: string }) {
   );
 }
 
+// The list may be scrolled when a message appears above it.
+const intoView = (e: HTMLElement | null) => e?.scrollIntoView?.({ block: "center" });
+
 export function Page() {
   const { report, error, scanning } = useFindings();
   const [moving, setMoving] = useState<Finding>();
   const [removing, setRemoving] = useState<Finding>();
   const [failed, setFailed] = useState<{ id: number; why: string }>();
-  // What fails is said beside its finding.
+  // What fails is said beside its finding, or above the list when its file changed and was read again.
   const run = async (id: number, action: (id: number) => Promise<void>) => {
     setFailed(undefined);
     try {
       await action(id);
     } catch (e) {
+      await scan(false);
       setFailed({ id, why: messageOf(e) });
     }
   };
@@ -56,7 +60,15 @@ export function Page() {
             </>
           )}
         </p>
-        <Button type="button" variant="outline" disabled={scanning} onClick={() => void scan(true)}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={scanning}
+          onClick={() => {
+            setFailed(undefined);
+            void scan(true);
+          }}
+        >
           {scanning && <Spinner />}
           Scan again
         </Button>
@@ -64,6 +76,11 @@ export function Page() {
       {error && (
         <Alert variant="destructive" className="mb-4">
           <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      {failed && !report?.findings.some((f) => f.id === failed.id) && (
+        <Alert variant="destructive" className="mb-4" ref={intoView}>
+          <AlertDescription>{failed.why}</AlertDescription>
         </Alert>
       )}
       {report && !report.findings.length && (

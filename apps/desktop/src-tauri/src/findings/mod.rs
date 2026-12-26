@@ -3,7 +3,7 @@
 //!
 //! A key is read here, sealed and sent, and its memory is wiped. The window learns the file, the line and the kind of
 //! key, never the key, and names a finding by its number: it cannot name a file. A file is changed only after the
-//! workspace has the key.
+//! workspace has the key, or when the user says to remove one that cannot be moved.
 
 mod place;
 mod scan;
@@ -31,7 +31,9 @@ const FRESH: Duration = Duration::from_secs(12 * 60 * 60);
 
 pub fn init() -> TauriPlugin<Wry> {
     Builder::new("findings")
-        .invoke_handler(tauri::generate_handler![found, move_key])
+        .invoke_handler(tauri::generate_handler![
+            found, move_key, remove_key, open_file
+        ])
         .setup(|app, _| {
             app.manage(Arc::new(Findings::default()));
             Ok(())
@@ -88,8 +90,10 @@ struct Shown {
     ignore: Option<Hide>,
     /// The repository's folder.
     repository: Option<String>,
-    /// What moving it does; none when the user has to take it out by hand.
+    /// What moving it does; none when it cannot be moved.
     change: Option<Change>,
+    /// How many lines the key is on, when it cannot be moved but can be removed.
+    removes: Option<usize>,
 }
 
 /// A line to add to a `.locksmithignore`.
@@ -174,7 +178,18 @@ impl Scan {
         }
     }
 
-    fn move_key(&mut self, session: &Session, id: u64, to: &Target) -> Result<Outcome> {
+    /// The file of finding `id`, if it is still there.
+    fn file(&self, id: u64) -> Result<&Path> {
+        self.findings
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| f.path.as_path())
+            .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
+            .ok_or_else(|| err(Kind::BadRequest, "The file is no longer there. Scan again."))
+    }
+
+    /// A finding as its file is now, not as it was at the scan. When it changed, the file is read again and it fails.
+    fn current(&mut self, id: u64) -> Result<(File, Zeroizing<Vec<u8>>, Key)> {
         let changed = || {
             err(
                 Kind::BadRequest,
@@ -190,21 +205,43 @@ impl Scan {
             path: f.path.clone(),
             root: f.root.as_path().into(),
         };
-        // The file as it is now, not as it was at the scan.
-        let data = scan::read(&file.path);
-        let same = data
-            .as_deref()
-            .is_some_and(|d| scan::keys(&file, d).contains(&f.key));
-        let (Some(data), Some(place), true) = (data, &f.key.place, same) else {
-            self.look(&file);
-            return Err(changed());
-        };
+        let key = f.key.clone();
+        match scan::read(&file.path) {
+            Some(data) if scan::keys(&file, &data).contains(&key) => Ok((file, data, key)),
+            _ => {
+                self.look(&file);
+                Err(changed())
+            }
+        }
+    }
+
+    /// Takes a key out of its file for good.
+    fn remove_key(&mut self, id: u64) -> Result<()> {
+        let (file, data, key) = self.current(id)?;
+        let only = key
+            .only
+            .ok_or_else(|| err(Kind::BadRequest, "Remove this key from the file yourself."))?;
+        remove(&file.path, &data, only).map_err(|_| {
+            err(
+                Kind::Unavailable,
+                "The file could not be changed. Remove the key from it yourself.",
+            )
+        })?;
+        self.look(&file);
+        Ok(())
+    }
+
+    fn move_key(&mut self, session: &Session, id: u64, to: &Target) -> Result<Outcome> {
+        let (file, data, key) = self.current(id)?;
+        let place = key
+            .place
+            .ok_or_else(|| err(Kind::BadRequest, "This key cannot be moved from its file."))?;
         let value = SecretBytes::new(data[place.value.clone()].to_vec());
         let saved = workspace::save(session, to, &value)?;
         drop(value);
         let outcome = match saved {
             Saved::WaitsForApproval => Outcome::WaitsForApproval,
-            Saved::Now if remove(&file.path, &data, place.cut.clone()).is_ok() => Outcome::Moved,
+            Saved::Now if remove(&file.path, &data, place.cut).is_ok() => Outcome::Moved,
             Saved::Now => Outcome::StillInFile,
         };
         self.look(&file);
@@ -249,6 +286,7 @@ impl Finding {
                 before: p.before.clone(),
                 after: p.after.clone(),
             }),
+            removes: self.key.only.as_ref().map(|_| self.key.lines),
         }
     }
 }
@@ -278,6 +316,22 @@ fn remove(path: &Path, data: &[u8], cut: std::ops::Range<usize>) -> std::io::Res
         let _ = std::fs::remove_file(&beside);
     }
     written
+}
+
+/// Opens a file in the user's text editor. macOS has no app for a name like `.env`, so it is told to use the editor.
+fn edit(path: &Path) -> std::io::Result<()> {
+    if cfg!(target_os = "macos") {
+        let done = std::process::Command::new("/usr/bin/open")
+            .arg("-t")
+            .arg(path)
+            .status()?;
+        return if done.success() {
+            Ok(())
+        } else {
+            Err(std::io::ErrorKind::Other.into())
+        };
+    }
+    open::that_detached(path)
 }
 
 fn home(app: &AppHandle) -> Result<PathBuf> {
@@ -327,6 +381,30 @@ async fn move_key(
             outcome,
             report: scan.report(&home),
         })
+    })
+    .await
+}
+
+/// Opens the file of finding `id` in the user's text editor.
+#[tauri::command]
+async fn open_file(state: State<'_, Arc<Findings>>, id: u64) -> Result<()> {
+    let state = state.inner().clone();
+    crate::blocking(move || {
+        let scan = state.0.lock().unwrap_or_else(PoisonError::into_inner);
+        edit(scan.file(id)?).map_err(|_| err(Kind::Unavailable, "The file could not be opened."))
+    })
+    .await
+}
+
+/// Takes the key of finding `id` out of its file. No copy is kept, so the window asks the user first.
+#[tauri::command]
+async fn remove_key(app: AppHandle, state: State<'_, Arc<Findings>>, id: u64) -> Result<Report> {
+    let state = state.inner().clone();
+    let home = home(&app)?;
+    crate::blocking(move || {
+        let mut scan = state.0.lock().unwrap_or_else(PoisonError::into_inner);
+        scan.remove_key(id)?;
+        Ok(scan.report(&home))
     })
     .await
 }

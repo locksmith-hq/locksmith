@@ -409,6 +409,56 @@ fn a_file_changed_since_the_scan_is_read_again_and_not_touched() {
 }
 
 #[test]
+fn a_key_that_cannot_be_moved_is_removed_and_the_rest_of_the_file_stays() {
+    let home = Home::new();
+    let edge = |s: &str| format!("-----{s} RSA {}-----", "PRIVATE KEY");
+    let body = "MIIEowIBAAKCAQEA0Zt7kQ2mLw9Rb4XcV8tY1pNd3sF6gH5j\n".repeat(3);
+    let pem = format!("before\n{}\n{body}{}\nafter\n", edge("BEGIN"), edge("END"));
+    home.write("a/dev.pem", &pem);
+    home.write("a/.env", &format!("STRIPE={}\n", stripe()));
+    let mut scan = home.scan();
+    let shown = scan.report(&home.0).findings;
+    assert_eq!([shown[0].removes, shown[1].removes], [None, Some(5)]);
+    assert!(shown[1].change.is_none());
+    let json = serde_json::to_string(&shown).unwrap();
+    assert!(!json.contains("MIIE"), "{json}");
+
+    // One that can be moved is not deleted.
+    assert_eq!(
+        scan.remove_key(shown[0].id).unwrap_err().kind,
+        Kind::BadRequest
+    );
+    let (server, _) = workspace();
+    let e = scan
+        .move_key(&server.signed_in(), shown[1].id, &target("K"))
+        .unwrap_err();
+    assert!(e.message.contains("cannot be moved"), "{}", e.message);
+
+    home.write("a/dev.pem", &format!("new\n{pem}"));
+    let e = scan.remove_key(shown[1].id).unwrap_err();
+    assert!(e.message.contains("changed since the scan"));
+    assert_eq!(home.read("a/dev.pem"), format!("new\n{pem}"));
+
+    let id = scan.findings[1].id;
+    scan.remove_key(id).unwrap();
+    assert_eq!(home.read("a/dev.pem"), "new\nbefore\nafter\n");
+    assert_eq!(scan.findings.len(), 1);
+}
+
+#[test]
+fn only_the_file_of_a_finding_can_be_opened_and_only_while_it_is_there() {
+    let (home, _) = one_key();
+    let scan = home.scan();
+    let id = scan.findings[0].id;
+    let path = home.0.join("shop/.env");
+    assert_eq!(scan.file(id).unwrap(), path);
+    assert_eq!(scan.file(id + 1).unwrap_err().kind, Kind::BadRequest);
+    std::fs::remove_file(&path).unwrap();
+    let e = scan.file(id).unwrap_err();
+    assert!(e.message.contains("no longer there"), "{}", e.message);
+}
+
+#[test]
 fn a_file_written_during_the_move_keeps_what_was_written() {
     let (home, text) = one_key();
     let path = home.0.join("shop/.env");

@@ -2,19 +2,24 @@ import { useState } from "react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@locksmith-hq/ui/accordion";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
+import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@locksmith-hq/ui/item";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
+import { messageOf } from "../../lib/bridge";
 import { Details } from "./Details";
 import { kindOf, lookOf } from "./kind";
 import { MoveKey } from "./MoveKey";
-import { scan, useFindings, type Finding } from "./store";
+import { openFile, removeKey, scan, useFindings, type Finding } from "./store";
 
 export const useCount = (): number | undefined => useFindings().report?.findings.length;
 
 const list = new Intl.ListFormat("en");
+
+const linesOf = ({ line, removes }: Finding) =>
+  removes && removes > 1 ? `lines ${line} to ${line + removes - 1}` : `line ${line}`;
 
 function KindTile({ rule }: { rule: string }) {
   const { icon: Icon, color, tile } = lookOf(rule);
@@ -28,6 +33,17 @@ function KindTile({ rule }: { rule: string }) {
 export function Page() {
   const { report, error, scanning } = useFindings();
   const [moving, setMoving] = useState<Finding>();
+  const [removing, setRemoving] = useState<Finding>();
+  const [failed, setFailed] = useState<{ id: number; why: string }>();
+  // What fails is said beside its finding.
+  const run = async (id: number, action: (id: number) => Promise<void>) => {
+    setFailed(undefined);
+    try {
+      await action(id);
+    } catch (e) {
+      setFailed({ id, why: messageOf(e) });
+    }
+  };
   if (!report && !error) return <Loader label="Looking for keys in your files" />;
   return (
     <>
@@ -72,15 +88,27 @@ export function Page() {
                       </ItemContent>
                     </AccordionTrigger>
                     <ItemActions>
+                      <Button type="button" variant="ghost" size="sm" onClick={() => void run(f.id, openFile)}>
+                        Open file
+                      </Button>
                       {f.change ? (
                         <Button type="button" variant="outline" size="sm" onClick={() => setMoving(f)}>
                           Move to workspace
+                        </Button>
+                      ) : f.removes !== null ? (
+                        <Button type="button" variant="outline" size="sm" onClick={() => setRemoving(f)}>
+                          Remove from file
                         </Button>
                       ) : (
                         <span className="text-xs text-muted-foreground">Remove it by hand</span>
                       )}
                     </ItemActions>
                   </Item>
+                  {failed?.id === f.id && (
+                    <Alert variant="destructive" className="mx-4 mb-3 w-auto">
+                      <AlertDescription>{failed.why}</AlertDescription>
+                    </Alert>
+                  )}
                   {/* Its own height, so text that wraps in a narrower window is not cut off. */}
                   <AccordionContent className="h-auto pr-4 pb-4 pl-14.5 [&_p:not(:last-child)]:mb-0">
                     <Details finding={f} />
@@ -91,6 +119,18 @@ export function Page() {
           </ul>
         </Accordion>
       )}
+      <ConfirmDialog
+        open={!!removing}
+        onClose={() => setRemoving(undefined)}
+        onConfirm={() => removing && run(removing.id, removeKey)}
+        title={`Remove the key from ${removing?.file}?`}
+        confirmLabel="Remove key"
+        danger
+      >
+        {removing && `${kindOf(removing.rule)}, ${linesOf(removing)}.`} It is deleted for good and Locksmith keeps no
+        copy, so save it first if you still need it. The rest of the file stays as it is. Programs that read the key
+        from this file stop working.
+      </ConfirmDialog>
       {moving?.change && <MoveKey finding={moving} change={moving.change} onClose={() => setMoving(undefined)} />}
     </>
   );

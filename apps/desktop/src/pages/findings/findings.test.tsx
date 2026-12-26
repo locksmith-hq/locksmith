@@ -17,6 +17,7 @@ const KEY: Finding = {
   ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.staging stripe-live-key" },
   repository: "acme_api",
   change: { name: "STRIPE_KEY", before: "STRIPE_KEY=••••••••", after: null },
+  removes: null,
 };
 const PEM: Finding = {
   ...KEY,
@@ -70,6 +71,8 @@ beforeEach(() => {
       if (refuse[command]) throw { kind: "unavailable", message: refuse[command] };
       if (command === "plugin:findings|found") return found;
       if (command === "plugin:findings|move_key") return { outcome, report: report(PEM) };
+      if (command === "plugin:findings|remove_key") return report(KEY);
+      if (command === "plugin:findings|open_file") return undefined;
       const path = (args as { path: string }).path.split("?")[0]!;
       const body = answers[path];
       return body
@@ -111,7 +114,7 @@ test("a first scan that fails says why, and scanning again shows what is there",
   await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   const rows = within(await screen.findByRole("list", { name: "Findings" })).getAllByRole("listitem");
   expect(rows[0]).toHaveTextContent("~/code/acme-api/.env.staging, line 4Stripe live key");
-  expect(rows[1]).toHaveTextContent("~/dev.pem, line 1Private keyRemove it by hand");
+  expect(rows[1]).toHaveTextContent("~/dev.pem, line 1Private keyOpen fileRemove it by hand");
   expect(screen.getByRole("status")).toHaveTextContent("2");
   expect(screen.queryByText("Your home folder could not be read.")).toBeNull();
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: true }]);
@@ -140,6 +143,47 @@ test("a finding opens to show what is known about it, and closes again", async (
   await userEvent.click(row);
   expect(row).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByText("acme_api")).toBeNull();
+});
+
+test("a finding's file opens, and one that cannot says why beside it", async () => {
+  act(() => show(found));
+  render(<Page />);
+  const row = within((await screen.findAllByRole("listitem"))[1]!);
+  refuse["plugin:findings|open_file"] = "The file is no longer there. Scan again.";
+  await userEvent.click(row.getByRole("button", { name: "Open file" }));
+  expect(await row.findByRole("alert")).toHaveTextContent("The file is no longer there. Scan again.");
+  expect(calls).toContainEqual(["plugin:findings|open_file", { id: 8 }]);
+  delete refuse["plugin:findings|open_file"];
+  await userEvent.click(row.getByRole("button", { name: "Open file" }));
+  await waitFor(() => expect(row.queryByRole("alert")).toBeNull());
+});
+
+test("a key that cannot be moved is removed only after the user agrees", async () => {
+  found = report(KEY, { ...PEM, removes: 5 });
+  act(() => show(found));
+  render(<Page />);
+  const button = await screen.findByRole("button", { name: "Remove from file" });
+  const ask = async () => {
+    await userEvent.click(button);
+    return within(await screen.findByRole("alertdialog", { name: "Remove the key from ~/dev.pem?" }));
+  };
+  let dialog = await ask();
+  expect(dialog.getByText(/^Private key, lines 1 to 5\..* keeps no copy/)).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(calls.map(([c]) => c)).not.toContain("plugin:findings|remove_key");
+
+  refuse["plugin:findings|remove_key"] = "The file changed since the scan. Look at the finding again.";
+  dialog = await ask();
+  await userEvent.click(dialog.getByRole("button", { name: "Remove key" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The file changed since the scan.");
+  expect(screen.getByText("~/dev.pem, line 1")).toBeVisible();
+
+  delete refuse["plugin:findings|remove_key"];
+  dialog = await ask();
+  await userEvent.click(dialog.getByRole("button", { name: "Remove key" }));
+  await waitFor(() => expect(screen.queryByText("~/dev.pem, line 1")).toBeNull());
+  expect(calls).toContainEqual(["plugin:findings|remove_key", { id: 8 }]);
+  expect(screen.getByText("~/code/acme-api/.env.staging, line 4")).toBeVisible();
 });
 
 test("a clean computer has no findings, and folders left out are named", async () => {

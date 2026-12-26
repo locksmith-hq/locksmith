@@ -25,7 +25,9 @@ export function Details({ finding: f }: { finding: Finding }) {
       <p>
         {f.change
           ? "Any program that can read this file can read the key. Move it to the workspace, then replace it with a new one."
-          : "Any program that can read this file can read the key. Taking it out could break the file, so remove it yourself, then replace it with a new one."}
+          : f.removes !== null
+            ? "Any program that can read this file can read the key. It cannot be moved from here, because that could break the file. Remove it, then replace it with a new one."
+            : "Any program that can read this file can read the key. Taking it out could break the file, so remove it yourself, then replace it with a new one."}
       </p>
       {f.ignore && (
         <div className="grid gap-1.5 text-muted-foreground">

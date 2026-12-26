@@ -634,7 +634,13 @@ fn inline_code_decision(name: &str, args: &[&str], cwd: &Path) -> Option<Decisio
         .position(|a| matches!(*a, "-c" | "-e" | "-p" | "-pe" | "--eval" | "--print"))?;
     let code = *args.get(flag + 1)?;
     for quoted in code.split(['"', '\'', '`']).skip(1).step_by(2) {
-        if let Some(t) = secret_targets(cwd, quoted).first() {
+        // `*` and `?` are mostly a pattern for text here, so one counts only when it is after secret files by name.
+        let named = if quoted.contains(['*', '?']) {
+            glob_may_hit_secret(quoted).then(|| quoted.to_owned())
+        } else {
+            secret_targets(cwd, quoted).into_iter().next()
+        };
+        if let Some(t) = named {
             return Some(deny(
                 "secret-file",
                 format!("this `{name}` code names {t}, which holds secrets"),

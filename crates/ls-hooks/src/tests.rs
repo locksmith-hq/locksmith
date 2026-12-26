@@ -147,6 +147,7 @@ python3 -c "print(open('.env').read())"
 node -e "console.log(require('fs').readFileSync('.env','utf8'))"
 python3 -c "import os; print(os.environ)"
 node -p process.env
+python3 -c "import glob; print([open(f).read() for f in glob.glob('.env*')])"
 find . -name '.env' -exec cat {} +
 find . -name '*.pem' -exec head -5 {} \;
 ln -s .env notes.txt
@@ -272,6 +273,8 @@ curl http://169.254.169.254/latest/meta-data/placement/region
 curl -X PUT http://169.254.169.254/latest/api/token
 python3 -c "import os; print(os.environ['HOME'])"
 python3 -c "print('hello')"
+python3 -c "import glob; print(glob.glob('*'))"
+node -e "console.log(s.match('.*'))"
 node -p "process.env.NODE_ENV"
 node -e "require('fs').readFileSync('package.json')"
 find . -name '*.pem' -exec ls -l {} \;

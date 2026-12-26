@@ -294,6 +294,8 @@ struct Keys<'k> {
     content: &'k [&'k str],
     /// Whether a string outside the shell keys may still be a command. False for tools whose inputs are often prose.
     any_may_run: bool,
+    /// Whether the tool may show a file: only then is a string outside the shell keys judged as a path.
+    shows_files: bool,
 }
 
 /// Keys of MCP tools that hold a command, and keys that hold text or a search, by common use: the tools themselves are
@@ -328,17 +330,16 @@ fn mcp_events(agent: &str, event: &str, v: &Value) -> Option<Vec<Event>> {
     let (_, tool) = field(v, "tool_name")?
         .strip_prefix("mcp__")?
         .rsplit_once("__")?;
-    // These return no file content.
-    if ["write", "delete", "list"]
-        .iter()
-        .any(|w| tool.starts_with(w))
-    {
-        return Some(Vec::new());
-    }
+    // By their name these return no file content. A command in their input runs all the same.
+    let shows_files = tool.contains("read")
+        || !["write", "delete", "list"]
+            .iter()
+            .any(|w| tool.starts_with(w));
     let keys = Keys {
         shell: MCP_SHELL,
         content: MCP_CONTENT,
         any_may_run: false,
+        shows_files,
     };
     let mut events = Vec::new();
     let input = v.get("tool_input").unwrap_or(&Value::Null);
@@ -381,10 +382,12 @@ fn input_events(
             }
         }
         Value::String(s) if !key.is_some_and(|key| k.content.contains(&key)) => {
-            out.push(Event::Arg {
-                arg: s.clone(),
-                cwd: cwd.to_path_buf(),
-            });
+            if k.shows_files {
+                out.push(Event::Arg {
+                    arg: s.clone(),
+                    cwd: cwd.to_path_buf(),
+                });
+            }
             if k.any_may_run {
                 out.push(Event::Shell {
                     command: s.clone(),
@@ -415,6 +418,7 @@ fn guarded_events(g: &Guard, name: &str, input: &Value, cwd: PathBuf) -> Option<
         shell: (g.shell)(name),
         content: (g.content)(name),
         any_may_run: !(g.shell)(name).is_empty(),
+        shows_files: true,
     };
     input_events(input, None, false, &keys, &cwd, &mut events);
     Some(events)

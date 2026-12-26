@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
-import { Check, FileKey2, TriangleAlert } from "lucide-react";
+import { Check, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import {
@@ -19,7 +19,7 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { messageOf } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import { readEnvironments, readProjects, readSecrets, type Environment, type Project } from "../secrets/reads";
-import { kindOf } from "./kind";
+import { kindOf, lookOf } from "./kind";
 import { moveKey, show, type Change, type Finding, type Outcome, type Report } from "./store";
 
 /** The project named like the repository, or the only one; else the user chooses. */
@@ -119,13 +119,14 @@ function Result({ done, file, onClose }: { done: Done; file: string; onClose: ()
 
 function Form(p: { finding: Finding; change: Change; onDone: (d: Done) => void; onBusy: (busy: boolean) => void }) {
   const { finding, change, onDone, onBusy } = p;
+  const { icon: Icon, color } = lookOf(finding.rule);
   const projects = useRead(readProjects, []);
   const [pickedProject, setProject] = useState("");
   const project =
     projects.data?.find((x) => x.id === pickedProject) ?? likelyProject(projects.data ?? [], finding.repository);
   return (
     <>
-      <DialogHeader icon={<FileKey2 />}>
+      <DialogHeader icon={<Icon className={color} />}>
         <DialogTitle>Move key to workspace</DialogTitle>
         <DialogDescription>
           {kindOf(finding.rule)} in {finding.file}, line {finding.line}

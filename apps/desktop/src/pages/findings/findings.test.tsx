@@ -2,7 +2,8 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { kindOf } from "./kind";
+import { Cloud, Database, FileKey2, GitBranch, KeyRound, LockKeyhole, RectangleEllipsis, Webhook } from "lucide-react";
+import { kindOf, lookOf } from "./kind";
 import { Page, useCount } from "./index";
 import { show, type Finding, type Outcome, type Report } from "./store";
 
@@ -210,11 +211,45 @@ test("projects that cannot be read say why", async () => {
 });
 
 test("a rule's name reads as words", () => {
-  expect(["github-token", "npm-token", "aws-access-key-id", "password-in-url", "private-key"].map(kindOf)).toEqual([
+  expect(
+    [
+      "mongodb-connection-string",
+      "github-token",
+      "npm-token",
+      "aws-access-key-id",
+      "password-in-url",
+      "private-key",
+    ].map(kindOf),
+  ).toEqual([
+    "MongoDB connection string",
     "GitHub token",
     "npm token",
     "AWS access key ID",
     "Password in a connection string",
     "Private key",
   ]);
+});
+
+test("each type of finding has its own icon, and each family its own color", () => {
+  const icons = {
+    "slack-webhook-url": Webhook,
+    "aws-secret-access-key": Cloud,
+    "mongodb-connection-string": Database,
+    "password-in-url": Database,
+    "private-key": FileKey2,
+    "hard-coded-password": RectangleEllipsis,
+    "github-token": GitBranch,
+    "hard-coded-secret": LockKeyhole,
+    "stripe-live-key": KeyRound,
+  };
+  expect(Object.keys(icons).map((rule) => lookOf(rule).icon)).toEqual(Object.values(icons));
+  const families = [
+    "stripe-live-key",
+    "npm-token",
+    "password-in-url",
+    "private-key",
+    "hard-coded-password",
+    "hard-coded-secret",
+  ];
+  expect(new Set(families.map((rule) => lookOf(rule).color)).size).toBe(families.length);
 });

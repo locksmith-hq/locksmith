@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { FileKey2 } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
@@ -7,13 +6,22 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
-import { kindOf } from "./kind";
+import { kindOf, lookOf } from "./kind";
 import { MoveKey } from "./MoveKey";
 import { scan, useFindings, type Finding } from "./store";
 
 export const useCount = (): number | undefined => useFindings().report?.findings.length;
 
 const list = new Intl.ListFormat("en");
+
+function KindTile({ rule }: { rule: string }) {
+  const { icon: Icon, color, tile } = lookOf(rule);
+  return (
+    <ItemMedia variant="icon" className={`${color} ${tile}`}>
+      <Icon />
+    </ItemMedia>
+  );
+}
 
 export function Page() {
   const { report, error, scanning } = useFindings();
@@ -50,9 +58,7 @@ export function Page() {
           {report.findings.map((f) => (
             <li key={f.id}>
               <Item size="sm">
-                <ItemMedia variant="icon">
-                  <FileKey2 />
-                </ItemMedia>
+                <KindTile rule={f.rule} />
                 <ItemContent className="min-w-0">
                   <ItemTitle className="font-mono break-all">
                     {f.file}, line {f.line}

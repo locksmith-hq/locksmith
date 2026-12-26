@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FileKey2 } from "lucide-react";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@locksmith-hq/ui/accordion";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
@@ -7,13 +7,23 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
-import { kindOf } from "./kind";
+import { Details } from "./Details";
+import { kindOf, lookOf } from "./kind";
 import { MoveKey } from "./MoveKey";
 import { scan, useFindings, type Finding } from "./store";
 
 export const useCount = (): number | undefined => useFindings().report?.findings.length;
 
 const list = new Intl.ListFormat("en");
+
+function KindTile({ rule }: { rule: string }) {
+  const { icon: Icon, color, tile } = lookOf(rule);
+  return (
+    <ItemMedia variant="icon" className={`${color} ${tile}`}>
+      <Icon />
+    </ItemMedia>
+  );
+}
 
 export function Page() {
   const { report, error, scanning } = useFindings();
@@ -46,32 +56,40 @@ export function Page() {
         </EmptyState>
       )}
       {report && report.findings.length > 0 && (
-        <ul className="divide-y rounded-lg border" aria-label="Findings">
-          {report.findings.map((f) => (
-            <li key={f.id}>
-              <Item size="sm">
-                <ItemMedia variant="icon">
-                  <FileKey2 />
-                </ItemMedia>
-                <ItemContent className="min-w-0">
-                  <ItemTitle className="font-mono break-all">
-                    {f.file}, line {f.line}
-                  </ItemTitle>
-                  <ItemDescription>{kindOf(f.rule)}</ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  {f.change ? (
-                    <Button type="button" variant="outline" size="sm" onClick={() => setMoving(f)}>
-                      Move to workspace
-                    </Button>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">Remove it by hand</span>
-                  )}
-                </ItemActions>
-              </Item>
-            </li>
-          ))}
-        </ul>
+        <Accordion type="multiple" asChild>
+          <ul className="rounded-lg border" aria-label="Findings">
+            {report.findings.map((f) => (
+              <AccordionItem key={f.id} value={String(f.id)} asChild>
+                <li>
+                  <Item size="sm" className="flex-nowrap [&>h3]:min-w-0 [&>h3]:flex-1">
+                    <AccordionTrigger className="min-w-0 items-center gap-2.5 py-0 hover:no-underline">
+                      <KindTile rule={f.rule} />
+                      <ItemContent className="min-w-0">
+                        <ItemTitle className="font-mono break-all">
+                          {f.file}, line {f.line}
+                        </ItemTitle>
+                        <ItemDescription>{kindOf(f.rule)}</ItemDescription>
+                      </ItemContent>
+                    </AccordionTrigger>
+                    <ItemActions>
+                      {f.change ? (
+                        <Button type="button" variant="outline" size="sm" onClick={() => setMoving(f)}>
+                          Move to workspace
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">Remove it by hand</span>
+                      )}
+                    </ItemActions>
+                  </Item>
+                  {/* Its own height, so text that wraps in a narrower window is not cut off. */}
+                  <AccordionContent className="h-auto pr-4 pb-4 pl-14.5 [&_p:not(:last-child)]:mb-0">
+                    <Details finding={f} />
+                  </AccordionContent>
+                </li>
+              </AccordionItem>
+            ))}
+          </ul>
+        </Accordion>
       )}
       {moving?.change && <MoveKey finding={moving} change={moving.change} onClose={() => setMoving(undefined)} />}
     </>

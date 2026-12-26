@@ -6,6 +6,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { call, on } from "../../lib/bridge";
 import { useRead, type Read } from "../../lib/read";
+import { paidPages } from "../../paid";
 
 export interface Agent {
   id: string;
@@ -77,7 +78,8 @@ export function Row({
   );
 }
 
-export function AgentRow({ agent }: { agent: Agent }) {
+/** `go`: where other pages can be opened. The menu bar panel cannot, so there a paid page adds nothing. */
+export function AgentRow({ agent, go }: { agent: Agent; go?: (page: string) => void }) {
   const { badge, help } = SAYS[agent.protected];
   const where = listed(agent.folders);
   const at = agent.since ?? agent.seen;
@@ -86,9 +88,14 @@ export function AgentRow({ agent }: { agent: Agent }) {
       media={<AgentLogo name={agent.name} />}
       title={agent.name}
       actions={
-        <Badge variant={agent.protected === "yes" ? "default" : agent.protected === "no" ? "destructive" : "secondary"}>
-          {badge}
-        </Badge>
+        <>
+          {go && paidPages().map((p) => p.OfAgent && <p.OfAgent key={p.id} agent={agent} go={go} />)}
+          <Badge
+            variant={agent.protected === "yes" ? "default" : agent.protected === "no" ? "destructive" : "secondary"}
+          >
+            {badge}
+          </Badge>
+        </>
       }
     >
       <ItemDescription>

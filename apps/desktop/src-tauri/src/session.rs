@@ -26,10 +26,11 @@ use url::Url;
 use zeroize::Zeroizing;
 
 const KEYSTORE_SERVICE: &str = "locksmith-desktop";
+const SESSION_KEY: &str = "session";
+/// Where earlier versions kept the sign-in, in two entries, and an access token. Only read to move it.
 const REFRESH_KEY: &str = "refresh-token";
 const ABOUT_KEY: &str = "sign-in";
-/// Where the app kept the access token before; only ever deleted now.
-const OLD_ACCESS_KEY: &str = "access-token";
+const OLD_KEYS: [&str; 3] = [REFRESH_KEY, ABOUT_KEY, "access-token"];
 /// The app's client at the sign-in service, unless the server's settings name another: a hosted service makes up its own
 /// ids. Not secret.
 const CLIENT_ID: &str = "locksmith-desktop";
@@ -88,7 +89,15 @@ pub trait Store: Send + Sync {
     fn clear(&self) -> Result<()>;
 }
 
-pub struct Keystore;
+/// The entries of the OS keystore, by name.
+pub trait Entries: Send + Sync {
+    fn read(&self, key: &str) -> Result<Option<Zeroizing<String>>>;
+    fn write(&self, key: &str, value: &str) -> Result<()>;
+    /// Succeeds when there is none.
+    fn delete(&self, key: &str) -> Result<()>;
+}
+
+pub struct System;
 
 fn keystore_err(_: keyring::Error) -> crate::error::Error {
     err(
@@ -101,57 +110,97 @@ fn entry(key: &str) -> Result<keyring::Entry> {
     keyring::Entry::new(KEYSTORE_SERVICE, key).map_err(keystore_err)
 }
 
-fn read_entry(key: &str) -> Result<Option<String>> {
-    match entry(key)?.get_password() {
-        Ok(v) => Ok(Some(v)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(keystore_err(e)),
-    }
-}
-
-fn delete_entry(key: &str) -> Result<()> {
-    match entry(key)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(keystore_err(e)),
-    }
-}
-
-impl Store for Keystore {
-    fn save(&self, refresh: &SecretString, about: &About) -> Result<()> {
-        let _ = delete_entry(OLD_ACCESS_KEY);
-        let saved = entry(REFRESH_KEY)?
-            .set_password(refresh.expose_secret())
-            .map_err(keystore_err)
-            .and_then(|()| self.save_about(about));
-        if saved.is_err() {
-            // Never leave half a sign-in behind.
-            let _ = self.clear();
+impl Entries for System {
+    fn read(&self, key: &str) -> Result<Option<Zeroizing<String>>> {
+        match entry(key)?.get_password() {
+            Ok(v) => Ok(Some(Zeroizing::new(v))),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(keystore_err(e)),
         }
-        saved
+    }
+
+    fn write(&self, key: &str, value: &str) -> Result<()> {
+        entry(key)?.set_password(value).map_err(keystore_err)
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        match entry(key)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(keystore_err(e)),
+        }
+    }
+}
+
+/// The whole sign-in in one entry: macOS asks the user about each entry that a new version of the app reads.
+pub struct Keystore<E = System>(pub E);
+
+#[derive(Serialize)]
+struct Saved<'a> {
+    refresh: &'a str,
+    about: &'a About,
+}
+
+/// No `Debug`: it holds the refresh token, which goes into a `SecretString` at once.
+#[derive(Deserialize)]
+struct Loaded {
+    refresh: String,
+    about: About,
+}
+
+impl<E: Entries> Keystore<E> {
+    /// The sign-in as earlier versions kept it, moved into the one entry.
+    fn load_old(&self) -> Result<Option<(SecretString, About)>> {
+        let Some(about) = self.0.read(ABOUT_KEY)? else {
+            return Ok(None);
+        };
+        let Ok(about) = serde_json::from_str::<About>(&about) else {
+            return Ok(None);
+        };
+        let Some(refresh) = self.0.read(REFRESH_KEY)? else {
+            return Ok(None);
+        };
+        let refresh = SecretString::from(refresh.as_str());
+        self.save(&refresh, &about)?;
+        // One that stays is never read again, and goes with the sign-in.
+        for key in OLD_KEYS {
+            let _ = self.0.delete(key);
+        }
+        Ok(Some((refresh, about)))
+    }
+}
+
+impl<E: Entries> Store for Keystore<E> {
+    fn save(&self, refresh: &SecretString, about: &About) -> Result<()> {
+        let all = Saved {
+            refresh: refresh.expose_secret(),
+            about,
+        };
+        let json = serde_json::to_string(&all)
+            .map(Zeroizing::new)
+            .map_err(|_| err(Kind::Unavailable, "Could not save the sign-in."))?;
+        self.0.write(SESSION_KEY, &json)
     }
 
     fn save_about(&self, about: &About) -> Result<()> {
-        let json = serde_json::to_string(about)
-            .map_err(|_| err(Kind::Unavailable, "Could not save the sign-in."))?;
-        entry(ABOUT_KEY)?.set_password(&json).map_err(keystore_err)
+        let (refresh, _) = self.load()?.ok_or_else(signed_out)?;
+        self.save(&refresh, about)
     }
 
     fn load(&self) -> Result<Option<(SecretString, About)>> {
-        let (Some(refresh), Some(about)) = (read_entry(REFRESH_KEY)?, read_entry(ABOUT_KEY)?)
-        else {
-            return Ok(None);
+        let Some(all) = self.0.read(SESSION_KEY)? else {
+            return self.load_old();
         };
-        Ok(serde_json::from_str(&about)
+        Ok(serde_json::from_str::<Loaded>(&all)
             .ok()
-            .map(|a| (SecretString::from(refresh), a)))
+            .map(|l| (SecretString::from(l.refresh), l.about)))
     }
 
     fn clear(&self) -> Result<()> {
         // Try every one even if the first fails, then report the first failure.
-        [REFRESH_KEY, ABOUT_KEY, OLD_ACCESS_KEY]
-            .map(delete_entry)
-            .into_iter()
-            .collect()
+        let done = OLD_KEYS.map(|k| self.0.delete(k));
+        self.0
+            .delete(SESSION_KEY)
+            .and(done.into_iter().collect::<Result<()>>())
     }
 }
 

@@ -55,6 +55,7 @@ imports from them, so the open app builds and runs with the folders empty, like 
   before the first render, so the pages are in place when the sidebar is drawn; they sit between the open pages and
   Settings. A page gates itself (reads `/v1/entitlements` and shows an upgrade notice off-plan); the seam does not.
   Its `Banner` is shown across the top of the window, for something the user should finish there.
+  Its `OfAgent` is shown beside each agent on Agents and Home, to lead to what the page has of that agent.
 - **A Rust part** a page needs is named in `src-tauri/src/paid/parts.txt`, with a folder `src-tauri/src/paid/<name>/`
   holding a `commands.txt` and a `mod.rs` that exposes `pub fn init() -> TauriPlugin<R>`, and its commands allowed for
   the window in `src-tauri/capabilities/paid.json`. `src-tauri/build.rs` reads `parts.txt`, inlines each part's commands,
@@ -62,7 +63,9 @@ imports from them, so the open app builds and runs with the folders empty, like 
   seam includes that and exposes `plugins(builder)`, which `main.rs` always calls. So a private build only adds the
   git-ignored content and never edits a committed file, and the open build (no `parts.txt`) registers nothing.
 - **A program** a part runs is built by the private build and put beside the app with
-  `scripts/desktop-package.sh --program <file>`.
+  `scripts/desktop-package.sh --program <file>`. On macOS `--helper <folder>.app` puts a signed app in
+  `Locksmith.app/Contents/Helpers` instead: macOS shows a program that needs a permission of its own with the name and
+  icon of the app it is in.
 
 ## Commands
 

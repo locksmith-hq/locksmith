@@ -26,6 +26,8 @@ export interface PaidPage {
    * renders nothing when there is nothing.
    */
   Banner?: ComponentType<{ page: string; go: (page: string) => void }>;
+  /** What the page adds to each agent of this computer, beside its state: a button that leads to what it has of it. */
+  OfAgent?: ComponentType<{ agent: { id: string; name: string }; go: (page: string) => void }>;
 }
 
 const registered: PaidPage[] = [];

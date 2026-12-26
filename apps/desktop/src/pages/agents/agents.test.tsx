@@ -1,10 +1,12 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
+import { Bot } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "../../app-mock";
 import * as home from "../home";
-import type { Agent } from "./computer";
+import { registerPaid } from "../../paid";
+import { AgentRow, type Agent } from "./computer";
 import * as page from ".";
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -22,6 +24,7 @@ const agent = (id: string, name: string, rest: Partial<Agent> = {}): Agent => ({
 
 let agents: Agent[] | null;
 let failed: string;
+const go = vi.fn();
 let approvals: { status: number; body: unknown };
 
 beforeEach(() => {
@@ -45,7 +48,7 @@ const Count = () => <output>{String(page.useCount())}</output>;
 
 test("an agent shows by itself, with where it works and whether it is protected", async () => {
   agents = null;
-  render(<page.Page />);
+  render(<page.Page go={go} />);
   expect(await screen.findByText("Looking for agents")).toBeVisible();
   agents = [];
   await tell("agents");
@@ -75,7 +78,7 @@ test("says what is missing, and counts only what the user can do something about
   ];
   render(
     <>
-      <page.Page />
+      <page.Page go={go} />
       <Count />
     </>,
   );
@@ -90,7 +93,7 @@ test("says what is missing, and counts only what the user can do something about
 
 test("a list that cannot be read says why, on both pages", async () => {
   failed = "The app could not finish that.";
-  render(<page.Page />);
+  render(<page.Page go={go} />);
   expect(await screen.findByRole("alert")).toHaveTextContent(failed);
   cleanup();
   render(<home.Page go={() => {}} />);
@@ -134,4 +137,27 @@ test("Home without agents or approvals says so, and a failed read of approvals d
   expect(await screen.findByRole("alert")).toHaveTextContent("Locksmith is starting");
   expect(await screen.findByText("1 agent found")).toBeVisible();
   expect(home.useCount()).toBeUndefined();
+});
+
+test("a paid page adds its button to each agent, except where no page can be opened", async () => {
+  registerPaid({
+    id: "extra",
+    name: "Extra",
+    icon: Bot,
+    Page: () => null,
+    useCount: () => undefined,
+    OfAgent: ({ agent: a, go: to }) => (
+      <button type="button" onClick={() => to("extra")}>
+        More of {a.name}
+      </button>
+    ),
+  });
+  agents = [agent("codex", "Codex")];
+  render(<page.Page go={go} />);
+  await userEvent.click(await screen.findByRole("button", { name: "More of Codex" }));
+  expect(go).toHaveBeenCalledWith("extra");
+  cleanup();
+  render(<AgentRow agent={agents[0]!} />);
+  expect(screen.getByText("Codex")).toBeVisible();
+  expect(screen.queryByRole("button")).toBeNull();
 });

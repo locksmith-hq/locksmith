@@ -379,6 +379,48 @@ test("a rewritten description shows the old text and then the new one", async ()
   await waitFor(() => expect(fake.reviewMcpTool).toHaveBeenCalledWith("s1", "create_issue", "write"));
 });
 
+test("a changed tool's review can be cleared without approving the change first", async () => {
+  fake.listMcpServerTools.mockResolvedValueOnce([
+    tool("create_issue", "write", { reviewed_at: "2026-12-01T00:00:00Z", changed_at: "2026-12-10T00:00:00Z" }),
+    tool("new_tool", "unreviewed", { changed_at: "2026-12-10T00:00:00Z" }),
+  ]);
+  render(<McpServers sub="s1/tools" say={vi.fn()} />);
+  // Nothing to clear on a tool nobody reviewed.
+  fireEvent.click(await screen.findByRole("button", { name: "Review the change to new_tool" }));
+  const fresh = within(await screen.findByRole("dialog", { name: "new_tool" }));
+  expect(fresh.queryByRole("button", { name: "Clear review" })).toBeNull();
+  fireEvent.click(fresh.getAllByRole("button", { name: "Close" })[0]!);
+  fireEvent.click(await screen.findByRole("button", { name: "Review the change to create_issue" }));
+  const panel = within(await screen.findByRole("dialog", { name: "create_issue" }));
+  fireEvent.click(panel.getByRole("button", { name: "Clear review" }));
+  await waitFor(() => expect(fake.reviewMcpTool).toHaveBeenCalledWith("s1", "create_issue", "unreviewed"));
+  expect(fake.reviewMcpTool).toHaveBeenCalledTimes(1);
+});
+
+test("a change that was taken back says so, and one parameter can have several lines", async () => {
+  fake.listMcpServerTools.mockResolvedValueOnce([
+    tool("list_pages", "read", {
+      reviewed_at: "2026-12-01T00:00:00Z",
+      changed_at: "2026-12-10T00:00:00Z",
+      previous_description: "Lists pages.",
+      description: "Lists pages.",
+      hints_changed_at: "2026-12-10T00:00:00Z",
+      schema_changed_at: "2026-12-10T00:00:00Z",
+      schema_changes: ["page: stricter `maximum`", "page: now integer", "the parameters changed"],
+    }),
+  ]);
+  const errors = vi.spyOn(console, "error");
+  render(<McpServers sub="s1/tools" say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Review the change to list_pages" }));
+  const panel = within(await screen.findByRole("dialog", { name: "list_pages" }));
+  expect(panel.getAllByText("Changed, then changed back to what was reviewed.")).toHaveLength(2);
+  expect(panel.getAllByText("page")).toHaveLength(2);
+  expect(panel.getByText("Now integer")).toBeTruthy();
+  expect(panel.getByText("The parameters changed")).toBeTruthy();
+  expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+  errors.mockRestore();
+});
+
 test("a reviewed tool that changed shows what changed, keeps its operation, and is confirmed from there", async () => {
   fake.listMcpServerTools.mockResolvedValueOnce([
     tool("create_issue", "write", {

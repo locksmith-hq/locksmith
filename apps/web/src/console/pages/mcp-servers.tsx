@@ -1335,7 +1335,7 @@ function ToolsTab({
 }) {
   const admin = setsRules();
   const words = KINDS[kind];
-  // The changed tool whose review is open in the side panel.
+  // The changed tool whose review is open.
   const [opened, setOpened] = useState<string | null>(null);
   const notices = kind === "skill" ? skillNotices(tools, admin) : toolNotices(tools, admin, server.when_tool_changes);
   const openTool = tools.find((t) => t.name === opened && changedSinceReview(t));
@@ -1422,7 +1422,7 @@ function ToolsTab({
                     </TableCell>
                     <TableCell>
                       <span className="grid justify-items-start gap-1">
-                        {/* A changed tool is decided in its panel, beside what changed. */}
+                        {/* A changed tool is decided in its review, beside what changed. */}
                         {admin && !changed ? (
                           <Dropdown
                             size="sm"
@@ -1508,6 +1508,7 @@ function ToolsTab({
           reviewed={reviewedText(openTool)}
           admin={admin}
           onConfirm={(operation) => void review(openTool, operation)}
+          onClear={() => void review(openTool, "unreviewed")}
           onClose={() => setOpened(null)}
         />
       )}

@@ -576,22 +576,22 @@ test("a user whose workspaces cannot be read, or who has none, can sign out", as
   expect(await screen.findByRole("region", { name: "Sign in" })).toBeVisible();
 });
 
-test("a paid page's notice is above every page but its own, and leads there", async () => {
+test("a paid page's banner is on top of every page, knows which one is open, and leads to its own", async () => {
   registerPaid({
     id: "extra",
     name: "Extra",
     icon: Search,
     Page: () => <p>The extra page</p>,
     useCount: () => undefined,
-    Notice: ({ go }) => (
+    Banner: ({ page, go }) => (
       <button type="button" onClick={() => go("extra")}>
-        Finish it
+        Finish it from {page}
       </button>
     ),
   });
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Finish it" }));
+  await user.click(await screen.findByRole("button", { name: "Finish it from home" }));
   expect(await screen.findByText("The extra page")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Finish it" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Finish it from extra" })).toBeInTheDocument();
 });

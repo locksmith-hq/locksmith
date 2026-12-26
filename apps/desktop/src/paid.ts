@@ -21,8 +21,11 @@ export interface PaidPage {
   Page: ComponentType<{ go: (page: string) => void }>;
   /** A hook: the number beside the name. Undefined or 0 shows nothing. */
   useCount: () => number | undefined;
-  /** Shown above every other page, for something the user should finish. It renders nothing when there is nothing. */
-  Notice?: ComponentType<{ go: (page: string) => void }>;
+  /**
+   * A banner across the top of the window, for something the user should finish. `page` is the id of the open page. It
+   * renders nothing when there is nothing.
+   */
+  Banner?: ComponentType<{ page: string; go: (page: string) => void }>;
 }
 
 const registered: PaidPage[] = [];

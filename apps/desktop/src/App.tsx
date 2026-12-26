@@ -58,7 +58,13 @@ function Window() {
   if (!session) return <Loader fill />;
   if (!session.signed_in) return <SignIn onDone={setSession} />;
   // Nothing of a workspace is behind it: what was refused is read again once the code is in.
-  if (codeNeeded) return <SecondStep onEntered={() => setCodeNeeded(false)} />;
+  if (codeNeeded) {
+    const go = (s: Session) => {
+      setSession(s);
+      setCodeNeeded(false);
+    };
+    return <SecondStep session={session} onSession={go} onEntered={() => go(session)} />;
+  }
   if (!session.workspace) return <FirstWorkspace onDone={setSession} />;
   return <Shell session={session} onSession={setSession} />;
 }

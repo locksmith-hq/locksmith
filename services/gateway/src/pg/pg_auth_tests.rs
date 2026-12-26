@@ -18,13 +18,15 @@ use tokio_rustls::TlsConnector;
 use uuid::Uuid;
 
 use super::*;
-use crate::approvals::Held;
 use crate::approvals::testkit::{APPROVAL, StubApprovals, limits};
-use crate::audit::{MemoryAudit, RelayEvent};
+use crate::approvals::{Held, Status};
+use crate::audit::{EventKind, MemoryAudit, Outcome, RelayEvent};
 use crate::auth::testkit::StubJwks;
-use crate::auth::{AgentAuth, JwksSettings};
-use crate::config::{Bindings, PgTls};
-use crate::credential::{Credential, CredentialHold, CredentialRequest, CredentialSource};
+use crate::auth::{AgentAuth, AgentIdentity, JwksSettings};
+use crate::config::{Bindings, PgBinding, PgTls};
+use crate::credential::{
+    Credential, CredentialError, CredentialHold, CredentialRequest, CredentialSource,
+};
 use crate::decrypt::testkit::{FakeKms, FakeMaterial, seal};
 use crate::decrypt::{BoxFuture, CacheSettings, Decryptor, DekCache};
 use crate::egress::testkit::StubResolver;

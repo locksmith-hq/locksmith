@@ -681,7 +681,7 @@ pub(super) async fn read_message<R: AsyncRead + Unpin + ?Sized>(
     Ok((tag, body))
 }
 
-fn frame(tag: u8, body: &[u8]) -> Vec<u8> {
+pub(super) fn frame(tag: u8, body: &[u8]) -> Vec<u8> {
     let mut m = Vec::with_capacity(body.len() + 5);
     m.push(tag);
     m.extend_from_slice(&(body.len() as u32 + 4).to_be_bytes());

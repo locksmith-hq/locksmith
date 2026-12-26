@@ -64,6 +64,8 @@ pub struct Shared {
     pub oauth_http: reqwest::Client,
     /// The apps those sign-ins may be made with.
     pub mcp_apps: Arc<crate::mcp_apps::McpApps>,
+    /// Connects to the databases agents query.
+    pub pg_connector: Arc<crate::pg::Connector>,
 }
 
 /// One org's router and what it runs in the background.
@@ -183,6 +185,7 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     .with_gcp(shared.gcp.clone())
     .with_kms(kms)
     .with_approvals(approvals)
+    .with_databases(crate::pg::Databases::new(shared.pg_connector.clone()))
     .with_console_links(shared.elicitation.clone())
     .with_internal_hosts(shared.internal_hosts.clone())
     .with_mcp_accounts(mcp_accounts)

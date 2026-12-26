@@ -949,8 +949,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         192,
+        "approval_policies",
+        include_str!("../migrations/0192_approval_policies.sql"),
+    ),
+    (
+        193,
         "linked_workspaces",
-        include_str!("../migrations/0192_linked_workspaces.sql"),
+        include_str!("../migrations/0193_linked_workspaces.sql"),
     ),
 ];
 

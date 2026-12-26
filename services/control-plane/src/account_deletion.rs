@@ -303,7 +303,7 @@ async fn leave(
     .await
 }
 
-/// Why the build does not let the bound workspace be deleted now, if so (`workspace_deletion_blocked()`, migration 0192).
+/// Why the build does not let the bound workspace be deleted now, if so (`workspace_deletion_blocked()`, migration 0193).
 async fn deletion_blocked(c: &mut PgConnection) -> Result<Option<String>, ApiError> {
     Ok(sql::query_scalar("SELECT workspace_deletion_blocked()")
         .fetch_one(&mut *c)

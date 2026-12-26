@@ -192,8 +192,8 @@ export function switchOrg(i: number): boolean {
   return true;
 }
 
-/** The workspace a link names (`#/export/<workspace>/…`), when the address is such a link. */
-export const linkedOrg = (hash: string): string | undefined => /^#\/export\/([\w-]+)\//.exec(hash)?.[1];
+/** The workspace a link names (`#/export/<workspace>/…`, `#/workspace/<workspace>/…`), when the address is such a link. */
+export const linkedOrg = (hash: string): string | undefined => /^#\/(?:export|workspace)\/([\w-]+)\//.exec(hash)?.[1];
 
 /**
  * Whether a link's workspace is the one on screen (`open`), another one the user is in (`other`) or none of theirs.
@@ -335,6 +335,7 @@ export function labelOf(e: { kind: string; attrs?: unknown }): string {
   const attrs = e.attrs as Record<string, { code?: unknown } | undefined> | null;
   if (attrs?.change?.code === "approvers") return "environment.approvers_set";
   if (attrs?.change?.code === "agent_approvers") return "environment.agent_approvers_set";
+  if (attrs?.change?.code === "approval_policy") return "environment.approval_policy_set";
   if (attrs?.change?.code === "agent_limits") return "environment.agent_limits_set";
   if (attrs?.change?.code === "comparison") return "environment.comparison_set";
   const approval = attrs?.require_approval?.code;

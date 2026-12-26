@@ -820,9 +820,10 @@ test("write calls the API with the API's ids and changes the page only when the 
   expect(said.at(-1)).toMatch(/no role named Superuser/);
 });
 
-test("a link to an export names its workspace, and no other address does", () => {
+test("a link to an export or to a workspace's page names the workspace, and no other address does", () => {
   expect(linkedOrg("#/export/org_1/wex_1")).toBe("org_1");
-  for (const hash of ["", "#/home", "#/export", "#/export/org_1", "#/secrets/export/x"])
+  expect(linkedOrg("#/workspace/org_1/billing")).toBe("org_1");
+  for (const hash of ["", "#/home", "#/export", "#/export/org_1", "#/workspace/org_1", "#/secrets/export/x"])
     expect(linkedOrg(hash)).toBeUndefined();
   // On one workspace alone (sample data, the dev org header) there is no other to open.
   expect(openWorkspace("org_1")).toBe("open");
@@ -1447,6 +1448,7 @@ test("an environment change is named after what it changed", () => {
   const label = (attrs: Record<string, { code: string }>) => labelOf({ kind: "environment.changed", attrs });
   expect(label({ change: { code: "approvers" } })).toBe("environment.approvers_set");
   expect(label({ change: { code: "agent_approvers" } })).toBe("environment.agent_approvers_set");
+  expect(label({ change: { code: "approval_policy" } })).toBe("environment.approval_policy_set");
   expect(label({ require_approval: { code: "on" } })).toBe("environment.approval_on");
   expect(label({ change: { code: "agent_limits" } })).toBe("environment.agent_limits_set");
   expect(label({ change: { code: "comparison" } })).toBe("environment.comparison_set");

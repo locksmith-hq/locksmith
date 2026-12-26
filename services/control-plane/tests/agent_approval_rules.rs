@@ -1446,3 +1446,102 @@ async fn a_role_that_approves_agents_calls_only_refuses_where_others_were_chosen
         .await
         .expect(StatusCode::OK);
 }
+
+/// Asks for `needed` approvals of every held call, one from each user, as a build with approval policies does: it replaces
+/// the three functions of migration 0192.
+async fn need(w: &World, needed: i32) {
+    let mut c = w.pg.admin().await;
+    for made in [
+        "CREATE TABLE test_votes (approval uuid, voter uuid, note text, PRIMARY KEY (approval, voter))".to_owned(),
+        "GRANT SELECT, INSERT ON test_votes TO locksmith_app".to_owned(),
+        "CREATE OR REPLACE FUNCTION agent_call_may_approve(approval uuid, voter uuid) RETURNS boolean LANGUAGE sql STABLE \
+         AS $f$ SELECT NOT EXISTS (SELECT 1 FROM test_votes v WHERE v.approval = $1 AND v.voter = $2) $f$"
+            .to_owned(),
+        format!(
+            "CREATE OR REPLACE FUNCTION agent_call_approve(approval uuid, voter uuid, note text, OUT complete boolean, \
+             OUT notes text) LANGUAGE sql VOLATILE AS $f$ INSERT INTO test_votes VALUES ($1, $2, $3); \
+             SELECT count(*) >= {needed}, string_agg(v.note, ' ' ORDER BY v.note) FROM test_votes v WHERE v.approval = $1 $f$"
+        ),
+        format!(
+            "CREATE OR REPLACE FUNCTION agent_call_approvals(approval uuid, OUT needed integer, OUT given integer) \
+             LANGUAGE sql STABLE AS $f$ SELECT {needed}, count(*)::integer FROM test_votes v WHERE v.approval = $1 $f$"
+        ),
+    ] {
+        sql::query(sqlx_core::sql_str::AssertSqlSafe(made))
+            .execute(&mut c)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_call_that_needs_two_approvals_waits_for_both() {
+    let (w, x, bot, _) = start().await;
+    let key = x.secrets[0];
+    let limits = format!("/v1/agents/{bot}/limits");
+    put(&w, "olga", x.id, &limits, asks()).await;
+    need(&w, 2).await;
+    let (_, one) = hold(&w, x.id, bot, key, '1').await;
+    let mine = &approvals_of(&w, "adam", x.id).await[0];
+    assert_eq!(
+        (&mine["approvals_needed"], &mine["approvals_given"]),
+        (&json!(2), &json!(0))
+    );
+    // Not for a while: the others would not know for how long.
+    let longer = json!({ "scope": "rule", "minutes": 60 });
+    let approve = async |approval: &str, body: Value| {
+        let uri = format!("{APPROVALS}/{approval}/approve");
+        as_in(&w, "adam", x.id).post(&uri, body).await.status
+    };
+    assert_eq!(approve(&one, longer).await, StatusCode::BAD_REQUEST);
+
+    let first = as_in(&w, "adam", x.id)
+        .post(
+            &format!("{APPROVALS}/{one}/approve"),
+            json!({ "note": "Checked the amount." }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(
+        (
+            &first["state"],
+            &first["approvals_given"],
+            &first["can_approve"]
+        ),
+        (&json!("open"), &json!(1), &json!(false))
+    );
+    assert_ne!(hold(&w, x.id, bot, key, '1').await.0, "pass");
+    // One user is one approval.
+    let again = approves(&w, "adam", x.id, &one, json!({})).await;
+    assert_eq!(again, StatusCode::FORBIDDEN);
+    let last = as_in(&w, "olga", x.id)
+        .post(
+            &format!("{APPROVALS}/{one}/approve"),
+            json!({ "note": "Fine." }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    // What the others wrote is kept with the last note.
+    assert_eq!(
+        (&last["state"], &last["decision_note"]),
+        (&json!("approved"), &json!("Checked the amount. Fine."))
+    );
+    assert_eq!(hold(&w, x.id, bot, key, '1').await.0, "pass");
+
+    // A connection is approved for an hour at most, and one refusal is enough.
+    put(&w, "olga", x.id, &limits, asks_kinds()).await;
+    let r = held(&w, x.id, bot, key, &database(), '2').await;
+    let login = r.body["approval_id"].as_str().unwrap().to_owned();
+    for (minutes, says) in [(240, StatusCode::BAD_REQUEST), (60, StatusCode::OK)] {
+        let body = json!({ "scope": "rule", "minutes": minutes });
+        assert_eq!(approve(&login, body).await, says);
+    }
+    let no = as_in(&w, "olga", x.id)
+        .post(&format!("{APPROVALS}/{login}/deny"), json!({}))
+        .await
+        .expect(StatusCode::OK)
+        .body;
+    assert_eq!(no["state"], "denied");
+}

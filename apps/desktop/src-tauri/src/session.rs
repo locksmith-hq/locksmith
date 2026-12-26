@@ -237,6 +237,12 @@ impl Session {
         })
     }
 
+    /// Where the console is, and the workspace shown. Never send this address the token.
+    pub fn console(&self) -> Result<(String, Option<String>)> {
+        let about = self.about(&mut self.held())?.ok_or_else(signed_out)?;
+        Ok((about.console.unwrap_or(about.server), about.workspace))
+    }
+
     pub fn choose_workspace(&self, id: &str) -> Result<View> {
         let ok = id.len() <= 64
             && id.starts_with("org_")

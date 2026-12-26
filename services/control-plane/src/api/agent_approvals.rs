@@ -51,6 +51,8 @@ pub const MAX_OPEN_PER_AGENT: i64 = 20;
 pub const OPEN_HOURS: i32 = 24;
 /// How long a denial answers the same call again without a new approval.
 pub const DENIED_MINUTES: i32 = 60;
+/// The longest pass (minutes) for a connection that needs more than one approval.
+const SHARED_PASS_MINUTES: i32 = 60;
 /// How long an approval of one call can be used.
 pub const CALL_PASS_MINUTES: i32 = 60;
 /// How long an approval for a while lasts, at least and at most.
@@ -959,6 +961,10 @@ pub struct AgentApproval {
     /// Users or groups were chosen to approve agents' calls in an environment whose key it uses: they do, or an owner or
     /// admin, and not the agent's own users.
     pub chosen_approvers: bool,
+    /// How many users have to approve it before the call goes through.
+    pub approvals_needed: i32,
+    /// How many of them have.
+    pub approvals_given: i32,
     /// Whether it can be approved for this once (`call`). A connection to a database or an SSH server is approved for a while instead.
     pub can_approve_once: bool,
     /// Whether it can be approved for a while (`rule`). A `DELETE` is approved one call at a time, and so are a push,
@@ -1150,6 +1156,8 @@ struct Standing {
     routed: bool,
     /// The caller is one of them, for every key it uses.
     chosen: bool,
+    /// The approval policy, if there is one, takes the caller's approval now.
+    by_policy: bool,
 }
 
 impl Standing {
@@ -1158,6 +1166,7 @@ impl Standing {
             asked_by_admin: r.try_get("asked_by_admin")?,
             routed: r.try_get("routed")?,
             chosen: r.try_get("chosen")?,
+            by_policy: r.try_get("by_policy")?,
         })
     }
 
@@ -1175,10 +1184,11 @@ impl Standing {
             routed!(),
             " AS routed, ",
             chosen!("$2"),
-            " AS chosen FROM agent_approvals p JOIN agents a ON a.org_id = p.org_id AND a.id = p.agent_id WHERE p.id = $1"
+            " AS chosen, agent_call_may_approve(p.id, $3) AS by_policy FROM agent_approvals p JOIN agents a ON a.org_id = p.org_id AND a.id = p.agent_id WHERE p.id = $1"
         ))
         .bind(approval_id)
         .bind(&mine)
+        .bind(org.user)
         .fetch_one(c)
         .await?;
         Self::of_row(&row)
@@ -1186,8 +1196,13 @@ impl Standing {
 
     /// Whether the caller may let a held call of this agent through: whoever may change every limit; the agent's own
     /// people while no owner or admin asked for the approval and nobody was chosen for it; for other agents, a user
-    /// chosen for it or, where nobody was, a member with `agents.approve`, who may still refuse it otherwise.
+    /// chosen for it or, where nobody was, a member with `agents.approve`, who may still refuse it otherwise. And in
+    /// every case only while the approval policy takes their approval.
     fn may_approve(self, org: &OrgBinding, people: &AgentPeople) -> bool {
+        self.by_policy && self.stands(org, people)
+    }
+
+    fn stands(self, org: &OrgBinding, people: &AgentPeople) -> bool {
         org.has(Permission::AgentsOthers)
             || if agent_rights::owns(org, people) {
                 !self.asked_by_admin && !self.routed
@@ -1283,14 +1298,15 @@ macro_rules! in_production {
 }
 
 /// The columns of an approval, its agent and key, then `FROM` and the joins (aliases `p`, `a`, `k`). `$mine` is the
-/// parameter with the caller's [`approver_environments`].
+/// parameter with the caller's [`approver_environments`], `$me` the caller's user id.
 macro_rules! cols {
-    ($mine:literal) => {
+    ($mine:literal, $me:literal) => {
         concat!("p.id, p.agent_id, a.name AS agent_name, p.session_id, p.requested_by, p.secret_id, \
-     a.owner_user_id, a.created_by, ", asked_by_admin!(), " AS asked_by_admin, ", routed!(), " AS routed, ", chosen!($mine), " AS chosen, k.name AS secret_name, p.preview::text AS preview, p.request_body::text AS request_body, p.target_sha256 IS NOT NULL AS has_target, ", in_production!(), " AS production, p.kind, p.state, p.approve_scope, p.decided_by, p.decided_at, \
+     a.owner_user_id, a.created_by, ", asked_by_admin!(), " AS asked_by_admin, ", routed!(), " AS routed, ", chosen!($mine), " AS chosen, agent_call_may_approve(p.id, ", $me, ") AS by_policy, votes.needed AS approvals_needed, votes.given AS approvals_given, k.name AS secret_name, p.preview::text AS preview, p.request_body::text AS request_body, p.target_sha256 IS NOT NULL AS has_target, ", in_production!(), " AS production, p.kind, p.state, p.approve_scope, p.decided_by, p.decided_at, \
      p.decision_note, p.pass_until, p.spent_at, p.expires_at, p.created_at \
      FROM agent_approvals p JOIN agents a ON a.org_id = p.org_id AND a.id = p.agent_id \
-     LEFT JOIN secrets k ON k.org_id = p.org_id AND k.id = p.secret_id")
+     LEFT JOIN secrets k ON k.org_id = p.org_id AND k.id = p.secret_id \
+     CROSS JOIN LATERAL agent_call_approvals(p.id) AS votes")
     };
 }
 
@@ -1350,6 +1366,8 @@ fn approval_from_row(org: &OrgBinding, r: &sql::PgRow) -> Result<AgentApproval, 
         decision_note: r.try_get("decision_note")?,
         can_approve: standing.may_approve(org, &people),
         chosen_approvers: standing.routed,
+        approvals_needed: r.try_get("approvals_needed")?,
+        approvals_given: r.try_get("approvals_given")?,
         can_approve_once: terms.once,
         can_approve_for_a_while: terms.for_a_while,
         pass_until: r
@@ -1417,7 +1435,7 @@ pub async fn list(
                 let mine = approver_environments(&mut *c, &org).await?;
                 let rows = sql::query(concat!(
                     "SELECT ",
-                    cols!("$6"),
+                    cols!("$6", "$7"),
                     " WHERE ($1::text IS NULL OR p.state = $1) AND ($2::uuid IS NULL OR p.agent_id = $2) \
                        AND ($3::uuid IS NULL OR a.owner_user_id = $3 OR a.created_by = $3 OR ",
                     chosen!("$6"),
@@ -1430,6 +1448,7 @@ pub async fn list(
                 .bind(page.after)
                 .bind(page.fetch())
                 .bind(&mine)
+                .bind(org.user)
                 .fetch_all(&mut *c)
                 .await?;
                 rows.iter()
@@ -1553,7 +1572,9 @@ async fn decide(
                     if !standing.may_approve(&org, &people) {
                         return Err(ApiError::new(
                             crate::problem::Kind::Forbidden,
-                            if standing.routed {
+                            if !standing.by_policy {
+                                "This environment's approval policy does not take your approval of this call now: you gave it already, or others approve this step."
+                            } else if standing.routed {
                                 "Approvers were chosen for the environment this call uses, so one of them, or a workspace owner or admin, approves it."
                             } else {
                                 "A workspace owner or admin set a limit that asks first on this agent, so someone other than its own user approves this call."
@@ -1581,32 +1602,68 @@ async fn decide(
                     Some(_) if terms.code => code?,
                     _ => {}
                 }
-                let (state_to, scope_text, minutes, decision) = match scope {
-                    Some((ApproveScope::Call, m)) => ("approved", Some("call"), m, "approved"),
-                    Some((ApproveScope::Rule, m)) => ("approved", Some("rule"), m, "approved"),
-                    None => ("denied", None, 0, "denied"),
-                };
-                sql::query(
-                    "UPDATE agent_approvals SET state = $2, approve_scope = $3, decided_by = $4, decided_at = now(), \
-                       decision_note = $5, \
-                       pass_until = CASE WHEN $3::text IS NULL THEN NULL ELSE now() + make_interval(mins => $6) END \
-                     WHERE id = $1",
-                )
-                .bind(approval_id)
-                .bind(state_to)
-                .bind(scope_text)
-                .bind(org.user)
-                .bind(&note)
-                .bind(minutes)
-                .execute(&mut *c)
-                .await?;
-                let event =
-                    audit::agent_approval_decided(org.actor(), agent_id, approval_id, decision);
-                audit::append(c, org.org_id, &event).await?;
+                // With a policy, one of the approvals it asks for: the call goes through with the last.
+                let mut complete = true;
+                let mut note = note;
+                if let Some((scope, minutes)) = scope {
+                    let needed: i32 =
+                        sql::query_scalar("SELECT needed FROM agent_call_approvals($1)")
+                            .bind(approval_id)
+                            .fetch_one(&mut *c)
+                            .await?;
+                    // Each approver chooses the terms, so the last one's may not be wider than what the others meant.
+                    if needed > 1
+                        && scope == ApproveScope::Rule
+                        && (terms.once || minutes > SHARED_PASS_MINUTES)
+                    {
+                        return Err(ApiError::validation(if terms.once {
+                            "this needs more than one approval, so it is approved once, not for a while"
+                        } else {
+                            "this needs more than one approval, so it is approved for an hour at most"
+                        }));
+                    }
+                    let given =
+                        sql::query("SELECT complete, notes FROM agent_call_approve($1, $2, $3)")
+                            .bind(approval_id)
+                            .bind(org.user)
+                            .bind(&note)
+                            .fetch_one(&mut *c)
+                            .await?;
+                    complete = given.try_get("complete")?;
+                    note = given.try_get("notes")?;
+                }
+                if complete {
+                    let (state_to, scope_text, minutes, decision) = match scope {
+                        Some((ApproveScope::Call, m)) => ("approved", Some("call"), m, "approved"),
+                        Some((ApproveScope::Rule, m)) => ("approved", Some("rule"), m, "approved"),
+                        None => ("denied", None, 0, "denied"),
+                    };
+                    sql::query(
+                        "UPDATE agent_approvals SET state = $2, approve_scope = $3, decided_by = $4, decided_at = now(), \
+                           decision_note = $5, \
+                           pass_until = CASE WHEN $3::text IS NULL THEN NULL ELSE now() + make_interval(mins => $6) END \
+                         WHERE id = $1",
+                    )
+                    .bind(approval_id)
+                    .bind(state_to)
+                    .bind(scope_text)
+                    .bind(org.user)
+                    .bind(&note)
+                    .bind(minutes)
+                    .execute(&mut *c)
+                    .await?;
+                    let event =
+                        audit::agent_approval_decided(org.actor(), agent_id, approval_id, decision);
+                    audit::append(c, org.org_id, &event).await?;
+                } else {
+                    let event = audit::agent_approval_given(org.actor(), agent_id, approval_id);
+                    audit::append(c, org.org_id, &event).await?;
+                }
                 let mine = approver_environments(&mut *c, &org).await?;
-                let row = sql::query(concat!("SELECT ", cols!("$2"), " WHERE p.id = $1"))
+                let row = sql::query(concat!("SELECT ", cols!("$2", "$3"), " WHERE p.id = $1"))
                     .bind(approval_id)
                     .bind(&mine)
+                    .bind(org.user)
                     .fetch_one(&mut *c)
                     .await?;
                 Ok::<_, ApiError>(approval_from_row(&org, &row)?)
@@ -1623,7 +1680,7 @@ async fn decide(
     operation_id = "approve_agent_approval",
     tag = "agents",
     summary = "Let an agent's held call through",
-    description = "`call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24) or `minutes` (15 to 1440); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). Where approvers were chosen (`chosen_approvers`), they may in place of the agent's own users. `409` when it is no longer open.",
+    description = "`call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24) or `minutes` (15 to 1440); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). Where approvers were chosen (`chosen_approvers`), they may in place of the agent's own users. Where an approval policy asks for several approvals (`approvals_needed`), each user gives one and the answer stays `open` until the last, whose `scope` and time hold; such an approval lasts an hour at most. `409` when it is no longer open.",
     params(("approval_id" = Uuid, Path, description = "Approval id")),
     request_body = ApproveInput,
     responses(

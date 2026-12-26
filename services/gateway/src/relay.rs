@@ -163,6 +163,8 @@ pub struct Relay {
     /// Where calls a limits rule holds for a person's yes are asked (the control plane in production); `None`
     /// refuses them as `approval_required`.
     approvals: Option<Arc<dyn crate::approvals::ApprovalSource>>,
+    /// Runs the MCP tool `query_database`; `None`: the tool answers `unavailable`.
+    databases: Option<Arc<crate::pg::Databases>>,
     /// The console's address, for a link to an approval; none gives the approval's id only.
     console: Option<Arc<crate::mcp_upstream::elicit::Elicitation>>,
 }
@@ -192,6 +194,7 @@ impl Relay {
             gcp: None,
             kms: None,
             approvals: None,
+            databases: None,
             console: None,
             short_lived: crate::short_lived::ShortLivedStore::default(),
             revoked_agents: None,
@@ -303,6 +306,16 @@ impl Relay {
 
     pub(crate) fn approvals(&self) -> Option<&Arc<dyn crate::approvals::ApprovalSource>> {
         self.approvals.as_ref()
+    }
+
+    /// Run agents' statements on databases (the MCP tool `query_database`).
+    pub fn with_databases(mut self, databases: crate::pg::Databases) -> Self {
+        self.databases = Some(Arc::new(databases));
+        self
+    }
+
+    pub(crate) fn databases(&self) -> Option<&Arc<crate::pg::Databases>> {
+        self.databases.as_ref()
     }
 
     /// Link a held call's answer to its approval in the console `links` knows.
@@ -3391,6 +3404,7 @@ mod tests {
             list.grants,
             vec![
                 GrantView {
+                    database: None,
                     secret_id: SECRET,
                     public_id: None,
                     secret_name: "UPSTREAM_KEY".to_owned(),
@@ -3402,6 +3416,7 @@ mod tests {
                     allowed_origin: Some(h.origin()),
                 },
                 GrantView {
+                    database: None,
                     secret_id: UNBOUND,
                     public_id: None,
                     secret_name: "NOT_HERE".to_owned(),

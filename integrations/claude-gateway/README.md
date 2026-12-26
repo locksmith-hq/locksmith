@@ -5,7 +5,7 @@ Connects Claude Code (and any Claude surface that installs Claude plugins) to a 
 | Part | What it does |
 |---|---|
 | `.mcp.json` | The gateway's `/mcp` server. It is an OAuth-protected MCP server: on first use Claude opens the console's Connect page, the person signs in and clicks Allow, and Claude receives a 15-minute agent token plus a refresh token. Neither ever enters the model's context. |
-| `skills/locksmith-gateway` | How to use `list_my_keys` and `relay_http_request`, and the rules: never read, ask for or print a secret. |
+| `skills/locksmith-gateway` | How to use `list_my_keys`, `relay_http_request` and `query_database`, and the rules: never read, ask for or print a secret. |
 | `skills/locksmith-gateway-blocked` | What to do when the gateway refuses: stop, `explain_block`, tell the person. |
 | `icon.png` | The Locksmith app icon (rendered from `docs/brand/app-icon-light.svg`), named by `icon` in `plugin.json`. |
 | `hooks/hooks.json` | `SessionStart` adds the rules to every session. `PreToolUse` runs `smith hook` when the `smith` CLI is installed, which blocks reads of secret files and environment dumps. Without `smith` the protection is guidance only, not prevention. |

@@ -272,7 +272,9 @@ pub async fn prepare_with(
         ..Default::default()
     };
     let jwks: Arc<dyn crate::auth::JwksSource> = Arc::new(jwks);
+    let pg_connector = Arc::new(pg_connector()?);
     let shared = Shared {
+        pg_connector,
         oauth_http: oauth_http.clone(),
         mcp_apps: config.oauth_apps.mcp.clone(),
         control_plane: control_plane.clone(),
@@ -590,6 +592,17 @@ pub async fn run_with_lookup_and(
     }
 }
 
+/// Connects to the databases of agents' sessions and queries.
+fn pg_connector() -> Result<Connector, StartFailed> {
+    ls_http::tls_config()
+        .ok()
+        .and_then(|c| Connector::new(c).ok())
+        .ok_or_else(|| {
+            tracing::error!("pg upstream TLS client setup failed");
+            StartFailed
+        })
+}
+
 /// Postgres listener (D3). TLS is required, so it does not start without a
 /// certificate and key.
 async fn start_pg(
@@ -623,14 +636,7 @@ async fn start_pg(
             return Err(StartFailed);
         }
     };
-    let Some(connector) = ls_http::tls_config()
-        .ok()
-        .and_then(|c| Connector::new(c).ok())
-    else {
-        tracing::error!("pg upstream TLS client setup failed");
-        return Err(StartFailed);
-    };
-    let upstream = Arc::new(PgRelayUpstream::new(connector));
+    let upstream = Arc::new(PgRelayUpstream::new(pg_connector()?));
     let pg_listener = Arc::new(
         PgListener::new(relays, tls, upstream.clone(), PgListenerOptions::default())
             .with_cancel_map(upstream.cancel_map()),

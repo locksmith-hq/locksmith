@@ -24,6 +24,11 @@ export interface KeyNameFieldProps extends Omit<ComponentProps<"div">, "children
   environment: string;
   /** The names this environment already has. */
   taken: string[];
+  /**
+   * An example name, for what the form adds: "Web server 1" for a server.
+   * @default "Stripe secret key"
+   */
+  placeholder?: string;
   /** Offered when the name is taken: add a version to that secret instead. */
   onNewVersion?: (name: string) => void;
 }
@@ -33,6 +38,7 @@ export function KeyNameField({
   onValueChange: setText,
   environment,
   taken,
+  placeholder = "Stripe secret key",
   onNewVersion,
   ...props
 }: KeyNameFieldProps) {
@@ -52,7 +58,7 @@ export function KeyNameField({
           value={text}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => setText(name)}
-          placeholder="Stripe secret key"
+          placeholder={placeholder}
           aria-invalid={used || digit}
           aria-describedby={`${id}-note`}
           className="font-mono"

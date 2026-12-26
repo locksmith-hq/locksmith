@@ -125,6 +125,7 @@ export function AddDatabase({
                   inert={saving}
                   value={typed}
                   onValueChange={setTyped}
+                  placeholder="Orders database"
                   environment={env}
                   taken={saving ? [] : taken}
                 />

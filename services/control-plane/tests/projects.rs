@@ -583,22 +583,22 @@ async fn a_resource_with_an_old_style_name_can_still_be_edited() {
 
     let mut c = w.pg.admin().await;
     for update in [
-        "UPDATE projects SET name = 'Old payments' WHERE org_id = $1",
-        "UPDATE secrets SET name = 'old key!' WHERE org_id = $1",
-        "INSERT INTO default_environments (org_id, name, production, position) VALUES ($1, 'Pre prod', false, 0)",
+        "UPDATE projects SET name = U&'Old payments\\200B' WHERE org_id = $1",
+        "UPDATE secrets SET name = U&'old key!\\200B' WHERE org_id = $1",
+        "INSERT INTO default_environments (org_id, name, production, position) VALUES ($1, U&'Pre prod\\200B', false, 0)",
     ] {
         sql::query(update).bind(a).execute(&mut c).await.unwrap();
     }
-    sql::query("UPDATE environments SET name = 'Old env' WHERE id = $1")
+    sql::query("UPDATE environments SET name = U&'Old env\\200B' WHERE id = $1")
         .bind(env)
         .execute(&mut c)
         .await
         .unwrap();
 
     for (path, old) in [
-        (&project_path, "Old payments"),
-        (&env_path, "Old env"),
-        (&secret_path, "old key!"),
+        (&project_path, "Old payments\u{200b}"),
+        (&env_path, "Old env\u{200b}"),
+        (&secret_path, "old key!\u{200b}"),
     ] {
         let kept = json!({ "name": old, "description": "still editable" });
         let kept = call().patch(path, kept).await.expect(StatusCode::OK);
@@ -608,13 +608,13 @@ async fn a_resource_with_an_old_style_name_can_still_be_edited() {
     }
 
     // The workspace's default environments are sent as a whole list, old names included.
-    let list = |new: &str| json!({ "items": [{ "name": "Pre prod" }, { "name": new }] });
+    let list = |new: &str| json!({ "items": [{ "name": "Pre prod\u{200b}" }, { "name": new }] });
     let bad = call().put(DEFAULTS, list("Also bad")).await;
     bad.expect(StatusCode::BAD_REQUEST);
     let good = call().put(DEFAULTS, list("qa")).await;
     assert_eq!(
         good.expect(StatusCode::OK).body["items"][0]["name"],
-        "Pre prod"
+        "Pre prod\u{200b}"
     );
 }
 
@@ -644,7 +644,7 @@ async fn requests_after_the_database_dropped_its_connections_are_answered() {
 async fn a_nul_character_in_a_text_is_refused_as_bad_input() {
     let w = World::start().await;
     let (a, _) = two_orgs(&w).await;
-    let bad = json!({ "name": "bot\u{0}", "description": "x" });
+    let bad = json!({ "name": "bot", "description": "x\u{0}" });
     let r = w.anonymous().dev(a).post("/v1/agents", bad).await;
     assert!(r.status.is_client_error(), "{}", r.status);
     assert!(r.body["detail"].as_str().unwrap().contains("NUL"));

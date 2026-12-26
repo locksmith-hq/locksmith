@@ -407,12 +407,10 @@ pub fn algorithm(input: Option<&str>) -> Result<Algorithm, ApiError> {
 /// An authority's name: 1 to 100 characters, no control characters, trimmed.
 pub fn check_name(name: &str) -> Result<String, ApiError> {
     let name = name.trim();
-    if name.is_empty()
-        || name.chars().count() > MAX_NAME_CHARS
-        || name.chars().any(char::is_control)
-    {
+    if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
         return Err(ApiError::validation("`name` must be 1 to 100 characters"));
     }
+    super::validate_visible("name", name)?;
     Ok(name.to_owned())
 }
 

@@ -323,6 +323,11 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Stop and tell the human. This agent can no longer use the workspace's keys.",
     ),
     (
+        "workspace_deleted",
+        "The workspace this agent belongs to was deleted.",
+        "Stop and tell the human. Signing in again does not help; calls work again only if an owner restores the workspace.",
+    ),
+    (
         "workspace_held",
         "This workspace is paused: an admin or a plan limit has stopped agents for now.",
         "Stop and tell the human. An admin can see why and resume it in the console.",
@@ -440,6 +445,7 @@ mod tests {
             "unavailable",
             "agent_blocked",
             "member_removed",
+            "workspace_deleted",
             "workspace_held",
             "short_lived_unavailable",
             "approval_required",

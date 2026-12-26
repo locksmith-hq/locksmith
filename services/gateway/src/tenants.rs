@@ -13,7 +13,9 @@
 //! - Bindings are re-read at most every [`TenantSettings::refresh`] (10 s, the grant TTL); the
 //!   app is rebuilt only when they changed, so caches stay warm. When the control plane cannot
 //!   answer, the last good bindings serve for at most [`TenantSettings::stale_limit`], then the
-//!   org's requests get `503`.
+//!   org's requests get `503`. A control plane that answers `404` says the workspace is deleted: its app is
+//!   dropped at once and its agents get `403 workspace_deleted`, which tells them to stop. It is asked again on
+//!   the next request, so a workspace that is restored works again.
 //! - At most [`TenantSettings::max_orgs`] apps are kept; the least recently used goes first.
 //! - A request without a token, or with one that does not verify, goes to a closed app (no
 //!   org, no bindings) that refuses it with the same answer a fixed-org gateway gives.
@@ -34,7 +36,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use base64::Engine as _;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -51,6 +53,8 @@ const MAX_BINDINGS_RESPONSE: usize = 1024 * 1024;
 /// Why an org's bindings could not be read. Carries no body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindingsError {
+    /// The workspace is deleted.
+    Deleted,
     Unavailable,
     Invalid,
 }
@@ -72,6 +76,7 @@ impl BindingsSource for ControlPlane {
                     .internal_get(&path, MAX_BINDINGS_RESPONSE)
                     .await
                     .map_err(|e| match e {
+                        Internal::NotFound => BindingsError::Deleted,
                         Internal::BadResponse => BindingsError::Invalid,
                         _ => BindingsError::Unavailable,
                     })?;
@@ -139,6 +144,8 @@ fn parse(
 pub enum NoApp {
     /// The agent token did not verify.
     Token(AuthError),
+    /// The org's workspace is deleted.
+    Deleted,
     /// The org's bindings could not be read.
     Unavailable,
 }
@@ -234,31 +241,36 @@ impl Tenants {
     }
 
     /// The app of `org`, refreshed when its bindings are older than the refresh interval.
-    /// `None`: no bindings could be read within the stale limit.
-    pub async fn app(&self, org: Uuid) -> Option<Arc<OrgApp>> {
+    pub async fn app(&self, org: Uuid) -> Result<Arc<OrgApp>, NoApp> {
         let slot = self.slot(org);
         let mut built = slot.built.lock().await;
         let now = Instant::now();
         if let Some(b) = built.as_ref()
             && now.duration_since(b.fetched) < self.settings.refresh
         {
-            return Some(b.app.clone());
+            return Ok(b.app.clone());
         }
         match self.source.bindings(org).await {
             Ok(bindings) => {
-                match built.as_mut() {
-                    // Unchanged: keep the app and its warm caches.
-                    Some(b) if b.bindings == bindings => b.fetched = now,
-                    _ => {
-                        let app = Arc::new(org_app::build(bindings.clone(), &self.shared).await);
-                        *built = Some(Built {
-                            bindings,
-                            app,
-                            fetched: now,
-                        });
-                    }
+                // Unchanged: keep the app and its warm caches.
+                if let Some(b) = built.as_mut()
+                    && b.bindings == bindings
+                {
+                    b.fetched = now;
+                    return Ok(b.app.clone());
                 }
-                built.as_ref().map(|b| b.app.clone())
+                let app = Arc::new(org_app::build(bindings.clone(), &self.shared).await);
+                *built = Some(Built {
+                    bindings,
+                    app: app.clone(),
+                    fetched: now,
+                });
+                Ok(app)
+            }
+            // An answer, not a failure: the last good app must not go on serving.
+            Err(BindingsError::Deleted) => {
+                *built = None;
+                Err(NoApp::Deleted)
             }
             Err(e) => {
                 tracing::warn!(error = ?e, "org bindings could not be read");
@@ -266,6 +278,7 @@ impl Tenants {
                     .as_ref()
                     .filter(|b| now.duration_since(b.fetched) < self.settings.stale_limit)
                     .map(|b| b.app.clone())
+                    .ok_or(NoApp::Unavailable)
             }
         }
     }
@@ -274,7 +287,7 @@ impl Tenants {
     /// The app verifies the token again, with the org's pause and revoked sessions.
     pub async fn app_for_agent(&self, token: &str) -> Result<Arc<OrgApp>, NoApp> {
         let agent = self.verifier.verify(token).await.map_err(NoApp::Token)?;
-        self.app(agent.org_id).await.ok_or(NoApp::Unavailable)
+        self.app(agent.org_id).await
     }
 
     /// The org a short-lived credential was issued in, from the shared store. `Err`: the store
@@ -323,8 +336,16 @@ impl Tenants {
             // No verified org: the closed app answers as a fixed-org gateway would.
             None => self.closed.clone(),
             Some(org) => match self.app(org).await {
-                Some(app) => app,
-                None => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                Ok(app) => app,
+                // `403`, not `401`: signing in again would not help the agent.
+                Err(NoApp::Deleted) => {
+                    return crate::relay::error(
+                        StatusCode::FORBIDDEN,
+                        "workspace_deleted",
+                        &Uuid::new_v4().to_string(),
+                    );
+                }
+                Err(_) => return crate::relay::try_later(&Uuid::new_v4().to_string()),
             },
         };
         match app.router.clone().oneshot(request).await {
@@ -759,11 +780,72 @@ pub(crate) mod tests {
         // The control plane fails: the last good app serves until the stale limit, then none.
         source.fail.store(true, Ordering::SeqCst);
         tokio::time::sleep(Duration::from_millis(60)).await;
-        assert!(t.app(ORG_A).await.is_some());
+        assert!(t.app(ORG_A).await.is_ok());
         tokio::time::sleep(Duration::from_millis(120)).await;
-        assert!(t.app(ORG_A).await.is_none());
         // An org never read successfully has no app at all.
-        assert!(t.app(ORG_B).await.is_none());
+        for org in [ORG_A, ORG_B] {
+            assert!(matches!(t.app(org).await, Err(NoApp::Unavailable)));
+        }
+    }
+
+    #[tokio::test]
+    async fn agents_of_a_deleted_workspace_are_told_to_stop_until_it_is_restored() {
+        let cp = MockServer::start().await;
+        let answer = async |r: ResponseTemplate| {
+            cp.reset().await;
+            Mock::given(path("/internal/v1/gateway/org-bindings"))
+                .respond_with(r)
+                .mount(&cp)
+                .await;
+        };
+        let s = signer();
+        let jwks = Arc::new(StubJwks::with(vec![s.jwk().clone()]));
+        let shared = shared(&cp.uri(), jwks.clone());
+        let verifier = Arc::new(AgentAuth::any_org(jwks, Default::default()));
+        let source = shared.control_plane.clone();
+        let settings = TenantSettings {
+            refresh: Duration::ZERO,
+            ..TenantSettings::default()
+        };
+        let t = Tenants::new(shared, verifier, source, settings).await;
+        let a = token(&s, ORG_A, AGENT_A);
+        let open = || ResponseTemplate::new(200).set_body_json(bindings_json(ORG_A));
+        let call = async |path: &str| {
+            let request = HttpRequest::get(path)
+                .header(header::AUTHORIZATION, format!("Bearer {a}"))
+                .body(Body::empty())
+                .unwrap();
+            let r = t.route(request).await;
+            let (status, retry) = (r.status(), r.headers().contains_key(header::RETRY_AFTER));
+            let body = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            (status, retry, body["error"].as_str().unwrap().to_owned())
+        };
+
+        answer(open()).await;
+        assert!(t.app(ORG_A).await.is_ok());
+        // At once, though the last good bindings are well within the stale limit.
+        answer(ResponseTemplate::new(404)).await;
+        for path in ["/v1/grants", "/mcp", "/git/github.com/acme/app/info/refs"] {
+            assert_eq!(
+                call(path).await,
+                (StatusCode::FORBIDDEN, false, "workspace_deleted".to_owned()),
+                "{path}"
+            );
+        }
+        assert!(matches!(t.app_for_agent(&a).await, Err(NoApp::Deleted)));
+        // A failure after that is still one to retry, and brings the old app back for nobody.
+        answer(ResponseTemplate::new(500)).await;
+        assert_eq!(
+            call("/v1/grants").await,
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                true,
+                "unavailable".to_owned()
+            )
+        );
+        answer(open()).await;
+        assert!(t.app(ORG_A).await.is_ok());
     }
 
     #[tokio::test]

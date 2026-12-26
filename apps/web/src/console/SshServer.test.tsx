@@ -45,6 +45,10 @@ const user = userEvent.setup();
 const next = () => user.click(screen.getByRole("button", { name: "Next" }));
 const box = (name: RegExp) => screen.getByRole("textbox", { name });
 
+test("the name's example is a server, not an API key", () => {
+  expect(box(/^Name/).getAttribute("placeholder")).toBe("Web server 1");
+});
+
 async function toLoginKey() {
   await user.type(box(/^Name/), "web 1");
   await user.type(box(/^Host/), "web-1.example.com");

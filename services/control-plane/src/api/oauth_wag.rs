@@ -484,13 +484,13 @@ async fn load(
 }
 
 /// A claim as display text: a non-empty string of at most `max` characters, control characters
-/// dropped.
+/// and those that hide or reorder others dropped.
 fn display_claim(claims: &Map<String, Value>, name: &str, max: usize) -> Option<String> {
     let text: String = claims
         .get(name)?
         .as_str()?
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !c.is_control() && !ls_mcp_server::upstream::hidden(*c))
         .take(max)
         .collect();
     let text = text.trim().to_owned();

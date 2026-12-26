@@ -105,6 +105,8 @@ test("ConfirmDialog waits for the phrase, stays open while the work runs, and st
     />,
   );
   const phrase = screen.getByLabelText("Type payments to confirm");
+  // One sentence that wraps: laid out as a row, a long email would push the words into columns.
+  expect(document.querySelector("[data-slot=label]")!.classList).not.toContain("flex");
   expect(document.activeElement).toBe(phrase);
   expect(button("Delete").disabled).toBe(true);
   fireEvent.change(phrase, { target: { value: "Payments" } });

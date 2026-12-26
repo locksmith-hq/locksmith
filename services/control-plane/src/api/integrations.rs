@@ -372,6 +372,7 @@ fn check_name(name: &str) -> Result<String, ApiError> {
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
         return Err(ApiError::validation("`name` must be 1 to 100 characters"));
     }
+    super::validate_visible("name", name)?;
     Ok(name.to_owned())
 }
 
@@ -1662,8 +1663,8 @@ pub async fn update_connection(
                 require_home_manager(c, &access, binder, current.project_id).await?;
                 let m = manifest(&current.provider)?;
                 let name = match &input.name {
-                    Some(n) => check_name(n)?,
-                    None => current.name.clone(),
+                    Some(n) if n.trim() != current.name => check_name(n)?,
+                    _ => current.name.clone(),
                 };
                 let config = match &input.config {
                     Some(cfg) => check_plain(&m.config, cfg, "config")?,
@@ -2528,8 +2529,8 @@ pub async fn update_sync(
                 require_manager(c, &access, current.project_id).await?;
                 let m = manifest(&current.provider)?;
                 let name = match &input.name {
-                    Some(n) => check_name(n)?,
-                    None => current.name.clone(),
+                    Some(n) if n.trim() != current.name => check_name(n)?,
+                    _ => current.name.clone(),
                 };
                 let scope = match &input.scope {
                     Some(s) => check_plain(&m.scope.fields, s, "scope")?,
@@ -2991,7 +2992,7 @@ pub async fn store_imported(
     let mut values = Vec::with_capacity(input.entries.len());
     let mut names = BTreeSet::new();
     for e in input.entries {
-        super::validate_name(&e.name)?;
+        super::validate_name_length(&e.name)?;
         if !names.insert(e.name.clone()) || e.version == 0 {
             return Err(ApiError::validation("each name once, each version from 1"));
         }

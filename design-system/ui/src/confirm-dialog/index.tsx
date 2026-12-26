@@ -13,7 +13,7 @@ import {
 } from "../alert-dialog";
 import { Input } from "../input";
 import { Spinner } from "../spinner";
-import { Label } from "../label";
+import { Label, RequiredMark } from "../label";
 import { useLabels } from "../labels";
 
 export interface ConfirmDialogProps {
@@ -86,8 +86,10 @@ export function ConfirmDialog(p: ConfirmDialogProps) {
         </AlertDialogHeader>
         {p.confirmText ? (
           <div className="flex flex-col gap-1.5">
-            <Label required htmlFor={id}>
+            {/* One block of text, not Label's row, so a long phrase such as an email wraps inside the sentence. */}
+            <Label htmlFor={id} className="block wrap-anywhere">
               Type <span className="font-mono">{p.confirmText}</span> to confirm
+              <RequiredMark />
             </Label>
             <Input
               id={id}

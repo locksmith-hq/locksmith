@@ -426,6 +426,23 @@ async fn a_connection_names_a_secret_of_the_project_and_never_takes_a_pasted_val
             .expect(StatusCode::OK)
             .body;
     assert_eq!(renamed["name"], "Render");
+    let rename = async |name: &str| {
+        let path = format!("/v1/connections/{conn}");
+        let call = s.w.anonymous().dev(s.org);
+        call.patch(&path, json!({ "name": name })).await
+    };
+    rename("Ren\u{200b}der")
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    // One saved before that rule is sent back as it is.
+    let mut c = s.w.pg.admin().await;
+    sql::query("UPDATE integration_connections SET name = $2 WHERE id = $1")
+        .bind(conn)
+        .bind("Ren\u{200b}der")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    rename("Ren\u{200b}der").await.expect(StatusCode::OK);
 
     s.w.anonymous()
         .dev(s.org)
@@ -444,6 +461,7 @@ async fn a_connection_names_a_secret_of_the_project_and_never_takes_a_pasted_val
     let kinds: Vec<String> = s.w.ledger(s.org).await.into_iter().map(|e| e.0).collect();
     assert!(kinds.ends_with(&[
         "integration.connection_created".to_owned(),
+        "integration.connection_changed".to_owned(),
         "integration.connection_changed".to_owned(),
         "integration.connection_deleted".to_owned(),
     ]));
@@ -3148,6 +3166,8 @@ async fn the_gateway_stores_imported_values_only_while_an_import_runs_and_all_or
         vec![
             value("NEW_KEY", fresh, 1, key),
             value("DATABASE_URL", s.value_secret, 2, key),
+            // The provider's name, odd as it is: it must not stop the others.
+            value("ODD_KEY\u{200b}", Uuid::now_v7(), 1, key),
         ],
     )
     .await
@@ -3175,7 +3195,7 @@ async fn the_gateway_stores_imported_values_only_while_an_import_runs_and_all_or
             .iter()
             .filter(|k| *k == "secret.version_created")
             .count(),
-        2,
+        3,
         "{kinds:?}"
     );
 }

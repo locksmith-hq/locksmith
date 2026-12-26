@@ -117,9 +117,10 @@ fn signed_in_user(org: &OrgBinding) -> Result<Uuid, ApiError> {
 
 fn account_name(name: &str) -> Result<String, ApiError> {
     let name = name.trim();
-    if name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control) {
+    if name.is_empty() || name.chars().count() > 60 {
         return Err(ApiError::validation("`name` must be 1 to 60 characters"));
     }
+    super::validate_visible("name", name)?;
     Ok(name.to_owned())
 }
 

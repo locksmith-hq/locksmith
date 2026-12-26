@@ -1143,6 +1143,7 @@ pub async fn create(
         )
     })?;
     display_name(&input.display_name)?;
+    super::validate_visible("display_name", &input.display_name)?;
     if let Some(icon) = &input.icon {
         if input.catalog_key.is_some() {
             return Err(ApiError::validation(
@@ -1769,6 +1770,11 @@ pub async fn update(
                     };
                     return Err(org.refused(lacks, ApiError::forbidden()));
                 }
+                super::validate_rename(
+                    &current.display_name,
+                    input.display_name.as_deref().map(str::trim),
+                    |n| super::validate_visible("display_name", n),
+                )?;
                 if let Some(new) = &input.default_access
                     && rules_by_permission_only(c, &org, current.steward_group_id).await?
                 {

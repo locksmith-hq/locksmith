@@ -215,6 +215,7 @@ pub async fn create(
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
         return Err(ApiError::validation("`name` must be 1 to 100 characters"));
     }
+    super::validate_visible("name", &name)?;
     let hash = lookup_hash(&input.lookup)
         .ok_or_else(|| ApiError::validation("`lookup` must be 32 bytes in base64url"))?;
     let public = B64

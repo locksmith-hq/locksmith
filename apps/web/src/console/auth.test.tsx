@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { refusedSignInPage, SignIn } from "./SignIn";
 import { createAuth, NOT_STARTED, safeReturnTo, WAKE_WAIT_MS, type AuthService } from "./auth";
@@ -398,6 +398,23 @@ test("the sign-in page offers GitHub, Google and email, and starts the one chose
   fireEvent.click(screen.getByText("Continue with Google"));
   await vi.waitFor(() => expect(nav).toHaveLength(1));
   expect(new URL(nav[0]!).searchParams.get("kc_idp_hint")).toBe("google");
+});
+
+test("email is a small choice under the big buttons, and a big one where it is the only provider", async () => {
+  const names = () =>
+    within(screen.getByRole("region", { name: "Sign in" }))
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+  const { unmount } = render(<SignIn auth={withSso(null)} />);
+  expect(names()).toEqual(["Continue with GitHub", "Continue with Google", "Continue with SSO", "Continue with email"]);
+  expect(screen.getByRole("button", { name: "Continue with email" })).toHaveAttribute("data-variant", "link");
+  fireEvent.click(screen.getByRole("button", { name: "Continue with email" }));
+  await vi.waitFor(() => expect(nav).toHaveLength(1));
+  expect(new URL(nav[0]!).searchParams.has("kc_idp_hint")).toBe(false);
+  unmount();
+  render(<SignIn auth={{ ...withSso(null), providers: ["email"] }} />);
+  expect(names()).toEqual(["Continue with email", "Continue with SSO"]);
+  expect(screen.getByRole("button", { name: "Continue with email" })).toHaveAttribute("data-variant", "default");
 });
 
 test("the sign-in page's Create an account opens the issuer's sign-up page", async () => {

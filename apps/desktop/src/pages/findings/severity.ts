@@ -1,3 +1,4 @@
+import { kindOf } from "./kind";
 import type { Finding } from "./store";
 
 // The kit's pill has no purple tone.
@@ -45,12 +46,14 @@ export const severityOf = (rule: string): Severity => RULES.find(([r]) => r.test
 /** Counts from the worst, 0. */
 const rank = (f: Finding) => SEVERITIES.indexOf(severityOf(f.rule));
 const byFile = (a: Finding, b: Finding) => a.file.localeCompare(b.file, "en", { numeric: true }) || a.line - b.line;
+const byType = (a: Finding, b: Finding) => kindOf(a.rule).localeCompare(kindOf(b.rule), "en");
 const surest = (a: Finding, b: Finding) => Number(b.sure) - Number(a.sure);
 const worst = (a: Finding, b: Finding) => rank(a) - rank(b);
 
 /** The columns the table sorts by, each with the order it starts in. Equal ones stay the worst and surest first. */
 export const SORTS = {
   file: { label: "File path", first: "ascending", by: byFile },
+  type: { label: "Type", first: "ascending", by: byType },
   confidence: { label: "Confidence", first: "descending", by: surest },
   severity: { label: "Severity", first: "descending", by: worst },
 } as const;

@@ -6,7 +6,6 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
-import { ItemMedia } from "@locksmith-hq/ui/item";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
@@ -30,13 +29,9 @@ const linesOf = ({ line, removes }: Finding) =>
 
 const canRemove = (f: Finding) => f.removes !== null;
 
-function KindTile({ rule }: { rule: string }) {
-  const { icon: Icon, color, tile } = lookOf(rule);
-  return (
-    <ItemMedia variant="icon" className={`${color} ${tile}`}>
-      <Icon />
-    </ItemMedia>
-  );
+function KindIcon({ rule }: { rule: string }) {
+  const { icon: Icon, color } = lookOf(rule);
+  return <Icon className={`size-4 shrink-0 ${color}`} />;
 }
 
 /** A column's name, which sorts by it, and the other way round when it already does. */
@@ -143,6 +138,18 @@ export function Page() {
       )}
       {report && report.findings.length > 0 && (
         <>
+          {/* Always there, so the table does not move when the first finding is selected. */}
+          <div className="sticky -top-7 z-10 -mt-3 flex min-h-14 items-center justify-between gap-3 bg-background">
+            <span className="text-sm text-muted-foreground">
+              {report.findings.length} {report.findings.length === 1 ? "finding" : "findings"}
+            </span>
+            <ActionBar count={selected.length} noun="findings" onClear={() => setPicked(new Set())}>
+              <Button type="button" variant="destructive" size="sm" onClick={() => setRemoving(selected)}>
+                <Trash2 />
+                Remove from {new Set(selected.map((f) => f.file)).size === 1 ? "file" : "files"}
+              </Button>
+            </ActionBar>
+          </div>
           <Table>
             <TableHeader>
               <TableRow>
@@ -155,6 +162,7 @@ export function Page() {
                   />
                 </TableHead>
                 <SortHead of="file" sort={sort} onSort={setSort} />
+                <SortHead of="type" sort={sort} onSort={setSort} />
                 <SortHead of="confidence" sort={sort} onSort={setSort} />
                 <SortHead of="severity" sort={sort} onSort={setSort} />
                 <TableHead className="w-px">Actions</TableHead>
@@ -180,9 +188,10 @@ export function Page() {
                           onCheckedChange={() => setPicked(toggle(picked, f.id))}
                         />
                       </TableCell>
-                      <TableCell className="whitespace-normal">
+                      <TableCell className="w-full whitespace-normal">
                         <button
                           type="button"
+                          aria-label={name}
                           aria-expanded={open}
                           aria-controls={open ? `finding-${f.id}` : undefined}
                           className="flex w-full items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
@@ -191,13 +200,14 @@ export function Page() {
                           <ChevronRight
                             className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
                           />
-                          <KindTile rule={f.rule} />
-                          <span className="grid min-w-0 gap-0.5">
-                            <span className="font-mono font-medium wrap-anywhere">{name}</span>
-                            <span className="text-muted-foreground">{kindOf(f.rule)}</span>
+                          <KindIcon rule={f.rule} />
+                          <span className="min-w-0">
+                            <span className="block font-mono text-xs font-medium wrap-anywhere">{f.file}</span>
+                            <span className="text-xs text-muted-foreground">Line {f.line}</span>
                           </span>
                         </button>
                       </TableCell>
+                      <TableCell className="whitespace-normal lg:min-w-36">{kindOf(f.rule)}</TableCell>
                       <TableCell>{f.sure ? "High" : "Medium"}</TableCell>
                       <TableCell>
                         <Pill tone={severity.tone} className={severity.look}>
@@ -227,7 +237,7 @@ export function Page() {
                     {(open || why) && (
                       <TableRow className="hover:bg-transparent!">
                         <TableCell />
-                        <TableCell colSpan={4} className="pt-0 pb-4 whitespace-normal">
+                        <TableCell colSpan={5} className="pt-0 pb-4 whitespace-normal">
                           {why && (
                             <Alert variant="destructive">
                               <AlertDescription>{why}</AlertDescription>
@@ -246,14 +256,6 @@ export function Page() {
               })}
             </TableBody>
           </Table>
-          <div className="sticky bottom-0 z-10 mt-4 flex justify-center">
-            <ActionBar count={selected.length} noun="findings" onClear={() => setPicked(new Set())}>
-              <Button type="button" variant="destructive" size="sm" onClick={() => setRemoving(selected)}>
-                <Trash2 />
-                Remove from {new Set(selected.map((f) => f.file)).size === 1 ? "file" : "files"}
-              </Button>
-            </ActionBar>
-          </div>
         </>
       )}
       <ConfirmDialog

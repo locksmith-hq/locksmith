@@ -127,9 +127,9 @@ test("a first scan that fails says why, and scanning again shows what is there",
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   const rows = within(await screen.findByRole("table")).getAllByRole("row");
-  expect(rows[0]).toHaveTextContent("File pathConfidenceSeverityActions");
-  expect(rows[1]).toHaveTextContent("~/code/acme-api/.env.staging, line 4Stripe live keyHighCritical");
-  expect(rows[2]).toHaveTextContent("~/dev.pem, line 1Private keyMediumCritical");
+  expect(rows[0]).toHaveTextContent("File pathTypeConfidenceSeverityActions");
+  expect(rows[1]).toHaveTextContent("~/code/acme-api/.env.stagingLine 4Stripe live keyHighCritical");
+  expect(rows[2]).toHaveTextContent("~/dev.pemLine 1Private keyMediumCritical");
   expect(screen.getByRole("status")).toHaveTextContent("2");
   expect(screen.queryByText("Your home folder could not be read.")).toBeNull();
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: true }]);
@@ -214,15 +214,15 @@ test("a key is removed only after the user agrees", async () => {
   await userEvent.click(dialog.getByRole("button", { name: "Remove key" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("~/dev.pem: The file changed since the scan.");
   // The finding as its file is now, which can be tried again.
-  expect(await screen.findByText("~/dev.pem, line 2")).toBeVisible();
-  expect(screen.queryByText("~/dev.pem, line 1")).toBeNull();
+  expect(await screen.findByRole("button", { name: "~/dev.pem, line 2" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "~/dev.pem, line 1" })).toBeNull();
 
   kept = [];
   dialog = await ask();
   await userEvent.click(dialog.getByRole("button", { name: "Remove key" }));
-  await waitFor(() => expect(screen.queryByText("~/dev.pem, line 2")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "~/dev.pem, line 2" })).toBeNull());
   expect(calls).toContainEqual(["plugin:findings|remove_keys", { ids: [9] }]);
-  expect(screen.getByText("~/code/acme-api/.env.staging, line 4")).toBeVisible();
+  expect(screen.getByRole("button", { name: "~/code/acme-api/.env.staging, line 4" })).toBeVisible();
 });
 
 test("selected findings are removed together, and one the user has to remove cannot be selected", async () => {
@@ -231,7 +231,7 @@ test("selected findings are removed together, and one the user has to remove can
   act(() => show(found));
   render(<Page />);
   const box = (name: string) => screen.getByRole("checkbox", { name });
-  await screen.findByText("~/b/.env, line 3");
+  await screen.findByRole("button", { name: "~/b/.env, line 3" });
   expect(box("Select ~/dev.pem, line 1")).toBeDisabled();
   expect(screen.queryByRole("toolbar")).toBeNull();
 
@@ -249,9 +249,9 @@ test("selected findings are removed together, and one the user has to remove can
   expect(dialog.getByText("~/a/.env, line 1 and line 2")).toBeVisible();
   expect(calls.map(([c]) => c)).not.toContain("plugin:findings|remove_keys");
   await userEvent.click(dialog.getByRole("button", { name: "Remove 3 keys" }));
-  await waitFor(() => expect(screen.queryByText("~/b/.env, line 3")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "~/b/.env, line 3" })).toBeNull());
   expect(calls).toContainEqual(["plugin:findings|remove_keys", { ids: [1, 2, 3] }]);
-  expect(screen.getByText("~/dev.pem, line 1")).toBeVisible();
+  expect(screen.getByRole("button", { name: "~/dev.pem, line 1" })).toBeVisible();
   expect(screen.queryByRole("toolbar")).toBeNull();
   expect(box("Select all")).toBeDisabled();
 });
@@ -263,7 +263,7 @@ test("a removal that fails keeps the list and says why", async () => {
   await choose(/\.env\.staging/, "Remove from file");
   await userEvent.click(await screen.findByRole("button", { name: "Remove key" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Your home folder could not be read.");
-  expect(screen.getByText("~/code/acme-api/.env.staging, line 4")).toBeVisible();
+  expect(screen.getByRole("button", { name: "~/code/acme-api/.env.staging, line 4" })).toBeVisible();
 });
 
 test("the worst findings come first, of one severity the surest, and a column sorts both ways", async () => {
@@ -280,13 +280,14 @@ test("the worst findings come first, of one severity the surest, and a column so
   const table = within(await screen.findByRole("table"));
   const lines = () => {
     const rows = table.getAllByRole("row").slice(1);
-    return rows.map((r) => /line (\d)/.exec(r.textContent!)![1]).join("");
+    return rows.map((r) => /Line (\d)/.exec(r.textContent!)![1]).join("");
   };
   expect(lines()).toBe("53421");
   expect(table.getByRole("columnheader", { name: "Severity" })).toHaveAttribute("aria-sort", "descending");
   for (const [column, direction, order] of [
     ["Severity", "ascending", "12453"],
     ["Confidence", "descending", "54132"],
+    ["Type", "ascending", "15432"],
     ["File path", "ascending", "12345"],
     ["File path", "descending", "54321"],
     ["Severity", "descending", "53421"],
@@ -321,7 +322,7 @@ test("the scan is read again when the user comes back to the window", async () =
   await waitFor(() => expect(screen.getByRole("button", { name: "Scan again" })).toBeEnabled());
   found = report(PEM);
   act(() => void window.dispatchEvent(new Event("focus")));
-  expect(await screen.findByText("~/dev.pem, line 1")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "~/dev.pem, line 1" })).toBeVisible();
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: false }]);
 });
 

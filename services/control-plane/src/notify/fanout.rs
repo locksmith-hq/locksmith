@@ -532,6 +532,11 @@ async fn scoped_audience(
                 None => owners_and_admins.to_vec(),
             }
         }
+        // An owner appointed from outside: a workspace without an owner still has its admins to tell, and whoever did it
+        // is told too, so they see what the others were told.
+        Kind::MemberRoleChanged if appointed(ev.try_get("attrs")?) => {
+            return Ok(Some(owners_and_admins.to_vec()));
+        }
         _ => return Ok(None),
     };
     people = each_once(people);
@@ -540,6 +545,11 @@ async fn scoped_audience(
         people.retain(|u| Some(*u) != actor);
     }
     Ok(Some(people))
+}
+
+/// Whether a role change is `audit::owner_appointed`: the only one that comes with a reason.
+fn appointed(attrs: &str) -> bool {
+    text_attr(attrs, "reason").is_some()
 }
 
 /// A ledger reference (`user:<id>`, `agent:<id>`, `service:<code>`, ...), lowercased.
@@ -744,10 +754,20 @@ pub(super) async fn payload(
 ) -> Result<Payload, sql::Error> {
     let actor = parse_ref(ev.try_get("actor")?);
     let target = parse_ref(ev.try_get("target")?);
-    let actor = match actor {
+    let mut actor = match actor {
         Some((kind, id)) => self::actor(&mut *c, org_id, &kind, id, users).await?,
         None => None,
     };
+    // Whoever appoints an owner from outside is usually no user here, so their name cannot be read. Say that they are
+    // from outside, never "A member".
+    if let Some(who) = &mut actor
+        && kind == Kind::MemberRoleChanged
+        && appointed(ev.try_get("attrs")?)
+        && let Ok(id) = Uuid::try_parse(&who.id)
+        && user_name(&mut *c, id, users).await?.is_none()
+    {
+        who.name = "An owner of the main workspace".to_owned();
+    }
     let object_name = if kind == Kind::ProductionAccessGiven {
         // The user by email, or the group by name.
         let attrs: &str = ev.try_get("attrs")?;
@@ -1033,8 +1053,12 @@ pub(super) async fn payload(
             .filter(|c| ROLE_CHANGES.contains(&c.as_str()));
         (None, None, change)
     } else if kind == Kind::MemberRoleChanged {
-        let role = text_attr(ev.try_get("attrs")?, "role")
-            .filter(|r| WORKSPACE_ROLES.contains(&r.as_str()));
+        let attrs: &str = ev.try_get("attrs")?;
+        let role = if appointed(attrs) {
+            Some("appointed".to_owned())
+        } else {
+            text_attr(attrs, "role").filter(|r| WORKSPACE_ROLES.contains(&r.as_str()))
+        };
         (None, None, role)
     } else if kind == Kind::SignInRulesChanged {
         // What changed, as a code the words switch on.

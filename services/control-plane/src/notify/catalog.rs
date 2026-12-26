@@ -673,6 +673,7 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
                     ("owner", "Now an owner"),
                     ("admin", "Now an admin"),
                     ("member", "Now a member"),
+                    ("appointed", "Appointed from the main workspace"),
                 ],
                 &|c| c.by(User).object("mia@acme.test"),
             ),

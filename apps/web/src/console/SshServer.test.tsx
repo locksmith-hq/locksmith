@@ -10,7 +10,7 @@ const OWN = { file: "canary-private-own", publicKey: "ssh-ed25519 AAAAC3NzaC1lZD
 const HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHost";
 
 const fake = vi.hoisted(() => ({
-  addSshServer: vi.fn(),
+  addWithBinding: vi.fn(),
   newSshKey: vi.fn(),
   readSshKey: vi.fn(),
 }));
@@ -32,7 +32,7 @@ beforeEach(() => {
     if (text === "locked") throw new Error("the private key has a passphrase");
     return OWN;
   });
-  fake.addSshServer.mockImplementation(async (_p, _e, _n, _f, b) => ({
+  fake.addWithBinding.mockImplementation(async (_p, _e, _n, _f, b) => ({
     id: "sec_new",
     waits: false,
     binding: { id: "gwb_1", ...b },
@@ -61,7 +61,7 @@ test("a server is saved with a key made here, and its public half is shown to pu
   expect(document.body.textContent).not.toContain("canary-private");
   await user.click(screen.getByRole("button", { name: "Add server" }));
   await waitFor(() => expect(onAdded).toHaveBeenCalledWith("WEB_1", "sec_new", false));
-  expect(fake.addSshServer).toHaveBeenCalledWith("shop", "dev", "WEB_1", MADE.file, {
+  expect(fake.addWithBinding).toHaveBeenCalledWith("shop", "dev", "WEB_1", MADE.file, {
     kind: "ssh",
     name: "web-1",
     spec: {
@@ -81,7 +81,7 @@ test("nothing goes on until the server and its key are right", async () => {
   expect(screen.getByText(/A host name or IPv4 address only/)).toBeTruthy();
   expect(screen.getByText(/A user name on the server/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Next" })).toBeTruthy();
-  expect(fake.addSshServer).not.toHaveBeenCalled();
+  expect(fake.addWithBinding).not.toHaveBeenCalled();
 });
 
 test("an existing key is read here, and one with a passphrase says what to do", async () => {
@@ -91,16 +91,16 @@ test("an existing key is read here, and one with a passphrase says what to do", 
   await user.paste("locked");
   expect(await screen.findByText(/This key has a passphrase/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Add server" }));
-  expect(fake.addSshServer).not.toHaveBeenCalled();
+  expect(fake.addWithBinding).not.toHaveBeenCalled();
 
   await user.clear(box(/^Private key/));
   await user.click(box(/^Private key/));
   await user.paste("a good key");
   expect(await screen.findByText(`${OWN.publicKey} locksmith`)).toBeTruthy();
-  fake.addSshServer.mockRejectedValueOnce(new Error("changes are paused"));
+  fake.addWithBinding.mockRejectedValueOnce(new Error("changes are paused"));
   await user.click(screen.getByRole("button", { name: "Add server" }));
   expect(await screen.findByText("WEB_1 was not added: changes are paused")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Add server" }));
   await waitFor(() => expect(onAdded).toHaveBeenCalledTimes(1));
-  expect(fake.addSshServer.mock.lastCall![3]).toBe(OWN.file);
+  expect(fake.addWithBinding.mock.lastCall![3]).toBe(OWN.file);
 });

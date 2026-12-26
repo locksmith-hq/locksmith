@@ -1314,7 +1314,7 @@ test("adding a secret seals the value in the browser; a failed seal leaves no em
 
   // An SSH server: its key is sealed as a secret, then the binding names that secret.
   const ssh = { name: "web", kind: "ssh", spec: { host: "web.example.com" } } as unknown as NewGatewayBinding;
-  const add = (name: string) => send((r) => r.addSshServer("shop", "prod", name, "plain-key", ssh));
+  const add = (name: string) => send((r) => r.addWithBinding("shop", "prod", name, "plain-key", ssh));
   const named = (name: string) => seed.secrets.find((s) => s.name === name);
   calls.length = 0;
   const added = (await add("SSH_A"))!;

@@ -69,6 +69,7 @@ fn setup(port: u16, user: &str, password: &str, audit: MemoryAudit) -> Setup {
     });
     let cache = Arc::new(DekCache::new(CacheSettings::default()));
     let binding = |name: &str, secret_id, allow_private_hosts| PgBinding {
+        read_only: false,
         name: name.to_owned(),
         secret_id,
         version: 1,
@@ -89,6 +90,10 @@ fn setup(port: u16, user: &str, password: &str, audit: MemoryAudit) -> Setup {
             binding("orders", DB, true),
             binding("other", OTHER, true),
             binding("inside", DB, false),
+            PgBinding {
+                read_only: true,
+                ..binding("reports", DB, true)
+            },
         ],
         git_bindings: Vec::new(),
         mcp_upstreams: Vec::new(),
@@ -284,6 +289,11 @@ async fn nothing_runs_that_the_gateway_cannot_record_or_keep_secret() {
     assert_eq!(s.code("SELECT 1").await, "too_many_queries");
     drop(taken);
     assert_eq!(s.code("SELECT 1").await, "upstream_unreachable");
+    // A database that agents only read refuses to write before anything is opened.
+    let opened = s.kinds().len();
+    let write = json!({"database": "reports", "sql": "DELETE FROM t", "write": true});
+    assert_eq!(s.error(write).await["code"], "read_only_database");
+    assert_eq!(s.kinds().len(), opened);
 }
 
 #[tokio::test]
@@ -300,7 +310,9 @@ async fn an_agent_queries_and_writes_with_a_login_it_never_sees() {
     let wrong = setup(pg.port, "agent", "wrong-password", MemoryAudit::default());
     assert_eq!(wrong.code("SELECT 1").await, "sign_in_refused");
 
-    let s = setup(pg.port, "agent", PASSWORD, MemoryAudit::default());
+    // The secret may be the whole URL an application uses. Only its password counts.
+    let url = "postgresql://someone:canary-tool-Rt9%2Fw+J3=@elsewhere.test/other";
+    let s = setup(pg.port, "agent", url, MemoryAudit::default());
     let insert = "INSERT INTO t VALUES (1, 'a'), (2, NULL)";
     let e = s.error(json!({"database": "orders", "sql": insert})).await;
     assert_eq!(

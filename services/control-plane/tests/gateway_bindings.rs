@@ -1077,3 +1077,68 @@ async fn an_ssh_server_is_bound_to_its_key_and_its_logins_are_recorded() {
             .unwrap();
     assert!(used);
 }
+
+/// A database is one user's login: the binding says where, the gateway reads it by its name and with the password's
+/// newest version, and never without encryption.
+#[tokio::test]
+async fn a_database_is_bound_to_its_password() {
+    let w = world().await;
+    let org = org_with_secrets(&w, "databases").await;
+    let me = || w.anonymous().dev(org.id);
+    let document = async || gateway(&w, org.id).get(DOCUMENT).await.body;
+    // A gateway that takes no databases from here refuses the field, so it is not there until it is used.
+    assert!(document().await.get("pg").is_none());
+
+    let database = |name: &str| {
+        json!({ "kind": "pg", "name": name, "spec": { "secret_id": org.s1, "host": "db.example.com",
+                "user": "agent_read", "database": "shop" } })
+    };
+    let long = "a".repeat(129);
+    for (field, value) in [
+        ("host", json!("")),
+        ("host", json!("DB.example.com")),
+        ("host", json!("db.example.com/shop")),
+        ("host", json!("db.example.com.")),
+        ("port", json!(0)),
+        ("user", json!("")),
+        ("user", json!("a\nb")),
+        ("database", json!(long)),
+        ("tls", json!("disable")),
+        ("allow_private_hosts", json!(true)),
+        ("password", json!("canary-typed-in")),
+    ] {
+        let mut bad = database("shop");
+        bad["spec"][field] = value;
+        let r = me().post(BINDINGS, bad).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{field}");
+        assert!(!r.body.to_string().contains("canary"));
+    }
+    let made = me().post(BINDINGS, database("shop")).await;
+    let made = made.expect(StatusCode::CREATED).body;
+    let spec = json!({ "secret_id": org.s1, "host": "db.example.com", "port": 5432, "user": "agent_read",
+                       "database": "shop", "tls": "verify-full", "read_only": false });
+    assert_eq!(made["spec"], spec);
+    // One password, one login.
+    let again = me().post(BINDINGS, database("shop-2")).await;
+    again.expect(StatusCode::CONFLICT);
+
+    let mut change = database("shop-read");
+    change["spec"]["tls"] = json!("require");
+    change["spec"]["read_only"] = json!(true);
+    change.as_object_mut().unwrap().remove("kind");
+    let path = format!("{BINDINGS}/{}", made["id"].as_str().unwrap());
+    me().put(&path, change).await.expect(StatusCode::OK);
+    let mut m = w.pg.make(org.id).await;
+    m.version(org.s1, 1).await;
+    m.version(org.s1, 2).await;
+    let mut served = spec;
+    for (field, value) in [
+        ("name", json!("shop-read")),
+        ("tls", json!("require")),
+        ("read_only", json!(true)),
+        ("version", json!(2)),
+    ] {
+        served[field] = value;
+    }
+    assert_eq!(document().await["pg"], json!([served]));
+}

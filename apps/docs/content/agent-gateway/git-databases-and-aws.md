@@ -39,9 +39,25 @@ never leaves the gateway.
 ### Queries over MCP
 
 An agent signed in to the gateway over MCP needs no database client. It calls `query_database` with the name of a
-Postgres binding or a [dynamic secret](../secrets/dynamic-secrets.md), and one SQL statement. The gateway signs in, runs
+saved database or a [dynamic secret](../secrets/dynamic-secrets.md), and one SQL statement. The gateway signs in, runs
 it, and answers with the rows. The agent needs access to the secret, and its database limits and approvals apply.
 
+To save a PostgreSQL database:
+
+1. In the database, create a user for agents with only the rights they need.
+2. In the project's **Secrets**, open the environment and choose **Add database**. A project admin who may manage bindings
+   can do this. Enter the address, the database, the user and the password, or paste a `postgresql://` URL.
+3. Give agents access to the secret, as to any other.
+
+The password is encrypted in your browser. If it is saved already, alone or inside a `postgresql://` URL such as
+`DATABASE_URL`, add a **PostgreSQL** binding with that secret under **Agent Gateway**, **Bindings** instead. Only the
+password is taken from the URL: the binding says which server, database and user it is for.
+
+- The gateway must reach the database. Locksmith Cloud connects to public addresses only. A self-hosted gateway also
+  reaches the private hosts named in `LOCKSMITH_INTERNAL_HOSTS` ([settings](../self-hosting/settings.md)).
+- The connection is always encrypted, and the server's certificate is checked. If a public authority did not issue it,
+  choose **Not checked**.
+- A database saved as **Read only** refuses writes through Locksmith. The user's own rights are the real limit.
 - A query only reads, unless the agent asks to write. The change is then saved when the statement ends well, or not at
   all.
 - What an agent may read and change is what the database user may. Save one user that only reads, and another for the

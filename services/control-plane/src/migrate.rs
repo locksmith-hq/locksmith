@@ -947,6 +947,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "agent_call_approvers",
         include_str!("../migrations/0191_agent_call_approvers.sql"),
     ),
+    (
+        192,
+        "postgres_bindings",
+        include_str!("../migrations/0192_postgres_bindings.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

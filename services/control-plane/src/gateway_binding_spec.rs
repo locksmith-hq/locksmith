@@ -32,6 +32,8 @@ pub enum BindingKind {
     Gcp,
     /// Logins to an SSH server, signed with a key the agent never holds (`ssh_binding`).
     Ssh,
+    /// Queries on a PostgreSQL database, signed in with a password the agent never holds (`pg`).
+    Pg,
     /// An upstream MCP server at `/mcp/upstream/{name}` (`mcp_upstream`).
     Mcp,
 }
@@ -44,6 +46,7 @@ impl BindingKind {
             Self::Aws => "aws",
             Self::Gcp => "gcp",
             Self::Ssh => "ssh",
+            Self::Pg => "pg",
             Self::Mcp => "mcp",
         }
     }
@@ -55,6 +58,7 @@ impl BindingKind {
             Self::Aws,
             Self::Gcp,
             Self::Ssh,
+            Self::Pg,
             Self::Mcp,
         ]
         .into_iter()
@@ -695,6 +699,68 @@ impl SshSpec {
     }
 }
 
+fn pg_port() -> u16 {
+    5432
+}
+
+/// How the connection to the database is encrypted. Never plain: that is for a self-hosted gateway's own bindings file.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum PgTls {
+    /// The server proves with a public certificate that it is `host`.
+    #[default]
+    VerifyFull,
+    /// Encrypted, with whatever certificate the server shows.
+    Require,
+}
+
+/// One PostgreSQL database and one user of it. Agents name it by the binding's name.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PgSpec {
+    /// The user's password, or a `postgresql://` URL that holds it.
+    secret_id: String,
+    host: String,
+    #[serde(default = "pg_port")]
+    port: u16,
+    user: String,
+    database: String,
+    #[serde(default)]
+    tls: PgTls,
+    /// Agents may only read. The database user's own rights are the real limit.
+    #[serde(default)]
+    read_only: bool,
+}
+
+impl PgSpec {
+    fn checked(mut self) -> Result<Self, ApiError> {
+        self.secret_id = secret_id("spec.secret_id", &self.secret_id)?.to_string();
+        // A session starts only once the audit log has it, so a host the log refuses could never be reached.
+        let host_ok = self
+            .host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-'))
+            && !self.host.ends_with('.')
+            && ls_audit::Host::parse(&self.host).is_ok();
+        if !host_ok {
+            return Err(invalid(
+                "spec.host",
+                "must be a lowercase host name or an IPv4 address",
+            ));
+        }
+        if self.port == 0 {
+            return Err(invalid("spec.port", "must be 1 to 65535"));
+        }
+        // PostgreSQL cuts a longer name short. Some providers put more than the name in it (`user.project`).
+        for (field, name) in [("spec.user", &self.user), ("spec.database", &self.database)] {
+            if !(1..=128).contains(&name.len()) || has_control(name) {
+                return Err(invalid(field, "must be 1 to 128 characters"));
+            }
+        }
+        Ok(self)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Decision {
@@ -810,6 +876,10 @@ pub fn parse(kind: BindingKind, spec: Map<String, Value>) -> Result<Spec, ApiErr
         }
         BindingKind::Ssh => {
             let s = shaped::<SshSpec>(kind, v)?.checked()?;
+            stored(&s, &s.secret_id)
+        }
+        BindingKind::Pg => {
+            let s = shaped::<PgSpec>(kind, v)?.checked()?;
             stored(&s, &s.secret_id)
         }
         BindingKind::Mcp => {

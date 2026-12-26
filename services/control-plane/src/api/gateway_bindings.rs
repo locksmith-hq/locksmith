@@ -633,6 +633,10 @@ pub struct OrgBindingsDocument {
     #[schema(value_type = Vec<std::collections::HashMap<String, Value>>)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ssh_binding: Vec<Value>,
+    /// Absent when there is none, for the same reason.
+    #[schema(value_type = Vec<std::collections::HashMap<String, Value>>)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pg: Vec<Value>,
     #[schema(value_type = Vec<std::collections::HashMap<String, Value>>)]
     pub mcp_upstream: Vec<Value>,
     /// The `after` of the next page; absent on the last one, and without `paged`.
@@ -718,16 +722,17 @@ pub async fn document(
                     aws_binding: Vec::new(),
                     gcp_binding: Vec::new(),
                     ssh_binding: Vec::new(),
+                    pg: Vec::new(),
                     mcp_upstream,
                     next,
                 };
                 for r in &rows {
                     let mut spec: Value = json_column(r, "spec")?;
                     let kind = stored_kind(r)?;
-                    // Git, AWS and SSH requests name no version, so the document does: a new value reaches agents
+                    // Git, AWS, SSH and database requests name no version, so the document does: a new value reaches agents
                     // without anyone editing the binding. A version in the spec was set on purpose and stays.
                     if let (
-                        BindingKind::Git | BindingKind::Aws | BindingKind::Ssh,
+                        BindingKind::Git | BindingKind::Aws | BindingKind::Ssh | BindingKind::Pg,
                         Some(newest),
                         Some(fields),
                     ) = (
@@ -769,6 +774,12 @@ pub async fn document(
                         BindingKind::Aws => doc.aws_binding.push(spec),
                         BindingKind::Gcp => doc.gcp_binding.push(spec),
                         BindingKind::Ssh => doc.ssh_binding.push(spec),
+                        BindingKind::Pg => {
+                            if let Some(fields) = spec.as_object_mut() {
+                                fields.insert("name".to_owned(), r.try_get::<String, _>("name")?.into());
+                            }
+                            doc.pg.push(spec);
+                        }
                         // Moved to `mcp_servers` (migration 0074); none is left.
                         BindingKind::Mcp => {}
                     }

@@ -21,7 +21,7 @@ on it (`src/shell/Computer.tsx`), where the console has its projects.
 It signs in to Locksmith Cloud, or to the self-hosted server a user gives on the sign-in page. A company can set its
 server for a computer (`src-tauri/src/managed.rs`); users then sign in there and are asked nothing:
 
-- macOS: the key `server` for `dev.locksmith.desktop` in a device management profile, or
+- macOS: the key `server` for `dev.locksmith.desktop` in a device management profile (for the computer or the user), or
   `sudo defaults write /Library/Preferences/dev.locksmith.desktop server https://locksmith.example.com`.
 - Linux: `/etc/locksmith/desktop.json` with `{"server": "https://locksmith.example.com"}`.
 

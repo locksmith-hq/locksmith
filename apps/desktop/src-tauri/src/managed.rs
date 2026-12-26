@@ -4,20 +4,45 @@
 use crate::error::{Kind, Result, err};
 use crate::session::address;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// A profile from device management first, then what an administrator set by hand.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+const APP: &str = "dev.locksmith.desktop.plist";
+
+/// Where the setting may be. A profile from device management first, for this computer and then for this user (macOS
+/// writes that one in a folder with the user's name), then what an administrator set by hand.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn on_macos(user: &str) -> Vec<PathBuf> {
+    let library = Path::new("/Library");
+    let managed = library.join("Managed Preferences");
+    let mut files = vec![managed.join(APP)];
+    if !user.is_empty() {
+        files.push(managed.join(user).join(APP));
+    }
+    files.push(library.join("Preferences").join(APP));
+    files
+}
+
 #[cfg(target_os = "macos")]
-const FILES: &[&str] = &[
-    "/Library/Managed Preferences/dev.locksmith.desktop.plist",
-    "/Library/Preferences/dev.locksmith.desktop.plist",
-];
+fn files() -> Result<Vec<PathBuf>> {
+    // Asked of the system: the environment may say another name.
+    let out = std::process::Command::new("/usr/bin/id")
+        .arg("-un")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .ok_or_else(|| err(Kind::Unavailable, "The system did not say who the user is."))?;
+    Ok(on_macos(String::from_utf8_lossy(&out.stdout).trim()))
+}
+
 #[cfg(not(target_os = "macos"))]
-const FILES: &[&str] = &["/etc/locksmith/desktop.json"];
+fn files() -> Result<Vec<PathBuf>> {
+    Ok(vec!["/etc/locksmith/desktop.json".into()])
+}
 
 /// The address of the company's server. A setting that cannot be read is an error, never a sign-in somewhere else.
 pub fn server() -> Result<Option<String>> {
-    first(FILES.iter().map(Path::new))
+    first(files()?.iter().map(PathBuf::as_path))
 }
 
 fn first<'a>(files: impl Iterator<Item = &'a Path>) -> Result<Option<String>> {
@@ -110,6 +135,19 @@ mod tests {
             Some("https://locksmith.acme.example")
         );
         assert_eq!(first(files[..2].iter().map(|f| f.as_path())).unwrap(), None);
+    }
+
+    #[test]
+    fn a_profile_for_the_computer_or_the_user_comes_before_a_setting_by_hand() {
+        assert_eq!(
+            on_macos("dana"),
+            [
+                "/Library/Managed Preferences/dev.locksmith.desktop.plist",
+                "/Library/Managed Preferences/dana/dev.locksmith.desktop.plist",
+                "/Library/Preferences/dev.locksmith.desktop.plist",
+            ]
+            .map(PathBuf::from)
+        );
     }
 
     #[test]

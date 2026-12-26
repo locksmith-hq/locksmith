@@ -77,6 +77,7 @@ pub struct File {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Key {
     pub rule: &'static str,
+    pub confidence: Confidence,
     /// Counted from 1.
     pub line: usize,
     /// Where it starts in the file.
@@ -186,10 +187,24 @@ fn is_sample(value: &str) -> bool {
     .any(|w| v.contains(w))
 }
 
+/// The path of a file in its repository or the home folder, as `.locksmithignore` writes it.
+fn within(path: &Path, root: &Path) -> String {
+    let within = path.strip_prefix(root).unwrap_or(path);
+    within.to_string_lossy().replace('\\', "/")
+}
+
+/// The line of `.locksmithignore` that hides `rule` in this file; none when the path cannot be written there, such as
+/// one with a space.
+pub fn ignore_line(path: &Path, root: &Path, rule: &str) -> Option<String> {
+    let within = within(path, root);
+    let line = format!("/{within} {rule}");
+    let ignore = Ignore::parse(&line);
+    (ignore.covers(&within, rule) && !ignore.covers(&within, "")).then_some(line)
+}
+
 /// The keys in `data`, the content of `file`.
 pub fn keys(file: &File, data: &[u8]) -> Vec<Key> {
-    let within = file.path.strip_prefix(&file.root).unwrap_or(&file.path);
-    let within = within.to_string_lossy().replace('\\', "/");
+    let within = within(&file.path, &file.root);
     let ignore = Ignore::load(&file.root);
     // Offsets of a text with replaced bytes are not the file's, so nothing is offered to be changed there.
     let exact = std::str::from_utf8(data).is_ok();
@@ -218,6 +233,7 @@ pub fn keys(file: &File, data: &[u8]) -> Vec<Key> {
         }
         out.push(Key {
             rule: hit.rule,
+            confidence: hit.confidence,
             line: text[..hit.at.start].matches('\n').count() + 1,
             offset: hit.at.start,
             place,

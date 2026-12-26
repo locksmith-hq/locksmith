@@ -15,6 +15,12 @@ export interface Finding {
   file: string;
   line: number;
   rule: string;
+  /** Only that kind of key has this format; else it looks like a secret and stands beside a name that says so. */
+  sure: boolean;
+  /** When the file was last changed. */
+  modified: number | null;
+  /** The line that hides it, and the file to add it to. */
+  ignore: { file: string; line: string } | null;
   repository: string | null;
   /** Null when the user has to take the key out by hand. */
   change: Change | null;

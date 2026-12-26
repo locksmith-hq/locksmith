@@ -12,10 +12,24 @@ const KEY: Finding = {
   file: "~/code/acme-api/.env.staging",
   line: 4,
   rule: "stripe-live-key",
+  sure: true,
+  modified: Date.now() - 3 * 86_400_000,
+  ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.staging stripe-live-key" },
   repository: "acme_api",
   change: { name: "STRIPE_KEY", before: "STRIPE_KEY=••••••••", after: null },
 };
-const PEM: Finding = { ...KEY, id: 8, file: "~/dev.pem", line: 1, rule: "private-key", change: null };
+const PEM: Finding = {
+  ...KEY,
+  id: 8,
+  file: "~/dev.pem",
+  line: 1,
+  rule: "private-key",
+  sure: false,
+  modified: null,
+  ignore: null,
+  repository: null,
+  change: null,
+};
 const report = (...findings: Finding[]): Report => ({ at: Date.now(), files: 3, left_out: [], findings });
 
 let found: Report;
@@ -101,6 +115,31 @@ test("a first scan that fails says why, and scanning again shows what is there",
   expect(screen.getByRole("status")).toHaveTextContent("2");
   expect(screen.queryByText("Your home folder could not be read.")).toBeNull();
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: true }]);
+});
+
+test("a finding opens to show what is known about it, and closes again", async () => {
+  act(() => show(found));
+  render(<Page />);
+  const row = await screen.findByRole("button", { name: /\.env\.staging/ });
+  expect(row).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Confidence")).toBeNull();
+  await userEvent.click(row);
+  const open = within(screen.getByRole("region", { name: /\.env\.staging/ }));
+  for (const says of ["STRIPE_KEY", "STRIPE_KEY=••••••••", "acme_api", "stripe-live-key", "3d ago"])
+    expect(open.getByText(says)).toBeVisible();
+  expect(open.getByText(/^High/)).toBeVisible();
+  expect(open.getByText("/.env.staging stripe-live-key")).toBeVisible();
+
+  // Another one opens beside it. This one has less to say.
+  await userEvent.click(screen.getByRole("button", { name: /dev\.pem/ }));
+  const pem = within(screen.getByRole("region", { name: /dev\.pem/ }));
+  expect(pem.getByText(/^Medium/)).toBeVisible();
+  expect(pem.getByText(/remove it yourself/)).toBeVisible();
+  for (const absent of ["Name", "Repository", "File changed", /Not a key/]) expect(pem.queryByText(absent)).toBeNull();
+
+  await userEvent.click(row);
+  expect(row).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("acme_api")).toBeNull();
 });
 
 test("a clean computer has no findings, and folders left out are named", async () => {

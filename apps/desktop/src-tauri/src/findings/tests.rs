@@ -109,6 +109,30 @@ fn samples_ignored_places_and_binaries_are_left_alone() {
     assert_eq!(report.findings[0].repository.as_deref(), Some("b"));
 }
 
+#[test]
+fn a_finding_says_how_sure_it_is_and_the_line_that_hides_it() {
+    let home = Home::new();
+    home.write("a/.git/HEAD", "");
+    let password = format!("DB_PASSWORD={}{}\n", "vR8#kP2m", "Zq7!wT4x");
+    home.write("a/web/.env", &format!("K={}\n{password}", stripe()));
+    home.write("my code/.env", &format!("K={}\n", stripe()));
+    let mut found = home.scan().report(&home.0).findings;
+    assert_eq!(found.len(), 3);
+    // A pattern ends at a space, so no line can name this file.
+    assert!(found.pop().unwrap().ignore.is_none());
+    assert_eq!([found[0].sure, found[1].sure], [true, false]);
+    assert!(found.iter().all(|f| f.modified.is_some()));
+    for left in [1, 0] {
+        let hide = found.pop().unwrap().ignore.unwrap();
+        assert_eq!(hide.file, "~/a/.locksmithignore");
+        assert!(hide.line.starts_with("/web/.env "), "{}", hide.line);
+        let ignore = home.0.join("a/.locksmithignore");
+        let old = std::fs::read_to_string(&ignore).unwrap_or_default();
+        std::fs::write(&ignore, format!("{old}{}\n", hide.line)).unwrap();
+        assert_eq!(home.found().len(), left + 1);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_linked_profile_is_read_once_at_its_real_place() {

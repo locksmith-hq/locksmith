@@ -14,6 +14,7 @@ mod workspace;
 use crate::error::{Kind, Result, err};
 use crate::session::Session;
 use ls_envelope::SecretBytes;
+use ls_hooks::rules::Confidence;
 use scan::{File, Key};
 use serde::Serialize;
 use std::io::Write;
@@ -55,6 +56,8 @@ struct Finding {
     id: u64,
     path: PathBuf,
     root: PathBuf,
+    /// When the file was last changed.
+    modified: Option<SystemTime>,
     key: Key,
 }
 
@@ -77,10 +80,23 @@ struct Shown {
     line: usize,
     /// The rule that found it, such as `stripe-live-key`.
     rule: &'static str,
+    /// The format is one only that kind of key has; else it looks like a secret and stands beside a name that says so.
+    sure: bool,
+    /// When the file was last changed, in milliseconds since 1970.
+    modified: Option<u64>,
+    /// How to hide it when it is no key.
+    ignore: Option<Hide>,
     /// The repository's folder.
     repository: Option<String>,
     /// What moving it does; none when the user has to take it out by hand.
     change: Option<Change>,
+}
+
+/// A line to add to a `.locksmithignore`.
+#[derive(Serialize, Debug)]
+struct Hide {
+    file: String,
+    line: String,
 }
 
 #[derive(Serialize, Debug)]
@@ -128,12 +144,16 @@ impl Scan {
             .unwrap_or(self.findings.len());
         self.findings.retain(|f| f.path != file.path);
         let keys = scan::read(&file.path).map_or_else(Vec::new, |d| scan::keys(file, &d));
+        let modified = std::fs::metadata(&file.path)
+            .and_then(|m| m.modified())
+            .ok();
         for (i, key) in keys.into_iter().enumerate() {
             self.last_id += 1;
             let finding = Finding {
                 id: self.last_id,
                 path: file.path.clone(),
                 root: file.root.to_path_buf(),
+                modified,
                 key,
             };
             self.findings.insert(at + i, finding);
@@ -146,9 +166,8 @@ impl Scan {
     }
 
     fn report(&self, home: &Path) -> Report {
-        let since = self.at.and_then(|t| t.duration_since(UNIX_EPOCH).ok());
         Report {
-            at: since.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+            at: self.at.and_then(millis).unwrap_or(0),
             files: self.files,
             left_out: scan::left_out(),
             findings: self.findings.iter().map(|f| f.shown(home)).collect(),
@@ -193,21 +212,37 @@ impl Scan {
     }
 }
 
+/// Milliseconds since 1970.
+fn millis(at: SystemTime) -> Option<u64> {
+    let since = at.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
+}
+
+/// A path as the user writes it, with `~` for the home folder.
+fn short(path: &Path, home: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(p) => format!("~/{}", p.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
 impl Finding {
     fn shown(&self, home: &Path) -> Shown {
-        let file = match self.path.strip_prefix(home) {
-            Ok(p) => format!("~/{}", p.display()),
-            Err(_) => self.path.display().to_string(),
-        };
         let repository = (self.root != home)
             .then(|| self.root.file_name())
             .flatten()
             .map(|n| n.to_string_lossy().into_owned());
         Shown {
             id: self.id,
-            file,
+            file: short(&self.path, home),
             line: self.key.line,
             rule: self.key.rule,
+            sure: self.key.confidence == Confidence::High,
+            modified: self.modified.and_then(millis),
+            ignore: scan::ignore_line(&self.path, &self.root, self.key.rule).map(|line| Hide {
+                file: short(&self.root.join(ls_hooks::ignore::FILE), home),
+                line,
+            }),
             repository,
             change: self.key.place.as_ref().map(|p| Change {
                 name: p.name.clone(),

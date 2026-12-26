@@ -8,6 +8,9 @@ let findings: Finding[] = [
     line: 3,
     rule: "aws-secret-access-key",
     repository: null,
+    sure: true,
+    modified: Date.now() - 18 * 86_400_000,
+    ignore: { file: "~/.locksmithignore", line: "/.aws/credentials aws-secret-access-key" },
     change: { name: "AWS_SECRET_ACCESS_KEY", before: `aws_secret_access_key = ${mask}`, after: null },
   },
   {
@@ -16,6 +19,9 @@ let findings: Finding[] = [
     line: 61,
     rule: "github-token",
     repository: null,
+    sure: true,
+    modified: Date.now() - 8 * 86_400_000,
+    ignore: { file: "~/.locksmithignore", line: "/.zshrc github-token" },
     change: { name: "GITHUB_TOKEN", before: `export GITHUB_TOKEN=${mask}`, after: null },
   },
   {
@@ -24,6 +30,9 @@ let findings: Finding[] = [
     line: 7,
     rule: "npm-token",
     repository: "acme-api",
+    sure: true,
+    modified: Date.now() - 32 * 86_400_000,
+    ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.cursor/mcp.json npm-token" },
     change: { name: "NPM_TOKEN", before: `"NPM_TOKEN": "${mask}"`, after: '"NPM_TOKEN": ""' },
   },
   {
@@ -32,6 +41,9 @@ let findings: Finding[] = [
     line: 4,
     rule: "stripe-live-key",
     repository: "acme-api",
+    sure: true,
+    modified: Date.now() - 20 * 86_400_000,
+    ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env stripe-live-key" },
     change: { name: "STRIPE_KEY", before: `STRIPE_KEY=${mask}`, after: null },
   },
   {
@@ -40,6 +52,9 @@ let findings: Finding[] = [
     line: 16,
     rule: "mongodb-connection-string",
     repository: "acme-api",
+    sure: false,
+    modified: Date.now() - 26 * 86_400_000,
+    ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local mongodb-connection-string" },
     change: { name: "MONGO_URL", before: `MONGO_URL=${mask}`, after: null },
   },
   {
@@ -48,6 +63,9 @@ let findings: Finding[] = [
     line: 20,
     rule: "hard-coded-password",
     repository: "acme-api",
+    sure: false,
+    modified: Date.now() - 26 * 86_400_000,
+    ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local hard-coded-password" },
     change: { name: "SMTP_PASSWORD", before: `SMTP_PASSWORD=${mask}`, after: null },
   },
   {
@@ -56,9 +74,22 @@ let findings: Finding[] = [
     line: 24,
     rule: "hard-coded-secret",
     repository: "acme-api",
+    sure: false,
+    modified: Date.now() - 26 * 86_400_000,
+    ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local hard-coded-secret" },
     change: { name: "SESSION_SECRET", before: `SESSION_SECRET=${mask}`, after: null },
   },
-  { id: 5, file: "~/code/acme-api/certs/dev.pem", line: 1, rule: "private-key", repository: "acme-api", change: null },
+  {
+    id: 5,
+    file: "~/code/acme-api/certs/dev.pem",
+    line: 1,
+    rule: "private-key",
+    repository: "acme-api",
+    sure: true,
+    modified: Date.now() - 29 * 86_400_000,
+    ignore: { file: "~/code/acme-api/.locksmithignore", line: "/certs/dev.pem private-key" },
+    change: null,
+  },
 ];
 const report = (): Report => ({
   at: Date.now() - 4 * 60_000,

@@ -1,5 +1,20 @@
 # @locksmith-hq/ui
 
+## 1.1.0
+
+### Minor Changes
+
+- - fix: tell agents of a deleted workspace to stop, and refuse hidden characters in names (#1563)
+  - fix(design-system): make the sidebar's action buttons 24px targets (#1435)
+  - fix(design-system): keep recovery codes on one line and count users in the role comparison (#1397)
+  - feat(console): use the new design system components on their pages (#1388)
+
+### Patch Changes
+
+- babefa8: ConfirmDialog wraps a long phrase to type, such as an email, inside its sentence. KeyNameField takes a `placeholder`.
+- f1308aa: RecoveryCodes keeps each code on one line: two columns when they fit, else one. RoleCompare counts users, not people.
+- 30dac48: SidebarMenuAction and SidebarGroupAction are 24px targets (they were 20px), centred where they were.
+
 ## 1.0.0
 
 ### Major Changes

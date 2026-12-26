@@ -1091,7 +1091,7 @@ export interface paths {
         put?: never;
         /**
          * Let an agent's held call through
-         * @description `call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24) or `minutes` (15 to 1440); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). Where approvers were chosen (`chosen_approvers`), they may in place of the agent's own users. `409` when it is no longer open.
+         * @description `call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24) or `minutes` (15 to 1440); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). Where approvers were chosen (`chosen_approvers`), they may in place of the agent's own users. Where an approval policy asks for several approvals (`approvals_needed`), each user gives one and the answer stays `open` until the last, whose `scope` and time hold; such an approval lasts an hour at most. `409` when it is no longer open.
          */
         post: operations["approve_agent_approval"];
         delete?: never;
@@ -5736,6 +5736,16 @@ export interface components {
         AgentApproval: {
             agent_id: string;
             agent_name: string;
+            /**
+             * Format: int32
+             * @description How many of them have.
+             */
+            approvals_given: number;
+            /**
+             * Format: int32
+             * @description How many users have to approve it before the call goes through.
+             */
+            approvals_needed: number;
             approve_scope?: components["schemas"]["ApproveScope"] | null;
             /**
              * @description Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that
@@ -7770,7 +7780,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "notification_channel.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "rotation.failed" | "rotation.old_value_kept" | "rotation.due" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "member.role_changed" | "production_access.given" | "org.sign_in_rules_changed" | "org.sign_in_rules_reset" | "sso.connection_added" | "sso.connection_changed" | "sso.connection_removed" | "sso.settings_changed" | "api_key.shortened" | "api_key.ending" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "notification_channel.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "secret.change_approval_given" | "secret.change_bypassed" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "rotation.failed" | "rotation.old_value_kept" | "rotation.due" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "member.role_changed" | "production_access.given" | "org.sign_in_rules_changed" | "org.sign_in_rules_reset" | "sso.connection_added" | "sso.connection_changed" | "sso.connection_removed" | "sso.settings_changed" | "api_key.shortened" | "api_key.ending" | "notification.test";
         /** @description What a new key and a deletion start with when the request leaves them out. */
         KmsDefaults: {
             /**
@@ -10043,6 +10053,16 @@ export interface components {
             items: {
                 agent_id: string;
                 agent_name: string;
+                /**
+                 * Format: int32
+                 * @description How many of them have.
+                 */
+                approvals_given: number;
+                /**
+                 * Format: int32
+                 * @description How many users have to approve it before the call goes through.
+                 */
+                approvals_needed: number;
                 approve_scope?: components["schemas"]["ApproveScope"] | null;
                 /**
                  * @description Whether you may let this call through. The agent's own users may not where an owner or admin set a limit that

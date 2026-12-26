@@ -335,6 +335,7 @@ export function labelOf(e: { kind: string; attrs?: unknown }): string {
   const attrs = e.attrs as Record<string, { code?: unknown } | undefined> | null;
   if (attrs?.change?.code === "approvers") return "environment.approvers_set";
   if (attrs?.change?.code === "agent_approvers") return "environment.agent_approvers_set";
+  if (attrs?.change?.code === "approval_policy") return "environment.approval_policy_set";
   if (attrs?.change?.code === "agent_limits") return "environment.agent_limits_set";
   if (attrs?.change?.code === "comparison") return "environment.comparison_set";
   const approval = attrs?.require_approval?.code;

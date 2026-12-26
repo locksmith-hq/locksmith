@@ -648,6 +648,18 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     about: "A change that waited was approved, denied or closed. The user who asked is told.",
   },
   {
+    kind: "secret.change_approval_given",
+    product: "Secret Management",
+    label: "Secret change to approve next",
+    about: "A change got the approvals of one step. The users who approve the next one are told.",
+  },
+  {
+    kind: "secret.change_bypassed",
+    product: "Secret Management",
+    label: "Secret changed without approval",
+    about: "Someone used the emergency bypass on their own change. Owners, admins and its approvers are told.",
+  },
+  {
     kind: "project.restored",
     product: "Secret Management",
     label: "Project restored",

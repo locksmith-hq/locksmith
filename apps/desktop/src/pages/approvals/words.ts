@@ -58,11 +58,14 @@ const LASTS: [minutes: number, label: string][] = [
   [1440, "For 24 hours"],
 ];
 
-/** How this request can be approved, the narrowest first. */
+/** How this request can be approved, the narrowest first. One that needs several approvals: once, or an hour at most. */
 export const passes = (a: Approval): { label: string; pass: Pass }[] => [
   ...(a.can_approve_once ? [{ label: "Once", pass: { scope: "call" } as const }] : []),
-  ...(a.can_approve_for_a_while
-    ? LASTS.map(([minutes, label]) => ({ label, pass: { scope: "rule", minutes } as const }))
+  ...(a.can_approve_for_a_while && !(a.approvals_needed > 1 && a.can_approve_once)
+    ? LASTS.filter(([minutes]) => !(a.approvals_needed > 1) || minutes <= 60).map(([minutes, label]) => ({
+        label,
+        pass: { scope: "rule", minutes } as const,
+      }))
     : []),
 ];
 

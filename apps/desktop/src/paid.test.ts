@@ -9,7 +9,7 @@ test("paid pages register once and sit between the open pages and Settings", () 
   registerPaid(stub("recordings"));
   registerPaid(stub("recordings")); // the same id again is ignored, so a page file is safe to load twice
   registerPaid(stub("insights"));
-  expect(paidPages().map((p) => p.id)).toEqual(["recordings", "insights"]);
+  expect(paidPages().map((p) => p.id)).toEqual(["insights", "recordings"]); // by name, whichever loaded first
 
   const ids = pages().map((p) => p.id);
   // Settings stays last (the shell draws it in the footer); the paid pages come after the open pages, before it.

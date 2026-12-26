@@ -59,51 +59,53 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
   // `all` always has Home and Settings, so the fallback is never undefined.
   const page = (all.find((p) => p.id === id) ?? all[0])!;
   return (
-    <SidebarProvider className="h-svh">
-      <Sidebar collapsible="none" className="h-svh border-r">
-        <SidebarHeader>
-          <Wordmark mark="left" size={18} className="px-2 py-2" />
-        </SidebarHeader>
-        {/* The keys: another workspace starts its pages and counts over, so nothing of the last one stays on screen. */}
-        <SidebarContent key={session.workspace}>
-          <nav aria-label="Main">
-            <SidebarGroup>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  {all
-                    .filter((p) => p.id !== "settings")
-                    .map((p) => (
-                      <NavItem key={p.id} page={p} open={p.id === id} go={go} />
-                    ))}
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          </nav>
-        </SidebarContent>
-        <SidebarFooter>
-          <UserMenu workspace={session.workspace} current={id === "settings"} openSettings={() => go("settings")} />
-        </SidebarFooter>
-      </Sidebar>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header
-          aria-label="This computer and workspace"
-          className="flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-border pr-6 pl-5"
-        >
-          <Computer open={() => go("agents")} />
-          <WorkspaceSwitcher session={session} onDone={onSession} />
-        </header>
-        <main className="min-h-0 flex-1 overflow-auto px-8 py-7">
-          {offline && (
-            <Alert className="mb-5">
-              <CloudOff />
-              <AlertDescription>Locksmith cannot be reached. This window updates when it can.</AlertDescription>
-            </Alert>
-          )}
-          {all.map((p) => p.Notice && p.id !== page.id && <p.Notice key={`${p.id} ${session.workspace}`} go={go} />)}
-          <PageHeader title={page.name} />
-          <page.Page key={session.workspace} go={go} />
-        </main>
-      </div>
-    </SidebarProvider>
+    <div className="flex h-svh flex-col">
+      {all.map((p) => p.Banner && <p.Banner key={`${p.id} ${session.workspace}`} page={page.id} go={go} />)}
+      <SidebarProvider className="min-h-0 flex-1">
+        <Sidebar collapsible="none" className="h-full border-r">
+          <SidebarHeader>
+            <Wordmark mark="left" size={18} className="px-2 py-2" />
+          </SidebarHeader>
+          {/* The keys: another workspace starts its pages and counts over, so nothing of the last one stays on screen. */}
+          <SidebarContent key={session.workspace}>
+            <nav aria-label="Main">
+              <SidebarGroup>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {all
+                      .filter((p) => p.id !== "settings")
+                      .map((p) => (
+                        <NavItem key={p.id} page={p} open={p.id === id} go={go} />
+                      ))}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            </nav>
+          </SidebarContent>
+          <SidebarFooter>
+            <UserMenu workspace={session.workspace} current={id === "settings"} openSettings={() => go("settings")} />
+          </SidebarFooter>
+        </Sidebar>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header
+            aria-label="This computer and workspace"
+            className="flex h-[52px] shrink-0 items-center justify-between gap-4 border-b border-border pr-6 pl-5"
+          >
+            <Computer open={() => go("agents")} />
+            <WorkspaceSwitcher session={session} onDone={onSession} />
+          </header>
+          <main className="min-h-0 flex-1 overflow-auto px-8 py-7">
+            {offline && (
+              <Alert className="mb-5">
+                <CloudOff />
+                <AlertDescription>Locksmith cannot be reached. This window updates when it can.</AlertDescription>
+              </Alert>
+            )}
+            <PageHeader title={page.name} />
+            <page.Page key={session.workspace} go={go} />
+          </main>
+        </div>
+      </SidebarProvider>
+    </div>
   );
 }

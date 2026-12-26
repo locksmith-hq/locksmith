@@ -21,8 +21,11 @@ export interface PaidPage {
   Page: ComponentType<{ go: (page: string) => void }>;
   /** A hook: the number beside the name. Undefined or 0 shows nothing. */
   useCount: () => number | undefined;
-  /** Shown above every other page, for something the user should finish. It renders nothing when there is nothing. */
-  Notice?: ComponentType<{ go: (page: string) => void }>;
+  /**
+   * A banner across the top of the window, for something the user should finish. `page` is the id of the open page. It
+   * renders nothing when there is nothing.
+   */
+  Banner?: ComponentType<{ page: string; go: (page: string) => void }>;
 }
 
 const registered: PaidPage[] = [];
@@ -35,5 +38,8 @@ export function registerPaid(page: PaidPage): void {
   if (!registered.some((p) => p.id === page.id)) registered.push(page);
 }
 
-/** The paid pages this build has, in the order they registered. Empty in the open build. */
-export const paidPages = (): readonly PaidPage[] => registered;
+/**
+ * The paid pages this build has, by name: their files load at the same time, so the order they register in changes from
+ * one start to the next. Empty in the open build.
+ */
+export const paidPages = (): readonly PaidPage[] => [...registered].sort((a, b) => a.name.localeCompare(b.name));

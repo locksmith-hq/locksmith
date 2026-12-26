@@ -15,7 +15,7 @@ The app shows the workspace's plan in Settings but no price, and it takes no pay
 console's billing page from there, on the workspace the app shows (`#/workspace/<id>/billing`). A self-hosted install has
 no bill, so no button.
 
-The window is laid out as the console, with one thing of its own: the top bar names this computer and the agents working
+The window is laid out as the console, with one thing of its own: the top bar names this computer and the agents running
 on it (`src/shell/Computer.tsx`), where the console has its projects.
 
 It signs in to Locksmith Cloud, or to the self-hosted server a user gives on the sign-in page. A company can set its

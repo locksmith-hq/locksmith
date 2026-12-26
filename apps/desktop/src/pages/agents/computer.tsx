@@ -31,29 +31,50 @@ export function useAgents(): Read<Agent[] | null> {
   return read;
 }
 
-/** What the user can do so that the agent is protected; nothing when it is, or when it is their own choice. */
+/** The user can do something so that the agent no longer reads secret files. Hooks off is their own choice. */
 export const isWaiting = (a: Agent) => ["after_restart", "after_review", "no"].includes(a.protected);
 
-const SAYS: Record<Agent["protected"], { badge: string; help?: (a: Agent) => string }> = {
-  yes: { badge: "Protected" },
-  after_restart: {
-    badge: "Restart needed",
-    help: (a) => `Close ${a.name} and open it again. It started before its protection was added.`,
-  },
-  after_review: {
-    badge: "Approval needed",
-    help: (a) => `Type /hooks in ${a.name} and approve the Locksmith hook. Until then nothing is refused.`,
-  },
-  hooks_off: {
-    badge: "Hooks are off",
-    help: (a) => `The settings of ${a.name} switch every hook off, so it can read secret files.`,
-  },
-  unconfirmed: {
-    badge: "Not confirmed",
-    help: (a) => `The Locksmith hook is in place, but it is not confirmed yet that ${a.name} obeys it.`,
-  },
-  no: { badge: "Not protected", help: (a) => `${a.name} has no working Locksmith hook, so it can read secret files.` },
-};
+export const isRunning = (a: Agent) => a.since !== null;
+
+type Status = { badge: string; variant?: "default" | "secondary" | "destructive"; help?: string };
+
+/**
+ * One word for what the user wants to know: is it open, and is there something wrong? An agent that cannot read secret
+ * files is just Running or Idle; any other says so, and what to do about it.
+ */
+function statusOf(a: Agent): Status {
+  switch (a.protected) {
+    case "yes":
+      return isRunning(a) ? { badge: "Running", variant: "default" } : { badge: "Idle" };
+    case "after_restart":
+      return {
+        badge: "Restart needed",
+        help: `Close ${a.name} and open it again. Until then it can read secret files.`,
+      };
+    case "after_review":
+      return {
+        badge: "Setup needed",
+        help: `Type /hooks in ${a.name} and approve the Locksmith hook. Until then it can read secret files.`,
+      };
+    case "hooks_off":
+      return {
+        badge: "Unprotected",
+        variant: "destructive",
+        help: `Hooks are switched off in the settings of ${a.name}, so it can read secret files. Switch them on to stop that.`,
+      };
+    case "no":
+      return {
+        badge: "Unprotected",
+        variant: "destructive",
+        help: `${a.name} has no working Locksmith hook, so it can read secret files.`,
+      };
+    case "unconfirmed":
+      return {
+        badge: "Not verified",
+        help: `The Locksmith hook is in place, but it is not verified yet that ${a.name} obeys it.`,
+      };
+  }
+}
 
 function listed(names: string[]): string {
   if (names.length > 3) return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
@@ -80,7 +101,7 @@ export function Row({
 
 /** `go`: where other pages can be opened. The menu bar panel cannot, so there a paid page adds nothing. */
 export function AgentRow({ agent, go }: { agent: Agent; go?: (page: string) => void }) {
-  const { badge, help } = SAYS[agent.protected];
+  const { badge, variant = "secondary", help } = statusOf(agent);
   const where = listed(agent.folders);
   const at = agent.since ?? agent.seen;
   return (
@@ -90,11 +111,7 @@ export function AgentRow({ agent, go }: { agent: Agent; go?: (page: string) => v
       actions={
         <>
           {go && paidPages().map((p) => p.OfAgent && <p.OfAgent key={p.id} agent={agent} go={go} />)}
-          <Badge
-            variant={agent.protected === "yes" ? "default" : agent.protected === "no" ? "destructive" : "secondary"}
-          >
-            {badge}
-          </Badge>
+          <Badge variant={variant}>{badge}</Badge>
         </>
       }
     >
@@ -109,7 +126,7 @@ export function AgentRow({ agent, go }: { agent: Agent; go?: (page: string) => v
           </>
         )}
       </ItemDescription>
-      {help && <ItemDescription className="line-clamp-none text-foreground">{help(agent)}</ItemDescription>}
+      {help && <ItemDescription className="line-clamp-none text-foreground">{help}</ItemDescription>}
       {agent.problem && (
         <ItemDescription className="text-(--destructive-text)">
           Locksmith could not change a settings file. {agent.problem}

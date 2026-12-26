@@ -28,7 +28,7 @@ export function Computer({ open }: { open: () => void }) {
       {agents && (
         <span className="flex shrink-0 items-center gap-2 font-medium text-muted-foreground">
           {working > 0 && <LiveDot />}
-          {working ? `${working} ${working === 1 ? "agent" : "agents"} working` : "No agents working"}
+          {working ? `${working} ${working === 1 ? "agent" : "agents"} running` : "No agents running"}
         </span>
       )}
     </Button>

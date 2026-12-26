@@ -9,7 +9,7 @@ import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { api } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import type { PageId } from "../../shell/pages";
-import { AgentRow, Group, isWaiting, Row, useAgents } from "../agents/computer";
+import { AgentRow, Group, isRunning, isWaiting, Row, useAgents } from "../agents/computer";
 
 type Approval = components["schemas"]["AgentApproval"];
 
@@ -30,9 +30,9 @@ export function Page({ go }: { go: (page: PageId) => void }) {
   const approvals = useRead(waiting, ["approvals"]);
   const open = approvals.data ?? [];
   const all = agents.data ?? [];
-  const working = all.filter((a) => a.since !== null);
-  const protectedOnes = all.filter((a) => a.protected === "yes").length;
-  const unprotected = all.filter(isWaiting).length;
+  const active = all.filter(isRunning);
+  const blocked = all.filter((a) => a.protected === "yes").length;
+  const toFinish = all.filter(isWaiting).length;
   const back = all.filter((a) => a.put_back !== null && Date.now() / 1000 - a.put_back < NEWS);
   const error = agents.error ?? approvals.error;
   const looking = !agents.data && !agents.error;
@@ -80,9 +80,9 @@ export function Page({ go }: { go: (page: PageId) => void }) {
         </Group>
       )}
       {looking && <Loader label="Looking for agents" />}
-      {working.length > 0 && (
-        <Group title="Working now">
-          {working.map((a) => (
+      {active.length > 0 && (
+        <Group title="Running now">
+          {active.map((a) => (
             <AgentRow key={a.id} agent={a} go={go} />
           ))}
         </Group>
@@ -99,8 +99,8 @@ export function Page({ go }: { go: (page: PageId) => void }) {
             }
           >
             <ItemDescription>
-              {`${protectedOnes} protected`}
-              {unprotected > 0 && `, ${unprotected} ${unprotected === 1 ? "needs" : "need"} something from you`}
+              {`Secret files are blocked for ${blocked}`}
+              {toFinish > 0 && `, ${toFinish} ${toFinish === 1 ? "needs" : "need"} something from you`}
             </ItemDescription>
           </Row>
         </Group>

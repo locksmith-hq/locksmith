@@ -319,11 +319,11 @@ test("the top bar names this computer and the agents working on it, and opens Ag
     { ...agent, id: "kiro", name: "Kiro", since: null },
   ];
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: /^Dana's MacBook Pro ?1 agent working$/ }));
+  await userEvent.click(await screen.findByRole("button", { name: /^Dana's MacBook Pro ?1 agent running$/ }));
   expect(screen.getByRole("heading", { level: 1, name: "Agents" })).toBeVisible();
   agents = [];
   await tell("agents");
-  expect(await screen.findByRole("button", { name: /No agents working$/ })).toBeVisible();
+  expect(await screen.findByRole("button", { name: /No agents running$/ })).toBeVisible();
 });
 
 test("a computer without a name is this computer", async () => {

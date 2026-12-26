@@ -64,6 +64,7 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { AddCloudRole, CloudRoleSetup, useCloudRoles } from "./CloudRole";
+import { AddDatabase } from "./Database";
 import { AddSshServer } from "./SshServer";
 import { Dashboard } from "./Dashboard";
 import {
@@ -3756,6 +3757,7 @@ function Project({
   const [importing, setImporting] = useState(false);
   const [addingRole, setAddingRole] = useState(false);
   const [addingServer, setAddingServer] = useState(false);
+  const [addingDatabase, setAddingDatabase] = useState(false);
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<Secret | null>(null);
@@ -4010,6 +4012,20 @@ function Project({
             type="button"
             variant="outline"
             onClick={() => {
+              setAddingDatabase(true);
+              warmSeal(id, env);
+            }}
+            disabled={addingDatabase || prodLocked}
+          >
+            <Icon name="db" />
+            Add database
+          </Button>
+        )}
+        {role === "Admin" && acl.can("bindings.manage") && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
               setAddingServer(true);
               warmSeal(id, env);
             }}
@@ -4129,6 +4145,27 @@ function Project({
             toast.success(`Added ${name}`, {
               description: waits
                 ? "Its key waits for approval. Then give agents access to it."
+                : "Now give agents access to it.",
+            });
+          }}
+        />
+      )}
+      {addingDatabase && (
+        <AddDatabase
+          project={id}
+          env={env}
+          taken={names}
+          onClose={() => setAddingDatabase(false)}
+          onAdded={(name, newId, waits) => {
+            const sid = newId ?? `sec_new_${db.secrets.length}`;
+            const made = { id: sid, project: id, env, name, version: waits ? 0 : 1, updated: NOW, lastUsed: null };
+            db.setSecrets((ss) => [{ ...made, grants: [] }, ...ss]);
+            setAddingDatabase(false);
+            setQ("");
+            setOpen(sid);
+            toast.success(`Added ${name}`, {
+              description: waits
+                ? "Its password waits for approval. Then give agents access to it."
                 : "Now give agents access to it.",
             });
           }}

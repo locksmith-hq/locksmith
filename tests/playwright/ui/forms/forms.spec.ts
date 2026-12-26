@@ -53,6 +53,22 @@ const FORMS: Form[] = [
     },
   },
   {
+    file: "Database.tsx",
+    name: "Add a database",
+    at: "#/secrets/acme-api/secrets/development",
+    open: ["Add database"],
+    fill: async (form, _page, measure) => {
+      await next(form);
+      await measure();
+      await form.getByLabel("Name").fill("shop db");
+      await form.getByLabel("Host").fill("db.example.com");
+      await form.getByLabel("Database", { exact: true }).fill("shop");
+      await next(form);
+      await form.getByRole("button", { name: "Add database" }).click();
+      await measure();
+    },
+  },
+  {
     file: "SshServer.tsx",
     name: "Add an SSH server",
     at: "#/secrets/acme-api/secrets/development",
@@ -189,6 +205,16 @@ const FORMS: Form[] = [
         await form.getByRole("radio", { name: kind }).click();
         await measure();
       }
+      await form.getByRole("radio", { name: /^PostgreSQL/ }).click();
+      await next(form);
+      await measure();
+      await form.getByLabel("Host").fill("db.example.com");
+      await form.getByLabel("Database", { exact: true }).fill("shop");
+      await next(form);
+      await next(form);
+      await measure();
+      await form.getByRole("button", { name: "Back" }).click();
+      await form.getByRole("radio", { name: /^HTTP/ }).click();
       await form.getByLabel("Address").fill("api.example.com");
       await next(form);
       for (const auth of [/^API key/, /^Custom/, /^Basic/, /query/i, /^OAuth/]) {

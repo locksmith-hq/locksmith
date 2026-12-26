@@ -135,6 +135,7 @@ fn binding(addr_port: u16, user: &str, tls: PgTls, host: &str) -> PgBinding {
         database: "app".to_owned(),
         tls,
         allow_private_hosts: true,
+        read_only: false,
     }
 }
 

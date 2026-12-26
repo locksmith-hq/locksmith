@@ -460,6 +460,10 @@ pub struct PgBinding {
     pub tls: PgTls,
     #[serde(default)]
     pub allow_private_hosts: bool,
+    /// Agents only read: `query_database` refuses to write, and sessions through the listener start read-only. It
+    /// guards against a mistake. What agents can really do is what `user` may do.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 impl PgBinding {
@@ -1474,6 +1478,26 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_control_plane_database_is_never_private_or_unencrypted() {
+        let parse = |change: serde_json::Value| {
+            let mut pg = serde_json::json!({
+                "name": "shop", "secret_id": SECRET, "version": 2, "host": "db.example.com", "port": 5432,
+                "user": "agent", "database": "shop", "tls": "verify-full", "read_only": true,
+                "allow_private_hosts": true,
+            });
+            for (k, v) in change.as_object().unwrap() {
+                pg[k] = v.clone();
+            }
+            let body = serde_json::json!({ "org_id": ORG, "pg": [pg] });
+            Bindings::from_control_plane(&serde_json::to_vec(&body).unwrap())
+        };
+        let found = parse(serde_json::json!({})).unwrap();
+        let pg = found.pg_by_name("shop").unwrap();
+        assert!(pg.read_only && !pg.allow_private_hosts && pg.tls == PgTls::VerifyFull);
+        assert!(parse(serde_json::json!({ "tls": "disable" })).is_err());
     }
 
     #[test]

@@ -33,13 +33,14 @@ import {
 import { Switch } from "@locksmith-hq/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
-import { KeyRound, Server, ShieldCheck, Sparkles } from "lucide-react";
+import { Database, KeyRound, Server, ShieldCheck, Sparkles } from "lucide-react";
 import { type KindIconComponent, kindIconFor } from "@locksmith-hq/ui/kind-icon";
 import { BrandIcon } from "@locksmith-hq/ui/brand-icon";
 import { providerIcon } from "@locksmith/integrations";
 import { useEffect, useState } from "react";
 import { Dropdown, Option } from "../../Dropdown";
 import { TestCloudRole, TestGcpAccess } from "../CloudRole";
+import { DatabaseAddress, DatabaseOptions, DatabaseUser } from "../DatabaseFields";
 import { FormSteps } from "../FormSteps";
 import { KeyField, ServerFields } from "../SshFields";
 import { Modal, ModalDescription, ModalTitle } from "../Modal";
@@ -86,7 +87,7 @@ import { CATALOG_LOGOS } from "./mcp-logo";
 import { SecretPicker } from "./secret-picker";
 
 // MCP servers are connected on their own page (MCP servers), with rules per tool: the API refuses a new `mcp` binding.
-const ORDER: BindingKind[] = ["http", "git", "aws"];
+const ORDER: BindingKind[] = ["http", "git", "pg", "aws"];
 /** What a cloud role signs in to. */
 const CLOUDS: BindingKind[] = ["aws", "gcp"];
 const KIND_ICON: Record<BindingKind, KindIconComponent> = {
@@ -96,6 +97,7 @@ const KIND_ICON: Record<BindingKind, KindIconComponent> = {
   aws: kindIconFor("aws"),
   gcp: kindIconFor("aws"),
   ssh: Server,
+  pg: Database,
 };
 const BindingIcon = ({ kind, className }: { kind: BindingKind; className?: string }) => {
   const I = KIND_ICON[kind];
@@ -107,6 +109,7 @@ const KIND_ABOUT: Record<BindingKind, string> = {
   git: "Clone, fetch or push repositories.",
   aws: "Short-lived credentials from a role.",
   ssh: "Logins to one server as one user.",
+  pg: "Queries on one database as one user.",
   gcp: "Google APIs, through a workload identity provider.",
 };
 
@@ -359,6 +362,11 @@ function Summary({ f, secret, nameOf }: { f: Fields; secret: string; nameOf: (id
     lines.push(`Agents log in as ${who} with smith ssh.`);
     lines.push("Locksmith signs each login after the server proves which one it is. The key never reaches the agent.");
     lines.push("The session runs straight from the agent's machine to the server, so Locksmith does not see it.");
+  } else if (f.kind === "pg") {
+    const where = `${f.database.trim() || "the database"} on ${f.host.trim() || "the server"}`;
+    lines.push(`Agents query ${where} as ${f.login.trim() || "its user"}. They ask for it as ${f.name || "its name"}.`);
+    lines.push(f.readOnly ? "Queries that change data are refused." : "Agents can change whatever this user can.");
+    lines.push(`Locksmith signs in with ${secret}. The agent never sees it.`);
   } else if (f.kind === "gcp") {
     const as = f.account.trim();
     lines.push(`Locksmith signs in to Google Cloud${as ? ` as ${as}` : ""} with its own identity. No key is stored.`);
@@ -567,9 +575,10 @@ function BindingPanel({
               "provider",
               "account",
               "port",
-              "login",
+              ...(f.kind === "pg" ? [] : ["login" as const]),
               "hostKey",
               "publicKey",
+              "database",
             ),
             body: (
               <>
@@ -586,7 +595,12 @@ function BindingPanel({
                       value={f.kind}
                       onChange={(kind) =>
                         // A name nobody typed follows the cloud.
-                        set({ kind, ...(f.cloudRole && !named ? { name: uniqueName(kind, taken) } : {}) })
+                        set({
+                          kind,
+                          ...(kind === "pg" && f.kind !== "pg" ? { host: "", port: "5432" } : {}),
+                          ...(kind === "git" && f.kind === "pg" ? { host: "github.com" } : {}),
+                          ...(f.cloudRole && !named ? { name: uniqueName(kind, taken) } : {}),
+                        })
                       }
                       options={(f.cloudRole ? CLOUDS : ORDER).map((id) => ({
                         id,
@@ -690,6 +704,7 @@ function BindingPanel({
                     />
                   </>
                 )}
+                {f.kind === "pg" && <DatabaseAddress id="binding" f={f} set={set} err={err} />}
                 {f.kind === "aws" && (
                   <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
                     <TextField
@@ -807,6 +822,20 @@ function BindingPanel({
               </>
             ),
           },
+          ...(f.kind === "pg"
+            ? [
+                {
+                  name: "Sign-in",
+                  check: passes("login"),
+                  body: (
+                    <>
+                      <DatabaseUser id="binding" f={f} set={set} err={err} />
+                      <DatabaseOptions id="binding" f={f} set={set} />
+                    </>
+                  ),
+                },
+              ]
+            : []),
           ...(authed
             ? [
                 {

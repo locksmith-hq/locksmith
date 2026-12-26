@@ -957,6 +957,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "linked_workspaces",
         include_str!("../migrations/0193_linked_workspaces.sql"),
     ),
+    (
+        194,
+        "postgres_bindings",
+        include_str!("../migrations/0194_postgres_bindings.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

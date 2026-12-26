@@ -52,6 +52,8 @@ use crate::org_app::OrgApp;
 use crate::relay::Relay;
 use crate::tenants::{NoApp, Tenants};
 
+/// The server setting that starts every transaction read-only. No client may send it.
+const READ_ONLY_PARAMETER: &str = "default_transaction_read_only";
 /// Largest pre-authentication packet (startup, password), as Postgres's own limit.
 const MAX_STARTUP_PACKET: usize = 10_000;
 /// How many `GSSENCRequest`/`SSLRequest` negotiations a client may send before startup.
@@ -500,7 +502,14 @@ impl PgListener {
             }
         };
         drop(token);
-        let session = access::check(relay, agent, token_exp, &database, client_parameters).await?;
+        let mut session =
+            access::check(relay, agent, token_exp, &database, client_parameters).await?;
+        if session.binding.read_only {
+            // Every transaction then starts read-only, as a query of `query_database` does.
+            session
+                .client_parameters
+                .insert(READ_ONLY_PARAMETER.to_owned(), "on".to_owned());
+        }
         Ok((serving, session))
     }
 }

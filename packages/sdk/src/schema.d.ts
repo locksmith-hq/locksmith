@@ -7264,7 +7264,7 @@ export interface components {
             updated_at: string;
         };
         /** @enum {string} */
-        GatewayBindingKind: "http" | "git" | "aws" | "gcp" | "ssh" | "mcp";
+        GatewayBindingKind: "http" | "git" | "aws" | "gcp" | "ssh" | "pg" | "mcp";
         GatewayBindingList: {
             items: components["schemas"]["GatewayBinding"][];
             /** @description The `cursor` of the next page; absent on the last one. */
@@ -9999,6 +9999,10 @@ export interface components {
             next?: string | null;
             /** Format: uuid */
             org_id: string;
+            /** @description Absent when there is none, for the same reason. */
+            pg?: {
+                [key: string]: unknown;
+            }[];
             /** @description Absent when there is none, for the same reason. */
             ssh_binding?: {
                 [key: string]: unknown;

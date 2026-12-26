@@ -4849,6 +4849,7 @@
           "aws",
           "gcp",
           "ssh",
+          "pg",
           "mcp"
         ],
         "type": "string"
@@ -12195,6 +12196,17 @@
           "org_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "pg": {
+            "description": "Absent when there is none, for the same reason.",
+            "items": {
+              "additionalProperties": {},
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array"
           },
           "ssh_binding": {
             "description": "Absent when there is none, for the same reason.",

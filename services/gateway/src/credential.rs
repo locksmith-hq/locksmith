@@ -128,7 +128,9 @@ pub(crate) async fn credential(
     stored(decryptor, binding).await
 }
 
-/// The binding's stored password, decrypted, with the binding's user.
+/// The binding's stored password, decrypted, with the binding's user. The secret may hold a whole connection URL, as
+/// applications keep it (`DATABASE_URL`): its password is used and the rest is not, so the binding alone says where the
+/// gateway signs in.
 async fn stored(decryptor: &Decryptor, binding: &PgBinding) -> Result<Credential, CredentialError> {
     let password = decryptor
         .decrypt(binding.secret_id, binding.version)
@@ -136,8 +138,71 @@ async fn stored(decryptor: &Decryptor, binding: &PgBinding) -> Result<Credential
         .map_err(CredentialError::Stored)?;
     Ok(Credential {
         user: binding.user.clone(),
-        password,
+        password: password_in(password),
         expires_at: None,
         hold: None,
     })
+}
+
+/// The password of a `postgresql://user:password@host/database` URL; any other value is the password itself.
+fn password_in(value: SecretBytes) -> SecretBytes {
+    let url = value.expose();
+    let Some(rest) = url
+        .strip_prefix(b"postgresql://".as_slice())
+        .or_else(|| url.strip_prefix(b"postgres://"))
+    else {
+        return value;
+    };
+    // An unescaped `@` belongs to the password: the last one before the path ends it.
+    let authority = rest.split(|b| matches!(b, b'/' | b'?' | b'#')).next();
+    let user_info = authority.and_then(|a| Some(&a[..a.iter().rposition(|b| *b == b'@')?]));
+    let Some(encoded) = user_info.and_then(|u| Some(&u[u.iter().position(|b| *b == b':')? + 1..]))
+    else {
+        return value;
+    };
+    // Room for all of it, so that no half-written copy is left behind.
+    let mut password = Vec::with_capacity(encoded.len());
+    let mut at = 0;
+    while let Some(&byte) = encoded.get(at) {
+        let hex = |i: usize| encoded.get(i).and_then(|b| char::from(*b).to_digit(16));
+        match (byte, hex(at + 1), hex(at + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                password.push(u8::try_from(high * 16 + low).unwrap_or_default());
+                at += 3;
+            }
+            _ => {
+                password.push(byte);
+                at += 1;
+            }
+        }
+    }
+    SecretBytes::new(password)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_password_is_taken_out_of_a_connection_url() {
+        let of = |value: &str| {
+            let found = password_in(SecretBytes::new(value.as_bytes().to_vec()));
+            String::from_utf8(found.expose().to_vec()).unwrap()
+        };
+        assert_eq!(of("postgresql://app:hunter22@db/shop?x=1"), "hunter22");
+        assert_eq!(
+            of("postgres://app:p%40ss%2Fw%C3%A9@db:5432"),
+            "p@ss/w\u{e9}"
+        );
+        assert_eq!(of("postgres://app:p@ss:w%rd@db/shop"), "p@ss:w%rd");
+        // Not a URL with a password: the value is the password.
+        for whole in [
+            "hunter22",
+            "a:b@c",
+            "postgres://app@db/shop",
+            "mysql://a:b@c",
+        ] {
+            assert_eq!(of(whole), whole);
+        }
+    }
 }

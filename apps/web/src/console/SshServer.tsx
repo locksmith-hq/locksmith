@@ -108,11 +108,11 @@ export function AddSshServer({
       bindings.map((b) => b.name),
     );
     send((r) =>
-      r.addSshServer(project, env, name, key.file, {
+      r.addWithBinding(project, env, name, key.file, {
         kind: "ssh",
         name: bindingName,
         spec,
-      } as Parameters<typeof r.addSshServer>[4]),
+      } as Parameters<typeof r.addWithBinding>[4]),
     ).then(
       (saved) => {
         const b: Binding = saved

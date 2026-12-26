@@ -986,8 +986,8 @@ pub fn describe(p: &Payload) -> Described {
             words(
                 format!("{member} is now an owner"),
                 format!(
-                    "{who} appointed {member} from the main workspace. Owners can do everything in the workspace. \
-                     Activity has the reason."
+                    "{who} made {member} an owner here. The main workspace's owners can do this, and owners can do \
+                     everything in the workspace. Activity has the reason."
                 ),
                 Level::Action,
                 "Security",

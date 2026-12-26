@@ -1233,12 +1233,14 @@ async fn owners_and_admins_hear_of_an_owner_appointed_from_outside() {
     let carol = w.person("carol").await;
     let dave = w.person("dave").await;
     let erin = w.person("erin").await;
+    // No user of this workspace.
+    let frank = w.person("frank").await;
     w.plant(bob.org, carol.id, "admin").await;
     w.plant(bob.org, dave.id, "owner").await;
     w.plant(bob.org, erin.id, "member").await;
     let text = |s: &str| Text::parse(s).unwrap();
     let event = audit::owner_appointed(
-        dave.id,
+        frank.id,
         bob.org,
         dave.id,
         text("owner"),
@@ -1253,7 +1255,11 @@ async fn owners_and_admins_hear_of_an_owner_appointed_from_outside() {
         let title = one["title"].as_str().unwrap();
         assert!(title.ends_with(" is now an owner"), "{told}: {title}");
         let body = one["body"].as_str().unwrap();
-        assert!(body.contains("from the main workspace"), "{told}: {body}");
+        assert!(
+            body.starts_with("An owner of the main workspace made dave@"),
+            "{told}: {body}"
+        );
+        assert!(!page.to_string().contains("A member"), "{told}: {page}");
         // What someone wrote is in the log, not in a notice.
         assert!(!page.to_string().contains("last owner left"), "{told}");
     }

@@ -192,8 +192,8 @@ export function switchOrg(i: number): boolean {
   return true;
 }
 
-/** The workspace a link names (`#/export/<workspace>/…`), when the address is such a link. */
-export const linkedOrg = (hash: string): string | undefined => /^#\/export\/([\w-]+)\//.exec(hash)?.[1];
+/** The workspace a link names (`#/export/<workspace>/…`, `#/workspace/<workspace>/…`), when the address is such a link. */
+export const linkedOrg = (hash: string): string | undefined => /^#\/(?:export|workspace)\/([\w-]+)\//.exec(hash)?.[1];
 
 /**
  * Whether a link's workspace is the one on screen (`open`), another one the user is in (`other`) or none of theirs.

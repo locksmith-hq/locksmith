@@ -820,9 +820,10 @@ test("write calls the API with the API's ids and changes the page only when the 
   expect(said.at(-1)).toMatch(/no role named Superuser/);
 });
 
-test("a link to an export names its workspace, and no other address does", () => {
+test("a link to an export or to a workspace's page names the workspace, and no other address does", () => {
   expect(linkedOrg("#/export/org_1/wex_1")).toBe("org_1");
-  for (const hash of ["", "#/home", "#/export", "#/export/org_1", "#/secrets/export/x"])
+  expect(linkedOrg("#/workspace/org_1/billing")).toBe("org_1");
+  for (const hash of ["", "#/home", "#/export", "#/export/org_1", "#/workspace/org_1", "#/secrets/export/x"])
     expect(linkedOrg(hash)).toBeUndefined();
   // On one workspace alone (sample data, the dev org header) there is no other to open.
   expect(openWorkspace("org_1")).toBe("open");

@@ -1,6 +1,7 @@
 import { addAddress } from "../../fixtures/invite";
 import {
   expect,
+  freshUser,
   newWorkspace,
   open,
   reload,
@@ -17,7 +18,9 @@ import { mailedCode } from "../../fixtures/mail";
 test("a team organization: create, invite and accept, rename, remove a member, delete", async ({ page, browser }) => {
   const name = `Team ${stamp}`;
   const renamed = `Team ${stamp} renamed`;
-  await signIn(page);
+  // A user of its own: deleting emails a code, and codes are limited per user.
+  const owner = await freshUser("team");
+  await signIn(page, owner);
 
   // The number of workspaces is a console rule the API does not enforce, and the open build has no plan catalog, so a
   // real workspace there is not limited to one: a second workspace needs no upgrade.
@@ -92,7 +95,7 @@ test("a team organization: create, invite and accept, rename, remove a member, d
   const code = page.getByRole("dialog", { name: "Check your email" });
   await expect(code).toBeVisible();
   const deleted = answer();
-  await code.getByLabel("Code").fill(await mailedCode(USERS.alice.email, after));
+  await code.getByLabel("Code").fill(await mailedCode(owner.email, after));
   expect((await deleted).status()).toBe(204);
   // Deleted, the console goes back to the personal workspace.
   await signInAgain(page);

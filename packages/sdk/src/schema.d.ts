@@ -8536,6 +8536,21 @@ export interface components {
          * @enum {string}
          */
         McpOnChange: "hold" | "run";
+        /** @description One parameter of a tool that differs from what a review last saw. */
+        McpParameterChange: {
+            change: components["schemas"]["ParameterChangeKind"];
+            /** @description What else can refuse a call that worked, in plain words (`now integer`). */
+            details: string[];
+            /**
+             * @description The parameter's name, the server's own: untrusted, shown as plain text. `null` when the change is to the
+             *     parameters as a whole.
+             */
+            name: string | null;
+            /** @description Whether a call must send it now; `null` for a removed one and for the parameters as a whole. */
+            required: boolean | null;
+            /** @description Whether a call had to send it before; `null` for an added one and for the parameters as a whole. */
+            was_required: boolean | null;
+        };
         McpProbe: {
             /** @description The curated directory's entry for this URL: connect it with this `catalog_key`. */
             catalog_key: string | null;
@@ -8816,6 +8831,11 @@ export interface components {
             /** Format: date-time */
             last_seen: string;
             name: string;
+            /**
+             * @description Every parameter that differs from what a review last saw, also one that refuses no call, at most 20, those that
+             *     can refuse a call first. Empty unless `schema_changed_at` is set.
+             */
+            parameter_changes: components["schemas"]["McpParameterChange"][];
             /**
              * @description What the description said before the server changed it (see `changed_at`), so a review can show the old text
              *     next to the new. Further changes before anyone reviews it keep this text, so it stays the last text a review
@@ -10512,6 +10532,8 @@ export interface components {
             }[];
             next?: string | null;
         };
+        /** @enum {string} */
+        ParameterChangeKind: "added" | "removed" | "changed";
         /** @description A new password for the link's user. No `Debug`. */
         PasswordResetDone: {
             /** Format: password */

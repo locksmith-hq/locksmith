@@ -52,6 +52,7 @@ const tool = (name: string, risk: McpServerTool["risk"], more: Partial<McpServer
   previous_description: null,
   schema_changed_at: null,
   schema_changes: [],
+  parameter_changes: [],
   hints_changed_at: null,
   previous_read_only_hint: null,
   previous_destructive_hint: null,
@@ -397,7 +398,38 @@ test("a changed tool's review can be cleared without approving the change first"
   expect(fake.reviewMcpTool).toHaveBeenCalledTimes(1);
 });
 
-test("a change that was taken back says so, and one parameter can have several lines", async () => {
+test("a parameter shows whether it came, went or changed, and whether it is required", async () => {
+  const change = { required: null, was_required: null, details: [] };
+  fake.listMcpServerTools.mockResolvedValueOnce([
+    tool("merge", "write", {
+      reviewed_at: "2026-12-01T00:00:00Z",
+      schema_changed_at: "2026-12-10T00:00:00Z",
+      parameter_changes: [
+        { ...change, name: "title", change: "added", required: true },
+        { ...change, name: "force", change: "removed", was_required: false },
+        { ...change, name: "method", change: "changed", was_required: false, required: true },
+        { ...change, name: "page", change: "changed", was_required: false, required: false, details: ["now integer"] },
+        { ...change, name: "sort", change: "changed", was_required: false, required: false },
+        { ...change, name: null, change: "changed", details: ["the parameters changed"] },
+      ],
+    }),
+  ]);
+  render(<McpServers sub="s1/tools" say={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Review the change to merge" }));
+  const panel = within(await screen.findByRole("dialog", { name: "merge" }));
+  const row = (name: string) => panel.getByText(name).closest("li")!;
+  expect(within(row("title")).getByRole("img", { name: "Added" })).toBeTruthy();
+  expect(row("title")).toHaveTextContent(/^titleRequired$/);
+  expect(within(row("force")).getByRole("img", { name: "Removed" })).toBeTruthy();
+  expect(row("force")).toHaveTextContent(/^forceOptional$/);
+  expect(within(row("method")).getByRole("img", { name: "Changed" })).toBeTruthy();
+  expect(row("method")).toHaveTextContent(/^methodOptionalRequired$/);
+  expect(row("page")).toHaveTextContent("Now integer");
+  expect(row("sort")).toHaveTextContent("Accepts more than before");
+  expect(panel.getByText("The parameters changed")).toBeTruthy();
+});
+
+test("a change that was taken back says so", async () => {
   fake.listMcpServerTools.mockResolvedValueOnce([
     tool("list_pages", "read", {
       reviewed_at: "2026-12-01T00:00:00Z",
@@ -406,19 +438,12 @@ test("a change that was taken back says so, and one parameter can have several l
       description: "Lists pages.",
       hints_changed_at: "2026-12-10T00:00:00Z",
       schema_changed_at: "2026-12-10T00:00:00Z",
-      schema_changes: ["page: stricter `maximum`", "page: now integer", "the parameters changed"],
     }),
   ]);
-  const errors = vi.spyOn(console, "error");
   render(<McpServers sub="s1/tools" say={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: "Review the change to list_pages" }));
   const panel = within(await screen.findByRole("dialog", { name: "list_pages" }));
-  expect(panel.getAllByText("Changed, then changed back to what was reviewed.")).toHaveLength(2);
-  expect(panel.getAllByText("page")).toHaveLength(2);
-  expect(panel.getByText("Now integer")).toBeTruthy();
-  expect(panel.getByText("The parameters changed")).toBeTruthy();
-  expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/);
-  errors.mockRestore();
+  expect(panel.getAllByText("Changed, then changed back to what was reviewed.")).toHaveLength(3);
 });
 
 test("a reviewed tool that changed shows what changed, keeps its operation, and is confirmed from there", async () => {
@@ -426,7 +451,7 @@ test("a reviewed tool that changed shows what changed, keeps its operation, and 
     tool("create_issue", "write", {
       reviewed_at: "2026-12-01T00:00:00Z",
       schema_changed_at: "2026-12-10T00:00:00Z",
-      schema_changes: ["repo: now required"],
+      parameter_changes: [{ name: "repo", change: "changed", required: true, was_required: false, details: [] }],
       hints_changed_at: "2026-12-10T00:00:00Z",
       previous_read_only_hint: false,
       destructive_hint: true,
@@ -445,7 +470,7 @@ test("a reviewed tool that changed shows what changed, keeps its operation, and 
   fireEvent.click(within(row).getByRole("button", { name: "Review the change to create_issue" }));
   const dialog = await screen.findByRole("dialog", { name: "create_issue" });
   const panel = within(dialog);
-  expect(panel.getByText("repo").closest("li")).toHaveTextContent("Now required");
+  expect(panel.getByText("repo").closest("li")).toHaveTextContent(/Optional.*Required/);
   expect(panel.getByText("Destructive").closest("li")).toHaveTextContent(/Not stated.*Yes/);
   expect(dialog).toHaveTextContent("Reviewed as Mutation, but the server marks it as Delete.");
   fireEvent.click(panel.getByRole("button", { name: "Confirm as Mutation" }));

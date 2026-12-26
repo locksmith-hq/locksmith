@@ -1130,6 +1130,7 @@ const tool = (name: string, risk: McpToolRisk, extra: Partial<McpServerTool> = {
   changed_at: null,
   schema_changed_at: null,
   schema_changes: [],
+  parameter_changes: [],
   hints_changed_at: null,
   previous_read_only_hint: null,
   previous_destructive_hint: null,
@@ -1212,7 +1213,13 @@ export function sampleState(secretId: string | null = null): SampleState {
         tool("merge_pull_request", "write", {
           changed_at: "2026-12-09T10:00:00Z",
           schema_changed_at: "2026-12-09T10:00:00Z",
-          schema_changes: ["merge_method: now required", "force: removed"],
+          schema_changes: ["commit_title: now required", "force: removed", "merge_method: now required"],
+          parameter_changes: [
+            { name: "commit_title", change: "added", required: true, was_required: null, details: [] },
+            { name: "force", change: "removed", required: null, was_required: false, details: [] },
+            { name: "merge_method", change: "changed", required: true, was_required: false, details: [] },
+            { name: "commit_message", change: "added", required: false, was_required: null, details: [] },
+          ],
           hints_changed_at: "2026-12-09T10:00:00Z",
           previous_read_only_hint: false,
           previous_destructive_hint: false,

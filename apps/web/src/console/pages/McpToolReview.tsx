@@ -5,7 +5,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import type { McpServer, McpServerTool } from "@locksmith/control-plane-client";
 import { diffWordsWithSpace } from "diff";
-import { ArrowRight, PencilLine, Search, Trash2 } from "lucide-react";
+import { ArrowRight, Asterisk, CircleDashed, Dot, Minus, PencilLine, Plus, Search, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Modal, ModalBody, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "../Modal";
 import { ServerLogo } from "./mcp-logo";
@@ -58,6 +58,19 @@ const BOX = "rounded-lg border border-border bg-background px-3 py-2.5 leading-r
 const REMOVED = "rounded-sm bg-(--destructive-weak) text-(--destructive-text)";
 const ADDED = "rounded-sm bg-(--success-weak) text-(--success-text) no-underline";
 
+const MARKS = {
+  added: { icon: Plus, label: "Added", tone: "text-(--success-text)" },
+  removed: { icon: Minus, label: "Removed", tone: "text-(--destructive-text)" },
+  changed: { icon: Dot, label: "Changed", tone: "text-muted-foreground" },
+} as const;
+type Change = keyof typeof MARKS;
+
+/** A green plus for what came, a red minus for what went. */
+function ChangeMark({ change }: { change: Change }) {
+  const { icon: Mark, label, tone } = MARKS[change];
+  return <Mark role="img" aria-label={label} strokeWidth={2.5} className={`size-3.5 shrink-0 ${tone}`} />;
+}
+
 const REVERTED = "Changed, then changed back to what was reviewed.";
 
 /** The new text with the words that went struck out and the words that came marked. The server's words: plain text. */
@@ -83,8 +96,14 @@ function DescriptionChange({ before, now }: { before: string | null; now: string
   if (kept < Math.min(before.length, (now ?? "").length) / 2)
     return (
       <div className={`grid gap-2 ${BOX}`}>
-        <del className={`${REMOVED} px-1`}>{before}</del>
-        <ins className={`${ADDED} px-1`}>{now || "No description"}</ins>
+        <div className="flex items-baseline gap-2">
+          <ChangeMark change="removed" />
+          <del className={`${REMOVED} px-1`}>{before}</del>
+        </div>
+        <div className="flex items-baseline gap-2">
+          <ChangeMark change="added" />
+          <ins className={`${ADDED} px-1`}>{now || "No description"}</ins>
+        </div>
       </div>
     );
   return (
@@ -106,28 +125,65 @@ function DescriptionChange({ before, now }: { before: string | null; now: string
   );
 }
 
-function Lines({ rows }: { rows: { name: string; mono?: boolean; value: ReactNode }[] }) {
+type Row = { name: string; mono?: boolean; change?: Change; detail?: string; value: ReactNode };
+
+function Lines({ rows }: { rows: Row[] }) {
   return (
     <ul className="m-0 grid list-none divide-y divide-border rounded-lg border border-border bg-background p-0">
       {rows.map((r, i) => (
-        // One parameter can have several lines, so its name is no key.
+        // Rows never move while the window is open, and two shortened names can be the same.
         <li key={i} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2">
-          <span className={r.mono ? "mono text-xs [overflow-wrap:anywhere]" : undefined}>{r.name}</span>
-          <span className="flex items-center gap-2 text-muted-foreground">{r.value}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            {r.change && <ChangeMark change={r.change} />}
+            <span className={r.mono ? "mono text-xs [overflow-wrap:anywhere]" : undefined}>{r.name}</span>
+            {r.detail && <span className="text-xs text-muted-foreground">{r.detail}</span>}
+          </span>
+          <span className="ml-auto flex items-center gap-2 text-muted-foreground">{r.value}</span>
         </li>
       ))}
     </ul>
   );
 }
 
-/** The parameter and what happened to it, from the API's `path: now required` line. */
-const parameterLine = (line: string) => {
-  const cut = line.lastIndexOf(": ");
-  // A line that names no parameter is a sentence of its own.
-  if (cut < 0) return { name: line.charAt(0).toUpperCase() + line.slice(1), value: null };
-  const what = line.slice(cut + 2);
-  return { name: line.slice(0, cut), mono: true, value: what.charAt(0).toUpperCase() + what.slice(1) };
-};
+/** Whether a call must send the parameter: an amber star, or a quiet dashed ring when it may be left out. */
+function Requirement({ required }: { required: boolean }) {
+  const Mark = required ? Asterisk : CircleDashed;
+  return (
+    <span className={`inline-flex items-center gap-1 ${required ? "text-(--warning-text)" : "text-muted-foreground"}`}>
+      <Mark aria-hidden className="size-3.5 shrink-0" />
+      {required ? "Required" : "Optional"}
+    </span>
+  );
+}
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** One changed parameter: came, went or changed, what else is different, and whether a call must send it. */
+function parameterRow(c: McpServerTool["parameter_changes"][number]): Row {
+  const details = c.details.map(sentence).join(", ");
+  // A change to the parameters as a whole is a sentence of its own.
+  if (c.name === null) return { name: details, change: "changed", value: null };
+  const flipped = c.change === "changed" && c.required !== c.was_required;
+  const required = c.required ?? c.was_required;
+  return {
+    name: c.name,
+    mono: true,
+    change: c.change,
+    // A change that is neither stricter nor about being required only accepts more.
+    detail: details || (c.change === "changed" && !flipped ? "Accepts more than before" : undefined),
+    value: (
+      <>
+        {flipped && (
+          <>
+            <Requirement required={c.was_required === true} />
+            <ArrowRight aria-label="to" className="size-3.5" />
+          </>
+        )}
+        {required !== null && <Requirement required={required} />}
+      </>
+    ),
+  };
+}
 
 /** A changed tool: the conflict with the server's hints if there is one, what changed, and the one decision to take. */
 export function ToolReview({
@@ -173,10 +229,10 @@ export function ToolReview({
         )}
         {changes.includes("schema") && (
           <Section title="Parameters">
-            {t.schema_changes.length === 0 ? (
-              <p className={BOX}>Changed in a way that may refuse calls</p>
+            {t.parameter_changes.length === 0 ? (
+              <p className={BOX}>{REVERTED}</p>
             ) : (
-              <Lines rows={t.schema_changes.map(parameterLine)} />
+              <Lines rows={t.parameter_changes.map(parameterRow)} />
             )}
           </Section>
         )}

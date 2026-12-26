@@ -8,6 +8,7 @@ export type Samples = Record<string, unknown>;
 const pages = import.meta.glob<{ default: Samples }>("../pages/*/sample.ts", { eager: true });
 const samples: Samples = Object.assign(
   {
+    "GET /v1/orgs/current/icon": { icon: null },
     "GET /v1/orgs": {
       items: [
         { id: "org_acme", name: "Acme", role: "owner" },

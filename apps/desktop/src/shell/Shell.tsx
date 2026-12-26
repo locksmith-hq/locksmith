@@ -17,6 +17,7 @@ import {
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { on, type Session } from "../lib/bridge";
 import { isPage, PAGES, type PageEntry, type PageId } from "./pages";
+import { UserMenu } from "./UserMenu";
 import { WorkspaceSwitcher } from "./workspaces";
 
 function NavItem({ page, open, go }: { page: PageEntry; open: boolean; go: (id: PageId) => void }) {
@@ -38,7 +39,7 @@ function NavItem({ page, open, go }: { page: PageEntry; open: boolean; go: (id: 
   );
 }
 
-/** The signed-in window: the sidebar, and the open page under its title. */
+/** The signed-in window: laid out like the console: the sidebar with the user at its foot, the workspace at the top right. */
 export function Shell({ session, onSession }: { session: Session; onSession: (s: Session) => void }) {
   const [id, go] = useState<PageId>("home");
   const [offline, setOffline] = useState(false);
@@ -53,38 +54,48 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
   }, []);
 
   const page = PAGES.find((p) => p.id === id)!;
-  const nav = (p: PageEntry) => <NavItem key={p.id} page={p} open={p.id === id} go={go} />;
   return (
-    // The key: another workspace starts every page over, so nothing of the last one stays on screen.
-    <SidebarProvider className="h-svh" key={session.workspace}>
+    <SidebarProvider className="h-svh">
       <Sidebar collapsible="none" className="h-svh border-r">
-        <SidebarHeader className="gap-3">
-          <Wordmark mark="left" size={18} className="px-2 pt-2" />
-          <WorkspaceSwitcher session={session} onDone={onSession} />
+        <SidebarHeader>
+          <Wordmark mark="left" size={18} className="px-2 py-2" />
         </SidebarHeader>
-        <SidebarContent>
+        {/* The keys: another workspace starts its pages and counts over, so nothing of the last one stays on screen. */}
+        <SidebarContent key={session.workspace}>
           <nav aria-label="Main">
             <SidebarGroup>
               <SidebarGroupContent>
-                <SidebarMenu>{PAGES.slice(0, -1).map(nav)}</SidebarMenu>
+                <SidebarMenu>
+                  {PAGES.filter((p) => p.id !== "settings").map((p) => (
+                    <NavItem key={p.id} page={p} open={p.id === id} go={go} />
+                  ))}
+                </SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>
           </nav>
         </SidebarContent>
         <SidebarFooter>
-          <SidebarMenu>{PAGES.slice(-1).map(nav)}</SidebarMenu>
+          <UserMenu workspace={session.workspace} current={id === "settings"} openSettings={() => go("settings")} />
         </SidebarFooter>
       </Sidebar>
-      <main className="min-w-0 flex-1 overflow-auto px-8 py-7">
-        {offline && (
-          <Alert className="mb-5">
-            <CloudOff />
-            <AlertDescription>Locksmith cannot be reached. This window updates when it can.</AlertDescription>
-          </Alert>
-        )}
-        <PageHeader title={page.name} />
-        <page.Page go={go} />
-      </main>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header
+          aria-label="Workspace"
+          className="flex h-[52px] shrink-0 items-center justify-end border-b border-border px-6"
+        >
+          <WorkspaceSwitcher session={session} onDone={onSession} />
+        </header>
+        <main className="min-h-0 flex-1 overflow-auto px-8 py-7">
+          {offline && (
+            <Alert className="mb-5">
+              <CloudOff />
+              <AlertDescription>Locksmith cannot be reached. This window updates when it can.</AlertDescription>
+            </Alert>
+          )}
+          <PageHeader title={page.name} />
+          <page.Page key={session.workspace} go={go} />
+        </main>
+      </div>
     </SidebarProvider>
   );
 }

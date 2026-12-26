@@ -3,7 +3,7 @@
 //!
 //! A key is read here, sealed and sent, and its memory is wiped. The window learns the file, the line and the kind of
 //! key, never the key, and names a finding by its number: it cannot name a file. A file is changed only after the
-//! workspace has the key, or when the user says to remove one that cannot be moved.
+//! workspace has the key, or when the user says to remove it.
 
 mod place;
 mod scan;
@@ -18,6 +18,7 @@ use ls_hooks::rules::Confidence;
 use scan::{File, Key};
 use serde::Serialize;
 use std::io::Write;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -32,7 +33,10 @@ const FRESH: Duration = Duration::from_secs(12 * 60 * 60);
 pub fn init() -> TauriPlugin<Wry> {
     Builder::new("findings")
         .invoke_handler(tauri::generate_handler![
-            found, move_key, remove_key, open_file
+            found,
+            move_key,
+            remove_keys,
+            open_file
         ])
         .setup(|app, _| {
             app.manage(Arc::new(Findings::default()));
@@ -92,7 +96,7 @@ struct Shown {
     repository: Option<String>,
     /// What moving it does; none when it cannot be moved.
     change: Option<Change>,
-    /// How many lines the key is on, when it cannot be moved but can be removed.
+    /// How many lines go when it is removed; none when the user has to do that.
     removes: Option<usize>,
 }
 
@@ -125,6 +129,20 @@ enum Outcome {
 #[derive(Serialize, Debug)]
 struct Moved {
     outcome: Outcome,
+    report: Report,
+}
+
+/// A file that still has its keys, and why.
+#[derive(Serialize, Debug)]
+struct Kept {
+    /// None when the finding is of an older scan.
+    file: Option<String>,
+    why: String,
+}
+
+#[derive(Serialize, Debug)]
+struct Removed {
+    kept: Vec<Kept>,
     report: Report,
 }
 
@@ -188,40 +206,64 @@ impl Scan {
             .ok_or_else(|| err(Kind::BadRequest, "The file is no longer there. Scan again."))
     }
 
-    /// A finding as its file is now, not as it was at the scan. When it changed, the file is read again and it fails.
-    fn current(&mut self, id: u64) -> Result<(File, Zeroizing<Vec<u8>>, Key)> {
+    /// Findings of one file as the file is now, not as it was at the scan. When one changed, the file is read again and
+    /// it fails.
+    fn current(&mut self, ids: &[u64]) -> Result<(File, Zeroizing<Vec<u8>>, Vec<Key>)> {
         let changed = || {
             err(
                 Kind::BadRequest,
                 "The file changed since the scan. Look at the finding again.",
             )
         };
-        let f = self
-            .findings
-            .iter()
-            .find(|f| f.id == id)
-            .ok_or_else(changed)?;
+        let of = |id: &u64| self.findings.iter().find(|f| f.id == *id);
+        let all: Option<Vec<_>> = ids.iter().map(of).collect();
+        let all = all.ok_or_else(changed)?;
+        let f = all.first().ok_or_else(changed)?;
         let file = File {
             path: f.path.clone(),
             root: f.root.as_path().into(),
         };
-        let key = f.key.clone();
-        match scan::read(&file.path) {
-            Some(data) if scan::keys(&file, &data).contains(&key) => Ok((file, data, key)),
-            _ => {
-                self.look(&file);
-                Err(changed())
+        let keys: Vec<Key> = all.iter().map(|f| f.key.clone()).collect();
+        if let Some(data) = scan::read(&file.path) {
+            let now = scan::keys(&file, &data);
+            if keys.iter().all(|k| now.contains(k)) {
+                return Ok((file, data, keys));
             }
         }
+        self.look(&file);
+        Err(changed())
     }
 
-    /// Takes a key out of its file for good.
-    fn remove_key(&mut self, id: u64) -> Result<()> {
-        let (file, data, key) = self.current(id)?;
-        let only = key
-            .only
-            .ok_or_else(|| err(Kind::BadRequest, "Remove this key from the file yourself."))?;
-        remove(&file.path, &data, only).map_err(|_| {
+    /// Takes keys out of their files for good. A file changes once, for all its keys or for none.
+    fn remove_keys(&mut self, ids: &[u64], home: &Path) -> Vec<Kept> {
+        // By file, as they are before any of the numbers change.
+        let mut files: Vec<(Option<PathBuf>, Vec<u64>)> = Vec::new();
+        for &id in ids {
+            let path = self.findings.iter().find(|f| f.id == id);
+            let path = path.map(|f| f.path.clone());
+            match files.iter_mut().find(|(p, _)| *p == path) {
+                Some((_, ids)) => ids.push(id),
+                None => files.push((path, vec![id])),
+            }
+        }
+        let mut kept = Vec::new();
+        for (path, ids) in files {
+            if let Err(e) = self.remove_from_file(&ids) {
+                kept.push(Kept {
+                    file: path.map(|p| short(&p, home)),
+                    why: e.message,
+                });
+            }
+        }
+        kept
+    }
+
+    fn remove_from_file(&mut self, ids: &[u64]) -> Result<()> {
+        let (file, data, keys) = self.current(ids)?;
+        let cuts: Option<Vec<_>> = keys.iter().map(Key::cut).collect();
+        let cuts =
+            cuts.ok_or_else(|| err(Kind::BadRequest, "Remove this key from the file yourself."))?;
+        remove(&file.path, &data, cuts).map_err(|_| {
             err(
                 Kind::Unavailable,
                 "The file could not be changed. Remove the key from it yourself.",
@@ -232,16 +274,17 @@ impl Scan {
     }
 
     fn move_key(&mut self, session: &Session, id: u64, to: &Target) -> Result<Outcome> {
-        let (file, data, key) = self.current(id)?;
-        let place = key
-            .place
+        let (file, data, mut keys) = self.current(&[id])?;
+        let place = keys
+            .pop()
+            .and_then(|k| k.place)
             .ok_or_else(|| err(Kind::BadRequest, "This key cannot be moved from its file."))?;
         let value = SecretBytes::new(data[place.value.clone()].to_vec());
         let saved = workspace::save(session, to, &value)?;
         drop(value);
         let outcome = match saved {
             Saved::WaitsForApproval => Outcome::WaitsForApproval,
-            Saved::Now if remove(&file.path, &data, place.cut).is_ok() => Outcome::Moved,
+            Saved::Now if remove(&file.path, &data, vec![place.cut]).is_ok() => Outcome::Moved,
             Saved::Now => Outcome::StillInFile,
         };
         self.look(&file);
@@ -286,14 +329,15 @@ impl Finding {
                 before: p.before.clone(),
                 after: p.after.clone(),
             }),
-            removes: self.key.only.as_ref().map(|_| self.key.lines),
+            removes: self.key.cut().map(|_| self.key.lines),
         }
     }
 }
 
-/// Takes `cut` out of the file, which must still hold `data`. The new content is written beside it and put in its place
+/// Takes `cuts` out of the file, which must still hold `data`. The new content is written beside it and put in its place
 /// in one step, so a crash leaves the old file or the new one.
-fn remove(path: &Path, data: &[u8], cut: std::ops::Range<usize>) -> std::io::Result<()> {
+fn remove(path: &Path, data: &[u8], mut cuts: Vec<Range<usize>>) -> std::io::Result<()> {
+    cuts.sort_by_key(|c| c.start);
     let folder = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
     let beside = folder.join(format!(".locksmith-{}.tmp", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
@@ -303,8 +347,13 @@ fn remove(path: &Path, data: &[u8], cut: std::ops::Range<usize>) -> std::io::Res
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut new = options.open(&beside)?;
     let written = (|| {
-        new.write_all(&data[..cut.start])?;
-        new.write_all(&data[cut.end..])?;
+        // Two rules may find the same text, so a cut may start inside the one before it.
+        let mut at = 0;
+        for cut in cuts {
+            new.write_all(&data[at..cut.start.max(at)])?;
+            at = at.max(cut.end);
+        }
+        new.write_all(&data[at..])?;
         new.set_permissions(std::fs::metadata(path)?.permissions())?;
         new.sync_all()?;
         if *Zeroizing::new(std::fs::read(path)?) != *data {
@@ -396,15 +445,22 @@ async fn open_file(state: State<'_, Arc<Findings>>, id: u64) -> Result<()> {
     .await
 }
 
-/// Takes the key of finding `id` out of its file. No copy is kept, so the window asks the user first.
+/// Takes the keys of findings `ids` out of their files. No copy is kept, so the window asks the user first.
 #[tauri::command]
-async fn remove_key(app: AppHandle, state: State<'_, Arc<Findings>>, id: u64) -> Result<Report> {
+async fn remove_keys(
+    app: AppHandle,
+    state: State<'_, Arc<Findings>>,
+    ids: Vec<u64>,
+) -> Result<Removed> {
     let state = state.inner().clone();
     let home = home(&app)?;
     crate::blocking(move || {
         let mut scan = state.0.lock().unwrap_or_else(PoisonError::into_inner);
-        scan.remove_key(id)?;
-        Ok(scan.report(&home))
+        let kept = scan.remove_keys(&ids, &home);
+        Ok(Removed {
+            kept,
+            report: scan.report(&home),
+        })
     })
     .await
 }

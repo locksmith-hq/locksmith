@@ -6,7 +6,7 @@ import { Cloud, Database, FileKey2, GitBranch, KeyRound, LockKeyhole, RectangleE
 import { kindOf, lookOf } from "./kind";
 import { Page, useCount } from "./index";
 import { severityOf } from "./severity";
-import { show, type Finding, type Outcome, type Report } from "./store";
+import { show, type Finding, type Kept, type Outcome, type Report } from "./store";
 
 const KEY: Finding = {
   id: 7,
@@ -18,7 +18,7 @@ const KEY: Finding = {
   ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.staging stripe-live-key" },
   repository: "acme_api",
   change: { name: "STRIPE_KEY", before: "STRIPE_KEY=••••••••", after: null },
-  removes: null,
+  removes: 1,
 };
 const PEM: Finding = {
   ...KEY,
@@ -31,6 +31,7 @@ const PEM: Finding = {
   ignore: null,
   repository: null,
   change: null,
+  removes: null,
 };
 const report = (...findings: Finding[]): Report => ({ at: Date.now(), files: 3, left_out: [], findings });
 
@@ -38,6 +39,7 @@ let found: Report;
 let outcome: Outcome;
 let refuse: Record<string, string>;
 let answers: Record<string, unknown>;
+let kept: Kept[];
 let calls: [string, unknown][];
 
 const environment = (id: string, name: string, production = false) => ({ id, name, production });
@@ -46,6 +48,7 @@ beforeEach(() => {
   found = report(KEY, PEM);
   outcome = "moved";
   refuse = {};
+  kept = [];
   calls = [];
   answers = {
     "/v1/projects": {
@@ -72,7 +75,11 @@ beforeEach(() => {
       if (refuse[command]) throw { kind: "unavailable", message: refuse[command] };
       if (command === "plugin:findings|found") return found;
       if (command === "plugin:findings|move_key") return { outcome, report: report(PEM) };
-      if (command === "plugin:findings|remove_key") return report(KEY);
+      if (command === "plugin:findings|remove_keys") {
+        const { ids } = args as { ids: number[] };
+        if (!kept.length) found = report(...found.findings.filter((f) => !ids.includes(f.id)));
+        return { kept, report: found };
+      }
       if (command === "plugin:findings|open_file") return undefined;
       const path = (args as { path: string }).path.split("?")[0]!;
       const body = answers[path];
@@ -158,7 +165,7 @@ test("a finding offers only what can be done with it, in its menu and under its 
   act(() => show(found));
   render(<Page />);
   for (const [file, actions] of [
-    [/\.env\.staging/, ["Move to workspace", "Open file"]],
+    [/\.env\.staging/, ["Move to workspace", "Open file", "Remove from file"]],
     [/dev\.pem/, ["Open file", "Remove from file"]],
     [/odd\.pem/, ["Open file"]],
   ] as const) {
@@ -184,7 +191,7 @@ test("a finding's file opens, and one that cannot says why beside it", async () 
   await waitFor(() => expect(row.queryByRole("alert")).toBeNull());
 });
 
-test("a key that cannot be moved is removed only after the user agrees", async () => {
+test("a key is removed only after the user agrees", async () => {
   found = report(KEY, { ...PEM, removes: 5 });
   act(() => show(found));
   render(<Page />);
@@ -195,22 +202,65 @@ test("a key that cannot be moved is removed only after the user agrees", async (
   let dialog = await ask();
   expect(dialog.getByText(/^Private key, lines 1 to 5\..* keeps no copy/)).toBeVisible();
   await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
-  expect(calls.map(([c]) => c)).not.toContain("plugin:findings|remove_key");
+  expect(calls.map(([c]) => c)).not.toContain("plugin:findings|remove_keys");
 
-  refuse["plugin:findings|remove_key"] = "The file changed since the scan. Look at the finding again.";
+  kept = [{ file: "~/dev.pem", why: "The file changed since the scan. Look at the finding again." }];
   dialog = await ask();
   found = report(KEY, { ...PEM, id: 9, line: 2, removes: 5 });
   await userEvent.click(dialog.getByRole("button", { name: "Remove key" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("The file changed since the scan.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("~/dev.pem: The file changed since the scan.");
   // The finding as its file is now, which can be tried again.
   expect(await screen.findByText("~/dev.pem, line 2")).toBeVisible();
   expect(screen.queryByText("~/dev.pem, line 1")).toBeNull();
 
-  delete refuse["plugin:findings|remove_key"];
+  kept = [];
   dialog = await ask();
   await userEvent.click(dialog.getByRole("button", { name: "Remove key" }));
   await waitFor(() => expect(screen.queryByText("~/dev.pem, line 2")).toBeNull());
-  expect(calls).toContainEqual(["plugin:findings|remove_key", { id: 9 }]);
+  expect(calls).toContainEqual(["plugin:findings|remove_keys", { ids: [9] }]);
+  expect(screen.getByText("~/code/acme-api/.env.staging, line 4")).toBeVisible();
+});
+
+test("selected findings are removed together, and one the user has to remove cannot be selected", async () => {
+  const at = (id: number, file: string, rule = "stripe-live-key"): Finding => ({ ...KEY, id, line: id, file, rule });
+  found = report(at(1, "~/a/.env"), at(2, "~/a/.env"), at(3, "~/b/.env", "github-token"), { ...PEM, id: 4 });
+  act(() => show(found));
+  render(<Page />);
+  const box = (name: string) => screen.getByRole("checkbox", { name });
+  await screen.findByText("~/b/.env, line 3");
+  expect(box("Select ~/dev.pem, line 1")).toBeDisabled();
+  expect(screen.queryByRole("toolbar")).toBeNull();
+
+  await userEvent.click(box("Select ~/a/.env, line 1"));
+  expect(box("Select all")).toHaveAttribute("aria-checked", "mixed");
+  expect(box("Select all Critical")).toHaveAttribute("aria-checked", "mixed");
+  expect(box("Select all High")).not.toBeChecked();
+  await userEvent.click(box("Select all Critical"));
+  expect(screen.getByRole("toolbar")).toHaveTextContent("2 selected");
+  await userEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(screen.queryByRole("toolbar")).toBeNull();
+
+  await userEvent.click(box("Select all"));
+  expect(box("Select ~/dev.pem, line 1")).not.toBeChecked();
+  await userEvent.click(within(screen.getByRole("toolbar")).getByRole("button", { name: "Remove from files" }));
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Remove 3 keys from 2 files?" }));
+  expect(dialog.getByText("~/a/.env, line 1 and line 2")).toBeVisible();
+  expect(calls.map(([c]) => c)).not.toContain("plugin:findings|remove_keys");
+  await userEvent.click(dialog.getByRole("button", { name: "Remove 3 keys" }));
+  await waitFor(() => expect(screen.queryByText("~/b/.env, line 3")).toBeNull());
+  expect(calls).toContainEqual(["plugin:findings|remove_keys", { ids: [1, 2, 3] }]);
+  expect(screen.getByText("~/dev.pem, line 1")).toBeVisible();
+  expect(screen.queryByRole("toolbar")).toBeNull();
+  expect(box("Select all")).toBeDisabled();
+});
+
+test("a removal that fails keeps the list and says why", async () => {
+  refuse["plugin:findings|remove_keys"] = "Your home folder could not be read.";
+  act(() => show(found));
+  render(<Page />);
+  await choose(/\.env\.staging/, "Remove from file");
+  await userEvent.click(await screen.findByRole("button", { name: "Remove key" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Your home folder could not be read.");
   expect(screen.getByText("~/code/acme-api/.env.staging, line 4")).toBeVisible();
 });
 

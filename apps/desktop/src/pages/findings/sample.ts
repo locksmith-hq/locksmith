@@ -12,7 +12,7 @@ let findings: Finding[] = [
     modified: Date.now() - 18 * 86_400_000,
     ignore: { file: "~/.locksmithignore", line: "/.aws/credentials aws-secret-access-key" },
     change: { name: "AWS_SECRET_ACCESS_KEY", before: `aws_secret_access_key = ${mask}`, after: null },
-    removes: null,
+    removes: 1,
   },
   {
     id: 2,
@@ -24,7 +24,7 @@ let findings: Finding[] = [
     modified: Date.now() - 8 * 86_400_000,
     ignore: { file: "~/.locksmithignore", line: "/.zshrc github-token" },
     change: { name: "GITHUB_TOKEN", before: `export GITHUB_TOKEN=${mask}`, after: null },
-    removes: null,
+    removes: 1,
   },
   {
     id: 3,
@@ -36,7 +36,7 @@ let findings: Finding[] = [
     modified: Date.now() - 32 * 86_400_000,
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.cursor/mcp.json npm-token" },
     change: { name: "NPM_TOKEN", before: `"NPM_TOKEN": "${mask}"`, after: '"NPM_TOKEN": ""' },
-    removes: null,
+    removes: 1,
   },
   {
     id: 4,
@@ -48,7 +48,7 @@ let findings: Finding[] = [
     modified: Date.now() - 20 * 86_400_000,
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env stripe-live-key" },
     change: { name: "STRIPE_KEY", before: `STRIPE_KEY=${mask}`, after: null },
-    removes: null,
+    removes: 1,
   },
   {
     id: 6,
@@ -60,7 +60,7 @@ let findings: Finding[] = [
     modified: Date.now() - 26 * 86_400_000,
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local mongodb-connection-string" },
     change: { name: "MONGO_URL", before: `MONGO_URL=${mask}`, after: null },
-    removes: null,
+    removes: 1,
   },
   {
     id: 7,
@@ -72,7 +72,7 @@ let findings: Finding[] = [
     modified: Date.now() - 26 * 86_400_000,
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local hard-coded-password" },
     change: { name: "SMTP_PASSWORD", before: `SMTP_PASSWORD=${mask}`, after: null },
-    removes: null,
+    removes: 1,
   },
   {
     id: 8,
@@ -84,7 +84,7 @@ let findings: Finding[] = [
     modified: Date.now() - 26 * 86_400_000,
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local hard-coded-secret" },
     change: { name: "SESSION_SECRET", before: `SESSION_SECRET=${mask}`, after: null },
-    removes: null,
+    removes: 1,
   },
   {
     id: 5,
@@ -108,9 +108,9 @@ const report = (): Report => ({
 
 export default {
   "plugin:findings|found": report,
-  "plugin:findings|remove_key": ({ id }: { id: number }) => {
-    findings = findings.filter((f) => f.id !== id);
-    return report();
+  "plugin:findings|remove_keys": ({ ids }: { ids: number[] }) => {
+    findings = findings.filter((f) => !ids.includes(f.id));
+    return { kept: [], report: report() };
   },
   "plugin:findings|open_file": () => undefined,
   "plugin:findings|move_key": ({ id }: { id: number }) => {

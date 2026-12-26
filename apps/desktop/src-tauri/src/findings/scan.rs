@@ -87,8 +87,19 @@ pub struct Key {
     pub place: Option<Place>,
     /// What to take out when it cannot be moved; none when the user has to do it.
     pub only: Option<Range<usize>>,
-    /// How many lines `only` is on.
+    /// How many lines [`Key::cut`] is on.
     pub lines: usize,
+}
+
+impl Key {
+    /// What removing the key takes out of the file.
+    pub fn cut(&self) -> Option<Range<usize>> {
+        self.place
+            .as_ref()
+            .map(|p| &p.cut)
+            .or(self.only.as_ref())
+            .cloned()
+    }
 }
 
 fn is_kept_here(path: &Path, name: &str) -> bool {
@@ -239,16 +250,17 @@ pub fn keys(file: &File, data: &[u8]) -> Vec<Key> {
         let only = (exact && place.is_none())
             .then(|| place::only_key(&within, &text, &hit.at))
             .flatten();
-        let taken = only.clone().map_or("", |o| &text[o]);
-        out.push(Key {
+        let mut key = Key {
             rule: hit.rule,
             confidence: hit.confidence,
             line: text[..hit.at.start].matches('\n').count() + 1,
             offset: hit.at.start,
             place,
-            lines: taken.lines().count(),
+            lines: 0,
             only,
-        });
+        };
+        key.lines = key.cut().map_or(0, |c| text[c].lines().count());
+        out.push(key);
     }
     out
 }

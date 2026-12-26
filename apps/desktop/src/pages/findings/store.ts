@@ -24,7 +24,7 @@ export interface Finding {
   repository: string | null;
   /** Null when the key cannot be moved. */
   change: Change | null;
-  /** How many lines the key is on, when it can only be removed; null with no `change` means by hand. */
+  /** How many lines go when it is removed; null when the user has to do that. */
   removes: number | null;
 }
 
@@ -66,8 +66,18 @@ export async function scan(again: boolean) {
 export const moveKey = (id: number, project: string, environment: string, name: string) =>
   call<{ outcome: Outcome; report: Report }>("plugin:findings|move_key", { id, project, environment, name });
 
-/** Takes a key out of its file for good. */
-export const removeKey = async (id: number) => show(await call<Report>("plugin:findings|remove_key", { id }));
+/** A file that still has its keys, and why. */
+export interface Kept {
+  file: string | null;
+  why: string;
+}
+
+/** Takes keys out of their files for good. Says which files could not be changed. */
+export async function removeKeys(ids: number[]): Promise<Kept[]> {
+  const { kept, report } = await call<{ kept: Kept[]; report: Report }>("plugin:findings|remove_keys", { ids });
+  show(report);
+  return kept;
+}
 
 /** Opens the finding's file in the user's text editor. */
 export const openFile = (id: number) => call<void>("plugin:findings|open_file", { id });

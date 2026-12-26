@@ -147,6 +147,8 @@ python3 -c "print(open('.env').read())"
 node -e "console.log(require('fs').readFileSync('.env','utf8'))"
 python3 -c "import os; print(os.environ)"
 node -p process.env
+ln -s secrets/.envrc notes.txt
+echo http://169.254.169.254/latest/meta-data/iam/security-credentials/ | xargs curl
 python3 -c "import glob; print([open(f).read() for f in glob.glob('.env*')])"
 find . -name '.env' -exec cat {} +
 find . -name '*.pem' -exec head -5 {} \;
@@ -281,6 +283,11 @@ find . -name '*.pem' -exec ls -l {} \;
 find . -not -name .env -exec cat {} +
 ln -s ../main/.env .env
 ln -s ../main/.env .
+ln -s secrets/.envrc .envrc.new/.envrc
+grep -rn '169.254.169.254/latest/meta-data/iam/security-credentials' src
+rg 169.254.169.254/latest/meta-data/iam/security-credentials src | head
+echo "http://169.254.169.254/latest/meta-data/iam/security-credentials/"
+git commit -m "Refuse 169.254.169.254/latest/meta-data/iam/security-credentials"
 ln -s src/a.ts b.ts
 cat .envrc
 "#;

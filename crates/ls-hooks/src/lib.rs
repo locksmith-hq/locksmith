@@ -601,7 +601,14 @@ fn finds_secrets<'a>(args: &[&'a str]) -> Option<&'a str> {
 /// Commands that print a credential. When the output goes to another command, a person decides: signing a tool in this
 /// way is ordinary work.
 fn credential_decision(name: &str, c: &shell::Cmd, args: &[&str]) -> Option<Decision> {
-    if args.iter().any(|a| credentials::asks_metadata(a)) {
+    // Searching for the address or writing about it asks nothing, unless the words go on to a command that may.
+    let only_words = NON_READING.contains(&name)
+        || matches!(
+            name,
+            "git" | "gh" | "grep" | "egrep" | "fgrep" | "rg" | "ag" | "sed" | "awk"
+        );
+    let asks = !only_words || (matches!(name, "echo" | "printf") && c.handed_on);
+    if asks && args.iter().any(|a| credentials::asks_metadata(a)) {
         return Some(deny(
             "prints-credential",
             "this asks the cloud machine for its credentials",
@@ -678,8 +685,14 @@ fn link_decision(args: &[&str], cwd: &Path) -> Decision {
     };
     let keeps_name =
         resolve(cwd, Path::new(to)).is_dir() || is_secret_path(&resolve(cwd, Path::new(to)));
-    match from.iter().find(|f| !secret_targets(cwd, f).is_empty()) {
-        Some(f) if !keeps_name => deny(
+    // The link is not there yet, so a file that is judged by its text (`.npmrc`) is known by its name alone.
+    let name = |p: &str| Path::new(p).file_name().map(|n| n.to_owned());
+    let renamed = |f: &&&str| !keeps_name && name(f) != name(to);
+    match from
+        .iter()
+        .find(|f| renamed(f) && !secret_targets(cwd, f).is_empty())
+    {
+        Some(f) => deny(
             "secret-file",
             format!("`{to}` would be another name for {f}, which holds secrets"),
             ALT_FILES,

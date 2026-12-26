@@ -2,7 +2,9 @@ let atLogin = true;
 
 export default {
   "GET /v1/entitlements": {
-    plan: { id: "free", name: "Free", rank: 0 },
+    plan: location.search.includes("free")
+      ? { id: "free", name: "Free", rank: 0 }
+      : { id: "team", name: "Team", rank: 1 },
     source: "default",
     seats: null,
     ends_at: null,

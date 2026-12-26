@@ -81,12 +81,7 @@ function listed(names: string[]): string {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 }
 
-export function Row({
-  media,
-  title,
-  children,
-  actions,
-}: Record<"media" | "title" | "children" | "actions", ReactNode>) {
+function Row({ media, title, children, actions }: Record<"media" | "title" | "children" | "actions", ReactNode>) {
   return (
     <Item role="listitem" variant="outline" size="sm" className="flex-nowrap bg-card">
       <ItemMedia>{media}</ItemMedia>

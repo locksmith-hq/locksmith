@@ -69,7 +69,7 @@ jobs:
       # macOS runners have no Docker or Postgres: the `portable` profile skips stack and testcontainers tests.
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: cargo-nextest@0.9.152
+          tool: cargo-nextest@0.9.154
       - run: cargo nextest run --workspace --profile portable
       # Failing tests become check-run annotations (cloud agents cannot read job logs).
       - if: always()

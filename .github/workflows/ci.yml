@@ -144,7 +144,7 @@ jobs:
           save-if: ${{ matrix.shard == 1 }}
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: just,cargo-nextest@0.9.152,cargo-llvm-cov@0.9.4
+          tool: just,cargo-nextest@0.9.154,cargo-llvm-cov@0.9.4
       # The Postgres tests (ls-pg-test) start postgres:18 containers; pull the image once before they all ask for it.
       # Best effort: a pull that still fails after three tries leaves it to ls-pg-test, which retries pulls itself.
       - name: pre-pull postgres:18

@@ -1,14 +1,14 @@
-import { useEffect, useState } from "react";
-import { unwrap } from "@locksmith/sdk";
+import { useState } from "react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Field, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Spinner } from "@locksmith-hq/ui/spinner";
-import { api, chooseWorkspace, messageOf, signOut, type Session } from "../lib/bridge";
+import type { Session } from "../lib/bridge";
 import { useCode } from "../lib/code";
 import { EntryCard } from "./EntryCard";
+import { Others, SignOut } from "./ways-out";
 
 interface Props {
   session: Session;
@@ -18,26 +18,12 @@ interface Props {
   onEntered: () => void;
 }
 
-/** The user's workspaces but the one that wants the code. None when the server wants the code for the list too. */
-function useOthers(workspace: string | null) {
-  const [others, setOthers] = useState<{ id: string; name: string }[]>([]);
-  useEffect(() => {
-    if (!workspace) return;
-    api
-      .GET("/v1/orgs", { params: { query: { limit: 100 } } })
-      .then((r) => setOthers(unwrap(r).items.filter((w) => w.id !== workspace)))
-      .catch(() => setOthers([]));
-  }, [workspace]);
-  return others;
-}
-
 /** The whole window while the server wants a two-factor code for this sign-in: right after it, or when one ran out. */
 export function SecondStep({ session, onSession, onEntered }: Props) {
   const { app, own, email, code, setCode, busy, error, submit, start, sendAgain } = useCode({
     onEntered,
     signIn: true,
   });
-  const others = useOthers(session.workspace);
   const [failed, setFailed] = useState("");
   const problem = failed || error;
   if (app === undefined && !problem) return <Loader fill label="Loading your workspace" />;
@@ -92,16 +78,7 @@ export function SecondStep({ session, onSession, onEntered }: Props) {
               Send another code
             </Button>
           )}
-          <Button
-            type="button"
-            variant="link"
-            onClick={() => {
-              setFailed("");
-              signOut().catch((e: unknown) => setFailed(messageOf(e)));
-            }}
-          >
-            Sign out
-          </Button>
+          <SignOut variant="link" onFail={setFailed} />
         </div>
       </form>
       {!own && (
@@ -113,27 +90,7 @@ export function SecondStep({ session, onSession, onEntered }: Props) {
           .
         </p>
       )}
-      {others.length > 0 && (
-        <section className="w-full" aria-label="Your other workspaces">
-          <h2 className="mb-2.5 text-sm font-semibold">Your other workspaces</h2>
-          <div className="flex max-h-40 flex-col gap-2.5 overflow-y-auto">
-            {others.map((w) => (
-              <Button
-                key={w.id}
-                type="button"
-                variant="outline"
-                className="w-full shrink-0"
-                onClick={() => {
-                  setFailed("");
-                  chooseWorkspace(w.id).then(onSession, (e: unknown) => setFailed(messageOf(e)));
-                }}
-              >
-                <span className="truncate">Open {w.name}</span>
-              </Button>
-            ))}
-          </div>
-        </section>
-      )}
+      <Others session={session} onSession={onSession} />
     </EntryCard>
   );
 }

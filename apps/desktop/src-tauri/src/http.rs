@@ -18,6 +18,14 @@ impl Http {
         Self::with(|b| b.timeout(Duration::from_secs(20)))
     }
 
+    /// For the Locksmith API, whose first request after a quiet while waits for its database to start (up to 40 s).
+    pub fn api() -> Result<Self> {
+        Self::with(|b| {
+            b.connect_timeout(Duration::from_secs(20))
+                .timeout(Duration::from_secs(60))
+        })
+    }
+
     /// For the live stream, which stays open: only connecting has a limit.
     pub fn open_ended() -> Result<Self> {
         Self::with(|b| b.connect_timeout(Duration::from_secs(20)).timeout(None))

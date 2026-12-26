@@ -36,6 +36,8 @@ let managed: string | null;
 let wants: string | null;
 /** Only this workspace wants the code; null: every one, and the list of them too. */
 let wantedBy: string | null;
+/** Why workspace `org_a` keeps this sign-in out, as the last part of the problem's type. */
+let keepsOut: string | null;
 let status: { proven: boolean; authenticator: boolean; can_send: boolean } & Record<string, unknown>;
 let stop: (why: unknown) => void;
 
@@ -52,6 +54,7 @@ beforeEach(() => {
   managed = null;
   wants = null;
   wantedBy = null;
+  keepsOut = null;
   status = {
     proven: false,
     authenticator: false,
@@ -82,6 +85,11 @@ beforeEach(() => {
     const asked = wantedBy ? session.workspace === wantedBy && !a.path?.startsWith("/v1/orgs?") : a.path !== "/v1/me";
     if (command === "api" && wants && asked)
       return { status: 403, body: JSON.stringify({ type: "urn:locksmith:problem:second-step-required" }) };
+    if (command === "api" && keepsOut && session.workspace === "org_a" && !/^\/v1\/(me$|orgs\?)/.test(a.path!))
+      return {
+        status: 403,
+        body: JSON.stringify({ type: `urn:locksmith:problem:${keepsOut}`, detail: "This workspace says no." }),
+      };
     if (command === "plugin:findings|found") return { at: 0, files: 0, left_out: [], findings: [] };
     if (command === "api" && a.path === "/v1/orgs/current/icon")
       return { status: 200, body: JSON.stringify({ icon: session.workspace === "org_a" ? PICTURE : null }) };
@@ -137,7 +145,7 @@ test("offers the console's other ways to sign in, and finds the company's single
   render(<App />);
   for (const [name, way] of [
     ["GitHub", "github"],
-    ["email", null],
+    ["email", "email"],
   ] as const) {
     await userEvent.click(await screen.findByRole("button", { name: `Continue with ${name}` }));
     expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com", way }]);
@@ -506,4 +514,56 @@ test("a user given a sign-in pass opens the workspace without a code, and is sen
   wants = null;
   await userEvent.click(await screen.findByRole("button", { name: "try again" }));
   expect(await workspaceMenu()).toHaveTextContent("Acme");
+});
+
+test("a workspace that wants another way to sign in says so, and leaves signing out and the other workspaces", async () => {
+  keepsOut = "sign-in-method-not-allowed";
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Sign in another way" })).toBeVisible();
+  expect(screen.getByText("This workspace says no.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull(); // the same sign-in is refused again
+  refuse.choose_workspace = refuse.sign_out = "The keychain is locked.";
+  await userEvent.click(await screen.findByRole("button", { name: "Open Side projects" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The keychain is locked.");
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+  refuse = {};
+  await userEvent.click(screen.getByRole("button", { name: "Open Side projects" }));
+  expect(await workspaceMenu()).toHaveTextContent("Side projects");
+});
+
+test("a workspace closed to this network opens once the user is on the right one", async () => {
+  keepsOut = "network-not-allowed";
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Not available from this network" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("heading", { name: "Not available from this network" })).toBeVisible();
+  keepsOut = null;
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await workspaceMenu()).toHaveTextContent("Acme");
+});
+
+test("single sign-on opens the workspace it belongs to, unless the user is not in it", async () => {
+  session = { ...IN, workspace: null };
+  me = { ...me, single_sign_on_workspace: "org_b" };
+  render(<App />);
+  expect(await workspaceMenu()).toHaveTextContent("Side projects");
+  cleanup();
+  session = { ...IN, workspace: null };
+  me = { ...me, single_sign_on_workspace: "org_elsewhere" };
+  render(<App />);
+  expect(await workspaceMenu()).toHaveTextContent("Acme");
+});
+
+test("a user whose workspaces cannot be read, or who has none, can sign out", async () => {
+  session = { ...IN, workspace: null };
+  orgs = { status: 403, body: { title: "Invite required", detail: "Ask an admin for an invite." } };
+  refuse.sign_out = "The keychain is locked.";
+  render(<App />);
+  expect(await screen.findByText("Ask an admin for an invite.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByText("The keychain is locked.")).toBeVisible();
+  refuse = {};
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByRole("region", { name: "Sign in" })).toBeVisible();
 });

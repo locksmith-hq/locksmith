@@ -42,6 +42,10 @@ const CALLBACK_PATH: &str = "/callback";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 /// An access token this close to its end is renewed first.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
+/// How long recording a sign-in waits for a server whose database is starting, as the console does.
+const WAKE_WAIT: Duration = Duration::from_secs(90);
+/// Between two tries at a server that is starting.
+const RETRY_PAUSE: Duration = Duration::from_secs(1);
 /// Assumed life of an access token whose issuer does not say.
 const DEFAULT_LIFE: Duration = Duration::from_secs(300);
 
@@ -173,6 +177,7 @@ impl Browser for SystemBrowser {
 pub enum Way {
     Github,
     Google,
+    Email,
     /// The company's own sign-in page, found by the user's work email.
     Sso(String),
 }
@@ -295,7 +300,7 @@ impl Session {
         let stopped = || self.attempt.load(Ordering::SeqCst) != mine;
         let http = Http::new()?;
         let mut about = settings(&http, address)?;
-        let hints = way.map_or(Ok(Vec::new()), |w| hints(&http, &about, w))?;
+        let hints = way.map_or(Ok(Vec::new()), |w| hints(&Http::api()?, &about, w))?;
         let found = discover(&http, &about.issuer)?;
         // The lock is not held while the user is in the browser: the window still asks for the session.
         let answer = authorize(&http, &found, &about, &hints, browser, timeout, &stopped)?;
@@ -305,6 +310,7 @@ impl Session {
                 "The sign-in service did not let the app stay signed in.",
             )
         })?;
+        record(&about, &answer, &stopped)?;
         let mut held = self.held();
         if stopped() {
             return Err(cancelled());
@@ -340,12 +346,7 @@ impl Session {
                 token
             }
         };
-        Ok(Pass {
-            console: about.console.unwrap_or_else(|| about.server.clone()),
-            server: about.server,
-            workspace: about.workspace,
-            token,
-        })
+        Ok(pass_of(about, token))
     }
 
     fn renew(&self, held: &mut Held) -> Result<Access> {
@@ -384,9 +385,17 @@ impl Session {
     pub fn sign_out(&self) -> Result<View> {
         let mut held = self.held();
         let stored = self.store.load().ok().flatten();
+        let live = held.access.take().filter(|a| Instant::now() < a.renew_at);
         self.store.clear()?;
         *held = Held::default();
         drop(held);
+        // The server notes it, and the two-factor code of this sign-in stops counting.
+        if let (Some(access), Some((_, about))) = (live, &stored)
+            && let Ok(http) = Http::new()
+        {
+            let pass = pass_of(about.clone(), access.token);
+            let _ = crate::api::request(&http, &pass, "POST", "/v1/auth/sign-out", Some("{}"));
+        }
         if let Some((refresh, about)) = stored
             && let Ok(http) = Http::new()
             && let Ok(found) = discover(&http, &about.issuer)
@@ -406,6 +415,51 @@ impl Session {
         }
         self.view()
     }
+}
+
+fn pass_of(about: About, token: SecretString) -> Pass {
+    Pass {
+        console: about.console.unwrap_or_else(|| about.server.clone()),
+        server: about.server,
+        workspace: about.workspace,
+        token,
+    }
+}
+
+/// Records the sign-in at the server, which may let this user no further: then nobody is signed in, and the error says
+/// why. A server that does not answer in time does not stop the sign-in: the window says so and tries again.
+fn record(about: &About, answer: &BasicTokenResponse, stopped: &dyn Fn() -> bool) -> Result<()> {
+    let http = Http::api()?;
+    let pass = pass_of(about.clone(), access(answer).token);
+    let deadline = Instant::now() + WAKE_WAIT;
+    loop {
+        let said = crate::api::request(&http, &pass, "POST", "/v1/auth/sign-in", Some("{}"));
+        let Ok(said) = said else { return Ok(()) };
+        match said.status {
+            // Only a 503 is asked again: the database was not reached, so nothing was recorded.
+            503 if !stopped() && Instant::now() < deadline => std::thread::sleep(RETRY_PAUSE),
+            401 => return Err(err(Kind::Denied, "Sign-in was rejected. Try again.")),
+            403 => return refused(&said.body),
+            _ => return Ok(()),
+        }
+    }
+}
+
+/// What the server's 403 to a new sign-in means. Other refusals are of a workspace, or can be undone: the window has a
+/// page for them.
+fn refused(body: &str) -> Result<()> {
+    let problem: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let otherwise = match problem["type"].as_str() {
+        Some("urn:locksmith:problem:not-invited") => {
+            "This Locksmith lets in invited users only. Ask an admin for an invite, then sign in again."
+        }
+        Some("urn:locksmith:problem:email-verification-required") => {
+            "Verify your email address, then sign in again."
+        }
+        _ => return Ok(()),
+    };
+    let detail = problem["detail"].as_str().unwrap_or(otherwise);
+    Err(err(Kind::Denied, detail))
 }
 
 fn access(answer: &BasicTokenResponse) -> Access {
@@ -523,9 +577,16 @@ fn hints(http: &Http, about: &About, way: &Way) -> Result<Vec<(&'static str, Str
     } else {
         "kc_idp_hint"
     };
+    // The hosted service signs a browser back in for an hour without asking, so after signing out the user could not
+    // change to another account.
+    let asks = |prompt: &str| cognito.then(|| ("prompt", prompt.to_owned()));
     Ok(match way {
         Way::Github => vec![(name, if cognito { "GitHub" } else { "github" }.into())],
-        Way::Google => vec![(name, if cognito { "Google" } else { "google" }.into())],
+        Way::Google => [(name, if cognito { "Google" } else { "google" }.into())]
+            .into_iter()
+            .chain(asks("select_account"))
+            .collect(),
+        Way::Email => asks("login").into_iter().collect(),
         Way::Sso(email) => vec![
             (name, connection(http, &about.server, email)?),
             ("login_hint", email.clone()),
@@ -536,9 +597,16 @@ fn hints(http: &Http, about: &About, way: &Way) -> Result<Vec<(&'static str, Str
 /// The single sign-on connection of the email's company.
 fn connection(http: &Http, server: &str, email: &str) -> Result<String> {
     let body = serde_json::json!({ "email": email }).to_string();
-    let (status, answer) = http
-        .post_json(&format!("{server}/v1/sso/discover"), body)
-        .ok()
+    // A server that is just starting can fail the first time.
+    let mut tries = 0;
+    let said = loop {
+        tries += 1;
+        match http.post_json(&format!("{server}/v1/sso/discover"), body.clone()) {
+            Ok((500.., _)) if tries < 3 => std::thread::sleep(RETRY_PAUSE),
+            said => break said.ok(),
+        }
+    };
+    let (status, answer) = said
         .filter(|(status, _)| *status < 500 && *status != 429)
         .ok_or_else(|| {
             err(

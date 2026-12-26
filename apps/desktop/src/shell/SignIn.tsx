@@ -170,7 +170,7 @@ export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
         <section aria-label="Sign in" className="flex w-full flex-col gap-2.5">
           {choice(<GitHubMark />, "Continue with GitHub", () => go(CLOUD, "github"), true)}
           {choice(<GoogleG />, "Continue with Google", () => go(CLOUD, "google"))}
-          {choice(<Mail />, "Continue with email", () => go(CLOUD))}
+          {choice(<Mail />, "Continue with email", () => go(CLOUD, "email"))}
           {choice(<Building2 />, "Continue with SSO", () => show("sso"))}
         </section>
         <Button type="button" variant="link" onClick={() => show("server")}>

@@ -1,5 +1,5 @@
-// Access pages inside one Secret Management project: machines and approvals.
-// The per-project stores are in access-store.ts. On a control plane, machines are its workload identities.
+// Access pages inside one Secret Management project: machine identities and approvals.
+// The per-project stores are in access-store.ts. On a control plane, they are its workload identities.
 import { setting } from "../runtimeSettings";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -33,7 +33,7 @@ const HOW: Record<Kind, string> = {
 const defaultAudience = (api = setting("VITE_API_URL") ?? "/", here = location.href) =>
   new URL(api, here).href.replace(/\/$/, "");
 
-// ---------------------------------------------------------------- Machines
+// ---------------------------------------------------------------- Machine identities
 // CI jobs and workloads that are not AI agents, and the environments each may read.
 function Machines({ project, say }: PageProps) {
   const id = pid(project),
@@ -51,7 +51,7 @@ function Machines({ project, say }: PageProps) {
         .replace(/[^a-z0-9-]/g, "-");
     const envs = f.getAll("env").map(String),
       d = String(f.get("detail") ?? "").trim();
-    if (a.machines.some((m) => m.name === name)) return say(`A machine called ${name} already exists`);
+    if (a.machines.some((m) => m.name === name)) return say(`A machine identity called ${name} already exists`);
     if (live.on) return createLive(f, name, d);
     if (envs.length === 0) return say("Pick at least one environment");
     const cond: [string, string][] =
@@ -66,14 +66,14 @@ function Machines({ project, say }: PageProps) {
     a.addMachine({ name, kind, cond, envs, last: null, tail: kind === "Token" ? "new1" : "" });
     setOnce(kind === "Token" ? name : null);
     setAdding(false);
-    say(`Added machine ${name}`);
+    say(`Added machine identity ${name}`);
   };
-  // On a control plane a machine signs in as an agent, and reads what that agent's grants allow here.
+  // On a control plane a machine identity signs in as an agent, and reads what that agent's grants allow here.
   const createLive = (f: FormData, name: string, d: string) => {
     const agent = String(f.get("agent") ?? ""),
       audience = String(f.get("audience") ?? "").trim(),
       branch = String(f.get("branch") ?? "").trim();
-    if (!agent) return say("Create an agent first: a machine signs in as one");
+    if (!agent) return say("Create an agent first: a machine identity signs in as one");
     const [namespace, serviceaccount] = d.split("/");
     if (kind === "Kubernetes" && !(namespace && serviceaccount))
       return warn("Write the service account as namespace/name");
@@ -95,7 +95,7 @@ function Machines({ project, say }: PageProps) {
       (made) => {
         if (made) a.addMachine(toMachine(made, id));
         setAdding(false);
-        say(`Added machine ${name}`);
+        say(`Added machine identity ${name}`);
       },
       warn,
     );
@@ -112,17 +112,17 @@ function Machines({ project, say }: PageProps) {
     );
   return (
     <section>
-      <Head title="Machines">
+      <Head title="Machine identities">
         <Button type="button" onClick={() => setAdding(true)}>
           <Icon name="plus" />
-          Add machine
+          Add machine identity
         </Button>
       </Head>
       {!live.on && (
         <Alert variant="warning" role="note" className="mb-4">
           <Icon name="alert" />
           <AlertDescription>
-            Unlike an agent, a machine does receive secret values. That is why machines are listed apart from agents.
+            Unlike an agent, a machine identity does receive secret values. That is why it is listed apart from agents.
             Give each one the fewest environments it needs.
           </AlertDescription>
         </Alert>
@@ -130,21 +130,21 @@ function Machines({ project, say }: PageProps) {
       {adding && (
         <Modal onClose={() => setAdding(false)}>
           <FormSteps
-            label="Add machine"
+            label="Add machine identity"
             header={
               <>
                 {" "}
-                <ModalTitle>Add a machine</ModalTitle>
+                <ModalTitle>Add a machine identity</ModalTitle>
                 <ModalDescription>
                   {live.on
-                    ? "No secret is stored for this machine. It proves who it is each time it asks, and gets a short-lived token for the agent it signs in as."
+                    ? "No secret is stored for this machine identity. It proves who it is each time it asks, and gets a short-lived token for the agent it signs in as."
                     : kind === "Token"
                       ? "A token is the weakest choice: anyone who copies it can read these environments until you revoke it. Use GitHub Actions or Kubernetes when you can."
-                      : "No secret is stored for this machine. It proves who it is each time it asks."}
+                      : "No secret is stored for this machine identity. It proves who it is each time it asks."}
                 </ModalDescription>
               </>
             }
-            submit="Add machine"
+            submit="Add machine identity"
             onSubmit={create}
             steps={[
               {
@@ -280,14 +280,14 @@ function Machines({ project, say }: PageProps) {
       )}
       {a.machines.length === 0 ? (
         <Empty icon="run">
-          <b>No machines yet.</b> Add a CI job or workload that needs to read secrets from {id}.
+          <b>No machine identities yet.</b> Add a CI job or workload that needs to read secrets from {id}.
         </Empty>
       ) : (
         <div className="table-wrap">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Machine</TableHead>
+                <TableHead>Machine identity</TableHead>
                 <TableHead>Proves who it is with</TableHead>
                 <TableHead>May read</TableHead>
                 <TableHead>Last used</TableHead>
@@ -337,7 +337,7 @@ function Machines({ project, say }: PageProps) {
         title={ask ? `Revoke ${ask}?` : ""}
         confirmLabel="Revoke"
       >
-        Its next request fails. Add the machine again to give it access back.
+        Its next request fails. Add the machine identity again to give it access back.
       </ConfirmDialog>
     </section>
   );

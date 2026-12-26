@@ -1,4 +1,4 @@
-// Machines on sample data: adding one per way of proving who it is, the token shown once, and revoking.
+// Machine identities on sample data: adding one per way of proving who it is, the token shown once, and revoking.
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -14,15 +14,15 @@ beforeEach(() => {
 });
 const row = (name: string) => screen.getAllByRole("row").find((r) => r.textContent!.startsWith(name));
 const form = async (kind?: string) => {
-  await user.click(screen.getByRole("button", { name: "Add machine" }));
-  const f = screen.getByRole("form", { name: "Add machine" });
+  await user.click(screen.getByRole("button", { name: "Add machine identity" }));
+  const f = screen.getByRole("form", { name: "Add machine identity" });
   if (kind) {
     await user.click(within(f).getByRole("combobox", { name: "Proves who it is with" }));
     await user.click(await screen.findByRole("option", { name: kind }));
   }
   /** Goes to the second step, which says what proves it. */
   const next = () => user.click(within(f).getByRole("button", { name: "Next" }));
-  return { f, next, submit: () => user.click(within(f).getByRole("button", { name: "Add machine" })) };
+  return { f, next, submit: () => user.click(within(f).getByRole("button", { name: "Add machine identity" })) };
 };
 
 test("a GitHub job is tied to its repository and branch, and does not get production by default", async () => {
@@ -32,7 +32,7 @@ test("a GitHub job is tied to its repository and branch, and does not get produc
   expect(within(f).getByRole("checkbox", { name: "production" })).not.toBeChecked();
   await user.type(within(f).getByLabelText("Repository"), "acme/release");
   await submit();
-  expect(say).toHaveBeenCalledWith("Added machine release-job");
+  expect(say).toHaveBeenCalledWith("Added machine identity release-job");
   expect(row("release-job")).toHaveTextContent("Repository acme/release, Branch main");
   expect(row("release-job")).not.toHaveTextContent("production");
 });
@@ -55,7 +55,7 @@ test("a machine needs an environment, and a name of its own", async () => {
   await next();
   await user.type(within(f).getByLabelText("Service account"), "prod/api-workers");
   await submit();
-  expect(say).toHaveBeenLastCalledWith("A machine called api-workers already exists");
+  expect(say).toHaveBeenLastCalledWith("A machine identity called api-workers already exists");
   await user.click(within(f).getByRole("button", { name: "Back" }));
   await user.type(within(f).getByLabelText("Name"), "-2");
   await next();

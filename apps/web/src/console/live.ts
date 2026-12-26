@@ -272,9 +272,9 @@ export type LiveCluster = KubernetesCluster & { env: string };
 // Each grant's mode and scope, by "<secret id>|<agent>", so changing its expiry (revoke, then grant) keeps them.
 type GrantKind = { mode: AgentGrant["mode"]; scope: AgentGrant["scope"] };
 const grantKind = new Map<string, GrantKind>();
-// Workload identities (the Machines page), as the control plane lists them; empty on sample data.
+// Workload identities (the Machine identities page), as the control plane lists them; empty on sample data.
 let identities: WorkloadIdentity[] = [];
-/** The organization's workload identities. The Machines page reads them once per project it opens. */
+/** The organization's workload identities. The Machine identities page reads them once per project it opens. */
 export const workloadIdentities = (): readonly WorkloadIdentity[] => identities;
 /** The trusted agent platforms: workload identities of kind `wag`, which name no agent. */
 export const agentPlatforms = (): readonly WorkloadIdentity[] => identities.filter((w) => w.issuer_kind === "wag");

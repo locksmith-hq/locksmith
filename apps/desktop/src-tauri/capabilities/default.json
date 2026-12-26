@@ -6,6 +6,7 @@
   "permissions": [
     "core:default",
     "allow-sign-in",
+    "allow-cancel-sign-in",
     "allow-sign-out",
     "allow-session",
     "allow-choose-workspace",

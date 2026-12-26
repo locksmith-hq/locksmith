@@ -61,6 +61,8 @@ imports from them, so the open app builds and runs with the folders empty, like 
 - `just desktop-package` builds the packages for this computer: a `.deb` and an `.rpm`, or `Locksmith.app` and a
   `.dmg`. They carry `smith` and `locksmith-mcp`, and on Linux the files polkit needs. They are not signed by Apple and
   not part of a release yet.
+  To try a branch on a Mac without building there, run the `ci-platforms` workflow on it with `desktop_app` on, and
+  download `locksmith-desktop-macos` from the run.
   `locksmithd` is left out on purpose: it keeps secrets on the computer, which this app never does. The hooks and the MCP
   server's workspace tools work without it; `install.sh` installs it for the commands that need it.
 - `npm test` here, and `just desktop-test` for the Rust side.

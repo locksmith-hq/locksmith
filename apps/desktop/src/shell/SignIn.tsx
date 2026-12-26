@@ -1,26 +1,32 @@
-import { useState, type SubmitEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
-import { Field, FieldLabel } from "@locksmith-hq/ui/field";
-import { Input } from "@locksmith-hq/ui/input";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
-import { messageOf, signIn, type Session } from "../lib/bridge";
+import { cancelSignIn, messageOf, signIn, type Session } from "../lib/bridge";
+
+/** Where Locksmith Cloud is. The window never asks for a server. */
+const CLOUD = "app.withlocksmith.com";
 
 /** The whole window while nobody is signed in. The password is typed in the browser, never here. */
 export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
-  const [server, setServer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const cancelled = useRef(false);
 
   const submit = (e: SubmitEvent) => {
     e.preventDefault();
     setBusy(true);
+    cancelled.current = false;
     setError("");
-    signIn(server)
-      .then(onDone, (x: unknown) => setError(messageOf(x)))
+    signIn(CLOUD)
+      .then(onDone, (x: unknown) => !cancelled.current && setError(messageOf(x)))
       .finally(() => setBusy(false));
+  };
+  const cancel = () => {
+    cancelled.current = true;
+    cancelSignIn().catch((x: unknown) => setError(messageOf(x)));
   };
 
   return (
@@ -33,25 +39,15 @@ export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
-        <Field>
-          <FieldLabel required htmlFor="server">
-            Server address
-          </FieldLabel>
-          <Input
-            id="server"
-            required
-            autoFocus
-            placeholder="locksmith.example.com"
-            spellCheck={false}
-            autoCapitalize="off"
-            value={server}
-            onChange={(e) => setServer(e.target.value)}
-          />
-        </Field>
-        <Button type="submit" disabled={busy || !server.trim()}>
+        <Button type="submit" disabled={busy}>
           {busy ? <Spinner /> : <ArrowUpRight />}
           {busy ? "Finish in your browser" : "Continue in browser"}
         </Button>
+        {busy && (
+          <Button type="button" variant="link" className="self-center" onClick={cancel}>
+            Cancel
+          </Button>
+        )}
       </form>
     </main>
   );

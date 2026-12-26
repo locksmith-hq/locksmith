@@ -48,6 +48,12 @@ async fn sign_in(app: AppHandle, session: Shared<'_>, server: String) -> Result<
     Ok(view)
 }
 
+/// Stops a sign-in the user left in the browser.
+#[tauri::command]
+fn cancel_sign_in(session: Shared<'_>) {
+    session.cancel_sign_in();
+}
+
 #[tauri::command]
 async fn sign_out(app: AppHandle, session: Shared<'_>) -> Result<View> {
     let s = session.inner().clone();
@@ -159,6 +165,7 @@ fn main() {
         .manage(Live::default())
         .invoke_handler(tauri::generate_handler![
             sign_in,
+            cancel_sign_in,
             sign_out,
             session,
             choose_workspace,

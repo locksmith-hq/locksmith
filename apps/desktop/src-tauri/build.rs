@@ -3,7 +3,14 @@ use tauri_build::{AppManifest, Attributes, DefaultPermissionRule, InlinedPlugin}
 
 /// Every command of the shell the webview may call. Each gets an `allow-<name>` permission, and
 /// `capabilities/default.json` lists exactly these.
-const COMMANDS: &[&str] = &["sign_in", "sign_out", "session", "choose_workspace", "api"];
+const COMMANDS: &[&str] = &[
+    "sign_in",
+    "cancel_sign_in",
+    "sign_out",
+    "session",
+    "choose_workspace",
+    "api",
+];
 
 /// The parts of the app that own a folder in `src/`. Each is a Tauri plugin whose commands are listed in its own
 /// `commands.txt`, one per line, so adding a command changes nothing outside that folder.

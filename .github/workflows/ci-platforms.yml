@@ -5,6 +5,11 @@ name: ci-platforms
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      desktop_app:
+        description: Only build the macOS desktop app, to try it before a release
+        type: boolean
+        default: false
   push:
     # Not on v* tags: a tag's commit already ran here on main, and the release builds macOS itself, so a tag run
     # only competed with the release for the scarce macOS runners.
@@ -13,7 +18,7 @@ on:
     - cron: '30 1 * * *'  # nightly full run (03:30 Israel)
 
 concurrency:
-  group: ci-platforms-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.sha }}
+  group: ci-platforms-${{ inputs.desktop_app && 'app-' || '' }}${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.sha }}
   # On main only the newest merge waits behind the run in progress (ci.yml says why).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -49,7 +54,7 @@ jobs:
   # main, nightly and tags always run it.
   macos:
     needs: changes
-    if: needs.changes.outputs.platform == 'true'
+    if: needs.changes.outputs.platform == 'true' && !inputs.desktop_app
     runs-on: macos-latest
     # Clippy, the tests, doc tests and the app bundle take 20 to 37 min on a warm cache, and once took over 45 on a slow
     # runner. One job on purpose: macOS runners are scarce, so a second job would wait longer than it saves.
@@ -78,11 +83,35 @@ jobs:
       - name: tauri build (macOS app bundle)
         run: scripts/desktop-package.sh --debug --bundles app
 
+  # By hand only: Locksmith.app for Apple silicon as a file to download. It is signed ad hoc, not notarized, so it is for
+  # trying a branch, not for users.
+  desktop-app:
+    if: inputs.desktop_app == true
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: scripts/desktop-package.sh --bundles app
+      # A tar, because an artifact does not keep which files are programs.
+      - run: tar -czf Locksmith.app.tar.gz -C apps/desktop/src-tauri/target/release/bundle/macos Locksmith.app
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: locksmith-desktop-macos
+          path: Locksmith.app.tar.gz
+          retention-days: 7
+
   # Paused until the owner decides to build for Windows: set the repository variable WINDOWS_CI=true
   # to run it again. Its job name stays, because a skipped required check counts as passed.
   windows-check:
     needs: changes
-    if: vars.WINDOWS_CI == 'true' && needs.changes.outputs.windows == 'true'
+    if: vars.WINDOWS_CI == 'true' && !inputs.desktop_app && needs.changes.outputs.windows == 'true'
     runs-on: windows-2022
     timeout-minutes: 20
     steps:

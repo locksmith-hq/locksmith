@@ -192,6 +192,26 @@ fn about_the_account(method: &axum::http::Method, path: &str) -> bool {
     )
 }
 
+/// Whose sign-in rules a request bound to a workspace has to pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignInRulesOf {
+    /// The workspace's (method and code), and the user's own.
+    Workspace,
+    /// The user's own alone. For the list of their workspaces (owner, 2026-12-26): it says nothing of the workspace it
+    /// is bound to but its name and the user's role, and is how they reach another when this one refuses them.
+    User,
+}
+
+impl SignInRulesOf {
+    fn request(method: &axum::http::Method, path: &str) -> Self {
+        if method == axum::http::Method::GET && path == "/v1/orgs" {
+            Self::User
+        } else {
+            Self::Workspace
+        }
+    }
+}
+
 impl OrgBinding {
     async fn resolve(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
         // A bearer token is a human credential: it is verified, and a bad one is never
@@ -228,7 +248,8 @@ impl OrgBinding {
             }
             let (identity, user) = human_login(state, value.as_bytes()).await?;
             let selected = selected_org(parts)?;
-            let org = bind_human(state, &identity, &user, selected).await?;
+            let rules_of = SignInRulesOf::request(&parts.method, request_path(parts));
+            let org = bind_human(state, &identity, &user, selected, rules_of).await?;
             if !about_the_account(&parts.method, request_path(parts)) {
                 let ip = crate::caller::address(state, &parts.extensions, &parts.headers);
                 network_gate(state, org.org_id, user.user_id, ip).await?;
@@ -274,12 +295,13 @@ impl OrgBinding {
 /// The workspace a signed-in person's request acts in, and their role there: the one named by `selected` (the
 /// `X-Locksmith-Org` header's public id), else the one they last opened, else any they are a member of; `409`
 /// no-workspace when they are in none (one kind of workspace, decision WA-2). A self-hosted install always acts in its
-/// one workspace. Then the workspace's sign-in rules ([`sign_in_gate`]). The REST API and the MCP tools share it.
+/// one workspace. Then the sign-in rules `rules_of` names ([`sign_in_gate`]). The REST API and the MCP tools share it.
 pub(crate) async fn bind_human(
     state: &AppState,
     identity: &human::HumanIdentity,
     user: &users::ResolvedUser,
     selected: Option<String>,
+    rules_of: SignInRulesOf,
 ) -> Result<OrgBinding, ApiError> {
     // A self-hosted install has one workspace, and every request acts in it: no other workspace can be chosen, by the
     // header or by leaving it out.
@@ -338,7 +360,12 @@ pub(crate) async fn bind_human(
     if role.is_none() {
         return Err(ApiError::not_found());
     }
-    sign_in_gate(state, identity, user, org_id, access.rules).await?;
+    match rules_of {
+        SignInRulesOf::Workspace => {
+            sign_in_gate(state, identity, user, org_id, access.rules).await?;
+        }
+        SignInRulesOf::User => own_code_gate(state, identity, user).await?,
+    }
     let span = tracing::Span::current();
     span.record("org_id", tracing::field::display(org_id));
     span.record("user_id", tracing::field::display(user.user_id));
@@ -443,6 +470,22 @@ pub(crate) async fn sign_in_gate(
             && (user.email_code_on
                 || !crate::second_step::has_pass(state.db(), org_id, user.user_id).await?)
         {
+            return Err(ApiError::second_step_required());
+        }
+    }
+    Ok(())
+}
+
+/// The user's own "ask me every sign-in", without any workspace's rules: `403` (second step) until this sign-in entered
+/// a code.
+async fn own_code_gate(
+    state: &AppState,
+    identity: &human::HumanIdentity,
+    user: &users::ResolvedUser,
+) -> Result<(), ApiError> {
+    if user.email_code_on {
+        let key = crate::second_step::SignInKey::of(identity);
+        if !crate::second_step::is_proven(state.db(), user.user_id, key).await? {
             return Err(ApiError::second_step_required());
         }
     }

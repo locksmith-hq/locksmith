@@ -150,6 +150,21 @@ async fn team(w: &World) -> (String, Uuid) {
     (public, org)
 }
 
+/// What `GET /v1/orgs` answers a sign-in while it is bound to `org`: how many workspaces it lists, or the refusal.
+async fn listed(
+    w: &World,
+    subject: &str,
+    claims: serde_json::Value,
+    org: Uuid,
+) -> Result<usize, String> {
+    let r = w.as_with(subject, claims).org(org).get("/v1/orgs").await;
+    if r.status == StatusCode::OK {
+        return Ok(r.body["items"].as_array().unwrap().len());
+    }
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    Err(r.body["type"].as_str().unwrap().to_owned())
+}
+
 /// Pass the code step for `subject` in sign-in `n`.
 async fn prove(w: &World, outbox: &Outbox, subject: &str, n: u32) {
     w.as_with(subject, sid(n))
@@ -434,6 +449,8 @@ async fn a_workspace_that_requires_a_code_refuses_until_it_is_entered() {
         r.body["type"],
         json!("urn:locksmith:problem:second-step-required")
     );
+    // Bound to the team, the list of his workspaces still shows him the way to his own.
+    assert_eq!(listed(&w, "bob", sid(7), org).await, Ok(2));
     w.as_with("bob", sid(7))
         .org(bob_own)
         .get("/v1/orgs/current")
@@ -515,6 +532,12 @@ async fn a_workspace_refuses_sign_in_methods_it_does_not_allow() {
         json!("urn:locksmith:problem:sign-in-method-not-allowed")
     );
     assert!(r.body["detail"].as_str().unwrap().contains("Google only"));
+    // The list of his workspaces still answers, and nothing else of the team does.
+    assert_eq!(listed(&w, "bob", json!({}), org).await, Ok(2));
+    for path in ["/v1/projects", "/v1/orgs/current/members"] {
+        let r = w.as_("bob").org(org).get(path).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{path}");
+    }
     w.as_with("bob", google)
         .org(org)
         .get("/v1/orgs/current")
@@ -531,7 +554,7 @@ async fn a_workspace_refuses_sign_in_methods_it_does_not_allow() {
 #[tokio::test]
 async fn a_user_can_ask_for_a_code_at_every_sign_in() {
     let (w, outbox) = world().await;
-    w.person("alice").await;
+    let own = w.person("alice").await.org;
     let on = json!({ "ask_every_sign_in": true });
     w.as_with("alice", sid(1))
         .put("/v1/me/sign-in-code/setting", on.clone())
@@ -556,6 +579,11 @@ async fn a_user_can_ask_for_a_code_at_every_sign_in() {
         .get("/v1/orgs/current")
         .await
         .expect(StatusCode::FORBIDDEN);
+    // Her own setting covers the list of her workspaces too.
+    assert_eq!(
+        listed(&w, "alice", sid(2), own).await,
+        Err("urn:locksmith:problem:second-step-required".to_owned())
+    );
     // And a password alone cannot turn it off.
     w.as_with("alice", sid(2))
         .put(

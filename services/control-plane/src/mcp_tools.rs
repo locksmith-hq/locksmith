@@ -32,8 +32,8 @@ use crate::api::{
 };
 use crate::app::AppState;
 use crate::audit as ledger;
-use crate::auth::OrgBinding;
 use crate::auth::OrgRole;
+use crate::auth::{OrgBinding, SignInRulesOf};
 use crate::db::sql::{self, Row};
 use crate::hub_connections::{self as connections, HubConnection, Place};
 use crate::mcp_endpoint::McpPrincipal;
@@ -382,7 +382,7 @@ pub async fn caller(
         McpPrincipal::Connection(conn) => return connection_caller(state, conn).await,
     };
     let user = crate::sign_in_policy::resolve(state, identity, state.admission()).await?;
-    let org = crate::auth::bind_human(state, identity, &user, None)
+    let org = crate::auth::bind_human(state, identity, &user, None, SignInRulesOf::Workspace)
         .await
         .map_err(|e| {
             if e.kind == crate::problem::Kind::SecondStepRequired {

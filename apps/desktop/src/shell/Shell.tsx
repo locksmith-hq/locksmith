@@ -16,7 +16,7 @@ import {
 } from "@locksmith-hq/ui/sidebar";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { on, type Session } from "../lib/bridge";
-import { isPage, PAGES, type PageEntry, type PageId } from "./pages";
+import { isPage, pages, type PageEntry, type PageId } from "./pages";
 import { WorkspaceSwitcher } from "./workspaces";
 
 function NavItem({ page, open, go }: { page: PageEntry; open: boolean; go: (id: PageId) => void }) {
@@ -52,7 +52,9 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
     return () => stops.forEach((stop) => stop());
   }, []);
 
-  const page = PAGES.find((p) => p.id === id)!;
+  const all = pages();
+  // `all` always has Home and Settings, so the fallback is never undefined.
+  const page = (all.find((p) => p.id === id) ?? all[0])!;
   const nav = (p: PageEntry) => <NavItem key={p.id} page={p} open={p.id === id} go={go} />;
   return (
     // The key: another workspace starts every page over, so nothing of the last one stays on screen.
@@ -66,13 +68,13 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
           <nav aria-label="Main">
             <SidebarGroup>
               <SidebarGroupContent>
-                <SidebarMenu>{PAGES.slice(0, -1).map(nav)}</SidebarMenu>
+                <SidebarMenu>{all.slice(0, -1).map(nav)}</SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>
           </nav>
         </SidebarContent>
         <SidebarFooter>
-          <SidebarMenu>{PAGES.slice(-1).map(nav)}</SidebarMenu>
+          <SidebarMenu>{all.slice(-1).map(nav)}</SidebarMenu>
         </SidebarFooter>
       </Sidebar>
       <main className="min-w-0 flex-1 overflow-auto px-8 py-7">

@@ -46,6 +46,12 @@ crash.log
 
 # Paid console pages: they live in the private locksmith-cloud repository and are copied here only for its build.
 apps/web/src/console/paid/
+# The desktop app's paid pages and the Rust parts they need, copied in by the private build. The seam files
+# (apps/desktop/src/paid.ts for pages, src-tauri/src/paid.rs for the Rust side) are committed and no-ops in the open
+# build; only the content folders and the paid capability are git-ignored. See apps/desktop/README.md.
+apps/desktop/src/paid/
+apps/desktop/src-tauri/src/paid/
+apps/desktop/src-tauri/capabilities/paid.json
 dist_keycloak/
 
 # The taste-skill checker keeps its browser profile, shots and waivers here.

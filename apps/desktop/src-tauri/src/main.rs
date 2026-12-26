@@ -19,6 +19,10 @@ mod session;
 mod settings;
 mod tray;
 
+// Paid parts (the Agent Audit recordings) plug in here. `paid::plugins` adds a private build's own parts to the builder;
+// in the open build it adds none (see `paid.rs` and `build.rs`).
+mod paid;
+
 use error::{Kind, Result, err};
 use live::{Event, Live};
 use session::{Session, View};
@@ -137,7 +141,7 @@ fn open_page(app: &AppHandle, page: &str) {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // First: a second start only shows this app's window. Two apps would spend each other's refresh token.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             tray::show_window(app);
@@ -147,7 +151,10 @@ fn main() {
         .plugin(panel::init(open_page))
         .plugin(presence::init())
         .plugin(settings::init())
-        .plugin(settings::login_item())
+        .plugin(settings::login_item());
+    // A private build adds its own parts here; the open build adds none.
+    let builder = paid::plugins(builder);
+    builder
         .manage(Arc::new(Session::new(session::Keystore)))
         .manage(Live::default())
         .invoke_handler(tauri::generate_handler![

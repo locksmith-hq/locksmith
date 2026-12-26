@@ -4,22 +4,35 @@ import { Check } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Loader } from "@locksmith-hq/ui/loader";
-import { api, chooseWorkspace, messageOf, type Session } from "../lib/bridge";
+import { api, chooseWorkspace, messageOf, signOut, type Session } from "../lib/bridge";
 import { useRead } from "../lib/read";
 import { Choice, Problem, Selector, Tile } from "./Selector";
 
 const read = async () => unwrap(await api.GET("/v1/orgs", { params: { query: { limit: 100 } } })).items;
+
+/** The workspace a new sign-in opens: the one whose single sign-on it came through, as in the console, else the first. */
+const readFirst = async () => {
+  const [all, me] = await Promise.all([
+    read(),
+    api.GET("/v1/me").then(
+      (r) => r.data,
+      () => undefined,
+    ),
+  ]);
+  return { id: (all.find((w) => w.id === me?.single_sign_on_workspace) ?? all[0])?.id };
+};
 
 interface Props {
   session: Session;
   onDone: (s: Session) => void;
 }
 
-/** Picks the workspace for a new sign-in: the first one, which the workspace menu can change. Nothing to ask. */
+/** Picks the workspace for a new sign-in (`readFirst`), which the workspace menu can change. Nothing to ask. */
 export function FirstWorkspace({ onDone }: { onDone: Props["onDone"] }) {
-  const { data, error, again } = useRead(read, []);
+  const { data, error, again } = useRead(readFirst, []);
   const [failed, setFailed] = useState("");
-  const first = data?.[0]?.id;
+  const [stuck, setStuck] = useState("");
+  const first = data?.id;
   const choose = useCallback(() => {
     if (!first) return;
     setFailed("");
@@ -36,12 +49,25 @@ export function FirstWorkspace({ onDone }: { onDone: Props["onDone"] }) {
           kind="error"
           title={problem ? "Your workspace did not open" : "No workspace"}
           action={
-            <Button type="button" onClick={failed ? choose : again}>
-              Try again
-            </Button>
+            <div className="flex gap-2">
+              <Button type="button" onClick={failed ? choose : again}>
+                Try again
+              </Button>
+              {/* The only way out when the workspace refuses this sign-in: there is no user menu here. */}
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setStuck("");
+                  signOut().catch((e: unknown) => setStuck(messageOf(e)));
+                }}
+              >
+                Sign out
+              </Button>
+            </div>
           }
         >
-          {problem || "Create a workspace in the console, or ask to be invited to one."}
+          {stuck || problem || "Create a workspace in the console, or ask to be invited to one."}
         </EmptyState>
       </main>
     );

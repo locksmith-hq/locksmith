@@ -274,6 +274,34 @@ test("a workspace the user is no longer in gives way to one they have", async ()
   expect(await workspaceMenu()).toHaveTextContent("Acme");
 });
 
+test("a workspace that refuses this sign-in says why, and the user can sign out", async () => {
+  session = { ...IN, workspace: null };
+  const detail = "This workspace requires single sign-on. Sign out, then sign in with your company account.";
+  orgs = { status: 403, body: { type: "urn:locksmith:problem:sign-in-method-not-allowed", detail } };
+  render(<App />);
+  expect(await screen.findByText(detail)).toBeVisible();
+  refuse.sign_out = "The keychain is locked.";
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByText("The keychain is locked.")).toBeVisible();
+  refuse = {};
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByRole("button", { name: "Continue with SSO" })).toBeVisible();
+});
+
+test("a single sign-on opens the workspace it belongs to, when the user is in it", async () => {
+  session = { ...IN, workspace: null };
+  me = { ...me, single_sign_on_workspace: "org_b" };
+  render(<App />);
+  await waitFor(() => expect(calls).toContainEqual(["choose_workspace", { id: "org_b" }]));
+  expect(await workspaceMenu()).toHaveTextContent("Side projects");
+  cleanup();
+  calls = [];
+  session = { ...IN, workspace: null };
+  me = { ...me, single_sign_on_workspace: "org_gone" };
+  render(<App />);
+  await waitFor(() => expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]));
+});
+
 test("a first workspace that could not be saved is tried again", async () => {
   session = { ...IN, workspace: null };
   refuse.choose_workspace = "The keychain is locked.";

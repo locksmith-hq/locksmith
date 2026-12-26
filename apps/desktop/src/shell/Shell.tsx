@@ -16,7 +16,7 @@ import {
 } from "@locksmith-hq/ui/sidebar";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { on, type Session } from "../lib/bridge";
-import { isPage, PAGES, type PageEntry, type PageId } from "./pages";
+import { isPage, pages, type PageEntry, type PageId } from "./pages";
 import { Computer } from "./Computer";
 import { UserMenu } from "./UserMenu";
 import { WorkspaceSwitcher } from "./workspaces";
@@ -54,7 +54,10 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
     return () => stops.forEach((stop) => stop());
   }, []);
 
-  const page = PAGES.find((p) => p.id === id)!;
+  // The open pages, any a paid build added, then Settings. Settings is reached from the user menu, not the sidebar body.
+  const all = pages();
+  // `all` always has Home and Settings, so the fallback is never undefined.
+  const page = (all.find((p) => p.id === id) ?? all[0])!;
   return (
     <SidebarProvider className="h-svh">
       <Sidebar collapsible="none" className="h-svh border-r">
@@ -67,9 +70,11 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
             <SidebarGroup>
               <SidebarGroupContent>
                 <SidebarMenu>
-                  {PAGES.filter((p) => p.id !== "settings").map((p) => (
-                    <NavItem key={p.id} page={p} open={p.id === id} go={go} />
-                  ))}
+                  {all
+                    .filter((p) => p.id !== "settings")
+                    .map((p) => (
+                      <NavItem key={p.id} page={p} open={p.id === id} go={go} />
+                    ))}
                 </SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>

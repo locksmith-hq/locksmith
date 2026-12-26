@@ -7,7 +7,7 @@ import { mockApp, tell } from "./app-mock";
 import { App } from "./App";
 import { api, type Session } from "./lib/bridge";
 import { useRead } from "./lib/read";
-import { PAGES } from "./shell/pages";
+import { pages } from "./shell/pages";
 
 const OUT: Session = { signed_in: false, server: null, workspace: null };
 const IN: Session = { signed_in: true, server: "https://locksmith.example.com", workspace: "org_a" };
@@ -122,7 +122,8 @@ test("every page opens from the sidebar under its own name", async () => {
       .getAllByRole("button")
       .map((b) => b.textContent),
   ).toEqual(["Home", "Approvals", "Sessions", "Agents", "Secrets", "Findings"]);
-  for (const { name } of PAGES.filter((p) => p.id !== "settings")) {
+  // Settings opens from the user menu, not a sidebar button, so the click-through skips it.
+  for (const { name } of pages().filter((p) => p.id !== "settings")) {
     await userEvent.click(screen.getByRole("button", { name }));
     expect(screen.getByRole("heading", { level: 1, name })).toBeVisible();
     expect(screen.getByRole("button", { name })).toHaveAttribute("aria-current", "page");

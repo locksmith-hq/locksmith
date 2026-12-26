@@ -61,6 +61,13 @@ export const FEATURES = {
     about:
       "Send an agent's or a teammate's request to another user or a group to approve. Approving your own agent's requests is in every plan.",
   },
+  approvalPolicies: {
+    plan: "Enterprise",
+    key: "approval_policies",
+    title: "Approval policies",
+    about:
+      "Ask for several approvals, in steps, for a change to a secret or an agent's call, and decide who may skip them in an emergency. One approval from another user is in Team.",
+  },
   rotation: {
     plan: "Team",
     key: "secret_rotation",

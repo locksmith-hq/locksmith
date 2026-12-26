@@ -653,6 +653,16 @@
           "agent_name": {
             "type": "string"
           },
+          "approvals_given": {
+            "description": "How many of them have.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "approvals_needed": {
+            "description": "How many users have to approve it before the call goes through.",
+            "format": "int32",
+            "type": "integer"
+          },
           "approve_scope": {
             "oneOf": [
               {
@@ -769,6 +779,8 @@
           "decision_note",
           "can_approve",
           "chosen_approvers",
+          "approvals_needed",
+          "approvals_given",
           "can_approve_once",
           "can_approve_for_a_while",
           "expires_at",
@@ -6234,6 +6246,8 @@
           "agent.approval_decided",
           "secret.change_requested",
           "secret.change_decided",
+          "secret.change_approval_given",
+          "secret.change_bypassed",
           "project.restored",
           "integration.sync_failing",
           "lease.cleanup_failed",
@@ -12351,6 +12365,16 @@
                 "agent_name": {
                   "type": "string"
                 },
+                "approvals_given": {
+                  "description": "How many of them have.",
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "approvals_needed": {
+                  "description": "How many users have to approve it before the call goes through.",
+                  "format": "int32",
+                  "type": "integer"
+                },
                 "approve_scope": {
                   "oneOf": [
                     {
@@ -12467,6 +12491,8 @@
                 "decision_note",
                 "can_approve",
                 "chosen_approvers",
+                "approvals_needed",
+                "approvals_given",
                 "can_approve_once",
                 "can_approve_for_a_while",
                 "expires_at",
@@ -24611,7 +24637,7 @@
     },
     "/v1/agent-approvals/{approval_id}/approve": {
       "post": {
-        "description": "`call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24) or `minutes` (15 to 1440); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). Where approvers were chosen (`chosen_approvers`), they may in place of the agent's own users. `409` when it is no longer open.",
+        "description": "`call` lets that exact call through once, within an hour; `rule` lets any call to the same method, host and path that the same rule holds through for `hours` (1 to 24) or `minutes` (15 to 1440); a `DELETE` is approved one call at a time (`can_approve_for_a_while`). Approving a `DELETE` in a production environment takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). The agent calls again. Workspace owners and admins, and the agent's own users: the people who may change its limits. Where an owner or admin set a limit that asks first, the agent's own users may not (`403`, see `can_approve`). Where approvers were chosen (`chosen_approvers`), they may in place of the agent's own users. Where an approval policy asks for several approvals (`approvals_needed`), each user gives one and the answer stays `open` until the last, whose `scope` and time hold; such an approval lasts an hour at most. `409` when it is no longer open.",
         "operationId": "approve_agent_approval",
         "parameters": [
           {

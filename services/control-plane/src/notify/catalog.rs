@@ -519,6 +519,24 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
                 &|c| decided(c).secret(STRIPE),
             ),
         ),
+        Kind::SecretChangeApprovalGiven => (
+            SECRETS,
+            "Secret change to approve next",
+            "Whoever approves next",
+            On,
+            each(&[("next_step", "Next step")], &|c| {
+                c.by(User).secret(STRIPE)
+            }),
+        ),
+        Kind::SecretChangeBypassed => (
+            SECRETS,
+            "Secret changed without approval",
+            "Owners, admins and the environment's approvers",
+            On,
+            each(&[("value", "Emergency bypass")], &|c| {
+                c.by(User).secret(STRIPE)
+            }),
+        ),
         Kind::ProjectRestored => (
             SECRETS,
             "Project restored",
@@ -1054,6 +1072,8 @@ fn email_catalog_samples_hold_only_what_the_fan_out_fills() {
                 | Kind::AgentApprovalRequested
                 | Kind::SecretChangeRequested
                 | Kind::SecretChangeDecided
+                | Kind::SecretChangeApprovalGiven
+                | Kind::SecretChangeBypassed
                 | Kind::LeaseCleanupFailed
                 | Kind::RotationFailed
                 | Kind::RotationOldValueKept

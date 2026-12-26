@@ -42,7 +42,8 @@ const Lines = ({ label, children }: { label: string; children: ReactNode }) => (
 
 const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`);
 
-function facts({ preview: p, secret_name, expires_at }: Approval) {
+function facts(a: Approval) {
+  const { preview: p, secret_name, expires_at } = a;
   const { action, query, headers = [], body } = p;
   const rows: { label: string; value: ReactNode }[] = [];
   const add = (label: string, value: ReactNode) => rows.push({ label, value });
@@ -111,6 +112,7 @@ function facts({ preview: p, secret_name, expires_at }: Approval) {
     add("Body", <Sent label="Body" text={body.text} notes={notes} />);
   }
   if (secret_name) add("Secret", <span className="font-mono">{secret_name}</span>);
+  if (a.approvals_needed > 1) add("Approvals", `${a.approvals_given} of ${a.approvals_needed}`);
   add("Closes", <TimeStamp at={Date.parse(expires_at)} />);
   return rows;
 }
@@ -146,6 +148,12 @@ export function Request({ approval: a, onBusy, onAnswer }: Props) {
     run("approve", async () => {
       const outcome = await call<"approved" | "code_needed">("plugin:presence|approve", { id: a.id, pass });
       if (outcome === "code_needed") return setCode(true);
+      const left = a.approvals_needed - a.approvals_given - 1;
+      if (left > 0) {
+        return onAnswer(
+          `Approval recorded. ${a.agent_name} waits for ${left} more ${left === 1 ? "approval" : "approvals"}.`,
+        );
+      }
       onAnswer(`Approved: ${label.toLowerCase()}. ${a.agent_name} can try again now.`);
     });
   const deny = () =>
@@ -186,9 +194,11 @@ export function Request({ approval: a, onBusy, onAnswer }: Props) {
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
-          {a.chosen_approvers
-            ? "This environment's approvers, or an owner or admin, approve it. You can deny it."
-            : "An owner or admin set this limit, so one of them approves it. You can deny it."}
+          {a.approvals_needed > 1
+            ? "It waits for other approvers. You can deny it."
+            : a.chosen_approvers
+              ? "This environment's approvers, or an owner or admin, approve it. You can deny it."
+              : "An owner or admin set this limit, so one of them approves it. You can deny it."}
         </p>
       )}
       {error && (

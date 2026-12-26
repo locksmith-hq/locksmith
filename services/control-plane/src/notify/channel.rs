@@ -84,15 +84,17 @@ pub fn group(kind: Kind) -> Option<Group> {
         | Kind::McpServerNeedsAttention
         | Kind::McpServerReconnected => Group::Attention,
         // Of the agent approvals, only those an owner or admin decides ([`read`]).
-        Kind::McpRequestOpened | Kind::SecretChangeRequested | Kind::AgentApprovalRequested => {
-            Group::Requests
-        }
+        Kind::McpRequestOpened
+        | Kind::SecretChangeRequested
+        | Kind::SecretChangeApprovalGiven
+        | Kind::AgentApprovalRequested => Group::Requests,
         Kind::RelayDenied
         | Kind::GitDenied
         | Kind::SessionRevoked
         | Kind::GrantRevoked
         | Kind::AgentDeleted
         | Kind::BindingPinned
+        | Kind::SecretChangeBypassed
         | Kind::ProjectRestored => Group::Activity,
         Kind::McpRequestDecided
         | Kind::SecretChangeDecided
@@ -212,8 +214,10 @@ async fn project(
     if let Some(project) = fanout::id_attr(attrs, "project_id") {
         return Ok(Some(project));
     }
-    if kind == Kind::SecretChangeRequested
-        && let Some(change) = fanout::id_attr(attrs, "request_id")
+    if matches!(
+        kind,
+        Kind::SecretChangeRequested | Kind::SecretChangeApprovalGiven | Kind::SecretChangeBypassed
+    ) && let Some(change) = fanout::id_attr(attrs, "request_id")
     {
         return sql::query_scalar(
             "SELECT project_id FROM secret_changes WHERE org_id = $1 AND id = $2",

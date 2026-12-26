@@ -604,6 +604,8 @@ pub(super) fn object_label(p: &Payload) -> &'static str {
         Kind::NotificationChannelFailing => "App",
         Kind::SecretChangeRequested
         | Kind::SecretChangeDecided
+        | Kind::SecretChangeApprovalGiven
+        | Kind::SecretChangeBypassed
         | Kind::LeaseCleanupFailed
         | Kind::RotationFailed
         | Kind::RotationOldValueKept
@@ -642,7 +644,9 @@ pub(super) fn button(kind: Kind) -> &'static str {
             "Review the connection"
         }
         Kind::McpRequestOpened | Kind::AgentApprovalRequested => "Review the request",
-        Kind::SecretChangeRequested => "Review the change",
+        Kind::SecretChangeRequested
+        | Kind::SecretChangeApprovalGiven
+        | Kind::SecretChangeBypassed => "Review the change",
         _ => OPEN,
     }
 }
@@ -688,7 +692,10 @@ fn footer(p: &Payload) -> String {
         Kind::McpRequestOpened => "you can approve this request",
         // The agent's own user may only refuse when an admin set the limit that asks.
         Kind::AgentApprovalRequested => "you can answer this request",
-        Kind::SecretChangeRequested => "you can approve this change",
+        Kind::SecretChangeRequested | Kind::SecretChangeApprovalGiven => {
+            "you can approve this change"
+        }
+        Kind::SecretChangeBypassed => "you can approve changes there",
         Kind::McpRequestDecided => "you asked for this",
         Kind::SecretChangeDecided => "you asked for this change",
         Kind::AgentApprovalDecided => "this agent works for you",

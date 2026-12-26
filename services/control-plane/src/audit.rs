@@ -308,6 +308,25 @@ pub fn environment_agent_approvers_set(
     )
 }
 
+/// `environment.changed`: the approvals that changes to its secrets need were set anew. Never who gives them: the setting
+/// says it.
+pub fn environment_approval_policy_set(
+    actor: Actor,
+    org_id: Uuid,
+    project_id: Uuid,
+    environment_id: Uuid,
+) -> Event {
+    admin(
+        kind::ENVIRONMENT_CHANGED,
+        actor,
+        Target::Org(org_id),
+        Attrs::new()
+            .id(attr::PROJECT_ID, project_id)
+            .id(attr::ENVIRONMENT_ID, environment_id)
+            .code(attr::CHANGE, Code::new("approval_policy")),
+    )
+}
+
 /// `environment.changed`: which of its differences from the project's other environments are on purpose. Never a name.
 pub fn environment_comparison_set(
     actor: Actor,
@@ -381,6 +400,43 @@ pub fn secret_change_decided(
             .id(attr::REQUEST_ID, change_id)
             .code(attr::CHANGE, change)
             .code(attr::DECISION, decision),
+    )
+}
+
+/// `secret.change_approval_given`: one of the approvals a waiting change needs. `then` is what follows: `next_step`,
+/// `more_needed` or `last`.
+pub fn secret_change_approval_given(
+    actor: Actor,
+    secret_id: Uuid,
+    change_id: Uuid,
+    change: Code,
+    then: Code,
+) -> Event {
+    admin(
+        kind::SECRET_CHANGE_APPROVAL_GIVEN,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .id(attr::REQUEST_ID, change_id)
+            .code(attr::CHANGE, change)
+            .code(attr::DECISION, then),
+    )
+}
+
+/// `secret.change_bypassed`: the user who asked applies their change without the approvals it needs.
+pub fn secret_change_bypassed(
+    actor: Actor,
+    secret_id: Uuid,
+    change_id: Uuid,
+    change: Code,
+) -> Event {
+    admin(
+        kind::SECRET_CHANGE_BYPASSED,
+        actor,
+        Target::Secret(secret_id),
+        Attrs::new()
+            .id(attr::REQUEST_ID, change_id)
+            .code(attr::CHANGE, change),
     )
 }
 
@@ -1569,6 +1625,16 @@ pub fn agent_approval_decided(
         Attrs::new()
             .id(attr::REQUEST_ID, approval_id)
             .code(attr::DECISION, Code::new(decision)),
+    )
+}
+
+/// `agent.approval_given`: one of the approvals a held call needs, which still waits for more.
+pub fn agent_approval_given(actor: Actor, agent_id: Uuid, approval_id: Uuid) -> Event {
+    admin(
+        kind::AGENT_APPROVAL_GIVEN,
+        actor,
+        Target::Agent(agent_id),
+        Attrs::new().id(attr::REQUEST_ID, approval_id),
     )
 }
 

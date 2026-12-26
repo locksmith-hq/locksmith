@@ -13,6 +13,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use common::entities;
 use common::people::{Person, Reply, World};
 use ls_control_plane::app::AppState;
+use ls_control_plane::audit;
 use ls_control_plane::auth::{OrgBinding, OrgRole};
 use ls_control_plane::authz::roles::Held;
 use ls_control_plane::db::sql::{self, PgConnection};
@@ -718,4 +719,69 @@ async fn those_who_decide_are_told_and_the_one_who_asked_hears_the_answer() {
         .to_string();
     assert!(n.contains("denied your change to e / API_KEY"), "{n}");
     assert!(told("dave", "secret.change_decided").await.is_none());
+}
+
+#[tokio::test]
+async fn a_policy_says_who_is_told_of_a_change_and_a_bypass_reaches_owners_too() {
+    let s = setup().await;
+    let db = s.w.pg.app_db(Default::default());
+    let secret = s.secret("API_KEY").await;
+    let change = s.held(s.save("carol", secret, 1).await).await;
+    // As a build with approval policies does: dave alone approves, so the owner and admin are not asked.
+    let mut c = s.w.pg.admin().await;
+    sql::query(
+        "CREATE OR REPLACE FUNCTION secret_change_by_policy(change uuid) RETURNS boolean LANGUAGE sql STABLE \
+         AS $f$ SELECT true $f$",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let told = async |who: &str, kind: &str| {
+        let r = s.call(who).get("/v1/notifications").await;
+        let items = r.expect(StatusCode::OK).body["items"].clone();
+        let items = items.as_array().unwrap().iter();
+        items.filter(|i| i["kind"] == kind).count()
+    };
+    fanout::run_org(&db, s.org, true).await;
+    let asked = "secret.change_requested";
+    assert_eq!(
+        (told("dave", asked).await, told("alice", asked).await),
+        (1, 0)
+    );
+
+    let code = ls_audit::event::Code::new;
+    let who = s.as_org(s.carol).actor();
+    let events = [
+        audit::secret_change_approval_given(
+            who,
+            secret,
+            change,
+            code("value"),
+            code("more_needed"),
+        ),
+        audit::secret_change_approval_given(who, secret, change, code("value"), code("next_step")),
+        audit::secret_change_bypassed(who, secret, change, code("value")),
+    ];
+    let org = s.org;
+    db.with_org(s.as_org(s.carol), move |c| {
+        Box::pin(async move {
+            for event in &events {
+                audit::append(&mut *c, org, event).await?;
+            }
+            Ok::<_, ApiError>(())
+        })
+    })
+    .await
+    .unwrap();
+    fanout::run_org(&db, s.org, true).await;
+    // Only the end of a step asks somebody else.
+    let next = "secret.change_approval_given";
+    assert_eq!(
+        (told("dave", next).await, told("alice", next).await),
+        (1, 0)
+    );
+    let bypassed = "secret.change_bypassed";
+    for (who, times) in [("alice", 1), ("bob", 1), ("dave", 1), ("carol", 0)] {
+        assert_eq!(told(who, bypassed).await, times, "{who}");
+    }
 }

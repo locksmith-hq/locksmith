@@ -383,7 +383,10 @@ fn each_once(mut people: Vec<Uuid>) -> Vec<Uuid> {
 ///   asks; for an agent identity, owners and admins. Where approvers were chosen, all of these and the approvers.
 /// * `agent.approval_decided`: a user's agent's person.
 /// * `secret.change_requested`: who may decide it (owners, admins and `secret_change_deciders`: the project's admins,
-///   unless a private build says otherwise).
+///   unless a private build says otherwise). Owners and admins only where they are among the deciders when
+///   `secret_change_by_policy` says so.
+/// * `secret.change_approval_given`: those who approve next, once a step is complete.
+/// * `secret.change_bypassed`: owners, admins and everyone who approves there.
 /// * `secret.change_decided`: the user who asked.
 /// * `api_key.shortened`: the key's user, also when they shortened it themselves.
 /// * `api_key.ending`: the key's user; for a service account's key, owners and admins.
@@ -453,8 +456,12 @@ async fn scoped_audience(
                 _ => Vec::new(),
             }
         }
-        Kind::SecretChangeRequested | Kind::SecretChangeDecided => {
-            let Some(change) = id_attr(ev.try_get("attrs")?, "request_id") else {
+        Kind::SecretChangeRequested
+        | Kind::SecretChangeDecided
+        | Kind::SecretChangeApprovalGiven
+        | Kind::SecretChangeBypassed => {
+            let attrs: &str = ev.try_get("attrs")?;
+            let Some(change) = id_attr(attrs, "request_id") else {
                 return Ok(Some(Vec::new()));
             };
             if kind == Kind::SecretChangeDecided {
@@ -467,11 +474,25 @@ async fn scoped_audience(
                 .fetch_all(&mut *c)
                 .await?
             } else {
-                let others: Vec<Uuid> = sql::query_scalar("SELECT secret_change_deciders($1)")
+                if kind == Kind::SecretChangeApprovalGiven
+                    && code_attr(attrs, "decision").as_deref() != Some("next_step")
+                {
+                    return Ok(Some(Vec::new()));
+                }
+                let mut deciders: Vec<Uuid> =
+                    sql::query_scalar("SELECT secret_change_deciders($1)")
+                        .bind(change)
+                        .fetch_all(&mut *c)
+                        .await?;
+                // A policy says itself who approves: an owner it does not name is not asked.
+                let by_policy: bool = sql::query_scalar("SELECT secret_change_by_policy($1)")
                     .bind(change)
-                    .fetch_all(&mut *c)
+                    .fetch_one(&mut *c)
                     .await?;
-                owners_and_admins.iter().copied().chain(others).collect()
+                if kind == Kind::SecretChangeBypassed || !by_policy {
+                    deciders.extend(owners_and_admins);
+                }
+                deciders
             }
         }
         Kind::RotationFailed | Kind::RotationOldValueKept | Kind::RotationDue => {
@@ -976,7 +997,10 @@ pub(super) async fn payload(
         (None, None, decision)
     } else if matches!(
         kind,
-        Kind::SecretChangeRequested | Kind::SecretChangeDecided
+        Kind::SecretChangeRequested
+            | Kind::SecretChangeDecided
+            | Kind::SecretChangeApprovalGiven
+            | Kind::SecretChangeBypassed
     ) {
         // The secret by the name it had when the change was asked for (an approved delete has removed it by now), and
         // the change or what became of it, as a code the words switch on.
@@ -995,10 +1019,9 @@ pub(super) async fn payload(
             }
             None => None,
         };
-        let key = if kind == Kind::SecretChangeRequested {
-            "change"
-        } else {
-            "decision"
+        let key = match kind {
+            Kind::SecretChangeRequested | Kind::SecretChangeBypassed => "change",
+            _ => "decision",
         };
         (secret, None, code_attr(attrs, key))
     } else if kind == Kind::ApiKeyEnding {
@@ -1101,7 +1124,10 @@ pub(super) async fn payload(
                 }
             }
             // The project's Approvals page, where the change is.
-            Kind::SecretChangeRequested | Kind::SecretChangeDecided => {
+            Kind::SecretChangeRequested
+            | Kind::SecretChangeDecided
+            | Kind::SecretChangeApprovalGiven
+            | Kind::SecretChangeBypassed => {
                 let project: Option<Uuid> =
                     match id_attr(ev.try_get("attrs")?, "request_id") {
                         Some(change) => sql::query_scalar(

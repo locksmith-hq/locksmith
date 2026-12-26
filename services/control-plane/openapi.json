@@ -3933,6 +3933,13 @@
           "outcome": {
             "$ref": "#/components/schemas/WorkspaceFate"
           },
+          "reason": {
+            "description": "Why it cannot be deleted now, when `outcome` is `kept`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "secret_count": {
             "format": "int64",
             "type": "integer"
@@ -7037,6 +7044,14 @@
               "null"
             ]
           },
+          "linked_workspaces": {
+            "description": "Workspaces linked to this one (counted by the paid build, which has them).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "projects": {
             "format": "int64",
             "type": [
@@ -7112,7 +7127,8 @@
           "kms_operations_per_month",
           "sso_connections",
           "restore_days",
-          "scan_repositories"
+          "scan_repositories",
+          "linked_workspaces"
         ],
         "type": "object"
       },
@@ -17314,7 +17330,8 @@
           "default",
           "assigned",
           "trial",
-          "billing"
+          "billing",
+          "linked"
         ],
         "type": "string"
       },
@@ -18377,7 +18394,8 @@
           "left",
           "deleted",
           "needs_owner",
-          "install"
+          "install",
+          "kept"
         ],
         "type": "string"
       },
@@ -37501,7 +37519,7 @@
         ]
       },
       "post": {
-        "description": "Access ends at once, on every device; the account is erased 30 days later unless the user signs in and undoes it. They leave each workspace that has other members; one that has none is deleted with the account. `409` while they are the last owner of a workspace with other members. `403` for an account a company manages, and for a token that is not the console's. Needs a code entered in the last 10 minutes (`403` step-up-required).",
+        "description": "Access ends at once, on every device; the account is erased 30 days later unless the user signs in and undoes it. They leave each workspace that has other members; one that has none is deleted with the account. `409` while they are the last owner of a workspace with other members, or while a workspace that would go with the account cannot be deleted. `403` for an account a company manages, and for a token that is not the console's. Needs a code entered in the last 10 minutes (`403` step-up-required).",
         "operationId": "delete_my_account",
         "requestBody": {
           "content": {

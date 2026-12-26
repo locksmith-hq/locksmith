@@ -38,6 +38,22 @@ A click on the menu bar icon opens the panel, and the other button opens the ico
 the menu on every click, so whatever the panel leads to is in the menu too. On Wayland the desktop, not the app, decides
 where the panel appears.
 
+## Paid pages
+
+This app is the free product. Paid pages (the Agent Audit recordings pages) live in the private `locksmith-cloud`
+repository; its build copies them in here, into folders that are git-ignored and empty in the open build. Nothing here
+imports from them, so the open app builds and runs with the folders empty, like `apps/web`'s `console/paid.ts` seam.
+
+- **A page** is a file in `src/paid/` that calls `registerPaid` (`src/paid.ts`). `src/main.tsx` loads `src/paid/*.tsx`
+  before the first render, so the pages are in place when the sidebar is drawn; they sit between the open pages and
+  Settings. A page gates itself (reads `/v1/entitlements` and shows an upgrade notice off-plan); the seam does not.
+- **A Rust part** a page needs is named in `src-tauri/src/paid/parts.txt`, with a folder `src-tauri/src/paid/<name>/`
+  holding a `commands.txt` and a `mod.rs` that exposes `pub fn init() -> TauriPlugin<R>`, and its commands allowed for
+  the window in `src-tauri/capabilities/paid.json`. `src-tauri/build.rs` reads `parts.txt`, inlines each part's commands,
+  and generates the `mod` declarations and the plugin registration into `OUT_DIR`; the committed `src-tauri/src/paid.rs`
+  seam includes that and exposes `plugins(builder)`, which `main.rs` always calls. So a private build only adds the
+  git-ignored content and never edits a committed file, and the open build (no `parts.txt`) registers nothing.
+
 ## Commands
 
 - `npm run dev` here opens the window in a browser with sample data (`?signed-out` for the sign-in page, `?panel` for the menu bar panel);

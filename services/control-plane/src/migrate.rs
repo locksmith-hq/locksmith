@@ -954,8 +954,13 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     ),
     (
         193,
+        "linked_workspaces",
+        include_str!("../migrations/0193_linked_workspaces.sql"),
+    ),
+    (
+        194,
         "postgres_bindings",
-        include_str!("../migrations/0193_postgres_bindings.sql"),
+        include_str!("../migrations/0194_postgres_bindings.sql"),
     ),
 ];
 

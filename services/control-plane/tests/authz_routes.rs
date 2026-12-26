@@ -38,6 +38,10 @@ const ROLE_FILES: &[(&str, &str)] = &[
         "an app's areas are bounded by its user's role",
     ),
     (
+        "new_workspace.rs",
+        "invites a new workspace's first owner, checks nobody",
+    ),
+    (
         "mcp_endpoint.rs",
         "an app's areas are bounded by its user's role",
     ),

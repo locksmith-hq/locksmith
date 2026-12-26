@@ -85,7 +85,7 @@ async fn the_catalog_is_seeded_and_a_workspace_with_no_plan_is_on_free_with_no_l
     assert_eq!(e["features"], json!([]));
     assert_eq!((&e["seats"], &e["ends_at"]), (&Value::Null, &Value::Null));
     let limits = e["limits"].as_object().unwrap();
-    assert_eq!(limits.len(), 14);
+    assert_eq!(limits.len(), 15);
     assert!(limits.values().all(Value::is_null));
     assert_eq!(
         e["usage"],
@@ -411,4 +411,100 @@ async fn seats_a_paid_build_holds_count_toward_the_user_limit() {
         .await
         .expect(StatusCode::FORBIDDEN);
     assert_eq!(full.body["type"], PLAN_LIMIT);
+}
+
+/// Replaces a function a paid build may replace, as its migration does: as the owner role, which owns it.
+async fn replace(w: &World, function: &'static str) {
+    let mut owner = w.pg.admin().await;
+    sql::query("SET ROLE locksmith_owner")
+        .execute(&mut owner)
+        .await
+        .unwrap();
+    sql::query(function).execute(&mut owner).await.unwrap();
+}
+
+/// A paid build can share seats between a company's workspaces: a user who has one already is added when all are taken,
+/// anyone else is not.
+#[tokio::test]
+async fn a_user_who_already_has_a_seat_is_added_when_every_seat_is_taken() {
+    let w = World::start().await;
+    w.exec(
+        r#"UPDATE plans SET limits = '{"users": 1}' WHERE id = 'free'"#,
+        &[],
+    )
+    .await;
+    w.person("olga").await;
+    let invite = async |email: &str| {
+        w.as_("olga")
+            .post(
+                "/v1/orgs/current/invites",
+                json!({ "email": email, "role": "member" }),
+            )
+            .await
+    };
+    // Workspaces are not linked in this build: nobody has a seat elsewhere.
+    let full = invite("ravi@example.com").await;
+    assert_eq!(full.expect(StatusCode::FORBIDDEN).body["type"], PLAN_LIMIT);
+    replace(
+        &w,
+        "CREATE OR REPLACE FUNCTION seat_already_held(email text) RETURNS boolean \
+         LANGUAGE sql STABLE AS $$ SELECT email = 'ravi@example.com' $$",
+    )
+    .await;
+    invite("ravi@example.com").await.expect(StatusCode::CREATED);
+    let full = invite("mina@example.com").await;
+    assert_eq!(full.expect(StatusCode::FORBIDDEN).body["type"], PLAN_LIMIT);
+}
+
+/// Adding a user waits for the workspace whose seats this one uses, so two that share seats cannot both take the last.
+#[tokio::test]
+async fn adding_a_user_waits_for_the_workspace_whose_seats_it_uses() {
+    let w = World::start().await;
+    w.exec(
+        r#"UPDATE plans SET limits = '{"users": 5}' WHERE id = 'free'"#,
+        &[],
+    )
+    .await;
+    w.person("olga").await;
+    replace(
+        &w,
+        "CREATE OR REPLACE FUNCTION seat_pool() RETURNS uuid \
+         LANGUAGE sql STABLE AS $$ SELECT '00000000-0000-7000-8000-000000000001'::uuid $$",
+    )
+    .await;
+    // Another workspace of the pool is adding a user: it holds the lock until its transaction ends.
+    let mut other = w.pg.admin().await;
+    sql::query("SELECT pg_advisory_lock(hashtextextended('plan-limit:00000000-0000-7000-8000-000000000001:users', 0))")
+        .execute(&mut other)
+        .await
+        .unwrap();
+    let invite = async {
+        w.as_("olga")
+            .post(
+                "/v1/orgs/current/invites",
+                json!({ "email": "ravi@example.com", "role": "member" }),
+            )
+            .await
+    };
+    tokio::pin!(invite);
+    let early = tokio::time::timeout(std::time::Duration::from_millis(500), &mut invite).await;
+    assert!(early.is_err(), "the invite did not wait");
+    drop(other);
+    invite.await.expect(StatusCode::CREATED);
+}
+
+/// A linked workspace's plan is a copy of another's, and says so.
+#[tokio::test]
+async fn a_plan_that_comes_from_another_workspace_says_so() {
+    let w = World::start().await;
+    let a = org(&w, "W").await;
+    w.exec(
+        "INSERT INTO org_plans (org_id, plan_id, source) VALUES ($1, 'enterprise', 'linked')",
+        &[a],
+    )
+    .await;
+    let e = entitlements(&w, a).await;
+    assert_eq!(e["source"], "linked");
+    let features = e["features"].as_array().unwrap();
+    assert!(features.contains(&json!("linked_workspaces")));
 }

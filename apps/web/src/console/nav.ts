@@ -148,6 +148,17 @@ export function navModel({
   menu = [],
   hasPage = () => true,
 }: NavInput): Nav {
+  /** Puts what a paid build adds to `product` among its pages. `space` begins the key the shell looks a page up by. */
+  const addPages = (pages: Page[], product: string, base: string, space: string) => {
+    for (const m of menu.filter((x) => x.product === product)) {
+      const sections = m.tabs
+        .filter(([t]) => hasPage(`${space}/${t}`) && opensPaid(`${space}/${t}`) !== false)
+        .map(([id, label]) => ({ id, label, href: `${base}/${id}` }));
+      const at = pages.findIndex((x) => x.id === m.after);
+      if (sections.length)
+        pages.splice(at < 0 ? pages.length : at + 1, 0, { id: m.id, label: m.label, icon: m.icon, sections });
+    }
+  };
   const product = (p: NavInput["products"][number]): NavProduct => {
     const pages =
       p.id === "access"
@@ -180,16 +191,9 @@ export function navModel({
                 (p.id !== "scan" || !scanning.includes(t) || can("scanning.view")),
             );
     // A project's own menu has only its pages; the added ones are the workspace's.
-    for (const m of menu.filter((x) => x.product === p.id && !(p.id === "secrets" && project))) {
+    if (!(p.id === "secrets" && project)) {
       const base = p.id === "access" ? "#/access" : p.id === "secrets" ? "#/sm" : `#/app/${p.id}`;
-      // The key the shell looks the page up by.
-      const key = (t: string) => `${p.id === "secrets" ? "secrets-lobby" : p.id}/${t}`;
-      const sections = m.tabs
-        .filter(([t]) => hasPage(key(t)) && opensPaid(key(t)) !== false)
-        .map(([id, label]) => ({ id, label, href: `${base}/${id}` }));
-      const at = pages.findIndex((x) => x.id === m.after);
-      if (sections.length)
-        pages.splice(at < 0 ? pages.length : at + 1, 0, { id: m.id, label: m.label, icon: m.icon, sections });
+      addPages(pages, p.id, base, p.id === "secrets" ? "secrets-lobby" : p.id);
     }
     return { id: p.id, name: p.name, icon: p.icon, href: pages[0]?.sections[0]?.href ?? `#/app/${p.id}`, pages };
   };
@@ -206,7 +210,7 @@ export function navModel({
   const settings = SETTINGS_TABS.filter(([id, , needs]) => opens(id, needs) && (selfHosted || id !== "github-app")).map(
     ([id, label]) => ({ id, label, href: id === "general" ? "#/settings" : `#/settings/${id}` }),
   );
-  const wsPages = [
+  const wsPages: Page[] = [
     ws("mcp", "Connect AI tools", "s_terminal"),
     ...(can("members.view") || opensPaid("members/groups") ? [ws("members", "User Management", "sessions")] : []),
     ...(can("service_accounts.manage") ? [ws("service-accounts", "Service accounts", "relay")] : []),
@@ -220,6 +224,7 @@ export function navModel({
       ? [{ id: "settings", label: "Settings", icon: "s_window" as IconName, sections: settings }]
       : []),
   ];
+  addPages(wsPages, "workspace", "#", "hub");
   return {
     top: [
       { id: "home", label: "Home", href: "#/home", icon: "grid" },

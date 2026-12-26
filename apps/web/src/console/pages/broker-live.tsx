@@ -10,14 +10,19 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { AuditEvent } from "@locksmith/control-plane-client";
 import { Head, Icon, When, type PageProps } from "../kit";
 import { refName, send } from "../live";
+import { useLive } from "../live-updates";
 import { kb } from "../session-actions";
 import { useBindings } from "./bindings-data";
-import { databaseSessions, mergeEvents, type DbSession, type DbStatus } from "./broker-live-data";
+import { databaseSessions, mergeEvents, running, type DbSession, type DbStatus } from "./broker-live-data";
 import "./broker.css";
 
-const STATUS: Record<DbStatus, string> = { open: "Open", ended: "Ended", refused: "Refused" };
-/** While a session is open its end is looked for this often. */
+const STATUS: Record<DbStatus, string> = { open: "Open", ending: "Ending", ended: "Ended", refused: "Refused" };
+/** A refresh reads back to what it has, at most this many pages. */
+const MAX_PAGES = 10;
+/** While a session is running its end is looked for this often. */
 const REFRESH_MS = 10_000;
+
+const pageAt = (cursor: string | null) => send((r) => r.databaseSessionEvents(cursor));
 
 const lastedOf = (s: number) =>
   s < 1 ? "Under 1 s" : s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
@@ -25,62 +30,81 @@ const lastedOf = (s: number) =>
 export function LiveSessions({ say }: PageProps) {
   const [bindings] = useBindings();
   const [events, setEvents] = useState<AuditEvent[]>([]);
-  const [signedIn, setSignedIn] = useState<ReadonlySet<string>>(new Set());
+  const [states, setStates] = useState<ReadonlyMap<string, string>>(new Map());
   const [next, setNext] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState("");
+  /** Why ending a session or loading older ones failed: kept until the next try, not cleared by a refresh. */
+  const [refused, setRefused] = useState("");
   const [busy, setBusy] = useState(false);
   const [ending, setEnding] = useState<DbSession | null>(null);
   const [f, setF] = useState<FilterValue>({});
-  const first = useRef(true);
+  const have = useRef<AuditEvent[]>([]);
+  const keep = useCallback((all: AuditEvent[]) => {
+    have.current = all;
+    setEvents(all);
+  }, []);
 
-  // The newest page and which agent sessions are live. Older pages already read stay, and so does their cursor.
+  // The newest events, back to the ones already read so that none is skipped, and the agent sessions' states. With too
+  // many new ones the list starts over from the newest, and "Load older" goes on from there.
   const read = useCallback(async () => {
     try {
-      const [page, sessions] = await Promise.all([
-        send((r) => r.databaseSessionEvents(null)),
-        send((r) => r.sessions()),
-      ]);
-      setEvents((all) => mergeEvents(all, page?.events ?? []));
-      setSignedIn(new Set((sessions ?? []).filter((s) => s.state === "active").map((s) => s.id)));
-      if (first.current) setNext(page?.next ?? null);
-      first.current = false;
+      const sessions = await send((r) => r.sessions());
+      const known = new Set(have.current.map((e) => e.seq));
+      const fresh: AuditEvent[] = [];
+      let cursor: string | null = null;
+      let met = false;
+      for (let n = 0; n < (known.size ? MAX_PAGES : 1) && !met; n++) {
+        const page = await pageAt(cursor);
+        fresh.push(...(page?.events ?? []));
+        cursor = page?.next ?? null;
+        met = cursor === null || (page?.events ?? []).some((e) => known.has(e.seq));
+      }
+      if (known.size && met) keep(mergeEvents(have.current, fresh));
+      else {
+        keep(fresh);
+        setNext(cursor);
+      }
+      setStates(new Map((sessions ?? []).map((s) => [s.id, s.state])));
       setFailed("");
     } catch (e) {
       setFailed((e as Error).message);
     } finally {
       setLoaded(true);
     }
-  }, []);
+  }, [keep]);
   useEffect(() => void read(), [read]);
+  useLive("sessions", () => void read());
 
-  const rows = databaseSessions(events, signedIn);
-  const anyOpen = rows.some((r) => r.status === "open");
+  const rows = databaseSessions(events, states, Date.now() / 1000);
+  const anyRunning = rows.some(running);
   useEffect(() => {
-    if (!anyOpen) return;
+    if (!anyRunning) return;
     const t = setInterval(() => document.visibilityState === "visible" && void read(), REFRESH_MS);
     return () => clearInterval(t);
-  }, [anyOpen, read]);
+  }, [anyRunning, read]);
 
   const older = async () => {
     setBusy(true);
+    setRefused("");
     try {
-      const page = await send((r) => r.databaseSessionEvents(next));
-      setEvents((all) => mergeEvents(all, page?.events ?? []));
+      const page = await pageAt(next);
+      keep(mergeEvents(have.current, page?.events ?? []));
       setNext(page?.next ?? null);
     } catch (e) {
-      setFailed((e as Error).message);
+      setRefused((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
   const end = async (s: DbSession) => {
+    setRefused("");
     try {
       await send((r) => r.revokeSessions([s.agentSession!], false));
       say(`Ended ${refName(s.agent)}'s session. Its queries stop within 10 seconds.`);
       await read();
     } catch (e) {
-      setFailed((e as Error).message);
+      setRefused((e as Error).message);
     }
   };
 
@@ -112,9 +136,9 @@ export function LiveSessions({ say }: PageProps) {
           ) : null
         }
       />
-      {failed && (
+      {(refused || failed) && (
         <Alert variant="destructive" className="mb-4">
-          <AlertDescription>{failed}</AlertDescription>
+          <AlertDescription>{refused || failed}</AlertDescription>
         </Alert>
       )}
       {!loaded ? (
@@ -186,6 +210,8 @@ export function LiveSessions({ say }: PageProps) {
                         <i />
                         Open
                       </span>
+                    ) : s.status === "ending" ? (
+                      <span className="text-muted-foreground">Ending…</span>
                     ) : (
                       <span className={s.status === "refused" ? "text-(--destructive-text)" : "text-muted-foreground"}>
                         {s.status === "refused" ? `Refused: ${s.how}` : s.how}
@@ -193,7 +219,7 @@ export function LiveSessions({ say }: PageProps) {
                     )}
                   </TableCell>
                   <TableCell className="num">
-                    {s.status === "open" && (
+                    {s.canEnd && (
                       <Button
                         variant="ghost"
                         size="sm"

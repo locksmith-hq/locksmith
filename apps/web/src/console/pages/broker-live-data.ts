@@ -5,7 +5,13 @@
 import type { AuditEvent } from "@locksmith/control-plane-client";
 import { shownCode, toAction } from "../session-actions";
 
-export type DbStatus = "open" | "ended" | "refused";
+export type DbStatus = "open" | "ending" | "ended" | "refused";
+
+/**
+ * Seconds after which an opened session is over whatever the ledger says: the gateway ends it with the token that
+ * opened it (15 minutes, `ls_agent_token::DEFAULT_TTL`), and gets a minute to write that down.
+ */
+export const LONGEST = 16 * 60;
 
 export interface DbSession {
   /** The opened event's id when it is known, so a session keeps its row when it ends. */
@@ -27,6 +33,8 @@ export interface DbSession {
   received?: number;
   /** The agent's session, which ending this one revokes. */
   agentSession?: string;
+  /** The viewer can see the agent's session and it is live, so ending this one can be asked for. */
+  canEnd?: boolean;
 }
 
 const ENDED: Record<string, string> = {
@@ -46,10 +54,15 @@ const REFUSED: Record<string, string> = {
 };
 
 /**
- * The sessions in the events read so far (any order), newest first. A session is open while no end is recorded and the
- * agent's own session still is (`liveSessions`): a gateway that stopped mid-session never writes the end.
+ * The sessions in the events read so far (any order), newest first. `states` are the agent sessions the viewer may see:
+ * a member reads database sessions of other users' agents without seeing those agents' sessions, so one that is missing
+ * says nothing about the end. A gateway that stopped mid-session never writes the end; `LONGEST` settles those.
  */
-export function databaseSessions(events: readonly AuditEvent[], liveSessions: ReadonlySet<string>): DbSession[] {
+export function databaseSessions(
+  events: readonly AuditEvent[],
+  states: ReadonlyMap<string, string>,
+  now: number,
+): DbSession[] {
   const all = events.map((e) => ({ a: toAction(e), agent: e.actor, session: sessionOf(e) }));
   const closed = new Set(all.filter((x) => x.a.kind === "db.session.closed").map((x) => x.a.attemptId));
   const out: DbSession[] = [];
@@ -81,18 +94,18 @@ export function databaseSessions(events: readonly AuditEvent[], liveSessions: Re
         how: REFUSED[a.outcome] ?? shownCode(a.outcome),
       });
     } else if (a.kind === "db.session.opened" && !closed.has(a.id)) {
-      const open = !!session && liveSessions.has(session);
-      out.push({
-        ...row,
-        id: a.id,
-        started: a.at,
-        status: open ? "open" : "ended",
-        how: open ? "" : "End not recorded",
-      });
+      const state = session ? states.get(session) : undefined;
+      if (now - a.at > LONGEST) out.push({ ...row, id: a.id, started: a.at, status: "ended", how: "End not recorded" });
+      else if (state === undefined || state === "active")
+        out.push({ ...row, id: a.id, started: a.at, status: "open", how: "", canEnd: state === "active" });
+      else out.push({ ...row, id: a.id, started: a.at, status: "ending", how: "" });
     }
   }
-  return out.sort((x, y) => Number(y.status === "open") - Number(x.status === "open") || y.started - x.started);
+  return out.sort((x, y) => Number(running(y)) - Number(running(x)) || y.started - x.started);
 }
+
+/** Its end is still to come. */
+export const running = (s: DbSession): boolean => s.status === "open" || s.status === "ending";
 
 function sessionOf(e: AuditEvent): string | undefined {
   const v = (e.attrs as Record<string, unknown> | undefined)?.["session_id"];

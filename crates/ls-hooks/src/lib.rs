@@ -6,6 +6,7 @@
 //! (M2 import, M5+ delegation). The engine aims at zero false positives on normal dev work.
 
 pub mod adapters;
+mod credentials;
 pub mod generic;
 mod guess;
 pub mod ignore;
@@ -13,6 +14,7 @@ mod random;
 pub mod rules;
 pub mod shell;
 
+use ls_secret_files::Sure;
 use std::path::{Path, PathBuf};
 
 /// What the agent is about to do.
@@ -230,56 +232,40 @@ fn prompt_decision(text: &str, v: &dyn Vault) -> Decision {
 
 // ---------- file names ----------
 
-const ENV_SAFE_SUFFIXES: &[&str] = &[
-    "example", "sample", "template", "dist", "defaults", "schema",
-];
-
-/// Secret-bearing by name (design D3 adds content checks on top).
+/// Secret-bearing by name (design D3 adds content checks on top). A file that is often without a secret counts when its
+/// text has one.
 pub fn is_secret_path(p: &Path) -> bool {
-    let s = p.to_string_lossy().replace('\\', "/");
-    let name = s.rsplit('/').next().unwrap_or(&s);
-    if let Some(rest) = name.strip_prefix(".env.") {
-        return !ENV_SAFE_SUFFIXES
-            .iter()
-            .any(|x| rest == *x || rest.ends_with(&format!(".{x}")));
+    let name = p.file_name().unwrap_or_default().to_string_lossy();
+    match ls_secret_files::find(&p.to_string_lossy()) {
+        None => false,
+        Some(f) if f.sure == Sure::Yes => true,
+        Some(_) => match name.to_ascii_lowercase().as_str() {
+            ".npmrc" => text_has(p, &["_authToken", "_auth=", "_password"]),
+            ".envrc" => std::fs::read_to_string(p).is_ok_and(|c| exports_a_secret(&c)),
+            // Agents rarely need a `.pem` that is only a certificate, or a config with nobody signed in.
+            _ => true,
+        },
     }
-    if name == ".env" || name.ends_with(".env") {
-        return true;
-    }
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-    if matches!(
-        ext.as_deref(),
-        Some("pem" | "key" | "p12" | "pfx" | "jks" | "keystore")
-    ) {
-        return true;
-    }
-    if ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
-        .iter()
-        .any(|k| name.starts_with(k) && !name.ends_with(".pub"))
-    {
-        return true;
-    }
-    const PATHS: &[&str] = &[
-        ".aws/credentials",
-        ".netrc",
-        ".git-credentials",
-        ".pgpass",
-        ".docker/config.json",
-        ".kube/config",
-        ".pypirc",
-    ];
-    if PATHS
-        .iter()
-        .any(|t| s == *t || s.ends_with(&format!("/{t}")))
-    {
-        return true;
-    }
-    name == ".npmrc" && npmrc_has_token(p)
 }
 
-fn npmrc_has_token(p: &Path) -> bool {
-    std::fs::read_to_string(p)
-        .is_ok_and(|c| c.contains("_authToken") || c.contains("_auth=") || c.contains("_password"))
+fn text_has(p: &Path, any: &[&str]) -> bool {
+    std::fs::read_to_string(p).is_ok_and(|c| any.iter().any(|a| c.contains(a)))
+}
+
+/// `export API_KEY=abc`: a direnv file that sets a secret itself, not one that loads it (`dotenv`, `$(...)`).
+fn exports_a_secret(text: &str) -> bool {
+    text.lines().any(|l| {
+        let l = l.trim();
+        let Some((key, value)) = l.strip_prefix("export ").unwrap_or(l).split_once('=') else {
+            return false;
+        };
+        let key = key.to_ascii_uppercase();
+        let value = value.trim_matches(['"', '\'', ' ']);
+        !l.starts_with('#')
+            && !value.is_empty()
+            && !value.starts_with('$')
+            && SECRETISH.iter().any(|s| key.contains(s))
+    })
 }
 
 /// Paths an agent must never stage, beyond secret-bearing files.
@@ -447,7 +433,19 @@ fn command_decision(c: &shell::Cmd, cwd: &Path, depth: u8) -> Decision {
     }
 
     // Wrappers: judge the wrapped command.
-    if let Some(inner) = unwrap(name, &c.args) {
+    if let Some(mut inner) = unwrap(name, &c.args) {
+        inner.handed_on = c.handed_on;
+        if name == "find"
+            && let Some(g) = finds_secrets(&args)
+            && let Some(run) = inner.name.as_deref().map(base)
+            && !NON_READING.contains(&run)
+        {
+            return deny(
+                "secret-file",
+                format!("`{run}` would read the files named `{g}`, which hold secrets"),
+                ALT_FILES,
+            );
+        }
         return command_decision(&inner, cwd, depth);
     }
 
@@ -492,7 +490,14 @@ fn command_decision(c: &shell::Cmd, cwd: &Path, depth: u8) -> Decision {
             ALT_ENV,
         );
     }
+    if let Some(d) = credential_decision(name, c, &args) {
+        return d;
+    }
+    if let Some(d) = inline_code_decision(name, &args, cwd) {
+        return d;
+    }
     match name {
+        "ln" => return link_decision(&args, cwd),
         "smith" => return smith_decision(&args),
         "git" => return git_decision(&args, cwd),
         n if NON_READING.contains(&n) => return Decision::Allow,
@@ -578,7 +583,103 @@ fn split(rest: &[Option<String>]) -> Option<shell::Cmd> {
         declaration: false,
         declares_names: false,
         piped_into: false,
+        handed_on: false,
     })
+}
+
+/// The secret-naming pattern `find` looks for, if any.
+fn finds_secrets<'a>(args: &[&'a str]) -> Option<&'a str> {
+    args.windows(2).enumerate().find_map(|(i, w)| {
+        let not = i > 0 && matches!(args[i - 1], "!" | "-not");
+        (matches!(w[0], "-name" | "-iname" | "-path" | "-wholename")
+            && !not
+            && glob_may_hit_secret(w[1]))
+        .then_some(w[1])
+    })
+}
+
+/// Commands that print a credential. When the output goes to another command, a person decides: signing a tool in this
+/// way is ordinary work.
+fn credential_decision(name: &str, c: &shell::Cmd, args: &[&str]) -> Option<Decision> {
+    if args.iter().any(|a| credentials::asks_metadata(a)) {
+        return Some(deny(
+            "prints-credential",
+            "this asks the cloud machine for its credentials",
+            "run the cloud's own tool, which signs in by itself",
+        ));
+    }
+    let what = credentials::prints(name, args)?;
+    Some(if c.handed_on {
+        ask(
+            "prints-credential",
+            format!("`{name}` hands {what} to another command"),
+        )
+    } else {
+        deny(
+            "prints-credential",
+            format!("this prints {what}"),
+            "run the tool itself, which is already signed in, or `smith run -- <command>`",
+        )
+    })
+}
+
+/// Code given on the command line (`python3 -c`, `node -e`): a secret file it names, or a print of the whole
+/// environment.
+fn inline_code_decision(name: &str, args: &[&str], cwd: &Path) -> Option<Decision> {
+    if !INTERPRETERS.contains(&name) || SHELLS.contains(&name) {
+        return None;
+    }
+    let flag = args
+        .iter()
+        .position(|a| matches!(*a, "-c" | "-e" | "-p" | "-pe" | "--eval" | "--print"))?;
+    let code = *args.get(flag + 1)?;
+    for quoted in code.split(['"', '\'', '`']).skip(1).step_by(2) {
+        if let Some(t) = secret_targets(cwd, quoted).first() {
+            return Some(deny(
+                "secret-file",
+                format!("this `{name}` code names {t}, which holds secrets"),
+                ALT_FILES,
+            ));
+        }
+    }
+    let flat: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    let whole = [
+        "print(os.environ)",
+        "print(dict(os.environ",
+        "dumps(dict(os.environ",
+        "console.log(process.env)",
+        "JSON.stringify(process.env)",
+    ];
+    (flat == "process.env" || whole.iter().any(|w| flat.contains(w))).then(|| {
+        deny(
+            "env-dump",
+            format!("this `{name}` code prints the whole environment"),
+            ALT_ENV,
+        )
+    })
+}
+
+/// A link to a secret file under a harmless name would let the next command read it. A link that keeps the name
+/// (`ln -s ../main/.env .env` in a new worktree) is ordinary.
+fn link_decision(args: &[&str], cwd: &Path) -> Decision {
+    let pos: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| !a.starts_with('-'))
+        .collect();
+    let [from @ .., to] = &pos[..] else {
+        return Decision::Allow;
+    };
+    let keeps_name =
+        resolve(cwd, Path::new(to)).is_dir() || is_secret_path(&resolve(cwd, Path::new(to)));
+    match from.iter().find(|f| !secret_targets(cwd, f).is_empty()) {
+        Some(f) if !keeps_name => deny(
+            "secret-file",
+            format!("`{to}` would be another name for {f}, which holds secrets"),
+            ALT_FILES,
+        ),
+        _ => Decision::Allow,
+    }
 }
 
 fn is_proc_environ(a: &str) -> bool {

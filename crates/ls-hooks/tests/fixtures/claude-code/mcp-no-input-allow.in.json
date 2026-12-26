@@ -1,0 +1,7 @@
+{
+  "session_id": "s1",
+  "cwd": "__CWD__",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "mcp__github__get_me",
+  "tool_input": {}
+}

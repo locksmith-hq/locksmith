@@ -167,7 +167,10 @@ pub fn handle(agent: &str, event: &str, input: &str, v: &dyn Vault) -> Option<Ha
                 None => return Some(bad_in()),
             }
         }
-        Some((Call::NotTool, _)) | None => parse(event, &json).into_iter().collect(),
+        Some((Call::NotTool, _)) | None => match mcp_events(agent, event, &json) {
+            Some(events) => events,
+            None => parse(event, &json).into_iter().collect(),
+        },
     };
     let mut first = None;
     for ev in &events {
@@ -289,6 +292,63 @@ struct Keys<'k> {
     shell: &'k [&'k str],
     /// Keys that hold content or a search pattern: a string held directly by one is skipped.
     content: &'k [&'k str],
+    /// Whether a string outside the shell keys may still be a command. False for tools whose inputs are often prose.
+    any_may_run: bool,
+}
+
+/// Keys of MCP tools that hold a command, and keys that hold text or a search, by common use: the tools themselves are
+/// not known here.
+const MCP_SHELL: &[&str] = &["command", "cmd", "commands"];
+const MCP_CONTENT: &[&str] = &[
+    "body",
+    "code",
+    "content",
+    "contents",
+    "description",
+    "message",
+    "new_string",
+    "newText",
+    "old_string",
+    "oldText",
+    "pattern",
+    "prompt",
+    "q",
+    "query",
+    "sql",
+    "text",
+    "title",
+];
+
+/// The events of an MCP tool call in Claude Code or Codex, which both name such a tool `mcp__<server>__<tool>`: every
+/// string that may name a file, and every command. `None` when it is another kind of call.
+fn mcp_events(agent: &str, event: &str, v: &Value) -> Option<Vec<Event>> {
+    if !matches!(agent, "claude-code" | "codex") || event != "PreToolUse" {
+        return None;
+    }
+    let (_, tool) = field(v, "tool_name")?
+        .strip_prefix("mcp__")?
+        .rsplit_once("__")?;
+    // These return no file content.
+    if ["write", "delete", "list"]
+        .iter()
+        .any(|w| tool.starts_with(w))
+    {
+        return Some(Vec::new());
+    }
+    let keys = Keys {
+        shell: MCP_SHELL,
+        content: MCP_CONTENT,
+        any_may_run: false,
+    };
+    let mut events = Vec::new();
+    let input = v.get("tool_input").unwrap_or(&Value::Null);
+    input_events(input, None, false, &keys, &cwd_of(v), &mut events);
+    // A sentence that ends in a file's name is not a path.
+    events.retain(|e| match e {
+        Event::Arg { arg, cwd } => !arg.contains(char::is_whitespace) || cwd.join(arg).is_file(),
+        _ => true,
+    });
+    Some(events)
 }
 
 /// Every non-empty string in a tool input at any depth (arrays included), turned into events:
@@ -307,16 +367,25 @@ fn input_events(
     let in_shell = in_shell || key.is_some_and(|key| k.shell.contains(&key));
     match v {
         Value::String(s) if s.is_empty() => {}
-        Value::String(s) if in_shell => out.push(Event::Shell {
-            command: s.clone(),
-            cwd: cwd.to_path_buf(),
-        }),
+        Value::String(s) if in_shell => {
+            out.push(Event::Shell {
+                command: s.clone(),
+                cwd: cwd.to_path_buf(),
+            });
+            // One word of a command given as a list (`["cat", ".env"]`).
+            if !k.any_may_run {
+                out.push(Event::Arg {
+                    arg: s.clone(),
+                    cwd: cwd.to_path_buf(),
+                });
+            }
+        }
         Value::String(s) if !key.is_some_and(|key| k.content.contains(&key)) => {
             out.push(Event::Arg {
                 arg: s.clone(),
                 cwd: cwd.to_path_buf(),
             });
-            if !k.shell.is_empty() {
+            if k.any_may_run {
                 out.push(Event::Shell {
                     command: s.clone(),
                     cwd: cwd.to_path_buf(),
@@ -345,6 +414,7 @@ fn guarded_events(g: &Guard, name: &str, input: &Value, cwd: PathBuf) -> Option<
     let keys = Keys {
         shell: (g.shell)(name),
         content: (g.content)(name),
+        any_may_run: !(g.shell)(name).is_empty(),
     };
     input_events(input, None, false, &keys, &cwd, &mut events);
     Some(events)

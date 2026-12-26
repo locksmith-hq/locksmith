@@ -3525,6 +3525,7 @@ version = "0.1.1"
 dependencies = [
  "aho-corasick",
  "base64 0.23.1",
+ "ls-secret-files",
  "regex",
  "regex-syntax",
  "serde",
@@ -3758,6 +3759,10 @@ dependencies = [
  "wasm-bindgen",
  "zeroize",
 ]
+
+[[package]]
+name = "ls-secret-files"
+version = "0.1.1"
 
 [[package]]
 name = "ls-server"

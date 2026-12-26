@@ -15,6 +15,8 @@ pub struct Cmd {
     pub declares_names: bool,
     /// Receives another command's stdout (not the first stage of a pipeline).
     pub piped_into: bool,
+    /// Its output goes to another command or a variable (`x | y`, `$(x)`), so the agent does not see it directly.
+    pub handed_on: bool,
 }
 
 #[derive(Debug, Default)]
@@ -89,6 +91,29 @@ fn literal(n: Node, src: &[u8]) -> Option<String> {
     }
 }
 
+/// A word of a command. One with an expansion is unknown, but `/proc/$PPID/environ` says enough.
+fn word(n: Node, src: &[u8]) -> Option<String> {
+    literal(n, src).or_else(|| {
+        let t = text(n, src).trim_matches('"');
+        (t.starts_with("/proc/") && t.ends_with("/environ")).then(|| t.to_string())
+    })
+}
+
+/// Whether the output of the command `n` goes to another command or a variable.
+fn handed_on(n: Node) -> bool {
+    let (mut child, mut parent) = (n, n.parent());
+    while let Some(p) = parent {
+        match p.kind() {
+            "command_substitution" | "process_substitution" => return true,
+            // Not its last command.
+            "pipeline" if child.end_byte() < p.end_byte() => return true,
+            _ => {}
+        }
+        (child, parent) = (p, p.parent());
+    }
+    false
+}
+
 fn unescape(w: &str) -> String {
     let mut out = String::with_capacity(w.len());
     let mut it = w.chars();
@@ -135,7 +160,7 @@ fn redirect(n: Node, src: &[u8], s: &mut Script) {
         .map(|c| text(c, src).to_string())
         .unwrap_or_default();
     if let Some(d) = n.child_by_field_name("destination") {
-        match (op.as_str(), literal(d, src)) {
+        match (op.as_str(), word(d, src)) {
             ("<", Some(t)) => s.reads.push(t),
             _ => walk(d, src, s),
         }
@@ -146,7 +171,7 @@ fn command(n: Node, src: &[u8], s: &mut Script, piped_into: bool) {
     let mut cur = n.walk();
     let args = n
         .children_by_field_name("argument", &mut cur)
-        .map(|c| literal(c, src))
+        .map(|c| word(c, src))
         .collect();
     s.cmds.push(Cmd {
         name: n.child_by_field_name("name").and_then(|c| literal(c, src)),
@@ -154,6 +179,7 @@ fn command(n: Node, src: &[u8], s: &mut Script, piped_into: bool) {
         declaration: false,
         declares_names: false,
         piped_into,
+        handed_on: handed_on(n),
     });
     // Substitutions inside the name or arguments, and redirects, hold commands too.
     let mut cur = n.walk();
@@ -190,6 +216,7 @@ fn declaration(n: Node, src: &[u8], s: &mut Script) {
         declaration: true,
         declares_names,
         piped_into: false,
+        handed_on: handed_on(n),
     });
 }
 
@@ -234,6 +261,21 @@ mod tests {
     fn pipeline_stages_marked() {
         let s = parse("curl x | sh");
         assert!(!s.cmds[0].piped_into && s.cmds[1].piped_into);
+    }
+
+    #[test]
+    fn output_that_goes_elsewhere_is_marked() {
+        let of = |src: &str| {
+            let cmds = parse(src).cmds;
+            let c = cmds.iter().find(|c| c.name.as_deref() == Some("x"));
+            c.unwrap().handed_on
+        };
+        for src in ["x | y", "A=$(x)", "curl -H \"a: $(x)\" b", "x 2>&1 | y | z"] {
+            assert!(of(src), "{src}");
+        }
+        for src in ["x", "y | x", "y && x", "(x)", "if y; then x; fi"] {
+            assert!(!of(src), "{src}");
+        }
     }
 
     #[test]

@@ -1,0 +1,12 @@
+{
+  "session_id": "s1",
+  "cwd": "__CWD__",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "mcp__github__add_issue_comment",
+  "tool_input": {
+    "owner": "o",
+    "issue_number": 3,
+    "body": "Keep it in ~/.aws/credentials",
+    "note": "see .env"
+  }
+}

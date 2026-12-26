@@ -472,3 +472,22 @@ fn decisions_are_fast() {
         "{per:?} per decision"
     );
 }
+
+#[test]
+fn a_denial_says_which_secret_it_kept_and_never_the_command() {
+    let d = fixture();
+    let kept = |cmd: &str| match run(cmd) {
+        Decision::Deny { kept, .. } => kept,
+        other => panic!("{cmd}: {other:?}"),
+    };
+    let file = |name: &str| Some(d.join(name).display().to_string());
+    assert_eq!(kept("cat .env"), file(".env"));
+    assert_eq!(kept("cat ./config/../.env"), file(".env"));
+    assert_eq!(kept("cat secrets/.env*"), file("secrets/.envrc"));
+    assert_eq!(kept("git show HEAD:.env"), file(".env"));
+    assert_eq!(kept("grep x < .env"), file(".env"));
+    let name = |s: &str| Some(s.to_owned());
+    assert_eq!(kept("printenv API_KEY"), name("the environment"));
+    assert_eq!(kept("gh auth token"), name("the GitHub token"));
+    assert_eq!(kept("git add .env"), None);
+}

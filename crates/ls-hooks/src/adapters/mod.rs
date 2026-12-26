@@ -148,6 +148,7 @@ pub fn handle(agent: &str, event: &str, input: &str, v: &dyn Vault) -> Option<Ha
             rule: "bad-hook-input",
             reason: MALFORMED.into(),
             alternative: "run `smith doctor`".into(),
+            kept: None,
         },
         target: String::new(),
     };

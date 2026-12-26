@@ -90,6 +90,12 @@ pub fn run(agent: &str, event: &str) -> Result<ExitCode, Fail> {
     let vault = DaemonVault::default();
     let h = handle(agent, event, &input, &vault).expect("agent checked above");
     vault.audit(agent, event, &h.decision, &h.target);
+    if let ls_hooks::Decision::Deny {
+        kept: Some(what), ..
+    } = &h.decision
+    {
+        crate::blocked::note(what);
+    }
     if answer(&h.out).is_some() {
         // The watchdog answered first and is exiting the process.
         loop {

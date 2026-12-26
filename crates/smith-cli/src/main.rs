@@ -9,6 +9,7 @@ mod agents;
 mod audit_cmds;
 mod aws_cmd;
 mod binding;
+mod blocked;
 mod connector;
 mod daemon_vault;
 mod db_cmd;

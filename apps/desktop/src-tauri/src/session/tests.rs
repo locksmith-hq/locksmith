@@ -122,6 +122,18 @@ impl Server {
             .collect()
     }
 
+    /// The first request for `path`, which the app sends in the background.
+    fn soon(&self, path: &str) -> String {
+        let end = Instant::now() + SOON;
+        loop {
+            if let Some(r) = self.all(path).into_iter().next() {
+                return r;
+            }
+            assert!(Instant::now() < end, "nothing came to {path}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// The last request for `path`, whole.
     pub fn last(&self, path: &str) -> String {
         self.all(path).pop().unwrap_or_default()
@@ -268,7 +280,7 @@ fn the_server_can_name_the_apps_client() {
     let renewed = server.last("/token");
     assert!(renewed.contains("grant_type=refresh_token") && renewed.contains("client_id=7abc"));
     session.sign_out().unwrap();
-    assert!(server.last("/revoke").contains("client_id=7abc"));
+    assert!(server.soon("/revoke").contains("client_id=7abc"));
 }
 
 #[test]
@@ -414,7 +426,7 @@ fn signing_out_forgets_the_sign_in_and_ends_it_at_the_issuer() {
     let server = Server::start();
     let session = server.signed_in();
     assert!(!session.sign_out().unwrap().signed_in);
-    assert!(server.last("/revoke").contains("token=rt-0"));
+    assert!(server.soon("/revoke").contains("token=rt-0"));
     assert_eq!(session.pass(false).err().unwrap().kind, Kind::SignedOut);
     assert!(!session.sign_out().unwrap().signed_in);
 }
@@ -500,18 +512,37 @@ fn the_browser_goes_straight_to_the_way_the_user_chose() {
             .ends_with(r#"{"email":"dana@acme.example"}"#)
     );
 
-    // The hosted service names them its own way.
+    // The hosted service names them its own way, and asks which account instead of going back to the last one.
     let mut about = server.about();
     about.issuer = "https://cognito-idp.eu-west-1.amazonaws.com/pool".into();
     let http = Http::new().unwrap();
-    for (way, name) in [
-        (Way::Github, "GitHub"),
-        (Way::Google, "Google"),
-        (sso, "c0ffee"),
+    for (way, want) in [
+        (Way::Github, vec![("identity_provider", "GitHub")]),
+        (
+            Way::Google,
+            vec![
+                ("identity_provider", "Google"),
+                ("prompt", "select_account"),
+            ],
+        ),
+        (Way::Email, vec![("prompt", "login")]),
+        (
+            sso,
+            vec![
+                ("identity_provider", "c0ffee"),
+                ("login_hint", "dana@acme.example"),
+            ],
+        ),
     ] {
-        let first = hints(&http, &about, &way).unwrap().remove(0);
-        assert_eq!(first, ("identity_provider", name.to_owned()));
+        let got = hints(&http, &about, &way, &|| false).unwrap();
+        let got: Vec<_> = got.iter().map(|(n, v)| (*n, v.as_str())).collect();
+        assert_eq!(got, want);
     }
+    assert!(
+        hints(&http, &server.about(), &Way::Email, &|| false)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -533,4 +564,70 @@ fn an_address_without_single_sign_on_opens_no_browser() {
         assert!(e.message.contains(says), "{status}: {}", e.message);
         assert!(browser.1.lock().unwrap().is_none());
     }
+}
+
+#[test]
+fn a_server_that_is_starting_is_asked_for_the_single_sign_on_again() {
+    let server = Server::start();
+    server.answer(
+        "/v1/sso/discover",
+        &[(500, "{}"), (200, r#"{"connection":"c0ffee"}"#)],
+    );
+    let http = Http::new().unwrap();
+    let find =
+        |stopped: &dyn Fn() -> bool| connection(&http, &server.url, "dana@acme.example", stopped);
+    assert_eq!(find(&|| true).unwrap_err().kind, Kind::Denied);
+    assert!(server.all("/v1/sso/discover").is_empty(), "cancelled");
+    assert_eq!(find(&|| false).unwrap(), "c0ffee");
+}
+
+#[test]
+fn a_user_the_server_does_not_let_in_is_not_signed_in_and_learns_why() {
+    let server = Server::start();
+    let problem = |slug: &str, detail: &str| {
+        serde_json::json!({"type": format!("urn:locksmith:problem:{slug}"), "detail": detail})
+            .to_string()
+    };
+    for (status, body, says) in [
+        (401, "{}".to_owned(), "rejected"),
+        (
+            403,
+            problem("not-invited", "Ask Dana for an invite."),
+            "Ask Dana",
+        ),
+        (
+            403,
+            r#"{"type":"urn:locksmith:problem:email-verification-required"}"#.to_owned(),
+            "Verify your email",
+        ),
+    ] {
+        server.answer("/v1/auth/sign-in", &[(status, &body)]);
+        let mem = Mem::default();
+        let e = Session::new(mem.clone())
+            .sign_in_within(&server.url, None, &back("code=c&state={state}"), SOON)
+            .unwrap_err();
+        assert_eq!(e.kind, Kind::Denied);
+        assert!(e.message.contains(says), "{}", e.message);
+        assert!(mem.load().unwrap().is_none(), "nothing is kept");
+    }
+}
+
+#[test]
+fn a_sign_in_is_recorded_once_the_server_has_started_and_so_is_signing_out() {
+    const IN: &str = "/v1/auth/sign-in";
+    let server = Server::start();
+    // The last answer is about one workspace: the window has a page for it.
+    let method = r#"{"type":"urn:locksmith:problem:sign-in-method-not-allowed"}"#;
+    server.answer(IN, &[(503, "{}"), (403, method)]);
+    let session = Session::new(Mem::default());
+    let browser = back("code=c&state={state}");
+    let view = session
+        .sign_in_within(&server.url, None, &browser, SOON)
+        .unwrap();
+    assert!(view.signed_in);
+    assert_eq!(server.all(IN).len(), 2);
+    assert!(server.last(IN).contains("Bearer at-1"));
+    session.sign_out().unwrap();
+    assert!(server.soon("/v1/auth/sign-out").contains("Bearer at-1"));
+    assert!(server.soon("/revoke").contains("token=rt-1"));
 }

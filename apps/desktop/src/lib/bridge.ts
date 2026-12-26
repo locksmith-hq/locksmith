@@ -45,7 +45,7 @@ export const session = () => call<Session>("session");
 /** The server the company set for this computer, if it did. Signing in always goes there. */
 export const managedServer = () => call<string | null>("plugin:settings|managed_server");
 /** The way to sign in the user chose; none leaves it to the sign-in page. `sso` holds the user's work email. */
-export type Way = "github" | "google" | { sso: string };
+export type Way = "github" | "google" | "email" | { sso: string };
 export const signIn = (server: string, way?: Way) => call<Session>("sign_in", { server, way: way ?? null });
 /** Stops a sign-in that waits for the browser: its `signIn` fails. */
 export const cancelSignIn = () => call<void>("cancel_sign_in");
@@ -54,13 +54,33 @@ export const chooseWorkspace = (id: string) => call<Session>("choose_workspace",
 
 const ORIGIN = "http://api.invalid";
 
-const SECOND_STEP = "urn:locksmith:problem:second-step-required";
-const codeNeeded = new EventTarget();
+/**
+ * Why the server lets this sign-in no further: it wants a two-factor code first, or the workspace does not accept how
+ * the user signed in or the network they are on.
+ */
+export type Gate = { why: "code" } | { why: "method" | "network"; message: string };
 
-/** Hears that the server wants a two-factor code for this sign-in before it answers, until the returned function is called. */
-export function onCodeNeeded(fn: () => void): () => void {
-  codeNeeded.addEventListener("needed", fn);
-  return () => codeNeeded.removeEventListener("needed", fn);
+const GATES: Record<string, Gate["why"]> = {
+  "urn:locksmith:problem:second-step-required": "code",
+  "urn:locksmith:problem:sign-in-method-not-allowed": "method",
+  "urn:locksmith:problem:network-not-allowed": "network",
+};
+const listeners = new Set<(gate: Gate) => void>();
+
+/** Hears of a gate until the returned function is called. */
+export function onGate(fn: (gate: Gate) => void): () => void {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
+
+function gateOf(body: string): Gate | undefined {
+  try {
+    const p = JSON.parse(body) as { type?: string; detail?: string; title?: string };
+    const why = GATES[p.type ?? ""];
+    return why && { why, message: p.detail ?? p.title ?? "" };
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -78,7 +98,8 @@ export const api = createLocksmith({
       path: r.url.slice(ORIGIN.length),
       body,
     });
-    if (a.status === 403 && a.body.includes(SECOND_STEP)) codeNeeded.dispatchEvent(new Event("needed"));
+    const gate = a.status === 403 && gateOf(a.body);
+    if (gate) listeners.forEach((fn) => fn(gate));
     return new Response(a.body || null, { status: a.status, headers: { "content-type": "application/json" } });
   },
 });

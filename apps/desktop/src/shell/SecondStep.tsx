@@ -5,13 +5,25 @@ import { Field, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Spinner } from "@locksmith-hq/ui/spinner";
-import { messageOf, signOut } from "../lib/bridge";
+import type { Session } from "../lib/bridge";
 import { useCode } from "../lib/code";
 import { EntryCard } from "./EntryCard";
+import { Others, SignOut } from "./ways-out";
+
+interface Props {
+  session: Session;
+  /** Another workspace was opened, which may want no code. */
+  onSession: (s: Session) => void;
+  /** Read what was refused again. */
+  onEntered: () => void;
+}
 
 /** The whole window while the server wants a two-factor code for this sign-in: right after it, or when one ran out. */
-export function SecondStep({ onEntered }: { onEntered: () => void }) {
-  const { app, email, code, setCode, busy, error, submit, start, sendAgain } = useCode({ onEntered, signIn: true });
+export function SecondStep({ session, onSession, onEntered }: Props) {
+  const { app, own, email, code, setCode, busy, error, submit, start, sendAgain } = useCode({
+    onEntered,
+    signIn: true,
+  });
   const [failed, setFailed] = useState("");
   const problem = failed || error;
   if (app === undefined && !problem) return <Loader fill label="Loading your workspace" />;
@@ -66,18 +78,19 @@ export function SecondStep({ onEntered }: { onEntered: () => void }) {
               Send another code
             </Button>
           )}
-          <Button
-            type="button"
-            variant="link"
-            onClick={() => {
-              setFailed("");
-              signOut().catch((e: unknown) => setFailed(messageOf(e)));
-            }}
-          >
-            Sign out
-          </Button>
+          <SignOut variant="link" onFail={setFailed} />
         </div>
       </form>
+      {!own && (
+        <p className="text-sm text-muted-foreground">
+          No code? An owner or admin of the workspace can give you a sign-in pass. Then{" "}
+          <Button type="button" variant="link" className="h-auto p-0" onClick={onEntered}>
+            try again
+          </Button>
+          .
+        </p>
+      )}
+      <Others session={session} onSession={onSession} />
     </EntryCard>
   );
 }

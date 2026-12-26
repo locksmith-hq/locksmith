@@ -7,6 +7,7 @@ import { Loader } from "@locksmith-hq/ui/loader";
 import { api, chooseWorkspace, messageOf, type Session } from "../lib/bridge";
 import { useRead } from "../lib/read";
 import { Choice, Problem, Selector, Tile } from "./Selector";
+import { SignOut } from "./ways-out";
 
 const read = async () => unwrap(await api.GET("/v1/orgs", { params: { query: { limit: 100 } } })).items;
 
@@ -15,11 +16,20 @@ interface Props {
   onDone: (s: Session) => void;
 }
 
-/** Picks the workspace for a new sign-in: the first one, which the workspace menu can change. Nothing to ask. */
+/** The workspace whose single sign-on the user came through, as in the console, or else their first one. */
+async function readFirst() {
+  const mine = await read();
+  if (mine.length < 2) return { id: mine[0]?.id };
+  const me = await api.GET("/v1/me").then(unwrap, () => undefined);
+  return { id: (mine.find((w) => w.id === me?.single_sign_on_workspace) ?? mine[0])?.id };
+}
+
+/** Picks the workspace for a new sign-in: one the workspace menu can change. Nothing to ask. */
 export function FirstWorkspace({ onDone }: { onDone: Props["onDone"] }) {
-  const { data, error, again } = useRead(read, []);
+  const { data, error, again } = useRead(readFirst, []);
   const [failed, setFailed] = useState("");
-  const first = data?.[0]?.id;
+  const [stuck, setStuck] = useState("");
+  const first = data?.id;
   const choose = useCallback(() => {
     if (!first) return;
     setFailed("");
@@ -36,12 +46,15 @@ export function FirstWorkspace({ onDone }: { onDone: Props["onDone"] }) {
           kind="error"
           title={problem ? "Your workspace did not open" : "No workspace"}
           action={
-            <Button type="button" onClick={failed ? choose : again}>
-              Try again
-            </Button>
+            <div className="flex justify-center gap-2.5">
+              <Button type="button" onClick={failed ? choose : again}>
+                Try again
+              </Button>
+              <SignOut variant="outline" onFail={setStuck} />
+            </div>
           }
         >
-          {problem || "Create a workspace in the console, or ask to be invited to one."}
+          {stuck || problem || "Create a workspace in the console, or ask to be invited to one."}
         </EmptyState>
       </main>
     );

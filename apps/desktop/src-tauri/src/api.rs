@@ -5,6 +5,7 @@
 //! click (approving a call, moving a key) is not here: `presence` and `findings` do it in Rust through [`send`].
 
 use crate::error::{Kind, Result, err};
+use crate::http::Http;
 use crate::session::{Pass, Session};
 use serde::Serialize;
 use std::io::Read;
@@ -70,49 +71,57 @@ fn allowed(method: &str, path: &str) -> Option<String> {
     })
 }
 
+/// One request with the sign-in `pass`.
+pub fn request(
+    http: &Http,
+    pass: &Pass,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Result<Answer> {
+    let method = reqwest::Method::from_bytes(method.as_bytes())
+        .map_err(|_| err(Kind::BadRequest, "Unknown request."))?;
+    let mut req = http
+        .0
+        .request(method, format!("{}{path}", pass.server))
+        .headers(pass.headers()?)
+        .header("accept", "application/json");
+    // Who the user is and which workspaces they have must be readable after they lost the one shown.
+    let own = matches!(path.split('?').next(), Some("/v1/me" | "/v1/orgs"));
+    if let Some(w) = pass.workspace.as_ref().filter(|_| !own) {
+        req = req.header("x-locksmith-org", w);
+    }
+    req = req.header(
+        "x-amz-content-sha256",
+        crate::http::body_hash(body.unwrap_or_default()),
+    );
+    if let Some(b) = body {
+        req = req
+            .header("content-type", "application/json")
+            .body(b.to_owned());
+    }
+    let offline = |_| {
+        err(
+            Kind::Unavailable,
+            format!("Could not reach Locksmith at {}.", pass.server),
+        )
+    };
+    let resp = req.send().map_err(offline)?;
+    let status = resp.status().as_u16();
+    let mut text = String::new();
+    resp.take(MAX_ANSWER)
+        .read_to_string(&mut text)
+        .map_err(|_| err(Kind::Unavailable, "Locksmith's answer could not be read."))?;
+    Ok(Answer { status, body: text })
+}
+
 /// One request as the signed-in user. For the parts of the app written in Rust; `path` is theirs, not the window's.
 /// An access token the server refuses is renewed once.
 pub fn send(session: &Session, method: &str, path: &str, body: Option<&str>) -> Result<Answer> {
-    let http = crate::http::Http::new()?;
-    let once = |pass: &Pass| -> Result<Answer> {
-        let method = reqwest::Method::from_bytes(method.as_bytes())
-            .map_err(|_| err(Kind::BadRequest, "Unknown request."))?;
-        let mut req = http
-            .0
-            .request(method, format!("{}{path}", pass.server))
-            .headers(pass.headers()?)
-            .header("accept", "application/json");
-        // Who the user is and which workspaces they have must be readable after they lost the one shown.
-        let own = matches!(path.split('?').next(), Some("/v1/me" | "/v1/orgs"));
-        if let Some(w) = pass.workspace.as_ref().filter(|_| !own) {
-            req = req.header("x-locksmith-org", w);
-        }
-        req = req.header(
-            "x-amz-content-sha256",
-            crate::http::body_hash(body.unwrap_or_default()),
-        );
-        if let Some(b) = body {
-            req = req
-                .header("content-type", "application/json")
-                .body(b.to_owned());
-        }
-        let offline = |_| {
-            err(
-                Kind::Unavailable,
-                format!("Could not reach Locksmith at {}.", pass.server),
-            )
-        };
-        let resp = req.send().map_err(offline)?;
-        let status = resp.status().as_u16();
-        let mut text = String::new();
-        resp.take(MAX_ANSWER)
-            .read_to_string(&mut text)
-            .map_err(|_| err(Kind::Unavailable, "Locksmith's answer could not be read."))?;
-        Ok(Answer { status, body: text })
-    };
-    let first = once(&session.pass(false)?)?;
+    let http = Http::api()?;
+    let first = request(&http, &session.pass(false)?, method, path, body)?;
     if first.status == 401 {
-        return once(&session.pass(true)?);
+        return request(&http, &session.pass(true)?, method, path, body);
     }
     Ok(first)
 }

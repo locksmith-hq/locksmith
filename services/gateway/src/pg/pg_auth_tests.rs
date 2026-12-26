@@ -62,6 +62,7 @@ fn pg(name: &str, secret_id: Uuid, host: &str, allow_private: bool) -> PgBinding
         database: "app".to_owned(),
         tls: PgTls::Require,
         allow_private_hosts: allow_private,
+        read_only: false,
     }
 }
 
@@ -278,6 +279,10 @@ impl Harness {
                 pg("nogrant", NOGRANT, "db.test", true),
                 pg("nowhere", NOWHERE, "nowhere.test", true),
                 pg("nomaterial", NOMATERIAL, "db.test", true),
+                PgBinding {
+                    read_only: true,
+                    ..pg("reports", APP, "db.test", true)
+                },
             ],
             git_bindings: Vec::new(),
             mcp_upstreams: Vec::new(),
@@ -718,6 +723,14 @@ async fn pg_auth_newer_protocol_is_negotiated_down_to_3_0() {
     );
     let params = h.upstream.params.lock().unwrap().clone().unwrap();
     assert!(params.is_empty(), "`_pq_.` options are not forwarded");
+}
+
+#[tokio::test]
+async fn a_database_that_agents_only_read_starts_read_only() {
+    let h = Harness::start().await;
+    h.login("reports", &h.valid_token()).await;
+    let params = h.upstream.params.lock().unwrap().clone().unwrap();
+    assert_eq!(params["default_transaction_read_only"], "on");
 }
 
 /// TLS, startup and a valid token; returns the open stream after the upstream's `AuthenticationOk`.

@@ -12,6 +12,7 @@ import {
   domainMark,
   faviconUrl,
   fieldsOf,
+  fromDatabaseUrl,
   guessFor,
   hostOf,
   nameFromHost,
@@ -509,4 +510,46 @@ test("an SSH server's fields go to the API and back, and each wrong one says so"
     expect(Object.keys(problems({ ...f, host })), host).toEqual(["host"]);
   const secret = "-----BEGIN OPENSSH PRIVATE KEY-----";
   expect(problems({ ...f, hostKey: secret }).hostKey).toContain("private key");
+});
+
+test("a database's fields go to the API and back, and each wrong one says so", () => {
+  const f = {
+    ...blankFields("sec_1"),
+    kind: "pg" as const,
+    name: "shop",
+    host: " DB.example.com ",
+    port: "6432",
+    login: "agent_read",
+    database: "shop",
+  };
+  expect(problems(f)).toEqual({});
+  const spec = {
+    secret_id: "sec_1",
+    host: "db.example.com",
+    port: 6432,
+    user: "agent_read",
+    database: "shop",
+    tls: "verify-full",
+    read_only: true,
+  };
+  expect(specOf(f)).toEqual(spec);
+  const b = { id: "b", kind: "pg" as const, name: "shop", spec };
+  expect(specOf(fieldsOf(b))).toEqual(spec);
+  const open = { ...b, spec: { ...spec, tls: "require", read_only: false } };
+  expect(specOf(fieldsOf(open))).toEqual(open.spec);
+  expect(targetOf(b)).toBe("agent_read@db.example.com:6432/shop");
+  expect([usageOf(b), usageOf(open)]).toEqual(["shop as agent_read, read only", "shop as agent_read, read and write"]);
+  expect(domainOf(b).label).toBe("db.example.com");
+  const wrong = { host: "db/shop", port: "0", login: " ", database: "a\nb" };
+  expect(Object.keys(problems({ ...f, ...wrong })).sort()).toEqual(["database", "host", "login", "port"]);
+});
+
+test("a connection URL is taken apart, and anything else is refused", () => {
+  expect(fromDatabaseUrl("postgres://app:p%40ss@db.example.com/shop")).toEqual({
+    fields: { host: "db.example.com", port: "5432", login: "app", database: "shop" },
+    password: "p@ss",
+  });
+  expect(fromDatabaseUrl("postgresql://app@db:443")?.fields).toMatchObject({ port: "443", database: "app" });
+  for (const wrong of ["", "db.example.com", "mysql://a:b@c/d", "postgres://", "postgres://a:%zz@db/x"])
+    expect(fromDatabaseUrl(wrong), wrong).toBeNull();
 });

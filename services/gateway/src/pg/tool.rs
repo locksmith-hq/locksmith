@@ -68,6 +68,8 @@ struct Args {
 /// Why there is no answer.
 enum Failure {
     Denied(Denied),
+    /// The database is saved as one that agents only read.
+    ReadOnly,
     /// The password is too short to be found in an answer.
     ShortPassword,
     NotRecorded,
@@ -156,6 +158,9 @@ async fn run(
         .await
         .map_err(|_| Failure::Denied(Denied::Unreachable))?
         .map_err(Failure::Denied)?;
+    if args.write && session.binding.read_only {
+        return Err(Failure::ReadOnly);
+    }
     if session.password.expose().len() < MIN_ENCODED_LEN {
         return Err(Failure::ShortPassword);
     }
@@ -261,6 +266,12 @@ fn refusal(code: &str, status: u16, message: &str) -> CallToolResult {
 fn failed(failure: Failure) -> CallToolResult {
     let (code, status, message) = match failure {
         Failure::Denied(d) => return denied(d),
+        Failure::ReadOnly => (
+            "read_only_database",
+            403,
+            "This database is saved in Locksmith as one that agents only read, so nothing was run. Send the query \
+             without write, or tell your user that a change needs another database entry.",
+        ),
         Failure::ShortPassword => (
             "secret_too_short",
             409,

@@ -36,7 +36,7 @@ import { localDateTime } from "./time";
 
 type State = AgentApproval["state"];
 const STATE: Record<State, string> = {
-  open: "Waiting",
+  open: "Pending approval",
   approved: "Approved",
   denied: "Denied",
   expired: "Not answered",
@@ -280,7 +280,7 @@ export function Approvals({
               />
             </InputGroup>
             <Dropdown aria-label="State" value={state} onChange={(v) => setState(v as State | "all")}>
-              <Option value="open">Waiting</Option>
+              <Option value="open">Pending approval</Option>
               <Option value="approved">Approved</Option>
               <Option value="denied">Denied</Option>
               <Option value="expired">Not answered</Option>

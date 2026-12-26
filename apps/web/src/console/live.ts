@@ -1119,7 +1119,7 @@ export const remote = {
    * server and user it is for. Without the binding the key would be of no use, so it is deleted again if that fails.
    * `waits`: changes need approval here, so the key has no value until someone approves it.
    */
-  async addSshServer(project: string, env: string, name: string, file: string, binding: NewGatewayBinding) {
+  async addWithBinding(project: string, env: string, name: string, file: string, binding: NewGatewayBinding) {
     let waits = false;
     let secretId: string | undefined;
     try {

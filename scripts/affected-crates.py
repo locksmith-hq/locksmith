@@ -15,7 +15,7 @@ import json, os, re, subprocess, sys
 IGNORE = re.compile(
     r"^(apps/(web|site|docs|keycloak-theme|desktop)/|design-system/|packages/"
     r"|tests/(kit/(?!oracle\.py$)|adversarial/(?!gateway/residuals\.toml$))"
-    r"|tests/playwright/.*\.(tsx?|md|json)$|docs/.*\.(md|html|svg|png|txt)$|[^/]+\.md$"
+    r"|tests/playwright/.*\.(tsx?|md|json)$|docs/.*\.(md|html|svg|png|txt)$|(apps/)?[^/]+\.md$"
     r"|\.(claude|changeset|githooks)/|\.github/(?!workflows/ci\.yml$)"
     r"|infra/(docker|helm)/|infra/README\.md$|infra/compose/(?![^/]+\.b64$)|integrations/README\.md$"
     r"|scripts/(?!(apt-install\.sh|affected-crates\.py|coverage\.py|coverage\.toml|junit-annotate\.py)$)"

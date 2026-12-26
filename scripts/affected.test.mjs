@@ -50,6 +50,7 @@ const same = (what, got, want) => {
 const EXPECTED = {
   // Nothing but the hygiene job.
   "README.md": "",
+  "apps/AGENTS.md": "",
   "docs/architecture.html": "",
   "docs/architecture-undrawn.txt": "",
   ".claude/skills/run-e2e/SKILL.md": "",

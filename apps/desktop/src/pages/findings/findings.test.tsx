@@ -241,6 +241,9 @@ test("each type of finding has its own icon, and each family its own color", () 
     "github-token": GitBranch,
     "hard-coded-secret": LockKeyhole,
     "stripe-live-key": KeyRound,
+    "1password-secret-key": KeyRound,
+    "sendbird-access-token": KeyRound,
+    "cratesio-api-key": GitBranch,
   };
   expect(Object.keys(icons).map((rule) => lookOf(rule).icon)).toEqual(Object.values(icons));
   const families = [

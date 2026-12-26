@@ -1,6 +1,4 @@
-// The two-factor code the server asks for before some approvals (a delete in production, say). Rust sends and checks it.
-import { useCallback, useEffect, useState, type SubmitEvent } from "react";
-import { unwrap } from "@locksmith/sdk";
+// The two-factor code the server asks for before some approvals (a delete in production, say).
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import {
@@ -13,7 +11,7 @@ import {
 } from "@locksmith-hq/ui/dialog";
 import { Field, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
-import { api, call, messageOf } from "../../lib/bridge";
+import { useCode } from "../../lib/code";
 
 interface Props {
   /** The request the code is for. */
@@ -23,36 +21,7 @@ interface Props {
 }
 
 export function Code({ what, onEntered, onClose }: Props) {
-  /** Whether the codes come from an authenticator app; undefined until the server said. */
-  const [app, setApp] = useState<boolean>();
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
-
-  const run = useCallback((work: () => Promise<void>) => {
-    setBusy(true);
-    setError("");
-    work()
-      .catch((e: unknown) => setError(messageOf(e)))
-      .finally(() => setBusy(false));
-  }, []);
-  const send = useCallback(() => call<void>("plugin:presence|send_code"), []);
-  useEffect(
-    () =>
-      run(async () => {
-        const { authenticator } = unwrap(await api.GET("/v1/me/sign-in-code"));
-        setApp(authenticator);
-        if (!authenticator) await send();
-      }),
-    [run, send],
-  );
-  const submit = (e: SubmitEvent) => {
-    e.preventDefault();
-    run(async () => {
-      await call<void>("plugin:presence|enter_code", { code: code.trim() });
-      onEntered();
-    });
-  };
+  const { app, code, setCode, busy, error, submit, sendAgain } = useCode({ onEntered });
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -88,7 +57,7 @@ export function Code({ what, onEntered, onClose }: Props) {
           </div>
           <DialogFooter>
             {app === false && (
-              <Button type="button" variant="outline" disabled={busy} onClick={() => run(send)}>
+              <Button type="button" variant="outline" disabled={busy} onClick={sendAgain}>
                 Send another code
               </Button>
             )}

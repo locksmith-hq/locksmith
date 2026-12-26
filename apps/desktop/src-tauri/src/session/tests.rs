@@ -226,7 +226,9 @@ fn signs_in_with_only_the_servers_address() {
     let session = Session::new(mem.clone());
     assert!(!session.view().unwrap().signed_in);
     let browser = back("code=the-code&state={state}");
-    let view = session.sign_in_within(&server.url, &browser, SOON).unwrap();
+    let view = session
+        .sign_in_within(&server.url, None, &browser, SOON)
+        .unwrap();
     assert_eq!(
         serde_json::to_value(&view).unwrap(),
         serde_json::json!({"signed_in": true, "server": server.url, "workspace": null})
@@ -256,7 +258,9 @@ fn the_server_can_name_the_apps_client() {
     server.answer("/config.json", &[(200, &config.to_string())]);
     let session = Session::new(Mem::default());
     let browser = back("code=c&state={state}");
-    session.sign_in_within(&server.url, &browser, SOON).unwrap();
+    session
+        .sign_in_within(&server.url, None, &browser, SOON)
+        .unwrap();
     let page = browser.1.lock().unwrap().clone().unwrap();
     assert!(page.query().unwrap().contains("client_id=7abc"));
     assert!(server.last("/token").contains("client_id=7abc"));
@@ -284,7 +288,7 @@ fn a_refused_or_forged_answer_signs_nobody_in() {
     ] {
         let session = Session::new(Mem::default());
         let e = session
-            .sign_in_within(&server.url, &back(query), SOON)
+            .sign_in_within(&server.url, None, &back(query), SOON)
             .unwrap_err();
         assert_eq!(e.kind, kind, "{query}");
         assert!(!session.view().unwrap().signed_in);
@@ -302,7 +306,7 @@ fn a_browser_that_never_comes_back_times_out() {
     }
     let server = Server::start();
     let e = Session::new(Mem::default())
-        .sign_in_within(&server.url, &Closed, Duration::from_millis(100))
+        .sign_in_within(&server.url, None, &Closed, Duration::from_millis(100))
         .unwrap_err();
     assert_eq!(e.kind, Kind::Unavailable);
 }
@@ -322,13 +326,15 @@ fn a_cancelled_sign_in_stops_at_once_and_a_new_one_works() {
     let browser = Cancels(session.clone());
     let started = Instant::now();
     let e = session
-        .sign_in_within(&server.url, &browser, SOON)
+        .sign_in_within(&server.url, None, &browser, SOON)
         .unwrap_err();
     assert_eq!(e.kind, Kind::Denied);
     assert!(started.elapsed() < SOON);
     assert!(!session.view().unwrap().signed_in);
     let again = back("code=c0de&state={state}");
-    let view = session.sign_in_within(&server.url, &again, SOON).unwrap();
+    let view = session
+        .sign_in_within(&server.url, None, &again, SOON)
+        .unwrap();
     assert!(view.signed_in);
 }
 
@@ -428,7 +434,9 @@ fn the_workspace_is_kept_over_a_restart_and_a_new_sign_in() {
     let again = Session::new(mem);
     assert_eq!(again.view().unwrap().workspace.as_deref(), Some("org_1"));
     let browser = back("code=c&state={state}");
-    let view = again.sign_in_within(&server.url, &browser, SOON).unwrap();
+    let view = again
+        .sign_in_within(&server.url, None, &browser, SOON)
+        .unwrap();
     assert_eq!(view.workspace.as_deref(), Some("org_1"));
     let nobody = Session::new(Mem::default());
     assert_eq!(
@@ -455,5 +463,74 @@ fn the_address_the_settings_came_from_is_kept_beside_the_apis() {
         let pass = session.pass(false).unwrap();
         assert_eq!(pass.console, api.url);
         assert_eq!(pass.server, api.url);
+    }
+}
+
+#[test]
+fn the_browser_goes_straight_to_the_way_the_user_chose() {
+    const SSO: &str = "/v1/sso/discover";
+    let server = Server::start();
+    let session = Session::new(Mem::default());
+    let sso = Way::Sso("dana@acme.example".into());
+    server.answer(SSO, &[(200, r#"{"connection":"c0ffee"}"#)]);
+    for (way, want) in [
+        (Way::Github, vec![("kc_idp_hint", "github")]),
+        (Way::Google, vec![("kc_idp_hint", "google")]),
+        (
+            sso.clone(),
+            vec![
+                ("kc_idp_hint", "c0ffee"),
+                ("login_hint", "dana@acme.example"),
+            ],
+        ),
+    ] {
+        let browser = back("code=c&state={state}");
+        session
+            .sign_in_within(&server.url, Some(&way), &browser, SOON)
+            .unwrap();
+        let page = browser.1.lock().unwrap().clone().unwrap();
+        let q: HashMap<_, _> = page.query_pairs().into_owned().collect();
+        for (name, value) in want {
+            assert_eq!(q[name], value);
+        }
+    }
+    assert!(
+        server
+            .last(SSO)
+            .ends_with(r#"{"email":"dana@acme.example"}"#)
+    );
+
+    // The hosted service names them its own way.
+    let mut about = server.about();
+    about.issuer = "https://cognito-idp.eu-west-1.amazonaws.com/pool".into();
+    let http = Http::new().unwrap();
+    for (way, name) in [
+        (Way::Github, "GitHub"),
+        (Way::Google, "Google"),
+        (sso, "c0ffee"),
+    ] {
+        let first = hints(&http, &about, &way).unwrap().remove(0);
+        assert_eq!(first, ("identity_provider", name.to_owned()));
+    }
+}
+
+#[test]
+fn an_address_without_single_sign_on_opens_no_browser() {
+    let server = Server::start();
+    let session = Session::new(Mem::default());
+    let way = Way::Sso("dana@acme.example".into());
+    for (status, body, says) in [
+        (200, r#"{"connection":null}"#, "isn't set up"),
+        (400, "{}", "isn't set up"),
+        (404, "<html>", "isn't set up"),
+        (500, "{}", "Try again"),
+    ] {
+        server.answer("/v1/sso/discover", &[(status, body)]);
+        let browser = back("code=c&state={state}");
+        let e = session
+            .sign_in_within(&server.url, Some(&way), &browser, SOON)
+            .unwrap_err();
+        assert!(e.message.contains(says), "{status}: {}", e.message);
+        assert!(browser.1.lock().unwrap().is_none());
     }
 }

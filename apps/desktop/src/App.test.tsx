@@ -32,6 +32,9 @@ let calls: [string, unknown][];
 /** The browser never answers a sign-in. */
 let waits: boolean;
 let managed: string | null;
+/** The two-factor code the server waits for; null when it wants none. */
+let wants: string | null;
+let status: { proven: boolean; authenticator: boolean; can_send: boolean } & Record<string, unknown>;
 let stop: (why: unknown) => void;
 
 beforeEach(() => {
@@ -45,6 +48,8 @@ beforeEach(() => {
   refuse = {};
   waits = false;
   managed = null;
+  wants = null;
+  status = { proven: false, authenticator: false, can_send: true, email_hint: "d•••@acme.example" };
   calls = [];
   mockApp((command, args) => {
     calls.push([command, args]);
@@ -58,6 +63,13 @@ beforeEach(() => {
       void emit("signed-out");
     }
     if (command === "choose_workspace") session = { ...session, workspace: a.id! };
+    if (command === "plugin:presence|enter_code") {
+      if (a.code !== wants) throw { kind: "bad_request", message: "That code is not right." };
+      wants = null;
+    }
+    if (command === "api" && a.path === "/v1/me/sign-in-code") return { status: 200, body: JSON.stringify(status) };
+    if (command === "api" && wants && a.path !== "/v1/me")
+      return { status: 403, body: JSON.stringify({ type: "urn:locksmith:problem:second-step-required" }) };
     if (command === "plugin:findings|found") return { at: 0, files: 0, left_out: [], findings: [] };
     if (command === "api" && a.path === "/v1/orgs/current/icon")
       return { status: 200, body: JSON.stringify({ icon: session.workspace === "org_a" ? PICTURE : null }) };
@@ -86,9 +98,9 @@ afterEach(async () => {
 test("signs in to Locksmith Cloud with one click, and opens the first workspace by itself", async () => {
   session = OUT;
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
-  expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com" }]);
+  expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com", way: "google" }]);
   expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]);
 });
 
@@ -104,7 +116,28 @@ test("signs in to a self-hosted server with only its address, and can go back to
   await userEvent.type(screen.getByLabelText(/Server address/), "locksmith.example.com");
   await userEvent.click(go);
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
-  expect(calls).toContainEqual(["sign_in", { server: "locksmith.example.com" }]);
+  expect(calls).toContainEqual(["sign_in", { server: "locksmith.example.com", way: null }]);
+});
+
+test("offers the console's other ways to sign in, and finds the company's single sign-on by email", async () => {
+  session = OUT;
+  refuse.sign_in = "Single sign-on isn't set up for this address.";
+  render(<App />);
+  for (const [name, way] of [
+    ["GitHub", "github"],
+    ["email", null],
+  ] as const) {
+    await userEvent.click(await screen.findByRole("button", { name: `Continue with ${name}` }));
+    expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com", way }]);
+  }
+  await userEvent.click(await screen.findByRole("button", { name: "Continue with SSO" }));
+  await userEvent.type(screen.getByLabelText(/Organization email/), "dana@acme.example{Enter}");
+  expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com", way: { sso: "dana@acme.example" } }]);
+  expect(await screen.findByText(/isn't set up/)).toBeVisible();
+  expect(screen.getByLabelText(/Organization email/)).toHaveValue("dana@acme.example"); // to correct a typo
+  await userEvent.click(screen.getByRole("button", { name: "Other ways to sign in" }));
+  expect(screen.getByRole("button", { name: "Continue with Google" })).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("a server the company set is shown and leaves nothing to choose", async () => {
@@ -114,7 +147,7 @@ test("a server the company set is shown and leaves nothing to choose", async () 
   expect(await screen.findByText("locksmith.acme.example")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Use a self-hosted server" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
-  await waitFor(() => expect(calls).toContainEqual(["sign_in", { server: managed }]));
+  await waitFor(() => expect(calls).toContainEqual(["sign_in", { server: managed, way: null }]));
 });
 
 test("a company server that cannot be read stops the sign-in until it can", async () => {
@@ -122,10 +155,10 @@ test("a company server that cannot be read stops the sign-in until it can", asyn
   refuse["plugin:settings|managed_server"] = "Ask your IT team.";
   render(<App />);
   expect(await screen.findByText("Ask your IT team.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Continue in browser" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Continue/ })).toBeNull();
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect(await screen.findByRole("button", { name: "Continue in browser" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeEnabled();
   expect(screen.queryByText("Ask your IT team.")).toBeNull();
 });
 
@@ -133,10 +166,10 @@ test("a sign-in left in the browser can be cancelled", async () => {
   session = OUT;
   waits = true;
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
   expect(await screen.findByRole("button", { name: /Finish in your browser$/ })).toBeDisabled();
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(await screen.findByRole("button", { name: "Continue in browser" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeEnabled();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -144,9 +177,9 @@ test("says why a sign-in failed and lets the user try again", async () => {
   session = OUT;
   refuse.sign_in = "Sign-in was cancelled in the browser.";
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
   expect(await screen.findByText("Sign-in was cancelled in the browser.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Continue in browser" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Continue with Google" })).toBeEnabled();
 });
 
 test("a sign-in that cannot be read is an error with a way to try again", async () => {
@@ -314,7 +347,7 @@ test("the user menu signs out, and says why when it cannot", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("The keychain is locked.");
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
-  expect(await screen.findByRole("heading", { name: "Sign in" })).toBeVisible();
+  expect(await screen.findByRole("region", { name: "Sign in" })).toBeVisible();
 });
 
 test("signing out in Settings goes back to the sign-in page, and a failure says why", async () => {
@@ -326,7 +359,7 @@ test("signing out in Settings goes back to the sign-in page, and a failure says 
   expect(await screen.findByText("The keychain is locked.")).toBeVisible();
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
-  expect(await screen.findByRole("heading", { name: "Sign in" })).toBeVisible();
+  expect(await screen.findByRole("region", { name: "Sign in" })).toBeVisible();
 });
 
 test("a request goes to Rust as a path, never with a token or an address", async () => {
@@ -362,4 +395,63 @@ test("a read runs again for its own topics, on open and on focus, and keeps the 
   fail = true;
   await tell("live", []);
   expect(await screen.findByText("4 No connection")).toBeVisible();
+});
+
+const sent = () => calls.filter(([c]) => c === "plugin:presence|send_code").length;
+const codeField = () => screen.findByRole("textbox", { name: /Code/ });
+
+test("a sign-in that needs a two-factor code asks for the emailed one, then opens the workspace", async () => {
+  session = OUT;
+  wants = "042917";
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
+  const field = await codeField();
+  expect(screen.getByText("d•••@acme.example")).toBeVisible();
+  await userEvent.type(field, "111111{Enter}");
+  expect(await screen.findByText("That code is not right.")).toBeVisible();
+  // Coming back from the mail app neither sends another code nor empties the field.
+  act(() => void window.dispatchEvent(new Event("focus")));
+  expect(field).toHaveValue("111111");
+  expect(sent()).toBe(1);
+  await userEvent.click(screen.getByRole("button", { name: "Send another code" }));
+  expect(sent()).toBe(2);
+  await userEvent.clear(field);
+  await userEvent.type(field, " 042917{Enter}");
+  expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]);
+});
+
+test("the open window asks for a code when the last one ran out, and none is emailed to an authenticator app", async () => {
+  wants = "042917";
+  status.authenticator = true;
+  render(<App />);
+  await userEvent.type(await codeField(), "042917{Enter}");
+  expect(screen.queryByRole("button", { name: "Send another code" })).toBeNull();
+  expect(await workspaceMenu()).toHaveTextContent("Acme");
+  expect(sent()).toBe(0);
+});
+
+test("a code that still works is not sent again", async () => {
+  wants = "042917";
+  status.code_expires_at = new Date(Date.now() + 300_000).toISOString();
+  render(<App />);
+  await codeField();
+  expect(sent()).toBe(0);
+});
+
+test("a server that cannot send email says so, and the user can try again or sign out", async () => {
+  wants = "042917";
+  status.can_send = false;
+  render(<App />);
+  expect(await screen.findByText(/cannot send email/)).toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  status.can_send = true;
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await codeField();
+  refuse.sign_out = "The keychain is locked.";
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByText("The keychain is locked.")).toBeVisible();
+  refuse = {};
+  await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeVisible();
 });

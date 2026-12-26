@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { unwrap } from "@locksmith/sdk";
 import { Power, Settings } from "lucide-react";
-import { AppearanceToggle, useAppearance } from "@locksmith-hq/ui/appearance";
+import { AppearanceToggle } from "@locksmith-hq/ui/appearance";
 import { PictureAvatar } from "@locksmith-hq/ui/avatar-upload";
 import { Badge } from "@locksmith-hq/ui/badge";
+import { useSharedAppearance } from "../lib/appearance";
 import { api, call, messageOf, signOut } from "../lib/bridge";
 import { useRead } from "../lib/read";
 import { Choice, Problem, Selector, Tile } from "./Selector";
@@ -26,7 +27,7 @@ interface Props {
 
 /** The signed-in user, at the foot of the sidebar. Works before the profile is read, so signing out always can. */
 export function UserMenu({ workspace, current, openSettings }: Props) {
-  const [appearance, setAppearance] = useAppearance({ storageKey: "locksmith.appearance" });
+  const [appearance, setAppearance] = useSharedAppearance();
   const { data: me } = useRead(async () => unwrap(await api.GET("/v1/me")), []);
   const [failed, setFailed] = useState("");
   const name = me?.display_name || me?.email || "Your account";

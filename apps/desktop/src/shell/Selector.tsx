@@ -34,7 +34,7 @@ export function Selector({ title, summary, current, className = "", align = "sta
       <PopoverContent
         align={align}
         aria-label={title}
-        className="w-auto min-w-[max(250px,var(--radix-popover-trigger-width))] gap-1 p-2"
+        className="max-h-(--radix-popover-content-available-height) w-auto min-w-[max(250px,var(--radix-popover-trigger-width))] gap-1 p-2"
       >
         {children(() => setOpen(false))}
       </PopoverContent>
@@ -48,7 +48,7 @@ export function Choice({ className = "", ...props }: ComponentProps<typeof Butto
     <Button
       type="button"
       variant="ghost"
-      className={`h-auto min-h-[42px] w-full justify-start gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-semibold aria-[current=true]:bg-muted ${className}`}
+      className={`h-auto min-h-[42px] w-full shrink-0 justify-start gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-semibold aria-[current=true]:bg-muted ${className}`}
       {...props}
     />
   );

@@ -211,6 +211,20 @@ test("a self-hosted server on Free names no plan, and a user without a name is t
   expect(menu).not.toHaveTextContent("Free");
 });
 
+test("the appearance is one choice, in Settings and in the user menu", async () => {
+  render(<App />);
+  const menu = await userMenu();
+  await tell("open-page", "settings");
+  const inSettings = within(screen.getByRole("main"));
+  await userEvent.click(inSettings.getByRole("radio", { name: "Dark" }));
+  await userEvent.click(menu);
+  const inMenu = within(await screen.findByRole("dialog"));
+  expect(inMenu.getByRole("radio", { name: "Dark" })).toBeChecked();
+  await userEvent.click(inMenu.getByRole("radio", { name: "System" }));
+  await userEvent.keyboard("{Escape}");
+  expect(await inSettings.findByRole("radio", { name: "System" })).toBeChecked();
+});
+
 test("the user menu signs out, and says why when it cannot", async () => {
   render(<App />);
   await userEvent.click(await userMenu());

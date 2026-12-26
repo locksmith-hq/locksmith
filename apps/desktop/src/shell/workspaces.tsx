@@ -92,30 +92,33 @@ export function WorkspaceSwitcher({ session, onDone }: Props) {
     >
       {(shut) => (
         <>
-          {data.map((w) => (
-            <Choice
-              key={w.id}
-              aria-current={w === open || undefined}
-              onClick={() => {
-                if (w === open) return shut();
-                setFailed("");
-                chooseWorkspace(w.id).then(
-                  (s) => {
-                    shut();
-                    onDone(s);
-                  },
-                  (e: unknown) => setFailed(messageOf(e)),
-                );
-              }}
-            >
-              <Tile>{face(w)}</Tile>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate">{w.name}</span>
-                <small className="block text-[11.5px] font-medium text-muted-foreground">{roleName(w.role)}</small>
-              </span>
-              {w === open && <Check className="size-4 text-(--brand-text)" />}
-            </Choice>
-          ))}
+          {/* A long list scrolls; the error stays in sight under it. */}
+          <div className="flex min-h-0 flex-col gap-1 overflow-y-auto">
+            {data.map((w) => (
+              <Choice
+                key={w.id}
+                aria-current={w === open || undefined}
+                onClick={() => {
+                  if (w === open) return shut();
+                  setFailed("");
+                  chooseWorkspace(w.id).then(
+                    (s) => {
+                      shut();
+                      onDone(s);
+                    },
+                    (e: unknown) => setFailed(messageOf(e)),
+                  );
+                }}
+              >
+                <Tile>{face(w)}</Tile>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{w.name}</span>
+                  <small className="block text-[11.5px] font-medium text-muted-foreground">{roleName(w.role)}</small>
+                </span>
+                {w === open && <Check className="size-4 text-(--brand-text)" />}
+              </Choice>
+            ))}
+          </div>
           <Problem>{failed}</Problem>
         </>
       )}

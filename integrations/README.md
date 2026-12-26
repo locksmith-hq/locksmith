@@ -5,7 +5,7 @@ Thin agent, IDE and CI plugins. They call `smith hook` or `locksmith-mcp` and co
 Language rule: TypeScript/JavaScript only, managed with npm. Decisions about secrets, policy or licensing belong in Rust, not here.
 
 Hook config files here (`claude-code/hooks/hooks.json`, `cursor/hooks.json`, `codex/config.toml`, plus the MCP snippets `claude-code/.mcp.json`, `cursor/mcp.json`, `generic-mcp/mcp.json`, and the Gemini CLI, Copilot, Windsurf, Cline, OpenCode and Kiro files listed below)
-are generated from `crates/ls-agents/src/lib.rs`; a unit test fails on drift. Regenerate with
+are generated from `crates/ls-agents`; a unit test fails on drift. Regenerate with
 `UPDATE_INTEGRATIONS=1 cargo test -p ls-agents`.
 
 ## Agent policy (human-owned)

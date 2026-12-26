@@ -1,8 +1,13 @@
 use super::*;
-use crate::ALL;
+use crate::agents::codex_hash;
+use serde_json::json;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::fs::symlink;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 /// A home folder of its own, deleted at the end, with the two programs in a folder whose name
 /// needs quoting. `smith` answers like the real one: Cline's reply says whether to go on.
@@ -109,13 +114,13 @@ fn every_agent_gets_a_hook_and_a_server_once() {
         changed.dedup();
         assert_eq!(changed.len(), want, "{a:?} {changed:?}");
         for e in a.events() {
-            let hook = fs::read_to_string(lab.home.hooks(a)).unwrap();
+            let hook = fs::read_to_string((a.spec().user.hooks)(&lab.home)).unwrap();
             assert!(
                 hook.contains(&format!("smith hook {} {e}", a.id())),
                 "{a:?}"
             );
         }
-        let (file, _) = &lab.home.mcp(a)[0];
+        let (file, _) = &(a.spec().user.mcp)(&lab.home)[0];
         let mcp = fs::read_to_string(file).unwrap();
         assert!(
             mcp.contains("locksmith-mcp") && mcp.contains(a.id()),
@@ -347,7 +352,7 @@ fn the_hook_runs_smith_and_steps_aside_when_it_is_gone() {
 #[test]
 fn a_cline_hook_that_was_there_still_answers() {
     let lab = Lab::new();
-    let hook = lab.home.hooks(Agent::Cline);
+    let hook = (Agent::Cline.spec().user.hooks)(&lab.home);
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     let theirs = r#"in=$(cat); case $in in *theirs*) echo '{"cancel":true,"by":"them"}';; *) echo '{"cancel":false,"by":"them"}';; esac"#;
     script(&hook, theirs);
@@ -355,28 +360,28 @@ fn a_cline_hook_that_was_there_still_answers() {
     assert_eq!(lab.set_up(Agent::Cline).failed, []);
     assert!(!lab.set_up(Agent::Cline).changed.contains(&hook));
 
-    let run = |input: &str| sh(&quote(hook.to_str().unwrap()), input).1;
+    let run = |input: &str| sh(&format!("'{}'", hook.display()), input).1;
     assert_eq!(run("a secret"), r#"{"cancel":true}"#);
     assert_eq!(run("theirs"), r#"{"cancel":true,"by":"them"}"#);
     assert_eq!(run("fine"), r#"{"cancel":false,"by":"them"}"#);
 
     remove(&lab.home, Agent::Cline);
     assert_eq!(fs::read_to_string(&hook).unwrap(), before);
-    assert!(!with_suffix(&hook, BEFORE).exists());
+    assert!(!with_suffix(&hook, ".before-locksmith").exists());
 }
 
 #[test]
 fn a_cline_hook_in_front_of_ours_is_not_wrapped_again() {
     let lab = Lab::new();
     lab.set_up(Agent::Cline);
-    let hook = lab.home.hooks(Agent::Cline);
+    let hook = (Agent::Cline.spec().user.hooks)(&lab.home);
     fs::rename(&hook, with_suffix(&hook, ".before-another-tool")).unwrap();
     script(&hook, "\"$0.before-another-tool\"");
     let r = lab.set_up(Agent::Cline);
     assert_eq!((r.changed, r.failed), (vec![], vec![]));
     // Two strangers' scripts: nothing is overwritten.
     fs::remove_file(with_suffix(&hook, ".before-another-tool")).unwrap();
-    script(&with_suffix(&hook, BEFORE), "echo first");
+    script(&with_suffix(&hook, ".before-locksmith"), "echo first");
     assert_eq!(lab.set_up(Agent::Cline).failed.len(), 1);
     assert!(fs::read_to_string(&hook).unwrap().contains("another-tool"));
 }
@@ -435,7 +440,11 @@ fn opencode_and_vs_code_files() {
     assert!(t.contains("// mine") && t.contains("\"servers\""), "{t}");
     assert!(!lab.home.dir.join(".config/opencode/opencode.json").exists());
 
-    let code = lab.home.vscode();
+    let code = lab.home.dir.join(if cfg!(target_os = "macos") {
+        "Library/Application Support/Code/User"
+    } else {
+        ".config/Code/User"
+    });
     fs::create_dir_all(&code).unwrap();
     lab.set_up(Agent::Copilot);
     let t = fs::read_to_string(code.join("mcp.json")).unwrap();
@@ -511,7 +520,7 @@ fn codex_asks_for_a_review_until_the_user_approved_this_very_hook() {
         let c = format!(
             "[ -x '/opt/Locksmith/'smith ] || {{ exit 0; }}; '/opt/Locksmith/'smith hook codex {event}"
         );
-        json_entry(Agent::Codex, event, &c)
+        (Agent::Codex.spec().hooks.entry)(event, &c)
     };
     assert_eq!(
         codex_hash("pre_tool_use", &group("PreToolUse")),
@@ -529,7 +538,7 @@ fn codex_asks_for_a_review_until_the_user_approved_this_very_hook() {
     );
     assert_eq!(lab.set_up(Agent::Codex).notes, [Note::ReviewInAgent]);
     let hooks = lab.json(".codex/hooks.json");
-    let file = lab.home.hooks(Agent::Codex);
+    let file = (Agent::Codex.spec().user.hooks)(&lab.home);
     let mut config = lab.text(".codex/config.toml");
     for (event, snake, at) in [
         ("PreToolUse", "pre_tool_use", 1),

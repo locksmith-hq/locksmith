@@ -308,6 +308,31 @@ fn a_browser_that_never_comes_back_times_out() {
 }
 
 #[test]
+fn a_cancelled_sign_in_stops_at_once_and_a_new_one_works() {
+    /// The user cancels in the app once the browser is open.
+    struct Cancels(Arc<Session>);
+    impl Browser for Cancels {
+        fn open(&self, _: &str) -> Result<()> {
+            self.0.cancel_sign_in();
+            Ok(())
+        }
+    }
+    let server = Server::start();
+    let session = Arc::new(Session::new(Mem::default()));
+    let browser = Cancels(session.clone());
+    let started = Instant::now();
+    let e = session
+        .sign_in_within(&server.url, &browser, SOON)
+        .unwrap_err();
+    assert_eq!(e.kind, Kind::Denied);
+    assert!(started.elapsed() < SOON);
+    assert!(!session.view().unwrap().signed_in);
+    let again = back("code=c0de&state={state}");
+    let view = session.sign_in_within(&server.url, &again, SOON).unwrap();
+    assert!(view.signed_in);
+}
+
+#[test]
 fn an_address_must_be_a_locksmith_server_over_https() {
     assert_eq!(
         address("locksmith.example.com").unwrap(),

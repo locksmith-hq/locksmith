@@ -7,7 +7,7 @@
 //! access token lives in memory only and is renewed when it is about to end. Tokens are held in `secrecy` types, never
 //! logged, never in an error, and never handed to the window: commands answer [`View`].
 
-use crate::error::{Kind, Result, err, signed_out};
+use crate::error::{Error, Kind, Result, err, signed_out};
 use crate::http::Http;
 use oauth2::basic::{BasicClient, BasicTokenResponse};
 use oauth2::{
@@ -19,6 +19,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use url::Url;
@@ -207,6 +208,8 @@ impl Pass {
 pub struct Session {
     store: Box<dyn Store>,
     held: Mutex<Held>,
+    /// Which sign-in counts. A newer one or a cancel moves it on, and the older one stops.
+    attempt: AtomicU64,
 }
 
 impl Session {
@@ -214,6 +217,7 @@ impl Session {
         Self {
             store: Box::new(store),
             held: Mutex::default(),
+            attempt: AtomicU64::new(0),
         }
     }
 
@@ -265,17 +269,24 @@ impl Session {
         self.sign_in_within(address, browser, SIGN_IN_TIMEOUT)
     }
 
+    /// Stops the sign-in that waits for the browser. What the browser still sends is not used.
+    pub fn cancel_sign_in(&self) {
+        self.attempt.fetch_add(1, Ordering::SeqCst);
+    }
+
     fn sign_in_within(
         &self,
         address: &str,
         browser: &dyn Browser,
         timeout: Duration,
     ) -> Result<View> {
+        let mine = self.attempt.fetch_add(1, Ordering::SeqCst) + 1;
+        let stopped = || self.attempt.load(Ordering::SeqCst) != mine;
         let http = Http::new()?;
         let mut about = settings(&http, address)?;
         let found = discover(&http, &about.issuer)?;
         // The lock is not held while the user is in the browser: the window still asks for the session.
-        let answer = authorize(&http, &found, &about, browser, timeout)?;
+        let answer = authorize(&http, &found, &about, browser, timeout, &stopped)?;
         let refresh = answer.refresh_token().ok_or_else(|| {
             err(
                 Kind::Unavailable,
@@ -283,6 +294,9 @@ impl Session {
             )
         })?;
         let mut held = self.held();
+        if stopped() {
+            return Err(cancelled());
+        }
         // Signing in again to the same server keeps the workspace.
         if let Ok(Some(old)) = self.about(&mut held)
             && old.server == about.server
@@ -496,6 +510,7 @@ fn authorize(
     about: &About,
     browser: &dyn Browser,
     timeout: Duration,
+    stopped: &dyn Fn() -> bool,
 ) -> Result<BasicTokenResponse> {
     let no_port = |_| err(Kind::Unavailable, "Could not open a port for the sign-in.");
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(no_port)?;
@@ -515,9 +530,12 @@ fn authorize(
         req = req.add_extra_param("resource", r);
     }
     let (page, state) = req.url();
+    if stopped() {
+        return Err(cancelled());
+    }
     browser.open(page.as_str())?;
 
-    let code = match await_callback(&listener, timeout)? {
+    let code = match await_callback(&listener, timeout, stopped)? {
         // Checked before the code is used.
         Callback::Code { code, state: got } if got == *state.secret() => code,
         Callback::Code { .. } => {
@@ -527,7 +545,7 @@ fn authorize(
             ));
         }
         Callback::Failed { denied: true } => {
-            return Err(err(Kind::Denied, "The sign-in was cancelled."));
+            return Err(cancelled());
         }
         Callback::Failed { .. } => {
             return Err(err(
@@ -544,6 +562,10 @@ fn authorize(
         req = req.add_extra_param("resource", r);
     }
     req.request(http).map_err(|_| no_issuer())
+}
+
+fn cancelled() -> Error {
+    err(Kind::Denied, "The sign-in was cancelled.")
 }
 
 /// The redirect back to the loopback listener. No Debug: it holds the code.
@@ -590,11 +612,18 @@ fn respond(stream: &mut TcpStream, status: &str, text: &str) {
 }
 
 /// Waits for the redirect, answering unrelated requests with 404.
-fn await_callback(listener: &TcpListener, timeout: Duration) -> Result<Callback> {
+fn await_callback(
+    listener: &TcpListener,
+    timeout: Duration,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Callback> {
     let failed = |_| err(Kind::Unavailable, "The sign-in did not finish. Try again.");
     listener.set_nonblocking(true).map_err(failed)?;
     let deadline = Instant::now() + timeout;
     loop {
+        if stopped() {
+            return Err(cancelled());
+        }
         match listener.accept() {
             Ok((mut stream, _)) => {
                 let _ = stream.set_nonblocking(false);

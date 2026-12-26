@@ -29,6 +29,9 @@ let agents: object[] | null;
 /** A command that answers with an error, by name. */
 let refuse: Record<string, string>;
 let calls: [string, unknown][];
+/** The browser never answers a sign-in. */
+let waits: boolean;
+let stop: (why: unknown) => void;
 
 beforeEach(() => {
   session = IN;
@@ -39,9 +42,12 @@ beforeEach(() => {
   computer = "Dana's MacBook Pro";
   agents = null;
   refuse = {};
+  waits = false;
   calls = [];
   mockApp((command, args) => {
     calls.push([command, args]);
+    if (command === "sign_in" && waits) return new Promise((_, no) => (stop = no));
+    if (command === "cancel_sign_in") return stop({ kind: "denied", message: "The sign-in was cancelled." });
     if (refuse[command]) throw { kind: "unavailable", message: refuse[command] };
     const a = args as Record<string, string>;
     if (command === "sign_in") session = { signed_in: true, server: a.server!, workspace: null };
@@ -77,7 +83,7 @@ afterEach(async () => {
 test("signs in to Locksmith Cloud with one click, and opens the first workspace by itself", async () => {
   session = OUT;
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Continue to Locksmith Cloud" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   expect(calls).toContainEqual(["sign_in", { server: "app.withlocksmith.com" }]);
   expect(calls).toContainEqual(["choose_workspace", { id: "org_a" }]);
@@ -96,6 +102,19 @@ test("signs in to a self-hosted server with only its address, and can go back to
   await userEvent.click(go);
   expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   expect(calls).toContainEqual(["sign_in", { server: "locksmith.example.com" }]);
+});
+
+test("a sign-in left in the browser can be cancelled, to sign in somewhere else", async () => {
+  session = OUT;
+  waits = true;
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Continue to Locksmith Cloud" }));
+  expect(await screen.findByRole("button", { name: /Finish in your browser$/ })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(await screen.findByRole("button", { name: "Continue to Locksmith Cloud" })).toBeEnabled();
+  expect(screen.queryByRole("alert")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Use a self-hosted server" }));
+  expect(screen.getByLabelText(/Server address/)).toBeVisible();
 });
 
 test("says why a sign-in failed and lets the user try again", async () => {

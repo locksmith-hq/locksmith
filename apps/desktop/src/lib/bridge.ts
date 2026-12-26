@@ -43,6 +43,8 @@ export function on<T>(event: string, fn: (payload: T) => void): () => void {
 
 export const session = () => call<Session>("session");
 export const signIn = (server: string) => call<Session>("sign_in", { server });
+/** Stops a sign-in that waits for the browser: its `signIn` fails. */
+export const cancelSignIn = () => call<void>("cancel_sign_in");
 export const signOut = () => call<Session>("sign_out");
 export const chooseWorkspace = (id: string) => call<Session>("choose_workspace", { id });
 

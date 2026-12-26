@@ -1,4 +1,4 @@
-import { useState, type SubmitEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
@@ -6,7 +6,7 @@ import { Field, FieldLabel } from "@locksmith-hq/ui/field";
 import { Input } from "@locksmith-hq/ui/input";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
-import { messageOf, signIn, type Session } from "../lib/bridge";
+import { cancelSignIn, messageOf, signIn, type Session } from "../lib/bridge";
 
 /** Where Locksmith Cloud is. */
 const CLOUD = "app.withlocksmith.com";
@@ -20,13 +20,15 @@ export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
   const [server, setServer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const cancelled = useRef(false);
 
   const submit = (e: SubmitEvent) => {
     e.preventDefault();
     setBusy(true);
+    cancelled.current = false;
     setError("");
     signIn(own ? server : CLOUD)
-      .then(onDone, (x: unknown) => setError(messageOf(x)))
+      .then(onDone, (x: unknown) => !cancelled.current && setError(messageOf(x)))
       .finally(() => setBusy(false));
   };
 
@@ -59,19 +61,23 @@ export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
         )}
         <Button type="submit" disabled={busy || (own && !server.trim())}>
           {busy ? <Spinner /> : <ArrowUpRight />}
-          {busy ? "Finish in your browser" : "Continue in browser"}
+          {busy ? "Finish in your browser" : own ? "Continue in browser" : "Continue to Locksmith Cloud"}
         </Button>
         <Button
           type="button"
           variant="link"
           className="self-center"
-          disabled={busy}
           onClick={() => {
+            if (busy) {
+              cancelled.current = true;
+              void cancelSignIn().catch((x: unknown) => setError(messageOf(x)));
+              return;
+            }
             setOwn(!own);
             setError("");
           }}
         >
-          {own ? "Use Locksmith Cloud" : "Use a self-hosted server"}
+          {busy ? "Cancel" : own ? "Use Locksmith Cloud" : "Use a self-hosted server"}
         </Button>
       </form>
     </main>

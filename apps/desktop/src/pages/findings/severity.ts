@@ -1,11 +1,25 @@
 import type { Finding } from "./store";
 
+// The kit's pill has no purple tone.
+const PURPLE =
+  "border-(--agent-border)! bg-(--agent-weak)! text-(--agent-text)! before:bg-(--agent)! before:shadow-[0_0_0_3px_var(--agent-border)]!";
+
 /** How bad it is when somebody else has the key, by what it opens. The worst first. */
 const SEVERITIES = [
-  { name: "Critical", tone: "danger", why: "it opens a cloud account, a database, payments or other keys" },
-  { name: "High", tone: "warning", why: "it opens a service, code or packages" },
-  { name: "Medium", tone: undefined, why: "it can only send messages, or its name does not say what it opens" },
-  { name: "Low", tone: undefined, why: "an ID, a public key or a test key opens little by itself" },
+  {
+    name: "Critical",
+    tone: undefined,
+    look: PURPLE,
+    why: "it opens a cloud account, a database, payments or other keys",
+  },
+  { name: "High", tone: "danger", look: undefined, why: "it opens a service, code or packages" },
+  {
+    name: "Medium",
+    tone: "warning",
+    look: undefined,
+    why: "it can only send messages, or its name does not say what it opens",
+  },
+  { name: "Low", tone: undefined, look: undefined, why: "an ID, a public key or a test key opens little by itself" },
 ] as const;
 
 type Severity = (typeof SEVERITIES)[number];

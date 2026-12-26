@@ -105,7 +105,9 @@ export function Page() {
           {bySeverity(report.findings).map(({ severity, findings }) => (
             <section key={severity.name} aria-label={severity.name}>
               <h2 className="mb-2.5 flex items-center gap-2 text-sm text-muted-foreground">
-                <Pill tone={severity.tone}>{severity.name}</Pill>
+                <Pill tone={severity.tone} className={severity.look}>
+                  {severity.name}
+                </Pill>
                 {findings.length}
               </h2>
               <Accordion type="multiple" asChild>

@@ -259,7 +259,7 @@ export function Approvals({
         ? `Approved ${what}`
         : a.state === "open"
           ? `Approval recorded: ${what} has ${progress(a)}`
-          : `Refused ${what}`,
+          : `Declined ${what}`,
     );
   };
   return (
@@ -671,7 +671,7 @@ function Decide({
   return (
     <Modal onClose={onClose}>
       <ModalHeader icon={agentMark(a)} iconTone="plain">
-        <ModalTitle>{approve ? words.approve(a.agent_name) : `Refuse ${a.agent_name}'s ${words.thing}?`}</ModalTitle>
+        <ModalTitle>{approve ? words.approve(a.agent_name) : `Decline ${a.agent_name}'s ${words.thing}?`}</ModalTitle>
         <ModalDescription className="font-mono">{callLine(a)}</ModalDescription>
       </ModalHeader>
       <ModalBody className="grid gap-4">

@@ -1,8 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import type { AgentApproval } from "@locksmith/control-plane-client";
 import { Approvals, callLine, matching, moreLine, passLine } from "./Approvals";
 import { refreshNow } from "./live-updates";
+
+const send = vi.hoisted(() => vi.fn());
+vi.mock("./live", async (original) => ({ ...(await original<typeof import("./live")>()), send }));
 
 const row = (over: Partial<AgentApproval> = {}): AgentApproval => ({
   id: "apv_abcdefghij1234",
@@ -65,18 +68,29 @@ test("the window shows a server for an agent identity and a bot for a user's age
   }
 });
 
-test("a call an owner's or admin's limit holds can only be refused by the agent's own user", async () => {
+test("a call an owner's or admin's limit holds can only be declined by the agent's own user", async () => {
   render(<Approvals say={vi.fn()} load={async () => [row({ can_approve: false })]} />);
   await waitFor(() => expect(screen.getByText(/An owner or admin set this limit/)).toBeTruthy());
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   expect(screen.getByRole("button", { name: "Decline" })).toBeTruthy();
 });
 
-test("a call sent to chosen approvers says so to the agent's own user, who can still refuse it", async () => {
+test("a call sent to chosen approvers says so to the agent's own user, who can still decline it", async () => {
   render(<Approvals say={vi.fn()} load={async () => [row({ can_approve: false, chosen_approvers: true })]} />);
   await waitFor(() => expect(screen.getByText(/This environment's approvers, or an owner or admin/)).toBeTruthy());
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   expect(screen.getByRole("button", { name: "Decline" })).toBeTruthy();
+});
+
+test("declining a call uses one name from the button to the message", async () => {
+  send.mockResolvedValueOnce(row({ state: "denied" }));
+  const say = vi.fn();
+  render(<Approvals say={say} load={async () => [row()]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Decline" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("Decline billing-bot's call?")).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Decline" }));
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Declined billing-bot's call"));
 });
 
 test("a call that needs several approvals says how many it has, and is approved once", async () => {

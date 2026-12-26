@@ -1298,7 +1298,7 @@ function SessionList({ say }: { say: PageProps["say"] }) {
   };
   const deny = (r: Req) => {
     set((x) => ({ ...x, reqs: x.reqs.map((q) => (q.id === r.id ? { ...q, status: "denied", by: ME } : q)) }));
-    say(`Denied ${r.who}'s request`);
+    say(`Declined ${r.who}'s request`);
   };
   return (
     <section>
@@ -1341,12 +1341,12 @@ function SessionList({ say }: { say: PageProps["say"] }) {
                     <TableCell className="num">
                       {r.status === "denied" ? (
                         <>
-                          <span className="text-muted-foreground">Denied by {r.by}</span>{" "}
+                          <span className="text-muted-foreground">Declined by {r.by}</span>{" "}
                           <Button
                             variant="ghost"
                             size="sm"
                             type="button"
-                            aria-label={`Clear ${r.who}'s denied request`}
+                            aria-label={`Clear ${r.who}'s declined request`}
                             onClick={() => set((x) => ({ ...x, reqs: x.reqs.filter((q) => q.id !== r.id) }))}
                           >
                             Clear
@@ -1372,10 +1372,10 @@ function SessionList({ say }: { say: PageProps["say"] }) {
                             size="sm"
                             className="text-(--destructive-text)"
                             type="button"
-                            aria-label={`Deny ${r.who}'s request`}
+                            aria-label={`Decline ${r.who}'s request`}
                             onClick={() => deny(r)}
                           >
-                            Deny
+                            Decline
                           </Button>
                         </>
                       )}

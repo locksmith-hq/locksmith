@@ -175,6 +175,10 @@ export function SignIn({
 }) {
   const invitedEmail = invite?.email;
   const providers = auth.providers ?? ["github", "google", "email"];
+  // Email is a small choice under the big buttons (owner, 2026-12-26). It stays a big button where it is the only
+  // provider, as on a self-hosted install: single sign-on beside it may not be set up.
+  const smallEmail = providers.includes("email") && providers.length > 1;
+  const bigProviders = smallEmail ? providers.filter((p) => p !== "email") : providers;
   const [sso, setSso] = useState(false);
   const purpose = linkPurpose(location.hash);
   // An invite the workspace takes only through single sign-on offers just that (self-host trial 18).
@@ -231,7 +235,7 @@ export function SignIn({
                 Create an account
               </Button>
             )}
-            {(ssoOnly ? [] : providers).map((p, i) => (
+            {(ssoOnly ? [] : bigProviders).map((p, i) => (
               <Button
                 key={p}
                 variant={i === 0 && !linkFirst ? "default" : "outline"}
@@ -252,6 +256,16 @@ export function SignIn({
               >
                 <Building2 aria-hidden="true" />
                 Continue with SSO
+              </Button>
+            )}
+            {smallEmail && !ssoOnly && (
+              <Button
+                variant="link"
+                size="sm"
+                className="self-center text-xs font-normal text-muted-foreground"
+                onClick={() => void auth.signIn("email", invitedEmail)}
+              >
+                {CHOICES.email}
               </Button>
             )}
           </section>

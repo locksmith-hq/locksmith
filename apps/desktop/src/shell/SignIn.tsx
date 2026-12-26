@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type SubmitEvent } from "react";
-import { ArrowUpRight, Building2, Mail } from "lucide-react";
+import { ArrowUpRight, Building2 } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Field, FieldLabel } from "@locksmith-hq/ui/field";
@@ -170,8 +170,17 @@ export function SignIn({ onDone }: { onDone: (s: Session) => void }) {
         <section aria-label="Sign in" className="flex w-full flex-col gap-2.5">
           {choice(<GitHubMark />, "Continue with GitHub", () => go(CLOUD, "github"), true)}
           {choice(<GoogleG />, "Continue with Google", () => go(CLOUD, "google"))}
-          {choice(<Mail />, "Continue with email", () => go(CLOUD))}
           {choice(<Building2 />, "Continue with SSO", () => show("sso"))}
+          {/* Email is a small choice under the big buttons, as on the console's sign-in page. */}
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="self-center text-xs font-normal text-muted-foreground"
+            onClick={() => go(CLOUD)}
+          >
+            Continue with email
+          </Button>
         </section>
         <Button type="button" variant="link" onClick={() => show("server")}>
           Use a self-hosted server

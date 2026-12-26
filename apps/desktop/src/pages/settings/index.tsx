@@ -7,6 +7,7 @@ import { SettingRow } from "@locksmith-hq/ui/setting-row";
 import { Switch } from "@locksmith-hq/ui/switch";
 import { api, call, messageOf, session, signOut } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
+import { Plan } from "./Plan";
 
 export const useCount = (): number | undefined => undefined;
 
@@ -36,6 +37,7 @@ export function Page() {
           Sign out
         </Button>
       </SettingRow>
+      <Plan onError={setError} />
       <SettingRow title="Open at login" about="Starts in the menu bar when you sign in to this computer.">
         <Switch
           aria-label="Open at login"

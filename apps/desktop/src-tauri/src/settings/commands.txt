@@ -1,3 +1,5 @@
 # The commands of this part, one per line; `build.rs` lets the window call them.
 starts_at_login
 set_starts_at_login
+has_billing
+open_billing

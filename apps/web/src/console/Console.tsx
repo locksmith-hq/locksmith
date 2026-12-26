@@ -219,6 +219,7 @@ const Settings = whenShown(() => import("./Settings").then((m) => m.Settings));
 const MyApiKeys = whenShown(() => import("./ApiKeys").then((m) => m.MyApiKeys));
 const WorkspaceApiKeys = whenShown(() => import("./ApiKeys").then((m) => m.WorkspaceApiKeys));
 const ExportRequest = whenShown(() => import("./ExportRequest").then((m) => m.ExportRequest));
+const WorkspaceLink = whenShown(() => import("./WorkspaceLink").then((m) => m.WorkspaceLink));
 const Diagnostics = whenShown(() => import("./Diagnostics").then((m) => m.Diagnostics));
 const AgentKey = whenShown(() => import("./NewAgent").then((m) => m.AgentKey));
 const NewAgent = whenShown(() => import("./NewAgent").then((m) => m.NewAgent));
@@ -1774,6 +1775,8 @@ export function Console() {
                       <Diagnostics say={say} />
                     ) : page === "export" && route[1] && route[2] ? (
                       <ExportRequest org={route[1]} id={route[2]} workspace={ws.name} />
+                    ) : page === "workspace" && route[1] && route[2] ? (
+                      <WorkspaceLink org={route[1]} page={route.slice(2)} />
                     ) : page === "members" && route[1] === "user" ? (
                       <UserPage
                         key={route[2] ?? ""}

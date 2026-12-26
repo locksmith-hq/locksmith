@@ -33,11 +33,13 @@ pub enum Fate {
     NeedsOwner,
     /// This install's own workspace, which cannot be deleted, and the user is its last owner.
     Install,
+    /// The user is its only member, and this build does not let it be deleted now ([`Workspace::reason`]).
+    Kept,
 }
 
 impl Fate {
     pub fn blocks(self) -> bool {
-        matches!(self, Self::NeedsOwner | Self::Install)
+        matches!(self, Self::NeedsOwner | Self::Install | Self::Kept)
     }
 }
 
@@ -48,6 +50,8 @@ pub struct Workspace {
     pub public_id: String,
     pub name: String,
     pub fate: Fate,
+    /// Why it cannot be deleted now, with [`Fate::Kept`].
+    pub reason: Option<String>,
     /// Members other than the user.
     pub others: i64,
     pub secrets: i64,
@@ -92,9 +96,17 @@ pub async fn workspaces(
         .fetch_one(&mut *c)
         .await?;
         let last_owner = owner && other_owners == 0;
+        let mut reason = None;
         let fate = match (others, last_owner) {
             (_, true) if install == Some(id) => Fate::Install,
-            (0, _) if install != Some(id) => Fate::Deleted,
+            (0, _) if install != Some(id) => {
+                reason = deletion_blocked(c).await?;
+                if reason.is_some() {
+                    Fate::Kept
+                } else {
+                    Fate::Deleted
+                }
+            }
             (_, true) => Fate::NeedsOwner,
             _ => Fate::Left,
         };
@@ -103,6 +115,7 @@ pub async fn workspaces(
             public_id,
             name,
             fate,
+            reason,
             others,
             secrets,
         });
@@ -160,16 +173,25 @@ pub async fn schedule(
             "You are the last owner of this Locksmith. Make someone else an owner first.",
         ));
     }
-    let blocking: Vec<&str> = workspaces
+    let ownerless: Vec<&str> = workspaces
         .iter()
-        .filter(|w| w.fate.blocks())
+        .filter(|w| w.fate == Fate::NeedsOwner)
         .map(|w| w.name.as_str())
         .collect();
-    if !blocking.is_empty() {
-        return Err(ApiError::conflict(format!(
+    let mut stops = Vec::new();
+    if !ownerless.is_empty() {
+        stops.push(format!(
             "You are the last owner of {}. Make someone else an owner there, or delete the workspace, first.",
-            blocking.join(", ")
-        )));
+            ownerless.join(", ")
+        ));
+    }
+    stops.extend(
+        workspaces
+            .iter()
+            .filter_map(|w| Some(format!("{}: {}", w.name, w.reason.as_deref()?))),
+    );
+    if !stops.is_empty() {
+        return Err(ApiError::conflict(stops.join(" ")));
     }
     let principals: Vec<String> = sql::query_scalar(
         "SELECT issuer || '|' || subject FROM user_identities WHERE user_id = $1",
@@ -281,20 +303,24 @@ async fn leave(
     .await
 }
 
+/// Why the build does not let the bound workspace be deleted now, if so (`workspace_deletion_blocked()`, migration 0192).
+async fn deletion_blocked(c: &mut PgConnection) -> Result<Option<String>, ApiError> {
+    Ok(sql::query_scalar("SELECT workspace_deletion_blocked()")
+        .fetch_one(&mut *c)
+        .await?)
+}
+
 /// Marks the bound workspace deleted by `by`: from now on no request can act in it, and it is erased in
 /// [`UNDO_DAYS`] days. `with_user` is set when it goes with its only member's account. Open invites and MCP clients are
 /// revoked, because they are accepted or used without binding the workspace first. `409` when the build says it cannot go
-/// now (`workspace_deletion_blocked()`, migration 0192).
+/// now.
 pub async fn delete_workspace(
     c: &mut PgConnection,
     org_id: Uuid,
     by: Uuid,
     with_user: Option<Uuid>,
 ) -> Result<(), ApiError> {
-    let blocked: Option<String> = sql::query_scalar("SELECT workspace_deletion_blocked()")
-        .fetch_one(&mut *c)
-        .await?;
-    if let Some(why) = blocked {
+    if let Some(why) = deletion_blocked(c).await? {
         return Err(ApiError::conflict(why));
     }
     for statement in [

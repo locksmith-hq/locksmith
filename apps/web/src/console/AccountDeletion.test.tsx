@@ -80,6 +80,20 @@ test("a self-hosted server's only owner can hand it over but not delete it", asy
   expect(await button("Delete account")).toBeDisabled();
 });
 
+test("a workspace that cannot be deleted now says why and stops the deletion", async () => {
+  api.myDeletion.mockResolvedValue({
+    ...mine,
+    workspaces: [
+      { id: "org_9", name: "Acme", outcome: "kept", reason: "Delete X first.", other_members: 0, secret_count: 2 },
+    ],
+  });
+  render(<DeleteAccount say={say} />);
+  expect(await screen.findByText("Delete X first.")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "This workspace must be sorted out first" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Delete workspace" })).toBeNull();
+  expect(await button("Delete account")).toBeDisabled();
+});
+
 test("an account a company manages has no button", async () => {
   api.myDeletion.mockResolvedValue({ ...mine, managed: true });
   render(<DeleteAccount say={say} />);

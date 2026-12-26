@@ -3146,7 +3146,7 @@ export interface paths {
         put?: never;
         /**
          * Delete your account
-         * @description Access ends at once, on every device; the account is erased 30 days later unless the user signs in and undoes it. They leave each workspace that has other members; one that has none is deleted with the account. `409` while they are the last owner of a workspace with other members. `403` for an account a company manages, and for a token that is not the console's. Needs a code entered in the last 10 minutes (`403` step-up-required).
+         * @description Access ends at once, on every device; the account is erased 30 days later unless the user signs in and undoes it. They leave each workspace that has other members; one that has none is deleted with the account. `409` while they are the last owner of a workspace with other members, or while a workspace that would go with the account cannot be deleted. `403` for an account a company manages, and for a token that is not the console's. Needs a code entered in the last 10 minutes (`403` step-up-required).
          */
         post: operations["delete_my_account"];
         /**
@@ -6943,6 +6943,8 @@ export interface components {
              */
             other_members: number;
             outcome: components["schemas"]["WorkspaceFate"];
+            /** @description Why it cannot be deleted now, when `outcome` is `kept`. */
+            reason?: string | null;
             /** Format: int64 */
             secret_count: number;
         };
@@ -12232,7 +12234,7 @@ export interface components {
          * @description What deleting the account does to one workspace.
          * @enum {string}
          */
-        WorkspaceFate: "left" | "deleted" | "needs_owner" | "install";
+        WorkspaceFate: "left" | "deleted" | "needs_owner" | "install" | "kept";
         /** @description The workspace's live holds, oldest first. Empty when nothing is stopped. */
         WorkspaceHolds: {
             items: components["schemas"]["Hold"][];

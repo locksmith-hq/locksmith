@@ -629,9 +629,29 @@ async fn a_workspace_the_build_keeps_is_not_deleted() {
         refused.body["detail"],
         "Unlink its linked workspaces first."
     );
-    delete_account(&w, "alice")
+    let preview = w
+        .as_("alice")
+        .get("/v1/me/deletion")
+        .await
+        .expect(StatusCode::OK);
+    let kept = preview.body["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(kept["outcome"], "kept");
+    assert_eq!(kept["reason"], "Unlink its linked workspaces first.");
+    let refused = delete_account(&w, "alice")
         .await
         .expect(StatusCode::CONFLICT);
+    let named = format!(
+        "{}: Unlink its linked workspaces first.",
+        kept["name"].as_str().unwrap()
+    );
+    let detail = refused.body["detail"].as_str().unwrap();
+    assert!(detail.contains(&named), "{detail}");
     w.as_("alice")
         .org(team)
         .get("/v1/orgs/current")

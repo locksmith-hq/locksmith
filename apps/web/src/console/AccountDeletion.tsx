@@ -39,16 +39,18 @@ const SAMPLE: AccountDeletionView = {
   ],
 };
 
-/** What stands between the user and the deletion: workspaces only they own. */
+/** What stands between the user and the deletion: a workspace only they own, or one that cannot be deleted now. */
 function Blocker({ w }: { w: DeletionWorkspace }) {
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 border-t border-border py-3 first:border-t-0">
       <span className="flex flex-col">
         <span className="font-medium">{w.name}</span>
         <span className="text-muted-foreground text-sm">
-          {w.outcome === "install"
-            ? "This server's workspace, and you are its only owner."
-            : `You are its only owner. ${plural(w.other_members, "other user")} would lose it.`}
+          {w.outcome === "kept"
+            ? w.reason
+            : w.outcome === "install"
+              ? "This server's workspace, and you are its only owner."
+              : `You are its only owner. ${plural(w.other_members, "other user")} would lose it.`}
         </span>
       </span>
       <span className="flex flex-wrap gap-2">
@@ -117,7 +119,8 @@ export function DeleteAccount({ say }: { say: (note: string) => void }) {
   }, [live, load]);
   if (absent) return null;
 
-  const blockers = (it?.workspaces ?? []).filter((w) => w.outcome === "needs_owner" || w.outcome === "install");
+  const blockers = (it?.workspaces ?? []).filter((w) => w.outcome !== "left" && w.outcome !== "deleted");
+  const needsOwner = blockers.every((w) => w.outcome !== "kept");
   const confirm = it?.email ?? "delete my account";
   const remove = async () => {
     setAsking(false); // the code is asked for in a dialog of its own
@@ -153,7 +156,12 @@ export function DeleteAccount({ say }: { say: (note: string) => void }) {
           {blockers.length > 0 && (
             <div className="mt-3">
               <h3 className="text-sm font-semibold">
-                {blockers.length === 1 ? "This workspace needs" : "These workspaces need"} another owner first
+                {blockers.length === 1 ? "This workspace" : "These workspaces"}{" "}
+                {!needsOwner
+                  ? "must be sorted out first"
+                  : blockers.length === 1
+                    ? "needs another owner first"
+                    : "need another owner first"}
               </h3>
               <ul className="mt-1">
                 {blockers.map((w) => (

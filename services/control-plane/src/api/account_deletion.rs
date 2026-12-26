@@ -32,6 +32,8 @@ pub enum WorkspaceFate {
     NeedsOwner,
     /// The workspace of this self-hosted install, which cannot be deleted: the user makes someone else an owner first.
     Install,
+    /// It has no other member, and cannot be deleted now: `reason` says why.
+    Kept,
 }
 
 impl From<Fate> for WorkspaceFate {
@@ -41,6 +43,7 @@ impl From<Fate> for WorkspaceFate {
             Fate::Deleted => Self::Deleted,
             Fate::NeedsOwner => Self::NeedsOwner,
             Fate::Install => Self::Install,
+            Fate::Kept => Self::Kept,
         }
     }
 }
@@ -51,6 +54,9 @@ pub struct DeletionWorkspace {
     pub id: String,
     pub name: String,
     pub outcome: WorkspaceFate,
+    /// Why it cannot be deleted now, when `outcome` is `kept`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// Its members other than the user.
     pub other_members: i64,
     pub secret_count: i64,
@@ -145,6 +151,7 @@ pub async fn get(
                 id: w.public_id,
                 name: w.name,
                 outcome: w.fate.into(),
+                reason: w.reason,
                 other_members: w.others,
                 secret_count: w.secrets,
             })
@@ -158,7 +165,7 @@ pub async fn get(
     operation_id = "delete_my_account",
     tag = "me",
     summary = "Delete your account",
-    description = "Access ends at once, on every device; the account is erased 30 days later unless the user signs in and undoes it. They leave each workspace that has other members; one that has none is deleted with the account. `409` while they are the last owner of a workspace with other members. `403` for an account a company manages, and for a token that is not the console's. Needs a code entered in the last 10 minutes (`403` step-up-required).",
+    description = "Access ends at once, on every device; the account is erased 30 days later unless the user signs in and undoes it. They leave each workspace that has other members; one that has none is deleted with the account. `409` while they are the last owner of a workspace with other members, or while a workspace that would go with the account cannot be deleted. `403` for an account a company manages, and for a token that is not the console's. Needs a code entered in the last 10 minutes (`403` step-up-required).",
     request_body = DeleteAccount,
     responses((status = 200, description = "Waiting to be deleted", body = DeletionScheduled), WriteErrors),
     security(("bearer" = [])),

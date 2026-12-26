@@ -26,6 +26,7 @@ pub mod aws_role;
 mod bindings;
 mod comparison;
 mod console_auth;
+mod database_check;
 pub(crate) mod default_environments;
 mod devices;
 pub mod diagnostics;
@@ -201,6 +202,7 @@ fn router_part_1() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(gateway_bindings::list, gateway_bindings::create))
         .routes(routes!(gateway_bindings::replace, gateway_bindings::delete))
+        .routes(routes!(database_check::test))
         .routes(routes!(gateway_bindings::document))
         .routes(routes!(gateway_bindings::pin))
         .routes(routes!(mcp_servers::catalog))

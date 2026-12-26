@@ -47,7 +47,9 @@ To save a PostgreSQL database:
 1. In the database, create a user for agents with only the rights they need.
 2. In the project's **Secrets**, open the environment and choose **Add database**. A project admin who may manage bindings
    can do this. Enter the address, the database, the user and the password, or paste a `postgresql://` URL.
-3. Give agents access to the secret, as to any other.
+3. Open the new secret and choose **Test user**. Locksmith signs in once and says how many tables the user can read and
+   change, and which rights it has that agents seldom need.
+4. Give agents access to the secret, as to any other.
 
 The password is encrypted in your browser. If it is saved already, alone or inside a `postgresql://` URL such as
 `DATABASE_URL`, add a **PostgreSQL** binding with that secret under **Agent Gateway**, **Bindings** instead. Only the

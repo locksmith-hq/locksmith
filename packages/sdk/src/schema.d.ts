@@ -1949,6 +1949,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/gateway-bindings/{binding_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a database's saved user
+         * @description The gateway signs in as an agent's query would and answers what the user may do. It reads none of your tables and changes nothing. Only for a binding of kind `pg`.
+         */
+        post: operations["test_gateway_binding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/grants": {
         parameters: {
             query?: never;
@@ -6890,6 +6910,30 @@ export interface components {
             secret_id?: string | null;
             /** @description The field itself, for a field that is not secret (a user name, an account id). */
             text?: string | null;
+        };
+        /** @description What the saved user of a database may do, as the database says it. */
+        DatabaseAccount: {
+            /** @description Row-level security does not hold it back. */
+            bypass_rls: boolean;
+            /** @description May make databases. */
+            create_db: boolean;
+            /** @description May make users and change their rights. */
+            create_role: boolean;
+            /**
+             * Format: int64
+             * @description Tables and views it can read, at least one column of each.
+             */
+            readable: number;
+            replication: boolean;
+            /** @description May read or write the server's files or run its programs. */
+            server_files: boolean;
+            /** @description Agents' queries are refused for a superuser. */
+            superuser: boolean;
+            /**
+             * Format: int64
+             * @description Tables and views it can change, or owns.
+             */
+            writable: number;
         };
         DecisionsAnswer: {
             reachable: boolean;
@@ -20805,6 +20849,101 @@ export interface operations {
                 };
             };
             /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    test_gateway_binding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Binding id */
+                binding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the user may do */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseAccount"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The gateway did not get in; the message says what to check */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No gateway answered */
             503: {
                 headers: {
                     [name: string]: unknown;

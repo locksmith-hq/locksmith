@@ -257,6 +257,7 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::BINDING_UPDATED,
             k::BINDING_DELETED,
             k::BINDING_PINNED,
+            k::BINDING_TESTED,
             k::POLICY_CHANGED,
             k::SHARE_CREATED,
             k::SHARE_OPENED,

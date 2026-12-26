@@ -348,6 +348,14 @@ where
                 return ExitCode::FAILURE;
             }
         }
+        // What a saved database's user can do: the gateway signs in and asks the database.
+        match crate::database_check::GatewayDatabaseCheck::new(url, token) {
+            Ok(g) => state = state.with_database_check(Arc::new(g)),
+            Err(e) => {
+                tracing::error!(reason = e.reason(), "invalid gateway configuration");
+                return ExitCode::FAILURE;
+            }
+        }
         // Connect means verified for integrations too: the gateway signs in to the other system before it is saved.
         match crate::integration_check::GatewayIntegrationCheck::new(url, token) {
             Ok(g) => state = state.with_integration_check(Arc::new(g)),

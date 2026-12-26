@@ -65,7 +65,9 @@ import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { decodePart, pageKey, part, projectRoute } from "./page-key";
 import { AddCloudRole, CloudRoleSetup, useCloudRoles } from "./CloudRole";
 import { AddDatabase } from "./Database";
+import { DatabaseOfSecret } from "./DatabaseTest";
 import { AddSshServer } from "./SshServer";
+import { useBindings } from "./pages/bindings-data";
 import { Dashboard } from "./Dashboard";
 import {
   current,
@@ -4396,6 +4398,8 @@ function SecretDetail({
   const shown =
     versions ?? Array.from({ length: s.version }, (_, i) => ({ version: s.version - i, at: i ? null : s.updated }));
   const next = s.version + 1;
+  const [bindings] = useBindings();
+  const database = bindings.find((b) => b.kind === "pg" && b.spec.secret_id === s.id);
   // "Restore this version": the older value comes back as a new version on top; nothing is rewritten.
   const [restoring, setRestoring] = useState<number | null>(null);
   const [restoreBusy, setRestoreBusy] = useState(false);
@@ -4465,6 +4469,7 @@ function SecretDetail({
 
   return (
     <div className="flex flex-col gap-5 bg-muted/40 px-6 py-5">
+      {database && <DatabaseOfSecret b={database} canTest={can("bindings.manage")} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="m-0 text-sm font-semibold">Versions</h3>

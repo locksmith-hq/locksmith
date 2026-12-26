@@ -726,6 +726,30 @@ pub fn binding_changed(
     admin(kind, actor, Target::Org(org_id), attrs)
 }
 
+/// `binding.tested`: the gateway signed in to a database with its saved password. `reason` when it did not get in.
+pub fn binding_tested(
+    actor: Actor,
+    org_id: Uuid,
+    binding_id: Uuid,
+    secret_id: Uuid,
+    reason: Option<ls_audit::Text>,
+) -> Event {
+    let failed = reason.is_some();
+    let mut attrs = Attrs::new()
+        .id(attr::BINDING_ID, binding_id)
+        .id(attr::SECRET_ID, secret_id);
+    if let Some(r) = reason {
+        attrs = attrs.text(attr::REASON, r);
+    }
+    Event {
+        kind: kind::BINDING_TESTED,
+        actor,
+        target: Some(Target::Org(org_id)),
+        outcome: if failed { outcome::ERROR } else { outcome::OK },
+        attrs,
+    }
+}
+
 /// An MCP server change (`mcp.server_added`, `mcp.server_changed`, `mcp.server_removed`,
 /// `mcp.steward_changed`): the org and the server's id. Never its URL, header or template.
 pub fn mcp_server_changed(kind: Code, actor: Actor, org_id: Uuid, server_id: Uuid) -> Event {

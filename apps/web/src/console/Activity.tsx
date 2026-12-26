@@ -228,6 +228,7 @@ const KIND_LABEL: Record<string, string> = {
   "binding.updated": "Binding changed",
   "binding.deleted": "Binding removed",
   "binding.pinned": "Binding set on first use",
+  "binding.tested": "Database user tested",
   "agents.paused": "Agents paused",
   "agents.resumed": "Agents resumed",
   "workspace.held": "Workspace activity paused",

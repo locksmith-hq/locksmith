@@ -18,6 +18,7 @@ pub mod client_product;
 pub mod cluster_rewrap;
 pub mod config;
 pub mod console_sessions;
+pub mod database_check;
 pub mod db;
 pub mod db_roles;
 pub mod delivery;

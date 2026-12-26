@@ -213,6 +213,8 @@ export type AgentProfileList = Json<paths["/v1/agent-profiles"]["get"]["response
 export type AgentProfile = AgentProfileList["items"][number];
 /** One of the org's gateway bindings (GW-1): which secret may go to which upstream. Never a secret value. */
 export type GatewayBinding = Json<paths["/v1/gateway-bindings"]["post"]["responses"][201]>;
+/** What the saved user of a database may do. */
+export type DatabaseAccount = Json<paths["/v1/gateway-bindings/{binding_id}/test"]["post"]["responses"][200]>;
 export type NewGatewayBinding = NonNullable<
   paths["/v1/gateway-bindings"]["post"]["requestBody"]
 >["content"]["application/json"];
@@ -796,6 +798,8 @@ export interface Client {
   createGatewayBinding(body: NewGatewayBinding): Promise<GatewayBinding>;
   replaceGatewayBinding(bindingId: string, body: GatewayBindingUpdate): Promise<GatewayBinding>;
   deleteGatewayBinding(bindingId: string): Promise<void>;
+  /** The gateway signs in to a saved database once and says what its user may do. */
+  testGatewayBinding(bindingId: string): Promise<DatabaseAccount>;
   /** Revoke a client by its row `id` (not the OAuth `client_id`). Idempotent. */
   revokeMcpClient(id: string): Promise<McpClient>;
   /** The apps people authorized on the hub MCP: your own, or everyone's for an owner or admin. */
@@ -1666,6 +1670,8 @@ export function createClient(
         }),
       );
     },
+    testGatewayBinding: (binding_id) =>
+      run(c.POST("/v1/gateway-bindings/{binding_id}/test", { params: { path: { binding_id } } })),
     listMcpClients: () => all((cursor) => run(c.GET("/v1/mcp/clients", { params: { query: q(cursor) } }))),
     listMcpCatalog: async () => (await run(c.GET("/v1/mcp-catalog"))).items,
     listMcpRegistry: (search, cursor) =>

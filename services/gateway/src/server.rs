@@ -424,6 +424,22 @@ pub async fn prepare_with(
         fixed_org: config.bindings.as_ref().map(|b| b.org_id),
         local_test_upstream: false,
     });
+    // A saved database's user: the control plane asks this gateway to sign in and say what it may do.
+    let database_checks = match crate::pg::PgClients::new(shared.internal_hosts.clone()) {
+        Ok(databases) => {
+            crate::pg::account_check::router(crate::pg::account_check::AccountCheckState {
+                control_plane: control_plane.clone(),
+                unwrapper: shared.unwrapper.clone(),
+                databases: Arc::new(databases),
+                fixed_org: config.bindings.as_ref().map(|b| b.org_id),
+                local_test_database: false,
+            })
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "no TLS settings for database connections");
+            return Err(StartFailed);
+        }
+    };
     // Smith MCP's directory: this gateway reads the public MCP Registry for the control plane.
     let mcp_registry = url::Url::parse(crate::mcp_registry::REGISTRY_URL)
         .ok()
@@ -501,6 +517,7 @@ pub async fn prepare_with(
                 .merge(syncs)
                 .merge(deliveries)
                 .merge(mcp_checks)
+                .merge(database_checks)
                 .merge(mcp_registry)
                 .merge(oauth)
                 .merge(github_app_setup)

@@ -131,7 +131,10 @@ pub(crate) async fn credential(
 /// The binding's stored password, decrypted, with the binding's user. The secret may hold a whole connection URL, as
 /// applications keep it (`DATABASE_URL`): its password is used and the rest is not, so the binding alone says where the
 /// gateway signs in.
-async fn stored(decryptor: &Decryptor, binding: &PgBinding) -> Result<Credential, CredentialError> {
+pub(crate) async fn stored(
+    decryptor: &Decryptor,
+    binding: &PgBinding,
+) -> Result<Credential, CredentialError> {
     let password = decryptor
         .decrypt(binding.secret_id, binding.version)
         .await

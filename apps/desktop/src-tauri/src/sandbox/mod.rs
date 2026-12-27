@@ -9,6 +9,7 @@ use ls_agents::computer::sandbox::{self, Secrets};
 use ls_agents::computer::{Home, Note, Report};
 use ls_agents::{Agent, find};
 use serde::{Deserialize, Serialize};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -76,20 +77,32 @@ impl Sandbox {
         }
     }
 
-    fn chosen(&self) -> Choice {
-        std::fs::read(self.dir.join("choice.json"))
-            .ok()
-            .and_then(|t| serde_json::from_slice(&t).ok())
-            .unwrap_or_default()
+    /// Off when there is no choice yet. One that cannot be read is not "off": that would take the sandbox away.
+    fn chosen(&self) -> Result<Choice> {
+        let text = match std::fs::read(self.dir.join("choice.json")) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Choice::default()),
+            read => read.ok(),
+        };
+        text.and_then(|t| serde_json::from_slice(&t).ok())
+            .ok_or_else(|| {
+                err(
+                    Kind::Unavailable,
+                    "Locksmith cannot read whether the agent sandbox is on.",
+                )
+            })
     }
 
     /// Changes the choice, if there is a new one, and brings the settings of the agents in line with it. Also says
     /// whether the window has something new to show.
     fn look(&self, new: Option<Choice>, here: &[Agent]) -> Result<(View, bool)> {
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        // A new choice also replaces one that cannot be read.
         let was = self.chosen();
-        let choice = new.unwrap_or(was);
-        if choice != was {
+        let choice = match new {
+            Some(new) => new,
+            None => was.clone()?,
+        };
+        if was != Ok(choice) {
             // First: were it lost after the change, nobody would take the change back.
             self.save(choice)
                 .map_err(|_| err(Kind::Unavailable, "Locksmith could not save that choice."))?;
@@ -179,7 +192,7 @@ pub fn init() -> TauriPlugin<Wry> {
 
 fn watch(app: &AppHandle, sandbox: &Sandbox) {
     loop {
-        if sandbox.chosen().on
+        if sandbox.chosen().is_ok_and(|c| c.on)
             && let Ok((_, true)) = sandbox.look(None, &here(sandbox.settings.dir()))
         {
             let _ = app.emit("sandbox", ());
@@ -273,6 +286,21 @@ mod tests {
             "{problem}"
         );
         assert!(!problem.contains("private"));
+    }
+
+    #[test]
+    fn a_choice_that_cannot_be_read_leaves_the_sandbox_on() {
+        let dir = Folder::new();
+        let part = part(&dir);
+        part.look(Some(ON), &[CLAUDE]).unwrap();
+        let on = settings(&dir);
+        std::fs::write(dir.0.join("data/choice.json"), "{").unwrap();
+        assert!(part.look(None, &[CLAUDE]).is_err());
+        assert_eq!(settings(&dir), on);
+        // The user's next choice counts.
+        part.look(Some(Choice::default()), &[CLAUDE]).unwrap();
+        assert!(!settings(&dir).contains("ssh"));
+        assert!(!part.look(None, &[CLAUDE]).unwrap().0.choice.on);
     }
 
     #[test]

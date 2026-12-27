@@ -4,8 +4,8 @@
 //! folder, and commands can write in it: a profile cannot say "the usual, without these files".
 
 use super::{CONFIG, folder};
-use crate::computer::Note;
 use crate::computer::sandbox::{ENV, Edited, Sandbox, Secrets};
+use crate::computer::{Home, Note};
 use serde_json::Value;
 use toml_edit::{DocumentMut, Item, Table, value};
 
@@ -17,9 +17,11 @@ const OLDER: [&str; 2] = ["sandbox_mode", "sandbox_workspace_write"];
 pub(super) static SANDBOX: Sandbox = Sandbox {
     file: |home| folder(home).join(CONFIG),
     edit,
+    // It brings its own `bwrap` for a computer without one.
+    tools: &[],
 };
 
-fn edit(old: &str, secrets: Option<&Secrets>, _: &mut Vec<Value>) -> Edited {
+fn edit(_: &Home, old: &str, secrets: Option<&Secrets>, _: &mut Vec<Value>) -> Edited {
     if secrets.is_none() && !old.contains("permissions") {
         return Ok((old.to_owned(), None));
     }

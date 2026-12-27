@@ -44,7 +44,7 @@ pub(super) static SPEC: Spec = Spec {
         file: HookFile::Settings,
         go_on: None,
         // Beside its folder, or in it when the folder was moved.
-        mcp: |home| vec![(home.folder(FOLDER, "").join(".claude.json"), Servers::Typed)],
+        mcp: |home| vec![(servers(home), Servers::Typed)],
         locks_mcp: true,
         note: |home| {
             (json_in(&settings(home))["disableAllHooks"] == true).then_some(Note::HooksOff)
@@ -62,6 +62,12 @@ pub(super) static SPEC: Spec = Spec {
     },
     remote_mcp: true,
 };
+
+/// Its MCP servers, and every project it was used in.
+#[cfg(unix)]
+fn servers(home: &Home) -> PathBuf {
+    home.folder(FOLDER, "").join(".claude.json")
+}
 
 #[cfg(unix)]
 fn settings(home: &Home) -> PathBuf {

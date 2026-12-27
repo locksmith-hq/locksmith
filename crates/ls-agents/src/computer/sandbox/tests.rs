@@ -89,7 +89,7 @@ fn claude_code_gets_a_sandbox_that_refuses_only_secret_files() {
     let v = lab.json();
     assert_eq!(
         v["sandbox"],
-        json!({"enabled": true, "network": {"allowedDomains": ["*"]}})
+        json!({"enabled": true, "autoAllowBashIfSandboxed": false, "network": {"allowedDomains": ["*"]}})
     );
     assert_eq!(
         v["permissions"]["ask"],
@@ -202,8 +202,62 @@ fn a_sandbox_of_the_user_is_never_loosened() {
     lab.set(CLAUDE, Some(KEYS));
     assert_eq!(
         lab.json()["sandbox"],
-        json!({"enabled": true, "network": {"allowedDomains": ["a.com"]}})
+        json!({"enabled": true, "autoAllowBashIfSandboxed": false, "network": {"allowedDomains": ["a.com"]}})
     );
+}
+
+#[test]
+fn who_wants_not_to_be_asked_is_not() {
+    let mine = r#"{"sandbox": {"autoAllowBashIfSandboxed": true}}"#;
+    let lab = Lab::with(CLAUDE, mine);
+    lab.set(CLAUDE, Some(KEYS));
+    assert_eq!(lab.json()["sandbox"]["autoAllowBashIfSandboxed"], true);
+    assert_eq!(lab.json()["sandbox"]["enabled"], true);
+    lab.set(CLAUDE, None);
+    assert_eq!(lab.json(), serde_json::from_str::<Value>(mine).unwrap());
+}
+
+#[test]
+fn a_tool_is_looked_for_on_the_path_too() {
+    let lab = Lab::new();
+    let bin = lab.0.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("made-up-tool"), "").unwrap();
+    assert!(has_tools(&["made-up-tool"], Some(bin.into_os_string())));
+    assert!(!has_tools(&["made-up-tool"], None));
+    assert!(has_tools(&[], None));
+}
+
+/// Claude Code adds up the lists of sites of all its files, so "every site" would reach the project too.
+#[test]
+fn a_project_with_its_own_sandbox_keeps_its_sites() {
+    let lab = Lab::new();
+    lab.set(CLAUDE, Some(KEYS));
+    assert_eq!(
+        lab.json()["sandbox"]["network"]["allowedDomains"],
+        json!(["*"])
+    );
+    for file in ["settings.json", "settings.local.json"] {
+        let project = lab.0.join("acme");
+        let own = project.join(".claude").join(file);
+        fs::create_dir_all(own.parent().unwrap()).unwrap();
+        fs::write(&own, r#"{"sandbox": {"enabled": true}}"#).unwrap();
+        let known = json!({"projects": {project.to_str().unwrap(): {}, "/gone": {}}});
+        fs::write(lab.0.join("home/.claude.json"), known.to_string()).unwrap();
+        lab.set(CLAUDE, Some(KEYS));
+        assert_eq!(
+            lab.json()["sandbox"],
+            json!({"enabled": true, "autoAllowBashIfSandboxed": false}),
+            "{file}"
+        );
+        // Without it, back to not asking for each site.
+        fs::remove_file(own).unwrap();
+        lab.set(CLAUDE, Some(KEYS));
+        assert_eq!(
+            lab.json()["sandbox"]["network"]["allowedDomains"],
+            json!(["*"])
+        );
+    }
 }
 
 #[test]

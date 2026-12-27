@@ -10,6 +10,7 @@ use super::{Home, Note, Report};
 use crate::{ALL, Agent};
 use ls_secret_files::{At, PLACES, Sure};
 use serde_json::Value;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// What an agent's settings are asked to do about its sandbox.
@@ -17,7 +18,9 @@ pub(crate) struct Sandbox {
     pub file: fn(&Home) -> PathBuf,
     /// The settings with our part brought up to date, or taken out for `None`. The list is what of the text is ours: it
     /// gets the old one, and leaves the new one there. An agent whose settings show what is ours leaves it empty.
-    pub edit: fn(&str, Option<&Secrets>, &mut Vec<Value>) -> Edited,
+    pub edit: fn(&Home, &str, Option<&Secrets>, &mut Vec<Value>) -> Edited,
+    /// What it is made with on Linux. Without them Claude Code runs commands with no sandbox.
+    pub tools: &'static [&'static str],
 }
 
 /// The new text and what the user may want to know, or why the settings cannot be changed.
@@ -74,16 +77,20 @@ pub fn set(home: &Home, a: Agent, secrets: Option<Secrets>, ours: &Path) -> Repo
     let file = (sandbox.file)(home);
     let kept = ours.join(format!("{}.json", a.id()));
     let mut note = None;
-    let r = change(sandbox, &file, &kept, secrets, &mut note);
+    let r = change(home, sandbox, &file, &kept, secrets, &mut note);
     report.add(&file, r);
     report.notes.extend(note);
-    if secrets.is_some() && cfg!(target_os = "linux") && !has_tools() {
+    if secrets.is_some()
+        && cfg!(target_os = "linux")
+        && !has_tools(sandbox.tools, std::env::var_os("PATH"))
+    {
         report.notes.push(Note::SandboxTools);
     }
     report
 }
 
 fn change(
+    home: &Home,
     sandbox: &Sandbox,
     file: &Path,
     kept: &Path,
@@ -96,14 +103,14 @@ fn change(
     };
     let mut new = old.clone();
     let text = read(file)?.unwrap_or_default();
-    (sandbox.edit)(&text, secrets.as_ref(), &mut new)?;
+    (sandbox.edit)(home, &text, secrets.as_ref(), &mut new)?;
     // Written down before it is done: an entry nobody knows to be ours would stay for ever.
     let mut both = old.clone();
     both.extend(new.iter().filter(|e| !old.contains(e)).cloned());
     keep(kept, &both)?;
     let changed = edit(file, 0o600, |text| {
         new = old.clone();
-        let (text, said) = (sandbox.edit)(text, secrets.as_ref(), &mut new)?;
+        let (text, said) = (sandbox.edit)(home, text, secrets.as_ref(), &mut new)?;
         *note = said;
         Ok(text)
     })?;
@@ -122,13 +129,13 @@ fn keep(path: &Path, entries: &[Value]) -> Result<(), String> {
     edit(path, 0o600, |_| Ok(Value::from(entries).to_string())).map(|_| ())
 }
 
-/// What the sandboxes are made with on Linux. Without them Claude Code runs commands with no sandbox.
-fn has_tools() -> bool {
-    ["bwrap", "socat"].iter().all(|tool| {
-        ["/usr/bin", "/bin", "/usr/local/bin"]
-            .iter()
-            .any(|dir| Path::new(dir).join(tool).is_file())
-    })
+/// Whether every one is in `path` or a usual folder: an app started from the desktop gets a short `PATH`.
+fn has_tools(tools: &[&str], path: Option<OsString>) -> bool {
+    let path = path.unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    dirs.extend(["/usr/bin", "/bin", "/usr/local/bin"].map(PathBuf::from));
+    let found = |tool: &&str| dirs.iter().any(|dir| dir.join(tool).is_file());
+    tools.iter().all(found)
 }
 
 #[cfg(test)]

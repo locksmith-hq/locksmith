@@ -95,6 +95,22 @@ impl History {
         self.changed |= changed;
     }
 
+    /// Keys of `path` that go by another name now: what each was, and is.
+    pub fn rename(&mut self, path: &Path, mut names: Vec<(Is, Is)>) {
+        let open = |e: &&mut Entry| e.path == path && e.resolved.is_none();
+        for e in self.kept.value.iter_mut().filter(open) {
+            if let Some(i) = names.iter().position(|(was, _)| *was == e.is) {
+                e.is = names.swap_remove(i).1;
+                self.changed = true;
+            }
+        }
+    }
+
+    /// Whether a key was ever found in this file.
+    pub fn knows(&self, path: &Path) -> bool {
+        self.kept.value.iter().any(|e| e.path == path)
+    }
+
     /// The files with a key that is not resolved.
     pub fn open(&self) -> Vec<PathBuf> {
         let open = self.kept.value.iter().filter(|e| e.resolved.is_none());

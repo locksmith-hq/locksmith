@@ -2,7 +2,8 @@
 //! are named in `commands.txt`. The window hears `findings` when the list changed.
 //!
 //! A key is read here, sealed and sent, and its memory is wiped. The window learns the file, the line and the kind of
-//! key, never the key, and names a finding by its number: it cannot name a file. A file is changed only after the
+//! key, never the key, and names a finding by its number: it cannot name a file, except to ask how one that was read here
+//! already is now (`states`). A file is changed only after the
 //! workspace has the key, or when the user says to remove it.
 
 mod blocks;
@@ -347,6 +348,14 @@ impl Scan {
         let known = data.is_some() || is_gone(&file.path);
         let keys = data.map_or_else(Vec::new, |d| scan::keys(file, &d));
         if known {
+            // The same key under another name is still there.
+            let renamed = keys.iter().filter_map(|k| {
+                let was = before
+                    .iter()
+                    .find(|b| b.path == file.path && b.key.mark == k.mark)?;
+                Some((was.key.is(), k.is())).filter(|(was, is)| was != is)
+            });
+            self.history.rename(&file.path, renamed.collect());
             let now = keys.iter().map(Key::is).collect();
             self.history
                 .update(&file.path, now, how, |rule| scan::is_hidden(file, rule));
@@ -446,7 +455,7 @@ impl Scan {
             self.added.value = before;
             return Err(err(
                 Kind::Unavailable,
-                "This could not be saved. LastBlock again.",
+                "This could not be saved. Try again.",
             ));
         }
         self.run(home);

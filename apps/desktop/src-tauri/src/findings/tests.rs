@@ -841,6 +841,21 @@ fn a_moved_key_is_resolved_as_moved() {
 }
 
 #[test]
+fn a_key_that_gets_another_name_is_not_resolved() {
+    let home = Home::new();
+    home.write("shop/.env", &format!("OLD={}\n", stripe()));
+    let mut s = started(&home);
+    let since = |s: &Scan| s.report(&home.0).findings[0].since;
+    let first = since(&s);
+    assert!(first.is_some());
+    wait();
+    home.write("shop/.env", &format!("NEW={}\n", stripe()));
+    s.round(&home.0);
+    assert!(resolved(&home, &s).is_empty());
+    assert_eq!(since(&s), first);
+}
+
+#[test]
 fn a_resolved_finding_leaves_the_list_after_a_month() {
     let home = Home::new();
     let old = millis(SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60)).unwrap();
@@ -861,6 +876,7 @@ fn a_block_says_how_its_file_is_now() {
     }
     home.write("clean/.env", "PORT=1\n");
     home.write("before/.env", &key);
+    home.write("other.txt", "x");
     let mut s = started(&home);
     let log = Log::at(&home.0.join("config"));
     let now = |s: &Scan, what: &str, at: u64| {
@@ -887,10 +903,15 @@ fn a_block_says_how_its_file_is_now() {
         ("clean/.env", Some(Now::Clean)),
         ("before/.env", Some(Now::Clean)),
         ("Documents/.env", Some(Now::NotScanned)),
-        ("missing/.env", Some(Now::Missing)),
+        // Never read here, so the window does not learn whether it is there.
+        ("missing/.env", Some(Now::NotScanned)),
+        ("other.txt", Some(Now::NotScanned)),
     ] {
         assert_eq!(now(&s, what, at), is, "{what}");
     }
+    std::fs::remove_file(home.path("clean/.env")).unwrap();
+    s.round(&home.0);
+    assert_eq!(now(&s, "clean/.env", at), Some(Now::Missing));
     let token = Blocked {
         what: "the GitHub token".into(),
         at,

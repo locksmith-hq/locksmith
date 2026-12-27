@@ -2,7 +2,7 @@
 //! only how it was then.
 
 use super::history::How;
-use super::{Scan, refusals};
+use super::{Scan, is_gone, refusals};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -42,22 +42,24 @@ impl Scan {
         if refusals::is_left_out(path, home, &left_out) {
             return Now::NotScanned;
         }
-        let real = path.canonicalize();
-        let missing = real.is_err();
-        let real = real.unwrap_or_else(|_| path.to_owned());
-        if self.findings.iter().any(|f| f.path == real) {
+        // The window is not trusted, so it does not learn whether any other file is there.
+        let seen = self.seen.get(path);
+        if seen.is_none() && !self.history.knows(path) {
+            return Now::NotScanned;
+        }
+        if self.findings.iter().any(|f| f.path == path) {
             return Now::Exposed;
         }
         // What was resolved before the block says nothing about it.
-        if let Some(r) = self.history.last(&real).filter(|r| r.at >= blocked) {
+        if let Some(r) = self.history.last(path).filter(|r| r.at >= blocked) {
             return match r.how {
                 How::Moved => Now::Moved,
                 How::Removed => Now::Removed,
             };
         }
-        if missing {
+        if is_gone(path) {
             Now::Missing
-        } else if self.seen.get(&real).is_some_and(|s| s.read) {
+        } else if seen.is_some_and(|s| s.read) {
             Now::Clean
         } else {
             Now::NotScanned

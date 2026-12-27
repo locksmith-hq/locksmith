@@ -639,6 +639,32 @@ async fn requests_after_the_database_dropped_its_connections_are_answered() {
     }
 }
 
+/// Postgres ends a session that sat idle for too long (`idle_session_timeout`, as in our cloud). The pool may not have
+/// noticed, as in a process that was frozen in between: the next request takes a fresh connection.
+#[tokio::test]
+async fn a_request_after_the_database_ended_an_idle_connection_is_answered() {
+    let w = World::start().await;
+    let (a, _) = two_orgs(&w).await;
+    w.exec(
+        "ALTER ROLE locksmith_app SET idle_session_timeout = '200ms'",
+        &[],
+    )
+    .await;
+    // The setting holds for new connections, so the ones from before it go.
+    w.exec(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+         WHERE datname = current_database() AND pid <> pg_backend_pid()",
+        &[],
+    )
+    .await;
+    let ask = async || w.anonymous().dev(a).get("/v1/projects").await.status;
+    for round in 0..3 {
+        assert_eq!(ask().await, StatusCode::OK, "round {round}");
+        // Longer than Postgres waits, and shorter than the pool trusts a connection without asking it.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
 /// Postgres text cannot hold a NUL character: the caller's mistake, not the server's.
 #[tokio::test]
 async fn a_nul_character_in_a_text_is_refused_as_bad_input() {

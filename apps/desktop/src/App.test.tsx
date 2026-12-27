@@ -92,7 +92,7 @@ beforeEach(() => {
         status: 403,
         body: JSON.stringify({ type: `urn:locksmith:problem:${keepsOut}`, detail: "This workspace says no." }),
       };
-    if (command === "plugin:findings|found") return { at: 0, files: 0, left_out: [], findings: [] };
+    if (command === "plugin:findings|found") return { at: 0, files: 0, folders: [], findings: [], resolved: [] };
     if (command === "api" && a.path === "/v1/orgs/current/icon")
       return { status: 200, body: JSON.stringify({ icon: session.workspace === "org_a" ? PICTURE : null }) };
     if (command === "api" && a.path === "/v1/me") return { status: 200, body: JSON.stringify(me) };

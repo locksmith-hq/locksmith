@@ -20,7 +20,8 @@ const KEY: Finding = {
   repository: "acme_api",
   change: { name: "STRIPE_KEY", edits: [{ before: "STRIPE_KEY=••••••••", after: null }] },
   removes: 1,
-  tried: null,
+  since: null,
+  blocked: null,
 };
 const PEM: Finding = {
   ...KEY,
@@ -35,7 +36,7 @@ const PEM: Finding = {
   change: null,
   removes: null,
 };
-const report = (...findings: Finding[]): Report => ({ at: Date.now(), files: 3, left_out: [], findings });
+const report = (...findings: Finding[]): Report => ({ at: Date.now(), files: 3, folders: [], findings, resolved: [] });
 
 let found: Report;
 let outcome: Outcome;
@@ -83,6 +84,12 @@ beforeEach(() => {
         return { kept, report: found };
       }
       if (command === "plugin:findings|open_file") return undefined;
+      if (command === "plugin:findings|add_folder") {
+        const { name, on } = args as { name: string; on: boolean };
+        const folders = found.folders.map((f) => (f.name === name ? { name, added: on } : f));
+        found = { ...found, folders, findings: on ? [KEY] : [] };
+        return found;
+      }
       const path = (args as { path: string }).path.split("?")[0]!;
       const body = answers[path];
       return body
@@ -311,7 +318,7 @@ test("a severity says what a key opens", () => {
 });
 
 test("a clean computer has no findings, and folders left out are named", async () => {
-  found = { ...report(), files: 1, left_out: ["Desktop", "Documents"] };
+  found = { ...report(), files: 1, folders: ["Desktop", "Documents"].map((name) => ({ name, added: false })) };
   act(() => show(found));
   render(<Page />);
   expect(await screen.findByText("No findings")).toBeVisible();
@@ -464,7 +471,7 @@ test("each type of finding has its own icon, and each family its own color", () 
   expect(new Set(families.map((rule) => lookOf(rule).color)).size).toBe(families.length);
 });
 
-const TRIED = { agent: "Codex", at: Date.now() - 60_000, times: 2 };
+const BLOCKED = { agent: "Codex", at: Date.now() - 60_000, times: 2 };
 test("the list hears by itself what an agent tried, and says which agent", async () => {
   found = report(KEY);
   act(() => show(found));
@@ -475,7 +482,7 @@ test("the list hears by itself what an agent tried, and says which agent", async
     </>,
   );
   await waitFor(() => expect(calls.length).toBeGreaterThan(0));
-  found = report({ ...KEY, tried: TRIED }, PEM);
+  found = report({ ...KEY, blocked: BLOCKED }, PEM);
   await act(() => emit("findings"));
   expect(await screen.findByRole("status")).toHaveTextContent("2");
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: false }]);
@@ -499,4 +506,48 @@ test("a key that is in a file twice is one row that names both lines", async () 
   await choose(/\.env\.staging/, "Move to workspace");
   const move = await screen.findByRole("dialog", { name: "Move key to workspace" });
   for (const { before } of edits) expect(await within(move).findByText(`- ${before}`)).toBeVisible();
+});
+
+test("a folder that is not scanned can be added, and one the system keeps back says so", async () => {
+  found = { ...report(), folders: ["Desktop", "Documents"].map((name) => ({ name, added: false })) };
+  act(() => show(found));
+  render(<Page />);
+  const pick = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "Add folder" }));
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Documents" }));
+  };
+  refuse["plugin:findings|add_folder"] = "Locksmith may not read this folder.";
+  await pick();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Locksmith may not read this folder.");
+  delete refuse["plugin:findings|add_folder"];
+  await pick();
+  expect(await screen.findByRole("button", { name: `${KEY.file}, line 4` })).toBeVisible();
+  expect(screen.getByText(/Desktop is not scanned\./)).toBeVisible();
+  expect(calls).toContainEqual(["plugin:findings|add_folder", { name: "Documents", on: true }]);
+});
+
+test("a key that was moved or removed is under Resolved and is not counted", async () => {
+  found = {
+    ...report(KEY),
+    resolved: [
+      { file: "~/a/.env", rule: "npm-token", name: "NPM_TOKEN", how: "moved", at: Date.now() - 60_000 },
+      { file: "~/dev.pem", rule: "private-key", name: null, how: "removed", at: Date.now() - 120_000 },
+    ],
+  };
+  act(() => show(found));
+  render(
+    <>
+      <Count />
+      <Page />
+    </>,
+  );
+  expect(await screen.findByRole("status")).toHaveTextContent("1");
+  await userEvent.click(screen.getByRole("tab", { name: "Resolved 2" }));
+  const rows = within(await screen.findByRole("table"))
+    .getAllByRole("row")
+    .slice(1);
+  expect(rows[0]).toHaveTextContent(/~\/a\/\.envNPM_TOKEN.*Moved to workspace/);
+  expect(rows[1]).toHaveTextContent(/~\/dev\.pem.*Removed/);
+  act(() => show(report(KEY)));
+  expect(await screen.findByText("Nothing resolved yet")).toBeVisible();
 });

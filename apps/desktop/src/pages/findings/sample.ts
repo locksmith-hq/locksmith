@@ -1,4 +1,4 @@
-import type { Finding, Report } from "./store";
+import type { Finding, Report, Resolved } from "./store";
 
 const mask = "••••••••";
 let findings: Finding[] = [
@@ -13,7 +13,8 @@ let findings: Finding[] = [
     ignore: { file: "~/.locksmithignore", line: "/.aws/credentials aws-secret-access-key" },
     change: { name: "AWS_SECRET_ACCESS_KEY", edits: [{ before: `aws_secret_access_key = ${mask}`, after: null }] },
     removes: 1,
-    tried: null,
+    since: Date.now() - 2 * 86_400_000,
+    blocked: null,
   },
   {
     id: 2,
@@ -26,7 +27,8 @@ let findings: Finding[] = [
     ignore: { file: "~/.locksmithignore", line: "/.zshrc github-token" },
     change: { name: "GITHUB_TOKEN", edits: [{ before: `export GITHUB_TOKEN=${mask}`, after: null }] },
     removes: 1,
-    tried: null,
+    since: Date.now() - 2 * 86_400_000,
+    blocked: null,
   },
   {
     id: 3,
@@ -39,7 +41,8 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.cursor/mcp.json npm-token" },
     change: { name: "NPM_TOKEN", edits: [{ before: `"NPM_TOKEN": "${mask}"`, after: '"NPM_TOKEN": ""' }] },
     removes: 1,
-    tried: null,
+    since: Date.now() - 2 * 86_400_000,
+    blocked: null,
   },
   {
     id: 4,
@@ -58,7 +61,8 @@ let findings: Finding[] = [
       ],
     },
     removes: 1,
-    tried: { agent: "Claude Code", at: Date.now() - 2 * 60_000, times: 3 },
+    since: Date.now() - 2 * 86_400_000,
+    blocked: { agent: "Claude Code", at: Date.now() - 2 * 60_000, times: 3 },
   },
   {
     id: 6,
@@ -71,7 +75,8 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local mongodb-connection-string" },
     change: { name: "MONGO_URL", edits: [{ before: `MONGO_URL=${mask}`, after: null }] },
     removes: 1,
-    tried: null,
+    since: Date.now() - 2 * 86_400_000,
+    blocked: null,
   },
   {
     id: 7,
@@ -84,7 +89,8 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local hard-coded-password" },
     change: { name: "SMTP_PASSWORD", edits: [{ before: `SMTP_PASSWORD=${mask}`, after: null }] },
     removes: 1,
-    tried: null,
+    since: Date.now() - 2 * 86_400_000,
+    blocked: null,
   },
   {
     id: 8,
@@ -97,7 +103,8 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local hard-coded-secret" },
     change: { name: "SESSION_SECRET", edits: [{ before: `SESSION_SECRET=${mask}`, after: null }] },
     removes: 1,
-    tried: null,
+    since: Date.now() - 2 * 86_400_000,
+    blocked: null,
   },
   {
     id: 5,
@@ -110,25 +117,59 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/certs/dev.pem private-key" },
     change: null,
     removes: 28,
-    tried: null,
+    since: Date.now() - 2 * 86_400_000,
+    blocked: null,
   },
 ];
+const added = new Set<string>();
+let resolved: Resolved[] = [
+  {
+    file: "~/code/acme-web/.env",
+    rule: "openai-project-key",
+    name: "OPENAI_API_KEY",
+    how: "moved",
+    at: Date.now() - 26 * 3_600_000,
+  },
+  {
+    file: "~/code/acme-ml/train.pem",
+    rule: "private-key",
+    name: null,
+    how: "removed",
+    at: Date.now() - 4 * 86_400_000,
+  },
+];
+/** Takes findings off the list, as Rust does when their keys are gone. */
+const resolve = (ids: number[], how: Resolved["how"]) => {
+  const gone = findings.filter((f) => ids.includes(f.id));
+  findings = findings.filter((f) => !ids.includes(f.id));
+  const of = (f: Finding) => ({ file: f.file, rule: f.rule, name: f.change?.name ?? null, how, at: Date.now() });
+  resolved = [...gone.map(of), ...resolved];
+};
 const report = (): Report => ({
   at: Date.now() - 4 * 60_000,
   files: 38,
-  left_out: ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"],
+  folders: ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"].map((name) => ({
+    name,
+    added: added.has(name),
+  })),
   findings,
+  resolved,
 });
 
 export default {
   "plugin:findings|found": report,
   "plugin:findings|remove_keys": ({ ids }: { ids: number[] }) => {
-    findings = findings.filter((f) => !ids.includes(f.id));
+    resolve(ids, "removed");
     return { kept: [], report: report() };
+  },
+  "plugin:findings|add_folder": ({ name, on }: { name: string; on: boolean }) => {
+    if (on) added.add(name);
+    else added.delete(name);
+    return report();
   },
   "plugin:findings|open_file": () => undefined,
   "plugin:findings|move_key": ({ id }: { id: number }) => {
-    findings = findings.filter((f) => f.id !== id);
+    resolve([id], "moved");
     return { outcome: "moved", report: report() };
   },
 };

@@ -490,6 +490,8 @@ pub mod kind {
     pub const MCP_CALL_HELD: Code = Code::new("mcp.call_held");
     pub const MCP_CALL_APPROVED: Code = Code::new("mcp.call_approved");
     pub const MCP_CALL_DENIED: Code = Code::new("mcp.call_denied");
+    /// Such a change ended with no decision: nobody answered in time, or its app was disconnected. As `mcp.call_held`.
+    pub const MCP_CALL_EXPIRED: Code = Code::new("mcp.call_expired");
     pub const MCP_SERVER_CHANGED: Code = Code::new("mcp.server_changed");
     pub const MCP_SERVER_REMOVED: Code = Code::new("mcp.server_removed");
     /// A user signed in to an MCP server with an account of theirs, or disconnected one: the server's id only, never
@@ -819,6 +821,7 @@ pub mod kind {
         MCP_CALL_HELD,
         MCP_CALL_APPROVED,
         MCP_CALL_DENIED,
+        MCP_CALL_EXPIRED,
         MCP_SERVER_CHANGED,
         MCP_SERVER_REMOVED,
         MCP_ACCOUNT_CONNECTED,

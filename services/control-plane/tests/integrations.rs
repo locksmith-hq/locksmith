@@ -3671,17 +3671,179 @@ async fn a_persons_failed_run_asks_for_its_next_try() {
     let conn = make_connection(&s).await;
     let sync = make_sync(&s, conn).await;
     let mut changes = s.changes.subscribe();
-    for (answer, again) in [(worked(), false), (transient(), true)] {
+    // Every run asks once when it starts (its lease, should it never finish); a failed one asks again for its next try.
+    for (answer, asks) in [(worked(), 1), (transient(), 2)] {
         s.answer(answer);
         s.w.anonymous()
             .dev(s.org)
             .post(&format!("/v1/syncs/{sync}/run"), json!({}))
             .await
             .expect(StatusCode::OK);
-        let mut asked = false;
+        let mut asked = 0;
         while let Ok(change) = changes.try_recv() {
-            asked |= change.syncs;
+            asked += i32::from(change.syncs);
         }
-        assert_eq!(asked, again);
+        assert_eq!(asked, asks);
     }
+}
+
+/// The process stops in the middle of a run a person started: the sync says so, and the change is sent after all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persons_run_that_never_finished_reads_as_failed_and_is_started_again() {
+    let s = setup("int-run-lost").await;
+    let auto = s.auto();
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+    s.gw.hang.store(true, std::sync::atomic::Ordering::SeqCst);
+    let path = format!("/v1/syncs/{sync}/run");
+    let run = s.w.anonymous().dev(s.org).post(&path, json!({}));
+    let stopped = tokio::time::timeout(std::time::Duration::from_secs(2), run).await;
+    assert!(stopped.is_err(), "the run hangs");
+    s.gw.hang.store(false, std::sync::atomic::Ordering::SeqCst);
+    let y = read(&s, sync).await;
+    assert_eq!(
+        (&y["state"], &y["stale"]),
+        (&json!("running"), &json!(false))
+    );
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 1, "within its window the run is left alone");
+
+    time_passes(&s, sync).await;
+    let y = read(&s, sync).await;
+    assert_eq!(
+        (&y["state"], &y["last_error"]),
+        (&json!("failed"), &json!("interrupted"))
+    );
+    s.answer(worked());
+    assert_eq!(auto.run_pass().await.ok, 1);
+    let y = read(&s, sync).await;
+    assert_eq!(
+        (&y["state"], &y["last_error"]),
+        (&json!("ok"), &Value::Null)
+    );
+    assert!(y["next_run_at"].is_null());
+
+    // One that does not run by itself also says it failed, and waits for a person.
+    let mut c = s.w.pg.admin().await;
+    sql::query(
+        "UPDATE integration_syncs SET auto_sync = false, state = 'running', \
+             last_run_at = now() - interval '1 hour' WHERE id = $1",
+    )
+    .bind(sync)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(read(&s, sync).await["state"], "failed");
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 2);
+}
+
+/// A removal that never finished is not tried again by itself: an ordinary run would write the keys back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_that_never_finished_waits_for_a_person() {
+    let s = setup("int-removal-lost").await;
+    let auto = s.auto();
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+    s.gw.hang.store(true, std::sync::atomic::Ordering::SeqCst);
+    let path = format!("/v1/syncs/{sync}?remove_keys=true");
+    let removal = s.w.anonymous().dev(s.org).delete(&path);
+    let stopped = tokio::time::timeout(std::time::Duration::from_secs(2), removal).await;
+    assert!(stopped.is_err(), "the removal hangs");
+    s.gw.hang.store(false, std::sync::atomic::Ordering::SeqCst);
+    time_passes(&s, sync).await;
+    auto.run_pass().await;
+    assert_eq!(s.runs(), 1);
+    let y = read(&s, sync).await;
+    assert_eq!(
+        (&y["state"], &y["last_error"]),
+        (&json!("failed"), &json!("removal_interrupted"))
+    );
+}
+
+/// An import puts the sync back as it was, but never back to a run that had stopped. One that stops itself is not followed
+/// by a run, which would write over the values the person wanted.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_never_leaves_a_sync_running() {
+    let s = setup("int-import-lost").await;
+    let auto = s.auto();
+    let conn = make_connection(&s).await;
+    let sync = make_sync(&s, conn).await;
+    let mut c = s.w.pg.admin().await;
+    sql::query(
+        "UPDATE integration_syncs SET state = 'running', stale = false, \
+             last_run_at = now() - interval '1 hour' WHERE id = $1",
+    )
+    .bind(sync)
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let path = format!("/v1/syncs/{sync}/import");
+    s.answer(worked());
+    s.w.anonymous()
+        .dev(s.org)
+        .post(&path, json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let kept: (String, bool) = sql::query_as(
+        "SELECT state, retry_at IS NULL AND importing IS NULL FROM integration_syncs WHERE id = $1",
+    )
+    .bind(sync)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(kept, ("failed".to_owned(), true));
+    assert_eq!(read(&s, sync).await["last_error"], "interrupted");
+
+    s.gw.hang.store(true, std::sync::atomic::Ordering::SeqCst);
+    let import = s.w.anonymous().dev(s.org).post(&path, json!({}));
+    let stopped = tokio::time::timeout(std::time::Duration::from_secs(2), import).await;
+    assert!(stopped.is_err(), "the import hangs");
+    s.gw.hang.store(false, std::sync::atomic::Ordering::SeqCst);
+    time_passes(&s, sync).await;
+    let before = s.runs();
+    auto.run_pass().await;
+    assert_eq!(s.runs(), before);
+    let y = read(&s, sync).await;
+    assert_eq!(
+        (&y["state"], &y["last_error"]),
+        (&json!("failed"), &json!("import_interrupted"))
+    );
+}
+
+/// A sign-in nobody finished ends, and its code verifier goes with it.
+#[tokio::test]
+async fn a_provider_sign_in_nobody_finished_ends_without_its_verifier() {
+    let s = setup("int-oauth-left").await;
+    let mut c = s.w.pg.admin().await;
+    seal_key(&s, &mut c).await;
+    let path = format!("/v1/projects/{}/oauth-flows", s.project);
+    let start = async || {
+        let r =
+            s.w.anonymous()
+                .dev(s.org)
+                .post(&path, json!({ "provider": "gitlab" }));
+        flow_id(&s, &r.await.expect(StatusCode::CREATED).body).await
+    };
+    let (left, fresh) = (start().await, start().await);
+    s.w.exec(
+        "UPDATE integration_oauth_flows SET created_at = now() - interval '11 minutes' WHERE id = $1",
+        &[left],
+    )
+    .await;
+    let db = s.w.pg.app_db(Default::default());
+    ls_control_plane::notify::fanout::run_org(&db, s.org, false).await;
+    let rows: Vec<(Uuid, String, Option<String>, bool)> = sql::query_as(
+        "SELECT id, status, reason, code_verifier = '' FROM integration_oauth_flows ORDER BY created_at",
+    )
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (left, "failed".to_owned(), Some("expired".to_owned()), true),
+            (fresh, "created".to_owned(), None, false),
+        ]
+    );
 }

@@ -18,7 +18,7 @@ use ls_audit::{Actor, Code};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::api::integrations::{RUN_WINDOW_SECS, begin_run, facts_of, finish_run};
+use crate::api::integrations::{begin_run, facts_of, finish_run};
 use crate::audit::IntegrationFacts;
 use crate::db::sql;
 use crate::db::{Database, OrgDeleted};
@@ -183,16 +183,6 @@ impl AutoSync {
                     for sync_id in due {
                         // A run still in its window (a person's, or another process's) keeps it.
                         if begin_run(c, sync_id).await? {
-                            // A lease: if this run is never recorded (a crash, a deploy, a failed write), the
-                            // sync is due again once the run window has passed. finish_run replaces it.
-                            sql::query(
-                                "UPDATE integration_syncs SET retry_at = now() + make_interval(secs => $2) \
-                                 WHERE id = $1",
-                            )
-                            .bind(sync_id)
-                            .bind(RUN_WINDOW_SECS)
-                            .execute(&mut *c)
-                            .await?;
                             started.push((sync_id, facts_of(c, org_id, sync_id).await?));
                         }
                     }

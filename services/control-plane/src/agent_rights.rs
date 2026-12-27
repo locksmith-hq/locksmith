@@ -96,12 +96,26 @@ pub async fn person_left(c: &mut PgConnection, agent_id: Uuid) -> Result<bool, s
 /// `ON DELETE CASCADE`, and the delete triggers keep a copy of each row in `deleted_rows` until
 /// the purge. Each agent gets an `agent.deleted` event that names the member. Agent identities the
 /// person registered belong to the workspace and stay. Returns how many agents were deleted.
+///
+/// The apps the person authorized act for them too, so they are disconnected here, and the calls of those apps that wait
+/// for an approval end.
 pub async fn delete_person_agents(
     c: &mut PgConnection,
     org_id: Uuid,
     person: Uuid,
     actor: ls_audit::Actor,
 ) -> Result<usize, ApiError> {
+    let apps: Vec<Uuid> = sql::query_scalar(
+        "SELECT id FROM hub_connections WHERE org_id = $1 AND user_id = $2 AND revoked_at IS NULL",
+    )
+    .bind(org_id)
+    .bind(person)
+    .fetch_all(&mut *c)
+    .await?;
+    for app in apps {
+        crate::hub_connections::revoke(c, app).await?;
+        crate::hub_approvals::end_of_connection(c, org_id, actor, app).await?;
+    }
     let agents: Vec<(Uuid, i64)> = sql::query_as(
         "SELECT a.id, (SELECT count(*) FROM agent_grants g WHERE g.agent_id = a.id) \
            FROM agents a \

@@ -962,6 +962,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "postgres_bindings",
         include_str!("../migrations/0194_postgres_bindings.sql"),
     ),
+    (
+        195,
+        "states_that_end",
+        include_str!("../migrations/0195_states_that_end.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

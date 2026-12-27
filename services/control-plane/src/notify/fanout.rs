@@ -87,7 +87,10 @@ async fn process_org(
     // Held-call requests nobody answered in time end here, so the person who asked hears it.
     crate::api::mcp_servers::held::expire_due(&mut *c, org_id).await?;
     crate::api::agent_approvals::expire_due(&mut *c, org_id).await?;
+    crate::hub_approvals::expire_due(&mut *c, org_id).await?;
     crate::secret_changes::expire_due(&mut *c).await?;
+    // Sign-ins to a provider that nobody finished end here too, and their code verifier goes.
+    crate::api::integration_oauth::expire_due(&mut *c, org_id).await?;
     let events = sql::query(
         "SELECT seq, kind, actor, target, outcome, attrs::text AS attrs, at FROM audit_events \
          WHERE org_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",

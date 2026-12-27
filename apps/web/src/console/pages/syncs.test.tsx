@@ -98,6 +98,10 @@ test("a sync says what it will do by itself after a change or a failure", () => 
   expect(autoLine({ ...base, state: "failed", attempts: 2, next_run_at: "2026-12-10T08:01:00Z" })).toMatch(
     /^Tries again at .+ \(failed 2 times\)\.$/,
   );
+  // A run that stopped without a result counts no failed try.
+  expect(autoLine({ ...base, state: "failed", next_run_at: "2026-12-10T08:01:00Z" })).toBe(
+    "Runs again by itself in a few seconds.",
+  );
   expect(autoLine({ ...base, state: "failed", attempts: 6 })).toMatch(/^Stopped trying/);
   expect(autoLine({ ...base, auto_sync: false, stale: true })).toMatch(/^Automatic runs are off/);
   expect(autoLine({ ...base, auto_sync: false, state: "failed" })).toBe("");

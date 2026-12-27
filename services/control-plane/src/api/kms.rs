@@ -58,6 +58,15 @@ const MAX_ROTATION_DAYS: u32 = 3650;
 /// Most keys one list returns. A plan limits keys long before this.
 const MAX_LIST: i64 = 1000;
 
+/// Whether a row of `kms_keys` is still a key: one past its deletion date is gone for good, though its row says
+/// `pending_deletion`. The one place that says so, for every query that has to know.
+macro_rules! key_exists {
+    () => {
+        "(state <> 'pending_deletion' OR deletion_at > now())"
+    };
+}
+pub(crate) use key_exists;
+
 // ---- shapes ----
 
 /// A key: what it does and where its versions stand. Never any key material.
@@ -1126,10 +1135,11 @@ pub async fn cancel_deletion(
             Box::pin(async move {
                 let before = read_key(c, key_id, true).await?;
                 require_manager(c, &access, before.project_id).await?;
-                let n = sql::query(
+                let n = sql::query(concat!(
                     "UPDATE kms_keys SET state = 'disabled', deletion_at = NULL, updated_at = now() \
-                     WHERE id = $1 AND state = 'pending_deletion' AND deletion_at > now()",
-                )
+                     WHERE id = $1 AND state = 'pending_deletion' AND ",
+                    key_exists!()
+                ))
                 .bind(key_id)
                 .execute(&mut *c)
                 .await?

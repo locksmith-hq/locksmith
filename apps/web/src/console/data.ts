@@ -879,7 +879,7 @@ export interface Share {
   /** Null: no view limit. */
   maxViews: number | null;
   /** Worked out from the times and views when left out (sample rows). */
-  state?: "active" | "expired" | "used" | "revoked";
+  state?: "active" | "expired" | "used" | "revoked" | "preparing" | "failed";
   /** The project it belongs to: a saved secret's, or the project whose page a value was pasted on. */
   project?: string;
   /** A saved secret, when one was shared. */

@@ -266,24 +266,6 @@ async fn leave(
     user: Uuid,
     principals: &[String],
 ) -> Result<(), ApiError> {
-    // The apps they authorized, and the calls of those apps that wait for an answer.
-    let apps: Vec<Uuid> = sql::query_scalar(
-        "SELECT id FROM hub_connections WHERE org_id = $1 AND user_id = $2 AND revoked_at IS NULL",
-    )
-    .bind(org_id)
-    .bind(user)
-    .fetch_all(&mut *c)
-    .await?;
-    for app in apps {
-        crate::hub_connections::revoke(c, app).await?;
-    }
-    sql::query(
-        "UPDATE hub_call_approvals SET state = 'expired' WHERE org_id = $1 AND user_id = $2 AND state = 'open'",
-    )
-    .bind(org_id)
-    .bind(user)
-    .execute(&mut *c)
-    .await?;
     sql::query(
         "UPDATE mcp_clients SET revoked_at = now() \
          WHERE org_id = $1 AND principal = ANY($2) AND revoked_at IS NULL",

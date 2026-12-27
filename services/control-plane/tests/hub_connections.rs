@@ -14,7 +14,7 @@ use http_body_util::BodyExt as _;
 use ls_control_plane::agent_token::AgentTokenSigner;
 use ls_control_plane::app::{AgentOAuth, AppState};
 use ls_control_plane::auth::human::HumanAuthConfig;
-use ls_control_plane::db::sql;
+use ls_control_plane::db::sql::{self, Row};
 use ls_control_plane::mcp_endpoint::McpEndpoint;
 use ls_control_plane::notify::mailer::{MailFuture, Mailer, OutboundMail};
 use serde_json::{Value, json};
@@ -1224,6 +1224,99 @@ async fn changes_wait_for_a_persons_approval_when_the_workspace_asks() {
     let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&a, "dev3")).await;
     assert_eq!(m["result"]["isError"], true, "{m}");
     assert!(m.to_string().contains("waits for approval"), "{m}");
+    let last = hap(&m);
+
+    // Nobody answered in time: the next pass ends it, and the ledger says so. The others still wait.
+    let state_of = async |id: &str| -> String {
+        w.row(
+            "SELECT state FROM hub_call_approvals WHERE public_id = $1",
+            id,
+        )
+        .await
+        .try_get("state")
+        .unwrap()
+    };
+    let ended = async || {
+        let ledger = w.ledger(alice.org).await;
+        ledger.iter().filter(|e| e.0 == "mcp.call_expired").count()
+    };
+    let (_, _, _, m) = mcp(&w, &access, Some(&s), rename(&a, "dev4")).await;
+    let waits = hap(&m);
+    let late = w.internal_id(&last).await;
+    w.exec(
+        "UPDATE hub_call_approvals SET expires_at = now() WHERE id = $1",
+        &[late],
+    )
+    .await;
+    let db = w.pg.app_db(Default::default());
+    ls_control_plane::notify::fanout::run_org(&db, alice.org, false).await;
+    assert_eq!(state_of(&last).await, "expired");
+    assert_eq!(state_of(&waits).await, "open");
+    assert_eq!(ended().await, 1);
+
+    // The app is disconnected: nothing it asked for can be approved any more.
+    let open = w
+        .count("hub_call_approvals", alice.org, "state = 'open'")
+        .await;
+    let list = w
+        .as_("alice")
+        .org(alice.org)
+        .get("/v1/mcp/connections")
+        .await;
+    let app = list.body["items"][0]["id"].as_str().unwrap().to_owned();
+    w.as_("alice")
+        .org(alice.org)
+        .post(&format!("/v1/mcp/connections/{app}/revoke"), json!({}))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(state_of(&waits).await, "expired");
+    assert_eq!(ended().await, 1 + usize::try_from(open).unwrap());
+}
+
+/// Removing a member disconnects their apps, and nobody can approve what those apps still waited for.
+#[tokio::test]
+async fn removing_a_member_ends_the_approvals_of_their_apps() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let bob = w.person("bob").await;
+    let a = place(&w, alice.org, "a").await;
+    let client = register(&w).await;
+    authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"projects": "change"}),
+        &[&a],
+    )
+    .await;
+    w.plant(alice.org, bob.id, "owner").await;
+    w.exec(
+        "INSERT INTO hub_call_approvals (org_id, connection_id, user_id, tool, area, production, args_sha256) \
+         SELECT org_id, id, user_id, 'update_environment', 'projects', false, repeat('a', 64) \
+         FROM hub_connections WHERE org_id = $1",
+        &[alice.org],
+    )
+    .await;
+    let open = async || {
+        w.count("hub_call_approvals", alice.org, "state = 'open'")
+            .await
+    };
+    assert_eq!(open().await, 1);
+    let member = w.user_public(alice.id).await;
+    w.as_("bob")
+        .org(alice.org)
+        .delete(&format!("/v1/orgs/current/members/{member}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(open().await, 0);
+    assert_eq!(
+        w.count("hub_connections", alice.org, "revoked_at IS NULL")
+            .await,
+        0
+    );
+    let ledger = w.ledger(alice.org).await;
+    assert!(ledger.iter().any(|e| e.0 == "mcp.call_expired"));
 }
 
 /// A mailer that takes every email.

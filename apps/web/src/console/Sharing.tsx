@@ -61,6 +61,8 @@ const STATE: Record<NonNullable<seed.Share["state"]>, [label: string, variant: "
   expired: ["Expired", "outline"],
   used: ["Used", "outline"],
   revoked: ["Revoked", "outline"],
+  preparing: ["Preparing", "outline"],
+  failed: ["Failed", "outline"],
 };
 
 /** A random link key for sample data: it opens nothing. */
@@ -542,7 +544,7 @@ export function Sharing({ secrets, project }: { secrets: seed.Secret[]; project?
                         ? state === "used"
                           ? "Used up"
                           : "No expiration"
-                        : state === "active"
+                        : ["active", "preparing", "failed"].includes(state)
                           ? inTime(s.expires)
                           : state === "used"
                             ? "Used up"

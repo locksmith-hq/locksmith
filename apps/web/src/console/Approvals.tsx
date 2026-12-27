@@ -40,14 +40,12 @@ const STATE: Record<State, string> = {
   approved: "Approved",
   denied: "Declined",
   expired: "Not answered",
-  withdrawn: "Withdrawn",
 };
 const TONE: Record<State, "default" | "secondary" | "destructive" | "outline"> = {
   open: "default",
   approved: "secondary",
   denied: "destructive",
   expired: "outline",
-  withdrawn: "outline",
 };
 /** How long an approval for a while can last, as offered. */
 const LASTS: [minutes: number, label: string][] = [

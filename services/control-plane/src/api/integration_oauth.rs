@@ -367,6 +367,22 @@ pub async fn get_flow(
     Ok(Json(flow))
 }
 
+/// Ends the bound org's sign-ins that ran out of time, as [`get_flow`] already shows them, and empties their code
+/// verifier: a finished sign-in keeps none. Run before each fan-out pass.
+pub(crate) async fn expire_due(c: &mut sql::PgConnection, org_id: Uuid) -> Result<(), sql::Error> {
+    sql::query(
+        "UPDATE integration_oauth_flows SET status = 'failed', reason = 'expired', code_verifier = '', \
+             finished_at = now() \
+         WHERE org_id = $1 AND status IN ('created', 'started', 'exchanging') \
+           AND created_at < now() - make_interval(secs => $2)",
+    )
+    .bind(org_id)
+    .bind(FLOW_WINDOW_SECS)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
 // ---- the gateway's side ----
 
 /// The state the popup carried back to the gateway.

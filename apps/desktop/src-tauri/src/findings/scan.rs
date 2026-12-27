@@ -6,9 +6,11 @@
 use super::place::{self, Place};
 use ls_hooks::ignore::Ignore;
 use ls_hooks::rules::{self, Confidence};
+use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::LazyLock;
 use zeroize::Zeroizing;
 
 /// Larger files are skipped, as `smith scan` does.
@@ -32,7 +34,7 @@ const NOT_OURS: &[&str] = &[
     "bower_components",
 ];
 
-/// Folders macOS asks the user about before an app may read them. The app never makes it ask.
+/// Folders macOS asks the user about before an app may read them. The app makes it ask only when the user adds one.
 const ASKED_ABOUT: &[&str] = &[
     "Desktop",
     "Documents",
@@ -57,8 +59,8 @@ const KNOWN: &[&str] = &[
     "Library/Application Support/Claude/claude_desktop_config.json",
 ];
 
-/// The folders of the home folder that are not read.
-pub fn left_out() -> &'static [&'static str] {
+/// The folders of the home folder that are read only when the user adds them.
+pub fn asked_about() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {
         ASKED_ABOUT
     } else {
@@ -74,26 +76,36 @@ pub struct File {
     pub root: Rc<Path>,
 }
 
-/// One key in one file. Never the key.
+/// Its seed is made when the app starts and never leaves it, so a mark says nothing about the key to anybody else.
+static MARKS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+
+/// One key in one file, wherever it stands in it. Never the key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
     pub rule: &'static str,
     pub confidence: Confidence,
+    /// Two marks are the same when the keys are, wherever they stand. Only for this run of the app.
+    pub mark: u64,
+    /// Every place it stands in, in order; there is at least one.
+    pub spots: Vec<Spot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spot {
     /// Counted from 1.
     pub line: usize,
-    /// Where it starts in the file.
-    pub offset: usize,
+    /// Where the key is in the file, as far as that is known.
+    pub at: Range<usize>,
     /// How to move it to the workspace; none when that could break the file or the key is not one line.
     pub place: Option<Place>,
     /// What to take out when it cannot be moved; none when the user has to do it.
     pub only: Option<Range<usize>>,
-    /// How many lines [`Key::cut`] is on.
+    /// How many lines the cut is on.
     pub lines: usize,
 }
 
-impl Key {
-    /// What removing the key takes out of the file.
-    pub fn cut(&self) -> Option<Range<usize>> {
+impl Spot {
+    fn cut(&self) -> Option<Range<usize>> {
         self.place
             .as_ref()
             .map(|p| &p.cut)
@@ -102,7 +114,25 @@ impl Key {
     }
 }
 
-fn is_kept_here(path: &Path, name: &str) -> bool {
+impl Key {
+    /// What removing the key takes out of the file; none when it cannot be taken out of every place.
+    pub fn cuts(&self) -> Option<Vec<Range<usize>>> {
+        self.spots.iter().map(Spot::cut).collect()
+    }
+
+    /// The name it has in the file, where that is known.
+    pub fn name(&self) -> Option<&str> {
+        let place = self.spots.iter().find_map(|s| s.place.as_ref())?;
+        Some(&place.name)
+    }
+
+    /// The changes that move it; none when one of them could break the file.
+    pub fn places(&self) -> Option<Vec<&Place>> {
+        self.spots.iter().map(|s| s.place.as_ref()).collect()
+    }
+}
+
+pub fn is_kept_here(path: &Path, name: &str) -> bool {
     ls_hooks::is_secret_path(path)
         || matches!(
             name,
@@ -127,8 +157,8 @@ fn device(_: &std::fs::Metadata) -> u64 {
     0
 }
 
-/// Every file under `home` that is read. Links and other disks are not followed.
-pub fn files(home: &Path) -> Vec<File> {
+/// Every file under `home` that is read, but for the folders in `left_out`. Links and other disks are not followed.
+pub fn files(home: &Path, left_out: &[&str]) -> Vec<File> {
     let whole: Rc<Path> = home.into();
     let disk = std::fs::metadata(home).map(|m| device(&m)).ok();
     let mut out: Vec<File> = KNOWN
@@ -165,7 +195,7 @@ pub fn files(home: &Path) -> Vec<File> {
                 let skipped = depth == MAX_DEPTH
                     || NOT_OURS.contains(&name.as_str())
                     || (name.starts_with('.') && !DOT_FOLDERS.contains(&name.as_str()))
-                    || (depth == 0 && (name == "Library" || left_out().contains(&name.as_str())))
+                    || (depth == 0 && (name == "Library" || left_out.contains(&name.as_str())))
                     || e.metadata().map(|m| device(&m)).ok() != disk;
                 if !skipped {
                     folders.push((path, root.clone(), depth + 1));
@@ -209,6 +239,11 @@ fn within(path: &Path, root: &Path) -> String {
     within.to_string_lossy().replace('\\', "/")
 }
 
+/// Whether a `.locksmithignore` hides `rule` in this file.
+pub fn is_hidden(file: &File, rule: &str) -> bool {
+    Ignore::load(&file.root).covers(&within(&file.path, &file.root), rule)
+}
+
 /// The line of `.locksmithignore` that hides `rule` in this file; none when the path cannot be written there, such as
 /// one with a space.
 pub fn ignore_line(path: &Path, root: &Path, rule: &str) -> Option<String> {
@@ -243,24 +278,52 @@ pub fn keys(file: &File, data: &[u8]) -> Vec<Key> {
             .then(|| place::place(&within, &text, &hit.at))
             .flatten()
             .filter(|_| hit.rule != "private-key");
-        // Two parts of one value are one key.
-        if place.is_some() && out.last().is_some_and(|k| k.place == place) {
-            continue;
-        }
         let only = (exact && place.is_none())
             .then(|| place::only_key(&within, &text, &hit.at))
             .flatten();
-        let mut key = Key {
-            rule: hit.rule,
-            confidence: hit.confidence,
+        let at = place.as_ref().map(|p| &p.value).or(only.as_ref());
+        let at = at.unwrap_or(&hit.at).clone();
+        // The rule reads only the first characters of a private key, the same in all of them. When its end is not known,
+        // it is told from others by its place.
+        let nth = (hit.rule == "private-key" && only.is_none()).then_some(at.start);
+        let mark = MARKS.hash_one((&text[at.clone()], nth));
+        let mut spot = Spot {
             line: text[..hit.at.start].matches('\n').count() + 1,
-            offset: hit.at.start,
+            at,
             place,
-            lines: 0,
             only,
+            lines: 0,
         };
-        key.lines = key.cut().map_or(0, |c| text[c].lines().count());
-        out.push(key);
+        spot.lines = spot.cut().map_or(0, |c| text[c].lines().count());
+        // Two rules may find one key, or two parts of it.
+        let within_one = |k: &Key| {
+            k.spots
+                .iter()
+                .any(|s| s.at.start <= spot.at.start && spot.at.end <= s.at.end)
+        };
+        let known = out.iter().position(|k| within_one(k) || k.mark == mark);
+        let Some(i) = known else {
+            out.push(Key {
+                rule: hit.rule,
+                confidence: hit.confidence,
+                mark,
+                spots: vec![spot],
+            });
+            continue;
+        };
+        let key = &mut out[i];
+        if hit.confidence > key.confidence {
+            (key.rule, key.confidence) = (hit.rule, hit.confidence);
+        }
+        // The change of another place may take this one out too, such as the comment behind a value.
+        let goes_too = key
+            .spots
+            .iter()
+            .filter_map(Spot::cut)
+            .any(|c| c.start <= spot.at.start && spot.at.end <= c.end);
+        if !goes_too && !within_one(key) {
+            key.spots.push(spot);
+        }
     }
     out
 }

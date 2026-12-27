@@ -2579,6 +2579,7 @@ dependencies = [
  "keyring",
  "ls-agents",
  "ls-connector",
+ "ls-core",
  "ls-envelope",
  "ls-hooks",
  "ls-http",
@@ -2611,6 +2612,7 @@ name = "ls-agents"
 version = "0.1.1"
 dependencies = [
  "jsonc-parser",
+ "ls-secret-files",
  "serde_json",
  "sha2 0.11.3",
  "sysinfo",
@@ -2688,6 +2690,7 @@ version = "0.1.1"
 dependencies = [
  "aho-corasick",
  "base64 0.23.1",
+ "ls-secret-files",
  "regex",
  "serde",
  "serde_json",
@@ -2733,6 +2736,10 @@ dependencies = [
  "toml",
  "zeroize",
 ]
+
+[[package]]
+name = "ls-secret-files"
+version = "0.1.1"
 
 [[package]]
 name = "markup5ever"

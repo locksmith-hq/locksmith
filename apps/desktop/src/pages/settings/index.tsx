@@ -9,6 +9,7 @@ import { useSharedAppearance } from "../../lib/appearance";
 import { api, call, messageOf, session, signOut } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import { Plan } from "./Plan";
+import { AgentSandbox } from "./Sandbox";
 
 export const useCount = (): number | undefined => undefined;
 
@@ -20,9 +21,9 @@ export function Page() {
   const email = useRead(async () => unwrap(await api.GET("/v1/me")).email, []).data;
   const login = useRead(() => call<boolean>(`${COMMAND}starts_at_login`), []);
   const [error, setError] = useState("");
-  const run = (action: Promise<unknown>) => {
+  const run = (action: Promise<unknown>, then = login.again) => {
     setError("");
-    action.then(login.again, (e: unknown) => setError(messageOf(e)));
+    action.then(then, (e: unknown) => setError(messageOf(e)));
   };
   const problem = error || login.error;
   return (
@@ -47,6 +48,7 @@ export function Page() {
           onCheckedChange={(on) => run(call(`${COMMAND}set_starts_at_login`, { on }))}
         />
       </SettingRow>
+      <AgentSandbox run={run} />
       <SettingRow title="Appearance">
         <AppearanceToggle labels value={appearance} onValueChange={setAppearance} />
       </SettingRow>

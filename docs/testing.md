@@ -22,6 +22,7 @@ One row per component directory. `just test <name>` runs the row's test command,
 | `crates/ls-flows` | Rust lib + bin | `just test ls-flows` | no | `just test-rust` | Critical flows: registry, failure events, counter; guards the generated Grafana rules (`cargo run -p ls-flows --bin flow-rules` regenerates) |
 | `crates/ls-http` | Rust lib | `just test ls-http` | no | `just test-rust` | Shared outbound TLS client policy |
 | `crates/ls-hooks` | Rust lib | `just test ls-hooks` | no | `just test-rust` |  |
+| `crates/ls-secret-files` | Rust lib | `just test ls-secret-files` | no | `just test-rust` | The one list of files that hold secrets; a new place is one line |
 | `crates/ls-mcp-server` | Rust lib | `just test ls-mcp-server` | no | `just test-rust` | Shared Hub and Agent MCP tool registry, switch check and no-value schema test |
 | `crates/ls-ipc` | Rust lib | `just test ls-ipc` | no | `just test-rust` |  |
 | `crates/ls-pki` | Rust lib | `just test ls-pki` | no | `just test-rust` | Certificate authority engine: post-quantum (ML-DSA) and composite certificates, CSRs, revocation lists; OpenSSL interop tests are `--ignored` and need OpenSSL 3.5+ in `LS_PKI_OPENSSL` |
@@ -35,7 +36,7 @@ One row per component directory. `just test <name>` runs the row's test command,
 | `crates/ls-ssh` | Rust lib | `just test ls-ssh` | no | `just test-rust` | SSH logins for agents: key files, agent messages and the checks before a login is signed; needs `ssh-keygen` |
 | `crates/ls-tenant-lint` | Rust lib | `just test ls-tenant-lint` | no | `just test-rust` |  |
 | `crates/ls-update` | Rust lib | `just test ls-update` | no | `just test-rust` |  |
-| `crates/ls-agents` | Rust lib | `just test ls-agents` | no | `just test-rust` | Finds coding agents and sets up the hook and MCP server in their settings; drift test of `integrations/`; works in a temporary home folder |
+| `crates/ls-agents` | Rust lib | `just test ls-agents` | no | `just test-rust` | Finds coding agents and sets up the hook, the MCP server and the sandbox in their settings; drift test of `integrations/`; works in a temporary home folder |
 | `crates/ls-audit` | Rust lib | `just test ls-audit` | no (`--features postgres` tests need Docker) | `just test-rust` (core only) | Audit chain core; the `postgres` feature adds the ledger store, tested with `cargo nextest run -p ls-audit --features postgres`; secrets path |
 | `crates/locksmith-audit` | Rust bin | `just test locksmith-audit` | no (`--db` tests need Docker) | `just test-rust` | Audit ledger CLI (`verify --db` / `--dir`, `export`); `tests/tamper.rs` is `just audit-tamper-test`; secrets path: prints identifiers and counts only |
 | `crates/ls-pg-test` | Rust lib (test support) | `just test ls-pg-test` | no | `just test-rust` | Shared throwaway `postgres:18` harness (needs Docker) for the control-plane, gateway and ledger tests |

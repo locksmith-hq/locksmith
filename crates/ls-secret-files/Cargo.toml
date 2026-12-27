@@ -1,0 +1,10 @@
+[package]
+name = "ls-secret-files"
+description = "The one list of files that hold secrets, and of the programs made to open each"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

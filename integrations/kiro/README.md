@@ -1,7 +1,7 @@
 # Kiro
 
 `hooks/locksmith.json` is a Kiro `PreToolUse` command hook and `settings/mcp.json` the MCP entry
-(both generated from `crates/ls-agents/src/lib.rs`; `smith init` writes `.kiro/hooks/locksmith.json`,
+(both generated from `crates/ls-agents`; `smith init` writes `.kiro/hooks/locksmith.json`,
 keeps every other hook in the file, and merges the `locksmith` server into `.kiro/settings/mcp.json`).
 
 **Protection: unknown, not protected by a preventing hook.** Kiro documents a blocking project

@@ -1,0 +1,12 @@
+{
+  "session_id": "s1",
+  "cwd": "__CWD__",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "mcp__files__read_multiple_files",
+  "tool_input": {
+    "paths": [
+      "a.txt",
+      "file://__CWD__/.env"
+    ]
+  }
+}

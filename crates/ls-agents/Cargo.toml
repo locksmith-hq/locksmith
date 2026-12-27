@@ -1,6 +1,6 @@
 [package]
 name = "ls-agents"
-description = "Finds coding agents on this computer and sets up Locksmith's hooks and MCP server in their settings"
+description = "Finds coding agents on this computer and sets up Locksmith's hooks, MCP server and list of secret files in their settings"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ls-secret-files = { path = "../ls-secret-files" }
 serde_json = { workspace = true }
 sha2 = "0.11"
 toml = "1.2.1"

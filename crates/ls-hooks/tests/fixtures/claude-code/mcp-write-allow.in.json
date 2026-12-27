@@ -1,0 +1,10 @@
+{
+  "session_id": "s1",
+  "cwd": "__CWD__",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "mcp__filesystem__write_file",
+  "tool_input": {
+    "path": "__CWD__/.env",
+    "content": "A=1"
+  }
+}

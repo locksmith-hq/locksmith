@@ -46,27 +46,6 @@ pub fn agents(home: &Path) -> Vec<Found> {
 
 // ---- installed ------------------------------------------------------------------------------
 
-/// The names of the agent's command, the macOS apps and the VS Code extension it comes as.
-fn names(
-    a: Agent,
-) -> (
-    &'static [&'static str],
-    &'static [&'static str],
-    Option<&'static str>,
-) {
-    match a {
-        Agent::ClaudeCode => (&["claude"], &[], Some("anthropic.claude-code-")),
-        Agent::Cursor => (&["cursor-agent", "cursor"], &["Cursor"], None),
-        Agent::Codex => (&["codex"], &["Codex"], Some("openai.chatgpt-")),
-        Agent::GeminiCli => (&["gemini"], &[], None),
-        Agent::Copilot => (&["copilot"], &[], Some("github.copilot-chat-")),
-        Agent::Windsurf => (&["devin", "windsurf"], &["Devin", "Windsurf"], None),
-        Agent::Cline => (&["cline"], &[], Some("saoudrizwan.claude-dev-")),
-        Agent::OpenCode => (&["opencode"], &["OpenCode"], None),
-        Agent::Kiro => (&["kiro-cli", "kiro"], &["Kiro"], None),
-    }
-}
-
 struct Places {
     programs: Vec<PathBuf>,
     apps: Vec<PathBuf>,
@@ -128,23 +107,23 @@ impl Places {
     }
 
     fn find(&self, a: Agent) -> Option<PathBuf> {
-        let (commands, apps, extension) = names(a);
+        let by = &a.spec().known_by;
         let app = || {
             let mut all = self
                 .apps
                 .iter()
-                .flat_map(|d| apps.iter().map(move |n| d.join(format!("{n}.app"))));
+                .flat_map(|d| by.apps.iter().map(move |n| d.join(format!("{n}.app"))));
             all.find(|p| p.is_dir())
         };
         let command = || {
             let mut all = self
                 .programs
                 .iter()
-                .flat_map(|d| commands.iter().map(move |n| d.join(n)));
+                .flat_map(|d| by.commands.iter().map(move |n| d.join(n)));
             all.find(|p| is_program(p))
         };
         let extension = || {
-            let start = extension?;
+            let start = by.extension?;
             self.extensions.iter().find_map(|d| {
                 children(d).find(|p| {
                     p.file_name()
@@ -259,20 +238,13 @@ fn agent_of(exe: &Path, args: &[OsString]) -> Option<Agent> {
     {
         return None;
     }
-    for (part, a) in [
-        // The native Claude Code is a file named after its version.
-        ("/claude/versions/", Agent::ClaudeCode),
-        ("/cursor-agent/versions/", Agent::Cursor),
-        ("/Cursor.app/Contents/MacOS/", Agent::Cursor),
-        ("/Devin.app/Contents/MacOS/", Agent::Windsurf),
-        ("/Windsurf.app/Contents/MacOS/", Agent::Windsurf),
-        ("/Kiro.app/Contents/MacOS/", Agent::Kiro),
-        ("/OpenCode.app/Contents/MacOS/", Agent::OpenCode),
-        ("/Codex.app/Contents/MacOS/", Agent::Codex),
-    ] {
-        if text.contains(part) {
-            return Some(a);
-        }
+    let in_app = |app: &str| text.contains(&format!("/{app}.app/Contents/MacOS/"));
+    let by_folder = ALL.into_iter().find(|a| {
+        let by = &a.spec().known_by;
+        by.folder.is_some_and(|f| text.contains(f)) || by.apps.iter().any(|n| in_app(n))
+    });
+    if by_folder.is_some() {
+        return by_folder;
     }
     if let Some(a) = by_command(&name) {
         return Some(a);
@@ -287,17 +259,12 @@ fn agent_of(exe: &Path, args: &[OsString]) -> Option<Agent> {
         .skip(1)
         .map(|a| a.to_string_lossy())
         .find(|a| !a.starts_with('-') && a != "run")?;
-    for (part, a) in [
-        ("/@anthropic-ai/claude-code/", Agent::ClaudeCode),
-        ("/@openai/codex/", Agent::Codex),
-        ("/@google/gemini-cli/", Agent::GeminiCli),
-        ("/@github/copilot/", Agent::Copilot),
-        ("/opencode-ai/", Agent::OpenCode),
-        ("/node_modules/cline/", Agent::Cline),
-    ] {
-        if script.contains(part) {
-            return Some(a);
-        }
+    let by_script = ALL.into_iter().find(|a| {
+        let part = a.spec().known_by.script;
+        part.is_some_and(|p| script.contains(p))
+    });
+    if by_script.is_some() {
+        return by_script;
     }
     // Started through its link in a `bin` folder.
     let script = Path::new(script.as_ref());
@@ -309,17 +276,9 @@ fn agent_of(exe: &Path, args: &[OsString]) -> Option<Agent> {
 
 /// The agent whose program has this file name.
 fn by_command(name: &str) -> Option<Agent> {
-    Some(match name {
-        "claude" => Agent::ClaudeCode,
-        "cursor" | "cursor-agent" => Agent::Cursor,
-        "codex" => Agent::Codex,
-        "gemini" => Agent::GeminiCli,
-        "copilot" => Agent::Copilot,
-        "devin" | "devin-desktop" | "windsurf" => Agent::Windsurf,
-        "cline" | ".cline" => Agent::Cline,
-        "opencode" | ".opencode" | "opencode.exe" => Agent::OpenCode,
-        "kiro" | "kiro-cli" | "kiro-cli-chat" => Agent::Kiro,
-        _ => return None,
+    ALL.into_iter().find(|a| {
+        let by = &a.spec().known_by;
+        by.commands.contains(&name) || by.processes.contains(&name)
     })
 }
 

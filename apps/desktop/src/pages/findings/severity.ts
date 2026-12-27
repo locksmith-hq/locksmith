@@ -45,7 +45,8 @@ export const severityOf = (rule: string): Severity => RULES.find(([r]) => r.test
 
 /** Counts from the worst, 0. */
 const rank = (f: Finding) => SEVERITIES.indexOf(severityOf(f.rule));
-const byFile = (a: Finding, b: Finding) => a.file.localeCompare(b.file, "en", { numeric: true }) || a.line - b.line;
+const byFile = (a: Finding, b: Finding) =>
+  a.file.localeCompare(b.file, "en", { numeric: true }) || (a.lines[0] ?? 0) - (b.lines[0] ?? 0);
 const byType = (a: Finding, b: Finding) => kindOf(a.rule).localeCompare(kindOf(b.rule), "en");
 const surest = (a: Finding, b: Finding) => Number(b.sure) - Number(a.sure);
 const worst = (a: Finding, b: Finding) => rank(a) - rank(b);

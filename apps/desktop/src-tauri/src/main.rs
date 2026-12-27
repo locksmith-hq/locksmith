@@ -1,7 +1,7 @@
 //! The Locksmith desktop app: what agents do on this computer, and the user's answer when one asks.
 //!
 //! The window is a webview that holds no token and no secret. Everything it may do is a command below or in one of the
-//! parts (`agents`, `findings`, `panel`, `presence`, `settings`), each a Tauri plugin in its own folder. Nothing secret is
+//! parts (`agents`, `findings`, `panel`, `presence`, `sandbox`, `settings`), each a Tauri plugin in its own folder. Nothing secret is
 //! stored on this computer but the sign-in, in the OS keystore ([`session`]).
 
 // No console window on Windows release builds.
@@ -16,6 +16,7 @@ mod live;
 mod managed;
 mod panel;
 mod presence;
+mod sandbox;
 mod session;
 mod settings;
 mod tray;
@@ -166,6 +167,7 @@ fn main() {
         .plugin(findings::init())
         .plugin(panel::init(open_page))
         .plugin(presence::init())
+        .plugin(sandbox::init())
         .plugin(settings::init())
         .plugin(settings::login_item());
     // A private build adds its own parts here; the open build adds none.

@@ -30,6 +30,14 @@ const OURS: Record<string, string> = {
   "password-in-url": "Password in a connection string",
 };
 
+export const list = new Intl.ListFormat("en");
+
+/** "line 4", or "lines 4 and 9" when the same key is on both. */
+export const linesText = (lines: number[]) => {
+  const all = [...new Set(lines)].map(String);
+  return `${all.length > 1 ? "lines" : "line"} ${list.format(all)}`;
+};
+
 export function kindOf(rule: string): string {
   if (OURS[rule]) return OURS[rule];
   const text = rule

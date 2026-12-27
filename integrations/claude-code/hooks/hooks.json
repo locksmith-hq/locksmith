@@ -6,11 +6,12 @@
         "hooks": [
           {
             "command": "command -v smith >/dev/null 2>&1 || { echo 'Locksmith hook unavailable: run smith doctor' >&2; exit 2; }; smith hook claude-code PreToolUse",
+            "onFailure": "block",
             "timeout": 10,
             "type": "command"
           }
         ],
-        "matcher": "Bash|Read|Edit|MultiEdit|Grep|Glob"
+        "matcher": "^(Bash|Read|Edit|MultiEdit|Grep|Glob|mcp__.*)$"
       }
     ],
     "UserPromptSubmit": [
@@ -18,6 +19,7 @@
         "hooks": [
           {
             "command": "command -v smith >/dev/null 2>&1 || { echo 'Locksmith hook unavailable: run smith doctor' >&2; exit 2; }; smith hook claude-code UserPromptSubmit",
+            "onFailure": "block",
             "timeout": 10,
             "type": "command"
           }

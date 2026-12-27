@@ -1,5 +1,6 @@
 //! Scans of a made-up home folder, and moves to a server on this computer.
 
+use super::blocks::{Blocked, Now};
 use super::*;
 use crate::session::tests::Server;
 use base64::Engine;
@@ -39,7 +40,7 @@ impl Home {
         report
             .findings
             .into_iter()
-            .map(|f| (f.file, f.line))
+            .map(|f| (f.file, f.lines[0]))
             .collect()
     }
 }
@@ -400,12 +401,8 @@ fn a_file_changed_since_the_scan_is_read_again_and_not_touched() {
         .unwrap_err();
     assert!(e.message.contains("changed since the scan"));
     assert_eq!(home.read("shop/.env"), new);
-    assert_eq!(scan.findings[0].key.line, 3);
-    assert_ne!(scan.findings[0].id, id);
-    assert!(
-        scan.move_key(&server.signed_in(), id, &target("STRIPE"))
-            .is_err()
-    );
+    assert_eq!(scan.findings[0].key.spots[0].line, 3);
+    assert_eq!(scan.findings[0].id, id, "it is the same key");
 }
 
 #[test]
@@ -444,12 +441,12 @@ fn a_key_that_cannot_be_moved_is_removed_and_the_rest_of_the_file_stays() {
 #[test]
 fn many_keys_go_at_once_and_a_file_that_changed_keeps_all_of_its_own() {
     let home = Home::new();
-    let key = stripe();
-    home.write("a/.env", &format!("A=1\nX={key}\nB=2\nY={key}\nZ={key}\n"));
-    home.write("b/.env", &format!("X={key}\nY={key}\n"));
-    let json = format!(r#"{{"api_key": "{key}", "args": ["--key", "{key}"], "n": 1}}"#);
+    let [k1, k2, k3] = [1, 2, 3].map(|n| format!("sk_{}_{n}{}", "live", "aZ3kQ7mLw2Rb4XcV8tY1pNd"));
+    home.write("a/.env", &format!("A=1\nX={k1}\nB=2\nY={k2}\nZ={k3}\n"));
+    home.write("b/.env", &format!("X={k1}\nY={k2}\n"));
+    let json = format!(r#"{{"api_key": "{k1}", "args": ["--key", "{k2}"], "n": 1}}"#);
     home.write("c/.mcp.json", &json);
-    home.write("d/.env", &format!("STAYS={key}\n"));
+    home.write("d/.env", &format!("STAYS={k1}\n"));
     let mut scan = home.scan();
     let of = |scan: &Scan, file: &str| -> Vec<u64> {
         let all = scan.report(&home.0).findings;
@@ -460,13 +457,13 @@ fn many_keys_go_at_once_and_a_file_that_changed_keeps_all_of_its_own() {
     let c = of(&scan, "~/c/.mcp.json");
     assert_eq!([a.len(), b.len(), c.len()], [3, 2, 2]);
     // Only the second key of this file moved to another line.
-    let changed = format!("X={key}\nNEW=1\nY={key}\n");
+    let changed = format!("X={k1}\nNEW=1\nY={k2}\n");
     home.write("b/.env", &changed);
 
     // In no order, one twice, and one of an older scan.
     let ids = [a[2], c[1], b[0], a[0], b[1], c[0], a[0], 999];
     let kept = scan.remove_keys(&ids, &home.0);
-    assert_eq!(home.read("a/.env"), "A=1\nB=2\nY=".to_owned() + &key + "\n");
+    assert_eq!(home.read("a/.env"), "A=1\nB=2\nY=".to_owned() + &k2 + "\n");
     assert_eq!(home.read("b/.env"), changed);
     assert_eq!(
         home.read("c/.mcp.json"),
@@ -528,4 +525,436 @@ fn a_scan_is_kept_for_half_a_day() {
     assert!(!Scan::default().is_fresh());
     scan.at = SystemTime::now().checked_sub(FRESH);
     assert!(!scan.is_fresh());
+}
+
+impl Home {
+    /// A scan that hears the hooks, as the app's does.
+    fn hearing(&self) -> (Scan, Log) {
+        let log = Log::at(&self.0.join("config"));
+        let mut s = Scan {
+            log: Some(log.clone()),
+            ..Scan::default()
+        };
+        s.run(&self.0);
+        (s, log)
+    }
+    fn path(&self, path: &str) -> String {
+        self.0.join(path).to_str().unwrap().to_owned()
+    }
+    /// The file, the rule and the agent of each finding.
+    fn shown(&self, s: &Scan) -> Vec<(String, &'static str, Option<String>)> {
+        let of = |t: &LastBlock| {
+            serde_json::to_value(t).unwrap()["agent"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        s.report(&self.0)
+            .findings
+            .iter()
+            .map(|f| (f.file.clone(), f.rule, f.blocked.as_ref().map(of)))
+            .collect()
+    }
+}
+
+#[test]
+fn a_key_an_agent_tried_to_read_is_added_and_says_which_agent() {
+    let home = Home::new();
+    let key = format!("STRIPE_KEY={}\n", stripe());
+    home.write("shop/.env", &key);
+    // A scan does not look in there.
+    home.write("shop/vendor/.env", &key);
+    let (mut s, log) = home.hearing();
+    assert_eq!(
+        home.shown(&s),
+        [("~/shop/.env".into(), "stripe-live-key", None)]
+    );
+    assert!(!s.round(&home.0), "nothing happened");
+    log.add("claude-code", &home.path("shop/.env"));
+    log.add("codex", &home.path("shop/vendor/.env"));
+    assert!(s.round(&home.0));
+    let both = [
+        (
+            "~/shop/.env".into(),
+            "stripe-live-key",
+            Some("Claude Code".into()),
+        ),
+        (
+            "~/shop/vendor/.env".into(),
+            "stripe-live-key",
+            Some("Codex".into()),
+        ),
+    ];
+    assert_eq!(home.shown(&s), both);
+    assert!(!s.round(&home.0), "it was heard already");
+    // A new scan still knows.
+    s.run(&home.0);
+    assert_eq!(home.shown(&s), both);
+    let text = serde_json::to_string(&s.report(&home.0)).unwrap();
+    assert!(!text.contains(&stripe()));
+}
+
+#[test]
+fn a_refused_file_without_a_known_key_is_no_finding() {
+    let home = Home::new();
+    home.write("shop/.env", "PIN=1234\n");
+    let (mut s, log) = home.hearing();
+    log.add("claude-code", &home.path("shop/.env"));
+    log.add("codex", "the GitHub token");
+    s.round(&home.0);
+    assert!(home.shown(&s).is_empty());
+    s.run(&home.0);
+    assert!(home.shown(&s).is_empty());
+    // When a key is put in it later, the refusals of that file are told with it.
+    std::thread::sleep(Duration::from_millis(20));
+    home.write("shop/.env", &format!("STRIPE_KEY={}\n", stripe()));
+    log.add("codex", &home.path("shop/.env"));
+    s.round(&home.0);
+    let blocked = serde_json::to_value(&s.report(&home.0).findings[0].blocked).unwrap();
+    assert_eq!(
+        (&blocked["agent"], &blocked["times"]),
+        (&"Codex".into(), &2.into())
+    );
+}
+
+#[test]
+fn hearing_the_hooks_reads_only_what_an_agent_tried() {
+    let home = Home::new();
+    home.write("shop/.env", "PORT=1\n");
+    home.write("blog/.env", "PORT=1\n");
+    let (mut s, log) = home.hearing();
+    std::thread::sleep(Duration::from_millis(20));
+    let key = format!("STRIPE_KEY={}\n", stripe());
+    home.write("shop/.env", &key);
+    home.write("blog/.env", &key);
+    assert!(!s.hear(&home.0, &mut Vec::new()), "nothing new in the log");
+    log.add("claude-code", &home.path("shop/.env"));
+    assert!(s.hear(&home.0, &mut Vec::new()));
+    let shop = (
+        "~/shop/.env".into(),
+        "stripe-live-key",
+        Some("Claude Code".into()),
+    );
+    assert_eq!(home.shown(&s), [shop]);
+}
+
+#[test]
+fn a_removed_key_is_gone_and_what_was_refused_stays_history() {
+    let home = Home::new();
+    home.write("shop/.env", &format!("STRIPE_KEY={}\nPORT=1\n", stripe()));
+    let (mut s, log) = home.hearing();
+    log.add("claude-code", &home.path("shop/.env"));
+    s.round(&home.0);
+    let id = s.report(&home.0).findings[0].id;
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(s.remove_keys(&[id], &home.0).is_empty());
+    assert_eq!(home.read("shop/.env"), "PORT=1\n");
+    assert!(home.shown(&s).is_empty());
+    s.run(&home.0);
+    assert!(home.shown(&s).is_empty());
+    assert_eq!(log.read().len(), 1);
+}
+
+#[test]
+fn a_file_that_changes_is_read_again_by_itself() {
+    let home = Home::new();
+    home.write("shop/.env", "PORT=1\n");
+    let mut s = home.scan();
+    std::thread::sleep(Duration::from_millis(20));
+    home.write("shop/.env", &format!("STRIPE_KEY={}\n", stripe()));
+    assert!(s.round(&home.0));
+    assert_eq!(s.report(&home.0).findings.len(), 1);
+    std::fs::remove_file(home.0.join("shop/.env")).unwrap();
+    assert!(s.round(&home.0));
+    assert!(s.report(&home.0).findings.is_empty());
+    assert!(!s.round(&home.0));
+}
+
+#[test]
+fn a_line_anybody_wrote_opens_no_other_file() {
+    let home = Home::new();
+    home.write("notes.txt", &format!("STRIPE_KEY={}\n", stripe()));
+    home.write("Documents/shop/.env", &format!("STRIPE_KEY={}\n", stripe()));
+    std::fs::write(home.0.join("Documents/notes.txt"), "x").unwrap();
+    let (_, log) = home.hearing();
+    let mut s = Scan {
+        log: Some(log.clone()),
+        asked_about: &["Documents"],
+        at: Some(SystemTime::now()),
+        ..Scan::default()
+    };
+    for path in ["notes.txt", "Documents/notes.txt", "Documents/shop/.env"] {
+        log.add("someone", &home.path(path));
+    }
+    s.round(&home.0);
+    // Nor is a folder looked in that the system asks about, whatever the line says.
+    assert!(home.shown(&s).is_empty() && s.seen.is_empty());
+}
+
+#[test]
+fn a_key_keeps_its_number_when_its_file_is_written_again() {
+    let home = Home::new();
+    let other = format!("sk_{}_{}", "live", "2bT8vN5qXz7Kd3WmR9cJ4hLs");
+    home.write("shop/.env", &format!("A={}\nB={other}\n", stripe()));
+    let mut s = home.scan();
+    let ids = |s: &Scan| s.findings.iter().map(|f| f.id).collect::<Vec<_>>();
+    let [a, b] = ids(&s)[..] else { panic!() };
+    s.run(&home.0);
+    assert_eq!(ids(&s), [a, b]);
+    std::thread::sleep(Duration::from_millis(20));
+    home.write("shop/.env", &format!("PORT=1\nB={other}\nA={}\n", stripe()));
+    assert!(s.round(&home.0));
+    assert_eq!(ids(&s), [b, a], "each by its key, not by its place");
+    // The number still leads to the key, where it is now.
+    assert!(s.remove_keys(&[a], &home.0).is_empty());
+    assert_eq!(home.read("shop/.env"), format!("PORT=1\nB={other}\n"));
+    // Another key in the same place is another finding.
+    std::thread::sleep(Duration::from_millis(20));
+    home.write("shop/.env", &format!("PORT=1\nB={}\n", stripe()));
+    assert_eq!(s.remove_keys(&[b], &home.0).len(), 1);
+    assert!(!ids(&s).contains(&b));
+}
+
+#[test]
+fn a_key_that_stands_in_a_file_more_than_once_is_one_finding() {
+    let home = Home::new();
+    let key = stripe();
+    let text = format!("STRIPE_KEY={key}\nA=1\nPAYMENTS_PASSWORD=\"{key}\"\nB=2\n");
+    home.write("shop/.env", &text);
+    // One place in this file is an argument, which is not offered to be moved.
+    let json = format!(r#"{{"api_key": "{key}", "args": ["--key", "{key}"], "n": 1}}"#);
+    home.write("tool/.mcp.json", &json);
+    let mut s = home.scan();
+    let report = s.report(&home.0);
+    let [shop, tool] = &report.findings[..] else {
+        panic!("{report:?}")
+    };
+    assert_eq!((&shop.lines[..], shop.removes), (&[1, 3][..], Some(2)));
+    assert_eq!((shop.rule, shop.sure), ("stripe-live-key", true));
+    let change = shop.change.as_ref().unwrap();
+    assert_eq!(
+        (change.name.as_str(), change.edits.len()),
+        ("STRIPE_KEY", 2)
+    );
+    assert_eq!(tool.lines, [1, 1]);
+    assert!(tool.change.is_none());
+    assert!(s.remove_keys(&[shop.id, tool.id], &home.0).is_empty());
+    assert_eq!(home.read("shop/.env"), "A=1\nB=2\n");
+    assert_eq!(
+        home.read("tool/.mcp.json"),
+        r#"{"api_key": "", "args": ["--key", ""], "n": 1}"#
+    );
+    assert!(s.findings.is_empty());
+}
+
+#[test]
+fn a_moved_key_leaves_every_place_it_stood_in() {
+    let (server, private) = workspace();
+    let home = Home::new();
+    home.write("shop/.env", &format!("X={0}\nA=1\nY={0}\n", stripe()));
+    let mut s = home.scan();
+    let id = s.findings[0].id;
+    let outcome = s.move_key(&server.signed_in(), id, &target("STRIPE"));
+    assert_eq!(outcome.unwrap(), Outcome::Moved);
+    assert_eq!(home.read("shop/.env"), "A=1\n");
+    assert_eq!(
+        open(&private, &server.last(&versions())),
+        stripe().as_bytes()
+    );
+}
+
+/// The app started again, with what it kept.
+fn started(home: &Home) -> Scan {
+    let mut s = Scan::at(&home.0.join("config"), &["Documents"]);
+    s.run(&home.0);
+    s
+}
+
+/// The file, the name and the end of each resolved finding.
+fn resolved(home: &Home, s: &Scan) -> Vec<(String, Option<String>, How)> {
+    let all = s.report(&home.0).resolved.into_iter();
+    all.map(|r| (r.file, r.name, r.how)).collect()
+}
+
+fn wait() {
+    std::thread::sleep(Duration::from_millis(20));
+}
+
+#[test]
+fn a_finding_that_was_removed_is_resolved_and_open_again_when_it_is_back() {
+    let home = Home::new();
+    let key = format!("STRIPE_KEY={}\n", stripe());
+    home.write("shop/.env", &key);
+    home.write("blog/.env", &key);
+    let s = started(&home);
+    let since = s.report(&home.0).findings[0].since;
+    assert!(since.is_some() && resolved(&home, &s).is_empty());
+    // By hand, one while the app is open and one while it is not.
+    let mut s = started(&home);
+    assert_eq!(s.report(&home.0).findings[0].since, since);
+    wait();
+    home.write("shop/.env", "PORT=1\n");
+    s.round(&home.0);
+    std::fs::remove_file(home.0.join("blog/.env")).unwrap();
+    let s = started(&home);
+    let gone = |file: &str| (file.into(), Some("STRIPE_KEY".into()), How::Removed);
+    let mut all = resolved(&home, &s);
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    assert_eq!(all, [gone("~/shop/.env"), gone("~/blog/.env")]);
+    assert!(home.shown(&s).is_empty());
+    home.write("shop/.env", &key);
+    let s = started(&home);
+    assert_eq!(resolved(&home, &s), [gone("~/blog/.env")]);
+    assert_eq!(home.shown(&s).len(), 1);
+    // Nothing of a key is kept, and only the user can read the list.
+    let file = home.0.join("config/findings.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("STRIPE_KEY") && !text.contains(&stripe()[8..]));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn a_finding_the_user_hides_is_not_called_removed() {
+    let home = Home::new();
+    home.write("shop/.env", &format!("STRIPE_KEY={}\n", stripe()));
+    started(&home);
+    home.write(".locksmithignore", "/shop/.env stripe-live-key\n");
+    let s = started(&home);
+    assert!(home.shown(&s).is_empty() && resolved(&home, &s).is_empty());
+}
+
+#[test]
+fn a_moved_key_is_resolved_as_moved() {
+    let (server, _) = workspace();
+    let home = Home::new();
+    home.write("shop/.env", &format!("STRIPE_KEY={}\n", stripe()));
+    let mut s = started(&home);
+    let id = s.report(&home.0).findings[0].id;
+    let done = s.move_key(&server.signed_in(), id, &target("STRIPE_KEY"));
+    assert_eq!(done.unwrap(), Outcome::Moved);
+    let moved = ("~/shop/.env".into(), Some("STRIPE_KEY".into()), How::Moved);
+    assert_eq!(resolved(&home, &s), [moved]);
+}
+
+#[test]
+fn a_key_that_gets_another_name_is_not_resolved() {
+    let home = Home::new();
+    home.write("shop/.env", &format!("OLD={}\n", stripe()));
+    let mut s = started(&home);
+    let since = |s: &Scan| s.report(&home.0).findings[0].since;
+    let first = since(&s);
+    assert!(first.is_some());
+    wait();
+    home.write("shop/.env", &format!("NEW={}\n", stripe()));
+    s.round(&home.0);
+    assert!(resolved(&home, &s).is_empty());
+    assert_eq!(since(&s), first);
+}
+
+#[test]
+fn a_resolved_finding_leaves_the_list_after_a_month() {
+    let home = Home::new();
+    let old = millis(SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60)).unwrap();
+    let entry = format!(
+        r#"[{{"path":"/a/.env","rule":"npm-token","name":null,"since":1,"resolved":{{"how":"removed","at":{old}}}}}]"#
+    );
+    home.write("config/findings.json", &entry);
+    assert!(resolved(&home, &started(&home)).is_empty());
+    assert_eq!(home.read("config/findings.json"), "[]");
+}
+
+#[test]
+fn a_block_says_how_its_file_is_now() {
+    let home = Home::new();
+    let key = format!("STRIPE_KEY={}\n", stripe());
+    for file in ["open/.env", "gone/.env", "Documents/.env"] {
+        home.write(file, &key);
+    }
+    home.write("clean/.env", "PORT=1\n");
+    home.write("before/.env", &key);
+    home.write("other.txt", "x");
+    let mut s = started(&home);
+    let log = Log::at(&home.0.join("config"));
+    let now = |s: &Scan, what: &str, at: u64| {
+        let what = home.path(what).into();
+        s.states(&[Blocked { what, at }], &home.0)[0]
+    };
+    wait();
+    // Resolved before an agent tried: the block is not about that key.
+    home.write("before/.env", "PORT=1\n");
+    s.round(&home.0);
+    wait();
+    let at = millis(SystemTime::now()).unwrap();
+    for file in ["open", "gone", "clean", "before", "Documents", "missing"] {
+        log.add("codex", &home.path(&format!("{file}/.env")));
+    }
+    assert!(s.round(&home.0));
+    assert_eq!(now(&s, "gone/.env", at), Some(Now::Exposed));
+    wait();
+    home.write("gone/.env", "PORT=1\n");
+    s.round(&home.0);
+    for (what, is) in [
+        ("open/.env", Some(Now::Exposed)),
+        ("gone/.env", Some(Now::Removed)),
+        ("clean/.env", Some(Now::Clean)),
+        ("before/.env", Some(Now::Clean)),
+        ("Documents/.env", Some(Now::NotScanned)),
+        // Never read here, so the window does not learn whether it is there.
+        ("missing/.env", Some(Now::NotScanned)),
+        ("other.txt", Some(Now::NotScanned)),
+    ] {
+        assert_eq!(now(&s, what, at), is, "{what}");
+    }
+    std::fs::remove_file(home.path("clean/.env")).unwrap();
+    s.round(&home.0);
+    assert_eq!(now(&s, "clean/.env", at), Some(Now::Missing));
+    let token = Blocked {
+        what: "the GitHub token".into(),
+        at,
+    };
+    assert_eq!(s.states(&[token], &home.0), [None]);
+    // Only keys in files are findings.
+    assert_eq!(home.shown(&s).len(), 1);
+}
+
+#[test]
+fn a_finding_from_a_block_stays_when_the_block_is_old() {
+    let home = Home::new();
+    home.write("shop/vendor/.env", &format!("K={}\n", stripe()));
+    let mut s = started(&home);
+    let log = Log::at(&home.0.join("config"));
+    log.add("codex", &home.path("shop/vendor/.env"));
+    s.round(&home.0);
+    assert_eq!(home.shown(&s).len(), 1);
+    std::fs::write(log.path(), "").unwrap();
+    let s = started(&home);
+    let found = ("~/shop/vendor/.env".into(), "stripe-live-key", None);
+    assert_eq!(home.shown(&s), [found]);
+}
+
+#[test]
+fn a_folder_the_user_adds_is_scanned_from_then_on() {
+    let home = Home::new();
+    home.write("Documents/shop/.env", &format!("K={}\n", stripe()));
+    let mut s = started(&home);
+    assert!(home.shown(&s).is_empty());
+    s.add_folder("Documents", true, &home.0).unwrap();
+    assert_eq!(home.shown(&s).len(), 1);
+    let mut s = started(&home);
+    assert_eq!(home.shown(&s).len(), 1);
+    assert!(s.report(&home.0).folders[0].added);
+    // Taken out again, its findings are not known any more, which is not the same as removed.
+    s.add_folder("Documents", false, &home.0).unwrap();
+    assert!(home.shown(&s).is_empty() && resolved(&home, &s).is_empty());
+    for other in ["..", "shop", "/etc"] {
+        assert!(s.add_folder(other, true, &home.0).is_err(), "{other}");
+    }
+    std::fs::remove_dir_all(home.0.join("Documents")).unwrap();
+    let why = s.add_folder("Documents", true, &home.0).unwrap_err();
+    assert_eq!(why.message, "This folder is not there.");
+    assert!(!s.report(&home.0).folders[0].added);
 }

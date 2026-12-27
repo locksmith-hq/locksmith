@@ -15,11 +15,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Read|Edit|MultiEdit|Grep|Glob",
+        "matcher": "^(Bash|Read|Edit|MultiEdit|Grep|Glob|mcp__.*)$",
         "hooks": [
           {
             "type": "command",
             "command": "command -v smith >/dev/null 2>&1 || exit 0; exec smith hook claude-code PreToolUse",
+            "onFailure": "block",
             "timeout": 10
           }
         ]

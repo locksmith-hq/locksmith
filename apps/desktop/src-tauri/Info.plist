@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>You added Desktop to the folders Locksmith scans for exposed secrets.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>You added Documents to the folders Locksmith scans for exposed secrets.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>You added Downloads to the folders Locksmith scans for exposed secrets.</string>
+</dict>
+</plist>

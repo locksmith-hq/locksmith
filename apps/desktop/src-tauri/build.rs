@@ -14,7 +14,9 @@ const COMMANDS: &[&str] = &[
 
 /// The parts of the app that own a folder in `src/`. Each is a Tauri plugin whose commands are listed in its own
 /// `commands.txt`, one per line, so adding a command changes nothing outside that folder.
-const PARTS: &[&str] = &["agents", "findings", "panel", "presence", "settings"];
+const PARTS: &[&str] = &[
+    "agents", "findings", "panel", "presence", "sandbox", "settings",
+];
 
 /// Parts a paid build adds, one name per line in `src/paid/parts.txt` (git-ignored, absent in the open build). Each
 /// names a folder `src/paid/<name>/` with its own `commands.txt` (like an open part) and a `mod.rs` exposing

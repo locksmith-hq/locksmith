@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { Fragment, useId, useState, type FormEvent } from "react";
 import { Check, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
@@ -19,8 +19,8 @@ import { Spinner } from "@locksmith-hq/ui/spinner";
 import { messageOf } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import { readEnvironments, readProjects, readSecrets, type Environment, type Project } from "../secrets/reads";
-import { kindOf, lookOf } from "./kind";
-import { moveKey, scan, show, type Change, type Finding, type Outcome, type Report } from "./store";
+import { kindOf, linesText, lookOf } from "./kind";
+import { moveKey, refresh, scan, type Change, type Finding, type Outcome, type Report } from "./store";
 
 /** The project named like the repository, or the only one; else the user chooses. */
 function likelyProject(projects: Project[], repository: string | null) {
@@ -68,8 +68,12 @@ function FileChange({ change }: { change: Change }) {
     <div>
       <p className="mb-1.5 font-medium">Change to the file</p>
       <pre className="rounded-md bg-muted px-3 py-2 font-mono text-xs break-all whitespace-pre-wrap">
-        <del className="block no-underline">- {change.before}</del>
-        {change.after !== null && <ins className="block no-underline">+ {change.after}</ins>}
+        {change.edits.map(({ before, after }, i) => (
+          <Fragment key={i}>
+            <del className="block no-underline">- {before}</del>
+            {after !== null && <ins className="block no-underline">+ {after}</ins>}
+          </Fragment>
+        ))}
       </pre>
     </div>
   );
@@ -129,7 +133,7 @@ function Form(p: { finding: Finding; change: Change; onDone: (d: Done) => void; 
       <DialogHeader icon={<Icon className={color} />}>
         <DialogTitle>Move key to workspace</DialogTitle>
         <DialogDescription>
-          {kindOf(finding.rule)} in {finding.file}, line {finding.line}
+          {kindOf(finding.rule)} in {finding.file}, {linesText(finding.lines)}
         </DialogDescription>
       </DialogHeader>
       {projects.data?.length === 0 ? (
@@ -235,7 +239,7 @@ export function MoveKey({ finding, change, onClose }: { finding: Finding; change
   const [done, setDone] = useState<Done>();
   const close = () => {
     if (busy) return;
-    if (done) show(done.report);
+    if (done) void refresh();
     onClose();
   };
   return (

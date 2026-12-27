@@ -5,7 +5,7 @@ Two ways to connect a client that has no dedicated Locksmith plugin: the local s
 
 ## Local stdio server
 
-`mcp.json` is the snippet (generated from `crates/ls-agents/src/lib.rs`, so it cannot drift):
+`mcp.json` is the snippet (generated from `crates/ls-agents`, so it cannot drift):
 
 ```json
 {

@@ -1,31 +1,40 @@
 import { Fragment, useState } from "react";
-import { ChevronDown, ChevronRight, FolderInput, SquareArrowOutUpRight, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderInput, FolderPlus, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { ActionBar } from "@locksmith-hq/ui/action-bar";
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@locksmith-hq/ui/dropdown-menu";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { RowActions } from "@locksmith-hq/ui/row-actions";
 import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import { messageOf } from "../../lib/bridge";
 import { Details, type Action } from "./Details";
-import { kindOf, lookOf } from "./kind";
+import { kindOf, linesText, list, lookOf } from "./kind";
 import { MoveKey } from "./MoveKey";
+import { Resolved } from "./Resolved";
 import { severityOf, SORTS, sorted, type Sort } from "./severity";
-import { openFile, removeKeys, scan, useFindings, type Finding } from "./store";
+import { addFolder, openFile, removeKeys, scan, useFindings, type Finding } from "./store";
 
 export const useCount = (): number | undefined => useFindings().report?.findings.length;
 
-const list = new Intl.ListFormat("en");
-
-const linesOf = ({ line, removes }: Finding) =>
-  removes && removes > 1 ? `lines ${line} to ${line + removes - 1}` : `line ${line}`;
+const linesOf = ({ lines, removes }: Finding) => {
+  const [first = 0, ...more] = lines;
+  if (more.length) return linesText(lines);
+  return removes && removes > 1 ? `lines ${first} to ${first + removes - 1}` : `line ${first}`;
+};
 
 const canRemove = (f: Finding) => f.removes !== null;
 
@@ -58,6 +67,25 @@ function SortHead(p: { of: Sort["key"]; sort: Sort; onSort: (s: Sort) => void })
 const intoView = (e: HTMLElement | null) => e?.scrollIntoView?.({ block: "center" });
 
 export function Page() {
+  const { report } = useFindings();
+  const count = (n = 0) => <span className="text-xs text-muted-foreground tabular-nums">{n}</span>;
+  return (
+    <Tabs defaultValue="open">
+      <TabsList variant="line" aria-label="Findings">
+        <TabsTrigger value="open">Open {count(report?.findings.length)}</TabsTrigger>
+        <TabsTrigger value="resolved">Resolved {count(report?.resolved.length)}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="open">
+        <Open />
+      </TabsContent>
+      <TabsContent value="resolved">
+        <Resolved rows={report?.resolved ?? []} />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function Open() {
   const { report, error, scanning } = useFindings();
   const [moving, setMoving] = useState<Finding>();
   const [removing, setRemoving] = useState<Finding[]>([]);
@@ -86,11 +114,20 @@ export function Page() {
   };
   const toggle = (ids: Set<number>, id: number) =>
     ids.has(id) ? new Set([...ids].filter((i) => i !== id)) : new Set([...ids, id]);
-  // A file read again gives its findings new numbers, so what was selected there no longer is.
+  // A selected key may be gone from its file since.
   const removable = report?.findings.filter(canRemove) ?? [];
   const selected = removable.filter((f) => picked.has(f.id));
   const files = [...new Set(removing.map((f) => f.file))];
   const one = removing.length === 1 ? removing[0] : undefined;
+  const leftOut = report?.folders.filter((f) => !f.added).map((f) => f.name) ?? [];
+  const add = async (name: string, on: boolean) => {
+    setFailed(undefined);
+    try {
+      await addFolder(name, on);
+    } catch (e) {
+      setFailed({ why: messageOf(e) });
+    }
+  };
   const actionsOf = (f: Finding): Action[] => [
     ...(f.change ? [{ label: "Move to workspace", main: true, icon: FolderInput, run: () => setMoving(f) }] : []),
     { label: "Open file", icon: SquareArrowOutUpRight, run: () => void run(f.id, openFile) },
@@ -104,10 +141,27 @@ export function Page() {
           {report && (
             <>
               Last scan <TimeStamp at={report.at} />, {report.files} {report.files === 1 ? "file" : "files"} read.
-              {report.left_out.length > 0 && ` ${list.format(report.left_out)} are not scanned.`}
+              {leftOut.length > 0 && ` ${list.format(leftOut)} ${leftOut.length > 1 ? "are" : "is"} not scanned.`}
             </>
           )}
         </p>
+        {report && report.folders.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="outline">
+                <FolderPlus />
+                Add folder
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {report.folders.map((f) => (
+                <DropdownMenuCheckboxItem key={f.name} checked={f.added} onCheckedChange={(on) => void add(f.name, on)}>
+                  {f.name}
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         <Button
           type="button"
           variant="outline"
@@ -170,7 +224,7 @@ export function Page() {
             </TableHeader>
             <TableBody>
               {sorted(report.findings, sort).map((f) => {
-                const name = `${f.file}, line ${f.line}`;
+                const name = `${f.file}, ${linesText(f.lines)}`;
                 const severity = severityOf(f.rule);
                 const open = opened.has(f.id);
                 const why = failed?.id === f.id ? failed.why : undefined;
@@ -203,7 +257,9 @@ export function Page() {
                           <KindIcon rule={f.rule} />
                           <span className="min-w-0">
                             <span className="block font-mono text-xs font-medium wrap-anywhere">{f.file}</span>
-                            <span className="text-xs text-muted-foreground">Line {f.line}</span>
+                            <span className="block text-xs text-muted-foreground">
+                              {linesText(f.lines).replace("l", "L")}
+                            </span>
                           </span>
                         </button>
                       </TableCell>

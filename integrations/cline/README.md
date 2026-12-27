@@ -1,6 +1,6 @@
 # Cline
 
-`PreToolUse` is the hook script (generated from `crates/ls-agents/src/lib.rs`; `smith init`
+`PreToolUse` is the hook script (generated from `crates/ls-agents`; `smith init`
 installs it as `.clinerules/hooks/PreToolUse`, executable, and never overwrites a hook someone else
 wrote).
 

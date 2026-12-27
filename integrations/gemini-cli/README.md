@@ -1,6 +1,6 @@
 # Gemini CLI
 
-`settings.json` is the hook and MCP snippet (generated from `crates/ls-agents/src/lib.rs`;
+`settings.json` is the hook and MCP snippet (generated from `crates/ls-agents`;
 `smith init` merges it into `.gemini/settings.json`).
 
 **Protection: prevention (blocking hook).** `BeforeTool` and `BeforeAgent` hooks call

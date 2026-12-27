@@ -1,5 +1,6 @@
-//! What the hooks kept from agents, for the desktop app's Findings. The app makes the file; without it nothing is
-//! written. A line says when, which agent, and which file: never a command, a value or what the file holds. Any program of the user can write here, so the app believes no line without looking for itself.
+//! What the hooks kept from agents, for the desktop app. The app makes the file; without it nothing is written. A line
+//! says when, which agent, and which file or credential by name: never a command, a value or what the file holds. Any
+//! program of the user can write here, so the app believes no line without looking for itself.
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -19,8 +20,8 @@ pub struct Refused {
     pub t: u64,
     /// The agent's id, such as `claude-code`.
     pub agent: String,
-    /// The whole path of the file.
-    pub path: String,
+    /// The whole path of a file, or a credential by its name, such as `the GitHub token`.
+    pub what: String,
 }
 
 #[derive(Debug, Clone)]
@@ -43,15 +44,16 @@ impl Log {
         private().append(true).create(true).open(&self.0).map(drop)
     }
 
-    /// Notes `what` was kept from `agent`: a file that is there. Never fails: a note that cannot be written must not change what the agent is answered.
+    /// Notes that `what` was kept from `agent`. Never fails: a note that cannot be written must not change what the agent
+    /// is answered.
     pub fn add(&self, agent: &str, what: &str) {
         if !self.0.is_file() {
             return;
         }
-        let Some(path) = name(what) else { return };
+        let Some(what) = name(what) else { return };
         let t = nanos(SystemTime::now());
         let agent = agent.to_owned();
-        let _ = self.append(&Refused { t, agent, path });
+        let _ = self.append(&Refused { t, agent, what });
     }
 
     fn append(&self, line: &Refused) -> std::io::Result<()> {
@@ -96,18 +98,13 @@ impl Log {
     }
 }
 
-/// How the log names it; none for a pattern, a file that is not there, or a credential in no file.
+/// How the log names it; none when that is no name.
 fn name(what: &str) -> Option<String> {
-    let path = match what.strip_prefix("~/") {
-        Some(rest) => std::env::home_dir()?.join(rest),
-        None => PathBuf::from(what),
+    let text = match what.strip_prefix("~/") {
+        Some(rest) => std::env::home_dir()?.join(rest).to_str()?.to_owned(),
+        None => what.to_owned(),
     };
-    let text = path.to_str()?;
-    (path.is_absolute()
-        && text.chars().count() <= MOST_CHARS
-        && !text.contains(char::is_control)
-        && path.is_file())
-    .then(|| text.to_owned())
+    (text.chars().count() <= MOST_CHARS && !text.contains(char::is_control)).then_some(text)
 }
 
 fn nanos(at: SystemTime) -> u64 {
@@ -142,29 +139,29 @@ mod tests {
     }
 
     #[test]
-    fn only_files_that_are_there_are_noted() {
+    fn a_file_and_a_credential_are_noted_by_name() {
         let dir = Dir::new("noted");
-        let env = dir.0.join(".env");
-        std::fs::write(&env, "A=b").unwrap();
-        let env = env.to_str().unwrap();
         let log = Log::at(&dir.0);
-        log.add("claude-code", env);
+        log.add("claude-code", "/a/.env");
         assert!(!log.path().exists(), "the app did not ask for it");
         log.start().unwrap();
+        let long = "x".repeat(MOST_CHARS + 1);
         for what in [
-            env,
+            "/a/.env",
             "the GitHub token",
-            "/nowhere/.env",
-            "*.env",
-            ".env",
-            "the environment",
-            "a stored secret",
+            "~/.aws/credentials",
+            "a\nb",
+            &long,
         ] {
             log.add("claude-code", what);
         }
         let all = log.read();
-        let paths: Vec<_> = all.iter().map(|r| r.path.as_str()).collect();
-        assert_eq!(paths, [env]);
+        let names: Vec<_> = all.iter().map(|r| r.what.as_str()).collect();
+        let aws = std::env::home_dir().unwrap().join(".aws/credentials");
+        assert_eq!(
+            names,
+            ["/a/.env", "the GitHub token", aws.to_str().unwrap()]
+        );
         assert!(all.iter().all(|r| r.agent == "claude-code"));
         #[cfg(unix)]
         {
@@ -182,7 +179,7 @@ mod tests {
         let log = Log::at(&dir.0);
         log.start().unwrap();
         let old = nanos(SystemTime::now() - KEPT) - 1;
-        let line = format!(r#"{{"t":{old},"agent":"codex","path":"/a/.env"}}"#);
+        let line = format!(r#"{{"t":{old},"agent":"codex","what":"/a/.env"}}"#);
         std::fs::write(log.path(), format!("{line}\nnot json\n{{}}\n")).unwrap();
         assert!(log.read().is_empty());
         log.drop_old().unwrap();

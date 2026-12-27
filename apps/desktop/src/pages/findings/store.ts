@@ -23,6 +23,8 @@ export interface Finding {
   sure: boolean;
   /** When the file was last changed. */
   modified: number | null;
+  /** When the app found it. */
+  since: number | null;
   /** The line that hides it, and the file to add it to. */
   ignore: { file: string; line: string } | null;
   repository: string | null;
@@ -31,14 +33,27 @@ export interface Finding {
   /** How many lines go when it is removed; null when the user has to do that. */
   removes: number | null;
   /** The last time an agent was refused its file, and how often that happened. */
-  tried: { agent: string; at: number; times: number } | null;
+  blocked: { agent: string; at: number; times: number } | null;
 }
 
 export interface Report {
   at: number;
   files: number;
-  left_out: string[];
+  /** Folders that are scanned only when the user adds them. */
+  folders: { name: string; added: boolean }[];
   findings: Finding[];
+  /** What was moved or removed in the last 30 days, the newest first. */
+  resolved: Resolved[];
+}
+
+/** A finding that is none any more. */
+export interface Resolved {
+  file: string;
+  rule: string;
+  /** The name it had in the file, where that is known. */
+  name: string | null;
+  how: "moved" | "removed";
+  at: number;
 }
 
 export type Outcome = "moved" | "waits_for_approval" | "still_in_file";
@@ -104,6 +119,10 @@ export async function removeKeys(ids: number[]): Promise<Kept[]> {
 
 /** Opens the finding's file in the user's text editor. */
 export const openFile = (id: number) => call<void>("plugin:findings|open_file", { id });
+
+/** Adds a folder to the scan, or takes it out again. The system may ask the user first. */
+export const addFolder = async (name: string, on: boolean) =>
+  show(await call<Report>("plugin:findings|add_folder", { name, on }));
 
 export const show = (report: Report) => put({ ...state, report, error: undefined });
 

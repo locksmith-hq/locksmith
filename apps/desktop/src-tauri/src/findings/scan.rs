@@ -34,7 +34,7 @@ const NOT_OURS: &[&str] = &[
     "bower_components",
 ];
 
-/// Folders macOS asks the user about before an app may read them. The app never makes it ask.
+/// Folders macOS asks the user about before an app may read them. The app makes it ask only when the user adds one.
 const ASKED_ABOUT: &[&str] = &[
     "Desktop",
     "Documents",
@@ -59,8 +59,8 @@ const KNOWN: &[&str] = &[
     "Library/Application Support/Claude/claude_desktop_config.json",
 ];
 
-/// The folders of the home folder that are not read.
-pub fn left_out() -> &'static [&'static str] {
+/// The folders of the home folder that are read only when the user adds them.
+pub fn asked_about() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {
         ASKED_ABOUT
     } else {
@@ -120,6 +120,12 @@ impl Key {
         self.spots.iter().map(Spot::cut).collect()
     }
 
+    /// The name it has in the file, where that is known.
+    pub fn name(&self) -> Option<&str> {
+        let place = self.spots.iter().find_map(|s| s.place.as_ref())?;
+        Some(&place.name)
+    }
+
     /// The changes that move it; none when one of them could break the file.
     pub fn places(&self) -> Option<Vec<&Place>> {
         self.spots.iter().map(|s| s.place.as_ref()).collect()
@@ -151,8 +157,8 @@ fn device(_: &std::fs::Metadata) -> u64 {
     0
 }
 
-/// Every file under `home` that is read. Links and other disks are not followed.
-pub fn files(home: &Path) -> Vec<File> {
+/// Every file under `home` that is read, but for the folders in `left_out`. Links and other disks are not followed.
+pub fn files(home: &Path, left_out: &[&str]) -> Vec<File> {
     let whole: Rc<Path> = home.into();
     let disk = std::fs::metadata(home).map(|m| device(&m)).ok();
     let mut out: Vec<File> = KNOWN
@@ -189,7 +195,7 @@ pub fn files(home: &Path) -> Vec<File> {
                 let skipped = depth == MAX_DEPTH
                     || NOT_OURS.contains(&name.as_str())
                     || (name.starts_with('.') && !DOT_FOLDERS.contains(&name.as_str()))
-                    || (depth == 0 && (name == "Library" || left_out().contains(&name.as_str())))
+                    || (depth == 0 && (name == "Library" || left_out.contains(&name.as_str())))
                     || e.metadata().map(|m| device(&m)).ok() != disk;
                 if !skipped {
                     folders.push((path, root.clone(), depth + 1));
@@ -231,6 +237,11 @@ fn is_sample(value: &str) -> bool {
 fn within(path: &Path, root: &Path) -> String {
     let within = path.strip_prefix(root).unwrap_or(path);
     within.to_string_lossy().replace('\\', "/")
+}
+
+/// Whether a `.locksmithignore` hides `rule` in this file.
+pub fn is_hidden(file: &File, rule: &str) -> bool {
+    Ignore::load(&file.root).covers(&within(&file.path, &file.root), rule)
 }
 
 /// The line of `.locksmithignore` that hides `rule` in this file; none when the path cannot be written there, such as

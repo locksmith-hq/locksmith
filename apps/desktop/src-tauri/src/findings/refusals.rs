@@ -8,9 +8,9 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// The last time an agent tried to use a file, and how often it was refused.
+/// The last time an agent was refused a file, and how often it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Tried {
+pub struct Refusal {
     pub path: PathBuf,
     /// The agent's name, as its users know it.
     pub agent: &'static str,
@@ -20,16 +20,16 @@ pub struct Tried {
 
 /// What the window shows of it.
 #[derive(Serialize, Debug, PartialEq, Eq)]
-pub struct Try {
+pub struct LastBlock {
     agent: &'static str,
     /// Milliseconds since 1970.
     at: u64,
     times: usize,
 }
 
-impl Tried {
-    pub fn shown(&self) -> Try {
-        Try {
+impl Refusal {
+    pub fn shown(&self) -> LastBlock {
+        LastBlock {
             agent: self.agent,
             at: super::millis(self.at).unwrap_or(0),
             times: self.times,
@@ -37,8 +37,14 @@ impl Tried {
     }
 }
 
+/// The name of the agent with this id.
+pub fn name_of(id: &str) -> &'static str {
+    let agent = ls_agents::ALL.iter().find(|a| a.id() == id);
+    agent.map_or("An agent", |a| a.name())
+}
+
 /// The file a line of the log names, if it is one to believe.
-fn file_of(line: &str, home: &Path, left_out: &[&str]) -> Option<PathBuf> {
+pub fn file_of(line: &str, home: &Path, left_out: &[&str]) -> Option<PathBuf> {
     let path = Path::new(line);
     // Even looking for a file there would make the system ask the user.
     if !path.is_absolute() || is_left_out(path, home, left_out) {
@@ -51,22 +57,21 @@ fn file_of(line: &str, home: &Path, left_out: &[&str]) -> Option<PathBuf> {
         .then_some(path)
 }
 
-fn is_left_out(path: &Path, home: &Path, left_out: &[&str]) -> bool {
+pub fn is_left_out(path: &Path, home: &Path, left_out: &[&str]) -> bool {
     path.strip_prefix(home)
         .ok()
         .and_then(|p| p.components().next())
         .is_some_and(|first| left_out.iter().any(|l| first.as_os_str() == *l))
 }
 
-/// One entry for each file that was tried.
-pub fn all(lines: &[Refused], home: &Path, left_out: &[&str]) -> Vec<Tried> {
-    let mut out: Vec<Tried> = Vec::new();
+/// One entry for each file that was refused.
+pub fn all(lines: &[Refused], home: &Path, left_out: &[&str]) -> Vec<Refusal> {
+    let mut out: Vec<Refusal> = Vec::new();
     for line in lines {
-        let Some(path) = file_of(&line.path, home, left_out) else {
+        let Some(path) = file_of(&line.what, home, left_out) else {
             continue;
         };
-        let agent = ls_agents::ALL.iter().find(|a| a.id() == line.agent);
-        let agent = agent.map_or("An agent", |a| a.name());
+        let agent = name_of(&line.agent);
         let at = UNIX_EPOCH + Duration::from_nanos(line.t);
         match out.iter_mut().find(|t| t.path == path) {
             Some(t) => {
@@ -75,7 +80,7 @@ pub fn all(lines: &[Refused], home: &Path, left_out: &[&str]) -> Vec<Tried> {
                     (t.at, t.agent) = (at, agent);
                 }
             }
-            None => out.push(Tried {
+            None => out.push(Refusal {
                 path,
                 agent,
                 at,

@@ -36,16 +36,17 @@ export function Details({ finding: f, actions }: { finding: Finding; actions: Ac
         </div>
       )),
     },
-    f.tried && {
+    f.blocked && {
       label: "Agents blocked",
       value: (
         <>
-          {f.tried.agent}, <TimeStamp at={f.tried.at} />
-          {f.tried.times > 1 && `, ${f.tried.times} times in the last 30 days`}
+          {f.blocked.agent}, <TimeStamp at={f.blocked.at} />
+          {f.blocked.times > 1 && `, ${f.blocked.times} times in the last 30 days`}
         </>
       ),
     },
     f.repository && { label: "Repository", value: f.repository },
+    f.since !== null && { label: "First seen", value: <TimeStamp at={f.since} /> },
     f.modified !== null && { label: "File changed", value: <TimeStamp at={f.modified} /> },
     { label: "Severity", value: `${severity.name}: ${severity.why}` },
     {

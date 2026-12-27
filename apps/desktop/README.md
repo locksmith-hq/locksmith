@@ -6,7 +6,8 @@ webview built from the design system.
 Two rules hold everywhere:
 
 - **Nothing secret is stored on the computer** but the sign-in, in the OS keystore (`src-tauri/src/session.rs`). No
-  secret value is ever shown or kept. `findings` reads a key left in a file only to seal it for the workspace, or to take it out.
+  secret value is ever shown or kept. `findings` reads a key left in a file only to seal it for the workspace, or to take it out;
+  of a finding it keeps the file, the type, the name and the times (`findings.json` in the config folder).
 - **The window is not trusted.** It has no token. It asks Rust for one of a few commands, and
   `src-tauri/src/api.rs` lists the API paths it may use. It cannot approve a request: approving asks the user through the
   system first, in Rust (`presence`).
@@ -47,8 +48,8 @@ where the panel appears.
 
 ## Paid pages
 
-This app is the free product. Paid pages (the Agent Audit recordings pages) live in the private `locksmith-cloud`
-repository; its build copies them in here, into folders that are git-ignored and empty in the open build. Nothing here
+This app is the free product. Pages with private code (the Agent Audit recordings, on every plan in the official build)
+live in the private `locksmith-cloud` repository; its build copies them in here, into folders that are git-ignored and empty in the open build. Nothing here
 imports from them, so the open app builds and runs with the folders empty, like `apps/web`'s `console/paid.ts` seam.
 
 - **A page** is a file in `src/paid/` that calls `registerPaid` (`src/paid.ts`). `src/main.tsx` loads `src/paid/*.tsx`

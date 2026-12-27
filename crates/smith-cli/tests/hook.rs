@@ -619,8 +619,8 @@ fn the_desktop_app_is_told_which_agent_was_kept_from_what() {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     let env = w.join(".env");
-    let paths: Vec<_> = lines.iter().map(|l| l["path"].as_str().unwrap()).collect();
+    let kept: Vec<_> = lines.iter().map(|l| l["what"].as_str().unwrap()).collect();
     let env = env.to_str().unwrap();
-    assert_eq!(paths, [env, env]);
+    assert_eq!(kept[..3], [env, env, "the GitHub token"]);
     assert_eq!(lines[0]["agent"], "claude-code");
 }

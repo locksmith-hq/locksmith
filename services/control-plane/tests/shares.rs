@@ -416,6 +416,38 @@ async fn a_saved_secret_is_shared_at_its_current_version_once_the_gateway_sealed
     ]));
 }
 
+/// A saved secret's link has no key until the gateway sealed one: that is not a link somebody revoked.
+#[tokio::test]
+async fn a_link_without_its_key_is_being_prepared_and_then_failed() {
+    let s = setup("share-preparing").await;
+    let call = || s.w.anonymous().dev(s.org);
+    let made = call()
+        .post("/v1/shares", saved(6, &s, s.env, s.secret, false))
+        .await
+        .expect(StatusCode::CREATED)
+        .body;
+    let id: Uuid = made["id"].as_str().unwrap().parse().unwrap();
+    s.w.exec(
+        "UPDATE secret_shares SET wrapped_dek = NULL WHERE id = $1",
+        &[id],
+    )
+    .await;
+    let state = async || call().get("/v1/shares").await.body["items"][0]["state"].clone();
+    assert_eq!(state().await, "preparing");
+    s.w.exec(
+        "UPDATE secret_shares SET created_at = now() - interval '2 minutes' WHERE id = $1",
+        &[id],
+    )
+    .await;
+    assert_eq!(state().await, "failed");
+    open(&s.w, 6).await.expect(StatusCode::NOT_FOUND);
+    call()
+        .delete(&format!("/v1/shares/{id}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(state().await, "revoked");
+}
+
 #[tokio::test]
 async fn production_needs_a_confirmation_and_a_gateway_failure_shares_nothing() {
     let s = setup("share-prod").await;

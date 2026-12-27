@@ -838,9 +838,9 @@ pub fn mcp_connection(kind: Code, actor: Actor, org_id: Uuid, connection_id: Uui
     )
 }
 
-/// A change by an authorized hub app that waits for a person (`mcp.call_held`), or their decision
-/// (`mcp.call_approved`, `mcp.call_denied`): the org, the approval's id as `request_id`, the connection and the tool.
-/// Never the call's arguments.
+/// A change by an authorized hub app that waits for a person (`mcp.call_held`), their decision (`mcp.call_approved`,
+/// `mcp.call_denied`), or its end without one (`mcp.call_expired`): the org, the approval's id as `request_id`, the
+/// connection and the tool. Never the call's arguments.
 pub fn mcp_call_approval(
     kind: Code,
     actor: Actor,

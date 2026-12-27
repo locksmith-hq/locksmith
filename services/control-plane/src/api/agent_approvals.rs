@@ -893,7 +893,6 @@ pub enum ApprovalState {
     Approved,
     Denied,
     Expired,
-    Withdrawn,
 }
 
 impl ApprovalState {
@@ -903,7 +902,6 @@ impl ApprovalState {
             "approved" => Self::Approved,
             "denied" => Self::Denied,
             "expired" => Self::Expired,
-            "withdrawn" => Self::Withdrawn,
             other => {
                 return Err(sql::Error::Decode(
                     format!("unknown approval state {other}").into(),
@@ -918,7 +916,6 @@ impl ApprovalState {
             Self::Approved => "approved",
             Self::Denied => "denied",
             Self::Expired => "expired",
-            Self::Withdrawn => "withdrawn",
         }
     }
 }
@@ -1383,7 +1380,7 @@ fn approval_from_row(org: &OrgBinding, r: &sql::PgRow) -> Result<AgentApproval, 
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct ApprovalListParams {
-    /// Only approvals in this state (`open`, `approved`, `denied`, `expired`, `withdrawn`).
+    /// Only approvals in this state (`open`, `approved`, `denied`, `expired`).
     pub state: Option<String>,
     /// Only one agent's.
     pub agent_id: Option<Uuid>,

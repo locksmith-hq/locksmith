@@ -91,7 +91,8 @@ pub struct Share {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub revoked_at: Option<OffsetDateTime>,
-    /// `active`, `expired`, `used` (no views left) or `revoked`.
+    /// `active`, `expired`, `used` (no views left), `revoked`, `preparing` (its key is being sealed) or `failed` (that
+    /// never finished, so the link opens nothing).
     #[schema(example = "active")]
     pub state: String,
 }
@@ -255,8 +256,15 @@ fn state_of(row: &PgRow, now: OffsetDateTime) -> sql::Result<String> {
     let views: i32 = row.try_get("views")?;
     let max: Option<i32> = row.try_get("max_views")?;
     let expires = utc_opt(row, "expires_at")?;
-    Ok(if revoked.is_some() || !wrapped {
+    Ok(if revoked.is_some() {
         "revoked"
+    } else if !wrapped {
+        // Its key is not there yet. The gateway seals one only within the window, so later it never opens.
+        if utc(row, "created_at")? > now - time::Duration::seconds(REWRAP_WINDOW_SECS) {
+            "preparing"
+        } else {
+            "failed"
+        }
     } else if expires.is_some_and(|t| t <= now) {
         "expired"
     } else if max.is_some_and(|m| views >= m) {

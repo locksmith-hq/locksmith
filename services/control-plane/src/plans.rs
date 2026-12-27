@@ -362,10 +362,10 @@ pub async fn used(c: &mut PgConnection, what: Counted) -> Result<i64, ApiError> 
         }
         // A key waiting to be deleted still counts until it is gone for good: it can come back.
         Counted::KmsKeys => {
-            sql::query_scalar(
-                "SELECT count(*) FROM kms_keys \
-                 WHERE state <> 'pending_deletion' OR deletion_at > now()",
-            )
+            sql::query_scalar(concat!(
+                "SELECT count(*) FROM kms_keys WHERE ",
+                crate::api::kms::key_exists!()
+            ))
             .fetch_one(c)
             .await?
         }

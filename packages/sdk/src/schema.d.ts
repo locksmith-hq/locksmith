@@ -6223,7 +6223,7 @@ export interface components {
          */
         ApprovalKind: "http" | "git_push" | "database" | "cloud_credentials" | "ssh";
         /** @enum {string} */
-        ApprovalState: "open" | "approved" | "denied" | "expired" | "withdrawn";
+        ApprovalState: "open" | "approved" | "denied" | "expired";
         /** @description A person's yes. */
         ApproveInput: {
             /**
@@ -11825,7 +11825,8 @@ export interface components {
             /** @description The saved secret's name (a pasted value has none). */
             secret_name?: string | null;
             /**
-             * @description `active`, `expired`, `used` (no views left) or `revoked`.
+             * @description `active`, `expired`, `used` (no views left), `revoked`, `preparing` (its key is being sealed) or `failed` (that
+             *     never finished, so the link opens nothing).
              * @example active
              */
             state: string;
@@ -16809,7 +16810,7 @@ export interface operations {
     list_agent_approvals: {
         parameters: {
             query?: {
-                /** @description Only approvals in this state (`open`, `approved`, `denied`, `expired`, `withdrawn`). */
+                /** @description Only approvals in this state (`open`, `approved`, `denied`, `expired`). */
                 state?: string;
                 /** @description Only one agent's. */
                 agent_id?: string;

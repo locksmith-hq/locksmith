@@ -1018,6 +1018,7 @@ pub(crate) async fn remove(
     id: Uuid,
 ) -> Result<(), ApiError> {
     if connections::revoke(c, id).await? {
+        crate::hub_approvals::end_of_connection(c, org_id, actor, id).await?;
         audit::append(
             c,
             org_id,

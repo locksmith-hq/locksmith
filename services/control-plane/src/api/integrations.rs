@@ -2318,8 +2318,14 @@ fn check_settings(m: &Manifest, o: &SyncSettings) -> Result<(), ApiError> {
     }
 }
 
+/// A run still marked running after its window ([`RUN_WINDOW_SECS`]) stopped without a result, so it reads as failed.
 const SYNC_COLS: &str = "y.id, y.project_id, y.environment_id, y.connection_id, y.name, c.provider, \
-     y.scope::text AS scope, y.options::text AS options, y.auto_sync, y.state, y.stale, y.last_run_at, y.last_error, \
+     y.scope::text AS scope, y.options::text AS options, y.auto_sync, y.stale, y.last_run_at, \
+     CASE WHEN y.state = 'running' AND y.last_run_at < now() - interval '120 seconds' THEN 'failed' \
+          ELSE y.state END AS state, \
+     CASE WHEN y.state = 'running' AND y.last_run_at < now() - interval '120 seconds' \
+          THEN CASE WHEN y.importing IS NULL THEN 'interrupted' ELSE 'import_interrupted' END \
+          ELSE y.last_error END AS last_error, \
      y.last_report::text AS last_report, y.attempts, \
      CASE WHEN NOT y.auto_sync THEN NULL \
           WHEN y.stale THEN y.stale_since + make_interval(secs => 10) \
@@ -2739,6 +2745,10 @@ pub async fn run_sync(
                 if !begin_run(c, sync_id).await? {
                     return Err(ApiError::conflict("this sync is already running"));
                 }
+                // The lease `begin_run` took: a build whose process sleeps between requests has to come back for it.
+                if sync.auto_sync {
+                    live::note_syncs_due(org_id);
+                }
                 Ok::<_, ApiError>(sync_facts(org_id, &sync))
             })
         })
@@ -2844,13 +2854,16 @@ pub async fn import_sync(
                     IMPORT_NEEDS_APPROVAL,
                 )
                 .await?;
+                // It takes no lease, unlike a run (`begin`): the retry would be a run, which writes over the values the
+                // person wanted to import. One that stops half way reads as failed (SYNC_COLS). A run that had stopped
+                // before this import goes back to failed, not to running.
                 let before: Option<(String, Option<OffsetDateTime>)> = sql::query_as(
                     "WITH prev AS (SELECT id, state, last_run_at FROM integration_syncs WHERE id = $1 FOR UPDATE) \
                      UPDATE integration_syncs y SET state = 'running', last_run_at = now(), removing = false, \
                          importing = $3, import_by = $4 \
                      FROM prev WHERE y.id = prev.id \
                        AND (prev.state <> 'running' OR prev.last_run_at < now() - make_interval(secs => $2)) \
-                     RETURNING prev.state, prev.last_run_at",
+                     RETURNING CASE WHEN prev.state = 'running' THEN 'failed' ELSE prev.state END, prev.last_run_at",
                 )
                 .bind(sync_id)
                 .bind(RUN_WINDOW_SECS)
@@ -2910,7 +2923,7 @@ pub async fn import_sync(
             Box::pin(async move {
                 sql::query(
                     "UPDATE integration_syncs SET state = $2, last_run_at = $3, importing = NULL, import_by = NULL \
-                     WHERE id = $1",
+                     WHERE id = $1 AND importing IS NOT NULL",
                 )
                 .bind(sync_id)
                 .bind(&before.0)
@@ -3125,14 +3138,18 @@ pub async fn store_imported(
 
 /// Marks a sync running unless a run started within the window still holds it. `false` when it is held.
 /// An ordinary run clears `removing`, so only the removal that set it reads an empty spec.
+///
+/// `retry_at` is a lease: if the run is never recorded (a crash, a deploy, a failed write), a sync that runs by itself is
+/// due again once the window has passed. [`finish_run`] replaces it. A removal gets none: a retry would write the keys back.
 pub(crate) async fn begin_run(c: &mut PgConnection, sync_id: Uuid) -> Result<bool, sql::Error> {
     begin(c, sync_id, false).await
 }
 
 async fn begin(c: &mut PgConnection, sync_id: Uuid, removing: bool) -> Result<bool, sql::Error> {
     let begun: Option<Uuid> = sql::query_scalar(
-        "UPDATE integration_syncs SET state = 'running', stale = false, last_run_at = now(), retry_at = NULL, \
-             removing = $3, importing = NULL, import_by = NULL \
+        "UPDATE integration_syncs SET state = 'running', stale = false, last_run_at = now(), \
+             removing = $3, importing = NULL, import_by = NULL, \
+             retry_at = CASE WHEN auto_sync AND NOT $3 THEN now() + make_interval(secs => $2) END \
          WHERE id = $1 AND (state <> 'running' OR last_run_at < now() - make_interval(secs => $2)) \
          RETURNING org_id",
     )

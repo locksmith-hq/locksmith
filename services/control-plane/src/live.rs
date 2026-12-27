@@ -148,6 +148,7 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::MCP_CALL_HELD,
             k::MCP_CALL_APPROVED,
             k::MCP_CALL_DENIED,
+            k::MCP_CALL_EXPIRED,
             k::MCP_REQUEST_OPENED,
             k::MCP_REQUEST_DECIDED,
             k::SECRET_CHANGE_REQUESTED,

@@ -55,6 +55,8 @@ const ERRORS: Record<string, string> = {
     "The other system's address is private or internal. On a self-hosted install, list its host in LOCKSMITH_INTERNAL_HOSTS and have a workspace owner or admin press Save again on the connection; otherwise use its public address.",
   decrypt: "A value could not be opened. Save it again, then run the sync.",
   some_keys_failed: "Some keys could not be written; the others were.",
+  interrupted: "The run stopped before it finished. Run it again.",
+  import_interrupted: "The import stopped before it finished. Import again.",
   gateway_unavailable: "Locksmith did not answer. Run it again.",
   gateway_malformed: "The answer could not be read. Run it again.",
   gateway_setup: "Locksmith is not set up to reach the gateway. Ask whoever runs it to set the gateway address.",
@@ -108,6 +110,7 @@ export function autoLine(y: Pick<Sync, "auto_sync" | "stale" | "state" | "attemp
   if (!y.auto_sync) return y.stale ? "Automatic runs are off. Press Run now to send the changes." : "";
   if (y.state === "running") return "";
   if (y.stale) return "Syncs by itself in a few seconds.";
+  if (y.state === "failed" && y.next_run_at && y.attempts === 0) return "Runs again by itself in a few seconds.";
   if (y.state === "failed" && y.next_run_at)
     return `Tries again at ${clock(y.next_run_at)} (failed ${plural(y.attempts, "time")}).`;
   if (y.state === "failed") return "Stopped trying. It runs again after the next change, or when you press Run now.";

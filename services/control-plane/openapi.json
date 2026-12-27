@@ -1856,8 +1856,7 @@
           "open",
           "approved",
           "denied",
-          "expired",
-          "withdrawn"
+          "expired"
         ],
         "type": "string"
       },
@@ -17174,7 +17173,7 @@
             ]
           },
           "state": {
-            "description": "`active`, `expired`, `used` (no views left) or `revoked`.",
+            "description": "`active`, `expired`, `used` (no views left), `revoked`, `preparing` (its key is being sealed) or `failed` (that\nnever finished, so the link opens nothing).",
             "example": "active",
             "type": "string"
           },
@@ -24667,7 +24666,7 @@
         "operationId": "list_agent_approvals",
         "parameters": [
           {
-            "description": "Only approvals in this state (`open`, `approved`, `denied`, `expired`, `withdrawn`).",
+            "description": "Only approvals in this state (`open`, `approved`, `denied`, `expired`).",
             "in": "query",
             "name": "state",
             "required": false,

@@ -233,6 +233,65 @@ pub async fn refund(c: &mut PgConnection, approval_id: Uuid) -> Result<(), ApiEr
     Ok(())
 }
 
+/// Ends the bound org's approvals nobody answered in time, each with `mcp.call_expired`. Run before each fan-out pass.
+pub(crate) async fn expire_due(c: &mut PgConnection, org_id: Uuid) -> Result<(), sql::Error> {
+    let due: Vec<Ended> = sql::query_as(
+        "UPDATE hub_call_approvals SET state = 'expired' \
+         WHERE org_id = $1 AND state = 'open' AND expires_at <= now() RETURNING id, connection_id, tool",
+    )
+    .bind(org_id)
+    .fetch_all(&mut *c)
+    .await?;
+    record_ended(
+        c,
+        org_id,
+        ls_audit::Actor::Service(ls_audit::service::CONTROL_PLANE),
+        due,
+    )
+    .await
+}
+
+/// Ends what connection `id` still waits for: `actor` ended the connection, so its calls can no longer run.
+pub(crate) async fn end_of_connection(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    actor: ls_audit::Actor,
+    id: Uuid,
+) -> Result<(), sql::Error> {
+    let open: Vec<Ended> = sql::query_as(
+        "UPDATE hub_call_approvals SET state = 'expired' \
+         WHERE org_id = $1 AND connection_id = $2 AND state = 'open' RETURNING id, connection_id, tool",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_all(&mut *c)
+    .await?;
+    record_ended(c, org_id, actor, open).await
+}
+
+/// An approval that ended with no decision: its id, its connection and its tool.
+type Ended = (Uuid, Uuid, String);
+
+async fn record_ended(
+    c: &mut PgConnection,
+    org_id: Uuid,
+    actor: ls_audit::Actor,
+    ended: Vec<Ended>,
+) -> Result<(), sql::Error> {
+    for (id, connection, tool) in ended {
+        let event = crate::audit::mcp_call_approval(
+            kind::MCP_CALL_EXPIRED,
+            actor,
+            org_id,
+            id,
+            connection,
+            &tool,
+        );
+        crate::audit::append(&mut *c, org_id, &event).await?;
+    }
+    Ok(())
+}
+
 /// One change waiting for, or given, a person's decision.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CallApprovalView {

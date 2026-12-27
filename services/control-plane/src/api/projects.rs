@@ -397,10 +397,11 @@ async fn refuse_with_live_keys(
     c: &mut sql::PgConnection,
     project_id: Uuid,
 ) -> Result<(), ApiError> {
-    let live: bool = sql::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM kms_keys WHERE project_id = $1 \
-         AND (state <> 'pending_deletion' OR deletion_at > now()))",
-    )
+    let live: bool = sql::query_scalar(concat!(
+        "SELECT EXISTS (SELECT 1 FROM kms_keys WHERE project_id = $1 AND ",
+        super::kms::key_exists!(),
+        ")"
+    ))
     .bind(project_id)
     .fetch_one(c)
     .await?;

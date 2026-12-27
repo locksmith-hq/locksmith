@@ -18,6 +18,7 @@ import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { on, type Session } from "../lib/bridge";
 import { isPage, pages, type PageEntry, type PageId } from "./pages";
 import { Computer } from "./Computer";
+import { PageError } from "./PageError";
 import { UserMenu } from "./UserMenu";
 import { WorkspaceSwitcher } from "./workspaces";
 
@@ -102,7 +103,9 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
               </Alert>
             )}
             <PageHeader title={page.name}>{page.Tools && <page.Tools />}</PageHeader>
-            <page.Page key={session.workspace} go={go} />
+            <PageError key={`${page.id} ${session.workspace}`}>
+              <page.Page go={go} />
+            </PageError>
           </main>
         </div>
       </SidebarProvider>

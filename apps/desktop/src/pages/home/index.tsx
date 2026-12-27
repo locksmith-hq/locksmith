@@ -1,12 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, RotateCcw, ShieldCheck } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { unwrap } from "@locksmith/sdk";
 import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
-import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@locksmith-hq/ui/chart";
 import { LiveDot } from "@locksmith-hq/ui/live-dot";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
@@ -22,7 +20,6 @@ import { severityOf } from "../findings/severity";
 import { useFindings, type Finding } from "../findings/store";
 import {
   changeOf,
-  OUTCOMES,
   overviewOf,
   RANGES,
   recorder,
@@ -32,6 +29,7 @@ import {
   type Overview,
   type Range,
 } from "./overview";
+import { ByDay } from "./ByDay";
 import { LOOK, SecretFlow } from "./SecretFlow";
 import "./home.css";
 
@@ -90,44 +88,6 @@ const More = ({ children, onClick }: { children: ReactNode; onClick: () => void 
     <ArrowRight />
   </Button>
 );
-
-const CHART = Object.fromEntries(OUTCOMES.map((o) => [o, { label: LOOK[o].label, color: LOOK[o].color }]));
-
-function ByDay({ steps, audited }: Pick<Overview, "steps" | "audited">) {
-  const known = OUTCOMES.filter((o) => audited || o === "blocked");
-  return (
-    <div className="h-[252px]">
-      <div className="mb-2 flex gap-4 text-xs text-muted-foreground">
-        {known.map((o) => (
-          <span key={o} className="flex items-center gap-1.5">
-            <i className="size-2 rounded-[2px]" style={{ background: LOOK[o].color }} />
-            {LOOK[o].label}
-          </span>
-        ))}
-      </div>
-      <ChartContainer config={CHART} className="aspect-auto h-[228px] w-full">
-        <BarChart data={steps} margin={{ top: 6, right: 14, bottom: 0, left: -28 }} maxBarSize={22}>
-          <CartesianGrid vertical={false} />
-          <XAxis dataKey="label" tickLine={false} tickMargin={8} minTickGap={16} />
-          <YAxis allowDecimals={false} tickLine={false} axisLine={false} />
-          <ChartTooltip content={<ChartTooltipContent />} />
-          {known.map((o) => (
-            <Bar
-              key={o}
-              dataKey={o}
-              stackId="tries"
-              fill={LOOK[o].color}
-              stroke="var(--card)"
-              strokeWidth={2}
-              radius={3}
-              isAnimationActive={false}
-            />
-          ))}
-        </BarChart>
-      </ChartContainer>
-    </div>
-  );
-}
 
 function Running({ agents, go }: { agents: Agent[]; go: (page: PageId) => void }) {
   const running = agents.filter(isRunning);

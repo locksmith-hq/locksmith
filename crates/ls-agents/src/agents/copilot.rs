@@ -45,6 +45,7 @@ pub(super) static SPEC: Spec = Spec {
             let settings = json_in(&folder(home).join("settings.json"));
             (settings["disableAllHooks"] == true).then_some(Note::HooksOff)
         },
+        sandbox: None,
     },
     known_by: KnownBy {
         commands: &["copilot"],

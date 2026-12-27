@@ -16,7 +16,8 @@
 //! gone: someone who deletes the app must not be left with agents that can do nothing.
 
 pub(crate) mod files;
-mod jsonc;
+pub(crate) mod jsonc;
+pub mod sandbox;
 
 use crate::agents::HookFile;
 use crate::servers::{Servers, edit_toml};
@@ -156,6 +157,12 @@ pub enum Note {
     ReviewInAgent,
     /// The agent already has a server called `locksmith` that is not this one. It is kept.
     OtherServer,
+    /// The user switched the agent's sandbox off. It stays off.
+    SandboxOff,
+    /// The user set the agent's sandbox up in a way that leaves no room for ours. It is kept.
+    OtherSandbox,
+    /// Linux lacks the programs a sandbox is made with (`bubblewrap` and `socat`).
+    SandboxTools,
 }
 
 /// A file we could not bring up to date.

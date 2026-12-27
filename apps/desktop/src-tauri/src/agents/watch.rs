@@ -263,7 +263,7 @@ fn folders(f: &Found, home: &Path) -> Vec<String> {
 }
 
 /// `~/.codex/hooks.json` for a file in the home folder.
-fn short(path: &Path, home: &Path) -> String {
+pub fn short(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
         Ok(rest) => format!("~/{}", rest.display()),
         Err(_) => path.display().to_string(),

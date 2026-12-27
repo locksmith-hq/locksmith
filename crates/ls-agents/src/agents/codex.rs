@@ -1,6 +1,8 @@
 //! Codex. In a repository its hooks are in a TOML file, in the user's folder in a JSON one.
 
 #[cfg(unix)]
+mod sandbox;
+#[cfg(unix)]
 pub(super) mod user;
 
 use super::*;
@@ -52,6 +54,7 @@ pub(super) static SPEC: Spec = Spec {
         mcp: |home| vec![(folder(home).join(CONFIG), Servers::Toml)],
         locks_mcp: false,
         note: user::note,
+        sandbox: Some(&sandbox::SANDBOX),
     },
     known_by: KnownBy {
         commands: &["codex"],

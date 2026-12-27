@@ -5,7 +5,8 @@
 //!   those in sync).
 //! - [`servers`]: the MCP servers in the agents' files.
 //! - [`find`]: which agents this computer has, and which run now.
-//! - [`computer`]: the hooks and the MCP server in each agent's own settings, for every project.
+//! - [`computer`]: the hooks and the MCP server in each agent's own settings, for every project, and the agents' own
+//!   sandbox.
 
 mod agents;
 #[cfg(unix)]

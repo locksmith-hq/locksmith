@@ -15,17 +15,18 @@ import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import { messageOf } from "../../lib/bridge";
 import { Details, type Action } from "./Details";
-import { kindOf, lookOf } from "./kind";
+import { kindOf, linesText, list, lookOf } from "./kind";
 import { MoveKey } from "./MoveKey";
 import { severityOf, SORTS, sorted, type Sort } from "./severity";
 import { openFile, removeKeys, scan, useFindings, type Finding } from "./store";
 
 export const useCount = (): number | undefined => useFindings().report?.findings.length;
 
-const list = new Intl.ListFormat("en");
-
-const linesOf = ({ line, removes }: Finding) =>
-  removes && removes > 1 ? `lines ${line} to ${line + removes - 1}` : `line ${line}`;
+const linesOf = ({ lines, removes }: Finding) => {
+  const [first = 0, ...more] = lines;
+  if (more.length) return linesText(lines);
+  return removes && removes > 1 ? `lines ${first} to ${first + removes - 1}` : `line ${first}`;
+};
 
 const canRemove = (f: Finding) => f.removes !== null;
 
@@ -86,7 +87,7 @@ export function Page() {
   };
   const toggle = (ids: Set<number>, id: number) =>
     ids.has(id) ? new Set([...ids].filter((i) => i !== id)) : new Set([...ids, id]);
-  // A file read again gives its findings new numbers, so what was selected there no longer is.
+  // A selected key may be gone from its file since.
   const removable = report?.findings.filter(canRemove) ?? [];
   const selected = removable.filter((f) => picked.has(f.id));
   const files = [...new Set(removing.map((f) => f.file))];
@@ -170,7 +171,7 @@ export function Page() {
             </TableHeader>
             <TableBody>
               {sorted(report.findings, sort).map((f) => {
-                const name = `${f.file}, line ${f.line}`;
+                const name = `${f.file}, ${linesText(f.lines)}`;
                 const severity = severityOf(f.rule);
                 const open = opened.has(f.id);
                 const why = failed?.id === f.id ? failed.why : undefined;
@@ -203,7 +204,9 @@ export function Page() {
                           <KindIcon rule={f.rule} />
                           <span className="min-w-0">
                             <span className="block font-mono text-xs font-medium wrap-anywhere">{f.file}</span>
-                            <span className="text-xs text-muted-foreground">Line {f.line}</span>
+                            <span className="block text-xs text-muted-foreground">
+                              {linesText(f.lines).replace("l", "L")}
+                            </span>
                           </span>
                         </button>
                       </TableCell>

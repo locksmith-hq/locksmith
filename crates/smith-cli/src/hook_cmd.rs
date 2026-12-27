@@ -95,6 +95,7 @@ pub fn run(agent: &str, event: &str) -> Result<ExitCode, Fail> {
     } = &h.decision
     {
         crate::blocked::note(what);
+        ls_hooks::refused::Log::at(&ls_core::config_dir()).add(agent, what);
     }
     if answer(&h.out).is_some() {
         // The watchdog answered first and is exiting the process.

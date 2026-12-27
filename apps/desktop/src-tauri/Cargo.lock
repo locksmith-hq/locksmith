@@ -2579,6 +2579,7 @@ dependencies = [
  "keyring",
  "ls-agents",
  "ls-connector",
+ "ls-core",
  "ls-envelope",
  "ls-hooks",
  "ls-http",

@@ -1,19 +1,23 @@
 // The last scan of this computer. The page and the number beside its name read the same one.
 import { useEffect, useSyncExternalStore } from "react";
-import { call, messageOf } from "../../lib/bridge";
+import { call, messageOf, on } from "../../lib/bridge";
 
 /** What moving a key does to its file (`src-tauri/src/findings/mod.rs`). The key itself is masked. */
 export interface Change {
   name: string;
-  before: string;
-  /** What is left of the line; null when all of it goes. */
-  after: string | null;
+  /** One for each place the key stands in. */
+  edits: {
+    before: string;
+    /** What is left of the line; null when all of it goes. */
+    after: string | null;
+  }[];
 }
 
 export interface Finding {
   id: number;
   file: string;
-  line: number;
+  /** Every line the key starts on. */
+  lines: number[];
   rule: string;
   /** Only that kind of key has this format; else it looks like a secret and stands beside a name that says so. */
   sure: boolean;
@@ -26,6 +30,8 @@ export interface Finding {
   change: Change | null;
   /** How many lines go when it is removed; null when the user has to do that. */
   removes: number | null;
+  /** The last time an agent was refused its file, and how often that happened. */
+  tried: { agent: string; at: number; times: number } | null;
 }
 
 export interface Report {
@@ -55,10 +61,27 @@ function put(next: State) {
 export async function scan(again: boolean) {
   if (state.scanning) return;
   put({ ...state, scanning: true });
+  await read(again);
+}
+
+/** Reads the list again without the button showing work. */
+export async function refresh() {
+  if (state.scanning) late = true;
+  else await read(false);
+}
+
+// The list changed while it was being read.
+let late = false;
+
+async function read(again: boolean) {
   try {
     put({ report: await call<Report>("plugin:findings|found", { again }), scanning: false });
   } catch (e) {
     put({ ...state, error: messageOf(e), scanning: false });
+  }
+  if (late) {
+    late = false;
+    await read(false);
   }
 }
 
@@ -86,12 +109,20 @@ export const show = (report: Report) => put({ ...state, report, error: undefined
 
 const onFocus = () => void scan(false);
 
+let stop: (() => void) | undefined;
+
 function subscribe(l: () => void) {
-  if (!listeners.size) window.addEventListener("focus", onFocus);
+  if (!listeners.size) {
+    window.addEventListener("focus", onFocus);
+    stop = on("findings", () => void refresh());
+  }
   listeners.add(l);
   return () => {
     listeners.delete(l);
-    if (!listeners.size) window.removeEventListener("focus", onFocus);
+    if (!listeners.size) {
+      window.removeEventListener("focus", onFocus);
+      stop?.();
+    }
   };
 }
 

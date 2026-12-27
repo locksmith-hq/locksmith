@@ -11,6 +11,7 @@ pub mod generic;
 mod guess;
 pub mod ignore;
 mod random;
+pub mod refused;
 pub mod rules;
 pub mod shell;
 

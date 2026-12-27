@@ -463,13 +463,13 @@ pub fn db_error_type(e: &sql::Error) -> Cow<'static, str> {
     })
 }
 
-/// Whether the connection was lost, or Postgres is stopping or starting: nothing about the request is wrong.
+/// Whether the connection was lost or ended for being idle, or Postgres is stopping or starting: nothing about the request is wrong.
 pub(crate) fn unreachable(e: &sql::Error) -> bool {
     match e {
         sql::Error::Io(_) => true,
-        // admin_shutdown, crash_shutdown, cannot_connect_now, and class 08 (connection exception).
+        // admin_shutdown, crash_shutdown, cannot_connect_now, idle_session_timeout, and class 08 (connection exception).
         sql::Error::Database(db) => db.code().is_some_and(|c| {
-            matches!(c.as_ref(), "57P01" | "57P02" | "57P03") || c.starts_with("08")
+            matches!(c.as_ref(), "57P01" | "57P02" | "57P03" | "57P05") || c.starts_with("08")
         }),
         _ => false,
     }

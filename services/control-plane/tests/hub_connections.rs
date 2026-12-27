@@ -1273,6 +1273,52 @@ async fn changes_wait_for_a_persons_approval_when_the_workspace_asks() {
     assert_eq!(ended().await, 1 + usize::try_from(open).unwrap());
 }
 
+/// Removing a member disconnects their apps, and nobody can approve what those apps still waited for.
+#[tokio::test]
+async fn removing_a_member_ends_the_approvals_of_their_apps() {
+    let w = World::start_with(configure).await;
+    let alice = w.person("alice").await;
+    let bob = w.person("bob").await;
+    let a = place(&w, alice.org, "a").await;
+    let client = register(&w).await;
+    authorize(
+        &w,
+        "alice",
+        alice.org,
+        &client,
+        json!({"projects": "change"}),
+        &[&a],
+    )
+    .await;
+    w.plant(alice.org, bob.id, "owner").await;
+    w.exec(
+        "INSERT INTO hub_call_approvals (org_id, connection_id, user_id, tool, area, production, args_sha256) \
+         SELECT org_id, id, user_id, 'update_environment', 'projects', false, repeat('a', 64) \
+         FROM hub_connections WHERE org_id = $1",
+        &[alice.org],
+    )
+    .await;
+    let open = async || {
+        w.count("hub_call_approvals", alice.org, "state = 'open'")
+            .await
+    };
+    assert_eq!(open().await, 1);
+    let member = w.user_public(alice.id).await;
+    w.as_("bob")
+        .org(alice.org)
+        .delete(&format!("/v1/orgs/current/members/{member}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(open().await, 0);
+    assert_eq!(
+        w.count("hub_connections", alice.org, "revoked_at IS NULL")
+            .await,
+        0
+    );
+    let ledger = w.ledger(alice.org).await;
+    assert!(ledger.iter().any(|e| e.0 == "mcp.call_expired"));
+}
+
 /// A mailer that takes every email.
 struct Post;
 

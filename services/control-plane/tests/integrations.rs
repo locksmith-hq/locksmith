@@ -3754,7 +3754,11 @@ async fn a_removal_that_never_finished_waits_for_a_person() {
     time_passes(&s, sync).await;
     auto.run_pass().await;
     assert_eq!(s.runs(), 1);
-    assert_eq!(read(&s, sync).await["state"], "failed");
+    let y = read(&s, sync).await;
+    assert_eq!(
+        (&y["state"], &y["last_error"]),
+        (&json!("failed"), &json!("removal_interrupted"))
+    );
 }
 
 /// An import puts the sync back as it was, but never back to a run that had stopped. One that stops itself is not followed
@@ -3789,6 +3793,7 @@ async fn an_import_never_leaves_a_sync_running() {
     .await
     .unwrap();
     assert_eq!(kept, ("failed".to_owned(), true));
+    assert_eq!(read(&s, sync).await["last_error"], "interrupted");
 
     s.gw.hang.store(true, std::sync::atomic::Ordering::SeqCst);
     let import = s.w.anonymous().dev(s.org).post(&path, json!({}));

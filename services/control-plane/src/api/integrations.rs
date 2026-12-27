@@ -2318,20 +2318,37 @@ fn check_settings(m: &Manifest, o: &SyncSettings) -> Result<(), ApiError> {
     }
 }
 
+/// Why a sync that stopped without a result did: which of the three it was doing. A removal says so, because running the
+/// sync again would write its keys back.
+macro_rules! stopped_as {
+    ($row:literal) => {
+        concat!(
+            "CASE WHEN ",
+            $row,
+            ".importing IS NOT NULL THEN 'import_interrupted' \
+                  WHEN ",
+            $row,
+            ".removing THEN 'removal_interrupted' ELSE 'interrupted' END"
+        )
+    };
+}
+
 /// A run still marked running after its window ([`RUN_WINDOW_SECS`]) stopped without a result, so it reads as failed.
-const SYNC_COLS: &str = "y.id, y.project_id, y.environment_id, y.connection_id, y.name, c.provider, \
+const SYNC_COLS: &str = concat!(
+    "y.id, y.project_id, y.environment_id, y.connection_id, y.name, c.provider, \
      y.scope::text AS scope, y.options::text AS options, y.auto_sync, y.stale, y.last_run_at, \
      CASE WHEN y.state = 'running' AND y.last_run_at < now() - interval '120 seconds' THEN 'failed' \
           ELSE y.state END AS state, \
-     CASE WHEN y.state = 'running' AND y.last_run_at < now() - interval '120 seconds' \
-          THEN CASE WHEN y.importing IS NULL THEN 'interrupted' ELSE 'import_interrupted' END \
-          ELSE y.last_error END AS last_error, \
+     CASE WHEN y.state = 'running' AND y.last_run_at < now() - interval '120 seconds' THEN ",
+    stopped_as!("y"),
+    " ELSE y.last_error END AS last_error, \
      y.last_report::text AS last_report, y.attempts, \
      CASE WHEN NOT y.auto_sync THEN NULL \
           WHEN y.stale THEN y.stale_since + make_interval(secs => 10) \
           ELSE y.retry_at END AS next_run_at, \
      jsonb_array_length(y.managed)::bigint AS managed, y.created_at, y.updated_at \
-     FROM integration_syncs y JOIN integration_connections c ON c.org_id = y.org_id AND c.id = y.connection_id";
+     FROM integration_syncs y JOIN integration_connections c ON c.org_id = y.org_id AND c.id = y.connection_id"
+);
 
 fn sync_row(r: &PgRow) -> sql::Result<Sync> {
     Ok(Sync {
@@ -2857,14 +2874,18 @@ pub async fn import_sync(
                 // It takes no lease, unlike a run (`begin`): the retry would be a run, which writes over the values the
                 // person wanted to import. One that stops half way reads as failed (SYNC_COLS). A run that had stopped
                 // before this import goes back to failed, not to running.
-                let before: Option<(String, Option<OffsetDateTime>)> = sql::query_as(
-                    "WITH prev AS (SELECT id, state, last_run_at FROM integration_syncs WHERE id = $1 FOR UPDATE) \
+                let before: Option<(String, Option<OffsetDateTime>, OffsetDateTime)> = sql::query_as(concat!(
+                    "WITH prev AS (SELECT id, state, last_run_at, removing, importing FROM integration_syncs WHERE id = $1 FOR UPDATE) \
                      UPDATE integration_syncs y SET state = 'running', last_run_at = now(), removing = false, \
-                         importing = $3, import_by = $4 \
+                         importing = $3, import_by = $4, \
+                         last_error = CASE WHEN prev.state = 'running' THEN ",
+                    stopped_as!("prev"),
+                    " ELSE y.last_error END \
                      FROM prev WHERE y.id = prev.id \
                        AND (prev.state <> 'running' OR prev.last_run_at < now() - make_interval(secs => $2)) \
-                     RETURNING CASE WHEN prev.state = 'running' THEN 'failed' ELSE prev.state END, prev.last_run_at",
-                )
+                     RETURNING CASE WHEN prev.state = 'running' THEN 'failed' ELSE prev.state END, prev.last_run_at, \
+                         y.last_run_at",
+                ))
                 .bind(sync_id)
                 .bind(RUN_WINDOW_SECS)
                 .bind(mode)
@@ -2923,11 +2944,13 @@ pub async fn import_sync(
             Box::pin(async move {
                 sql::query(
                     "UPDATE integration_syncs SET state = $2, last_run_at = $3, importing = NULL, import_by = NULL \
-                     WHERE id = $1 AND importing IS NOT NULL",
+                     WHERE id = $1 AND importing IS NOT NULL AND last_run_at = $4",
                 )
                 .bind(sync_id)
                 .bind(&before.0)
                 .bind(before.1)
+                // Only the import that holds the row ends it, not one that took too long and was replaced.
+                .bind(before.2)
                 .execute(&mut *c)
                 .await?;
                 let reason = failure.as_deref().map(static_code);

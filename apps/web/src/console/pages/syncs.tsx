@@ -56,6 +56,7 @@ const ERRORS: Record<string, string> = {
   decrypt: "A value could not be opened. Save it again, then run the sync.",
   some_keys_failed: "Some keys could not be written; the others were.",
   interrupted: "The run stopped before it finished. Run it again.",
+  removal_interrupted: "The removal stopped before it finished. Remove the sync again.",
   import_interrupted: "The import stopped before it finished. Import again.",
   gateway_unavailable: "Locksmith did not answer. Run it again.",
   gateway_malformed: "The answer could not be read. Run it again.",

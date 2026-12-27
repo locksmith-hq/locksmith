@@ -21,7 +21,6 @@ const KEY: Finding = {
   change: { name: "STRIPE_KEY", edits: [{ before: "STRIPE_KEY=••••••••", after: null }] },
   removes: 1,
   tried: null,
-  kind: "key",
 };
 const PEM: Finding = {
   ...KEY,
@@ -84,15 +83,6 @@ beforeEach(() => {
         return { kept, report: found };
       }
       if (command === "plugin:findings|open_file") return undefined;
-      if (command === "plugin:findings|dismiss") {
-        found = report(...found.findings.filter((f) => f.id !== (args as { id: number }).id));
-        return found;
-      }
-      if (command === "plugin:findings|scan_file") {
-        const { id } = args as { id: number };
-        found = report(...found.findings.map((f) => (f.id === id ? { ...KEY, id, file: f.file, lines: [2] } : f)));
-        return found;
-      }
       const path = (args as { path: string }).path.split("?")[0]!;
       const body = answers[path];
       return body
@@ -325,11 +315,7 @@ test("a clean computer has no findings, and folders left out are named", async (
   act(() => show(found));
   render(<Page />);
   expect(await screen.findByText("No findings")).toBeVisible();
-  expect(
-    screen.getByText(
-      /1 file read\. Files agents try to read are added by themselves\. Desktop and Documents are not scanned\./,
-    ),
-  ).toBeVisible();
+  expect(screen.getByText(/1 file read\. Desktop and Documents are not scanned\./)).toBeVisible();
 });
 
 test("the scan is read again when the user comes back to the window", async () => {
@@ -479,15 +465,6 @@ test("each type of finding has its own icon, and each family its own color", () 
 });
 
 const TRIED = { agent: "Codex", at: Date.now() - 60_000, times: 2 };
-const UNREAD: Finding = {
-  ...PEM,
-  id: 10,
-  file: "~/Documents/.env",
-  lines: [],
-  rule: "secret-file",
-  kind: "unread_file",
-};
-
 test("the list hears by itself what an agent tried, and says which agent", async () => {
   found = report(KEY);
   act(() => show(found));
@@ -498,43 +475,14 @@ test("the list hears by itself what an agent tried, and says which agent", async
     </>,
   );
   await waitFor(() => expect(calls.length).toBeGreaterThan(0));
-  expect(screen.queryByText(/tried to use it/)).toBeNull();
-  found = report({ ...KEY, tried: TRIED }, { ...UNREAD, tried: TRIED });
+  found = report({ ...KEY, tried: TRIED }, PEM);
   await act(() => emit("findings"));
   expect(await screen.findByRole("status")).toHaveTextContent("2");
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: false }]);
   const row = screen.getByRole("button", { name: /^~.*\.env\.staging/ });
-  expect(screen.getAllByText(/^Codex tried to use it/)).toHaveLength(2);
+  expect(screen.queryByText(/Codex/)).toBeNull();
   await userEvent.click(row);
   expect(within(screen.getByRole("region")).getByText(/Codex,.*2 times in the last 30 days/)).toBeVisible();
-  expect(screen.getByRole("button", { name: "~/Documents/.env" })).toHaveTextContent("Not scanned");
-});
-
-test("a file without a known key can be opened and dismissed, not removed from", async () => {
-  found = report(UNREAD, KEY);
-  act(() => show(found));
-  render(<Page />);
-  await userEvent.click(await screen.findByRole("button", { name: UNREAD.file }));
-  const details = within(screen.getByRole("region"));
-  expect(details.getByText(/this folder is not scanned$/)).toBeVisible();
-  expect(details.getAllByRole("button").map((b) => b.textContent)).toEqual(["Scan file", "Open file", "Dismiss"]);
-  expect(screen.getByRole("checkbox", { name: `Select ${UNREAD.file}` })).toBeDisabled();
-  await userEvent.click(details.getByRole("button", { name: "Dismiss" }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: UNREAD.file })).toBeNull());
-  expect(calls).toContainEqual(["plugin:findings|dismiss", { id: 10 }]);
-});
-
-test("a file in a folder that is not scanned is scanned when the user asks, or it says why not", async () => {
-  found = report(UNREAD);
-  act(() => show(found));
-  render(<Page />);
-  refuse["plugin:findings|scan_file"] = "Locksmith may not read this file.";
-  await choose(/Documents/, "Scan file");
-  expect(await screen.findByRole("alert")).toHaveTextContent("Locksmith may not read this file.");
-  delete refuse["plugin:findings|scan_file"];
-  await choose(/Documents/, "Scan file");
-  expect(await screen.findByRole("button", { name: `${UNREAD.file}, line 2` })).toHaveTextContent("Line 2");
-  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("a key that is in a file twice is one row that names both lines", async () => {

@@ -233,11 +233,6 @@ fn within(path: &Path, root: &Path) -> String {
     within.to_string_lossy().replace('\\', "/")
 }
 
-/// Whether a `.locksmithignore` hides `rule` in this file.
-pub fn is_hidden(file: &File, rule: &str) -> bool {
-    Ignore::load(&file.root).covers(&within(&file.path, &file.root), rule)
-}
-
 /// The line of `.locksmithignore` that hides `rule` in this file; none when the path cannot be written there, such as
 /// one with a space.
 pub fn ignore_line(path: &Path, root: &Path, rule: &str) -> Option<String> {

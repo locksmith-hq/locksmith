@@ -594,46 +594,26 @@ fn a_key_an_agent_tried_to_read_is_added_and_says_which_agent() {
 }
 
 #[test]
-fn a_file_without_a_known_key_is_listed_until_it_is_dismissed() {
+fn a_refused_file_without_a_known_key_is_no_finding() {
     let home = Home::new();
     home.write("shop/.env", "PIN=1234\n");
     let (mut s, log) = home.hearing();
-    assert!(home.shown(&s).is_empty());
     log.add("claude-code", &home.path("shop/.env"));
-    log.add("codex", &home.path("shop/.env"));
-    // A credential that is in no file is no finding.
     log.add("codex", "the GitHub token");
     s.round(&home.0);
-    let report = s.report(&home.0);
-    let [file] = &report.findings[..] else {
-        panic!("{report:?}")
-    };
-    assert_eq!(
-        (file.kind, file.lines.len(), file.rule),
-        (Is::File, 0, "secret-file")
-    );
-    assert_eq!(file.ignore.as_ref().unwrap().line, "/shop/.env secret-file");
-    assert!(file.removes.is_none() && file.change.is_none() && !file.sure);
-    let tried = serde_json::to_value(file.tried.as_ref().unwrap()).unwrap();
+    assert!(home.shown(&s).is_empty());
+    s.run(&home.0);
+    assert!(home.shown(&s).is_empty());
+    // When a key is put in it later, the refusals of that file are told with it.
+    std::thread::sleep(Duration::from_millis(20));
+    home.write("shop/.env", &format!("STRIPE_KEY={}\n", stripe()));
+    log.add("codex", &home.path("shop/.env"));
+    s.round(&home.0);
+    let tried = serde_json::to_value(&s.report(&home.0).findings[0].tried).unwrap();
     assert_eq!(
         (&tried["agent"], &tried["times"]),
         (&"Codex".into(), &2.into())
     );
-    assert_eq!(s.file(file.id).unwrap(), home.0.join("shop/.env"));
-
-    // A tool that writes its file again does not take the notice away.
-    std::thread::sleep(Duration::from_millis(20));
-    home.write("shop/.env", "PIN=12345\n");
-    s.round(&home.0);
-    assert_eq!(home.shown(&s).len(), 1);
-    s.forget(|id, _| id == file.id).unwrap();
-    s.run(&home.0);
-    assert!(home.shown(&s).is_empty(), "it stays away after a new scan");
-    log.add("codex", &home.path("shop/.env"));
-    s.round(&home.0);
-    assert_eq!(home.shown(&s).len(), 1, "until an agent tries again");
-    home.write(".locksmithignore", "/shop/.env secret-file\n");
-    assert!(home.shown(&s).is_empty());
 }
 
 #[test]
@@ -658,7 +638,7 @@ fn hearing_the_hooks_reads_only_what_an_agent_tried() {
 }
 
 #[test]
-fn a_file_whose_key_was_taken_out_is_not_listed_for_what_was_tried_before() {
+fn a_removed_key_is_gone_and_what_was_refused_stays_history() {
     let home = Home::new();
     home.write("shop/.env", &format!("STRIPE_KEY={}\nPORT=1\n", stripe()));
     let (mut s, log) = home.hearing();
@@ -671,6 +651,7 @@ fn a_file_whose_key_was_taken_out_is_not_listed_for_what_was_tried_before() {
     assert!(home.shown(&s).is_empty());
     s.run(&home.0);
     assert!(home.shown(&s).is_empty());
+    assert_eq!(log.read().len(), 1);
 }
 
 #[test]
@@ -705,16 +686,8 @@ fn a_line_anybody_wrote_opens_no_other_file() {
         log.add("someone", &home.path(path));
     }
     s.round(&home.0);
-    let report = s.report(&home.0);
-    let all: Vec<_> = report
-        .findings
-        .iter()
-        .map(|f| (f.kind, f.file.as_str()))
-        .collect();
-    // A folder the system asks about is not looked in, whatever the line says.
-    assert_eq!(all, [(Is::UnreadFile, "~/Documents/shop/.env")]);
-    assert!(s.seen.is_empty());
-    assert_eq!(home.shown(&s)[0].2.as_deref(), Some("An agent"));
+    // Nor is a folder looked in that the system asks about, whatever the line says.
+    assert!(home.shown(&s).is_empty() && s.seen.is_empty());
 }
 
 #[test]
@@ -787,82 +760,4 @@ fn a_moved_key_leaves_every_place_it_stood_in() {
         open(&private, &server.last(&versions())),
         stripe().as_bytes()
     );
-}
-
-#[test]
-fn a_file_the_user_has_scanned_in_a_folder_left_out_is_followed() {
-    let home = Home::new();
-    // Skipped by the scan on every system, as Documents is on macOS.
-    let shop = ".kept/shop/.env";
-    let key = format!("STRIPE_KEY={}\n", stripe());
-    home.write(shop, &key);
-    home.write(".kept/blog/.env", &key);
-    let config = home.0.join("config");
-    let start = || Scan {
-        log: Some(Log::at(&config)),
-        followed: Followed::at(&config),
-        left_out: &[".kept"],
-        ..Scan::default()
-    };
-    let mut s = start();
-    s.run(&home.0);
-    let log = Log::at(&config);
-    log.add("codex", &home.path(shop));
-    log.add("codex", &home.path(".kept/blog/.env"));
-    s.round(&home.0);
-    let id = |s: &Scan, file: &str| {
-        let all = s.report(&home.0).findings;
-        all.iter().find(|f| f.file == file).unwrap().id
-    };
-    assert_eq!(home.shown(&s).len(), 2);
-    s.follow(id(&s, "~/.kept/shop/.env"), &home.0).unwrap();
-    let agent = Some("Codex".to_owned());
-    let found = ("~/.kept/shop/.env".into(), "stripe-live-key", agent.clone());
-    let unread = ("~/.kept/blog/.env".into(), "secret-file", agent);
-    assert_eq!(home.shown(&s), [found.clone(), unread.clone()]);
-
-    // The list is kept, holds no key, and does not need the log.
-    let list = std::fs::read_to_string(config.join("scanned-files.json")).unwrap();
-    assert!(list.contains("shop/.env") && !list.contains("blog") && !list.contains(&stripe()));
-    let mut s = start();
-    s.run(&home.0);
-    assert_eq!(home.shown(&s), [found, unread]);
-    log.drop_lines(|_| true).unwrap();
-    s.run(&home.0);
-    assert_eq!(home.shown(&s).len(), 1);
-
-    // Its row goes with the file, and the file leaves the list.
-    std::fs::remove_file(home.0.join(shop)).unwrap();
-    s.round(&home.0);
-    assert!(home.shown(&s).is_empty());
-    s.run(&home.0);
-    assert!(s.followed.paths().is_empty());
-}
-
-#[test]
-fn a_file_that_is_gone_when_the_user_has_it_scanned_leaves_the_list() {
-    let home = Home::new();
-    home.write("Documents/.env", "PIN=1\n");
-    let (mut s, log) = home.hearing();
-    s.left_out = &["Documents"];
-    log.add("codex", &home.path("Documents/.env"));
-    s.round(&home.0);
-    std::fs::remove_file(home.0.join("Documents/.env")).unwrap();
-    let id = s.report(&home.0).findings[0].id;
-    let why = s.follow(id, &home.0).unwrap_err().message;
-    assert_eq!(why, "The file is no longer there.");
-    assert!(home.shown(&s).is_empty() && s.followed.paths().is_empty());
-}
-
-#[test]
-fn the_list_of_scanned_files_opens_only_files_that_hold_secrets() {
-    let home = Home::new();
-    home.write("Documents/notes.txt", &format!("STRIPE_KEY={}\n", stripe()));
-    let mut s = Scan {
-        left_out: &["Documents"],
-        ..Scan::default()
-    };
-    s.followed.add(&home.0.join("Documents/notes.txt")).unwrap();
-    s.run(&home.0);
-    assert!(s.seen.is_empty() && home.shown(&s).is_empty());
 }

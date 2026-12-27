@@ -14,7 +14,6 @@ let findings: Finding[] = [
     change: { name: "AWS_SECRET_ACCESS_KEY", edits: [{ before: `aws_secret_access_key = ${mask}`, after: null }] },
     removes: 1,
     tried: null,
-    kind: "key",
   },
   {
     id: 2,
@@ -28,7 +27,6 @@ let findings: Finding[] = [
     change: { name: "GITHUB_TOKEN", edits: [{ before: `export GITHUB_TOKEN=${mask}`, after: null }] },
     removes: 1,
     tried: null,
-    kind: "key",
   },
   {
     id: 3,
@@ -42,7 +40,6 @@ let findings: Finding[] = [
     change: { name: "NPM_TOKEN", edits: [{ before: `"NPM_TOKEN": "${mask}"`, after: '"NPM_TOKEN": ""' }] },
     removes: 1,
     tried: null,
-    kind: "key",
   },
   {
     id: 4,
@@ -62,7 +59,6 @@ let findings: Finding[] = [
     },
     removes: 1,
     tried: { agent: "Claude Code", at: Date.now() - 2 * 60_000, times: 3 },
-    kind: "key",
   },
   {
     id: 6,
@@ -76,7 +72,6 @@ let findings: Finding[] = [
     change: { name: "MONGO_URL", edits: [{ before: `MONGO_URL=${mask}`, after: null }] },
     removes: 1,
     tried: null,
-    kind: "key",
   },
   {
     id: 7,
@@ -90,7 +85,6 @@ let findings: Finding[] = [
     change: { name: "SMTP_PASSWORD", edits: [{ before: `SMTP_PASSWORD=${mask}`, after: null }] },
     removes: 1,
     tried: null,
-    kind: "key",
   },
   {
     id: 8,
@@ -104,7 +98,6 @@ let findings: Finding[] = [
     change: { name: "SESSION_SECRET", edits: [{ before: `SESSION_SECRET=${mask}`, after: null }] },
     removes: 1,
     tried: null,
-    kind: "key",
   },
   {
     id: 5,
@@ -118,21 +111,6 @@ let findings: Finding[] = [
     change: null,
     removes: 28,
     tried: null,
-    kind: "key",
-  },
-  {
-    id: 10,
-    file: "~/Documents/billing/.env",
-    lines: [],
-    rule: "secret-file",
-    repository: null,
-    sure: false,
-    modified: null,
-    ignore: { file: "~/.locksmithignore", line: "/Documents/billing/.env secret-file" },
-    change: null,
-    removes: null,
-    tried: { agent: "Claude Code", at: Date.now() - 3 * 3_600_000, times: 1 },
-    kind: "unread_file",
   },
 ];
 const report = (): Report => ({
@@ -147,14 +125,6 @@ export default {
   "plugin:findings|remove_keys": ({ ids }: { ids: number[] }) => {
     findings = findings.filter((f) => !ids.includes(f.id));
     return { kept: [], report: report() };
-  },
-  "plugin:findings|dismiss": ({ id }: { id: number }) => {
-    findings = findings.filter((f) => f.id !== id);
-    return report();
-  },
-  "plugin:findings|scan_file": ({ id }: { id: number }) => {
-    findings = findings.map((f) => (f.id === id ? { ...f, kind: "file", modified: Date.now() - 86_400_000 } : f));
-    return report();
   },
   "plugin:findings|open_file": () => undefined,
   "plugin:findings|move_key": ({ id }: { id: number }) => {

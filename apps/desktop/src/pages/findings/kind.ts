@@ -1,14 +1,4 @@
-import {
-  Cloud,
-  Database,
-  FileKey2,
-  FileLock2,
-  GitBranch,
-  KeyRound,
-  LockKeyhole,
-  RectangleEllipsis,
-  Webhook,
-} from "lucide-react";
+import { Cloud, Database, FileKey2, GitBranch, KeyRound, LockKeyhole, RectangleEllipsis, Webhook } from "lucide-react";
 
 // The words for what a rule of the scanner finds: `stripe-live-key` is a "Stripe live key".
 const WORDS: Record<string, string> = {
@@ -87,11 +77,6 @@ const LOOKS = [
   {
     rule: /^hard-coded-secret$/,
     icon: LockKeyhole,
-    color: "text-(--agent-text)",
-  },
-  {
-    rule: /^secret-file$/,
-    icon: FileLock2,
     color: "text-(--agent-text)",
   },
 ];

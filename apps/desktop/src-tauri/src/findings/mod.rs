@@ -5,7 +5,6 @@
 //! key, never the key, and names a finding by its number: it cannot name a file. A file is changed only after the
 //! workspace has the key, or when the user says to remove it.
 
-mod followed;
 mod place;
 mod scan;
 #[cfg(test)]
@@ -15,7 +14,6 @@ mod workspace;
 
 use crate::error::{Kind, Result, err};
 use crate::session::Session;
-use followed::Followed;
 use ls_envelope::SecretBytes;
 use ls_hooks::refused::Log;
 use ls_hooks::rules::Confidence;
@@ -44,15 +42,12 @@ pub fn init() -> TauriPlugin<Wry> {
             found,
             move_key,
             remove_keys,
-            open_file,
-            dismiss,
-            scan_file
+            open_file
         ])
         .setup(|app, _| {
             let state = Arc::new(Findings(Mutex::new(Scan {
                 left_out: scan::left_out(),
                 log: Some(Log::at(&ls_core::config_dir())),
-                followed: Followed::at(&ls_core::config_dir()),
                 ..Scan::default()
             })));
             app.manage(state.clone());
@@ -80,13 +75,11 @@ struct Scan {
     seen: BTreeMap<PathBuf, (PathBuf, Option<SystemTime>)>,
     /// Folders of the home folder that are not looked in.
     left_out: &'static [&'static str],
-    /// Files in those folders that are read all the same, because the user had them scanned.
-    followed: Followed,
     /// Where the hooks note what they refused.
     log: Option<Log>,
     /// The log's length and time when it was read.
     log_read: Option<(u64, SystemTime)>,
-    tried: Vec<(u64, Tried)>,
+    tried: Vec<Tried>,
 }
 
 struct Finding {
@@ -114,7 +107,7 @@ struct Report {
 struct Shown {
     id: u64,
     file: String,
-    /// Every line the key starts on; none when no key is known in the file.
+    /// Every line the key starts on.
     lines: Vec<usize>,
     /// The rule that found it, such as `stripe-live-key`.
     rule: &'static str,
@@ -132,17 +125,6 @@ struct Shown {
     removes: Option<usize>,
     /// The last time an agent tried to use it.
     tried: Option<Try>,
-    kind: Is,
-}
-
-#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum Is {
-    Key,
-    /// A file made for secrets in which no key is known.
-    File,
-    /// The same in a folder that is not looked in.
-    UnreadFile,
 }
 
 /// A line to add to a `.locksmithignore`.
@@ -201,21 +183,12 @@ impl Scan {
     fn run(&mut self, home: &Path) {
         if let Some(log) = &self.log {
             // Without it nothing is noted, and the scan is as good.
-            let _ = log.start().and_then(|()| log.drop_lines(|_| false));
+            let _ = log.start().and_then(|()| log.drop_old());
         }
         let mut before = std::mem::take(&mut self.findings);
         self.seen.clear();
         for f in &scan::files(home) {
             self.read(f, &mut before);
-        }
-        // A list that cannot be written is tidied the next time.
-        let _ = self.followed.drop_deleted();
-        for path in self.followed.paths().to_vec() {
-            // The list is a file any program of the user can write, so a name is judged here too.
-            let secret = ls_secret_files::find(&path.to_string_lossy()).is_some();
-            if secret && !self.seen.contains_key(&path) && std::fs::File::open(&path).is_ok() {
-                self.read(&tried::file(&path, home), &mut before);
-            }
         }
         self.log_read = None;
         self.hear(home, &mut before);
@@ -251,104 +224,18 @@ impl Scan {
             return false;
         }
         self.log_read = now;
-        let new = tried::all(&log.read(), home, self.left_out, self.followed.paths());
-        let mut tried = Vec::new();
-        for t in new {
+        let tried = tried::all(&log.read(), home, self.left_out);
+        for t in &tried {
             let then = self.seen.get(&t.path).map(|(_, then)| *then);
-            if t.unread || then == Some(changed_at(&t.path)) {
-                // Nothing to read.
-            } else if then.is_some() {
-                self.look(&tried::file(&t.path, home));
-            } else {
+            if then.is_none() {
                 self.read(&tried::file(&t.path, home), before);
+            } else if then != Some(changed_at(&t.path)) {
+                self.look(&tried::file(&t.path, home));
             }
-            let known = self.tried.iter().find(|(_, b)| b.path == t.path);
-            let id = known.map_or_else(
-                || {
-                    self.last_id += 1;
-                    self.last_id
-                },
-                |(id, _)| *id,
-            );
-            tried.push((id, t));
         }
         let changed = tried != self.tried;
         self.tried = tried;
         changed
-    }
-
-    /// A file an agent tried, when the list has no key of it.
-    fn only_tried(&self, id: u64, t: &Tried, home: &Path) -> Option<Shown> {
-        let (root, modified) = if t.unread {
-            (home, None)
-        } else {
-            let (root, modified) = self.seen.get(&t.path)?;
-            let known = self.findings.iter().any(|f| f.path == t.path);
-            let empty = std::fs::metadata(&t.path).map_or(true, |m| m.len() == 0);
-            if known || empty {
-                return None;
-            }
-            (root.as_path(), *modified)
-        };
-        let file = File {
-            path: t.path.clone(),
-            root: root.into(),
-        };
-        (!scan::is_hidden(&file, tried::FILE_RULE)).then(|| Shown {
-            id,
-            file: short(&t.path, home),
-            lines: Vec::new(),
-            rule: tried::FILE_RULE,
-            sure: false,
-            modified: modified.and_then(millis),
-            ignore: hide(&t.path, root, tried::FILE_RULE, home),
-            repository: repository(root, home),
-            change: None,
-            removes: None,
-            tried: Some(t.shown()),
-            kind: if t.unread { Is::UnreadFile } else { Is::File },
-        })
-    }
-
-    /// Reads the file of finding `id`, which is in a folder the app does not look in, now and from now on. The system may
-    /// ask the user first.
-    fn follow(&mut self, id: u64, home: &Path) -> Result<()> {
-        let gone = "The file is no longer there.";
-        let tried = self.tried.iter().find(|(i, t)| *i == id && t.unread);
-        let path = tried.map(|(_, t)| t.path.clone());
-        let path = path.ok_or_else(|| err(Kind::BadRequest, gone))?;
-        if let Err(e) = std::fs::File::open(&path) {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                // If the log cannot be changed, it is listed until the user dismisses it.
-                let _ = self.forget(|i, _| i == id);
-                return Err(err(Kind::BadRequest, gone));
-            }
-            return Err(err(
-                Kind::Unavailable,
-                "Locksmith may not read this file. Allow it in System Settings, Privacy & Security, Files & Folders.",
-            ));
-        }
-        let real = path.canonicalize().unwrap_or_else(|_| path.clone());
-        self.followed
-            .add(&path)
-            .and_then(|()| self.followed.add(&real))
-            .map_err(|_| err(Kind::Unavailable, "The file could not be added. Try again."))?;
-        self.log_read = None;
-        self.hear(home, &mut Vec::new());
-        Ok(())
-    }
-
-    /// Forgets that an agent tried a file. It comes back when an agent tries again.
-    fn forget(&mut self, is: impl Fn(u64, &Tried) -> bool) -> std::io::Result<()> {
-        let Some(at) = self.tried.iter().position(|(id, t)| is(*id, t)) else {
-            return Ok(());
-        };
-        let names = &self.tried[at].1.names;
-        if let Some(log) = &self.log {
-            log.drop_lines(|r| names.contains(&r.path))?;
-        }
-        self.tried.remove(at);
-        Ok(())
     }
 
     /// Reads one file, in place of what was known of it.
@@ -361,13 +248,7 @@ impl Scan {
         let all = std::mem::take(&mut self.findings);
         let (mut before, others) = all.into_iter().partition(|f| f.path == file.path);
         self.findings = others;
-        let had = !before.is_empty();
         self.read_at(at, file, &mut before);
-        if had && !self.findings.iter().any(|f| f.path == file.path) {
-            // Its keys were taken out, so what an agent tried before that is settled. If the log cannot be changed, the
-            // file is listed until the user dismisses it.
-            let _ = self.forget(|_, t| t.path == file.path);
-        }
     }
 
     /// Reads a file nothing is known of now.
@@ -419,14 +300,9 @@ impl Scan {
                 .findings
                 .iter()
                 .map(|f| {
-                    let tried = self.tried.iter().find(|(_, t)| t.path == f.path);
-                    f.shown(home, tried.map(|(_, t)| t.shown()))
+                    let tried = self.tried.iter().find(|t| t.path == f.path);
+                    f.shown(home, tried.map(Tried::shown))
                 })
-                .chain(
-                    self.tried
-                        .iter()
-                        .filter_map(|(id, t)| self.only_tried(*id, t, home)),
-                )
                 .collect(),
         }
     }
@@ -437,10 +313,6 @@ impl Scan {
             .iter()
             .find(|f| f.id == id)
             .map(|f| f.path.as_path())
-            .or_else(|| {
-                let (_, t) = self.tried.iter().find(|(i, _)| *i == id)?;
-                Some(t.path.as_path())
-            })
             .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
             .ok_or_else(|| err(Kind::BadRequest, "The file is no longer there. Scan again."))
     }
@@ -585,7 +457,6 @@ impl Finding {
             }),
             removes: (self.key.cuts()).map(|_| self.key.spots.iter().map(|s| s.lines).sum()),
             tried,
-            kind: Is::Key,
         }
     }
 }
@@ -735,33 +606,6 @@ async fn remove_keys(
             kept,
             report: scan.report(&home),
         })
-    })
-    .await
-}
-
-/// Takes finding `id`, which only says that an agent tried something, off the list.
-#[tauri::command]
-async fn dismiss(app: AppHandle, state: State<'_, Arc<Findings>>, id: u64) -> Result<Report> {
-    let state = state.inner().clone();
-    let home = home(&app)?;
-    crate::blocking(move || {
-        let mut scan = state.0.lock().unwrap_or_else(PoisonError::into_inner);
-        scan.forget(|i, _| i == id)
-            .map_err(|_| err(Kind::Unavailable, "It could not be dismissed. Try again."))?;
-        Ok(scan.report(&home))
-    })
-    .await
-}
-
-/// Reads the file of finding `id` in a folder that is not scanned, and follows it from now on.
-#[tauri::command]
-async fn scan_file(app: AppHandle, state: State<'_, Arc<Findings>>, id: u64) -> Result<Report> {
-    let state = state.inner().clone();
-    let home = home(&app)?;
-    crate::blocking(move || {
-        let mut scan = state.0.lock().unwrap_or_else(PoisonError::into_inner);
-        scan.follow(id, &home)?;
-        Ok(scan.report(&home))
     })
     .await
 }

@@ -16,7 +16,7 @@ export interface Change {
 export interface Finding {
   id: number;
   file: string;
-  /** Every line the key starts on; none when no key is known in the file. */
+  /** Every line the key starts on. */
   lines: number[];
   rule: string;
   /** Only that kind of key has this format; else it looks like a secret and stands beside a name that says so. */
@@ -30,10 +30,8 @@ export interface Finding {
   change: Change | null;
   /** How many lines go when it is removed; null when the user has to do that. */
   removes: number | null;
-  /** The last time an agent tried to use it and the hooks refused, and how often they did. */
+  /** The last time an agent was refused its file, and how often that happened. */
   tried: { agent: string; at: number; times: number } | null;
-  /** `file` is one made for secrets in which no key is known, `unread_file` the same in a folder that is not scanned. */
-  kind: "key" | "file" | "unread_file";
 }
 
 export interface Report {
@@ -106,12 +104,6 @@ export async function removeKeys(ids: number[]): Promise<Kept[]> {
 
 /** Opens the finding's file in the user's text editor. */
 export const openFile = (id: number) => call<void>("plugin:findings|open_file", { id });
-
-/** Takes a finding that only says what an agent tried off the list. */
-export const dismiss = async (id: number) => show(await call<Report>("plugin:findings|dismiss", { id }));
-
-/** Reads a file in a folder that is not scanned, and follows it from now on. The system may ask the user first. */
-export const scanFile = async (id: number) => show(await call<Report>("plugin:findings|scan_file", { id }));
 
 export const show = (report: Report) => put({ ...state, report, error: undefined });
 

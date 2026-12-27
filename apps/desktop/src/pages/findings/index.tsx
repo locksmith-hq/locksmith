@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { ChevronDown, ChevronRight, FolderInput, ScanSearch, SquareArrowOutUpRight, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderInput, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { ActionBar } from "@locksmith-hq/ui/action-bar";
 import { Button } from "@locksmith-hq/ui/button";
@@ -18,7 +18,7 @@ import { Details, type Action } from "./Details";
 import { kindOf, linesText, list, lookOf } from "./kind";
 import { MoveKey } from "./MoveKey";
 import { severityOf, SORTS, sorted, type Sort } from "./severity";
-import { dismiss, openFile, removeKeys, scan, scanFile, useFindings, type Finding } from "./store";
+import { openFile, removeKeys, scan, useFindings, type Finding } from "./store";
 
 export const useCount = (): number | undefined => useFindings().report?.findings.length;
 
@@ -27,10 +27,6 @@ const linesOf = ({ lines, removes }: Finding) => {
   if (more.length) return linesText(lines);
   return removes && removes > 1 ? `lines ${first} to ${first + removes - 1}` : `line ${first}`;
 };
-
-/** Where in its file the key is, or why there is no line to name. */
-const placeOf = ({ kind, lines }: Finding) =>
-  ({ key: linesText(lines).replace("l", "L"), file: "No known key in it", unread_file: "Not scanned" })[kind];
 
 const canRemove = (f: Finding) => f.removes !== null;
 
@@ -91,19 +87,15 @@ export function Page() {
   };
   const toggle = (ids: Set<number>, id: number) =>
     ids.has(id) ? new Set([...ids].filter((i) => i !== id)) : new Set([...ids, id]);
-  // A file read again gives its findings new numbers, so what was selected there no longer is.
+  // A selected key may be gone from its file since.
   const removable = report?.findings.filter(canRemove) ?? [];
   const selected = removable.filter((f) => picked.has(f.id));
   const files = [...new Set(removing.map((f) => f.file))];
   const one = removing.length === 1 ? removing[0] : undefined;
   const actionsOf = (f: Finding): Action[] => [
     ...(f.change ? [{ label: "Move to workspace", main: true, icon: FolderInput, run: () => setMoving(f) }] : []),
-    ...(f.kind === "unread_file"
-      ? [{ label: "Scan file", main: true, icon: ScanSearch, run: () => void run(f.id, scanFile) }]
-      : []),
     { label: "Open file", icon: SquareArrowOutUpRight, run: () => void run(f.id, openFile) },
     ...(canRemove(f) ? [{ label: "Remove from file", icon: Trash2, danger: true, run: () => setRemoving([f]) }] : []),
-    ...(f.kind === "key" ? [] : [{ label: "Dismiss", icon: X, run: () => void run(f.id, dismiss) }]),
   ];
   if (!report && !error) return <Loader label="Looking for keys in your files" />;
   return (
@@ -112,8 +104,7 @@ export function Page() {
         <p className="min-w-0 flex-1 text-sm text-muted-foreground">
           {report && (
             <>
-              Last scan <TimeStamp at={report.at} />, {report.files} {report.files === 1 ? "file" : "files"} read. Files
-              agents try to read are added by themselves.
+              Last scan <TimeStamp at={report.at} />, {report.files} {report.files === 1 ? "file" : "files"} read.
               {report.left_out.length > 0 && ` ${list.format(report.left_out)} are not scanned.`}
             </>
           )}
@@ -180,7 +171,7 @@ export function Page() {
             </TableHeader>
             <TableBody>
               {sorted(report.findings, sort).map((f) => {
-                const name = f.lines.length ? `${f.file}, ${linesText(f.lines)}` : f.file;
+                const name = `${f.file}, ${linesText(f.lines)}`;
                 const severity = severityOf(f.rule);
                 const open = opened.has(f.id);
                 const why = failed?.id === f.id ? failed.why : undefined;
@@ -213,14 +204,11 @@ export function Page() {
                           <KindIcon rule={f.rule} />
                           <span className="min-w-0">
                             <span className="block font-mono text-xs font-medium wrap-anywhere">{f.file}</span>
-                            <span className="block text-xs text-muted-foreground">{placeOf(f)}</span>
+                            <span className="block text-xs text-muted-foreground">
+                              {linesText(f.lines).replace("l", "L")}
+                            </span>
                           </span>
                         </button>
-                        {f.tried && (
-                          <p className="pl-13 text-xs text-(--warning-text) [&_button]:text-xs">
-                            {f.tried.agent} tried to use it <TimeStamp at={f.tried.at} />
-                          </p>
-                        )}
                       </TableCell>
                       <TableCell className="whitespace-normal lg:min-w-36">{kindOf(f.rule)}</TableCell>
                       <TableCell>{f.sure ? "High" : "Medium"}</TableCell>

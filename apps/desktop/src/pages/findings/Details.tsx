@@ -15,17 +15,7 @@ export interface Action extends RowAction {
 
 const Mono = ({ children }: { children: string }) => <span className="font-mono text-xs">{children}</span>;
 
-const CONFIDENCE: Record<Finding["kind"], string> = {
-  key: "Medium: it looks like a secret, and so does its name",
-  file: "Medium: the file's name says it holds secrets, but no known key was found in it",
-  unread_file: "Medium: the file's name says it holds secrets, but this folder is not scanned",
-};
-
 function adviceOf(f: Finding) {
-  if (f.kind === "unread_file")
-    return "Scan the file to see the keys in it. From then on it is scanned with the others. The system may ask you to let Locksmith read the folder.";
-  if (f.kind !== "key")
-    return "Any program that can read this file can read what is in it. Open it, and take out the secrets that do not have to be there.";
   if (f.change)
     return "Any program that can read this file can read the key. Move it to the workspace, then replace it with a new one.";
   return f.removes !== null
@@ -47,7 +37,7 @@ export function Details({ finding: f, actions }: { finding: Finding; actions: Ac
       )),
     },
     f.tried && {
-      label: "Refused",
+      label: "Agents blocked",
       value: (
         <>
           {f.tried.agent}, <TimeStamp at={f.tried.at} />
@@ -60,7 +50,9 @@ export function Details({ finding: f, actions }: { finding: Finding; actions: Ac
     { label: "Severity", value: `${severity.name}: ${severity.why}` },
     {
       label: "Confidence",
-      value: f.sure ? "High: only this type of key has this format" : CONFIDENCE[f.kind],
+      value: f.sure
+        ? "High: only this type of key has this format"
+        : "Medium: it looks like a secret, and so does its name",
     },
     { label: "Rule", value: <Mono>{f.rule}</Mono> },
   ].filter((x) => !!x);
@@ -85,8 +77,7 @@ export function Details({ finding: f, actions }: { finding: Finding; actions: Ac
       {f.ignore && (
         <div className="grid gap-1.5 text-muted-foreground">
           <p>
-            {f.kind === "key" ? "Not a key?" : "No secrets in it?"} Add this line to <Mono>{f.ignore.file}</Mono> and
-            scan again.
+            Not a key? Add this line to <Mono>{f.ignore.file}</Mono> and scan again.
           </p>
           <pre className="rounded-md bg-muted px-3 py-2 font-mono text-xs break-all whitespace-pre-wrap text-foreground">
             {f.ignore.line}

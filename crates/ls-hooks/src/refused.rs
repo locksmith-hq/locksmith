@@ -83,10 +83,10 @@ impl Log {
             .collect()
     }
 
-    /// Drops old lines, and those `gone` says to drop.
-    pub fn drop_lines(&self, gone: impl Fn(&Refused) -> bool) -> std::io::Result<()> {
+    /// Drops the lines that [`Log::read`] leaves out.
+    pub fn drop_old(&self) -> std::io::Result<()> {
         let mut text = String::new();
-        for line in self.read().iter().filter(|r| !gone(r)) {
+        for line in &self.read() {
             text.push_str(&serde_json::to_string(line)?);
             text.push('\n');
         }
@@ -172,8 +172,8 @@ mod tests {
             let mode = log.path().metadata().unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        log.drop_lines(|r| r.path == env).unwrap();
-        assert!(log.read().is_empty());
+        log.drop_old().unwrap();
+        assert_eq!(log.read(), all);
     }
 
     #[test]
@@ -185,6 +185,8 @@ mod tests {
         let line = format!(r#"{{"t":{old},"agent":"codex","path":"/a/.env"}}"#);
         std::fs::write(log.path(), format!("{line}\nnot json\n{{}}\n")).unwrap();
         assert!(log.read().is_empty());
+        log.drop_old().unwrap();
+        assert_eq!(log.path().metadata().unwrap().len(), 0);
         std::fs::write(log.path(), "x".repeat(MOST_BYTES as usize + 1)).unwrap();
         log.add("codex", log.path().to_str().unwrap());
         assert_eq!(log.read().len(), 1);

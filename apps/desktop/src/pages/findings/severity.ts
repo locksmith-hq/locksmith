@@ -31,7 +31,7 @@ const RULES: [RegExp, Severity][] = [
   [/-(client|application|app|auth|access-key|access-token)-id$|^razorpay-key-id$/, LOW],
   [/-username$|-(cloud|account|token)-name$/, LOW],
   [/-host$|-(instance|jfrog)-url$|^mapbox-public-|(^|-)(test|sandbox)-/, LOW],
-  [/webhook|^hard-coded-(password|secret)$|^secret-file$/, MEDIUM],
+  [/webhook|^hard-coded-(password|secret)$/, MEDIUM],
   // Keys of one service of a cloud, not of the account.
   [/^(aws-(appsync|amazon-bedrock)|gcp-(api|gemini)|azure-openai)-/, HIGH],
   [/private-key$|-ca-key$|^age-secret-key$/, CRITICAL],

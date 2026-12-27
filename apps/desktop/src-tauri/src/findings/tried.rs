@@ -1,5 +1,6 @@
-//! The files agents tried to use and the hooks refused (`ls_hooks::refused`), as findings. A line of that log is only a hint:
-//! any program of the user can write one, so a file is looked at here, and only one whose name says it holds secrets.
+//! The files the hooks refused to agents (`ls_hooks::refused`). That an agent was refused one is no finding: it only says
+//! where to look. A line of that log is a hint, since any program of the user can write one, so a file is looked at here,
+//! and only one whose name says it holds secrets.
 
 use super::scan::{self, File};
 use ls_hooks::refused::Refused;
@@ -7,17 +8,10 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// The rule of a file in which no key is known, for `.locksmithignore`.
-pub const FILE_RULE: &str = "secret-file";
-
 /// The last time an agent tried to use a file, and how often it was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tried {
     pub path: PathBuf,
-    /// In a folder the app does not look in, so nothing is known of it.
-    pub unread: bool,
-    /// As the log names it: more than one when there are links to it.
-    pub names: Vec<String>,
     /// The agent's name, as its users know it.
     pub agent: &'static str,
     pub at: SystemTime,
@@ -43,32 +37,18 @@ impl Tried {
     }
 }
 
-/// The file a line of the log names, if it is one to believe, and whether it is in a folder the app does not look in.
-fn file_of(
-    line: &str,
-    home: &Path,
-    left_out: &[&str],
-    followed: &[PathBuf],
-) -> Option<(PathBuf, bool)> {
+/// The file a line of the log names, if it is one to believe.
+fn file_of(line: &str, home: &Path, left_out: &[&str]) -> Option<PathBuf> {
     let path = Path::new(line);
-    let is_followed = |p: &Path| followed.iter().any(|f| f == p);
-    // Looking at a file there would make the system ask the user, so only its name is judged.
-    if is_left_out(path, home, left_out) && !is_followed(path) {
-        return ls_secret_files::find(line).map(|_| (path.to_owned(), true));
+    // Even looking for a file there would make the system ask the user.
+    if !path.is_absolute() || is_left_out(path, home, left_out) {
+        return None;
     }
-    let path = path
-        .is_absolute()
-        .then(|| path.canonicalize().ok())
-        .flatten()?;
-    // A link may lead there.
-    if is_left_out(&path, home, left_out) {
-        let secret = ls_secret_files::find(&path.to_string_lossy()).is_some();
-        // The user may have taken the app's access back.
-        let unread = !is_followed(&path) || std::fs::File::open(&path).is_err();
-        return secret.then_some((path, unread));
-    }
+    let path = path.canonicalize().ok()?;
     let name = path.file_name()?.to_str()?;
-    (path.is_file() && scan::is_kept_here(&path, name)).then_some((path, false))
+    // A link may lead there.
+    (!is_left_out(&path, home, left_out) && path.is_file() && scan::is_kept_here(&path, name))
+        .then_some(path)
 }
 
 fn is_left_out(path: &Path, home: &Path, left_out: &[&str]) -> bool {
@@ -79,10 +59,10 @@ fn is_left_out(path: &Path, home: &Path, left_out: &[&str]) -> bool {
 }
 
 /// One entry for each file that was tried.
-pub fn all(lines: &[Refused], home: &Path, left_out: &[&str], followed: &[PathBuf]) -> Vec<Tried> {
+pub fn all(lines: &[Refused], home: &Path, left_out: &[&str]) -> Vec<Tried> {
     let mut out: Vec<Tried> = Vec::new();
     for line in lines {
-        let Some((path, unread)) = file_of(&line.path, home, left_out, followed) else {
+        let Some(path) = file_of(&line.path, home, left_out) else {
             continue;
         };
         let agent = ls_agents::ALL.iter().find(|a| a.id() == line.agent);
@@ -91,17 +71,12 @@ pub fn all(lines: &[Refused], home: &Path, left_out: &[&str], followed: &[PathBu
         match out.iter_mut().find(|t| t.path == path) {
             Some(t) => {
                 t.times += 1;
-                if !t.names.contains(&line.path) {
-                    t.names.push(line.path.clone());
-                }
                 if at >= t.at {
                     (t.at, t.agent) = (at, agent);
                 }
             }
             None => out.push(Tried {
                 path,
-                unread,
-                names: vec![line.path.clone()],
                 agent,
                 at,
                 times: 1,

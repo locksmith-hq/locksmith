@@ -686,7 +686,8 @@ async fn readyz_follows_migrations_and_database() {
         max_connections: 2,
         ..PoolSettings::default()
     });
-    let probe = db.spawn_readiness_probe(readiness.clone(), Duration::from_millis(200), false);
+    let probe =
+        db.spawn_readiness_probe(readiness.clone(), Duration::from_millis(200), false, true);
     let state = AppState::new(false, readiness.clone(), db.clone());
 
     // Not migrated: the app role does not even exist yet.
@@ -715,7 +716,8 @@ async fn readyz_follows_migrations_and_database() {
 }
 
 /// With an on-demand database (`LOCKSMITH_DB_ON_DEMAND=1`), `/readyz` still turns ready after migrations with no
-/// request at all: the probe always runs until it has reached the database once, and only then waits for requests.
+/// request at all: a probe that runs at start goes on until it has reached the database once, and only then waits for
+/// requests.
 #[tokio::test]
 async fn an_on_demand_probe_turns_ready_without_a_request() {
     let pg = Pg::start().await;
@@ -724,7 +726,7 @@ async fn an_on_demand_probe_turns_ready_without_a_request() {
         max_connections: 2,
         ..PoolSettings::default()
     });
-    let probe = db.spawn_readiness_probe(readiness.clone(), Duration::from_millis(200), true);
+    let probe = db.spawn_readiness_probe(readiness.clone(), Duration::from_millis(200), true, true);
     let state = AppState::new(false, readiness.clone(), db.clone());
 
     migrate::run_until_done(pg.bootstrap(), readiness.clone())

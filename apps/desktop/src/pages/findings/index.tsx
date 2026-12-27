@@ -15,21 +15,22 @@ import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import { messageOf } from "../../lib/bridge";
 import { Details, type Action } from "./Details";
-import { kindOf, lookOf } from "./kind";
+import { kindOf, linesText, list, lookOf } from "./kind";
 import { MoveKey } from "./MoveKey";
 import { severityOf, SORTS, sorted, type Sort } from "./severity";
 import { dismiss, openFile, removeKeys, scan, useFindings, type Finding } from "./store";
 
 export const useCount = (): number | undefined => useFindings().report?.findings.length;
 
-const list = new Intl.ListFormat("en");
-
-const linesOf = ({ line, removes }: Finding) =>
-  line && removes && removes > 1 ? `lines ${line} to ${line + removes - 1}` : `line ${line}`;
+const linesOf = ({ lines, removes }: Finding) => {
+  const [first = 0, ...more] = lines;
+  if (more.length) return linesText(lines);
+  return removes && removes > 1 ? `lines ${first} to ${first + removes - 1}` : `line ${first}`;
+};
 
 /** Where in its file the key is, or why there is no line to name. */
-const placeOf = ({ kind, line }: Finding) =>
-  ({ key: `Line ${line}`, file: "No known key in it", unread_file: "Not scanned", credential: "Not in a file" })[kind];
+const placeOf = ({ kind, lines }: Finding) =>
+  ({ key: linesText(lines).replace("l", "L"), file: "No known key in it", unread_file: "Not scanned" })[kind];
 
 const canRemove = (f: Finding) => f.removes !== null;
 
@@ -97,9 +98,7 @@ export function Page() {
   const one = removing.length === 1 ? removing[0] : undefined;
   const actionsOf = (f: Finding): Action[] => [
     ...(f.change ? [{ label: "Move to workspace", main: true, icon: FolderInput, run: () => setMoving(f) }] : []),
-    ...(f.kind === "credential"
-      ? []
-      : [{ label: "Open file", icon: SquareArrowOutUpRight, run: () => void run(f.id, openFile) }]),
+    { label: "Open file", icon: SquareArrowOutUpRight, run: () => void run(f.id, openFile) },
     ...(canRemove(f) ? [{ label: "Remove from file", icon: Trash2, danger: true, run: () => setRemoving([f]) }] : []),
     ...(f.kind === "key" ? [] : [{ label: "Dismiss", icon: X, run: () => void run(f.id, dismiss) }]),
   ];
@@ -110,8 +109,8 @@ export function Page() {
         <p className="min-w-0 flex-1 text-sm text-muted-foreground">
           {report && (
             <>
-              Last scan <TimeStamp at={report.at} />, {report.files} {report.files === 1 ? "file" : "files"} read. The
-              list updates by itself.
+              Last scan <TimeStamp at={report.at} />, {report.files} {report.files === 1 ? "file" : "files"} read. Files
+              agents try to read are added by themselves.
               {report.left_out.length > 0 && ` ${list.format(report.left_out)} are not scanned.`}
             </>
           )}
@@ -178,7 +177,7 @@ export function Page() {
             </TableHeader>
             <TableBody>
               {sorted(report.findings, sort).map((f) => {
-                const name = f.line === null ? f.file : `${f.file}, line ${f.line}`;
+                const name = f.lines.length ? `${f.file}, ${linesText(f.lines)}` : f.file;
                 const severity = severityOf(f.rule);
                 const open = opened.has(f.id);
                 const why = failed?.id === f.id ? failed.why : undefined;
@@ -229,25 +228,20 @@ export function Page() {
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1">
-                          {f.kind === "credential" ? (
-                            // As wide as the button of the other rows, so the menus stay in one column.
-                            <span className="size-8" />
-                          ) : (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  aria-label={`Open ${f.file}`}
-                                  onClick={() => void run(f.id, openFile)}
-                                >
-                                  <SquareArrowOutUpRight />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>Open file</TooltipContent>
-                            </Tooltip>
-                          )}
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Open ${f.file}`}
+                                onClick={() => void run(f.id, openFile)}
+                              >
+                                <SquareArrowOutUpRight />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>Open file</TooltipContent>
+                          </Tooltip>
                           <RowActions name={name} actions={actionsOf(f)} className="w-max" />
                         </div>
                       </TableCell>

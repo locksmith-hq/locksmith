@@ -12,13 +12,13 @@ import { show, type Finding, type Kept, type Outcome, type Report } from "./stor
 const KEY: Finding = {
   id: 7,
   file: "~/code/acme-api/.env.staging",
-  line: 4,
+  lines: [4],
   rule: "stripe-live-key",
   sure: true,
   modified: Date.now() - 3 * 86_400_000,
   ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.staging stripe-live-key" },
   repository: "acme_api",
-  change: { name: "STRIPE_KEY", before: "STRIPE_KEY=••••••••", after: null },
+  change: { name: "STRIPE_KEY", edits: [{ before: "STRIPE_KEY=••••••••", after: null }] },
   removes: 1,
   tried: null,
   kind: "key",
@@ -27,7 +27,7 @@ const PEM: Finding = {
   ...KEY,
   id: 8,
   file: "~/dev.pem",
-  line: 1,
+  lines: [1],
   rule: "private-key",
   sure: false,
   modified: null,
@@ -217,7 +217,7 @@ test("a key is removed only after the user agrees", async () => {
 
   kept = [{ file: "~/dev.pem", why: "The file changed since the scan. Look at the finding again." }];
   dialog = await ask();
-  found = report(KEY, { ...PEM, id: 9, line: 2, removes: 5 });
+  found = report(KEY, { ...PEM, id: 9, lines: [2], removes: 5 });
   await userEvent.click(dialog.getByRole("button", { name: "Remove key" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("~/dev.pem: The file changed since the scan.");
   // The finding as its file is now, which can be tried again.
@@ -233,7 +233,7 @@ test("a key is removed only after the user agrees", async () => {
 });
 
 test("selected findings are removed together, and one the user has to remove cannot be selected", async () => {
-  const at = (id: number, file: string, rule = "stripe-live-key"): Finding => ({ ...KEY, id, line: id, file, rule });
+  const at = (id: number, file: string, rule = "stripe-live-key"): Finding => ({ ...KEY, id, lines: [id], file, rule });
   found = report(at(1, "~/a/.env"), at(2, "~/a/.env"), at(3, "~/b/.env", "github-token"), { ...PEM, id: 4 });
   act(() => show(found));
   render(<Page />);
@@ -274,7 +274,7 @@ test("a removal that fails keeps the list and says why", async () => {
 });
 
 test("the worst findings come first, of one severity the surest, and a column sorts both ways", async () => {
-  const at = (id: number, rule: string, sure: boolean): Finding => ({ ...KEY, id, line: id, rule, sure });
+  const at = (id: number, rule: string, sure: boolean): Finding => ({ ...KEY, id, lines: [id], rule, sure });
   found = report(
     at(1, "aws-access-key-id", true),
     at(2, "hard-coded-password", false),
@@ -321,7 +321,9 @@ test("a clean computer has no findings, and folders left out are named", async (
   render(<Page />);
   expect(await screen.findByText("No findings")).toBeVisible();
   expect(
-    screen.getByText(/1 file read\. The list updates by itself\. Desktop and Documents are not scanned\./),
+    screen.getByText(
+      /1 file read\. Files agents try to read are added by themselves\. Desktop and Documents are not scanned\./,
+    ),
   ).toBeVisible();
 });
 
@@ -472,21 +474,11 @@ test("each type of finding has its own icon, and each family its own color", () 
 });
 
 const TRIED = { agent: "Codex", at: Date.now() - 60_000, times: 2 };
-const TOKEN: Finding = {
-  ...PEM,
-  id: 9,
-  file: "GitHub token",
-  line: null,
-  rule: "github-token",
-  sure: true,
-  tried: { ...TRIED, times: 1 },
-  kind: "credential",
-};
 const UNREAD: Finding = {
   ...PEM,
   id: 10,
   file: "~/Documents/.env",
-  line: null,
+  lines: [],
   rule: "secret-file",
   kind: "unread_file",
 };
@@ -502,28 +494,43 @@ test("the list hears by itself what an agent tried, and says which agent", async
   );
   await waitFor(() => expect(calls.length).toBeGreaterThan(0));
   expect(screen.queryByText(/tried to use it/)).toBeNull();
-  found = report({ ...KEY, tried: TRIED }, TOKEN, { ...UNREAD, tried: TRIED });
+  found = report({ ...KEY, tried: TRIED }, { ...UNREAD, tried: TRIED });
   await act(() => emit("findings"));
-  expect(await screen.findByRole("status")).toHaveTextContent("3");
+  expect(await screen.findByRole("status")).toHaveTextContent("2");
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: false }]);
   const row = screen.getByRole("button", { name: /^~.*\.env\.staging/ });
-  expect(screen.getAllByText(/^Codex tried to use it/)).toHaveLength(3);
+  expect(screen.getAllByText(/^Codex tried to use it/)).toHaveLength(2);
   await userEvent.click(row);
   expect(within(screen.getByRole("region")).getByText(/Codex,.*2 times in the last 30 days/)).toBeVisible();
   expect(screen.getByRole("button", { name: "~/Documents/.env" })).toHaveTextContent("Not scanned");
 });
 
-test("a credential that is in no file can only be dismissed", async () => {
-  found = report(TOKEN, KEY);
+test("a file without a known key can be opened and dismissed, not removed from", async () => {
+  found = report(UNREAD, KEY);
   act(() => show(found));
   render(<Page />);
-  await userEvent.click(await screen.findByRole("button", { name: "GitHub token" }));
+  await userEvent.click(await screen.findByRole("button", { name: UNREAD.file }));
   const details = within(screen.getByRole("region"));
-  expect(details.getByText("High: the command the agent ran prints it")).toBeVisible();
-  expect(details.getAllByRole("button").map((b) => b.textContent)).toEqual(["1m ago", "Dismiss"]);
-  expect(screen.queryByRole("button", { name: "Open GitHub token" })).toBeNull();
-  expect(screen.getByRole("checkbox", { name: "Select GitHub token" })).toBeDisabled();
+  expect(details.getByText(/this folder is not scanned$/)).toBeVisible();
+  expect(details.getAllByRole("button").map((b) => b.textContent)).toEqual(["Open file", "Dismiss"]);
+  expect(screen.getByRole("checkbox", { name: `Select ${UNREAD.file}` })).toBeDisabled();
   await userEvent.click(details.getByRole("button", { name: "Dismiss" }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: "GitHub token" })).toBeNull());
-  expect(calls).toContainEqual(["plugin:findings|dismiss", { id: 9 }]);
+  await waitFor(() => expect(screen.queryByRole("button", { name: UNREAD.file })).toBeNull());
+  expect(calls).toContainEqual(["plugin:findings|dismiss", { id: 10 }]);
+});
+
+test("a key that is in a file twice is one row that names both lines", async () => {
+  const edits = ["STRIPE_KEY=••••••••", "PAY_KEY=••••••••"].map((before) => ({ before, after: null }));
+  found = report({ ...KEY, lines: [4, 9], removes: 2, change: { name: "STRIPE_KEY", edits } });
+  act(() => show(found));
+  render(<Page />);
+  const row = await screen.findByRole("button", { name: `${KEY.file}, lines 4 and 9` });
+  expect(row).toHaveTextContent("Lines 4 and 9");
+  await choose(/\.env\.staging/, "Remove from file");
+  const ask = await screen.findByRole("alertdialog");
+  expect(ask).toHaveTextContent("Stripe live key, lines 4 and 9.");
+  await userEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+  await choose(/\.env\.staging/, "Move to workspace");
+  const move = await screen.findByRole("dialog", { name: "Move key to workspace" });
+  for (const { before } of edits) expect(await within(move).findByText(`- ${before}`)).toBeVisible();
 });

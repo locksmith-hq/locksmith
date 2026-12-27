@@ -6,9 +6,11 @@
 use super::place::{self, Place};
 use ls_hooks::ignore::Ignore;
 use ls_hooks::rules::{self, Confidence};
+use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::LazyLock;
 use zeroize::Zeroizing;
 
 /// Larger files are skipped, as `smith scan` does.
@@ -74,31 +76,53 @@ pub struct File {
     pub root: Rc<Path>,
 }
 
-/// One key in one file. Never the key.
+/// Its seed is made when the app starts and never leaves it, so a mark says nothing about the key to anybody else.
+static MARKS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+
+/// One key in one file, wherever it stands in it. Never the key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Key {
     pub rule: &'static str,
     pub confidence: Confidence,
+    /// Two marks are the same when the keys are, wherever they stand. Only for this run of the app.
+    pub mark: u64,
+    /// Every place it stands in, in order; there is at least one.
+    pub spots: Vec<Spot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spot {
     /// Counted from 1.
     pub line: usize,
-    /// Where it starts in the file.
-    pub offset: usize,
+    /// Where the key is in the file, as far as that is known.
+    pub at: Range<usize>,
     /// How to move it to the workspace; none when that could break the file or the key is not one line.
     pub place: Option<Place>,
     /// What to take out when it cannot be moved; none when the user has to do it.
     pub only: Option<Range<usize>>,
-    /// How many lines [`Key::cut`] is on.
+    /// How many lines the cut is on.
     pub lines: usize,
 }
 
-impl Key {
-    /// What removing the key takes out of the file.
-    pub fn cut(&self) -> Option<Range<usize>> {
+impl Spot {
+    fn cut(&self) -> Option<Range<usize>> {
         self.place
             .as_ref()
             .map(|p| &p.cut)
             .or(self.only.as_ref())
             .cloned()
+    }
+}
+
+impl Key {
+    /// What removing the key takes out of the file; none when it cannot be taken out of every place.
+    pub fn cuts(&self) -> Option<Vec<Range<usize>>> {
+        self.spots.iter().map(Spot::cut).collect()
+    }
+
+    /// The changes that move it; none when one of them could break the file.
+    pub fn places(&self) -> Option<Vec<&Place>> {
+        self.spots.iter().map(|s| s.place.as_ref()).collect()
     }
 }
 
@@ -248,24 +272,52 @@ pub fn keys(file: &File, data: &[u8]) -> Vec<Key> {
             .then(|| place::place(&within, &text, &hit.at))
             .flatten()
             .filter(|_| hit.rule != "private-key");
-        // Two parts of one value are one key.
-        if place.is_some() && out.last().is_some_and(|k| k.place == place) {
-            continue;
-        }
         let only = (exact && place.is_none())
             .then(|| place::only_key(&within, &text, &hit.at))
             .flatten();
-        let mut key = Key {
-            rule: hit.rule,
-            confidence: hit.confidence,
+        let at = place.as_ref().map(|p| &p.value).or(only.as_ref());
+        let at = at.unwrap_or(&hit.at).clone();
+        // The rule reads only the first characters of a private key, the same in all of them. When its end is not known,
+        // it is told from others by its place.
+        let nth = (hit.rule == "private-key" && only.is_none()).then_some(at.start);
+        let mark = MARKS.hash_one((&text[at.clone()], nth));
+        let mut spot = Spot {
             line: text[..hit.at.start].matches('\n').count() + 1,
-            offset: hit.at.start,
+            at,
             place,
-            lines: 0,
             only,
+            lines: 0,
         };
-        key.lines = key.cut().map_or(0, |c| text[c].lines().count());
-        out.push(key);
+        spot.lines = spot.cut().map_or(0, |c| text[c].lines().count());
+        // Two rules may find one key, or two parts of it.
+        let within_one = |k: &Key| {
+            k.spots
+                .iter()
+                .any(|s| s.at.start <= spot.at.start && spot.at.end <= s.at.end)
+        };
+        let known = out.iter().position(|k| within_one(k) || k.mark == mark);
+        let Some(i) = known else {
+            out.push(Key {
+                rule: hit.rule,
+                confidence: hit.confidence,
+                mark,
+                spots: vec![spot],
+            });
+            continue;
+        };
+        let key = &mut out[i];
+        if hit.confidence > key.confidence {
+            (key.rule, key.confidence) = (hit.rule, hit.confidence);
+        }
+        // The change of another place may take this one out too, such as the comment behind a value.
+        let goes_too = key
+            .spots
+            .iter()
+            .filter_map(Spot::cut)
+            .any(|c| c.start <= spot.at.start && spot.at.end <= c.end);
+        if !goes_too && !within_one(key) {
+            key.spots.push(spot);
+        }
     }
     out
 }

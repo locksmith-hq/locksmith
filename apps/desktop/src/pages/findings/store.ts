@@ -5,17 +5,19 @@ import { call, messageOf, on } from "../../lib/bridge";
 /** What moving a key does to its file (`src-tauri/src/findings/mod.rs`). The key itself is masked. */
 export interface Change {
   name: string;
-  before: string;
-  /** What is left of the line; null when all of it goes. */
-  after: string | null;
+  /** One for each place the key stands in. */
+  edits: {
+    before: string;
+    /** What is left of the line; null when all of it goes. */
+    after: string | null;
+  }[];
 }
 
 export interface Finding {
   id: number;
-  /** The file, or the name of a credential that is in none. */
   file: string;
-  /** Null when no key is known in the file, or there is no file. */
-  line: number | null;
+  /** Every line the key starts on; none when no key is known in the file. */
+  lines: number[];
   rule: string;
   /** Only that kind of key has this format; else it looks like a secret and stands beside a name that says so. */
   sure: boolean;
@@ -31,7 +33,7 @@ export interface Finding {
   /** The last time an agent tried to use it and the hooks refused, and how often they did. */
   tried: { agent: string; at: number; times: number } | null;
   /** `file` is one made for secrets in which no key is known, `unread_file` the same in a folder that is not scanned. */
-  kind: "key" | "file" | "unread_file" | "credential";
+  kind: "key" | "file" | "unread_file";
 }
 
 export interface Report {
@@ -65,7 +67,7 @@ export async function scan(again: boolean) {
 }
 
 /** Reads the list again without the button showing work. */
-async function refresh() {
+export async function refresh() {
   if (state.scanning) late = true;
   else await read(false);
 }

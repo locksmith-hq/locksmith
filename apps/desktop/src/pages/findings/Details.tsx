@@ -19,12 +19,9 @@ const CONFIDENCE: Record<Finding["kind"], string> = {
   key: "Medium: it looks like a secret, and so does its name",
   file: "Medium: the file's name says it holds secrets, but no known key was found in it",
   unread_file: "Medium: the file's name says it holds secrets, but this folder is not scanned",
-  credential: "High: the command the agent ran prints it",
 };
 
 function adviceOf(f: Finding) {
-  if (f.kind === "credential")
-    return "Any program you start can ask for it, so an agent can too. Locksmith refused it here. Sign out of the tool that keeps it if you no longer need it.";
   if (f.kind !== "key")
     return "Any program that can read this file can read what is in it. Open it, and take out the secrets that do not have to be there.";
   if (f.change)
@@ -39,7 +36,14 @@ export function Details({ finding: f, actions }: { finding: Finding; actions: Ac
   const severity = severityOf(f.rule);
   const facts = [
     f.change && { label: "Name", value: <Mono>{f.change.name}</Mono> },
-    f.change && { label: "In the file", value: <Mono>{f.change.before}</Mono> },
+    f.change && {
+      label: "In the file",
+      value: f.change.edits.map((e, i) => (
+        <div key={i}>
+          <Mono>{e.before}</Mono>
+        </div>
+      )),
+    },
     f.tried && {
       label: "Refused",
       value: (
@@ -54,9 +58,9 @@ export function Details({ finding: f, actions }: { finding: Finding; actions: Ac
     { label: "Severity", value: `${severity.name}: ${severity.why}` },
     {
       label: "Confidence",
-      value: f.sure && f.kind === "key" ? "High: only this type of key has this format" : CONFIDENCE[f.kind],
+      value: f.sure ? "High: only this type of key has this format" : CONFIDENCE[f.kind],
     },
-    f.kind !== "credential" && { label: "Rule", value: <Mono>{f.rule}</Mono> },
+    { label: "Rule", value: <Mono>{f.rule}</Mono> },
   ].filter((x) => !!x);
   return (
     <div className="grid gap-3">

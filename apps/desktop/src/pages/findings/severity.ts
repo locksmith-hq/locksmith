@@ -38,10 +38,7 @@ const RULES: [RegExp, Severity][] = [
   [/^(aws|azure|gcp|alibaba|digitalocean|ibm-cloud)-|^cloudflare-global-/, CRITICAL],
   [/connection|database|jdbc|odbc|-dbi-|redis|planetscale|^mongodb-|^password-in-url$|^sql-/, CRITICAL],
   [/^(stripe|paypal|square|plaid|razorpay|coinbase|paddle|highnote|adyen|braintree)-/, CRITICAL],
-  [
-    /^(vault|1password|doppler|okta|auth0)-|-(admin|administrator|root|master)-|^kubernetes-|^key(chain|ring)-/,
-    CRITICAL,
-  ],
+  [/^(vault|1password|doppler|okta|auth0)-|-(admin|administrator|root|master)-|^kubernetes-/, CRITICAL],
 ];
 
 export const severityOf = (rule: string): Severity => RULES.find(([r]) => r.test(rule))?.[1] ?? HIGH;
@@ -49,7 +46,7 @@ export const severityOf = (rule: string): Severity => RULES.find(([r]) => r.test
 /** Counts from the worst, 0. */
 const rank = (f: Finding) => SEVERITIES.indexOf(severityOf(f.rule));
 const byFile = (a: Finding, b: Finding) =>
-  a.file.localeCompare(b.file, "en", { numeric: true }) || (a.line ?? 0) - (b.line ?? 0);
+  a.file.localeCompare(b.file, "en", { numeric: true }) || (a.lines[0] ?? 0) - (b.lines[0] ?? 0);
 const byType = (a: Finding, b: Finding) => kindOf(a.rule).localeCompare(kindOf(b.rule), "en");
 const surest = (a: Finding, b: Finding) => Number(b.sure) - Number(a.sure);
 const worst = (a: Finding, b: Finding) => rank(a) - rank(b);

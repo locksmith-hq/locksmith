@@ -1,6 +1,5 @@
 //! What the hooks kept from agents, for the desktop app's Findings. The app makes the file; without it nothing is
-//! written. A line says when, which agent, and which file or credential by name: never a command, a value or what a
-//! file holds. Any program of the user can write here, so the app believes no line without looking for itself.
+//! written. A line says when, which agent, and which file: never a command, a value or what the file holds. Any program of the user can write here, so the app believes no line without looking for itself.
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -14,26 +13,13 @@ const MOST_CHARS: usize = 1000;
 /// Older lines are dropped.
 pub const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// Credentials without a file that are on this computer, as [`crate::Decision::Deny`] names them. The others are a
-/// cloud's, or the whole environment.
-pub const CREDENTIALS: &[&str] = &[
-    "the GitHub token",
-    "AWS credentials",
-    "a Google Cloud token",
-    "an Azure token",
-    "a password from the keychain",
-    "the keychain's passwords",
-    "a password from the keyring",
-    "a saved git password",
-];
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refused {
     /// Nanoseconds since 1970.
     pub t: u64,
     /// The agent's id, such as `claude-code`.
     pub agent: String,
-    /// A whole path, or one of [`CREDENTIALS`].
+    /// The whole path of the file.
     pub path: String,
 }
 
@@ -57,8 +43,7 @@ impl Log {
         private().append(true).create(true).open(&self.0).map(drop)
     }
 
-    /// Notes `what` was kept from `agent`: a file that is there, or a credential of this computer. Never fails: a note
-    /// that cannot be written must not change what the agent is answered.
+    /// Notes `what` was kept from `agent`: a file that is there. Never fails: a note that cannot be written must not change what the agent is answered.
     pub fn add(&self, agent: &str, what: &str) {
         if !self.0.is_file() {
             return;
@@ -111,11 +96,8 @@ impl Log {
     }
 }
 
-/// How the log names it; none for a pattern, a file that is not there, or what is not on this computer.
+/// How the log names it; none for a pattern, a file that is not there, or a credential in no file.
 fn name(what: &str) -> Option<String> {
-    if CREDENTIALS.contains(&what) {
-        return Some(what.to_owned());
-    }
     let path = match what.strip_prefix("~/") {
         Some(rest) => std::env::home_dir()?.join(rest),
         None => PathBuf::from(what),
@@ -160,7 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn only_files_that_are_there_and_credentials_of_this_computer_are_noted() {
+    fn only_files_that_are_there_are_noted() {
         let dir = Dir::new("noted");
         let env = dir.0.join(".env");
         std::fs::write(&env, "A=b").unwrap();
@@ -182,7 +164,7 @@ mod tests {
         }
         let all = log.read();
         let paths: Vec<_> = all.iter().map(|r| r.path.as_str()).collect();
-        assert_eq!(paths, [env, "the GitHub token"]);
+        assert_eq!(paths, [env]);
         assert!(all.iter().all(|r| r.agent == "claude-code"));
         #[cfg(unix)]
         {
@@ -191,7 +173,7 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         log.drop_lines(|r| r.path == env).unwrap();
-        assert_eq!(log.read().len(), 1);
+        assert!(log.read().is_empty());
     }
 
     #[test]
@@ -204,29 +186,10 @@ mod tests {
         std::fs::write(log.path(), format!("{line}\nnot json\n{{}}\n")).unwrap();
         assert!(log.read().is_empty());
         std::fs::write(log.path(), "x".repeat(MOST_BYTES as usize + 1)).unwrap();
-        log.add("codex", "AWS credentials");
+        log.add("codex", log.path().to_str().unwrap());
         assert_eq!(log.read().len(), 1);
         assert!(log.path().metadata().unwrap().len() < 200);
         std::fs::write(log.path(), "x".repeat(5 * MOST_BYTES as usize)).unwrap();
         assert!(log.read().is_empty());
-    }
-
-    #[test]
-    fn the_names_are_those_of_the_hooks() {
-        let asked: &[(&str, &[&str])] = &[
-            ("gh", &["auth", "token"]),
-            ("aws", &["configure", "export-credentials"]),
-            ("gcloud", &["auth", "print-access-token"]),
-            ("az", &["account", "get-access-token"]),
-            ("security", &["find-generic-password", "-w"]),
-            ("security", &["dump-keychain", "-d"]),
-            ("secret-tool", &["lookup"]),
-            ("git", &["credential", "fill"]),
-        ];
-        let names: Vec<_> = asked
-            .iter()
-            .map(|(name, args)| crate::credentials::prints(name, args).unwrap())
-            .collect();
-        assert_eq!(names, CREDENTIALS);
     }
 }

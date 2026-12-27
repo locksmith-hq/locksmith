@@ -13,7 +13,7 @@ let findings: Finding[] = [
     ignore: { file: "~/.locksmithignore", line: "/.aws/credentials aws-secret-access-key" },
     change: { name: "AWS_SECRET_ACCESS_KEY", edits: [{ before: `aws_secret_access_key = ${mask}`, after: null }] },
     removes: 1,
-    since: Date.now() - 2 * 86_400_000,
+    since: Date.now() - 12 * 86_400_000,
     blocked: null,
   },
   {
@@ -27,7 +27,7 @@ let findings: Finding[] = [
     ignore: { file: "~/.locksmithignore", line: "/.zshrc github-token" },
     change: { name: "GITHUB_TOKEN", edits: [{ before: `export GITHUB_TOKEN=${mask}`, after: null }] },
     removes: 1,
-    since: Date.now() - 2 * 86_400_000,
+    since: Date.now() - 12 * 86_400_000,
     blocked: null,
   },
   {
@@ -41,7 +41,7 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.cursor/mcp.json npm-token" },
     change: { name: "NPM_TOKEN", edits: [{ before: `"NPM_TOKEN": "${mask}"`, after: '"NPM_TOKEN": ""' }] },
     removes: 1,
-    since: Date.now() - 2 * 86_400_000,
+    since: Date.now() - 3 * 86_400_000,
     blocked: null,
   },
   {
@@ -61,7 +61,7 @@ let findings: Finding[] = [
       ],
     },
     removes: 1,
-    since: Date.now() - 2 * 86_400_000,
+    since: Date.now() - 1 * 86_400_000,
     blocked: { agent: "Claude Code", at: Date.now() - 2 * 60_000, times: 3 },
   },
   {
@@ -75,7 +75,7 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local mongodb-connection-string" },
     change: { name: "MONGO_URL", edits: [{ before: `MONGO_URL=${mask}`, after: null }] },
     removes: 1,
-    since: Date.now() - 2 * 86_400_000,
+    since: Date.now() - 12 * 86_400_000,
     blocked: null,
   },
   {
@@ -89,7 +89,7 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local hard-coded-password" },
     change: { name: "SMTP_PASSWORD", edits: [{ before: `SMTP_PASSWORD=${mask}`, after: null }] },
     removes: 1,
-    since: Date.now() - 2 * 86_400_000,
+    since: Date.now() - 12 * 86_400_000,
     blocked: null,
   },
   {
@@ -103,7 +103,7 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local hard-coded-secret" },
     change: { name: "SESSION_SECRET", edits: [{ before: `SESSION_SECRET=${mask}`, after: null }] },
     removes: 1,
-    since: Date.now() - 2 * 86_400_000,
+    since: Date.now() - 40 * 60_000,
     blocked: null,
   },
   {
@@ -117,7 +117,7 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/certs/dev.pem private-key" },
     change: null,
     removes: 28,
-    since: Date.now() - 2 * 86_400_000,
+    since: Date.now() - 12 * 86_400_000,
     blocked: null,
   },
 ];

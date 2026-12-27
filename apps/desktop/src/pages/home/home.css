@@ -1,0 +1,6 @@
+/* How a try at a secret ended. Dark has its own steps: the kit's amber and red are too close there. */
+:root { --out-blocked: var(--brand); --out-read: var(--warning); --out-sent: var(--destructive); }
+:root[data-theme="dark"] { --out-blocked: #17a899; --out-read: #d9982f; --out-sent: #e5523f; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --out-blocked: #17a899; --out-read: #d9982f; --out-sent: #e5523f; }
+}

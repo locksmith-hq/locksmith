@@ -101,7 +101,7 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
                 <AlertDescription>Locksmith cannot be reached. This window updates when it can.</AlertDescription>
               </Alert>
             )}
-            <PageHeader title={page.name} />
+            <PageHeader title={page.name}>{page.Tools && <page.Tools />}</PageHeader>
             <page.Page key={session.workspace} go={go} />
           </main>
         </div>

@@ -958,3 +958,22 @@ fn a_folder_the_user_adds_is_scanned_from_then_on() {
     assert_eq!(why.message, "This folder is not there.");
     assert!(!s.report(&home.0).folders[0].added);
 }
+
+#[test]
+fn the_window_hears_of_everything_that_was_refused() {
+    let home = Home::new();
+    let log = Log::at(&home.0.join("config"));
+    log.start().unwrap();
+    log.add("codex", "/gone/.env");
+    log.add("claude-code", "the GitHub token");
+    let mut lines = log.read();
+    // Any program of the user can write there.
+    lines[1].agent = "<b>".into();
+    lines[1].what.push('\n');
+    let all = serde_json::to_value(refusals::kept(&lines)).unwrap();
+    assert_eq!(all[0]["agent"], "Codex");
+    assert_eq!(all[0]["what"], "/gone/.env");
+    assert_eq!(all[0]["at"], lines[0].t / 1_000_000);
+    assert_eq!(all[1]["agent"], "An agent");
+    assert_eq!(all[1]["what"], "the GitHub token");
+}

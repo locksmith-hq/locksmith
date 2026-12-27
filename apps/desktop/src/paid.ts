@@ -10,6 +10,26 @@
 import type { ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
 
+/** What was recorded of one run of an agent on this computer. Times are milliseconds since 1970. */
+export interface Recorded {
+  id: string;
+  /** The agent's name, as the Agents page has it. */
+  agent: string;
+  /** Where it was started; empty when that is not known. */
+  folder: string;
+  began: number;
+  last: number;
+  /** What it did with secrets, or tried to. */
+  secrets: {
+    outcome: "blocked" | "read" | "sent";
+    /** The file or the credential's name; the site, when it was sent. */
+    what: string;
+    /** The files that what was sent came from. */
+    from: string[];
+    at: number;
+  }[];
+}
+
 /** A page a paid build adds to the sidebar, between the open pages and Settings. */
 export interface PaidPage {
   /** A stable id, unique across the open pages. Used in the menu bar's `open-page` event. */
@@ -28,6 +48,11 @@ export interface PaidPage {
   Banner?: ComponentType<{ page: string; go: (page: string) => void }>;
   /** What the page adds to each agent of this computer, beside its state: a button that leads to what it has of it. */
   OfAgent?: ComponentType<{ agent: { id: string; name: string }; go: (page: string) => void }>;
+  /**
+   * What agents did on this computer in the last 30 days, for Home's numbers. Null when nothing records them. Home leads
+   * to this page for more.
+   */
+  recorded?: () => Promise<Recorded[] | null>;
 }
 
 const registered: PaidPage[] = [];

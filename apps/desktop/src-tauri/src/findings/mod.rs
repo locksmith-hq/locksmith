@@ -52,7 +52,8 @@ pub fn init() -> TauriPlugin<Wry> {
             remove_keys,
             open_file,
             add_folder,
-            states
+            states,
+            refused
         ])
         .setup(|app, _| {
             let state = Scan::at(&ls_core::config_dir(), scan::asked_about());
@@ -740,6 +741,12 @@ async fn states(
         Ok(scan.states(&of, home))
     })
     .await
+}
+
+/// What the hooks kept from agents in the last 30 days. It waits for no scan.
+#[tauri::command]
+async fn refused() -> Result<Vec<refusals::Kept>> {
+    crate::blocking(|| Ok(refusals::kept(&Log::at(&ls_core::config_dir()).read()))).await
 }
 
 /// Runs `work` on the last scan, away from the window's thread.

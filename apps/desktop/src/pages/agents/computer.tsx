@@ -76,17 +76,21 @@ function statusOf(a: Agent): Status {
   }
 }
 
+export function StatusBadge({ agent }: { agent: Agent }) {
+  const { badge, variant = "secondary" } = statusOf(agent);
+  return <Badge variant={variant}>{badge}</Badge>;
+}
+
+/** What paid pages add to an agent. */
+export const OfAgent = ({ agent, go }: { agent: Agent; go: (page: string) => void }) =>
+  paidPages().map((p) => p.OfAgent && <p.OfAgent key={p.id} agent={agent} go={go} />);
+
 function listed(names: string[]): string {
   if (names.length > 3) return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 }
 
-export function Row({
-  media,
-  title,
-  children,
-  actions,
-}: Record<"media" | "title" | "children" | "actions", ReactNode>) {
+function Row({ media, title, children, actions }: Record<"media" | "title" | "children" | "actions", ReactNode>) {
   return (
     <Item role="listitem" variant="outline" size="sm" className="flex-nowrap bg-card">
       <ItemMedia>{media}</ItemMedia>
@@ -101,7 +105,7 @@ export function Row({
 
 /** `go`: where other pages can be opened. The menu bar panel cannot, so there a paid page adds nothing. */
 export function AgentRow({ agent, go }: { agent: Agent; go?: (page: string) => void }) {
-  const { badge, variant = "secondary", help } = statusOf(agent);
+  const { help } = statusOf(agent);
   const where = listed(agent.folders);
   const at = agent.since ?? agent.seen;
   return (
@@ -110,8 +114,8 @@ export function AgentRow({ agent, go }: { agent: Agent; go?: (page: string) => v
       title={agent.name}
       actions={
         <>
-          {go && paidPages().map((p) => p.OfAgent && <p.OfAgent key={p.id} agent={agent} go={go} />)}
-          <Badge variant={variant}>{badge}</Badge>
+          {go && <OfAgent agent={agent} go={go} />}
+          <StatusBadge agent={agent} />
         </>
       }
     >

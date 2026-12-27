@@ -88,6 +88,11 @@ beforeEach(() => {
         found = report(...found.findings.filter((f) => f.id !== (args as { id: number }).id));
         return found;
       }
+      if (command === "plugin:findings|scan_file") {
+        const { id } = args as { id: number };
+        found = report(...found.findings.map((f) => (f.id === id ? { ...KEY, id, file: f.file, lines: [2] } : f)));
+        return found;
+      }
       const path = (args as { path: string }).path.split("?")[0]!;
       const body = answers[path];
       return body
@@ -512,11 +517,24 @@ test("a file without a known key can be opened and dismissed, not removed from",
   await userEvent.click(await screen.findByRole("button", { name: UNREAD.file }));
   const details = within(screen.getByRole("region"));
   expect(details.getByText(/this folder is not scanned$/)).toBeVisible();
-  expect(details.getAllByRole("button").map((b) => b.textContent)).toEqual(["Open file", "Dismiss"]);
+  expect(details.getAllByRole("button").map((b) => b.textContent)).toEqual(["Scan file", "Open file", "Dismiss"]);
   expect(screen.getByRole("checkbox", { name: `Select ${UNREAD.file}` })).toBeDisabled();
   await userEvent.click(details.getByRole("button", { name: "Dismiss" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: UNREAD.file })).toBeNull());
   expect(calls).toContainEqual(["plugin:findings|dismiss", { id: 10 }]);
+});
+
+test("a file in a folder that is not scanned is scanned when the user asks, or it says why not", async () => {
+  found = report(UNREAD);
+  act(() => show(found));
+  render(<Page />);
+  refuse["plugin:findings|scan_file"] = "Locksmith may not read this file.";
+  await choose(/Documents/, "Scan file");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Locksmith may not read this file.");
+  delete refuse["plugin:findings|scan_file"];
+  await choose(/Documents/, "Scan file");
+  expect(await screen.findByRole("button", { name: `${UNREAD.file}, line 2` })).toHaveTextContent("Line 2");
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("a key that is in a file twice is one row that names both lines", async () => {

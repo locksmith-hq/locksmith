@@ -152,6 +152,10 @@ export default {
     findings = findings.filter((f) => f.id !== id);
     return report();
   },
+  "plugin:findings|scan_file": ({ id }: { id: number }) => {
+    findings = findings.map((f) => (f.id === id ? { ...f, kind: "file", modified: Date.now() - 86_400_000 } : f));
+    return report();
+  },
   "plugin:findings|open_file": () => undefined,
   "plugin:findings|move_key": ({ id }: { id: number }) => {
     findings = findings.filter((f) => f.id !== id);

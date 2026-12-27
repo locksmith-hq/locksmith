@@ -5,6 +5,7 @@
 //! key, never the key, and names a finding by its number: it cannot name a file. A file is changed only after the
 //! workspace has the key, or when the user says to remove it.
 
+mod followed;
 mod place;
 mod scan;
 #[cfg(test)]
@@ -14,6 +15,7 @@ mod workspace;
 
 use crate::error::{Kind, Result, err};
 use crate::session::Session;
+use followed::Followed;
 use ls_envelope::SecretBytes;
 use ls_hooks::refused::Log;
 use ls_hooks::rules::Confidence;
@@ -43,12 +45,14 @@ pub fn init() -> TauriPlugin<Wry> {
             move_key,
             remove_keys,
             open_file,
-            dismiss
+            dismiss,
+            scan_file
         ])
         .setup(|app, _| {
             let state = Arc::new(Findings(Mutex::new(Scan {
                 left_out: scan::left_out(),
                 log: Some(Log::at(&ls_core::config_dir())),
+                followed: Followed::at(&ls_core::config_dir()),
                 ..Scan::default()
             })));
             app.manage(state.clone());
@@ -76,6 +80,8 @@ struct Scan {
     seen: BTreeMap<PathBuf, (PathBuf, Option<SystemTime>)>,
     /// Folders of the home folder that are not looked in.
     left_out: &'static [&'static str],
+    /// Files in those folders that are read all the same, because the user had them scanned.
+    followed: Followed,
     /// Where the hooks note what they refused.
     log: Option<Log>,
     /// The log's length and time when it was read.
@@ -202,6 +208,15 @@ impl Scan {
         for f in &scan::files(home) {
             self.read(f, &mut before);
         }
+        // A list that cannot be written is tidied the next time.
+        let _ = self.followed.drop_deleted();
+        for path in self.followed.paths().to_vec() {
+            // The list is a file any program of the user can write, so a name is judged here too.
+            let secret = ls_secret_files::find(&path.to_string_lossy()).is_some();
+            if secret && !self.seen.contains_key(&path) && std::fs::File::open(&path).is_ok() {
+                self.read(&tried::file(&path, home), &mut before);
+            }
+        }
         self.log_read = None;
         self.hear(home, &mut before);
         self.files = self.seen.len();
@@ -236,7 +251,7 @@ impl Scan {
             return false;
         }
         self.log_read = now;
-        let new = tried::all(&log.read(), home, self.left_out);
+        let new = tried::all(&log.read(), home, self.left_out, self.followed.paths());
         let mut tried = Vec::new();
         for t in new {
             let then = self.seen.get(&t.path).map(|(_, then)| *then);
@@ -293,6 +308,34 @@ impl Scan {
             tried: Some(t.shown()),
             kind: if t.unread { Is::UnreadFile } else { Is::File },
         })
+    }
+
+    /// Reads the file of finding `id`, which is in a folder the app does not look in, now and from now on. The system may
+    /// ask the user first.
+    fn follow(&mut self, id: u64, home: &Path) -> Result<()> {
+        let gone = "The file is no longer there.";
+        let tried = self.tried.iter().find(|(i, t)| *i == id && t.unread);
+        let path = tried.map(|(_, t)| t.path.clone());
+        let path = path.ok_or_else(|| err(Kind::BadRequest, gone))?;
+        if let Err(e) = std::fs::File::open(&path) {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                // If the log cannot be changed, it is listed until the user dismisses it.
+                let _ = self.forget(|i, _| i == id);
+                return Err(err(Kind::BadRequest, gone));
+            }
+            return Err(err(
+                Kind::Unavailable,
+                "Locksmith may not read this file. Allow it in System Settings, Privacy & Security, Files & Folders.",
+            ));
+        }
+        let real = path.canonicalize().unwrap_or_else(|_| path.clone());
+        self.followed
+            .add(&path)
+            .and_then(|()| self.followed.add(&real))
+            .map_err(|_| err(Kind::Unavailable, "The file could not be added. Try again."))?;
+        self.log_read = None;
+        self.hear(home, &mut Vec::new());
+        Ok(())
     }
 
     /// Forgets that an agent tried a file. It comes back when an agent tries again.
@@ -705,6 +748,19 @@ async fn dismiss(app: AppHandle, state: State<'_, Arc<Findings>>, id: u64) -> Re
         let mut scan = state.0.lock().unwrap_or_else(PoisonError::into_inner);
         scan.forget(|i, _| i == id)
             .map_err(|_| err(Kind::Unavailable, "It could not be dismissed. Try again."))?;
+        Ok(scan.report(&home))
+    })
+    .await
+}
+
+/// Reads the file of finding `id` in a folder that is not scanned, and follows it from now on.
+#[tauri::command]
+async fn scan_file(app: AppHandle, state: State<'_, Arc<Findings>>, id: u64) -> Result<Report> {
+    let state = state.inner().clone();
+    let home = home(&app)?;
+    crate::blocking(move || {
+        let mut scan = state.0.lock().unwrap_or_else(PoisonError::into_inner);
+        scan.follow(id, &home)?;
         Ok(scan.report(&home))
     })
     .await

@@ -4,3 +4,4 @@ move_key
 remove_keys
 open_file
 dismiss
+scan_file

@@ -110,6 +110,9 @@ export const openFile = (id: number) => call<void>("plugin:findings|open_file", 
 /** Takes a finding that only says what an agent tried off the list. */
 export const dismiss = async (id: number) => show(await call<Report>("plugin:findings|dismiss", { id }));
 
+/** Reads a file in a folder that is not scanned, and follows it from now on. The system may ask the user first. */
+export const scanFile = async (id: number) => show(await call<Report>("plugin:findings|scan_file", { id }));
+
 export const show = (report: Report) => put({ ...state, report, error: undefined });
 
 const onFocus = () => void scan(false);

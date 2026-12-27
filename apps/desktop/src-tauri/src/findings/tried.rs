@@ -44,10 +44,16 @@ impl Tried {
 }
 
 /// The file a line of the log names, if it is one to believe, and whether it is in a folder the app does not look in.
-fn file_of(line: &str, home: &Path, left_out: &[&str]) -> Option<(PathBuf, bool)> {
+fn file_of(
+    line: &str,
+    home: &Path,
+    left_out: &[&str],
+    followed: &[PathBuf],
+) -> Option<(PathBuf, bool)> {
     let path = Path::new(line);
+    let is_followed = |p: &Path| followed.iter().any(|f| f == p);
     // Looking at a file there would make the system ask the user, so only its name is judged.
-    if is_left_out(path, home, left_out) {
+    if is_left_out(path, home, left_out) && !is_followed(path) {
         return ls_secret_files::find(line).map(|_| (path.to_owned(), true));
     }
     let path = path
@@ -57,7 +63,9 @@ fn file_of(line: &str, home: &Path, left_out: &[&str]) -> Option<(PathBuf, bool)
     // A link may lead there.
     if is_left_out(&path, home, left_out) {
         let secret = ls_secret_files::find(&path.to_string_lossy()).is_some();
-        return secret.then_some((path, true));
+        // The user may have taken the app's access back.
+        let unread = !is_followed(&path) || std::fs::File::open(&path).is_err();
+        return secret.then_some((path, unread));
     }
     let name = path.file_name()?.to_str()?;
     (path.is_file() && scan::is_kept_here(&path, name)).then_some((path, false))
@@ -71,10 +79,10 @@ fn is_left_out(path: &Path, home: &Path, left_out: &[&str]) -> bool {
 }
 
 /// One entry for each file that was tried.
-pub fn all(lines: &[Refused], home: &Path, left_out: &[&str]) -> Vec<Tried> {
+pub fn all(lines: &[Refused], home: &Path, left_out: &[&str], followed: &[PathBuf]) -> Vec<Tried> {
     let mut out: Vec<Tried> = Vec::new();
     for line in lines {
-        let Some((path, unread)) = file_of(&line.path, home, left_out) else {
+        let Some((path, unread)) = file_of(&line.path, home, left_out, followed) else {
             continue;
         };
         let agent = ls_agents::ALL.iter().find(|a| a.id() == line.agent);

@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { ChevronDown, ChevronRight, FolderInput, SquareArrowOutUpRight, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderInput, ScanSearch, SquareArrowOutUpRight, Trash2, X } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { ActionBar } from "@locksmith-hq/ui/action-bar";
 import { Button } from "@locksmith-hq/ui/button";
@@ -18,7 +18,7 @@ import { Details, type Action } from "./Details";
 import { kindOf, linesText, list, lookOf } from "./kind";
 import { MoveKey } from "./MoveKey";
 import { severityOf, SORTS, sorted, type Sort } from "./severity";
-import { dismiss, openFile, removeKeys, scan, useFindings, type Finding } from "./store";
+import { dismiss, openFile, removeKeys, scan, scanFile, useFindings, type Finding } from "./store";
 
 export const useCount = (): number | undefined => useFindings().report?.findings.length;
 
@@ -98,6 +98,9 @@ export function Page() {
   const one = removing.length === 1 ? removing[0] : undefined;
   const actionsOf = (f: Finding): Action[] => [
     ...(f.change ? [{ label: "Move to workspace", main: true, icon: FolderInput, run: () => setMoving(f) }] : []),
+    ...(f.kind === "unread_file"
+      ? [{ label: "Scan file", main: true, icon: ScanSearch, run: () => void run(f.id, scanFile) }]
+      : []),
     { label: "Open file", icon: SquareArrowOutUpRight, run: () => void run(f.id, openFile) },
     ...(canRemove(f) ? [{ label: "Remove from file", icon: Trash2, danger: true, run: () => setRemoving([f]) }] : []),
     ...(f.kind === "key" ? [] : [{ label: "Dismiss", icon: X, run: () => void run(f.id, dismiss) }]),

@@ -22,6 +22,8 @@ const CONFIDENCE: Record<Finding["kind"], string> = {
 };
 
 function adviceOf(f: Finding) {
+  if (f.kind === "unread_file")
+    return "Scan the file to see the keys in it. From then on it is scanned with the others. The system may ask you to let Locksmith read the folder.";
   if (f.kind !== "key")
     return "Any program that can read this file can read what is in it. Open it, and take out the secrets that do not have to be there.";
   if (f.change)

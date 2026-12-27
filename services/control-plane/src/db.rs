@@ -448,20 +448,24 @@ impl Database {
     /// the result into `readiness`. The task ends when the returned handle is aborted.
     ///
     /// With `on_demand`, a check runs only when a request used the database in the last [`ON_DEMAND_WINDOW`]: a
-    /// paused serverless database is never woken by the probe, and readiness keeps the last answer until then.
+    /// paused serverless database is never woken by the probe, and readiness keeps the last answer until then. With
+    /// `at_start` it also checks from the start until the first success. A process that sleeps between requests passes
+    /// `false`: it is put to sleep before a paused database is up, so that check would fail and wake the database
+    /// again and again.
     pub fn spawn_readiness_probe(
         &self,
         readiness: Arc<DbReadiness>,
         every: Duration,
         on_demand: bool,
+        at_start: bool,
     ) -> tokio::task::JoinHandle<()> {
         let pool = self.pool.clone();
         let used = self.used.clone();
         tokio::spawn(async move {
-            // The first probe always runs (a start has usually just migrated, so the database is awake), so `/readyz`
-            // turns ready without waiting for a request. After that an on-demand probe runs only while requests use
-            // the database, and an idle one keeps its last answer.
-            let mut probed = false;
+            // With `at_start` the first probe always runs (a start has usually just migrated, so the database is
+            // awake), so `/readyz` turns ready without waiting for a request. After that an on-demand probe runs only
+            // while requests use the database, and an idle one keeps its last answer.
+            let mut probed = !at_start;
             loop {
                 if on_demand && probed && !used.within(ON_DEMAND_WINDOW) {
                     tokio::time::sleep(every).await;
@@ -641,6 +645,27 @@ mod tests {
                 Box::pin(async move { sql::query("SELECT 1").execute(c).await.map(|_| ()) })
             })
             .await;
+    }
+
+    /// A process that sleeps between requests starts without touching a paused database; a request's use still starts
+    /// the checks.
+    #[tokio::test]
+    async fn an_on_demand_probe_not_run_at_start_waits_for_a_request() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let url: SecretString = format!("postgres://nobody@127.0.0.1:{port}/none").into();
+        let db = Database::connect_lazy(connect_options(&url).unwrap(), PoolSettings::default());
+        let every = Duration::from_millis(10);
+        let probe = db.spawn_readiness_probe(Arc::new(DbReadiness::new()), every, true, false);
+
+        let idle = tokio::time::timeout(Duration::from_millis(500), listener.accept()).await;
+        assert!(idle.is_err(), "the probe connected with no request");
+        db.used.mark();
+        tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("the probe runs after a request used the database")
+            .unwrap();
+        probe.abort();
     }
 
     #[tokio::test]

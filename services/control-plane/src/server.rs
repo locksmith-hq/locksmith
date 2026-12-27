@@ -182,9 +182,10 @@ where
     }
     let readiness = Arc::new(DbReadiness::new());
     // An on-demand database (LOCKSMITH_DB_ON_DEMAND=1, a serverless database that pauses when idle) is reached only
-    // because of a request: the probe and the background jobs below wait for one.
+    // because of a request: the probe and the background jobs below wait for one. Only a process that stays awake
+    // (`loops`) also probes once at start.
     let on_demand = config.db_on_demand;
-    let probe = database.spawn_readiness_probe(readiness.clone(), PROBE_INTERVAL, on_demand);
+    let probe = database.spawn_readiness_probe(readiness.clone(), PROBE_INTERVAL, on_demand, loops);
     let migrations = match owner_options {
         Some(owner) => Some(tokio::spawn(migrate::run_until_done(
             owner,

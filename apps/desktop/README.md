@@ -57,6 +57,8 @@ imports from them, so the open app builds and runs with the folders empty, like 
   Settings. A page gates itself (reads `/v1/entitlements` and shows an upgrade notice off-plan); the seam does not.
   Its `Banner` is shown across the top of the window, for something the user should finish there.
   Its `OfAgent` is shown beside each agent on Agents and Home, to lead to what the page has of that agent.
+  Its `recorded` gives Home what agents did with secrets on this computer. Without it Home counts what the hooks blocked
+  and says that reads and sends are not recorded.
 - **A Rust part** a page needs is named in `src-tauri/src/paid/parts.txt`, with a folder `src-tauri/src/paid/<name>/`
   holding a `commands.txt` and a `mod.rs` that exposes `pub fn init() -> TauriPlugin<R>`, and its commands allowed for
   the window in `src-tauri/capabilities/paid.json`. `src-tauri/build.rs` reads `parts.txt`, inlines each part's commands,

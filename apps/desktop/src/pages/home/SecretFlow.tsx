@@ -2,8 +2,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Eye, Send, ShieldCheck, type LucideIcon } from "lucide-react";
 import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
-import { PlanBadge } from "@locksmith-hq/ui/plan-badge";
-import { OUTCOMES, totals, type Counts, type Outcome } from "./overview";
+import { OUTCOMES, sum, type Counts, type Outcome } from "./overview";
 
 export const LOOK: Record<Outcome, { label: string; icon: LucideIcon; color: string; text: string; weak: string }> = {
   blocked: {
@@ -31,7 +30,22 @@ export const LOOK: Record<Outcome, { label: string; icon: LucideIcon; color: str
 
 const HEIGHT = 252;
 const BAR = 5;
-const sum = (c: Counts) => c.blocked + c.read + c.sent;
+/** More rows than this do not fit below each other. */
+const ROWS = 4;
+type Agents = ({ name: string } & Counts)[];
+
+const totals = (rows: Counts[]): Counts => ({
+  blocked: rows.reduce((n, r) => n + r.blocked, 0),
+  read: rows.reduce((n, r) => n + r.read, 0),
+  sent: rows.reduce((n, r) => n + r.sent, 0),
+});
+
+/** The ones that tried most, and the others as one. */
+export function fitting(agents: Agents): Agents {
+  if (agents.length <= ROWS) return agents;
+  const rest = agents.slice(ROWS - 1);
+  return [...agents.slice(0, ROWS - 1), { name: `${rest.length} others`, ...totals(rest) }];
+}
 
 /** Places blocks of these sizes below each other, spread over the whole height. */
 function spread(sizes: number[], least: number) {
@@ -45,8 +59,10 @@ function spread(sizes: number[], least: number) {
   });
 }
 
-export function SecretFlow(p: { agents: ({ id: string; name: string } & Counts)[]; audited: boolean }) {
-  const { agents, audited } = p;
+export function SecretFlow({ audited, ...p }: { agents: Agents; audited: boolean }) {
+  const agents = fitting(p.agents);
+  // What was read and sent is only known where agents are recorded.
+  const known = OUTCOMES.filter((o) => audited || o === "blocked");
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(300);
   const [on, setOn] = useState<string | null>(null);
@@ -95,13 +111,13 @@ export function SecretFlow(p: { agents: ({ id: string; name: string } & Counts)[
       <ul aria-label="Agents" className="relative">
         {agents.map((a, i) => (
           <li
-            key={a.id}
-            {...hover(a.id)}
-            aria-label={`${a.name}: ${OUTCOMES.map((o) => `${a[o]} ${LOOK[o].label}`).join(", ")}`}
+            key={a.name}
+            {...hover(a.name)}
+            aria-label={`${a.name}: ${known.map((o) => `${a[o]} ${LOOK[o].label}`).join(", ")}`}
             className="absolute flex w-full -translate-y-1/2 items-center gap-2.5 text-sm font-medium transition-opacity"
             style={{
               top: left[i]! + (sum(a) * unit) / 2,
-              opacity: OUTCOMES.some((o) => a[o] && lit(a.id, o)) ? 1 : 0.35,
+              opacity: OUTCOMES.some((o) => a[o] && lit(a.name, o)) ? 1 : 0.35,
             }}
           >
             <AgentLogo name={a.name} size={30} />
@@ -121,21 +137,21 @@ export function SecretFlow(p: { agents: ({ id: string; name: string } & Counts)[
           </defs>
           {bands.map(({ a, o, h, y0, y1 }) => (
             <path
-              key={a.id + o}
+              key={a.name + o}
               d={`M${x0} ${y0}C${mid} ${y0} ${mid} ${y1} ${x1} ${y1}`}
               fill="none"
               // A straight line has no box of its own, and a gradient needs one: the units above avoid that.
               stroke={`url(#flow-${o})`}
               strokeWidth={Math.max(2, h - 1.5)}
               className="transition-opacity"
-              opacity={lit(a.id, o) ? 1 : 0.15}
+              opacity={lit(a.name, o) ? 1 : 0.15}
             >
               <title>{`${a.name}, ${LOOK[o].label}: ${a[o]}`}</title>
             </path>
           ))}
           {agents.map((a, i) => (
             <rect
-              key={a.id}
+              key={a.name}
               x={0}
               y={left[i]}
               width={BAR}
@@ -168,14 +184,19 @@ export function SecretFlow(p: { agents: ({ id: string; name: string } & Counts)[
               className="absolute w-full -translate-y-1/2 transition-opacity"
               style={{
                 top: right[i]! + (all[o] * unit) / 2,
-                opacity: on && !agents.some((a) => a[o] && lit(a.id, o)) ? 0.35 : 1,
+                opacity: on && !agents.some((a) => a[o] && lit(a.name, o)) ? 0.35 : 1,
               }}
             >
-              {audited || o === "blocked" ? (
-                <span className="block text-[26px]/7 font-semibold">{all[o]}</span>
-              ) : (
-                <PlanBadge plan="Team" className="mb-1" />
-              )}
+              <span className="block text-[26px]/7 font-semibold">
+                {known.includes(o) ? (
+                  all[o]
+                ) : (
+                  <>
+                    <span aria-hidden="true">–</span>
+                    <span className="sr-only">Not recorded:</span>
+                  </>
+                )}
+              </span>
               <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <Icon className={`size-3.5 ${text}`} />
                 {label}

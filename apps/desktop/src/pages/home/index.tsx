@@ -1,30 +1,45 @@
-import { useState, type ReactNode } from "react";
-import { ArrowRight, ShieldCheck } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { ArrowRight, RotateCcw, ShieldCheck } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { unwrap } from "@locksmith/sdk";
 import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@locksmith-hq/ui/chart";
 import { LiveDot } from "@locksmith-hq/ui/live-dot";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Pill } from "@locksmith-hq/ui/pill";
-import { PlanBadge } from "@locksmith-hq/ui/plan-badge";
 import { Stat } from "@locksmith-hq/ui/stat";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { api } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import type { PageId } from "../../shell/pages";
-import { isRunning, isWaiting, useAgents, type Agent } from "../agents/computer";
+import { isRunning, isWaiting, OfAgent, StatusBadge, useAgents, type Agent } from "../agents/computer";
 import { kindOf, lookOf } from "../findings/kind";
 import { severityOf } from "../findings/severity";
 import { useFindings, type Finding } from "../findings/store";
-import { OUTCOMES, RANGES, setRange, totals, useOverview, useRange, type Overview, type Range } from "./overview";
+import {
+  changeOf,
+  OUTCOMES,
+  overviewOf,
+  RANGES,
+  recorder,
+  setRange,
+  useActivity,
+  useRange,
+  type Overview,
+  type Range,
+} from "./overview";
 import { LOOK, SecretFlow } from "./SecretFlow";
 import "./home.css";
+
+/** How long Home tells that a hook was put back, in milliseconds. */
+const NEWS = 24 * 60 * 60 * 1000;
+/** The most rows of a list; its page has them all. */
+const SHOWN = 4;
+const DURING: Record<Range, string> = { day: "today", week: "in the last 7 days", month: "in the last 30 days" };
 
 export const useCount = (): number | undefined => undefined;
 
@@ -78,11 +93,12 @@ const More = ({ children, onClick }: { children: ReactNode; onClick: () => void 
 
 const CHART = Object.fromEntries(OUTCOMES.map((o) => [o, { label: LOOK[o].label, color: LOOK[o].color }]));
 
-function ByDay({ steps }: Pick<Overview, "steps">) {
+function ByDay({ steps, audited }: Pick<Overview, "steps" | "audited">) {
+  const known = OUTCOMES.filter((o) => audited || o === "blocked");
   return (
     <div className="h-[252px]">
       <div className="mb-2 flex gap-4 text-xs text-muted-foreground">
-        {OUTCOMES.map((o) => (
+        {known.map((o) => (
           <span key={o} className="flex items-center gap-1.5">
             <i className="size-2 rounded-[2px]" style={{ background: LOOK[o].color }} />
             {LOOK[o].label}
@@ -90,12 +106,12 @@ function ByDay({ steps }: Pick<Overview, "steps">) {
         ))}
       </div>
       <ChartContainer config={CHART} className="aspect-auto h-[228px] w-full">
-        <BarChart data={steps} margin={{ top: 6, right: 0, bottom: 0, left: -28 }} barSize={22}>
+        <BarChart data={steps} margin={{ top: 6, right: 14, bottom: 0, left: -28 }} maxBarSize={22}>
           <CartesianGrid vertical={false} />
-          <XAxis dataKey="label" tickLine={false} tickMargin={8} />
+          <XAxis dataKey="label" tickLine={false} tickMargin={8} minTickGap={16} />
           <YAxis allowDecimals={false} tickLine={false} axisLine={false} />
           <ChartTooltip content={<ChartTooltipContent />} />
-          {OUTCOMES.map((o) => (
+          {known.map((o) => (
             <Bar
               key={o}
               dataKey={o}
@@ -132,10 +148,17 @@ function Running({ agents, go }: { agents: Agent[]; go: (page: PageId) => void }
                 <TimeStamp at={a.since! * 1000} />
               </span>
             </span>
-            {isWaiting(a) && <Badge variant="secondary">Setup needed</Badge>}
+            <OfAgent agent={a} go={go} />
+            {a.protected !== "yes" && <StatusBadge agent={a} />}
           </li>
         ))}
-        {!running.length && <li className="text-sm text-muted-foreground">No agent is running.</li>}
+        {!running.length && (
+          <li className="text-sm text-muted-foreground">
+            {agents.length
+              ? "No agent is running."
+              : "No agents yet. They show here by themselves once they are installed."}
+          </li>
+        )}
       </ul>
       {rest.length > 0 && (
         <div className="mt-4 flex items-center gap-2 border-t pt-4 text-xs text-muted-foreground">
@@ -156,11 +179,16 @@ const SEVERITY = {
   Low: "var(--muted-foreground)",
 };
 
-function NewFindings({ all, fresh, go }: { all: Finding[]; fresh: number[]; go: (page: PageId) => void }) {
-  const news = fresh.flatMap((id) => all.find((f) => f.id === id) ?? []);
-  const levels = (Object.keys(SEVERITY) as (keyof typeof SEVERITY)[])
-    .map((name) => ({ name, count: all.filter((f) => severityOf(f.rule).name === name).length }))
-    .filter((l) => l.count > 0);
+const LEVELS = Object.keys(SEVERITY) as (keyof typeof SEVERITY)[];
+
+function NewFindings(p: { all: Finding[]; fresh: Finding[]; during: string; go: (page: PageId) => void }) {
+  const { all, fresh, during, go } = p;
+  const rank = (f: Finding) => LEVELS.indexOf(severityOf(f.rule).name);
+  const news = [...fresh].sort((a, b) => rank(a) - rank(b)).slice(0, SHOWN);
+  const levels = LEVELS.map((name) => ({
+    name,
+    count: all.filter((f) => severityOf(f.rule).name === name).length,
+  })).filter((l) => l.count > 0);
   return (
     <Panel title="New findings" tools={<More onClick={() => go("findings")}>{`All ${all.length}`}</More>}>
       <div aria-hidden className="flex h-2 gap-0.5">
@@ -175,7 +203,7 @@ function NewFindings({ all, fresh, go }: { all: Finding[]; fresh: number[]; go: 
             {l.name} <b className="font-semibold text-foreground">{l.count}</b>
           </span>
         ))}
-        <span className="ml-auto">open now</span>
+        {levels.length > 0 && <span className="ml-auto">open now</span>}
       </div>
       <ul className="divide-y">
         {news.map((f) => {
@@ -196,7 +224,7 @@ function NewFindings({ all, fresh, go }: { all: Finding[]; fresh: number[]; go: 
             </li>
           );
         })}
-        {!news.length && <li className="py-3 text-sm text-muted-foreground">Nothing new was found.</li>}
+        {!news.length && <li className="py-3 text-sm text-muted-foreground">{`Nothing new was found ${during}.`}</li>}
       </ul>
     </Panel>
   );
@@ -204,14 +232,18 @@ function NewFindings({ all, fresh, go }: { all: Finding[]; fresh: number[]; go: 
 
 const DID = { blocked: "was stopped from reading", read: "read", sent: "sent" };
 
-function Latest({ latest, audited, go }: Pick<Overview, "latest" | "audited"> & { go: (page: PageId) => void }) {
+const nothing = (audited: boolean, during: string) =>
+  audited ? `No agent tried to read or send a secret ${during}.` : `Nothing was blocked ${during}.`;
+
+function Latest({ tries, none, go }: Pick<Overview, "tries"> & { none: string; go: (page: PageId) => void }) {
+  const page = recorder();
   return (
-    <Panel title="Latest attempts" tools={audited && <More onClick={() => go("recordings")}>Recordings</More>}>
+    <Panel title="Latest attempts" tools={page && <More onClick={() => go(page.id)}>{page.name}</More>}>
       <ul className="divide-y">
-        {latest.map((l) => {
+        {tries.slice(0, SHOWN).map((l) => {
           const { icon: Icon, text, weak, label } = LOOK[l.outcome];
           return (
-            <li key={l.id} className="flex h-[52px] items-center gap-3">
+            <li key={l.key} className="flex h-[52px] items-center gap-3">
               <span
                 role="img"
                 aria-label={label}
@@ -232,113 +264,182 @@ function Latest({ latest, audited, go }: Pick<Overview, "latest" | "audited"> & 
             </li>
           );
         })}
-        {!latest.length && (
-          <li className="py-3 text-sm text-muted-foreground">No agent tried to read or send a secret.</li>
-        )}
+        {!tries.length && <li className="py-3 text-sm text-muted-foreground">{none}</li>}
       </ul>
     </Panel>
+  );
+}
+
+/** What the user should know of the agents' protection, in a few words. */
+function protection(agents: Agent[]): string {
+  if (!agents.length) return "None found yet";
+  const some = (n: number, what: string) => (n ? `${n} ${what}` : "");
+  const waiting = agents.filter(isWaiting).length;
+  return (
+    some(waiting, waiting === 1 ? "needs setup" : "need setup") ||
+    some(agents.filter((a) => a.protected === "hooks_off").length, "unprotected") ||
+    some(agents.filter((a) => a.protected !== "yes").length, "not verified") ||
+    "All protected"
+  );
+}
+
+function Notice({ icon, children, actions }: { icon: ReactNode; children: ReactNode; actions?: ReactNode }) {
+  return (
+    <Card variant="panel" className="flex-row items-center gap-3 px-5 py-3">
+      <span className="grid size-8 flex-none place-items-center rounded-lg bg-(--brand-weak) text-(--brand-text) [&_svg]:size-4">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1 text-sm font-medium">{children}</span>
+      {actions}
+    </Card>
   );
 }
 
 export function Page({ go }: { go: (page: PageId) => void }) {
   const agents = useAgents();
   const approvals = useRead(waiting, ["approvals"]);
-  const { report } = useFindings();
-  const overview = useOverview();
+  const findings = useFindings();
+  const activity = useActivity();
+  const range = useRange();
   const [view, setView] = useState<"agent" | "day">("agent");
-  const error = agents.error ?? approvals.error ?? overview.error;
-  if (error) {
-    return (
-      <Alert variant="destructive">
-        <AlertDescription>{error}</AlertDescription>
-      </Alert>
-    );
-  }
-  if (!agents.data || !overview.data || !report) return <Loader label="Looking at this computer" />;
-  const { steps, change, latest, fresh, audited } = overview.data;
+  const errors = [agents.error, approvals.error, findings.error, activity.error].filter((e) => e !== undefined);
   const open = approvals.data ?? [];
-  const all = totals(steps);
-  const running = agents.data.filter(isRunning).length;
-  const toFinish = agents.data.filter(isWaiting).length;
-  const critical = report.findings.filter((f) => severityOf(f.rule).name === "Critical").length;
-  const lastSent = latest.find((l) => l.outcome === "sent");
+  const all = agents.data ?? undefined;
+  const { report } = findings;
+  const during = DURING[range];
+  const sums = useMemo(
+    () => activity.data && overviewOf(range, activity.data, report?.findings ?? []),
+    // `activity.data` is a new object each time, but what is in it is not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [range, activity.data?.kept, activity.data?.recorded, report],
+  );
+  const { audited = false, steps = [], tries = [], fresh = [], before } = sums ?? {};
+  const back = (all ?? []).filter((a) => a.put_back !== null && Date.now() - a.put_back * 1000 < NEWS);
+  const critical = report?.findings.filter((f) => severityOf(f.rule).name === "Critical").length;
+  const lastSent = tries.find((t) => t.outcome === "sent");
+  const none = nothing(audited, during);
+  const page = recorder();
+  const blockedBy = sums?.agents.filter((a) => a.blocked).length;
+  const blockedNote =
+    sums &&
+    (blockedBy
+      ? (changeOf(range, sums.totals.blocked, before?.blocked) ??
+        `By ${blockedBy} ${blockedBy === 1 ? "agent" : "agents"}`)
+      : `None ${during}`);
+  // Each part shows as soon as it is known, and one that failed says so above and leaves the others alone.
+  const loading = <Loader label="Looking at this computer" />;
 
   return (
     <div className="flex flex-col gap-4">
+      {[...new Set(errors)].map((error) => (
+        <Alert key={error} variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ))}
       {open.length > 0 && (
-        <Card variant="panel" className="flex-row items-center gap-3 px-5 py-3">
-          <span className="grid size-8 place-items-center rounded-lg bg-(--brand-weak) text-(--brand-text)">
-            <ShieldCheck className="size-4" />
-          </span>
-          <span className="flex-1 text-sm font-medium">
-            {open.length === 1
-              ? `${open[0]!.agent_name} waits for your answer`
-              : `${open.length} requests wait for your answer`}
-          </span>
-          <span className="flex -space-x-1.5">
-            {[...new Set(open.map((a) => a.agent_name))].map((n) => (
-              <AgentLogo key={n} name={n} size={26} />
-            ))}
-          </span>
-          <Button type="button" size="sm" onClick={() => go("approvals")}>
-            Review
-          </Button>
-        </Card>
+        <Notice
+          icon={<ShieldCheck />}
+          actions={
+            <>
+              <span className="flex -space-x-1.5">
+                {[...new Set(open.map((a) => a.agent_name))].slice(0, SHOWN).map((n) => (
+                  <AgentLogo key={n} name={n} size={26} />
+                ))}
+              </span>
+              <Button type="button" size="sm" onClick={() => go("approvals")}>
+                Review
+              </Button>
+            </>
+          }
+        >
+          {open.length === 1
+            ? `${open[0]!.agent_name} waits for your answer`
+            : `${open.length} requests wait for your answer`}
+        </Notice>
       )}
+      {back.map((a) => (
+        <Notice
+          key={a.id}
+          icon={<RotateCcw />}
+          actions={
+            <span className="text-xs text-muted-foreground">
+              <TimeStamp at={a.put_back! * 1000} />
+            </span>
+          }
+        >
+          {`The hook of ${a.name} was removed, and Locksmith put it back`}
+        </Notice>
+      ))}
       <div className="grid grid-cols-2 gap-4 min-[1160px]:grid-cols-4 [&>*]:min-w-0">
         <Stat
           label="Agents running"
           tone="live"
-          value={running}
-          unit={`/ ${agents.data.length}`}
-          spark={steps.map((x) => x.agents)}
-          note={toFinish ? `${toFinish} needs setup` : "All protected"}
+          value={all ? all.filter(isRunning).length : "–"}
+          unit={all && `/ ${all.length}`}
+          spark={audited ? steps.map((x) => x.agents) : undefined}
+          note={all && protection(all)}
         />
         <Stat
           label="New findings"
           tone={fresh.length ? "warning" : undefined}
-          value={fresh.length}
-          spark={steps.map((x) => x.findings)}
-          note={`${report.findings.length} open, ${critical} critical`}
+          value={report && sums ? fresh.length : "–"}
+          spark={report && steps.map((x) => x.findings)}
+          note={report && `${report.findings.length} open, ${critical} critical`}
         />
         <Stat
           label="Reads blocked"
-          value={all.blocked}
+          value={sums?.totals.blocked ?? "–"}
           spark={steps.map((x) => x.blocked)}
-          note={all.blocked ? `${change.blocked}% more than the week before` : "None this week"}
+          note={blockedNote}
         />
-        {audited ? (
-          <Stat
-            label="Secrets sent"
-            tone={all.sent ? "danger" : undefined}
-            value={all.sent}
-            spark={steps.map((x) => x.sent)}
-            note={lastSent ? `Last by ${lastSent.agent}` : "None left this computer"}
-          />
-        ) : (
-          <Stat label="Secrets sent" value={<PlanBadge plan="Team" />} note="Agent Audit shows what agents send" />
-        )}
+        <Stat
+          label="Secrets sent"
+          tone={audited && sums?.totals.sent ? "danger" : undefined}
+          value={audited ? sums!.totals.sent : "–"}
+          spark={audited ? steps.map((x) => x.sent) : undefined}
+          note={
+            sums && (!audited ? "Agents are not recorded" : lastSent ? `Last by ${lastSent.agent}` : `None ${during}`)
+          }
+        />
       </div>
       <div className="grid gap-4 min-[1160px]:grid-cols-[minmax(0,1fr)_300px]">
         <Panel
           title="Agents and your secrets"
-          tools={<Choice label="Show" value={view} of={{ agent: "By agent", day: "By day" }} onChange={setView} />}
+          tools={
+            <Choice
+              label="Show"
+              value={view}
+              of={{ agent: "By agent", day: range === "day" ? "By hour" : "By day" }}
+              onChange={setView}
+            />
+          }
         >
-          {overview.data.agents.length === 0 ? (
-            <div className="grid h-[252px] place-items-center text-center text-sm text-muted-foreground">
-              No agent tried to read or send a secret.
+          {!sums ? (
+            loading
+          ) : !tries.length ? (
+            <div className="grid h-[252px] place-content-center justify-items-center gap-3 text-center text-sm text-muted-foreground">
+              {none}
+              {!audited && page && (
+                <Button type="button" variant="outline" size="sm" onClick={() => go(page.id)}>
+                  Record agents
+                </Button>
+              )}
             </div>
           ) : view === "agent" ? (
-            <SecretFlow agents={overview.data.agents} audited={audited} />
+            <SecretFlow agents={sums.agents} audited={audited} />
           ) : (
-            <ByDay steps={steps} />
+            <ByDay steps={steps} audited={audited} />
           )}
         </Panel>
-        <Running agents={agents.data} go={go} />
+        {all ? <Running agents={all} go={go} /> : <Panel title="Running now">{!agents.error && loading}</Panel>}
       </div>
-      <div className="grid grid-cols-2 gap-4">
-        <NewFindings all={report.findings} fresh={fresh} go={go} />
-        <Latest latest={latest} audited={audited} go={go} />
+      <div className="grid grid-cols-2 gap-4 [&>*]:min-w-0">
+        {report && sums ? (
+          <NewFindings all={report.findings} fresh={fresh} during={during} go={go} />
+        ) : (
+          <Panel title="New findings">{!findings.error && loading}</Panel>
+        )}
+        {sums ? <Latest tries={tries} none={none} go={go} /> : <Panel title="Latest attempts">{loading}</Panel>}
       </div>
     </div>
   );

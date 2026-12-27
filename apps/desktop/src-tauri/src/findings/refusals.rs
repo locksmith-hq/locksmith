@@ -37,6 +37,28 @@ impl Refusal {
     }
 }
 
+/// One time the hooks kept something from an agent, as the log has it: nobody looked whether its file is there.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct Kept {
+    agent: &'static str,
+    /// A path, or a credential by name.
+    what: String,
+    /// Milliseconds since 1970.
+    at: u64,
+}
+
+pub fn kept(lines: &[Refused]) -> Vec<Kept> {
+    let shown = |c: &char| !c.is_control();
+    lines
+        .iter()
+        .map(|l| Kept {
+            agent: name_of(&l.agent),
+            what: l.what.chars().filter(shown).take(1000).collect(),
+            at: l.t / 1_000_000,
+        })
+        .collect()
+}
+
 /// The name of the agent with this id.
 pub fn name_of(id: &str) -> &'static str {
     let agent = ls_agents::ALL.iter().find(|a| a.id() == id);

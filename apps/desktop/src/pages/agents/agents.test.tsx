@@ -4,7 +4,6 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { Bot } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "../../app-mock";
-import * as home from "../home";
 import { registerPaid } from "../../paid";
 import { AgentRow, type Agent } from "./computer";
 import * as page from ".";
@@ -25,14 +24,11 @@ const agent = (id: string, name: string, rest: Partial<Agent> = {}): Agent => ({
 let agents: Agent[] | null;
 let failed: string;
 const go = vi.fn();
-let approvals: { status: number; body: unknown };
 
 beforeEach(() => {
   agents = [];
   failed = "";
-  approvals = { status: 200, body: { items: [] } };
-  mockApp((command) => {
-    if (command === "api") return { status: approvals.status, body: JSON.stringify(approvals.body) };
+  mockApp(() => {
     if (failed) throw { kind: "unavailable", message: failed };
     return agents;
   });
@@ -95,52 +91,11 @@ test("says what is missing, and counts only what the user can do something about
   expect(screen.getByRole("status")).toHaveTextContent("3");
 });
 
-test("a list that cannot be read says why, on both pages", async () => {
+test("a list that cannot be read says why", async () => {
   failed = "The app could not finish that.";
   render(<page.Page go={go} />);
   expect(await screen.findByRole("alert")).toHaveTextContent(failed);
-  cleanup();
-  render(<home.Page go={() => {}} />);
-  expect(await screen.findByRole("alert")).toHaveTextContent(failed);
   expect(screen.queryByText("Looking for agents")).toBeNull();
-});
-
-test("Home starts with what waits for the user", async () => {
-  const waits = (n: number) => ({
-    id: `apv_${n}`,
-    agent_name: `Agent ${n}`,
-    preview: { method: "POST", host: "api.example.com" },
-  });
-  approvals.body = { items: [1, 2, 3, 4].map(waits) };
-  agents = [
-    agent("cursor", "Cursor", { since: now() - 60, put_back: now() - 120 }),
-    agent("codex", "Codex", { protected: "after_review", put_back: now() - 3 * 86_400 }),
-  ];
-  const go = vi.fn();
-  render(<home.Page go={go} />);
-  const list = await screen.findByRole("region", { name: "For you" });
-  expect(await within(list).findByText("Agent 1 waits for your answer")).toBeVisible();
-  expect(within(list).getAllByText("POST api.example.com")).toHaveLength(3);
-  expect(await within(list).findByText(/The hook of Cursor was removed/)).toBeVisible();
-  expect(within(list).queryByText(/The hook of Codex/)).toBeNull(); // old news
-  await userEvent.click(within(list).getAllByRole("button", { name: "Review" })[0]!);
-  await userEvent.click(within(list).getByRole("button", { name: "See all 4 approvals" }));
-  expect(go.mock.calls).toEqual([["approvals"], ["approvals"]]);
-  expect(await row("2 agents found")).toHaveTextContent("Secret files are blocked for 1, 1 needs something from you");
-  await userEvent.click(screen.getByRole("button", { name: "See agents" }));
-  expect(go).toHaveBeenLastCalledWith("agents");
-});
-
-test("Home without agents or approvals says so, and a failed read of approvals does not hide the agents", async () => {
-  render(<home.Page go={() => {}} />);
-  expect(await screen.findByText("No agents yet")).toBeVisible();
-  cleanup();
-  approvals = { status: 503, body: { title: "Locksmith is starting" } };
-  agents = [agent("cursor", "Cursor", { since: now() })];
-  render(<home.Page go={() => {}} />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Locksmith is starting");
-  expect(await screen.findByText("1 agent found")).toBeVisible();
-  expect(home.useCount()).toBeUndefined();
 });
 
 test("a paid page adds its button to each agent, except where no page can be opened", async () => {

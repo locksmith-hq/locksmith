@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { Search } from "lucide-react";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "./app-mock";
 import { App } from "./App";
 import { api, type Session } from "./lib/bridge";
@@ -623,4 +623,25 @@ test("a paid page's banner is on top of every page, knows which one is open, and
   await user.click(await screen.findByRole("button", { name: "Finish it from home" }));
   expect(await screen.findByText("The extra page")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Finish it from extra" })).toBeInTheDocument();
+});
+
+test("a page that breaks says so, and the window and the other pages go on", async () => {
+  let broken = true;
+  const Page = () => {
+    if (broken) throw new Error("no");
+    return <p>All is well.</p>;
+  };
+  registerPaid({ id: "breaks", name: "Breaks", icon: Search, Page, useCount: () => undefined });
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Breaks" }));
+  expect(screen.getByText("This page could not be shown")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Home" }));
+  expect(screen.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  expect(screen.queryByText("This page could not be shown")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Breaks" }));
+  broken = false;
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(screen.getByText("All is well.")).toBeVisible();
+  quiet.mockRestore();
 });

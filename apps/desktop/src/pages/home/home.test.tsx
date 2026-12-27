@@ -8,6 +8,7 @@ import { registerPaid, type Recorded } from "../../paid";
 import type { Agent } from "../agents/computer";
 import type { Finding } from "../findings/store";
 import * as home from ".";
+import { scaleOf } from "./ByDay";
 import { changeOf, overviewOf, setRange, triesOf, type Kept } from "./overview";
 import { fitting } from "./SecretFlow";
 
@@ -215,6 +216,12 @@ test("Home shows what agents did with secrets on this computer", async () => {
   await userEvent.click(screen.getByRole("radio", { name: "By day" }));
   expect(flow.getByText("Sent out")).toBeVisible();
   expect(flow.queryByLabelText(/^Codex/)).toBeNull();
+  // The days before had none.
+  const days = flow.getAllByRole("img").map((d) => d.getAttribute("aria-label"));
+  expect(days).toHaveLength(7);
+  expect(days[0]).toMatch(/: 0 Blocked, 0 Read, 0 Sent out$/);
+  await userEvent.hover(flow.getAllByRole("img").at(-1)!);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Sent out: 1");
 });
 
 test("without a recorder reads and sends are not known, which is not the same as none", async () => {
@@ -318,4 +325,12 @@ test("it is read again while it can be seen", async () => {
   await act(() => vi.advanceTimersByTime(30_000));
   vi.useRealTimers();
   expect(await screen.findByLabelText("Codex: 1 Blocked")).toBeVisible();
+});
+
+test("the numbers beside the bars are whole and round, and the highest bar fits", () => {
+  expect(scaleOf(0)).toEqual([0, 1]);
+  expect(scaleOf(3)).toEqual([0, 1, 2, 3]);
+  expect(scaleOf(7)).toEqual([0, 2, 4, 6, 8]);
+  expect(scaleOf(41)).toEqual([0, 20, 40, 60]);
+  expect(scaleOf(370)).toEqual([0, 100, 200, 300, 400]);
 });

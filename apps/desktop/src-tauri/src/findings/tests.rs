@@ -39,7 +39,7 @@ impl Home {
         report
             .findings
             .into_iter()
-            .map(|f| (f.file, f.line))
+            .map(|f| (f.file, f.line.unwrap()))
             .collect()
     }
 }
@@ -521,11 +521,184 @@ fn a_file_written_during_the_move_keeps_what_was_written() {
 }
 
 #[test]
-fn a_scan_is_kept_for_half_a_day() {
+fn a_scan_is_kept_for_an_hour() {
     let home = Home::new();
     let mut scan = home.scan();
     assert!(scan.is_fresh());
     assert!(!Scan::default().is_fresh());
     scan.at = SystemTime::now().checked_sub(FRESH);
     assert!(!scan.is_fresh());
+}
+
+impl Home {
+    /// A scan that hears the hooks, as the app's does.
+    fn hearing(&self) -> (Scan, Log) {
+        let log = Log::at(&self.0.join("config"));
+        let mut s = Scan {
+            log: Some(log.clone()),
+            ..Scan::default()
+        };
+        s.run(&self.0);
+        (s, log)
+    }
+    fn path(&self, path: &str) -> String {
+        self.0.join(path).to_str().unwrap().to_owned()
+    }
+    /// The file, the rule and the agent of each finding.
+    fn shown(&self, s: &Scan) -> Vec<(String, &'static str, Option<String>)> {
+        let of = |t: &Try| {
+            serde_json::to_value(t).unwrap()["agent"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        s.report(&self.0)
+            .findings
+            .iter()
+            .map(|f| (f.file.clone(), f.rule, f.tried.as_ref().map(of)))
+            .collect()
+    }
+}
+
+#[test]
+fn a_key_an_agent_tried_to_read_is_added_and_says_which_agent() {
+    let home = Home::new();
+    let key = format!("STRIPE_KEY={}\n", stripe());
+    home.write("shop/.env", &key);
+    // A scan does not look in there.
+    home.write("shop/vendor/.env", &key);
+    let (mut s, log) = home.hearing();
+    assert_eq!(
+        home.shown(&s),
+        [("~/shop/.env".into(), "stripe-live-key", None)]
+    );
+    assert!(!s.round(&home.0), "nothing happened");
+    log.add("claude-code", &home.path("shop/.env"));
+    log.add("codex", &home.path("shop/vendor/.env"));
+    assert!(s.round(&home.0));
+    let both = [
+        (
+            "~/shop/.env".into(),
+            "stripe-live-key",
+            Some("Claude Code".into()),
+        ),
+        (
+            "~/shop/vendor/.env".into(),
+            "stripe-live-key",
+            Some("Codex".into()),
+        ),
+    ];
+    assert_eq!(home.shown(&s), both);
+    assert!(!s.round(&home.0), "it was heard already");
+    // A new scan still knows.
+    s.run(&home.0);
+    assert_eq!(home.shown(&s), both);
+    let text = serde_json::to_string(&s.report(&home.0)).unwrap();
+    assert!(!text.contains(&stripe()));
+}
+
+#[test]
+fn a_file_or_a_credential_without_a_known_key_is_listed_until_it_is_dismissed() {
+    let home = Home::new();
+    home.write("shop/.env", "PIN=1234\n");
+    let (mut s, log) = home.hearing();
+    assert!(home.shown(&s).is_empty());
+    log.add("claude-code", &home.path("shop/.env"));
+    log.add("claude-code", "the GitHub token");
+    log.add("codex", "the GitHub token");
+    s.round(&home.0);
+    let report = s.report(&home.0);
+    let [file, token] = &report.findings[..] else {
+        panic!("{report:?}")
+    };
+    assert_eq!(
+        (file.kind, file.line, file.rule),
+        (Is::File, None, "secret-file")
+    );
+    assert_eq!(file.ignore.as_ref().unwrap().line, "/shop/.env secret-file");
+    assert!(file.removes.is_none() && file.change.is_none() && !file.sure);
+    assert_eq!(
+        (token.kind, token.file.as_str()),
+        (Is::Credential, "GitHub token")
+    );
+    let tried = serde_json::to_value(token.tried.as_ref().unwrap()).unwrap();
+    assert_eq!(
+        (&tried["agent"], &tried["times"]),
+        (&"Codex".into(), &2.into())
+    );
+    assert_eq!(s.file(file.id).unwrap(), home.0.join("shop/.env"));
+    assert!(s.file(token.id).is_err());
+
+    s.dismiss(token.id, &home.0).unwrap();
+    s.run(&home.0);
+    assert_eq!(home.shown(&s).len(), 1, "it stays away after a new scan");
+    log.add("codex", "the GitHub token");
+    s.round(&home.0);
+    assert_eq!(
+        home.shown(&s).len(),
+        2,
+        "and comes back when an agent tries again"
+    );
+    home.write(".locksmithignore", "/shop/.env secret-file\n");
+    assert_eq!(home.shown(&s).len(), 1);
+}
+
+#[test]
+fn a_file_whose_key_was_taken_out_is_not_listed_for_what_was_tried_before() {
+    let home = Home::new();
+    home.write("shop/.env", &format!("STRIPE_KEY={}\nPORT=1\n", stripe()));
+    let (mut s, log) = home.hearing();
+    log.add("claude-code", &home.path("shop/.env"));
+    s.round(&home.0);
+    let id = s.report(&home.0).findings[0].id;
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(s.remove_keys(&[id], &home.0).is_empty());
+    assert_eq!(home.read("shop/.env"), "PORT=1\n");
+    assert!(home.shown(&s).is_empty());
+}
+
+#[test]
+fn a_file_that_changes_is_read_again_by_itself() {
+    let home = Home::new();
+    home.write("shop/.env", "PORT=1\n");
+    let mut s = home.scan();
+    std::thread::sleep(Duration::from_millis(20));
+    home.write("shop/.env", &format!("STRIPE_KEY={}\n", stripe()));
+    assert!(s.round(&home.0));
+    assert_eq!(s.report(&home.0).findings.len(), 1);
+    std::fs::remove_file(home.0.join("shop/.env")).unwrap();
+    assert!(s.round(&home.0));
+    assert!(s.report(&home.0).findings.is_empty());
+    assert!(!s.round(&home.0));
+}
+
+#[test]
+fn a_line_anybody_wrote_opens_no_other_file() {
+    let home = Home::new();
+    home.write("notes.txt", &format!("STRIPE_KEY={}\n", stripe()));
+    home.write("Documents/shop/.env", &format!("STRIPE_KEY={}\n", stripe()));
+    std::fs::write(home.0.join("Documents/notes.txt"), "x").unwrap();
+    let (_, log) = home.hearing();
+    let mut s = Scan {
+        log: Some(log.clone()),
+        left_out: &["Documents"],
+        at: Some(SystemTime::now()),
+        ..Scan::default()
+    };
+    for path in ["notes.txt", "Documents/notes.txt", "Documents/shop/.env"] {
+        log.add("claude-code", &home.path(path));
+    }
+    log.add("someone", "AWS credentials");
+    s.round(&home.0);
+    let report = s.report(&home.0);
+    let all: Vec<_> = report
+        .findings
+        .iter()
+        .map(|f| (f.kind, f.file.as_str()))
+        .collect();
+    // A folder the system asks about is not looked in, whatever the line says.
+    let unread = (Is::UnreadFile, "~/Documents/shop/.env");
+    assert_eq!(all, [unread, (Is::Credential, "AWS credentials")]);
+    assert!(s.seen.is_empty());
+    assert_eq!(home.shown(&s)[1].2.as_deref(), Some("An agent"));
 }

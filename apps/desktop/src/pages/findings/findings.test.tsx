@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { Cloud, Database, FileKey2, GitBranch, KeyRound, LockKeyhole, RectangleEllipsis, Webhook } from "lucide-react";
@@ -19,6 +20,8 @@ const KEY: Finding = {
   repository: "acme_api",
   change: { name: "STRIPE_KEY", before: "STRIPE_KEY=••••••••", after: null },
   removes: 1,
+  tried: null,
+  kind: "key",
 };
 const PEM: Finding = {
   ...KEY,
@@ -81,6 +84,10 @@ beforeEach(() => {
         return { kept, report: found };
       }
       if (command === "plugin:findings|open_file") return undefined;
+      if (command === "plugin:findings|dismiss") {
+        found = report(...found.findings.filter((f) => f.id !== (args as { id: number }).id));
+        return found;
+      }
       const path = (args as { path: string }).path.split("?")[0]!;
       const body = answers[path];
       return body
@@ -313,7 +320,9 @@ test("a clean computer has no findings, and folders left out are named", async (
   act(() => show(found));
   render(<Page />);
   expect(await screen.findByText("No findings")).toBeVisible();
-  expect(screen.getByText(/1 file read\. Desktop and Documents are not scanned\./)).toBeVisible();
+  expect(
+    screen.getByText(/1 file read\. The list updates by itself\. Desktop and Documents are not scanned\./),
+  ).toBeVisible();
 });
 
 test("the scan is read again when the user comes back to the window", async () => {
@@ -460,4 +469,61 @@ test("each type of finding has its own icon, and each family its own color", () 
     "hard-coded-secret",
   ];
   expect(new Set(families.map((rule) => lookOf(rule).color)).size).toBe(families.length);
+});
+
+const TRIED = { agent: "Codex", at: Date.now() - 60_000, times: 2 };
+const TOKEN: Finding = {
+  ...PEM,
+  id: 9,
+  file: "GitHub token",
+  line: null,
+  rule: "github-token",
+  sure: true,
+  tried: { ...TRIED, times: 1 },
+  kind: "credential",
+};
+const UNREAD: Finding = {
+  ...PEM,
+  id: 10,
+  file: "~/Documents/.env",
+  line: null,
+  rule: "secret-file",
+  kind: "unread_file",
+};
+
+test("the list hears by itself what an agent tried, and says which agent", async () => {
+  found = report(KEY);
+  act(() => show(found));
+  render(
+    <>
+      <Count />
+      <Page />
+    </>,
+  );
+  await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+  expect(screen.queryByText(/tried to use it/)).toBeNull();
+  found = report({ ...KEY, tried: TRIED }, TOKEN, { ...UNREAD, tried: TRIED });
+  await act(() => emit("findings"));
+  expect(await screen.findByRole("status")).toHaveTextContent("3");
+  expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: false }]);
+  const row = screen.getByRole("button", { name: /^~.*\.env\.staging/ });
+  expect(screen.getAllByText(/^Codex tried to use it/)).toHaveLength(3);
+  await userEvent.click(row);
+  expect(within(screen.getByRole("region")).getByText(/Codex,.*2 times in the last 30 days/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "~/Documents/.env" })).toHaveTextContent("Not scanned");
+});
+
+test("a credential that is in no file can only be dismissed", async () => {
+  found = report(TOKEN, KEY);
+  act(() => show(found));
+  render(<Page />);
+  await userEvent.click(await screen.findByRole("button", { name: "GitHub token" }));
+  const details = within(screen.getByRole("region"));
+  expect(details.getByText("High: the command the agent ran prints it")).toBeVisible();
+  expect(details.getAllByRole("button").map((b) => b.textContent)).toEqual(["1m ago", "Dismiss"]);
+  expect(screen.queryByRole("button", { name: "Open GitHub token" })).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "Select GitHub token" })).toBeDisabled();
+  await userEvent.click(details.getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "GitHub token" })).toBeNull());
+  expect(calls).toContainEqual(["plugin:findings|dismiss", { id: 9 }]);
 });

@@ -102,7 +102,7 @@ impl Key {
     }
 }
 
-fn is_kept_here(path: &Path, name: &str) -> bool {
+pub fn is_kept_here(path: &Path, name: &str) -> bool {
     ls_hooks::is_secret_path(path)
         || matches!(
             name,
@@ -207,6 +207,11 @@ fn is_sample(value: &str) -> bool {
 fn within(path: &Path, root: &Path) -> String {
     let within = path.strip_prefix(root).unwrap_or(path);
     within.to_string_lossy().replace('\\', "/")
+}
+
+/// Whether a `.locksmithignore` hides `rule` in this file.
+pub fn is_hidden(file: &File, rule: &str) -> bool {
+    Ignore::load(&file.root).covers(&within(&file.path, &file.root), rule)
 }
 
 /// The line of `.locksmithignore` that hides `rule` in this file; none when the path cannot be written there, such as

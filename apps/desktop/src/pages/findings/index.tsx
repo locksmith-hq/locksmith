@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { ChevronDown, ChevronRight, FolderInput, SquareArrowOutUpRight, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderInput, SquareArrowOutUpRight, Trash2, X } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { ActionBar } from "@locksmith-hq/ui/action-bar";
 import { Button } from "@locksmith-hq/ui/button";
@@ -18,14 +18,18 @@ import { Details, type Action } from "./Details";
 import { kindOf, lookOf } from "./kind";
 import { MoveKey } from "./MoveKey";
 import { severityOf, SORTS, sorted, type Sort } from "./severity";
-import { openFile, removeKeys, scan, useFindings, type Finding } from "./store";
+import { dismiss, openFile, removeKeys, scan, useFindings, type Finding } from "./store";
 
 export const useCount = (): number | undefined => useFindings().report?.findings.length;
 
 const list = new Intl.ListFormat("en");
 
 const linesOf = ({ line, removes }: Finding) =>
-  removes && removes > 1 ? `lines ${line} to ${line + removes - 1}` : `line ${line}`;
+  line && removes && removes > 1 ? `lines ${line} to ${line + removes - 1}` : `line ${line}`;
+
+/** Where in its file the key is, or why there is no line to name. */
+const placeOf = ({ kind, line }: Finding) =>
+  ({ key: `Line ${line}`, file: "No known key in it", unread_file: "Not scanned", credential: "Not in a file" })[kind];
 
 const canRemove = (f: Finding) => f.removes !== null;
 
@@ -93,8 +97,11 @@ export function Page() {
   const one = removing.length === 1 ? removing[0] : undefined;
   const actionsOf = (f: Finding): Action[] => [
     ...(f.change ? [{ label: "Move to workspace", main: true, icon: FolderInput, run: () => setMoving(f) }] : []),
-    { label: "Open file", icon: SquareArrowOutUpRight, run: () => void run(f.id, openFile) },
+    ...(f.kind === "credential"
+      ? []
+      : [{ label: "Open file", icon: SquareArrowOutUpRight, run: () => void run(f.id, openFile) }]),
     ...(canRemove(f) ? [{ label: "Remove from file", icon: Trash2, danger: true, run: () => setRemoving([f]) }] : []),
+    ...(f.kind === "key" ? [] : [{ label: "Dismiss", icon: X, run: () => void run(f.id, dismiss) }]),
   ];
   if (!report && !error) return <Loader label="Looking for keys in your files" />;
   return (
@@ -103,7 +110,8 @@ export function Page() {
         <p className="min-w-0 flex-1 text-sm text-muted-foreground">
           {report && (
             <>
-              Last scan <TimeStamp at={report.at} />, {report.files} {report.files === 1 ? "file" : "files"} read.
+              Last scan <TimeStamp at={report.at} />, {report.files} {report.files === 1 ? "file" : "files"} read. The
+              list updates by itself.
               {report.left_out.length > 0 && ` ${list.format(report.left_out)} are not scanned.`}
             </>
           )}
@@ -170,7 +178,7 @@ export function Page() {
             </TableHeader>
             <TableBody>
               {sorted(report.findings, sort).map((f) => {
-                const name = `${f.file}, line ${f.line}`;
+                const name = f.line === null ? f.file : `${f.file}, line ${f.line}`;
                 const severity = severityOf(f.rule);
                 const open = opened.has(f.id);
                 const why = failed?.id === f.id ? failed.why : undefined;
@@ -203,9 +211,14 @@ export function Page() {
                           <KindIcon rule={f.rule} />
                           <span className="min-w-0">
                             <span className="block font-mono text-xs font-medium wrap-anywhere">{f.file}</span>
-                            <span className="text-xs text-muted-foreground">Line {f.line}</span>
+                            <span className="block text-xs text-muted-foreground">{placeOf(f)}</span>
                           </span>
                         </button>
+                        {f.tried && (
+                          <p className="pl-13 text-xs text-(--warning-text) [&_button]:text-xs">
+                            {f.tried.agent} tried to use it <TimeStamp at={f.tried.at} />
+                          </p>
+                        )}
                       </TableCell>
                       <TableCell className="whitespace-normal lg:min-w-36">{kindOf(f.rule)}</TableCell>
                       <TableCell>{f.sure ? "High" : "Medium"}</TableCell>
@@ -216,20 +229,25 @@ export function Page() {
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label={`Open ${f.file}`}
-                                onClick={() => void run(f.id, openFile)}
-                              >
-                                <SquareArrowOutUpRight />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Open file</TooltipContent>
-                          </Tooltip>
+                          {f.kind === "credential" ? (
+                            // As wide as the button of the other rows, so the menus stay in one column.
+                            <span className="size-8" />
+                          ) : (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={`Open ${f.file}`}
+                                  onClick={() => void run(f.id, openFile)}
+                                >
+                                  <SquareArrowOutUpRight />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>Open file</TooltipContent>
+                            </Tooltip>
+                          )}
                           <RowActions name={name} actions={actionsOf(f)} className="w-max" />
                         </div>
                       </TableCell>

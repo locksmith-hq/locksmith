@@ -13,6 +13,8 @@ let findings: Finding[] = [
     ignore: { file: "~/.locksmithignore", line: "/.aws/credentials aws-secret-access-key" },
     change: { name: "AWS_SECRET_ACCESS_KEY", before: `aws_secret_access_key = ${mask}`, after: null },
     removes: 1,
+    tried: null,
+    kind: "key",
   },
   {
     id: 2,
@@ -25,6 +27,8 @@ let findings: Finding[] = [
     ignore: { file: "~/.locksmithignore", line: "/.zshrc github-token" },
     change: { name: "GITHUB_TOKEN", before: `export GITHUB_TOKEN=${mask}`, after: null },
     removes: 1,
+    tried: null,
+    kind: "key",
   },
   {
     id: 3,
@@ -37,6 +41,8 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.cursor/mcp.json npm-token" },
     change: { name: "NPM_TOKEN", before: `"NPM_TOKEN": "${mask}"`, after: '"NPM_TOKEN": ""' },
     removes: 1,
+    tried: null,
+    kind: "key",
   },
   {
     id: 4,
@@ -49,6 +55,8 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env stripe-live-key" },
     change: { name: "STRIPE_KEY", before: `STRIPE_KEY=${mask}`, after: null },
     removes: 1,
+    tried: { agent: "Claude Code", at: Date.now() - 2 * 60_000, times: 3 },
+    kind: "key",
   },
   {
     id: 6,
@@ -61,6 +69,8 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local mongodb-connection-string" },
     change: { name: "MONGO_URL", before: `MONGO_URL=${mask}`, after: null },
     removes: 1,
+    tried: null,
+    kind: "key",
   },
   {
     id: 7,
@@ -73,6 +83,8 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local hard-coded-password" },
     change: { name: "SMTP_PASSWORD", before: `SMTP_PASSWORD=${mask}`, after: null },
     removes: 1,
+    tried: null,
+    kind: "key",
   },
   {
     id: 8,
@@ -85,6 +97,8 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/.env.local hard-coded-secret" },
     change: { name: "SESSION_SECRET", before: `SESSION_SECRET=${mask}`, after: null },
     removes: 1,
+    tried: null,
+    kind: "key",
   },
   {
     id: 5,
@@ -97,6 +111,36 @@ let findings: Finding[] = [
     ignore: { file: "~/code/acme-api/.locksmithignore", line: "/certs/dev.pem private-key" },
     change: null,
     removes: 28,
+    tried: null,
+    kind: "key",
+  },
+  {
+    id: 9,
+    file: "GitHub token",
+    line: null,
+    rule: "github-token",
+    repository: null,
+    sure: true,
+    modified: null,
+    ignore: null,
+    change: null,
+    removes: null,
+    tried: { agent: "Codex", at: Date.now() - 50 * 60_000, times: 1 },
+    kind: "credential",
+  },
+  {
+    id: 10,
+    file: "~/Documents/billing/.env",
+    line: null,
+    rule: "secret-file",
+    repository: null,
+    sure: false,
+    modified: null,
+    ignore: { file: "~/.locksmithignore", line: "/Documents/billing/.env secret-file" },
+    change: null,
+    removes: null,
+    tried: { agent: "Claude Code", at: Date.now() - 3 * 3_600_000, times: 1 },
+    kind: "unread_file",
   },
 ];
 const report = (): Report => ({
@@ -111,6 +155,10 @@ export default {
   "plugin:findings|remove_keys": ({ ids }: { ids: number[] }) => {
     findings = findings.filter((f) => !ids.includes(f.id));
     return { kept: [], report: report() };
+  },
+  "plugin:findings|dismiss": ({ id }: { id: number }) => {
+    findings = findings.filter((f) => f.id !== id);
+    return report();
   },
   "plugin:findings|open_file": () => undefined,
   "plugin:findings|move_key": ({ id }: { id: number }) => {

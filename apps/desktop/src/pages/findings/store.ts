@@ -1,6 +1,6 @@
 // The last scan of this computer. The page and the number beside its name read the same one.
 import { useEffect, useSyncExternalStore } from "react";
-import { call, messageOf } from "../../lib/bridge";
+import { call, messageOf, on } from "../../lib/bridge";
 
 /** What moving a key does to its file (`src-tauri/src/findings/mod.rs`). The key itself is masked. */
 export interface Change {
@@ -12,8 +12,10 @@ export interface Change {
 
 export interface Finding {
   id: number;
+  /** The file, or the name of a credential that is in none. */
   file: string;
-  line: number;
+  /** Null when no key is known in the file, or there is no file. */
+  line: number | null;
   rule: string;
   /** Only that kind of key has this format; else it looks like a secret and stands beside a name that says so. */
   sure: boolean;
@@ -26,6 +28,10 @@ export interface Finding {
   change: Change | null;
   /** How many lines go when it is removed; null when the user has to do that. */
   removes: number | null;
+  /** The last time an agent tried to use it and the hooks refused, and how often they did. */
+  tried: { agent: string; at: number; times: number } | null;
+  /** `file` is one made for secrets in which no key is known, `unread_file` the same in a folder that is not scanned. */
+  kind: "key" | "file" | "unread_file" | "credential";
 }
 
 export interface Report {
@@ -55,10 +61,27 @@ function put(next: State) {
 export async function scan(again: boolean) {
   if (state.scanning) return;
   put({ ...state, scanning: true });
+  await read(again);
+}
+
+/** Reads the list again without the button showing work. */
+async function refresh() {
+  if (state.scanning) late = true;
+  else await read(false);
+}
+
+// The list changed while it was being read.
+let late = false;
+
+async function read(again: boolean) {
   try {
     put({ report: await call<Report>("plugin:findings|found", { again }), scanning: false });
   } catch (e) {
     put({ ...state, error: messageOf(e), scanning: false });
+  }
+  if (late) {
+    late = false;
+    await read(false);
   }
 }
 
@@ -82,16 +105,27 @@ export async function removeKeys(ids: number[]): Promise<Kept[]> {
 /** Opens the finding's file in the user's text editor. */
 export const openFile = (id: number) => call<void>("plugin:findings|open_file", { id });
 
+/** Takes a finding that only says what an agent tried off the list. */
+export const dismiss = async (id: number) => show(await call<Report>("plugin:findings|dismiss", { id }));
+
 export const show = (report: Report) => put({ ...state, report, error: undefined });
 
 const onFocus = () => void scan(false);
 
+let stop: (() => void) | undefined;
+
 function subscribe(l: () => void) {
-  if (!listeners.size) window.addEventListener("focus", onFocus);
+  if (!listeners.size) {
+    window.addEventListener("focus", onFocus);
+    stop = on("findings", () => void refresh());
+  }
   listeners.add(l);
   return () => {
     listeners.delete(l);
-    if (!listeners.size) window.removeEventListener("focus", onFocus);
+    if (!listeners.size) {
+      window.removeEventListener("focus", onFocus);
+      stop?.();
+    }
   };
 }
 

@@ -3,3 +3,4 @@ found
 move_key
 remove_keys
 open_file
+dismiss

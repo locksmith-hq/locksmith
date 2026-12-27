@@ -25,8 +25,11 @@ ls-agents = { path = "../../../crates/ls-agents" }
 ls-connector = { path = "../../../crates/ls-connector" }
 # Seals a found key for the workspace; the KMS clients and the signer stay out.
 ls-envelope = { path = "../../../crates/ls-envelope", default-features = false }
+# Where the hooks note what they refused an agent.
+ls-core = { path = "../../../crates/ls-core" }
 # The rules of `smith scan`.
 ls-hooks = { path = "../../../crates/ls-hooks" }
+ls-secret-files = { path = "../../../crates/ls-secret-files" }
 ls-http = { path = "../../../crates/ls-http", features = ["blocking"] }
 # `linux-ksni`: the tray talks to the desktop itself, so a click on the icon reaches the app.
 tauri = { version = "2", features = ["tray-icon", "image-png", "linux-ksni"] }

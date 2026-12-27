@@ -31,21 +31,25 @@ const RULES: [RegExp, Severity][] = [
   [/-(client|application|app|auth|access-key|access-token)-id$|^razorpay-key-id$/, LOW],
   [/-username$|-(cloud|account|token)-name$/, LOW],
   [/-host$|-(instance|jfrog)-url$|^mapbox-public-|(^|-)(test|sandbox)-/, LOW],
-  [/webhook|^hard-coded-(password|secret)$/, MEDIUM],
+  [/webhook|^hard-coded-(password|secret)$|^secret-file$/, MEDIUM],
   // Keys of one service of a cloud, not of the account.
   [/^(aws-(appsync|amazon-bedrock)|gcp-(api|gemini)|azure-openai)-/, HIGH],
   [/private-key$|-ca-key$|^age-secret-key$/, CRITICAL],
   [/^(aws|azure|gcp|alibaba|digitalocean|ibm-cloud)-|^cloudflare-global-/, CRITICAL],
   [/connection|database|jdbc|odbc|-dbi-|redis|planetscale|^mongodb-|^password-in-url$|^sql-/, CRITICAL],
   [/^(stripe|paypal|square|plaid|razorpay|coinbase|paddle|highnote|adyen|braintree)-/, CRITICAL],
-  [/^(vault|1password|doppler|okta|auth0)-|-(admin|administrator|root|master)-|^kubernetes-/, CRITICAL],
+  [
+    /^(vault|1password|doppler|okta|auth0)-|-(admin|administrator|root|master)-|^kubernetes-|^key(chain|ring)-/,
+    CRITICAL,
+  ],
 ];
 
 export const severityOf = (rule: string): Severity => RULES.find(([r]) => r.test(rule))?.[1] ?? HIGH;
 
 /** Counts from the worst, 0. */
 const rank = (f: Finding) => SEVERITIES.indexOf(severityOf(f.rule));
-const byFile = (a: Finding, b: Finding) => a.file.localeCompare(b.file, "en", { numeric: true }) || a.line - b.line;
+const byFile = (a: Finding, b: Finding) =>
+  a.file.localeCompare(b.file, "en", { numeric: true }) || (a.line ?? 0) - (b.line ?? 0);
 const byType = (a: Finding, b: Finding) => kindOf(a.rule).localeCompare(kindOf(b.rule), "en");
 const surest = (a: Finding, b: Finding) => Number(b.sure) - Number(a.sure);
 const worst = (a: Finding, b: Finding) => rank(a) - rank(b);

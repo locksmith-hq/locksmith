@@ -18,7 +18,7 @@ mod windsurf;
 pub(crate) use codex::user::hash as codex_hash;
 
 #[cfg(unix)]
-use crate::computer::{Home, Note, Programs};
+use crate::computer::{Home, Note, Programs, sandbox::Sandbox};
 use crate::servers::Servers;
 use crate::{Agent, Protection};
 use serde_json::Value;
@@ -91,6 +91,8 @@ pub(crate) struct User {
     pub locks_mcp: bool,
     /// Something in its settings that keeps our hook from running.
     pub note: fn(&Home) -> Option<Note>,
+    /// Its own sandbox, for an agent that has one we can set up in a file.
+    pub sandbox: Option<&'static Sandbox>,
 }
 
 /// What the file our hook goes into is.

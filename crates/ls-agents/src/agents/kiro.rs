@@ -37,6 +37,7 @@ pub(super) static SPEC: Spec = Spec {
         mcp: |home| vec![(home.dir().join(".kiro/settings/mcp.json"), Servers::Plain)],
         locks_mcp: false,
         note: |_| None,
+        sandbox: None,
     },
     known_by: KnownBy {
         commands: &["kiro-cli", "kiro"],

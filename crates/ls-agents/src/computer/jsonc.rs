@@ -4,7 +4,7 @@ use jsonc_parser::ParseOptions;
 use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
 use serde_json::Value;
 
-pub(super) fn parse(text: &str) -> Result<(CstRootNode, CstObject), String> {
+pub(crate) fn parse(text: &str) -> Result<(CstRootNode, CstObject), String> {
     // The parser's own message can quote the file, so it is not passed on.
     let root =
         CstRootNode::parse(text, &ParseOptions::default()).map_err(|_| "is not valid JSON")?;
@@ -14,12 +14,12 @@ pub(super) fn parse(text: &str) -> Result<(CstRootNode, CstObject), String> {
     Ok((root, top))
 }
 
-pub(super) fn object_in(o: &CstObject, key: &str) -> Result<CstObject, String> {
+pub(crate) fn object_in(o: &CstObject, key: &str) -> Result<CstObject, String> {
     o.object_value_or_create(key)
         .ok_or_else(|| format!("`{key}` is not an object"))
 }
 
-pub(super) fn input(v: &Value) -> CstInputValue {
+pub(crate) fn input(v: &Value) -> CstInputValue {
     match v {
         Value::Null => CstInputValue::Null,
         Value::Bool(b) => CstInputValue::Bool(*b),

@@ -41,6 +41,7 @@ pub(super) static SPEC: Spec = Spec {
         mcp: |home| vec![(settings(home), Servers::Plain)],
         locks_mcp: false,
         note,
+        sandbox: None,
     },
     known_by: KnownBy {
         commands: &["gemini"],

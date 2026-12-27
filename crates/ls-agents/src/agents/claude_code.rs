@@ -1,5 +1,8 @@
 //! Claude Code.
 
+#[cfg(unix)]
+mod sandbox;
+
 use super::*;
 #[cfg(unix)]
 use crate::computer::json_in;
@@ -46,6 +49,7 @@ pub(super) static SPEC: Spec = Spec {
         note: |home| {
             (json_in(&settings(home))["disableAllHooks"] == true).then_some(Note::HooksOff)
         },
+        sandbox: Some(&sandbox::SANDBOX),
     },
     known_by: KnownBy {
         commands: &["claude"],

@@ -35,6 +35,7 @@ pub(super) static SPEC: Spec = Spec {
         mcp: |home| vec![(home.config().join("devin/mcp_config.json"), Servers::Plain)],
         locks_mcp: false,
         note: |_| None,
+        sandbox: None,
     },
     known_by: KnownBy {
         commands: &["devin", "windsurf"],

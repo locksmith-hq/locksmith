@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Emitter, Listener, Manager, State, Wry};
+pub use watch::short;
 use watch::{View, Watch};
 
 /// A program that starts tells nobody without administrator rights, so the user's own processes are listed this often.

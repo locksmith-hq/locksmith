@@ -43,6 +43,7 @@ pub(super) static SPEC: Spec = Spec {
         },
         locks_mcp: false,
         note: |_| None,
+        sandbox: None,
     },
     known_by: KnownBy {
         commands: &["opencode"],

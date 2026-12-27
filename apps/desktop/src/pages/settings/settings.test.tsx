@@ -4,6 +4,8 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, expect, test, vi } from "vitest";
 import { Page } from ".";
 
+const NO_SANDBOX = { on: false, env: false, agents: [] };
+
 afterEach(async () => {
   cleanup();
   await new Promise((r) => setTimeout(r));
@@ -15,6 +17,7 @@ test("Open at login shows the system's state, changes it, and says why when it c
   let broken = false;
   mockIPC(
     (command, args) => {
+      if (command === "plugin:sandbox|sandbox") return NO_SANDBOX;
       if (command === "plugin:settings|starts_at_login") return on;
       if (command === "plugin:settings|set_starts_at_login") {
         if (broken) throw { kind: "unavailable", message: "The system did not let Locksmith change its login item." };
@@ -38,6 +41,7 @@ test("Open at login shows the system's state, changes it, and says why when it c
 test("says why when the system does not tell whether the app opens at login", async () => {
   mockIPC(
     (command) => {
+      if (command === "plugin:sandbox|sandbox") return NO_SANDBOX;
       if (command === "plugin:settings|starts_at_login")
         throw { kind: "unavailable", message: "The system did not let Locksmith change its login item." };
       return { status: 503, body: "{}" };
@@ -75,6 +79,7 @@ function planned(plan: object | null, { role = "owner", billed = true, unknown =
   };
   mockIPC(
     (command, args) => {
+      if (command === "plugin:sandbox|sandbox") return NO_SANDBOX;
       if (command === "session") return { signed_in: true, server: "https://ls.example", workspace: "org_1" };
       if (command === "plugin:settings|starts_at_login") return true;
       if (command === "plugin:settings|has_billing") {

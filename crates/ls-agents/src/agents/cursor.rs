@@ -41,6 +41,7 @@ pub(super) static SPEC: Spec = Spec {
         mcp: |home| vec![(home.dir().join(".cursor/mcp.json"), Servers::Plain)],
         locks_mcp: false,
         note: |_| None,
+        sandbox: None,
     },
     known_by: KnownBy {
         commands: &["cursor-agent", "cursor"],

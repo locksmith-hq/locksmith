@@ -100,7 +100,7 @@ impl Desk {
             .expect(StatusCode::NO_CONTENT);
     }
 
-    async fn refused_tokens(&self) -> Vec<Uuid> {
+    async fn access(&self) -> Value {
         let r = self
             .w
             .anonymous()
@@ -108,7 +108,11 @@ impl Desk {
             .header("x-locksmith-org", &self.org.to_string())
             .get("/internal/v1/agent-access")
             .await;
-        serde_json::from_value(r.expect(StatusCode::OK).body["revoked_jtis"].clone()).unwrap()
+        r.expect(StatusCode::OK).body
+    }
+
+    async fn refused_tokens(&self) -> Vec<Uuid> {
+        serde_json::from_value(self.access().await["revoked_jtis"].clone()).unwrap()
     }
 }
 
@@ -214,8 +218,14 @@ async fn revoking_a_conversation_refuses_every_token_it_used_and_a_new_token_sta
 }
 
 #[tokio::test]
-async fn a_long_conversation_keeps_its_newest_tokens_and_calls() {
+async fn a_long_conversation_keeps_every_token_that_may_verify_and_its_newest_calls() {
     let d = Desk::new().await;
+    // The first is of twenty minutes ago: it is over.
+    let ago = time::OffsetDateTime::now_utc().unix_timestamp() - 20 * 60;
+    let over =
+        uuid::Builder::from_unix_timestamp_millis(u64::try_from(ago).unwrap() * 1000, &[7; 10])
+            .into_uuid();
+    d.call(over, json!({ "conversation": "c-1" })).await;
     let tokens: Vec<Uuid> = (0..70).map(|_| Uuid::now_v7()).collect();
     for (i, token) in tokens.iter().enumerate() {
         assert_eq!(
@@ -228,10 +238,33 @@ async fn a_long_conversation_keeps_its_newest_tokens_and_calls() {
     d.call(tokens[69], json!({ "call_id": "call-5" })).await;
     assert_eq!(
         d.sessions().await,
-        [row(Some("c-1"), "live", 2), row(None, "live", 1)]
+        [row(Some("c-1"), "live", 3), row(None, "live", 1)]
     );
     d.revoke("c-1").await;
-    assert_eq!(d.refused_tokens().await, sorted(tokens[6..].to_vec()));
+    assert_eq!(d.refused_tokens().await, sorted(tokens));
+}
+
+/// A token that was made but not used yet is in no session, so the gateway is told the time.
+#[tokio::test]
+async fn revoking_all_tells_the_gateway_to_refuse_what_was_made_before() {
+    let d = Desk::new().await;
+    d.call(Uuid::now_v7(), json!({ "conversation": "c-1" }))
+        .await;
+    d.revoke("c-1").await;
+    assert_eq!(d.access().await["revoked_before"], Value::Null);
+
+    let before = time::OffsetDateTime::now_utc();
+    d.w.as_("alice")
+        .post("/v1/agent-sessions/revoke-all", Value::Null)
+        .await
+        .expect(StatusCode::OK);
+    let at = d.access().await["revoked_before"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let at = time::OffsetDateTime::parse(&at, &time::format_description::well_known::Rfc3339);
+    // The ledger keeps milliseconds or less, so allow for one.
+    assert!(at.unwrap() >= before - time::Duration::milliseconds(1));
 }
 
 #[tokio::test]

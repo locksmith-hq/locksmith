@@ -1065,6 +1065,7 @@ mod tests {
         src.set(AccessState {
             paused: false,
             revoked: [jti].into(),
+            revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
             agents_held: false,
@@ -1079,6 +1080,7 @@ mod tests {
         src.set(AccessState {
             paused: true,
             revoked: Default::default(),
+            revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
             agents_held: false,
@@ -1146,6 +1148,7 @@ mod tests {
         src.set(AccessState {
             paused: false,
             revoked: Default::default(),
+            revoked_before: None,
             blocked: [agent].into(),
             removed: Default::default(),
             agents_held: false,
@@ -1159,6 +1162,7 @@ mod tests {
         src.set(AccessState {
             paused: true,
             revoked: Default::default(),
+            revoked_before: None,
             blocked: [agent].into(),
             removed: Default::default(),
             agents_held: false,
@@ -1206,6 +1210,7 @@ mod tests {
         src.set(AccessState {
             paused: true,
             revoked: Default::default(),
+            revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
             agents_held: false,

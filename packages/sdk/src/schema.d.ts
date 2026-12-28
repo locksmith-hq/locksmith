@@ -84,7 +84,7 @@ export interface paths {
         };
         /**
          * Read the org's agent pause flag, revoked token ids and blocked agents (gateway only)
-         * @description The gateway reads this (cached for at most its grant TTL, failing closed when unreadable) and refuses every agent while `agents_paused` is set, every token whose `jti` is listed and every token of a listed blocked agent, before any grant lookup or decrypt. Ids only.
+         * @description The gateway reads this (cached for at most its grant TTL, failing closed when unreadable) and refuses every agent while `agents_paused` is set, every token whose `jti` is listed or that was made before `revoked_before` and every token of a listed blocked agent, before any grant lookup or decrypt. Ids only.
          */
         get: operations["get_internal_agent_access"];
         put?: never;
@@ -5769,6 +5769,12 @@ export interface components {
              *     blocked them.
              */
             removed_agents: string[];
+            /**
+             * Format: date-time
+             * @description When every session was revoked at once, if that was within the last hour: the gateway refuses every token made
+             *     before it, also one that no call came with yet and that is therefore in no session.
+             */
+            revoked_before?: string | null;
             /** @description Token ids whose sessions were revoked within the last hour; the gateway refuses them. */
             revoked_jtis: string[];
         };

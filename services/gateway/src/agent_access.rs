@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::auth::AgentIdentity;
@@ -46,6 +47,8 @@ const MAX_REPORTED: usize = 100;
 pub struct AccessState {
     pub paused: bool,
     pub revoked: HashSet<Uuid>,
+    /// "Revoke all" was pressed then: every token made before it is refused, one that no call came with yet too.
+    pub revoked_before: Option<OffsetDateTime>,
     /// Agents blocked from the console: every token of theirs is refused.
     pub blocked: HashSet<Uuid>,
     /// The blocked agents that are blocked because the person who connected them is no longer a
@@ -89,6 +92,9 @@ pub trait AccessSource: Send + Sync {
 struct AccessBody {
     agents_paused: bool,
     revoked_jtis: Vec<Uuid>,
+    /// Absent from a control plane that names the tokens of a "Revoke all" one by one.
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    revoked_before: Option<OffsetDateTime>,
     /// Absent from a control plane older than agent blocks: nobody is blocked.
     #[serde(default)]
     blocked_agents: Vec<Uuid>,
@@ -110,12 +116,22 @@ struct HoldBody {
 /// The admin's "pause every agent" is a hold too; it keeps its own `agents_paused` refusal.
 const ADMIN_AGENTS: &str = "admin.agents";
 
+/// Whether the token with this id was made before `t`. Our ids are of version 7 (`ls_agent_token`), which starts with the
+/// millisecond it was made in. One that does not say when counts as made before.
+fn made_before(jti: Uuid, t: OffsetDateTime) -> bool {
+    jti.get_timestamp().is_none_or(|made| {
+        let (secs, nanos) = made.to_unix();
+        i128::from(secs) * 1_000_000_000 + i128::from(nanos) < t.unix_timestamp_nanos()
+    })
+}
+
 /// Parse the internal endpoint's answer.
 pub fn parse_access(body: &[u8]) -> Result<AccessState, AccessError> {
     let b: AccessBody = serde_json::from_slice(body).map_err(|_| AccessError)?;
     Ok(AccessState {
         paused: b.agents_paused,
         revoked: b.revoked_jtis.into_iter().collect(),
+        revoked_before: b.revoked_before,
         blocked: b.blocked_agents.into_iter().collect(),
         removed: b.removed_agents.into_iter().collect(),
         agents_held: b
@@ -318,7 +334,9 @@ impl AccessCheck {
         if state.paused {
             return Err(Refusal::Paused);
         }
-        if jti.is_some_and(|j| state.revoked.contains(&j)) {
+        if jti.is_some_and(|j| {
+            state.revoked.contains(&j) || state.revoked_before.is_some_and(|t| made_before(j, t))
+        }) {
             return Err(Refusal::Revoked);
         }
         Ok(())
@@ -567,6 +585,7 @@ mod tests {
         src.set(AccessState {
             paused: false,
             revoked: HashSet::from([JTI]),
+            revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
             agents_held: false,
@@ -579,6 +598,7 @@ mod tests {
         src.set(AccessState {
             paused: true,
             revoked: HashSet::new(),
+            revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
             agents_held: false,
@@ -591,6 +611,31 @@ mod tests {
         assert_eq!(check.check(None).await, Ok(()), "resume restores access");
     }
 
+    /// A token that no call came with yet is in no session, so "Revoke all" names a time and not only tokens.
+    #[tokio::test]
+    async fn revoke_all_refuses_every_token_made_before_it() {
+        let made = |ms| uuid::Builder::from_unix_timestamp_millis(ms, &[7; 10]).into_uuid();
+        let src = Arc::new(StubAccess::default());
+        let check = AccessCheck::new(src.clone(), Duration::ZERO);
+        src.set(
+            parse_access(
+                br#"{"agents_paused":false,"revoked_jtis":[],"revoked_before":"2026-01-01T00:00:00.5Z"}"#,
+            )
+            .unwrap(),
+        );
+        let at = 1_767_225_600_500;
+        assert_eq!(check.check(Some(made(at - 1))).await, Err(Refusal::Revoked));
+        assert_eq!(check.check(Some(made(at))).await, Ok(()));
+        // An id that does not say when it was made is refused.
+        assert_eq!(check.check(Some(JTI)).await, Err(Refusal::Revoked));
+
+        src.set(
+            parse_access(br#"{"agents_paused":false,"revoked_jtis":[],"revoked_before":null}"#)
+                .unwrap(),
+        );
+        assert_eq!(check.check(Some(made(at - 1))).await, Ok(()));
+    }
+
     #[tokio::test]
     async fn a_blocked_agent_is_refused_on_every_token_until_unblocked() {
         let src = Arc::new(StubAccess::default());
@@ -598,6 +643,7 @@ mod tests {
         src.set(AccessState {
             paused: false,
             revoked: HashSet::new(),
+            revoked_before: None,
             blocked: HashSet::from([AGENT]),
             removed: Default::default(),
             agents_held: false,
@@ -614,6 +660,7 @@ mod tests {
         src.set(AccessState {
             paused: false,
             revoked: HashSet::from([JTI]),
+            revoked_before: None,
             blocked: HashSet::from([AGENT]),
             removed: Default::default(),
             agents_held: false,
@@ -627,6 +674,7 @@ mod tests {
         src.set(AccessState {
             paused: false,
             revoked: HashSet::from([JTI]),
+            revoked_before: None,
             blocked: HashSet::new(),
             removed: Default::default(),
             agents_held: false,
@@ -760,6 +808,7 @@ mod tests {
         src.set(AccessState {
             paused: false,
             revoked: HashSet::from([JTI]),
+            revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
             agents_held: false,
@@ -779,6 +828,7 @@ mod tests {
         src.set(AccessState {
             paused: true,
             revoked: HashSet::new(),
+            revoked_before: None,
             blocked: Default::default(),
             removed: Default::default(),
             agents_held: false,

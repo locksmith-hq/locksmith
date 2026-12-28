@@ -626,6 +626,14 @@
             },
             "type": "array"
           },
+          "revoked_before": {
+            "description": "When every session was revoked at once, if that was within the last hour: the gateway refuses every token made\nbefore it, also one that no call came with yet and that is therefore in no session.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "revoked_jtis": {
             "description": "Token ids whose sessions were revoked within the last hour; the gateway refuses them.",
             "items": {
@@ -18797,7 +18805,7 @@
     },
     "/internal/v1/agent-access": {
       "get": {
-        "description": "The gateway reads this (cached for at most its grant TTL, failing closed when unreadable) and refuses every agent while `agents_paused` is set, every token whose `jti` is listed and every token of a listed blocked agent, before any grant lookup or decrypt. Ids only.",
+        "description": "The gateway reads this (cached for at most its grant TTL, failing closed when unreadable) and refuses every agent while `agents_paused` is set, every token whose `jti` is listed or that was made before `revoked_before` and every token of a listed blocked agent, before any grant lookup or decrypt. Ids only.",
         "operationId": "get_internal_agent_access",
         "parameters": [
           {

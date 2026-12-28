@@ -1086,6 +1086,31 @@ services = ["fetch", "push"]
         Uuid::parse_str(&format!("0197c1f0-0000-7000-8000-00000000000{n}")).unwrap()
     }
 
+    /// Git's user name says the conversation, and an id may have a colon where a token has none.
+    #[test]
+    fn the_token_and_the_conversation_are_read_from_gits_sign_in() {
+        let read = |sign_in: &str| {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(sign_in);
+            let mut h = HeaderMap::new();
+            h.insert(
+                header::AUTHORIZATION,
+                HeaderValue::from_str(&format!("Basic {b64}")).unwrap(),
+            );
+            let out = agent_headers(&h);
+            let get = |name: &str| out.get(name).map(|v| v.to_str().unwrap().to_owned());
+            (get("authorization"), get(crate::session::HEADER))
+        };
+        let token = Some("Bearer t.o.k".to_owned());
+        for (sign_in, conversation) in [
+            ("conversation=c-1:t.o.k", Some("c-1")),
+            ("conversation=a:b:t.o.k", Some("a:b")),
+            ("locksmith-agent:t.o.k", None),
+        ] {
+            let said = conversation.map(str::to_owned);
+            assert_eq!(read(sign_in), (token.clone(), said), "{sign_in}");
+        }
+    }
+
     #[test]
     fn git_binding_fixture_parses() {
         let b = bindings();

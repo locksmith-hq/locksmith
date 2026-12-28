@@ -313,7 +313,8 @@ pub struct RevokedSessions {
     pub revoked: i64,
 }
 
-/// Revokes every live session of the org. The agents keep their grants, so a fresh token opens a
+/// Revokes every live session of the org, and every token made before now: the gateway goes by the time of the event
+/// ([`super::agent_sessions::AgentAccess::revoked_before`]). The agents keep their grants, so a fresh token opens a
 /// new session: to stop them, pause them.
 #[utoipa::path(
     post,

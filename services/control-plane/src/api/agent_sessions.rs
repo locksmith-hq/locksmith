@@ -31,6 +31,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -92,8 +93,12 @@ pub struct SessionReport {
 
 /// Most entries of a session's `used` list (`kind:slug`), as the table's check allows.
 const MAX_USED: i32 = 16;
-/// Most tokens, and most call ids, a session keeps: the newest ones, as the table's checks allow.
-const MAX_KEPT: i32 = 64;
+/// Most call ids a session keeps: the newest ones, as the table's check allows.
+const MAX_CALL_IDS: i32 = 64;
+/// How long a session keeps a token, from when it was made: for as long as it can verify, so that a revoke reaches it.
+#[allow(clippy::cast_precision_loss)]
+const TOKEN_SECONDS: f64 =
+    (ls_agent_token::DEFAULT_TTL.as_secs() + ls_agent_token::LEEWAY_SECS + 60) as f64;
 /// How long a call may take to come after the hook that named it.
 const CALL_SECONDS: f64 = 60.0 * 60.0;
 
@@ -347,7 +352,8 @@ async fn go_on(
            used = CASE WHEN $8::text IS NULL OR $8 = ANY(used) OR cardinality(used) >= $10 THEN used \
                        ELSE array_append(used, $8) END, \
            tokens = CASE WHEN $3 = ANY(tokens) THEN tokens \
-                         ELSE (array_append(tokens, $3))[greatest(cardinality(tokens) + 2 - $11, 1):] END, \
+                         ELSE array_append(ARRAY(SELECT j FROM unnest(tokens) AS j \
+                           WHERE coalesce(uuid_extract_timestamp(j) > now() - make_interval(secs => $12), true)), $3) END, \
            call_ids = CASE WHEN $9::text IS NULL OR $9 = ANY(call_ids) THEN call_ids \
                            ELSE (array_append(call_ids, $9))[greatest(cardinality(call_ids) + 2 - $11, 1):] END \
          WHERE id = (SELECT id FROM agent_sessions \
@@ -367,7 +373,8 @@ async fn go_on(
     .bind(&t.used)
     .bind(&t.next_call)
     .bind(MAX_USED)
-    .bind(MAX_KEPT)
+    .bind(MAX_CALL_IDS)
+    .bind(TOKEN_SECONDS)
     .fetch_optional(c)
     .await
 }
@@ -505,6 +512,11 @@ pub struct AgentAccess {
     pub holds: Vec<AccessHold>,
     /// Token ids whose sessions were revoked within the last hour; the gateway refuses them.
     pub revoked_jtis: Vec<Uuid>,
+    /// When every session was revoked at once, if that was within the last hour: the gateway refuses every token made
+    /// before it, also one that no call came with yet and that is therefore in no session.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub revoked_before: Option<OffsetDateTime>,
     /// Agents blocked from the console right now: blocked on their own (`agents.blocked_until`
     /// in the future), connected by a person whose agents are blocked
     /// (`memberships.agents_blocked_until`), or connected by a person who is no longer a member
@@ -530,7 +542,7 @@ pub struct AccessHold {
     operation_id = "get_internal_agent_access",
     tag = "internal",
     summary = "Read the org's agent pause flag, revoked token ids and blocked agents (gateway only)",
-    description = "The gateway reads this (cached for at most its grant TTL, failing closed when unreadable) and refuses every agent while `agents_paused` is set, every token whose `jti` is listed and every token of a listed blocked agent, before any grant lookup or decrypt. Ids only.",
+    description = "The gateway reads this (cached for at most its grant TTL, failing closed when unreadable) and refuses every agent while `agents_paused` is set, every token whose `jti` is listed or that was made before `revoked_before` and every token of a listed blocked agent, before any grant lookup or decrypt. Ids only.",
     params(
         ("X-Locksmith-Org" = Uuid, Header, description = "The org the gateway acts for"),
     ),
@@ -560,6 +572,14 @@ pub async fn access(
                 )
                 .bind(org_id)
                 .fetch_all(&mut *c)
+                .await?;
+                let revoked_before: Option<OffsetDateTime> = sql::query_scalar(
+                    "SELECT max(at) FROM audit_events \
+                     WHERE org_id = $1 AND at > now() - interval '1 hour' \
+                       AND kind = 'session.revoked' AND target = 'org:' || $1::text",
+                )
+                .bind(org_id)
+                .fetch_one(&mut *c)
                 .await?;
                 // Their agents end with a person who is no longer a member.
                 let blocked: Vec<(Uuid, bool)> = sql::query_as(concat!(
@@ -612,6 +632,7 @@ pub async fn access(
                         })
                         .collect(),
                     revoked_jtis,
+                    revoked_before: revoked_before.map(|t| t.to_offset(time::UtcOffset::UTC)),
                     blocked_agents,
                     removed_agents,
                 })

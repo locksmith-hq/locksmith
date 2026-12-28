@@ -6,7 +6,7 @@
 --   agent, so it only ever tells apart the sessions of that one agent.
 -- * `own_token`: the token id a session goes by when nobody said its conversation. It is of that token alone: what else
 --   the agent did at the time is not known to belong to it.
--- * `tokens`: the ids of the tokens it was used with, the newest 64. Revoking a session refuses all of them.
+-- * `tokens`: the ids of the tokens it was used with that may still verify. Revoking a session refuses all of them.
 -- * `call_ids`: the ids of the calls that the agent's hook said are of this conversation, the newest 64. A call that
 --   comes with its own id only is found by it.
 --
@@ -36,7 +36,7 @@ ALTER TABLE agent_sessions
     DROP COLUMN hop_count,
     ADD COLUMN conversation text   CHECK (conversation ~ '^[A-Za-z0-9_.:-]{1,200}$'),
     ADD COLUMN own_token    uuid,
-    ADD COLUMN tokens       uuid[] NOT NULL CHECK (cardinality(tokens) BETWEEN 1 AND 64),
+    ADD COLUMN tokens       uuid[] NOT NULL CHECK (cardinality(tokens) >= 1),
     ADD COLUMN call_ids     text[] NOT NULL DEFAULT '{}' CHECK (cardinality(call_ids) <= 64),
     ADD CHECK ((conversation IS NULL) = (own_token IS NOT NULL));
 
@@ -44,6 +44,10 @@ ALTER TABLE agent_sessions
 CREATE UNIQUE INDEX agent_sessions_conversation_key ON agent_sessions (org_id, agent_id, conversation)
     WHERE revoked_at IS NULL AND conversation IS NOT NULL;
 CREATE UNIQUE INDEX agent_sessions_own_token_key ON agent_sessions (org_id, own_token) WHERE own_token IS NOT NULL;
+
+-- Every gateway asks every few seconds whether all sessions were revoked in the last hour: a token that no call came with
+-- yet is in no session, so that revoke goes by its time.
+CREATE INDEX audit_events_session_revoked_idx ON audit_events (org_id, at) WHERE kind = 'session.revoked';
 
 GRANT UPDATE (tokens, call_ids) ON agent_sessions TO locksmith_app;
 

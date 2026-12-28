@@ -103,7 +103,7 @@ The same agents in the other states that a computer can be in, on the same syste
 | Each agent runs twice at once in one project, with the same commands | 64 | 64 | 64 |
 | The agents keep nothing of their session | 62 | 62 | 62 |
 | The same command twice at once, or run by somebody else, a service, a file that is run later | | all | the right one, or none |
-| The recorder is killed during the work and starts again | 122 | 119 to 122, all but what happened while it was off | as many, or two less |
+| The recorder is killed during the work and starts again | 122 | 117 to 122, all but what happened while it was off | 114 to 122 |
 
 No row was tied to a wrong call. The last line is not that of the small Intel Mac, see Limits.
 

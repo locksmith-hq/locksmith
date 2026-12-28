@@ -661,9 +661,10 @@ impl Sink {
             return;
         };
         o.since = began / 1_000_000 * 1_000_000;
+        // What the hooks told is no reason to leave out what the session says: only that may know how a call ended.
         o.heard.extend(told.iter().filter_map(|r| match &r.act {
-            Act::Call { id, .. } => Some((id.clone(), false)),
-            Act::Answer { id, .. } => Some((id.clone(), true)),
+            Act::Call { id, source, .. } if *source == Source::Log => Some((id.clone(), false)),
+            Act::Answer { id, source, .. } if *source == Source::Log => Some((id.clone(), true)),
             _ => None,
         }));
         o.broken = Some(told);
@@ -1850,8 +1851,10 @@ mod tests {
         let d = folder();
         let path = d.path().join("a.js");
         std::fs::write(&path, "after").unwrap();
+        let changed = path.metadata().unwrap().modified().unwrap();
+        let changed = changed.duration_since(std::time::UNIX_EPOCH).unwrap();
+        let changed = u64::try_from(changed.as_nanos()).unwrap();
         let path = path.to_string_lossy().into_owned();
-        let changed = crate::hook::now();
         for (t, after) in [
             (changed - 5_000_000_000, true),
             (changed + 1, true),
@@ -2095,7 +2098,8 @@ mod tests {
 
         let mut s = Sink::new(d.path().into(), Keep::default());
         s.begin(me, "Codex", t);
-        store(hook(5, 7));
+        // A hook tells of this one, and the session does so only when the recorder is gone.
+        store(of(t + 5_000_000, 7, "at 500", Source::Hook));
         session(&[5]);
         told(&mut s, 6, 7);
         s.flush().unwrap();

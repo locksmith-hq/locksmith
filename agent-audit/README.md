@@ -105,7 +105,8 @@ The same agents in the other states that a computer can be in, on the same syste
 | The same command twice at once, or run by somebody else, a service, a file that is run later | | all | the right one, or none |
 | The recorder is killed during the work and starts again | 122 | 117 to 122, all but what happened while it was off | 114 to 122 |
 
-No row was tied to a wrong call. The last line is not that of the small Intel Mac, see Limits.
+No row was tied to a wrong call. On a small Intel Mac, which was minutes behind when the recorder was killed, the last line was 106
+and 98 (see Limits); the tool calls and how they ended were all there.
 
 What was tried by hand or on one system:
 

@@ -136,10 +136,11 @@ def chain(seen, step_calls, kind, pattern):
     return f"{above(row['pid'], row['t'], 12)}; all of it: {[(r['pid'], ms(r['t'])) for r in there[:20]]}; calls: {said}; their hooks: {hooks}"
 
 
-def programs(seen, call):
-    """All that the recording has of the scripts that this call ran: to see what was lost of them."""
+def programs(seen, call, calls):
+    """All that the recording has of the scripts that this call ran, or of all programs meanwhile: to see what was lost."""
     ran = {r["pid"] for r in seen.rows if r["do"] == "args" and re.search(rf"node.*scripts/{call}\.js", told(r)[1])}
-    rows = [r for r in seen.rows if r["pid"] in ran or r.get("child") in ran]
+    during = lambda r: r["do"] in ("start", "args", "end") and any(c["t"] - 1e9 <= r["t"] <= (c["until"] or c["t"]) + 2e9 for c, _ in calls)
+    rows = [r for r in seen.rows if (r["pid"] in ran or r.get("child") in ran if ran else during(r))]
     return [f"{r['t'] // 1_000_000 % 10_000_000} {r['pid']} {' '.join(told(r))[-90:]} {r.get('child', '')}" for r in rows if r["do"] != "content"][-60:]
 
 
@@ -197,7 +198,7 @@ def compare(name, talk_file, log, seen, port):
             effects[-1]["why"] = chain(seen, ours, kind, pattern)
             scripts = {"that program writes later": "later", "ends with code 3": "lint"}
             if not effects[-1]["recording"]:
-                effects[-1]["programs"] = programs(seen, scripts.get(title, step))
+                effects[-1]["programs"] = programs(seen, scripts.get(title, step), ours)
         # And it is no other call's.
         if kind in ("ran", "wrote", "gone", "code"):
             others = [c["asks"] for c, rs in seen.calls if not any(c is o for o, _ in ours) and seen.has(rs, kind, pattern)]
@@ -237,7 +238,9 @@ def hard(talk_file, folder, seen, port, outside):
         wrote = [r for r in seen.rows if r["do"] in KINDS["wrote"] and told(r)[1].endswith(f"/{folder.name}/{file}") and r["pid"] not in followed]
         wrong += [f"{file} was written by a program that is not the agent's"] if wrote else []
         wrong += [] if (folder / file).exists() else [f"{file} was not written"]
-    wrong += [f"process {p} was started by somebody else" for p in outside if p not in followed and any(r["pid"] == p for r in seen.rows)]
+    # By what it runs too: Windows soon gives the number of a program that ended to another one.
+    ran = {(r["pid"], tidy(r["args"][-1])) for r in seen.rows if r["do"] == "args"}
+    wrong += [f"process {p} was started by somebody else" for p, script in outside if p not in followed and (p, script) in ran]
     return wrong, kept
 
 

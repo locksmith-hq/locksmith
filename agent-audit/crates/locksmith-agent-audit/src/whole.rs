@@ -73,6 +73,15 @@ enum Told {
     Runs(Running),
 }
 
+impl Told {
+    fn pid(&self) -> u32 {
+        match self {
+            Self::Did(pid, ..) => *pid,
+            Self::Runs(r) => r.pid,
+        }
+    }
+}
+
 /// What the platform knows better.
 pub struct Platform {
     /// How long an event may come after a later one of another source.
@@ -213,6 +222,10 @@ pub fn record(
                 act => act,
             };
             let ended = matches!(act, Act::End { .. });
+            if let Act::Start { child } = act {
+                // The one that was missing had the same number.
+                missing.remove(&child);
+            }
             sink.handled = t;
             put(f.see(t, pid, ppid, act), sink);
             if ended {
@@ -224,11 +237,12 @@ pub fn record(
         }
         sink.handled = until.min(now());
         if looked.elapsed() > late.max(Duration::from_secs(5)) {
-            // Missing twice in a row: its end is not only late, it was lost.
+            // Missing twice in a row, and nothing of it is still to come: its end is not only late, it was lost.
+            let waits: HashSet<u32> = waiting.values().map(Told::pid).collect();
             let gone: HashSet<u32> = f
                 .members()
                 .into_iter()
-                .filter(|m| !(p.exists)(*m))
+                .filter(|m| !waits.contains(m) && !(p.exists)(*m))
                 .collect();
             for g in gone.intersection(&missing) {
                 put(f.gone(*g), sink);

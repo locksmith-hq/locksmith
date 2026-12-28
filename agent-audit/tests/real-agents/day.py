@@ -106,7 +106,7 @@ class Work:
             p.wait()
             later = subprocess.Popen(["node", "job.js"], cwd=j.folder)
             later.wait()
-            j.outside = [p.pid, later.pid]
+            j.outside = [(p.pid, "scripts/twice.js"), (later.pid, "job.js")]
 
     def beside(self, j):
         """The person runs the same program in the same project, while the agent does."""

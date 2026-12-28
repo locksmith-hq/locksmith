@@ -1025,7 +1025,8 @@ fn calls(mut f: std::fs::File, pid: u32, t: u64) -> Vec<Row> {
         std::thread::sleep(std::time::Duration::from_millis(10));
         told = read();
     }
-    told.unwrap_or_default()
+    let mut all: Vec<Row> = told
+        .unwrap_or_default()
         .split(|b| *b == b'\n')
         .filter_map(|l| serde_json::from_slice::<Row>(l).ok())
         .filter(|r| {
@@ -1039,7 +1040,12 @@ fn calls(mut f: std::fs::File, pid: u32, t: u64) -> Vec<Row> {
                     _ => false,
                 }
         })
-        .collect()
+        .collect();
+    // Windows gives the number of a process that ended to the next one, which may be a hook too: a hook writes once.
+    if let Some(mine) = all.iter().map(|r| r.t).min_by_key(|x| x.abs_diff(t)) {
+        all.retain(|r| r.t.abs_diff(mine) < 20_000_000);
+    }
+    all
 }
 
 /// The beginning of an ordinary file, and its whole size.
@@ -1409,6 +1415,19 @@ mod tests {
             .filter(|r| matches!(r.act, Act::Call { .. } | Act::Gap { .. }))
             .collect();
         assert_eq!(calls, [&said(if cfg!(windows) { 10 } else { 9 }, 7, "ls")]);
+        // The same number again, a moment later: each hook tells its own call.
+        let later = 1_000_000_000;
+        std::fs::write(
+            &file,
+            [said(9, 7, "ls"), said(later, 7, "pwd")]
+                .map(|r| serde_json::to_string(&r).unwrap() + "\n")
+                .concat(),
+        )
+        .unwrap();
+        for (t, ask) in [(10, "ls"), (later + 5, "pwd")] {
+            let got = super::calls(std::fs::File::open(&file).unwrap(), 7, t);
+            assert_eq!(got, [said(if ask == "ls" { 9 } else { later }, 7, ask)]);
+        }
     }
 
     #[test]

@@ -40,6 +40,7 @@ rust:
   - '**'
   - *unread
   - *web_only
+  - '!agent-audit/**'
   - '!apps/desktop/**'
   - '!design-system/**'
   - '!packages/**'
@@ -56,7 +57,7 @@ rust:
 web:
   - '**'
   - *unread
-  - '!crates/**'
+  - '!{agent-audit,crates}/**'
   - '!services/**/*.{rs,sql,toml}'
   - '!tests/{e2e,adversarial,kit}/**'
   - '!docs/**'
@@ -70,10 +71,16 @@ web:
 desktop:
   - '{apps/desktop/src-tauri/**,packages/service-catalog/**,crates/{ls-agents,ls-connector,ls-core,ls-crypto,ls-envelope,ls-hooks,ls-http,ls-platform,ls-redact,ls-secret-files}/**,rust-toolchain.toml,justfile,scripts/{apt-install,desktop-package}.sh,.github/workflows/ci.yml}'
 
+# Agent Audit, a Cargo workspace of its own, and the crates it is built on (path dependencies of agent-audit/Cargo.toml).
+# agent-audit-machines.yml, which runs it on whole computers, lists the same folders.
+agent_audit:
+  - '{agent-audit/**,crates/{ls-redact,ls-secret-files}/**,Cargo.toml,deny.toml,rust-toolchain.toml,rustfmt.toml,justfile,scripts/{apt-install.sh,coverage.py},.github/workflows/ci.yml}'
+
 # The Windows check, paused until the repository variable WINDOWS_CI is true.
 windows:
   - '**'
   - *unread
+  - '!agent-audit/**'
   - '!apps/{web,site,docs,keycloak-theme}/**'
   - '!tests/playwright/**/*.{ts,tsx,md,json}'
 
@@ -82,7 +89,7 @@ adversarial:
   - '**'
   - *unread
   - *web_only
-  - '!apps/**'
+  - '!{agent-audit,apps}/**'
   - '!design-system/**'
   - '!packages/**'
   - '!{deny.toml,rustfmt.toml}'

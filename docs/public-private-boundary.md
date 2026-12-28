@@ -24,6 +24,9 @@ Examples in code and docs use AWS's documented fake IDs (`123456789012`, `111122
 - The seams paid features plug into, and their free defaults: `crates/ls-entitlements`, the `AppState` builders of `services/control-plane` (such as `with_project_access`),
   `apps/web/src/console/paid.ts`, and the kit's plan badge and upgrade notice. The names of paid features and
   the plan each needs may appear here; their code, prices and limits may not.
+- Agent Audit's recorder and the code that sends a recording to a Locksmith server (`agent-audit/`, owner decision 2026-12-28).
+  The server part and the pages that show recordings are a paid feature and stay private, and nothing here may name how the
+  hosted service runs.
 - Design docs and decisions that describe behaviour, not identifiers.
 
 ## How the checks enforce it

@@ -11,9 +11,10 @@ library target (for `cargo test --doc`, which refuses a binary-only package name
 import json, os, re, subprocess, sys
 
 # Paths no Rust crate reads: what the `rust` filter in .github/affected.yml leaves out (scripts/affected.test.mjs checks
-# that the two agree). The desktop app is not a workspace member: the `desktop` job tests it.
+# that the two agree). The desktop app and Agent Audit are not workspace members: the
+# `desktop` and `agent-audit` jobs test them.
 IGNORE = re.compile(
-    r"^(apps/(web|site|docs|keycloak-theme|desktop)/|design-system/|packages/"
+    r"^(agent-audit/|apps/(web|site|docs|keycloak-theme|desktop)/|design-system/|packages/"
     r"|tests/(kit/(?!oracle\.py$)|adversarial/(?!gateway/residuals\.toml$))"
     r"|tests/playwright/.*\.(tsx?|md|json)$|docs/.*\.(md|html|svg|png|txt)$|(apps/)?[^/]+\.md$"
     r"|\.(claude|changeset|githooks)/|\.github/(?!workflows/ci\.yml$)"

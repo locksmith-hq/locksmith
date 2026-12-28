@@ -415,7 +415,9 @@ impl Redactor {
             let scheme_then_marker = ["bearer", "basic"]
                 .contains(&value.to_ascii_lowercase().as_str())
                 && after.trim_start().starts_with(REDACTED_START);
-            if only_markers(value) || scheme_then_marker {
+            // `"private": true` in a package's own file. These words are nobody's secret.
+            let no_secret = matches!(value, "true" | "false" | "null");
+            if only_markers(value) || scheme_then_marker || no_secret {
                 continue;
             }
             out.push_str(&text[last..whole.end()]);
@@ -779,5 +781,14 @@ mod tests {
     fn assert_redacted_with(r: &Redactor, input: &str, secret: &str) {
         let out = r.scrub(input);
         assert!(!out.contains(secret), "{secret:?} survived in {out:?}");
+    }
+
+    #[test]
+    fn yes_no_and_nothing_are_no_secrets() {
+        let r = Redactor::new();
+        for t in [r#"{"private": true}"#, "auth: false", "token=null"] {
+            assert_eq!(r.scrub(t), t);
+        }
+        assert!(!r.scrub("password=trueblue12").contains("trueblue"));
     }
 }

@@ -1,0 +1,5 @@
+@anthropic-ai/claude-code@2.1.358
+@google/gemini-cli@0.74.1
+@openai/codex@0.180.0
+cline@3.0.77
+opencode-ai@1.19.6

@@ -53,6 +53,8 @@ cargo metadata --format-version 1 >/dev/null
 # a release cut (gap H-22).
 (cd apps/desktop/src-tauri && cargo metadata --format-version 1 >/dev/null) ||
   echo "warning: the desktop app's Cargo.lock was not refreshed" >&2
+# Agent Audit has a version of its own; its lockfile names the crates of this workspace that it uses.
+cargo metadata --manifest-path agent-audit/Cargo.toml --format-version 1 >/dev/null
 
 # Only the lines this script rewrites: a third-party dependency may share the number.
 left=$(grep -lE "^version = \"$o\"|version = \"$o\", path = " Cargo.toml crates/*/Cargo.toml services/*/Cargo.toml \

@@ -1,0 +1,281 @@
+//! Reading recordings on the computer itself, for the desktop app. The folder is an administrator's, so the recorder hands
+//! out what is in it: only to be read, over a socket of this computer, and to each account only what agents did as that
+//! account. Nothing of it goes over a network. The account comes from the system and from the recording's first row, never
+//! from who asks.
+//!
+//! One line is asked, and the answer ends with the connection:
+//! - `list`: `ok`, then a line for each recording: `{"name":…,"size":…}`
+//! - `read NAME FROM TO`: `ok SIZE`, then those bytes of it
+//! - `sends`: `ok yes` or `ok no`, whether this computer also sends its recordings to a server
+//!
+//! Anything else, and a recording of somebody else, is answered `no`.
+use crate::{Fail, safe, send};
+use agent_audit_core::{Act, Row};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+/// In a folder only an administrator can write in, so no other program can answer there.
+const SOCKET: &str = if cfg!(target_os = "macos") {
+    "/var/run/locksmith-agent-audit.sock"
+} else {
+    "/run/locksmith-agent-audit/recordings.sock"
+};
+/// Answers at one time. More wait for nothing: they are closed.
+const MOST: usize = 8;
+/// How long one who asks may take.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Answers beside the recording for as long as this program runs. It records on when this cannot be.
+pub fn start(folder: PathBuf) {
+    if let Err(e) = listen(Path::new(SOCKET), folder) {
+        eprintln!("The app cannot show recordings of this computer: {e}");
+    }
+}
+
+fn listen(at: &Path, folder: PathBuf) -> std::io::Result<()> {
+    if let Some(around) = at.parent().filter(|p| !p.exists()) {
+        std::fs::create_dir(around)?;
+        std::fs::set_permissions(around, PermissionsExt::from_mode(0o755))?;
+    }
+    // Of a recorder before this one.
+    let _ = std::fs::remove_file(at);
+    let listener = UnixListener::bind(at)?;
+    // Everybody may ask. What is answered depends on who does.
+    std::fs::set_permissions(at, PermissionsExt::from_mode(0o666))?;
+    std::thread::spawn(move || {
+        let now = Arc::new(AtomicUsize::new(0));
+        for c in listener.incoming() {
+            let Ok(c) = c else {
+                // Out of file numbers, for instance.
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            };
+            if now.load(Ordering::Acquire) >= MOST {
+                continue;
+            }
+            now.fetch_add(1, Ordering::AcqRel);
+            let (now, folder) = (now.clone(), folder.clone());
+            std::thread::spawn(move || {
+                // The agent's own work goes first. On Linux this counts for this thread.
+                #[cfg(target_os = "linux")]
+                // SAFETY: takes numbers only.
+                unsafe {
+                    libc::setpriority(libc::PRIO_PROCESS, 0, 5);
+                }
+                // One who hangs up early is no news.
+                let _ = answer(c, &folder);
+                now.fetch_sub(1, Ordering::AcqRel);
+            });
+        }
+    });
+    Ok(())
+}
+
+fn answer(mut c: UnixStream, folder: &Path) -> Result<(), Fail> {
+    c.set_read_timeout(Some(PATIENCE))?;
+    c.set_write_timeout(Some(PATIENCE))?;
+    let who = crate::platform::name_of(peer(&c)?);
+    let mut asked = String::new();
+    BufReader::new(c.try_clone()?)
+        .take(400)
+        .read_line(&mut asked)?;
+    let words: Vec<&str> = asked.split_whitespace().collect();
+    match words.as_slice() {
+        ["list"] => {
+            let mut out = String::from("ok\n");
+            for f in std::fs::read_dir(folder)?.flatten() {
+                let name = f.file_name().to_string_lossy().into_owned();
+                if let Some(file) = of(&who, folder, &name) {
+                    let size = file.metadata()?.len();
+                    out += &serde_json::json!({ "name": name, "size": size }).to_string();
+                    out.push('\n');
+                }
+            }
+            c.write_all(out.as_bytes())?;
+        }
+        ["read", name, from, to] => {
+            let (Some(mut file), Ok(from), Ok(to)) =
+                (of(&who, folder, name), from.parse(), to.parse::<u64>())
+            else {
+                c.write_all(b"no\n")?;
+                return Ok(());
+            };
+            writeln!(c, "ok {}", file.metadata()?.len())?;
+            file.seek(SeekFrom::Start(from))?;
+            std::io::copy(&mut file.take(to.saturating_sub(from)), &mut c)?;
+        }
+        ["sends"] => {
+            let sends = send::Server::read(folder).is_some();
+            writeln!(c, "ok {}", if sends { "yes" } else { "no" })?;
+        }
+        _ => c.write_all(b"no\n")?,
+    }
+    Ok(())
+}
+
+/// This recording, when it is one of what agents did as `who`.
+fn of(who: &str, folder: &Path, name: &str) -> Option<std::fs::File> {
+    if !send::good_name(name) || !name.ends_with(".jsonl") {
+        return None;
+    }
+    let mut file = safe::open(&folder.join(name)).ok()?;
+    let mut first = vec![];
+    BufReader::new(&mut file)
+        .take(64 << 10)
+        .read_until(b'\n', &mut first)
+        .ok()?;
+    let row: Row = serde_json::from_slice(&first).ok()?;
+    matches!(row.act, Act::Recording { user, .. } if user == who && !user.is_empty())
+        .then_some(file)
+}
+
+/// The account of the program on the other side, as the system knows it.
+#[cfg(target_os = "linux")]
+fn peer(c: &UnixStream) -> std::io::Result<u32> {
+    let mut who = libc::ucred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: 0,
+    };
+    let mut size = size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: the system writes at most `size` bytes in `who`, which both live until the call is over.
+    let bad = unsafe {
+        libc::getsockopt(
+            c.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut who).cast(),
+            &raw mut size,
+        )
+    };
+    if bad == 0 {
+        Ok(who.uid)
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+#[cfg(not(target_os = "linux"))]
+fn peer(c: &UnixStream) -> std::io::Result<u32> {
+    let (mut uid, mut gid) = (u32::MAX, 0);
+    // SAFETY: the system writes two numbers, which live until the call is over.
+    if unsafe { libc::getpeereid(c.as_raw_fd(), &raw mut uid, &raw mut gid) } == 0 {
+        Ok(uid)
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_audit_core::store::Writer;
+
+    fn recording(folder: &Path, name: &str, user: &str) -> String {
+        let path = folder.join(name);
+        let mut w = Writer::create(&path).unwrap();
+        w.put(Row {
+            t: 1,
+            pid: 1,
+            ppid: 0,
+            linked: false,
+            act: Act::Recording {
+                agent: "Codex".into(),
+                platform: "linux".into(),
+                version: "0".into(),
+                folder: "/p".into(),
+                user: user.into(),
+            },
+        })
+        .unwrap();
+        w.flush().unwrap();
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    fn ask(at: &Path, words: &str) -> String {
+        let mut c = UnixStream::connect(at).unwrap();
+        writeln!(c, "{words}").unwrap();
+        let mut said = String::new();
+        c.read_to_string(&mut said).unwrap();
+        said
+    }
+
+    #[test]
+    fn each_account_reads_only_its_own_recordings() {
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("kept");
+        std::fs::create_dir(&folder).unwrap();
+        // SAFETY: only reads a number.
+        let me = crate::platform::name_of(unsafe { libc::geteuid() });
+        let (mine, theirs, old) = (
+            "2026-12-27T100000-codex-1.jsonl",
+            "2026-12-27T100001-codex-2.jsonl",
+            "2026-12-27T100002-codex-3.jsonl",
+        );
+        let text = recording(&folder, mine, &me);
+        recording(&folder, theirs, "somebody-else");
+        // From before the account was kept.
+        recording(&folder, old, "");
+        std::fs::write(folder.join("2026-12-27-notes.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(folder.join(mine), folder.join("2026-link.jsonl")).unwrap();
+        let at = d.path().join("run/r.sock");
+        listen(&at, folder.clone()).unwrap();
+
+        let size = text.len();
+        let list = ask(&at, "list");
+        assert_eq!(
+            list,
+            format!("ok\n{{\"name\":\"{mine}\",\"size\":{size}}}\n")
+        );
+        assert_eq!(
+            ask(&at, &format!("read {mine} 0 99999")),
+            format!("ok {size}\n{text}")
+        );
+        assert_eq!(
+            ask(&at, &format!("read {mine} 2 5")),
+            format!("ok {size}\n{}", &text[2..5])
+        );
+        assert_eq!(
+            ask(&at, &format!("read {mine} 9 5")),
+            format!("ok {size}\n")
+        );
+        for no in [
+            format!("read {theirs} 0 9"),
+            format!("read {old} 0 9"),
+            "read 2026-link.jsonl 0 9".into(),
+            "read 2026-none.jsonl 0 9".into(),
+            format!("read ../kept/{mine} 0 9"),
+            format!("read {mine} -1 9"),
+            format!("delete {mine}"),
+            String::new(),
+        ] {
+            assert_eq!(ask(&at, &no), "no\n", "{no}");
+        }
+        assert_eq!(ask(&at, "sends"), "ok no\n");
+        std::fs::write(folder.join("server.conf"), "# https://a.test 2026\n").unwrap();
+        assert_eq!(ask(&at, "sends"), "ok yes\n");
+    }
+
+    #[test]
+    fn a_new_recorder_takes_the_place_of_the_one_before() {
+        let d = tempfile::tempdir().unwrap();
+        let at = d.path().join("r.sock");
+        drop(UnixListener::bind(&at).unwrap());
+        // A program that another test starts has it too, until it runs.
+        while UnixStream::connect(&at).is_ok() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        listen(&at, d.path().into()).unwrap();
+        assert_eq!(ask(&at, "list"), "ok\n");
+        assert_eq!(
+            std::fs::metadata(&at).unwrap().permissions().mode() & 0o777,
+            0o666
+        );
+        assert!(listen(&d.path().join("no/folder/r.sock"), d.path().into()).is_err());
+    }
+}

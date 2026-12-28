@@ -1,0 +1,1806 @@
+//! The copy on the server. An agent with administrator rights can change every file on the computer, this program's
+//! included. It cannot change what already arrived there: the server only takes lines that follow the ones it has.
+//!
+//! The lines are sent as they are in the file, so secrets were taken out before. The system's own `curl` sends them,
+//! which brings the computer's trusted certificates and no TLS code of ours.
+use crate::place::Place;
+use crate::{Fail, record::is_admin, safe, service};
+use agent_audit_core::store::{left, still_running};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+use time::OffsetDateTime;
+use zeroize::Zeroizing;
+
+/// In the folder only an administrator can open. A settings file of `curl`, so the token is on no command line.
+const FILE: &str = "server.conf";
+const TOKEN: &str = "lsrec_";
+/// The key that many machines join with, in the same form. Kept for a copy of this machine, which joins again.
+#[cfg(target_os = "linux")]
+const KEY_FILE: &str = "enrol.conf";
+/// The most the server takes in one request: 100 KB as they travel, and 1 MB once unpacked, with the lines written as
+/// JSON.
+const REQUEST: usize = 100_000;
+const UNPACKED: usize = 1_000_000;
+/// How much of a file is looked at for one request, and for one to a server that does not unpack.
+const PART: u64 = 1 << 20;
+const PART_PLAIN: u64 = 64 << 10;
+/// How the sending goes, for `status`. Beside the settings.
+const STATE: &str = "server.state";
+/// How long a new line waits at most while the server answers.
+const EVERY: Duration = Duration::from_secs(2);
+const DAY: Duration = Duration::from_secs(86_400);
+const MOST_WAIT: Duration = Duration::from_secs(300);
+/// How long the computer waits for the last lines when it shuts down.
+const STOPPING: Duration = Duration::from_secs(8);
+/// Follows nothing, so the server marks the recording: the lines it had are gone from this computer.
+const GONE: &str = "{\"do\":\"gap\",\"lost\":0,\"chain\":\"0000000000000000000000000000000000000000000000000000000000000000\"}\n";
+
+/// Where recordings are sent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Server {
+    pub url: String,
+    /// Recordings from this moment on, as their names begin.
+    since: String,
+    file: PathBuf,
+}
+
+impl Server {
+    /// `None` when there is none, or this person may not know.
+    pub fn read(folder: &Path) -> Option<Self> {
+        Self::read_from(folder.join(FILE))
+    }
+
+    fn read_from(file: PathBuf) -> Option<Self> {
+        let text = std::fs::read_to_string(&file).ok()?;
+        let (url, since) = text.lines().next()?.strip_prefix("# ")?.split_once(' ')?;
+        Some(Self {
+            url: url.into(),
+            since: since.into(),
+            file,
+        })
+    }
+
+    fn write(folder: &Path, url: &str, token: &str) -> Result<Self, Fail> {
+        Self::write_to(folder.join(FILE), url, token)
+    }
+
+    fn write_to(file: PathBuf, url: &str, token: &str) -> Result<Self, Fail> {
+        let since = name_now();
+        let _ = std::fs::remove_file(&file);
+        agent_audit_core::store::create_private(&file)?.write_all(
+            // The token is wiped from memory after each use. Twice: what
+            // stands before a server may use `Authorization` for itself.
+            Zeroizing::new(format!(
+                "# {url} {since}\nheader = \"Authorization: Bearer {token}\"\n\
+                 header = \"X-Locksmith-Authorization: Bearer {token}\"\n"
+            ))
+            .as_bytes(),
+        )?;
+        Ok(Self {
+            url: url.into(),
+            since,
+            file,
+        })
+    }
+
+    /// The same with only the recordings that start from now on. The workspace's plan does not take them now, and what an
+    /// agent does in that time stays on this computer, also when the plan takes them again.
+    fn starting_now(&self) -> Result<Self, Fail> {
+        let text = Zeroizing::new(std::fs::read_to_string(&self.file)?);
+        let (_, settings) = text.split_once('\n').ok_or("its settings are gone")?;
+        let since = name_now();
+        let new = Zeroizing::new(format!("# {} {since}\n{settings}", self.url));
+        let beside = self.file.with_extension("new");
+        let _ = std::fs::remove_file(&beside);
+        agent_audit_core::store::create_private(&beside)?.write_all(new.as_bytes())?;
+        std::fs::rename(&beside, &self.file)?;
+        Ok(Self {
+            since,
+            ..self.clone()
+        })
+    }
+
+    /// Whether the server still takes this computer's token.
+    #[cfg(target_os = "linux")]
+    pub fn known(&self) -> Result<bool, Fail> {
+        match self.ask("?from=9", None)? {
+            (200, _) => Ok(true),
+            (401, _) => Ok(false),
+            (code, said) => Err(refused(code, &said).into()),
+        }
+    }
+
+    /// One request about recordings: the status and the answer.
+    fn ask(&self, path: &str, body: Option<&[u8]>) -> Result<(u16, String), Fail> {
+        self.call(&format!("recordings{path}"), body)
+    }
+
+    fn call(&self, path: &str, body: Option<&[u8]>) -> Result<(u16, String), Fail> {
+        let program = if cfg!(windows) {
+            PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
+                .join(r"System32\curl.exe")
+        } else {
+            "/usr/bin/curl".into()
+        };
+        let mut c = Command::new(&program);
+        // `-q` first: no settings of the person.
+        c.args(["-q", "-sS", "--proto", "=https,http", "--max-time", "60"])
+            .args(["-w", "\n%{http_code}", "-K"])
+            .arg(&self.file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(b) = body {
+            // What stands before a server may refuse a body that comes without its hash.
+            let hash = format!(
+                "x-amz-content-sha256: {}",
+                agent_audit_core::store::sha256(b)
+            );
+            c.args([
+                "-H",
+                &hash,
+                "-H",
+                "Content-Type: application/json",
+                "--data-binary",
+                "@-",
+            ])
+            .stdin(Stdio::piped());
+            if b.starts_with(&GZIP) {
+                c.args(["-H", "Content-Encoding: gzip"]);
+            }
+        }
+        let mut child = c
+            .arg(format!("{}/v1/recorder/{path}", self.url))
+            .spawn()
+            .map_err(|e| format!("{}: {e}", program.display()))?;
+        if let (Some(b), Some(mut to)) = (body, child.stdin.take()) {
+            // A server that answers early closes it; what it answered says more than this error.
+            let _ = to.write_all(b);
+        }
+        let mut out = child.wait_with_output()?;
+        // The answer to `enrol` is this computer's token.
+        let answer = Zeroizing::new(std::mem::take(&mut out.stdout));
+        if !out.status.success() {
+            let said = String::from_utf8_lossy(&out.stderr);
+            return Err(match said.trim() {
+                "" => format!("curl ended early ({})", out.status).into(),
+                s => s.into(),
+            });
+        }
+        let text = String::from_utf8_lossy(&answer);
+        let (answer, code) = text.rsplit_once('\n').ok_or("no answer")?;
+        Ok((code.parse()?, answer.to_owned()))
+    }
+}
+
+/// How the name of a recording that starts now begins.
+fn name_now() -> String {
+    let now = OffsetDateTime::now_utc();
+    let (d, h) = (now.date(), now.time());
+    format!("{d}T{:02}{:02}{:02}", h.hour(), h.minute(), h.second())
+}
+
+/// As the server names them. What begins with a letter would be sent for ever, whatever the day.
+pub fn good_name(name: &str) -> bool {
+    let good = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+    name.len() <= 150 && name.bytes().all(good) && name.starts_with(|c: char| c.is_ascii_digit())
+}
+
+fn good_url(url: &str) -> bool {
+    let plain = url
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b".-_~:/[]".contains(&b));
+    let here = ["http://127.0.0.1:", "http://localhost:"];
+    plain && (url.starts_with("https://") || here.iter().any(|h| url.starts_with(h)))
+}
+
+/// The server's address as it is kept.
+pub fn server_url(url: &str) -> Result<String, Fail> {
+    let url = url.trim_end_matches('/');
+    if !good_url(url) {
+        return Err("the address of the server starts with https://".into());
+    }
+    Ok(url.into())
+}
+
+pub fn good_token(token: &str, begins: &str) -> bool {
+    let good = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    token.starts_with(begins) && token.bytes().all(good)
+}
+
+#[cfg(target_os = "linux")]
+pub fn keep_key(folder: &Path, url: &str, key: &str) -> Result<(), Fail> {
+    Server::write_to(folder.join(KEY_FILE), url, key).map(drop)
+}
+
+#[cfg(target_os = "linux")]
+pub fn has_key(folder: &Path, url: &str) -> bool {
+    Server::read_from(folder.join(KEY_FILE)).is_some_and(|s| s.url == url)
+}
+
+#[cfg(target_os = "linux")]
+pub fn forget_key(folder: &Path) {
+    let _ = std::fs::remove_file(folder.join(KEY_FILE));
+}
+
+/// This machine joins with the kept key, and keeps the token it gets. The network of a machine that just started may not be
+/// there yet, so that is tried again.
+#[cfg(target_os = "linux")]
+pub fn enrol(folder: &Path, url: &str, name: &str, short_lived: bool) -> Result<(), Fail> {
+    let key = Server::read_from(folder.join(KEY_FILE)).ok_or("there is no enrollment key")?;
+    let body = serde_json::json!({ "name": name, "short_lived": short_lived }).to_string();
+    let mut tries = 0;
+    let (code, answer) = loop {
+        match key.call("enrol", Some(body.as_bytes())) {
+            Ok(a) => break a,
+            Err(e) if tries == 3 => return Err(format!("not joined: {e}").into()),
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(300 * tries));
+            }
+        }
+    };
+    let answer = Zeroizing::new(answer);
+    if code != 201 {
+        let why = match code {
+            401 => "the server does not take this enrollment key (any more)".into(),
+            404 => "this server does not take enrollment keys yet".into(),
+            _ => refused(code, &answer),
+        };
+        return Err(format!("not joined: {why}").into());
+    }
+    #[derive(serde::Deserialize)]
+    struct New<'a> {
+        token: &'a str,
+    }
+    let new: New<'_> = serde_json::from_str(&answer).map_err(|_| "not joined: no token came")?;
+    if !good_token(new.token, TOKEN) {
+        return Err("not joined: what came is no token".into());
+    }
+    Server::write(folder, url, new.token).map(drop)
+}
+
+/// The server's word for a plan without recordings (`Kind::PlanFeature` of the API). Another 403, such as one of a proxy,
+/// says nothing about the plan, and then everything is sent later.
+fn no_plan(code: u16, answer: &str) -> bool {
+    code == 403 && answer.contains("plan-feature")
+}
+
+/// Whether this answer is about the one request and not about all of them, and not Locksmith's own: what stands between
+/// this computer and the server, such as a company's proxy that looks into what is sent, did not let it through.
+fn on_the_way(code: u16, answer: &str) -> bool {
+    code == 403 && !answer.contains("urn:locksmith:problem:") && !no_plan(code, answer)
+}
+
+/// Why the server did not take it.
+fn refused(code: u16, answer: &str) -> String {
+    match code {
+        401 => "the server does not know this computer (any more): connect it again".into(),
+        403 if no_plan(code, answer) => "the workspace's plan does not include recordings".into(),
+        403 if on_the_way(code, answer) => {
+            "it did not get through (403), and the answer is not Locksmith's: a proxy or \
+             security program between this computer and the server may stop it"
+                .into()
+        }
+        _ => format!("the server answered {code}"),
+    }
+}
+
+/// What `status` says of recordings with a part that does not get through.
+fn held(many: usize) -> String {
+    let are = if many == 1 {
+        "recording is"
+    } else {
+        "recordings are"
+    };
+    format!(
+        "{many} {are} not complete on the server: {}",
+        refused(403, "")
+    )
+}
+
+/// `from` is a file with the token in its first line, for a program that connects this computer. Without it a person is
+/// asked. Never an argument: every program of the computer can read those.
+pub fn connect(place: &Place, url: &str, from: Option<&Path>) -> Result<(), Fail> {
+    if !is_admin() {
+        return Err("this needs administrator rights".into());
+    }
+    let url = &*server_url(url)?;
+    let mut token = Zeroizing::new(String::with_capacity(512));
+    if let Some(f) = from {
+        // A buffer of one byte, so no copy of the token stays in memory.
+        BufReader::with_capacity(1, std::fs::File::open(f)?)
+            .take(500)
+            .read_line(&mut token)?;
+    } else {
+        eprintln!("Paste the token of this computer, then press Enter:");
+        std::io::stdin().lock().take(500).read_line(&mut token)?;
+    }
+    let token = token.trim();
+    if !good_token(token, TOKEN) {
+        return Err(format!("a computer's token starts with {TOKEN}").into());
+    }
+    let folder = place.prepare()?;
+    let before = std::fs::read(folder.join(FILE)).ok().map(Zeroizing::new);
+    let server = Server::write(&folder, url, token)?;
+    let answer = server.ask("?from=9", None);
+    let bad = match answer {
+        Ok((200, _)) => None,
+        Ok((code, said)) => Some(refused(code, &said)),
+        Err(e) => Some(e.to_string()),
+    };
+    if let Some(why) = bad {
+        // As it was.
+        match before {
+            Some(b) => std::fs::write(folder.join(FILE), b)?,
+            None => std::fs::remove_file(folder.join(FILE))?,
+        }
+        return Err(format!("not connected: {why}").into());
+    }
+    service::network(true)?;
+    println!("Recordings that start from now on are also kept at {url}.");
+    Ok(())
+}
+
+pub fn disconnect(place: &Place) -> Result<(), Fail> {
+    if !is_admin() {
+        return Err("this needs administrator rights".into());
+    }
+    std::fs::remove_file(place.recordings().join(FILE)).map_err(|_| "it is not connected")?;
+    service::network(false)?;
+    println!("Recordings stay on this computer from now on. What was sent is still on the server.");
+    Ok(())
+}
+
+/// `send`: everything that did not arrive yet.
+pub fn now(place: &Place) -> Result<(), Fail> {
+    Server::read(&place.recordings())
+        .ok_or("it is not connected, or this needs administrator rights")?;
+    // Only then: its settings are given to `curl`, so nobody else may have written them.
+    let folder = place.prepare()?;
+    let server = Server::read(&folder).ok_or("it is not connected")?;
+    let mut s = Sender::new(folder);
+    let lines = s.round(&server.since, &mut |p, b| server.ask(p, b))?;
+    println!("Sent {lines} rows to {}.", server.url);
+    if s.held() > 0 {
+        return Err(held(s.held()).into());
+    }
+    Ok(())
+}
+
+/// How far one recording got.
+#[derive(Default)]
+struct Far {
+    lines: u64,
+    /// Where the next line starts in the file, once it was looked for.
+    at: Option<u64>,
+    ended: bool,
+    /// The server takes no more of it.
+    over: bool,
+    changed: Option<SystemTime>,
+    /// When a part of it was last sent.
+    served: Option<Instant>,
+    /// Since when its next part does not get through, and how long until it is tried again.
+    held: Option<(Instant, Duration)>,
+}
+
+/// What became of one part.
+enum Took {
+    Yes,
+    /// The server has another number of lines.
+    Another,
+    /// It did not get to the server: see [`on_the_way`].
+    Held,
+}
+
+type Ask<'a> = &'a mut dyn FnMut(&str, Option<&[u8]>) -> Result<(u16, String), Fail>;
+
+struct Sender {
+    folder: PathBuf,
+    far: HashMap<String, Far>,
+    /// Whether the server said how far each one got.
+    asked: bool,
+    /// Whether the server unpacks what comes packed; `None` until it answered to that.
+    packs: Option<bool>,
+    /// Whether the server had another number of lines than this sender thought, and was asked again.
+    clash: bool,
+    /// The recordings whose recorder was stopped while the agent worked, until the server knows.
+    cut: BTreeSet<String>,
+    /// The ones that say so in their last row. The recorder before this one may have told the server, or not.
+    stopped: BTreeSet<String>,
+    /// Files that could not be read, to say it once.
+    odd: BTreeSet<String>,
+    /// How long one round takes at most, before the next looks for new recordings. None is until all is sent.
+    most: Option<Duration>,
+    /// The last round had no time for everything.
+    more: bool,
+}
+
+impl Sender {
+    fn new(folder: PathBuf) -> Self {
+        Self {
+            folder,
+            far: HashMap::new(),
+            asked: false,
+            packs: None,
+            clash: false,
+            cut: BTreeSet::new(),
+            stopped: BTreeSet::new(),
+            odd: BTreeSet::new(),
+            most: None,
+            more: false,
+        }
+    }
+
+    /// The recordings that a recorder before this one left without an end, though the computer kept running: it was
+    /// killed. A computer that went down does the same to them, and that is nobody's doing.
+    fn left(&mut self, since: &str, booted: Option<SystemTime>) {
+        let (Some(booted), Ok(files)) = (booted, self.files(since)) else {
+            return;
+        };
+        for (name, (_, changed)) in files {
+            if changed.is_none_or(|c| c < booted) {
+                continue;
+            }
+            let path = self.folder.join(&name);
+            if left(&path).unwrap_or(false) {
+                self.cut.insert(name);
+            } else if still_running(&path).unwrap_or(0) > 0 {
+                self.stopped.insert(name);
+            }
+        }
+    }
+
+    /// The recordings that ended just now because this recorder is asked to stop, with the agent still at work.
+    fn stopped(&mut self, since: &str) {
+        for (name, (_, changed)) in self.files(since).unwrap_or_default() {
+            let now = changed
+                .and_then(|c| c.elapsed().ok())
+                .is_some_and(|e| e < Duration::from_secs(30));
+            if now && still_running(&self.folder.join(&name)).unwrap_or(0) > 0 {
+                self.cut.insert(name);
+            }
+        }
+    }
+
+    /// The recordings to send, with their sizes. Anything else in the folder is nobody's recording: one odd name must
+    /// not stop all the others.
+    fn files(&self, since: &str) -> std::io::Result<BTreeMap<String, (u64, Option<SystemTime>)>> {
+        let mut all = BTreeMap::new();
+        for f in std::fs::read_dir(&self.folder)?.flatten() {
+            let name = f.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".jsonl")
+                && name.as_str() >= since
+                && good_name(&name)
+                // Not the entry's own: Windows keeps the old size there while the file is open.
+                && let Ok(m) = std::fs::symlink_metadata(f.path())
+                && m.is_file()
+            {
+                all.insert(name, (m.len(), m.modified().ok()));
+            }
+        }
+        Ok(all)
+    }
+
+    /// Recordings to send of which somebody touched the file.
+    fn touched(&self, since: &str) -> Vec<String> {
+        names(&REPLACED)
+            .iter()
+            .filter(|p| p.parent() == Some(&self.folder))
+            .filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned()))
+            .filter(|n| n.as_str() >= since)
+            .collect()
+    }
+
+    /// Whether something is new since the last round.
+    fn news(&self, since: &str) -> bool {
+        let Ok(files) = self.files(since) else {
+            return false;
+        };
+        let new = |(n, (size, _)): (&String, &(u64, _))| match self.far.get(n) {
+            Some(f) => !f.over && !f.waits() && f.at != Some(*size),
+            None => *size > 0,
+        };
+        !self.cut.is_empty()
+            || self
+                .touched(since)
+                .iter()
+                .any(|n| !self.far.get(n).is_some_and(Far::waits))
+            || files.iter().any(new)
+            || self
+                .far
+                .iter()
+                .any(|(n, f)| f.lost(files.contains_key(n)) && !f.waits())
+    }
+
+    /// How many recordings have a part that does not get through.
+    fn held(&self) -> usize {
+        self.far
+            .values()
+            .filter(|f| f.held.is_some() && !f.over)
+            .count()
+    }
+
+    /// Sends what did not arrive yet, and says how many rows that were.
+    fn round(&mut self, since: &str, ask: Ask) -> Result<u64, Fail> {
+        if !self.asked {
+            let (code, text) = ask(&format!("?from={since}"), None)?;
+            if code != 200 {
+                return Err(refused(code, &text).into());
+            }
+            let known: serde_json::Value = serde_json::from_str(&text)?;
+            for k in known.as_array().into_iter().flatten() {
+                let f = self
+                    .far
+                    .entry(k["name"].as_str().unwrap_or_default().into())
+                    .or_default();
+                f.lines = k["lines"].as_u64().unwrap_or(0);
+                f.ended = k["ended"].as_bool().unwrap_or(false);
+                f.at = None;
+                // Its file can be gone since a time when no recorder ran.
+                let arrived = k["updated_at"].as_str().and_then(|t| {
+                    OffsetDateTime::parse(t, &time::format_description::well_known::Rfc3339).ok()
+                });
+                f.changed = f.changed.or(arrived.map(SystemTime::from));
+            }
+            for name in std::mem::take(&mut self.stopped) {
+                if !self.far.get(&name).is_some_and(|f| f.ended) {
+                    self.cut.insert(name);
+                }
+            }
+            self.asked = true;
+            // It may be a newer one by now.
+            self.packs = self.packs.filter(|p| *p);
+        }
+        let mut sent = 0;
+        // Before anything of the file that is there now is sent.
+        for name in self.touched(since) {
+            let far = self.far.entry(name.clone()).or_default();
+            if far.waits() {
+                continue;
+            }
+            if !far.over {
+                match far.send(&name, GONE, &mut self.packs, ask)? {
+                    Took::Yes => far.over = true,
+                    Took::Another => return self.ask_again(&name, since, sent, ask),
+                    Took::Held => continue,
+                }
+            }
+            let path = self.folder.join(name);
+            names(&REPLACED).retain(|p| *p != path);
+        }
+        let files = self.files(since)?;
+        for (name, (_, changed)) in &files {
+            self.far.entry(name.clone()).or_default().changed = *changed;
+        }
+        // One part of each in turn: an agent that does very much does not hold back what the others did. First the ones
+        // that were cut off, then the ones that wait longest, and of those the newest.
+        let mut left: Vec<_> = files.iter().collect();
+        left.sort_by_key(|(n, f)| {
+            let served = self.far.get(*n).and_then(|f| f.served);
+            (!self.cut.contains(*n), served, std::cmp::Reverse(f.1))
+        });
+        let began = Instant::now();
+        self.more = false;
+        'time: while !left.is_empty() {
+            let mut more = vec![];
+            for (name, file) in left {
+                if sent > 0 && self.most.is_some_and(|m| began.elapsed() >= m) {
+                    self.more = true;
+                    break 'time;
+                }
+                let far = self.far.entry(name.clone()).or_default();
+                if far.over || far.at == Some(file.0) || far.waits() {
+                    continue;
+                }
+                let most = if self.packs == Some(false) || far.held.is_some() {
+                    // Of one that a proxy stopped, what comes before the reason may still get through.
+                    PART_PLAIN
+                } else {
+                    PART
+                };
+                let part = match next(&self.folder.join(name), far, most) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        // The others are still sent.
+                        if self.odd.insert(name.clone()) {
+                            eprintln!("{name}: not sent: {e}");
+                        }
+                        continue;
+                    }
+                };
+                if part.is_empty() {
+                    continue;
+                }
+                let before = far.lines;
+                match far.send(name, &part, &mut self.packs, ask)? {
+                    Took::Yes => {}
+                    Took::Another => return self.ask_again(name, since, sent, ask),
+                    Took::Held => continue,
+                }
+                far.served = Some(Instant::now());
+                sent += far.lines - before;
+                more.push((name, file));
+            }
+            left = more;
+            self.tell_cut(ask)?;
+        }
+        let mut clash = None;
+        for (name, far) in &mut self.far {
+            if far.lost(files.contains_key(name)) && !far.waits() {
+                match far.send(name, GONE, &mut self.packs, ask)? {
+                    Took::Yes => far.over = true,
+                    Took::Another => {
+                        clash = Some(name.clone());
+                        break;
+                    }
+                    Took::Held => {}
+                }
+            }
+        }
+        if let Some(name) = clash {
+            return self.ask_again(&name, since, sent, ask);
+        }
+        self.tell_cut(ask)?;
+        if !self.more {
+            self.cut.clear();
+        }
+        self.clash = false;
+        Ok(sent)
+    }
+
+    /// The server has another number of lines: what was on its way when the last one was stopped may have arrived after
+    /// all. Nothing is given up before the server took it.
+    fn ask_again(&mut self, name: &str, since: &str, sent: u64, ask: Ask) -> Result<u64, Fail> {
+        self.asked = false;
+        if std::mem::replace(&mut self.clash, true) {
+            return Err(format!("{name}: another one sends it too: asking again").into());
+        }
+        Ok(sent + self.round(since, ask)?)
+    }
+
+    /// Tells the server which of the recordings it has were cut off.
+    fn tell_cut(&mut self, ask: Ask) -> Result<(), Fail> {
+        let known = |n: &&String| self.far.get(*n).is_some_and(|f| f.lines > 0);
+        for name in self.cut.iter().filter(known).cloned().collect::<Vec<_>>() {
+            // One that was changed is marked as that already.
+            if !self.far[&name].over {
+                let (code, said) = ask(&format!("/{name}/cut"), Some(b"{}"))?;
+                if code != 200 {
+                    return Err(refused(code, &said).into());
+                }
+            }
+            self.cut.remove(&name);
+        }
+        Ok(())
+    }
+}
+
+impl Far {
+    /// Whether its file went away before its end. Old ones are deleted by the recorder itself.
+    fn lost(&self, there: bool) -> bool {
+        let fresh = |t: SystemTime| t.elapsed().is_ok_and(|e| e < DAY);
+        !there && !self.ended && !self.over && self.changed.is_some_and(fresh)
+    }
+
+    /// Whether it waits before its next part is tried again.
+    fn waits(&self) -> bool {
+        self.held.is_some_and(|(at, wait)| at.elapsed() < wait)
+    }
+
+    /// Sends as many of these lines as fit.
+    fn send(
+        &mut self,
+        name: &str,
+        part: &str,
+        packs: &mut Option<bool>,
+        ask: Ask,
+    ) -> Result<Took, Fail> {
+        let pack = part != GONE && *packs != Some(false);
+        let (part, body) = request(self.lines, part, pack)?;
+        let (code, text) = ask(&format!("/{name}"), Some(&body))?;
+        if pack && matches!(code, 200 | 409 | 422) {
+            *packs = Some(true);
+        }
+        match code {
+            // A server from before it could unpack takes this for broken JSON, which says nothing about the recording. It
+            // can also be put back to that later.
+            _ if pack && (matches!(code, 400 | 415) || code == 413 && packs.is_none()) => {
+                *packs = Some(false);
+                return self.send(name, part, packs, ask);
+            }
+            200 => {
+                let v: serde_json::Value = serde_json::from_str(&text)?;
+                self.lines += part.lines().count() as u64;
+                self.at = self.at.map(|a| a + part.len() as u64);
+                self.ended = v["ended"].as_bool().unwrap_or(false);
+            }
+            409 => return Ok(Took::Another),
+            // What is there now is no recording: the server marks it when it gets a line that follows nothing. Without
+            // this, one broken file would keep all the others back.
+            400 if part != GONE => return self.send(name, GONE, packs, ask),
+            413 | 422 => {
+                self.over = true;
+                names(&REFUSED).push(name.to_owned());
+                eprintln!(
+                    "{name}: {}",
+                    if code == 413 {
+                        "it is too long for the server, which has its beginning"
+                    } else {
+                        "it was changed on this computer. The server has it as it was"
+                    }
+                );
+            }
+            _ if on_the_way(code, &text) => {
+                // Only this part is known to be stopped. The other recordings go on, and this one is tried again later.
+                let wait = self.held.map_or(EVERY, |(_, w)| (w * 2).min(MOST_WAIT));
+                self.held = Some((Instant::now(), wait));
+                return Ok(Took::Held);
+            }
+            _ => return Err(refused(code, &text).into()),
+        }
+        self.held = None;
+        Ok(Took::Yes)
+    }
+}
+
+/// What packed bytes begin with. JSON never does.
+const GZIP: [u8; 2] = [0x1f, 0x8b];
+
+fn gzip(plain: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    z.write_all(plain)?;
+    z.finish()
+}
+
+/// As many of these lines as one request can hold, at least one, and that request.
+fn request(after: u64, mut part: &str, pack: bool) -> std::io::Result<(&str, Vec<u8>)> {
+    loop {
+        let first = part.find('\n').map_or(part.len(), |i| i + 1);
+        let plain = serde_json::json!({ "after": after, "lines": part }).to_string();
+        let (mut size, mut most) = (plain.len(), if pack { UNPACKED } else { REQUEST });
+        if size <= most || first == part.len() {
+            let body = if pack {
+                gzip(plain.as_bytes())?
+            } else {
+                plain.into_bytes()
+            };
+            (size, most) = (body.len(), REQUEST);
+            if size <= most || first == part.len() {
+                return Ok((part, body));
+            }
+        }
+        // A bit less than its share: some lines take more room than others.
+        let keep = part.floor_char_boundary(part.len() * most / size * 9 / 10);
+        part = &part[..part[..keep].rfind('\n').map_or(first, |i| i + 1)];
+    }
+}
+
+/// Recordings the server takes no more of, until the recorder began another one.
+static REFUSED: Mutex<Vec<String>> = Mutex::new(vec![]);
+/// Recordings whose file is no longer the one that was written, until the server knows.
+static REPLACED: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
+
+fn names<T>(of: &Mutex<Vec<T>>) -> std::sync::MutexGuard<'_, Vec<T>> {
+    of.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether the server takes no more of this one. Says so once.
+pub fn no_more(name: &str) -> bool {
+    let mut all = names(&REFUSED);
+    let at = all.iter().position(|n| n == name);
+    at.map(|i| all.swap_remove(i)).is_some()
+}
+
+/// Somebody put another file in the place of this recording, or deleted it.
+pub fn replaced(file: &Path) {
+    names(&REPLACED).push(file.to_owned());
+}
+
+/// The next whole lines of a file, or [`GONE`] when it is shorter than what was sent.
+fn next(path: &Path, far: &mut Far, most: u64) -> std::io::Result<String> {
+    let mut f = BufReader::new(safe::open(path)?);
+    let size = f.get_ref().metadata()?.len();
+    let mut line = Vec::new();
+    let at = match far.at {
+        Some(at) => at,
+        None => {
+            let mut at = 0;
+            for _ in 0..far.lines {
+                line.clear();
+                at += f.read_until(b'\n', &mut line)? as u64;
+                if line.last() != Some(&b'\n') {
+                    return Ok(GONE.into());
+                }
+            }
+            at
+        }
+    };
+    if at > size {
+        return Ok(GONE.into());
+    }
+    far.at = Some(at);
+    f.seek(SeekFrom::Start(at))?;
+    let mut part = Vec::new();
+    f.by_ref().take(most).read_to_end(&mut part)?;
+    if !part.contains(&b'\n') {
+        f.read_until(b'\n', &mut part)?;
+    }
+    // The end of a line that is still being written waits.
+    part.truncate(part.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1));
+    Ok(String::from_utf8(part).unwrap_or_else(|_| GONE.into()))
+}
+
+/// How the sending goes.
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct State {
+    /// When something was last sent, in seconds since 1970.
+    pub sent: Option<u64>,
+    /// Why the last try failed.
+    pub problem: Option<String>,
+}
+
+impl State {
+    pub fn read(folder: &Path) -> Self {
+        std::fs::read(folder.join(STATE))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// Keeps for `status` how a try went. Not being able to is no reason to stop sending.
+fn note(folder: &Path, problem: Option<&str>) {
+    let sent = match problem {
+        Some(_) => State::read(folder).sent,
+        None => Some(crate::hook::now() / 1_000_000_000),
+    };
+    let state = State {
+        sent,
+        problem: problem.map(str::to_owned),
+    };
+    if let Ok(b) = serde_json::to_vec(&state) {
+        let _ = std::fs::write(folder.join(STATE), b);
+    }
+}
+
+/// Sends beside the recording, until [`Sending::finish`].
+pub struct Sending {
+    stop: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+    /// How long a stop waits for the last lines.
+    most: Duration,
+}
+
+/// When this computer was started. Only known on Linux: elsewhere nobody is told that a recorder was stopped.
+fn booted() -> Option<SystemTime> {
+    let stat = std::fs::read_to_string("/proc/stat").ok()?;
+    let at = stat.lines().find_map(|l| l.strip_prefix("btime "))?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(at.trim().parse().ok()?))
+}
+
+/// Whether the computer itself is going down, which stops the recorder too.
+fn going_down() -> bool {
+    !cfg!(target_os = "linux")
+        || Command::new("systemctl")
+            .arg("is-system-running")
+            // It is not the service, and systemd would say so in the log.
+            .env_remove("NOTIFY_SOCKET")
+            .stderr(Stdio::null())
+            .output()
+            .is_ok_and(|o| o.stdout.starts_with(b"stopping"))
+}
+
+/// Looks for the server every time, so `connect` and `disconnect` work while it records. `always`: it is the recorder
+/// of the whole computer, which nobody stops while an agent works without a reason.
+pub fn start(folder: PathBuf, always: bool) -> Sending {
+    let stop = Arc::new(AtomicBool::new(false));
+    let asked = stop.clone();
+    let thread = std::thread::spawn(move || {
+        // The agent's own work goes first. On Linux this counts for this thread and the programs it starts.
+        #[cfg(target_os = "linux")]
+        // SAFETY: takes numbers only.
+        unsafe {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 5);
+        }
+        let (mut sender, mut to) = (Sender::new(folder.clone()), None);
+        let (mut last, mut wait) = (None::<Instant>, EVERY);
+        // At the start and once a day also when no agent works, so the server can tell a computer that is quiet from
+        // one whose recorder is gone. By the wall clock: a laptop sleeps most of the day.
+        let mut greeted = None::<SystemTime>;
+        // How many recordings the log says are held up, to say it once.
+        let mut told = 0;
+        loop {
+            // The last lines are written by now.
+            let ends = asked.load(Ordering::Acquire);
+            let server = Server::read(&folder);
+            if server != to {
+                (sender, wait, last) = (Sender::new(folder.clone()), EVERY, None);
+                greeted = None;
+                to.clone_from(&server);
+                if let Some(s) = server.as_ref().filter(|_| always && !ends) {
+                    sender.left(&s.since, booted());
+                }
+            }
+            if let Some(s) = server.as_ref().filter(|_| always && ends)
+                && !going_down()
+            {
+                sender.stopped(&s.since);
+            }
+            // Agents that start while much is waiting are not to wait for all of it.
+            sender.most = (!ends).then_some(EVERY);
+            let day = |g: SystemTime| g.elapsed().is_ok_and(|e| e < DAY);
+            let hello = always && !ends && !greeted.is_some_and(day);
+            if let Some(s) = &server
+                && (ends || last.is_none_or(|l| l.elapsed() >= wait))
+                && (hello || sender.news(&s.since))
+            {
+                sender.asked &= !hello;
+                let mut without_plan = false;
+                // A long recording takes many requests: `status` must not wait for the last one.
+                let mut ask = |p: &str, b: Option<&[u8]>| {
+                    // What was cut off by the stop goes first: begin again.
+                    if !ends && asked.load(Ordering::Acquire) {
+                        return Err("asked to stop".into());
+                    }
+                    let answer = s.ask(p, b);
+                    if b.is_some() && matches!(answer, Ok((200, _))) {
+                        note(&folder, None);
+                    }
+                    without_plan |= matches!(&answer, Ok((code, said)) if no_plan(*code, said));
+                    answer
+                };
+                match sender.round(&s.since, &mut ask) {
+                    Ok(_) => {
+                        wait = EVERY;
+                        greeted = Some(SystemTime::now());
+                        let many = sender.held();
+                        note(&folder, (many > 0).then(|| held(many)).as_deref());
+                        if many != told {
+                            told = many;
+                            if many > 0 {
+                                eprintln!("Not everything is sent to {}: {}", s.url, held(many));
+                            }
+                        }
+                    }
+                    Err(_) if !ends && asked.load(Ordering::Acquire) => {}
+                    Err(e) => {
+                        sender.more = false;
+                        note(&folder, Some(&e.to_string()));
+                        eprintln!("Not sent to {}: {e}", s.url);
+                        wait = (wait * 2).min(MOST_WAIT);
+                    }
+                }
+                if without_plan {
+                    // From here on it only asks, without a line of a recording, until the plan takes them again.
+                    sender = Sender::new(folder.clone());
+                    match s.starting_now() {
+                        Ok(new) => to = Some(new),
+                        Err(e) => eprintln!("{e}"),
+                    }
+                }
+                last = Some(Instant::now());
+            }
+            if ends {
+                return;
+            }
+            if std::mem::take(&mut sender.more) {
+                last = None;
+                continue;
+            }
+            for _ in 0..10 {
+                if !asked.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    });
+    Sending {
+        stop,
+        thread,
+        most: if always { STOPPING } else { Duration::MAX },
+    }
+}
+
+impl Sending {
+    /// Sends the last lines. The part that records all the time does not hold up a computer that shuts down: what is left
+    /// goes out when it starts again.
+    pub fn finish(self) {
+        self.stop.store(true, Ordering::Release);
+        let asked = Instant::now();
+        while !self.thread.is_finished() {
+            if asked.elapsed() >= self.most {
+                eprintln!("Not everything is sent yet. The rest follows at the next start");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_audit_core::store::Writer;
+    use agent_audit_core::{Act, Row};
+
+    fn row(t: u64) -> Row {
+        let act = Act::Read {
+            path: format!("/tmp/{t}"),
+        };
+        Row {
+            t,
+            pid: 1,
+            ppid: 0,
+            linked: false,
+            act,
+        }
+    }
+
+    /// What a request holds, unpacked.
+    fn plain(body: &[u8]) -> Vec<u8> {
+        if !body.starts_with(&GZIP) {
+            return body.to_vec();
+        }
+        let mut out = vec![];
+        flate2::read::GzDecoder::new(body)
+            .read_to_end(&mut out)
+            .unwrap();
+        out
+    }
+
+    fn b_lines(body: &[u8]) -> String {
+        let b: serde_json::Value = serde_json::from_slice(&plain(body)).unwrap_or_default();
+        b["lines"].as_str().unwrap_or_default().to_owned()
+    }
+
+    /// A server that keeps lines and compares nothing but their number.
+    #[derive(Default)]
+    struct Fake {
+        kept: BTreeMap<String, String>,
+        refuse: Option<u16>,
+        /// What it says with that.
+        said: String,
+        calls: usize,
+        /// It is from before a server could unpack.
+        old: bool,
+        /// How many requests came packed.
+        packed: usize,
+        cut: Vec<String>,
+        /// When the last lines came.
+        at: String,
+        /// Lines with this do not get past the proxy.
+        stops: Option<&'static str>,
+    }
+
+    impl Fake {
+        fn ask(&mut self, path: &str, body: Option<&[u8]>) -> Result<(u16, String), Fail> {
+            self.calls += 1;
+            if let Some(c) = self.refuse {
+                return if c == 0 {
+                    Err("offline".into())
+                } else {
+                    Ok((c, self.said.clone()))
+                };
+            }
+            let count = |s: &String| s.lines().count() as u64;
+            let Some(body) = body else {
+                let all: Vec<_> = self
+                    .kept
+                    .iter()
+                    .map(|(n, s)| serde_json::json!({ "name": n, "lines": count(s), "ended": s.contains("\"summary\""), "updated_at": self.at }))
+                    .collect();
+                return Ok((200, serde_json::json!(all).to_string()));
+            };
+            if let Some(name) = path[1..].strip_suffix("/cut") {
+                self.cut.push(name.to_owned());
+                return Ok((200, "{}".into()));
+            }
+            if self.stops.is_some_and(|w| b_lines(body).contains(w)) {
+                return Ok((403, "<html>Blocked</html>".into()));
+            }
+            if body.len() > 100 * 1024 {
+                return Ok((413, String::new()));
+            }
+            if body.starts_with(&GZIP) {
+                self.packed += 1;
+                if self.old {
+                    return Ok((400, String::new()));
+                }
+            }
+            let body = &*plain(body);
+            if b_lines(body).contains('\0') {
+                return Ok((400, String::new()));
+            }
+            if body.len() > 1 << 20 {
+                return Ok((413, String::new()));
+            }
+            let b: serde_json::Value = serde_json::from_slice(body)?;
+            let kept = self.kept.entry(path[1..].to_owned()).or_default();
+            if b["after"] != count(kept) {
+                return Ok((409, String::new()));
+            }
+            if b["lines"] == GONE {
+                return Ok((422, String::new()));
+            }
+            *kept += b["lines"].as_str().unwrap();
+            Ok((200, serde_json::json!({ "ended": false }).to_string()))
+        }
+    }
+
+    const NAME: &str = "2026-12-25T100000-x-1.jsonl";
+
+    fn round(s: &mut Sender, f: &mut Fake) -> Result<u64, Fail> {
+        s.round("2026-12-25", &mut |p, b| f.ask(p, b))
+    }
+
+    #[test]
+    fn a_file_full_of_nothing_does_not_keep_the_others_back() {
+        let d = tempfile::tempdir().unwrap();
+        let other = "2026-12-25T100001-x-1.jsonl";
+        std::fs::write(d.path().join(NAME), "a\n").unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        round(&mut s, &mut f).unwrap();
+        // Cut short, and then written on where the recorder was.
+        std::fs::write(d.path().join(NAME), "a\n\0\0\0b\n").unwrap();
+        std::fs::write(d.path().join(other), "c\n").unwrap();
+        round(&mut s, &mut f).unwrap();
+        assert!(s.far[NAME].over && no_more(NAME));
+        assert_eq!((&*f.kept[NAME], &*f.kept[other]), ("a\n", "c\n"));
+    }
+
+    #[test]
+    fn a_part_that_a_proxy_stops_does_not_keep_the_others_back() {
+        let d = tempfile::tempdir().unwrap();
+        let other = "2026-12-25T100001-x-1.jsonl";
+        let long = format!("{}\n", "x".repeat(1000)).repeat(200);
+        std::fs::write(d.path().join(NAME), &long).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        round(&mut s, &mut f).unwrap();
+        std::fs::write(d.path().join(NAME), format!("{long}odd\n")).unwrap();
+        std::fs::write(d.path().join(other), &long).unwrap();
+        f.stops = Some("odd");
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(f.kept[other], long);
+        assert_eq!(f.kept[NAME], long);
+        assert_eq!(s.held(), 1);
+        // It waits, and longer each time, while the others go on.
+        assert!(!s.news("2026-12-25"));
+        std::fs::write(d.path().join(other), format!("{long}more\n")).unwrap();
+        assert!(s.news("2026-12-25"));
+        round(&mut s, &mut f).unwrap();
+        assert!(f.kept[other].ends_with("more\n"));
+        let again = |s: &mut Sender| {
+            let (_, wait) = s.far[NAME].held.unwrap();
+            let ago = Instant::now().checked_sub(wait).unwrap();
+            s.far.get_mut(NAME).unwrap().held = Some((ago, wait));
+        };
+        again(&mut s);
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(s.far[NAME].held.unwrap().1, EVERY * 2);
+        // Once it gets through, the rest follows where it was.
+        f.stops = None;
+        again(&mut s);
+        assert!(s.news("2026-12-25"));
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(
+            (f.kept[NAME].clone(), s.held()),
+            (format!("{long}odd\n"), 0)
+        );
+    }
+
+    #[test]
+    fn a_forged_file_is_marked_and_none_of_its_lines_are_sent() {
+        for sent in [true, false] {
+            let d = tempfile::tempdir().unwrap();
+            let path = d.path().join(NAME);
+            let mut w = Writer::create(&path).unwrap();
+            w.put(row(1)).unwrap();
+            w.flush().unwrap();
+            let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+            if sent {
+                round(&mut s, &mut f).unwrap();
+            }
+            let was = f.kept.get(NAME).cloned().unwrap_or_default();
+            // A forger can make lines that follow.
+            std::fs::remove_file(&path).unwrap();
+            let mut forged = Writer::create(&path).unwrap();
+            forged.put(row(1)).unwrap();
+            forged.put(row(7)).unwrap();
+            forged.flush().unwrap();
+            assert!(!w.intact(&path) && forged.intact(&path));
+            replaced(&path);
+            assert!(s.news("2026-12-25"));
+            round(&mut s, &mut f).unwrap();
+            assert!(s.far[NAME].over && f.kept[NAME] == was);
+            assert!(!s.news("2026-12-25"));
+        }
+    }
+
+    #[test]
+    fn a_long_recording_arrives_whole_in_pieces_the_server_takes() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(NAME);
+        let mut w = Writer::create(&path).unwrap();
+        for t in 0..40 {
+            let args = vec!["\"\\\n".repeat(if t % 9 == 0 { 30_000 } else { 900 })];
+            let act = Act::Args { args };
+            w.put(Row { act, ..row(t) }).unwrap();
+        }
+        w.flush().unwrap();
+        for old in [true, false] {
+            let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+            f.old = old;
+            assert_eq!(round(&mut s, &mut f).unwrap(), 40);
+            assert_eq!(f.kept[NAME], std::fs::read_to_string(&path).unwrap());
+            assert!((f.calls > 3 || !old) && !s.far[NAME].over);
+        }
+    }
+
+    #[test]
+    fn status_can_say_since_when_nothing_arrives() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(State::read(d.path()), State::default());
+        note(d.path(), None);
+        let ok = State::read(d.path());
+        assert!(ok.sent.is_some() && ok.problem.is_none());
+        note(d.path(), Some("offline"));
+        let bad = State::read(d.path());
+        assert_eq!(
+            (bad.sent, bad.problem.as_deref()),
+            (ok.sent, Some("offline"))
+        );
+    }
+
+    #[test]
+    fn each_line_is_sent_once_also_after_a_restart_and_after_being_offline() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(NAME);
+        let mut w = Writer::create(&path).unwrap();
+        std::fs::write(d.path().join("2026-12-24T100000-x-1.jsonl"), "old\n").unwrap();
+        std::fs::write(d.path().join("server.conf"), "x\n").unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        assert!(!s.news("2026-12-25"));
+        w.put(row(1)).unwrap();
+        w.put(row(2)).unwrap();
+        w.flush().unwrap();
+        assert!(s.news("2026-12-25"));
+        assert_eq!(round(&mut s, &mut f).unwrap(), 2);
+        assert!(!s.news("2026-12-25"));
+
+        f.refuse = Some(0);
+        w.put(row(3)).unwrap();
+        w.flush().unwrap();
+        assert!(round(&mut s, &mut f).is_err() && s.news("2026-12-25"));
+        f.refuse = Some(401);
+        let e = round(&mut s, &mut f).unwrap_err().to_string();
+        assert!(e.contains("connect it again"), "{e}");
+        f.refuse = None;
+        // Half a line waits for its other half.
+        let mut half = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        half.write_all(b"{\"n\":").unwrap();
+        let mut again = Sender::new(d.path().into());
+        assert_eq!(round(&mut again, &mut f).unwrap(), 1);
+        // The first one does not know that, asks, and has nothing to add.
+        assert_eq!(round(&mut s, &mut f).unwrap(), 0);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(f.kept[NAME], text.strip_suffix("{\"n\":").unwrap());
+        assert_eq!(f.kept.len(), 1);
+    }
+
+    #[test]
+    fn a_busy_agent_does_not_hold_back_the_others() {
+        let d = tempfile::tempdir().unwrap();
+        let long = noise(12_000);
+        std::fs::write(d.path().join(NAME), &long).unwrap();
+        std::fs::write(d.path().join("2026-12-25T100001-x-1.jsonl"), "one\n").unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let mut order = vec![];
+        s.round("2026-12-25", &mut |p, b| {
+            order.push(p.to_owned());
+            f.ask(p, b)
+        })
+        .unwrap();
+        let early = order[1..3].iter().any(|o| o.contains("100001"));
+        assert!(early && order.len() > 5, "{order:?}");
+        assert_eq!(f.kept[NAME], long);
+    }
+
+    #[test]
+    fn a_new_recording_does_not_wait_for_all_that_was_left() {
+        let d = tempfile::tempdir().unwrap();
+        let long = noise(12_000);
+        std::fs::write(d.path().join(NAME), &long).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        s.most = Some(Duration::ZERO);
+        round(&mut s, &mut f).unwrap();
+        assert!(s.more && f.kept[NAME].len() < long.len());
+        // An agent starts now.
+        let new = "2026-12-25T100001-x-1.jsonl";
+        std::fs::write(d.path().join(new), "one\n").unwrap();
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(f.kept[new], "one\n");
+        while std::mem::take(&mut s.more) {
+            round(&mut s, &mut f).unwrap();
+        }
+        assert_eq!(f.kept[NAME], long);
+    }
+
+    /// Lines that hardly pack, so that a long recording takes many requests.
+    fn noise(lines: usize) -> String {
+        (0..lines)
+            .map(|n| agent_audit_core::store::sha256(n.to_string()) + "\n")
+            .collect()
+    }
+
+    #[test]
+    fn a_long_recording_goes_packed_in_few_requests() {
+        let d = tempfile::tempdir().unwrap();
+        let text = format!("{}\n", "x".repeat(99)).repeat(30_000);
+        std::fs::write(d.path().join(NAME), &text).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        assert_eq!(round(&mut s, &mut f).unwrap(), 30_000);
+        assert!(f.kept[NAME] == text);
+        // One that asks how far it got, and 3 MB.
+        assert!(f.calls <= 5 && f.packed == f.calls - 1, "{}", f.calls);
+    }
+
+    #[test]
+    fn a_server_that_does_not_unpack_gets_the_same_as_before() {
+        let d = tempfile::tempdir().unwrap();
+        let text = noise(6_000);
+        std::fs::write(d.path().join(NAME), &text).unwrap();
+        let mut f = Fake {
+            old: true,
+            ..Fake::default()
+        };
+        let mut s = Sender::new(d.path().into());
+        assert_eq!(round(&mut s, &mut f).unwrap(), 6_000);
+        assert!(f.kept[NAME] == text && !s.far[NAME].over);
+        // It is asked once, and again on the next day: it may be a newer one.
+        assert_eq!(f.packed, 1);
+        f.old = false;
+        s.asked = false;
+        std::fs::write(d.path().join(NAME), text.clone() + "z\n").unwrap();
+        round(&mut s, &mut f).unwrap();
+        assert_eq!((f.packed, s.packs), (2, Some(true)));
+        // The server is put back to the older one.
+        f.old = true;
+        std::fs::write(d.path().join(NAME), text.clone() + "z\ny\n").unwrap();
+        round(&mut s, &mut f).unwrap();
+        assert!(f.kept[NAME] == text + "z\ny\n" && !s.far[NAME].over);
+    }
+
+    #[test]
+    fn a_request_holds_whole_lines_and_no_more_than_the_server_takes() {
+        let long = "\"".repeat(150_000) + "\n";
+        for (text, pack) in [
+            (noise(20_000), true),
+            (noise(20_000), false),
+            ("\"\\\n".repeat(400_000), true),
+            ("\u{e9}\n".repeat(100_000), false),
+            (long.clone() + "b\n", false),
+        ] {
+            let (part, body) = request(7, &text, pack).unwrap();
+            assert!(text.starts_with(part) && part.ends_with('\n'));
+            assert_eq!(b_lines(&body), part);
+            if part == long {
+                // One line too long is still sent, alone: the server says that it is.
+                continue;
+            }
+            assert!(body.len() <= REQUEST && plain(&body).len() <= UNPACKED);
+            assert!(body.len() > REQUEST / 2 || plain(&body).len() > UNPACKED / 2);
+        }
+    }
+
+    #[test]
+    fn a_long_recording_goes_in_parts() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(NAME);
+        let text = noise(12_000) + &"y".repeat(80_000) + "\n";
+        std::fs::write(&path, &text).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        assert_eq!(round(&mut s, &mut f).unwrap(), 12_001);
+        assert!(f.kept[NAME] == text && f.calls > 3);
+    }
+
+    #[test]
+    fn a_recording_that_was_cut_or_deleted_is_told_to_the_server_once() {
+        for how in ["cut", "gone", "cut before a restart"] {
+            let d = tempfile::tempdir().unwrap();
+            let path = d.path().join(NAME);
+            std::fs::write(&path, "a\nb\n").unwrap();
+            let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+            round(&mut s, &mut f).unwrap();
+            if how == "gone" {
+                std::fs::remove_file(&path).unwrap();
+            } else {
+                std::fs::write(&path, "a\n").unwrap();
+            }
+            if how.ends_with("restart") {
+                s = Sender::new(d.path().into());
+            }
+            assert!(s.news("2026-12-25"), "{how}");
+            let before = f.calls;
+            round(&mut s, &mut f).unwrap();
+            assert!(f.calls > before && s.far[NAME].over, "{how}");
+            assert!(!s.news("2026-12-25"));
+            assert_eq!(f.kept[NAME], "a\nb\n");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recorder_that_was_stopped_while_the_agent_worked_is_told_to_the_server_once() {
+        let d = tempfile::tempdir().unwrap();
+        let write = |name: &str| {
+            let mut w = Writer::create(&d.path().join(name)).unwrap();
+            w.put(row(1)).unwrap();
+            w.flush().unwrap();
+            w
+        };
+        let (killed, stopped, whole, running) = (
+            "2026-12-25T100000-killed-1.jsonl",
+            "2026-12-25T100001-stopped-1.jsonl",
+            "2026-12-25T100002-whole-1.jsonl",
+            "2026-12-25T100003-running-1.jsonl",
+        );
+        drop(write(killed));
+        write(stopped).finish(2).unwrap();
+        write(whole).finish(0).unwrap();
+        let _w = write(running);
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        let ago = |s| Some(SystemTime::now() - Duration::from_secs(s));
+        // The computer went down after it, or nobody knows.
+        s.left("2026-12-25", ago(0).map(|t| t + Duration::from_secs(60)));
+        s.left("2026-12-25", None);
+        assert!(s.cut.is_empty());
+        s.left("2026-12-25", ago(60));
+        round(&mut s, &mut f).unwrap();
+        // The one before may have been stopped before it could say so.
+        assert_eq!(f.cut, [killed, stopped]);
+        let mut again = Sender::new(d.path().into());
+        again.left("2026-12-25", ago(60));
+        round(&mut again, &mut f).unwrap();
+        assert_eq!(f.cut, [killed, stopped, killed]);
+        f.cut = vec![killed.into()];
+        s.stopped("2026-12-25");
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(f.cut, [killed, stopped]);
+        assert!(!s.news("2026-12-25"));
+    }
+
+    #[test]
+    fn what_was_cut_off_is_told_before_the_rest_of_what_waits() {
+        let d = tempfile::tempdir().unwrap();
+        let cut = "2026-12-25T100001-x-1.jsonl";
+        let long = noise(6_000);
+        std::fs::write(d.path().join(NAME), &long).unwrap();
+        std::fs::write(d.path().join(cut), &long).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        s.cut.insert(cut.into());
+        // There is time for the list, one part of each and one word more.
+        let mut calls = 0;
+        let r = s.round("2026-12-25", &mut |p, b| {
+            calls += 1;
+            if calls > 4 {
+                return Err("no more time".into());
+            }
+            f.ask(p, b)
+        });
+        assert!(r.is_err());
+        assert_eq!(f.cut, [cut]);
+        // The rest goes on where it was, and the word is said once.
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(
+            (&f.kept[NAME], &f.kept[cut], f.cut.len()),
+            (&long, &long, 1)
+        );
+    }
+
+    #[test]
+    fn a_stop_does_not_wait_for_a_server_that_takes_long() {
+        let hold = Arc::new(AtomicBool::new(false));
+        let held = hold.clone();
+        let sending = Sending {
+            stop: Arc::default(),
+            thread: std::thread::spawn(move || {
+                while !held.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }),
+            most: Duration::from_millis(50),
+        };
+        let t = Instant::now();
+        sending.finish();
+        assert!(t.elapsed() < Duration::from_secs(5));
+        hold.store(true, Ordering::Release);
+    }
+
+    #[test]
+    fn only_a_safe_address_is_taken() {
+        for good in [
+            "https://api.example.com",
+            "https://h:8443/x",
+            "http://127.0.0.1:80",
+        ] {
+            assert!(good_url(good), "{good}");
+        }
+        for bad in [
+            "http://api.example.com",
+            "https://a b",
+            "https://a\"\nx",
+            "file:///etc/passwd",
+            "http://127.0.0.1.evil.test",
+        ] {
+            assert!(!good_url(bad), "{bad}");
+        }
+        assert!(refused(403, "plan-feature").contains("plan") && refused(500, "").contains("500"));
+        assert!(refused(403, "<html>").contains("proxy"));
+        let ours = refused(403, r#"{"type":"urn:locksmith:problem:forbidden"}"#);
+        assert!(ours.ends_with("answered 403"), "{ours}");
+    }
+
+    /// Answers one request, and says whether it had something with it.
+    fn one(listener: &std::net::TcpListener, fake: &mut Fake) -> bool {
+        let (mut c, _) = listener.accept().unwrap();
+        let mut r = BufReader::new(c.try_clone().unwrap());
+        let (mut head, mut size) = (String::new(), 0);
+        loop {
+            let mut l = String::new();
+            r.read_line(&mut l).unwrap();
+            if let Some(n) = l.to_lowercase().strip_prefix("content-length:") {
+                size = n.trim().parse().unwrap();
+            }
+            head += &l;
+            if l.trim().is_empty() {
+                break;
+            }
+        }
+        // Every server takes the token from either.
+        assert!(
+            head.contains("\r\nAuthorization: Bearer lsrec_abc"),
+            "{head}"
+        );
+        assert!(
+            head.contains("\r\nX-Locksmith-Authorization: Bearer lsrec_abc"),
+            "{head}"
+        );
+        let mut body = vec![0; size];
+        r.read_exact(&mut body).unwrap();
+        let packed = head.contains("\r\nContent-Encoding: gzip\r\n");
+        assert_eq!(packed, body.starts_with(&GZIP), "{head}");
+        let hash = agent_audit_core::store::sha256(&body);
+        assert!(
+            body.is_empty() || head.contains(&format!("x-amz-content-sha256: {hash}")),
+            "{head}"
+        );
+        let path = head.split(' ').nth(1).unwrap();
+        let path = path.strip_prefix("/v1/recorder/recordings").unwrap();
+        let (code, text) = fake
+            .ask(path, (!body.is_empty()).then_some(body.as_slice()))
+            .unwrap();
+        write!(
+            c,
+            "HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+            text.len()
+        )
+        .unwrap();
+        !body.is_empty()
+    }
+
+    #[test]
+    fn what_an_agent_did_while_the_plan_had_no_recordings_is_never_sent() {
+        let d = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let first = Server::write(d.path(), &url, "lsrec_abc").unwrap();
+        let then = format!("{}-x.jsonl", name_now());
+        std::fs::write(d.path().join(&then), "a\n").unwrap();
+        // Another 403 changes nothing.
+        assert!(!no_plan(403, "") && !no_plan(500, "plan-feature"));
+        std::thread::sleep(Duration::from_millis(1100));
+        let sending = start(d.path().into(), false);
+        let mut fake = Fake {
+            refuse: Some(403),
+            said: r#"{"type":"plan-feature"}"#.into(),
+            ..Fake::default()
+        };
+        assert!(!one(&listener, &mut fake), "a line was sent");
+        let until = Instant::now() + Duration::from_secs(10);
+        let now = loop {
+            match Server::read(d.path()) {
+                Some(s) if s.since > first.since => break s,
+                _ => assert!(Instant::now() < until, "it is still sent"),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(now.since > then);
+        // The next one is asked for, too, and nothing of it is sent before the server takes it.
+        let next = format!("{}-x.jsonl", name_now());
+        std::fs::write(d.path().join(&next), "b\n").unwrap();
+        fake.refuse = None;
+        assert!(!one(&listener, &mut fake));
+        assert!(one(&listener, &mut fake));
+        sending.finish();
+        assert_eq!(
+            fake.kept.into_iter().collect::<Vec<_>>(),
+            [(next, "b\n".into())]
+        );
+    }
+
+    #[test]
+    fn what_comes_before_a_stopped_line_still_gets_through() {
+        let d = tempfile::tempdir().unwrap();
+        let before = noise(3_000);
+        std::fs::write(d.path().join(NAME), format!("{before}odd\n")).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        f.stops = Some("odd");
+        for _ in 0..8 {
+            round(&mut s, &mut f).unwrap();
+            if let Some(h) = &mut s.far.get_mut(NAME).unwrap().held {
+                h.1 = Duration::ZERO;
+            }
+        }
+        // All but less than one small part.
+        assert!(before.starts_with(&f.kept[NAME]));
+        assert!(before.len() - f.kept[NAME].len() < PART_PLAIN as usize);
+        assert_eq!(s.held(), 1);
+    }
+
+    #[test]
+    fn status_says_that_a_proxy_stops_a_recording() {
+        let d = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        Server::write(d.path(), &url, "lsrec_abc").unwrap();
+        std::fs::write(d.path().join("9999-x.jsonl"), "odd\n").unwrap();
+        std::fs::write(d.path().join("9999-y.jsonl"), "a\n").unwrap();
+        let sending = start(d.path().into(), false);
+        let mut fake = Fake {
+            stops: Some("odd"),
+            ..Fake::default()
+        };
+        // What it has, and one part of each.
+        for _ in 0..3 {
+            one(&listener, &mut fake);
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        let said = loop {
+            if let Some(p) = State::read(d.path()).problem {
+                break p;
+            }
+            assert!(Instant::now() < until, "nothing is said");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(said.starts_with("1 recording is not complete") && said.contains("proxy"));
+        assert!(State::read(d.path()).sent.is_some());
+        assert_eq!(fake.kept.into_keys().collect::<Vec<_>>(), ["9999-y.jsonl"]);
+        // It answers nothing more, so the stop does not wait for it.
+        drop(listener);
+        sending.finish();
+    }
+
+    #[test]
+    fn a_deleted_recording_is_told_later_when_a_proxy_stops_that_too() {
+        for replaced_too in [false, true] {
+            let d = tempfile::tempdir().unwrap();
+            let path = d.path().join(NAME);
+            std::fs::write(&path, "a\n").unwrap();
+            let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+            round(&mut s, &mut f).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            if replaced_too {
+                std::fs::write(&path, "forged\n").unwrap();
+                replaced(&path);
+            }
+            f.stops = Some("\"gap\"");
+            round(&mut s, &mut f).unwrap();
+            assert!(!s.far[NAME].over && s.held() == 1 && !s.news("2026-12-25"));
+            f.stops = None;
+            s.far.get_mut(NAME).unwrap().held = Some((Instant::now(), Duration::ZERO));
+            assert!(s.news("2026-12-25"));
+            round(&mut s, &mut f).unwrap();
+            assert!(s.far[NAME].over && s.held() == 0);
+            assert_eq!(f.kept[NAME], "a\n");
+        }
+    }
+
+    #[test]
+    fn it_sends_beside_the_recording_with_the_token_and_the_last_lines_at_the_end() {
+        let d = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let serve = std::thread::spawn(move || {
+            let mut fake = Fake::default();
+            while fake.calls < 3 {
+                one(&listener, &mut fake);
+            }
+            fake
+        });
+        assert!(Server::read(d.path()).is_none());
+        let server = Server::write(d.path(), &url, "lsrec_abc").unwrap();
+        assert_eq!(Server::read(d.path()), Some(server));
+        let s = start(d.path().into(), false);
+        let name = "9999-x.jsonl";
+        std::fs::write(d.path().join(name), "a\n").unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        std::fs::write(d.path().join(name), "a\nb\n").unwrap();
+        s.finish();
+        assert_eq!(serve.join().unwrap().kept[name], "a\nb\n");
+        // Nobody answers there any more.
+        let s = Server::read(d.path()).unwrap();
+        assert!(s.ask("", None).is_err());
+    }
+
+    #[test]
+    fn a_recording_that_went_away_while_no_recorder_ran_is_told() {
+        let d = tempfile::tempdir().unwrap();
+        for (at, told) in [
+            (OffsetDateTime::now_utc(), true),
+            (
+                OffsetDateTime::now_utc() - Duration::from_secs(90_000),
+                false,
+            ),
+        ] {
+            let mut f = Fake::default();
+            f.kept.insert(NAME.into(), "a\nb\n".into());
+            f.at = at
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap();
+            let mut s = Sender::new(d.path().into());
+            // Something else to send, or nobody asks.
+            std::fs::write(d.path().join("2026-12-25T200000-y-1.jsonl"), "a\n").unwrap();
+            round(&mut s, &mut f).unwrap();
+            assert_eq!(s.far[NAME].over, told);
+        }
+    }
+
+    #[test]
+    fn a_change_is_not_forgotten_when_the_server_is_further_than_we_thought() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(NAME);
+        std::fs::write(&path, "a\nb\n").unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        round(&mut s, &mut f).unwrap();
+        // The last part arrived, and its answer did not.
+        s.far.get_mut(NAME).unwrap().lines = 1;
+        replaced(&path);
+        round(&mut s, &mut f).unwrap();
+        assert!(s.far[NAME].over && s.far[NAME].lines == 2);
+        assert!(s.touched("2026-12-25").is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn odd_things_in_the_folder_do_not_keep_the_others_back() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |n: &str| d.path().join(n);
+        std::fs::create_dir(at("2026-12-25T100000-dir-1.jsonl")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", at("2026-12-25T100000-link-1.jsonl")).unwrap();
+        let pipe = std::process::Command::new("mkfifo")
+            .arg(at("2026-12-25T100000-pipe-1.jsonl"))
+            .status();
+        assert!(pipe.unwrap().success());
+        for n in [
+            "2026-12-25T1 x.jsonl",
+            "zzz.jsonl",
+            &format!("2026-12-25{}.jsonl", "x".repeat(150)),
+        ] {
+            std::fs::write(at(n), "x\n").unwrap();
+        }
+        std::fs::write(at(NAME), "a\n").unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(f.kept.keys().collect::<Vec<_>>(), [NAME]);
+        assert!(!s.news("2026-12-25"));
+    }
+}

@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "services/*", "tests/e2e"]
-# Tauri app: own lockfile, keeps webkit/gtk out of the core build.
-exclude = ["apps/desktop/src-tauri"]
+# Tauri app: own lockfile, keeps webkit/gtk out of the core build. Agent Audit: the same for clang and libbpf.
+exclude = ["apps/desktop/src-tauri", "agent-audit"]
 
 [workspace.package]
 edition = "2024"

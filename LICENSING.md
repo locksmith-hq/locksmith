@@ -7,6 +7,7 @@
 | Deployment files: Docker images, Compose and the Helm chart (`infra/`) | AGPL-3.0-only ([LICENSE](LICENSE)) |
 | Libraries, CLI, connectors, SDKs, integrations (`crates/` other than `ls-service` and `ls-redis`, `packages/`, `integrations/`) | Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)) |
 | Desktop app and docs site (`apps/desktop`, `apps/docs`) | Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)) |
+| Agent Audit, the recorder of what agents do on a computer (`agent-audit/`) | Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)), except its Linux kernel program (`agent-audit/crates/locksmith-agent-audit/bpf/`): GPL-2.0 ([its licence](agent-audit/crates/locksmith-agent-audit/bpf/LICENSE)), which Linux requires for the functions it uses |
 | Design system: the `@locksmith-hq/ui` kit, its docs and its MCP server (`design-system/`) | Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)) |
 | Third-party components | Their own licenses ([THIRD_PARTY.md](THIRD_PARTY.md)) |
 

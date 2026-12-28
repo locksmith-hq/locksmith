@@ -1,0 +1,33 @@
+[package]
+name = "locksmith-agent-audit"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Records what AI agents do on a computer: every program, file and connection, with administrator rights."
+
+[lints]
+workspace = true
+
+[dependencies]
+agent-audit-core = { workspace = true }
+# Packs what is sent. The same inflate code that agent-audit-core has already.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+time = { version = "0.3", default-features = false, features = ["std", "formatting", "parsing"] }
+zeroize = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+aya = { version = "0.14", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+ferrisetw = "1.2"
+windows-service = "0.8"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_Etw", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Time", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3"

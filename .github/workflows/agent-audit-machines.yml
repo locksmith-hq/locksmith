@@ -1,0 +1,90 @@
+name: agent-audit-machines
+
+# Agent Audit on whole computers of GitHub (free on a public repository), with administrator rights:
+# - a pretend agent does 26 to 35 different things, and the recording must have each;
+# - five real agents do a developer's work at the same time, and what the model asked for, what the agents wrote down and
+#   what the recording has are compared, in each state the computer can be in (agent-audit/tests/real-agents).
+# The checks that need no administrator are in ci.yml (`agent-audit`).
+on:
+  pull_request:
+    paths:
+      - agent-audit/**
+      - crates/ls-redact/**
+      - crates/ls-secret-files/**
+      - .github/workflows/agent-audit-machines.yml
+  push:
+    branches: [main]
+    paths:
+      - agent-audit/**
+      - crates/ls-redact/**
+      - crates/ls-secret-files/**
+      - .github/workflows/agent-audit-machines.yml
+  # Agents change every week: with their newest versions.
+  schedule:
+    - cron: "40 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: agent-audit-machines-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  record:
+    strategy:
+      # Each system reports for itself.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15, macos-15-intel, macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    # A small Intel Mac is minutes behind with its events when six agents work at once, in each of eight states.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: bash scripts/apt-install.sh libbpf-dev clang
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: agent-audit -> target
+      - run: cargo build --release --locked
+        working-directory: agent-audit
+      # What fails becomes an annotation: job logs cannot be read by everybody who works on this.
+      - name: Record a pretend agent (Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: sudo -E agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/linux.sh
+      - name: Record a pretend agent (Windows)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/windows.sh
+      - name: Record a pretend agent (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos.sh
+      - name: The always-on recorder, turned on and off (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos-service.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: ${{ !cancelled() }}
+        with:
+          node-version-file: .nvmrc
+      - name: Real agents do a developer's work
+        if: ${{ !cancelled() }}
+        env:
+          NEWEST: ${{ github.event_name == 'schedule' }}
+        run: agent-audit/tests/machine/annotate.sh agent-audit/tests/real-agents/day.sh
+      - if: ${{ !cancelled() }}
+        run: cargo test --workspace --locked
+        working-directory: agent-audit
+      # Reading with the rights of another account needs an administrator. On Linux check.sh runs all tests as one.
+      - if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER="sudo -E" CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="sudo -E"
+          cargo test --locked -p locksmith-agent-audit --lib safe::
+        working-directory: agent-audit

@@ -113,6 +113,11 @@ desktop-test:
     cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
     cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 
+# Agent Audit (agent-audit/), a workspace of its own: format, lints for Linux, macOS and Windows, licences, tests and the
+# 85% coverage. On Linux it needs clang and libbpf-dev. It needs no administrator rights: agent-audit/README.md has those tests.
+agent-audit:
+    agent-audit/check.sh
+
 # Build every app for the host OS (web console + desktop binary); each change's Local verification runs it.
 apps-build: desktop-test
     npm run build

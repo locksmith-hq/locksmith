@@ -5,7 +5,7 @@ use crate::hook::now;
 use crate::record::{Found, Origin, Sink, What};
 use agent_audit_core::Act;
 use agent_audit_core::agents::Agents;
-use agent_audit_core::follow::{Follow, Out};
+use agent_audit_core::follow::{Follow, Missing, Out};
 use agent_audit_core::wire::Piece;
 use std::collections::{BTreeMap, HashSet};
 use std::net::IpAddr;
@@ -181,7 +181,8 @@ pub fn record(
         What::Every => None,
     };
     let (mut waiting, mut pieces) = (BTreeMap::new(), Vec::new());
-    let (mut n, mut left, mut looked, mut missing) = (0u64, None::<Instant>, now(), HashSet::new());
+    let (mut n, mut left, mut looked, mut missing) =
+        (0u64, None::<Instant>, now(), Missing::default());
     let mut next = Instant::now();
     let mut told = p.mark.map_or(
         Until::Guess(Behind {
@@ -274,8 +275,7 @@ pub fn record(
             };
             let ended = matches!(act, Act::End { .. });
             if let Act::Start { child } = act {
-                // The one that was missing had the same number.
-                missing.remove(&child);
+                missing.started(child);
             }
             sink.handled = t;
             put(f.see(t, pid, ppid, act), sink);
@@ -288,17 +288,16 @@ pub fn record(
         }
         sink.handled = until.min(now());
         if until > looked && now() > looked + 5_000_000_000 {
-            // Missing twice, and all is told from before it was missed first: its end is not only late, it was lost.
+            // All is told from before the last look.
             let waits: HashSet<u32> = waiting.values().map(Told::pid).collect();
             let gone: HashSet<u32> = f
                 .members()
                 .into_iter()
                 .filter(|m| !waits.contains(m) && !(p.exists)(*m))
                 .collect();
-            for g in gone.intersection(&missing) {
-                put(f.gone(*g), sink);
+            for g in missing.again(gone) {
+                put(f.gone(g), sink);
             }
-            missing = gone;
             looked = now();
         }
         sink.flush()?;

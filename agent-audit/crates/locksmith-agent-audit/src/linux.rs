@@ -7,6 +7,7 @@ use crate::safe;
 mod unix;
 use agent_audit_core::Act;
 use agent_audit_core::agents::{Agents, NAME_MAX};
+use agent_audit_core::follow::Missing;
 use agent_audit_core::linux::{Decoder, Kind, Mounts, Out, parse, piece};
 use aya::maps::{Array, HashMap as KernelMap, MapData, RingBuf};
 use aya::programs::uprobe::{UProbeAttachLocation, UProbeLinkId, UProbeScope};
@@ -343,6 +344,7 @@ struct Trees {
     kernel: KernelMap<MapData, u32, u32>,
     /// Agent -> its processes, as the events tell.
     alive: HashMap<u32, HashSet<u32>>,
+    missing: Missing,
 }
 
 impl Trees {
@@ -352,16 +354,17 @@ impl Trees {
         Ok(())
     }
 
-    /// Processes that ended without a word (their event was lost).
+    /// Processes that ended without a word (their event was lost). Call it when nothing more waits in the kernel.
     fn tidy(&mut self) {
+        let there = |p: &u32| Path::new(&format!("/proc/{p}")).exists();
+        let all = self.alive.values().flatten().copied();
+        let lost = self.missing.again(all.filter(|p| !there(p)).collect());
         for (root, pids) in &mut self.alive {
-            pids.retain(|p| {
-                let there = std::path::Path::new(&format!("/proc/{p}")).exists();
-                if !there && self.kernel.get(p, 0).is_ok_and(|r| r == *root) {
+            for p in lost.iter().filter(|p| pids.remove(p)) {
+                if self.kernel.get(p, 0).is_ok_and(|r| r == *root) {
                     let _ = self.kernel.remove(p);
                 }
-                there
-            });
+            }
         }
     }
 }
@@ -662,6 +665,7 @@ pub fn record(
     let mut trees = Trees {
         kernel: KernelMap::try_from(k.take_map("tracked").ok_or_else(missing)?)?,
         alive: HashMap::new(),
+        missing: Missing::default(),
     };
 
     let table =
@@ -771,7 +775,8 @@ pub fn record(
                         sealing.look(&mut k, pid, &r.act);
                         match &mut r.act {
                             Act::Start { child } => {
-                                _ = trees.alive.entry(root).or_default().insert(*child)
+                                trees.missing.started(*child);
+                                trees.alive.entry(root).or_default().insert(*child);
                             }
                             Act::PickedUp {
                                 program, followed, ..

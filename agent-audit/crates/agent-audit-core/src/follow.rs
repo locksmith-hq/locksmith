@@ -48,6 +48,25 @@ fn is_hook(args: &[String]) -> bool {
     args.first().is_some_and(ours) && args.get(1).is_some_and(|a| a == "hook")
 }
 
+/// Programs that are not there any more although nobody told of their end. It can be on its way, with what they did last,
+/// so one is only given up when it was missing before too, and all that was told meanwhile was handled.
+#[derive(Default)]
+pub struct Missing(HashSet<u32>);
+
+impl Missing {
+    /// Of those that are missing now, the ones to give up. Call it only when everything from before the last call is handled.
+    pub fn again(&mut self, now: HashSet<u32>) -> Vec<u32> {
+        let twice = now.intersection(&self.0).copied().collect();
+        self.0 = now;
+        twice
+    }
+
+    /// A program started with this number, which is not the one that was missing.
+    pub fn started(&mut self, pid: u32) {
+        self.0.remove(&pid);
+    }
+}
+
 pub struct Follow {
     agents: Agents,
     /// Follow agents as they start (always-on), or only the process `adopt` names.
@@ -403,6 +422,20 @@ mod tests {
     }
     fn watching() -> Follow {
         Follow::new(Agents::new(&[]), true, 99)
+    }
+
+    #[test]
+    fn a_program_is_given_up_when_it_is_missing_twice() {
+        let mut m = Missing::default();
+        assert!(
+            m.again([5, 6, 7].into()).is_empty(),
+            "its end can be on its way"
+        );
+        // The end of 5 was told meanwhile, and 6 is another program now.
+        m.started(6);
+        assert_eq!(m.again([6, 7].into()), [7]);
+        assert_eq!(m.again([6].into()), [6]);
+        assert!(m.again([].into()).is_empty() && m.again([6].into()).is_empty());
     }
 
     #[test]

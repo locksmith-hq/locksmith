@@ -19,7 +19,8 @@ class Recorder:
             ask = "Get-CimInstance Win32_Process -Filter \"Name='locksmith-agent-audit.exe'\" | Where-Object { $_.CommandLine -match ' watch' } | ForEach-Object ProcessId"
             out = subprocess.run(["powershell", "-NoProfile", "-Command", ask], capture_output=True, encoding="utf-8").stdout
         else:
-            out = subprocess.run(["pgrep", "-f", r"^\S*locksmith-agent-audit watch"], capture_output=True, encoding="utf-8").stdout
+            # A Mac tells only an administrator with which words another user's program was started.
+            out = subprocess.run([*self.admin, "pgrep", "-f", r"^\S*locksmith-agent-audit watch"], capture_output=True, encoding="utf-8").stdout
         return {int(p) for p in out.split()}
 
     def start(self):

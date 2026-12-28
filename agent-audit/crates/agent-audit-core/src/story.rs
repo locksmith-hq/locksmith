@@ -64,6 +64,29 @@ fn slashes(name: &str) -> String {
     name.replace('\\', "/")
 }
 
+/// Whether a command line starts a shell. On Windows its name can have spaces: `C:\Program Files\Git\bin\bash.exe -c x`.
+fn is_shell(command: &str) -> bool {
+    let all = slashes(command).replace('"', "").to_ascii_lowercase();
+    let exe = all.get(1..3) == Some(":/");
+    let end = all.find(if exe { ".exe" } else { " " });
+    let name = all[..end.unwrap_or(all.len())].rsplit('/').next();
+    let shells = [
+        "sh",
+        "bash",
+        "dash",
+        "zsh",
+        "cmd",
+        "powershell",
+        "pwsh",
+        "cmd.exe",
+        "powershell.exe",
+        "pwsh.exe",
+        "bash.exe",
+        "sh.exe",
+    ];
+    name.is_some_and(|n| shells.contains(&n))
+}
+
 struct Life {
     from: u64,
     parent: Option<u32>,
@@ -312,16 +335,10 @@ impl Story {
     fn agent_of(&self, c: &Call) -> Option<u32> {
         let mut p = self.life(c.pid, c.t)?.parent?;
         for _ in 0..4 {
-            let shell = self.ran(p, c.t).next().is_some_and(|(_, cmd)| {
-                let first = cmd
-                    .split(' ')
-                    .next()
-                    .unwrap_or("")
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or("");
-                matches!(first, "sh" | "bash" | "dash" | "zsh")
-            });
+            let shell = self
+                .ran(p, c.t)
+                .next()
+                .is_some_and(|(_, cmd)| is_shell(cmd));
             if !shell {
                 break;
             }
@@ -811,6 +828,27 @@ mod tests {
             assert_eq!(calls("other-a.py"), [false]);
             let named = calls("/a.py");
             assert_eq!((named[0], named[named.len() - 1]), (false, true));
+        }
+    }
+
+    #[test]
+    fn a_shell_is_told_from_an_agent_on_every_system() {
+        for shell in [
+            "bash -c x",
+            "/bin/sh -c x",
+            r#""C:\Program Files\Git\bin\bash.exe" -c x"#,
+            r"C:\Windows\system32\cmd.exe /d /s /c x",
+            "powershell.exe -NoProfile -Command x",
+        ] {
+            assert!(is_shell(shell), "{shell}");
+        }
+        for other in [
+            "codex exec",
+            "node /usr/bin/bash",
+            r"C:\Program Files\nodejs\node.exe C:\x\bash.exe",
+            "",
+        ] {
+            assert!(!is_shell(other), "{other}");
         }
     }
 

@@ -178,7 +178,8 @@ pub fn for_everyone(root: &Path) {
         let Some(file) = everyones_file(agent, root) else {
             continue;
         };
-        match write_to(agent, events, &file, &program()) {
+        let done = write_to(agent, events, &file, &program()).and_then(|()| listed(&file, true));
+        match done {
             Ok(()) => told.push(*agent),
             Err(e) => eprintln!("{agent}: tool calls are not recorded: {e}"),
         }
@@ -245,10 +246,47 @@ pub fn for_nobody(root: &Path) {
         let Some(file) = everyones_file(agent, root).filter(|f| f.exists()) else {
             continue;
         };
-        if let Err(e) = take_out(events, &file) {
+        if let Err(e) = listed(&file, false).and_then(|()| take_out(events, &file)) {
             eprintln!("{agent}: {} was left as it is: {e}", file.display());
         }
     }
+}
+
+/// OpenCode finds a person's plugins by itself, but the ones for the whole computer only when its settings there name
+/// them. A person's own list stays: OpenCode joins the two. `file` of another agent needs nothing.
+#[cfg_attr(windows, allow(dead_code))]
+fn listed(file: &Path, yes: bool) -> Result<(), Fail> {
+    if file.extension() != Some("js".as_ref()) {
+        return Ok(());
+    }
+    let settings = file
+        .ancestors()
+        .nth(2)
+        .ok_or("no folder")?
+        .join("opencode.json");
+    let mut all: Value = match std::fs::read_to_string(&settings) {
+        Ok(t) => serde_json::from_str(&t).map_err(|e| format!("{}: {e}", settings.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(e) => return Err(e.into()),
+    };
+    let top = all.as_object_mut().ok_or("settings of another shape")?;
+    let list = top.entry("plugin").or_insert(json!([]));
+    let list = list.as_array_mut().ok_or("settings of another shape")?;
+    let url = json!(format!(
+        "file://{}",
+        file.to_string_lossy().replace(' ', "%20")
+    ));
+    list.retain(|p| *p != url);
+    if yes {
+        list.push(url);
+    } else if list.is_empty() {
+        top.remove("plugin");
+    }
+    if all == json!({}) {
+        let _ = std::fs::remove_file(settings);
+        return Ok(());
+    }
+    Ok(save(&settings, format!("{all:#}\n"))?)
 }
 
 fn take_out(events: &[&str], file: &Path) -> Result<(), Fail> {
@@ -275,23 +313,45 @@ const NAME: &str = "locksmith-agent-audit";
 /// The program with its folder, for settings of this computer. With only a name, an agent could put another program of
 /// that name first in its path. Settings of a project go to other computers, so they have the name.
 fn program() -> String {
-    let safe = |p: &PathBuf| {
-        let s = p.to_string_lossy();
-        p.is_absolute()
-            && p.file_name().is_some_and(|n| n == NAME)
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
-    };
     let installed = Some(crate::service::program_here()).filter(|p| p.exists());
     installed
         .or_else(|| std::env::current_exe().ok())
-        .filter(safe)
-        .map_or(NAME.into(), |p| p.to_string_lossy().into_owned())
+        .and_then(|p| safe(&p, cfg!(windows)))
+        .unwrap_or_else(|| NAME.into())
 }
 
-/// If the recorder was removed, the agent goes on without it.
-fn command(program: &str, agent: &str, event: &str) -> String {
-    format!("command -v {program} >/dev/null 2>&1 || exit 0; {program} hook {agent} {event}")
+/// The name as every shell reads it. Folders of Windows have spaces, so it is in quotes there, and its shells and Git's
+/// all take the slash of the others.
+fn safe(program: &Path, windows: bool) -> Option<String> {
+    let s = program.to_string_lossy();
+    let (s, name, more) = if windows {
+        (s.replace('\\', "/"), format!("{NAME}.exe"), "/._-: ()~")
+    } else {
+        (s.into_owned(), NAME.into(), "/._-")
+    };
+    let whole = s.starts_with('/') || windows && s.get(1..3) == Some(":/");
+    // Letters of every language are no signs of a shell.
+    let plain = |c: char| {
+        c.is_ascii_alphanumeric()
+            || more.contains(c)
+            || windows && !c.is_ascii() && c.is_alphabetic()
+    };
+    (whole && s.rsplit('/').next() == Some(name.as_str()) && s.chars().all(plain)).then_some(s)
+}
+
+/// If the recorder was removed, the agent goes on without it. On Windows each agent has another shell for its hooks and a
+/// program that is not there is an error, which none of them stops for.
+fn command(program: &str, agent: &str, event: &str, windows: bool) -> String {
+    match (windows, agent) {
+        (false, _) => {
+            format!(
+                "command -v {program} >/dev/null 2>&1 || exit 0; {program} hook {agent} {event}"
+            )
+        }
+        // PowerShell runs a name in quotes only after `&`.
+        (true, "gemini-cli" | "copilot") => format!("& \"{program}\" hook {agent} {event}"),
+        (true, _) => format!("\"{program}\" hook {agent} {event}"),
+    }
 }
 
 /// Adds the hook to the agent's settings and leaves everything else in them as it was.
@@ -362,7 +422,7 @@ fn merged(agent: &str, events: &[&str], mut file: Value, program: &str) -> Resul
         list.retain(|h| !ours(h));
         list.extend(events.iter().map(|e| {
             json!({"name": format!("locksmith-agent-audit {e}"), "trigger": e, "matcher": "", "enabled": true, "timeout": 10,
-                "action": {"type": "command", "command": command(program, agent, e)}})
+                "action": {"type": "command", "command": command(program, agent, e, cfg!(windows))}})
         }));
         return Ok(file);
     }
@@ -378,10 +438,13 @@ fn merged(agent: &str, events: &[&str], mut file: Value, program: &str) -> Resul
             .ok_or_else(odd)?
     };
     for e in events {
-        let c = command(program, agent, e);
+        let c = command(program, agent, e, cfg!(windows));
         let entry = match agent {
             "cursor" => json!({"command": c, "timeout": 10}),
-            "copilot" => json!({"type": "command", "bash": c, "timeoutSec": 10}),
+            "copilot" => {
+                let shell = if cfg!(windows) { "powershell" } else { "bash" };
+                json!({"type": "command", shell: c, "timeoutSec": 10})
+            }
             // Gemini counts in milliseconds.
             "gemini-cli" => {
                 json!({"hooks": [{"type": "command", "name": "locksmith-agent-audit", "command": c, "timeout": 10000}]})
@@ -400,8 +463,18 @@ fn merged(agent: &str, events: &[&str], mut file: Value, program: &str) -> Resul
 }
 
 fn ours(h: &Value) -> bool {
-    h.to_string().contains("locksmith-agent-audit hook ")
+    let h = h.to_string().replace(".exe", "").replace("\\\"", "");
+    h.contains("locksmith-agent-audit hook ")
 }
+
+/// Cline has no shell on Windows, but it has Node, which it finds by the first line.
+const CLINE_ON_WINDOWS: &str = r#"#!/usr/bin/env node
+// Runs `locksmith-agent-audit hook cline EVENT`, which writes the tool call down and never blocks it.
+import("node:child_process").then(({ spawnSync }) => {
+  spawnSync("PROGRAM", ["hook", "cline", "EVENT"], { stdio: ["inherit", "ignore", "ignore"], windowsHide: true });
+  console.log('{"cancel":false}');
+});
+"#;
 
 /// Cline runs one script file per event. One that is there already belongs to somebody: ours is called from its start.
 fn cline(folder: &Path, events: &[&str], program: &str) -> Result<(), Fail> {
@@ -424,6 +497,16 @@ fn cline(folder: &Path, events: &[&str], program: &str) -> Result<(), Fail> {
             .chain(wrapped)
             .any(|t| String::from_utf8_lossy(&t).contains("locksmith-agent-audit hook "))
         {
+            continue;
+        }
+        if cfg!(windows) {
+            if !old.is_empty() {
+                return Err(
+                    format!("{} is somebody's, so it was left alone", file.display()).into(),
+                );
+            }
+            let text = CLINE_ON_WINDOWS.replace("EVENT", e);
+            save(&file, text.replace("PROGRAM", program))?;
             continue;
         }
         // The input can only be read once: keep it, give it to the recorder, then to the script that was there.
@@ -564,7 +647,7 @@ mod tests {
                         && !r.contains(r#""cancel":true"#),
                     "{a} {e}: {r}"
                 );
-                assert!(command(NAME, a, e).contains("|| exit 0;"));
+                assert!(command(NAME, a, e, false).contains("|| exit 0;"));
             }
         }
     }
@@ -608,6 +691,15 @@ mod tests {
         let theirs = json!({"other": 1, "hooks": {"BeforeTool": [{"command": "mine"}]}});
         save(&of("gemini-cli"), theirs.to_string()).unwrap();
         save(&of("codex"), "not JSON").unwrap();
+        let settings = of("opencode")
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .join("opencode.json");
+        save(&settings, r#"{"share": "disabled", "plugin": ["mine"]}"#).unwrap();
+        let named = || -> Value {
+            serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap()
+        };
         for_everyone(d.path());
         for_everyone(d.path());
         let text = |a| std::fs::read_to_string(of(a)).unwrap();
@@ -615,8 +707,13 @@ mod tests {
             assert!(text(a).contains(&format!("locksmith-agent-audit hook {a} ")));
         }
         assert!(text("opencode").contains("locksmith-agent-audit"));
+        let plugins = named()["plugin"].as_array().unwrap().clone();
+        assert_eq!((plugins.len(), &plugins[0]), (2, &json!("mine")));
+        let url = plugins[1].as_str().unwrap();
+        assert!(url.starts_with("file:///") && !url.contains(' '), "{url}");
         assert_eq!(text("codex"), "not JSON");
         for_nobody(d.path());
+        assert_eq!(named(), json!({"share": "disabled", "plugin": ["mine"]}));
         assert!(!of("claude-code").exists() && !of("opencode").exists());
         assert_eq!(
             serde_json::from_str::<Value>(&text("gemini-cli")).unwrap(),
@@ -624,10 +721,11 @@ mod tests {
         );
         // A file with nothing else in it goes too.
         std::fs::remove_file(of("codex")).unwrap();
+        std::fs::remove_file(&settings).unwrap();
         for_everyone(d.path());
-        assert!(of("codex").exists());
+        assert!(of("codex").exists() && settings.exists());
         for_nobody(d.path());
-        assert!(!of("codex").exists());
+        assert!(!of("codex").exists() && !settings.exists());
     }
 
     #[cfg(target_os = "linux")]
@@ -739,10 +837,43 @@ mod tests {
 
     #[test]
     fn settings_of_this_computer_name_the_program_with_its_folder() {
-        let c = command("/opt/a/locksmith-agent-audit", "codex", "Stop");
+        let c = command("/opt/a/locksmith-agent-audit", "codex", "Stop", false);
         assert!(c.ends_with("; /opt/a/locksmith-agent-audit hook codex Stop"));
         assert!(ours(&json!({"command": c})));
         // The test's own program has another name.
         assert!(program().ends_with(NAME));
+    }
+
+    #[test]
+    fn on_windows_every_shell_an_agent_uses_can_run_the_hook() {
+        let on = |p: &str, windows| safe(Path::new(p), windows);
+        let installed = on(
+            r"C:\Program Files\Locksmith\locksmith-agent-audit.exe",
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            installed,
+            "C:/Program Files/Locksmith/locksmith-agent-audit.exe"
+        );
+        for (agent, wanted) in [
+            ("claude-code", format!("\"{installed}\" hook claude-code E")),
+            ("gemini-cli", format!("& \"{installed}\" hook gemini-cli E")),
+        ] {
+            let c = command(&installed, agent, "E", true);
+            assert_eq!(c, wanted);
+            assert!(ours(&json!({"command": c})));
+        }
+        assert!(on(r"C:\Users\José\locksmith-agent-audit.exe", true).is_some());
+        for bad in [
+            r"C:\a$(x)\locksmith-agent-audit.exe",
+            r"C:\a%x%\locksmith-agent-audit.exe",
+            r"C:\a\other.exe",
+            "locksmith-agent-audit.exe",
+        ] {
+            assert_eq!(on(bad, true), None, "{bad}");
+        }
+        assert!(on("/opt/a/locksmith-agent-audit", false).is_some());
+        assert_eq!(on("/opt/a b/locksmith-agent-audit", false), None);
     }
 }

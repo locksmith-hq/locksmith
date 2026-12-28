@@ -23,7 +23,7 @@ sudo locksmith-agent-audit check            # whether the file was changed or cu
 
 On Linux and macOS `install` also sets up the agents that take settings for the whole computer (Claude Code, Codex,
 Gemini CLI, Cursor, Copilot, OpenCode), and Cline for each person who uses it, so their tool calls are recorded with
-nothing to do for the person. Other agents, a person who starts with Cline later, and Windows need
+nothing to do for the person. Other agents, a person who starts with Cline later, and everybody on Windows need
 `locksmith-agent-audit hooks install AGENT`. Without it everything is still recorded, but not tied to a tool call.
 `hooks list` names the nine agents that have hooks.
 
@@ -200,7 +200,17 @@ These need a machine or virtual machine, as root (a privileged one; ordinary con
 - `tests/machine/start.sh` joins with a key, kills the recorder and copies the machine, with a server.
 - `tests/machine/server.sh` has an agent change its own recordings while they are sent.
 
-`.github/workflows/agent-audit-macos.yml` runs `macos.sh` and `macos-service.sh` (the always-on recorder) on GitHub's Macs.
+`tests/real-agents/day.sh` is the closest to a developer's computer: the recorder is on for the whole computer, and Claude
+Code, Codex (with a model of today and one of before), Gemini CLI, OpenCode and Cline, the real programs from npm, work at the
+same time, each in a project of its own. They read and change files, run tests, install, fetch a page and commit, and the project's
+scripts also do what nobody asked for: read a cloud sign-in, change `.bashrc`, send, and leave a program behind. Only the
+language model is ours (`model.py`, a script), so it needs no account and asks for the same each time. For every step it
+compares three things: the conversation with the model, what the agent wrote in its own log, and the recording with the tool
+call it is tied to. It fails when the recording misses one.
+
+`.github/workflows/agent-audit-machines.yml` runs `linux.sh`, `windows.sh`, `macos.sh`, `macos-service.sh` (the always-on
+recorder) and `day.sh` on GitHub's Linux, Windows and four kinds of Mac, on each change here and once a week with the newest
+agents. The comparison is in the summary of each run.
 
 ## Licence
 

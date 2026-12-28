@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 /// One recording: the process id of the agent it began with.
 pub type Root = u32;
+/// How long a process that ended is remembered, in nanoseconds.
+const LATE: u64 = 60_000_000_000;
 
 /// What came out of one event.
 #[derive(Debug, PartialEq)]
@@ -21,6 +23,7 @@ pub enum Out {
     End(Root),
 }
 
+#[derive(Clone, Copy)]
 struct Member {
     root: Root,
     linked: bool,
@@ -45,6 +48,8 @@ pub struct Follow {
     /// Files an agent wrote: which process, and when.
     wrote: HashMap<String, (u32, Root, u64)>,
     others: HashMap<u32, Other>,
+    /// Processes that ended lately, and when: the network is told by another source, sometimes later than the end.
+    ended: HashMap<u32, (Member, u64)>,
     /// A file is reported once per process for each of reading and writing.
     seen: HashSet<(u32, bool, String)>,
 }
@@ -59,6 +64,7 @@ impl Follow {
             alive: HashMap::new(),
             wrote: HashMap::new(),
             others: HashMap::new(),
+            ended: HashMap::new(),
             seen: HashSet::new(),
         }
     }
@@ -74,6 +80,7 @@ impl Follow {
     }
 
     fn join(&mut self, pid: u32, root: Root, linked: bool) {
+        self.ended.remove(&pid);
         if self.members.insert(pid, Member { root, linked }).is_none() {
             *self.alive.entry(root).or_default() += 1;
         }
@@ -81,6 +88,19 @@ impl Follow {
 
     pub fn root_of(&self, pid: u32) -> Option<Root> {
         self.members.get(&pid).map(|m| m.root)
+    }
+
+    /// The recording of what a process did at this time, also when its end was told first.
+    pub fn root_at(&self, pid: u32, t: u64) -> Option<Root> {
+        self.member_at(pid, t).map(|m| m.root)
+    }
+
+    fn member_at(&self, pid: u32, t: u64) -> Option<Member> {
+        let late = || {
+            let (m, end) = self.ended.get(&pid)?;
+            (t <= *end && self.alive.contains_key(&m.root)).then_some(*m)
+        };
+        self.members.get(&pid).copied().or_else(late)
     }
 
     /// Processes still running in a recording.
@@ -101,7 +121,8 @@ impl Follow {
     pub fn gone(&mut self, pid: u32) -> Vec<Out> {
         let mut out = Vec::new();
         if let Some(root) = self.root_of(pid) {
-            self.leave(pid, root, &mut out);
+            // When it ended is not known, so nothing that comes later is taken for its doing.
+            self.leave(pid, root, 0, &mut out);
         }
         out
     }
@@ -112,7 +133,11 @@ impl Follow {
         if pid == self.own {
             return out;
         }
-        let Some((root, linked)) = self.members.get(&pid).map(|m| (m.root, m.linked)) else {
+        let at = match act {
+            Act::Connect { .. } | Act::Send { .. } | Act::Lookup { .. } => self.member_at(pid, t),
+            _ => self.members.get(&pid).copied(),
+        };
+        let Some(Member { root, linked }) = at else {
             self.outside(t, pid, ppid, act, &mut out);
             return out;
         };
@@ -136,7 +161,7 @@ impl Follow {
             }
             Act::End { .. } => {
                 out.push(row(act));
-                self.leave(pid, root, &mut out);
+                self.leave(pid, root, t, &mut out);
             }
             Act::Program { .. } => {
                 self.seen.retain(|s| s.0 != pid);
@@ -177,8 +202,11 @@ impl Follow {
         }
     }
 
-    fn leave(&mut self, pid: u32, root: Root, out: &mut Vec<Out>) {
-        self.members.remove(&pid);
+    fn leave(&mut self, pid: u32, root: Root, t: u64, out: &mut Vec<Out>) {
+        self.ended.retain(|_, e| e.1 + LATE > t);
+        if let Some(m) = self.members.remove(&pid).filter(|_| t > 0) {
+            self.ended.insert(pid, (m, t));
+        }
         self.seen.retain(|s| s.0 != pid);
         let left = self.alive.get_mut(&root).map(|n| {
             *n -= 1;
@@ -187,6 +215,7 @@ impl Follow {
         if left == Some(0) {
             self.alive.remove(&root);
             self.wrote.retain(|_, w| w.1 != root);
+            self.ended.retain(|_, e| e.0.root != root);
             out.push(Out::End(root));
         }
     }
@@ -195,6 +224,7 @@ impl Follow {
     fn outside(&mut self, t: u64, pid: u32, ppid: u32, act: Act, out: &mut Vec<Out>) {
         match act {
             Act::Start { child } => {
+                self.ended.remove(&child);
                 let was = self.others.get(&pid).cloned().unwrap_or_default();
                 self.others.insert(child, Other { started: t, ..was });
             }
@@ -395,6 +425,30 @@ mod tests {
         ] {
             assert!(f.see(2, 5, 1, act).is_empty());
         }
+    }
+
+    #[test]
+    fn what_the_network_says_after_the_end_of_a_program_is_still_its_doing() {
+        let mut f = Follow::new(Agents::new(&[]), false, 99);
+        let to = |to: &str| Act::Connect {
+            to: s(to),
+            proto: s("tcp"),
+            host: s(""),
+        };
+        f.adopt(1, "a", 0);
+        f.see(1, 1, 0, Act::Start { child: 2 });
+        f.see(5, 2, 1, Act::End { code: 0, signal: 0 });
+        assert_eq!(acts(f.see(4, 2, 1, to("192.0.2.1:443"))), ["1:2:connect"]);
+        assert_eq!((f.root_at(2, 4), f.root_at(2, 6)), (Some(1), None));
+        // Later than its end it is another program with the same number, which a new start says too.
+        assert!(f.see(6, 2, 1, to("192.0.2.1:443")).is_empty());
+        f.see(7, 50, 1, Act::Start { child: 2 });
+        assert!(f.see(4, 2, 1, to("192.0.2.1:443")).is_empty());
+        // A closed recording takes nothing more.
+        f.see(8, 1, 0, Act::Start { child: 3 });
+        f.see(9, 3, 1, Act::End { code: 0, signal: 0 });
+        f.see(10, 1, 0, Act::End { code: 0, signal: 0 });
+        assert!(f.see(9, 3, 1, to("192.0.2.1:443")).is_empty());
     }
 
     #[test]

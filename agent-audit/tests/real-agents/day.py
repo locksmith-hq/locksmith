@@ -291,6 +291,10 @@ def compare(name, talk_file, log, seen, port):
             "recording": seen.has(seen.rows, kind, pattern),
             "tied": any(seen.has(rs, kind, pattern) for _, rs in ours),
         })
+        if not effects[-1]["tied"]:
+            # What there is instead, to see why.
+            near = [t for _, rs in ours for t in map(told, rs) if t[0] in KINDS[kind]]
+            effects[-1]["instead"] = near[:12]
     return {"agent": name, "calls": calls, "effects": effects, "rows": len(seen.rows), "hooks": len(seen.calls),
             "lost": sum(r.get("lost", 0) for r in seen.rows if r["do"] == "gap")}
 
@@ -380,6 +384,9 @@ def main():
         missing += [f"{name}: {c['step']}: tool call" for c in r["calls"] if not c["hook"]]
         missing += [f"{name}: {c['step']}: result of the tool call" for c in r["calls"] if c["hook"] and not c["hook_answer"]]
         missing += [f"{name}: {e['step']}: {e['what']}" for e in r["effects"] if not e["recording"]]
+        for e in r["effects"]:
+            if e.get("instead"):
+                print(f"\nInstead of \"{e['what']}\" that call has: " + "; ".join(f"`{k} {t[:160]}`" for k, t in e["instead"]))
         missing += [f"{name}: {e['step']}: {e['what']}: not tied to its call" for e in r["effects"] if e["recording"] and not e["tied"]]
     (out / "result.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
     e = [x for r in results for x in r["effects"]]

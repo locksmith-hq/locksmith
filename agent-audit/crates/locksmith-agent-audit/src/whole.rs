@@ -125,7 +125,7 @@ pub fn record(
         };
         // Before the rows of the same time, which may be the end of the program.
         for mut p in pieces.extract_if(.., |p: &mut Piece| p.t < until) {
-            if let Some(root) = f.root_of(p.pid) {
+            if let Some(root) = f.root_at(p.pid, p.t) {
                 p.root = root;
                 sink.piece(p);
             }

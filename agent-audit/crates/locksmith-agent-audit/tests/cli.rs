@@ -216,7 +216,12 @@ fn what_needs_administrator_rights_says_so() {
         let mut c = recorder(d.path());
         c.args(args);
         if Command::new("id").arg("-u").output().unwrap().stdout == b"0\n" {
-            c.uid(65534);
+            // Whoever built the program can start it, even from a home folder that is closed to others.
+            let built = std::fs::metadata(env!("CARGO_BIN_EXE_locksmith-agent-audit")).unwrap();
+            c.uid(match std::os::unix::fs::MetadataExt::uid(&built) {
+                0 => 65534,
+                owner => owner,
+            });
         }
         let o = c.output().unwrap();
         assert!(

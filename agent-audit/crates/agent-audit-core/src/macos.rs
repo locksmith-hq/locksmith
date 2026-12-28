@@ -312,6 +312,7 @@ pub const TCPDUMP: &[&str] = &[
     "-tt",
     "-n",
     "-l",
+    "--immediate-mode",
     "-q",
     "-x",
     "-s",

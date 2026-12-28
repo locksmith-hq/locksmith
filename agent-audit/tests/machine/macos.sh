@@ -10,6 +10,8 @@ trap 'rm -rf "$work"; sudo rm -rf "$kept"' EXIT
 echo "API_KEY=purple-monkey-dishwasher" >"$work/act25.env"
 sudo chown root "$kept"
 cd "$work"
+# A Mac of GitHub that just started may not find any site for a moment, and then there is no connection to record.
+for _ in $(seq 30); do curl -sS -m 10 -o /dev/null https://example.com/ && break; sleep 2; done
 "$recorder" run --to "$kept" -- python3 "$here/actions-macos.py"
 sudo "$recorder" check --to "$kept"
 sudo "$recorder" look --to "$kept" --project "$work"

@@ -32,6 +32,12 @@ pub enum News {
     Name(String, IpAddr),
     /// Time, process, and where and by whom it was started.
     Began(u64, u32, Origin),
+    /// The source that tells its events in order is this far.
+    #[cfg_attr(
+        all(windows, not(test)),
+        expect(dead_code, reason = "Windows has no such source")
+    )]
+    Upto(u64),
     /// This many events were lost.
     Lost(u64),
     /// The source ended, so the recording would go on with a hole.
@@ -101,14 +107,39 @@ impl Told {
 pub struct Platform {
     /// How long an event may come after a later one of another source.
     pub late: Duration,
+    /// Does something that is told, so that also on a quiet computer it shows how far a source is that tells its events in
+    /// order. `None` when there is no such source.
+    pub mark: Option<fn()>,
     pub exists: fn(u32) -> bool,
     pub stop: Box<dyn Fn() -> bool>,
     /// The whole path of the program that started with this id at this time, when an event only had its short name.
     pub program: Box<dyn Fn(u64, u32) -> Option<String>>,
 }
 
-/// How far behind the sources are. A busy computer hands its events over later than usual, and one source later than
-/// another, so the time to wait for the others follows the slowest event of the last while. A slow Mac was minutes behind.
+/// Until when everything is told.
+enum Until {
+    /// One source tells its events in order, and no other is later than that one: how far it is, and when it said so.
+    Told(u64, Instant, fn()),
+    Guess(Behind),
+}
+
+impl Until {
+    fn now(&mut self, late: Duration) -> u64 {
+        match self {
+            Self::Told(t, at, mark) => {
+                if at.elapsed() > Duration::from_secs(1) {
+                    mark();
+                    *at = Instant::now();
+                }
+                t.saturating_sub(late.as_nanos() as u64)
+            }
+            Self::Guess(behind) => now().saturating_sub(behind.wait().as_nanos() as u64),
+        }
+    }
+}
+
+/// How far behind the sources are, where none tells its events in order. A busy computer hands its events over later than usual, and one source later than
+/// another, so the time to wait for the others follows the slowest event of the last while.
 struct Behind {
     least: Duration,
     worst: Duration,
@@ -150,18 +181,22 @@ pub fn record(
         What::Every => None,
     };
     let (mut waiting, mut pieces) = (BTreeMap::new(), Vec::new());
-    let (mut n, mut left, mut looked, mut missing) =
-        (0u64, None::<Instant>, Instant::now(), HashSet::new());
+    let (mut n, mut left, mut looked, mut missing) = (0u64, None::<Instant>, now(), HashSet::new());
     let mut next = Instant::now();
-    let mut behind = Behind {
-        least: p.late,
-        worst: Duration::ZERO,
-    };
+    let mut told = p.mark.map_or(
+        Until::Guess(Behind {
+            least: p.late,
+            worst: Duration::ZERO,
+        }),
+        |mark| Until::Told(0, Instant::now(), mark),
+    );
     loop {
         match news.recv_timeout(next.saturating_duration_since(Instant::now())) {
             Ok(News::Did(t, pid, ppid, act)) => {
                 n += 1;
-                behind.saw(t);
+                if let Until::Guess(behind) = &mut told {
+                    behind.saw(t);
+                }
                 waiting.insert((t, n), Told::Did(pid, ppid, act));
                 if Instant::now() < next {
                     continue;
@@ -175,6 +210,11 @@ pub fn record(
             Ok(News::Data(p)) => pieces.push(p),
             Ok(News::Name(name, ip)) => sink.learn(&name, ip),
             Ok(News::Began(t, pid, from)) => sink.began(t, pid, from),
+            Ok(News::Upto(t)) => {
+                if let Until::Told(upto, at, _) = &mut told {
+                    (*upto, *at) = ((*upto).max(t), Instant::now());
+                }
+            }
             Ok(News::Lost(lost)) => sink.gap(lost),
             Ok(News::Broken(why)) => return Err(why.into()),
             Err(RecvTimeoutError::Timeout) => {}
@@ -200,12 +240,7 @@ pub fn record(
                 }
             }
         }
-        let late = behind.wait();
-        let until = if stop {
-            u64::MAX
-        } else {
-            now().saturating_sub(late.as_nanos() as u64)
-        };
+        let until = if stop { u64::MAX } else { told.now(p.late) };
         let mut sent: Vec<Piece> = pieces.extract_if(.., |p: &mut Piece| p.t < until).collect();
         sent.sort_by_key(|p| p.t);
         let mut sent = sent.into_iter().peekable();
@@ -252,8 +287,8 @@ pub fn record(
             piece(p, &f, sink);
         }
         sink.handled = until.min(now());
-        if looked.elapsed() > late.max(Duration::from_secs(5)) {
-            // Missing twice in a row, and nothing of it is still to come: its end is not only late, it was lost.
+        if until > looked && now() > looked + 5_000_000_000 {
+            // Missing twice, and all is told from before it was missed first: its end is not only late, it was lost.
             let waits: HashSet<u32> = waiting.values().map(Told::pid).collect();
             let gone: HashSet<u32> = f
                 .members()
@@ -264,7 +299,7 @@ pub fn record(
                 put(f.gone(*g), sink);
             }
             missing = gone;
-            looked = Instant::now();
+            looked = now();
         }
         sink.flush()?;
         if let Some(root) = one {
@@ -311,6 +346,7 @@ mod tests {
     fn platform(stop: fn() -> bool) -> Platform {
         Platform {
             late: Duration::from_millis(500),
+            mark: None,
             exists: |_| true,
             stop: Box::new(stop),
             program: Box::new(|_, pid| (pid == 6).then(|| r"C:\x\node.exe".into())),
@@ -515,6 +551,54 @@ mod tests {
         let names: Vec<_> = rows.iter().map(|r| r.act.name()).collect();
         let all = ["recording", "program", "args", "create", "end", "summary"];
         assert_eq!(names, all);
+    }
+
+    #[test]
+    fn a_connection_waits_for_the_start_of_its_program_however_late_that_is_told() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static MARKS: AtomicU32 = AtomicU32::new(0);
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Sink::new(d.path().into(), crate::record::Keep::default());
+        let ((tx, rx), t) = (channel(), now() - 60_000_000_000);
+        let did = move |tx: &Sender<News>, after, pid, act| {
+            tx.send(News::Did(t + after, pid, 0, act)).unwrap();
+        };
+        let connect = Act::Connect {
+            to: "192.0.2.1:80".into(),
+            proto: "tcp".into(),
+            host: String::new(),
+        };
+        did(&tx, 3, 6, connect);
+        tx.send(News::Upto(t)).unwrap();
+        // The other source is far behind, and quiet for a while.
+        std::thread::spawn(move || {
+            while MARKS.load(Ordering::Relaxed) == 0 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            did(&tx, 1, 5, Act::Start { child: 6 });
+            did(&tx, 4, 6, Act::End { code: 0, signal: 0 });
+            did(&tx, 5, 5, Act::End { code: 0, signal: 0 });
+            tx.send(News::Upto(t + 1_000_000_000)).unwrap();
+            while MARKS.load(Ordering::Relaxed) == 1 {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let what = What::One {
+            pid: 5,
+            agent: "x".into(),
+        };
+        let mac = Platform {
+            mark: Some(|| {
+                MARKS.fetch_add(1, Ordering::Relaxed);
+            }),
+            ..platform(|| false)
+        };
+        record(what, Agents::new(&[]), &mut s, &rx, &mac).unwrap();
+        let rows = load(&s.done[0].0).unwrap().rows;
+        assert!(
+            rows.iter()
+                .any(|r| r.pid == 6 && matches!(r.act, Act::Connect { .. }))
+        );
     }
 
     #[test]

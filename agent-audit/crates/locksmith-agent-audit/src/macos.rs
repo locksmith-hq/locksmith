@@ -169,7 +169,7 @@ pub fn record(
         already_running(t, running()?, agents, &tell)?;
     }
     std::thread::spawn(move || {
-        let (mut s, mut holes) = (Security::default(), 0);
+        let (mut s, mut holes, mut upto) = (Security::default(), 0, 0);
         for l in std::iter::once(first).chain(lines.lines().map_while(Result::ok)) {
             let seen = s.line(l.trim_end());
             for b in std::mem::take(&mut s.began) {
@@ -192,6 +192,13 @@ pub fn record(
                     return;
                 }
             }
+            // On a busy Mac this is minutes after the packets of the same moment.
+            if s.upto > upto + 100_000_000 {
+                upto = s.upto;
+                if tell.send(News::Upto(upto)).is_err() {
+                    return;
+                }
+            }
             if s.lost + s.unread > holes {
                 let _ = tell.send(News::Lost(s.lost + s.unread - holes));
                 holes = s.lost + s.unread;
@@ -205,6 +212,8 @@ pub fn record(
     // `tcpdump` holds packets for up to a second.
     let p = Platform {
         late: Duration::from_millis(1500),
+        // Opening a file is told, whatever file it is.
+        mark: Some(|| drop(std::fs::File::open("/usr/bin/true"))),
         exists,
         stop: Box::new(unix::asked_to_stop),
         program: Box::new(|_, _| None),

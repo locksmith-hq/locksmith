@@ -225,9 +225,9 @@ admins get an alert; the recorder calls once a day also when no agent works.
 - One copy at a time records every agent of a computer; a second `watch` is refused.
 - Windows: a file is reported when it is read or written, not when it is only opened. A command of more than 500
   characters is cut off, with a mark, when its program ended at once.
-- macOS and Windows hand their events over late when the computer is busy. The recorder then waits, up to 15 minutes, to put
-  them in order: a small Intel Mac with six agents at once was some two minutes behind, and `eslogger` held 0.2 to 1.2 GB of
-  memory meanwhile.
+- macOS and Windows hand their events over late when the computer is busy. The recorder then waits to put them in order: on
+  macOS until `eslogger`, which tells of everything in order, is as far, and on Windows up to 15 minutes. A small Intel Mac with
+  six agents at once was minutes behind, and `eslogger` held 0.2 to 1.2 GB of memory meanwhile.
 - macOS: Apple does not promise that the output of `eslogger` stays the same. Lines that are not understood are counted
   as missing.
 - A file is read by the recorder a moment after the agent (on macOS and Windows some seconds, on a busy one longer), so one

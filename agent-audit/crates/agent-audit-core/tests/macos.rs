@@ -10,6 +10,7 @@ fn every_kind_of_event_is_read() {
     let lines = include_str!("macos/events.jsonl");
     let seen: Vec<_> = lines.lines().flat_map(|l| s.line(l)).collect();
     assert_eq!((s.lost, s.unread), (0, 0));
+    assert!(seen.iter().all(|x| x.t <= s.upto));
     let names: Vec<_> = seen.iter().map(|x| x.act.name()).collect();
     for want in [
         "start", "program", "args", "end", "read", "create", "delete", "rename", "link", "change",

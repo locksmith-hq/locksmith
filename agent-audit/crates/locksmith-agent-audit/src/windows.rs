@@ -947,6 +947,7 @@ pub fn record(
     // Each session hands over its events once a second.
     let p = Platform {
         late: Duration::from_millis(2500),
+        mark: None,
         exists,
         stop: Box::new(move || {
             let stop = crate::scm::asked_to_stop();

@@ -66,6 +66,8 @@ pub struct Security {
     pub lost: u64,
     /// Lines this version could not read.
     pub unread: u64,
+    /// The time of the newest event, also of one that says nothing.
+    pub upto: u64,
 }
 
 impl Security {
@@ -91,6 +93,7 @@ impl Security {
         let t = OffsetDateTime::parse(v["time"].as_str()?, &Rfc3339)
             .ok()?
             .unix_timestamp_nanos() as u64;
+        self.upto = self.upto.max(t);
         let pid = pid(&v["process"])?;
         let ppid = v["process"]["ppid"].as_u64()? as u32;
         let (kind, e) = v["event"].as_object()?.iter().next()?;

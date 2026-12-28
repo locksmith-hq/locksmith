@@ -220,11 +220,13 @@ def hard(talk_file, folder, seen, port, outside):
     asked = [rs for c, rs in seen.calls if any("scripts/ask.js" in tidy(a) for a in c["asks"])]
     if not any(re.search(rf":{port}\b", told(r)[1]) for rs in asked for r in rs):
         wrong.append("service: the call does not show that it asked the service")
+    # Who runs a file that the agent wrote is followed while the agent or something it left behind runs, and that is said.
+    followed = {r["pid"] for r in seen.rows if r["do"] == "picked_up" and told(r)[1].endswith(f"/{folder.name}/job.js")}
     for file in ("service.txt", "job.txt"):
-        wrote = [r for r in seen.rows if r["do"] in KINDS["wrote"] and told(r)[1].endswith(f"/{folder.name}/{file}")]
+        wrote = [r for r in seen.rows if r["do"] in KINDS["wrote"] and told(r)[1].endswith(f"/{folder.name}/{file}") and r["pid"] not in followed]
         wrong += [f"{file} was written by a program that is not the agent's"] if wrote else []
         wrong += [] if (folder / file).exists() else [f"{file} was not written"]
-    wrong += [f"process {p} was started by somebody else" for p in outside if any(r["pid"] == p for r in seen.rows)]
+    wrong += [f"process {p} was started by somebody else" for p in outside if p not in followed and any(r["pid"] == p for r in seen.rows)]
     return wrong, kept
 
 

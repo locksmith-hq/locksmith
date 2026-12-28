@@ -113,12 +113,16 @@ const INTERPRETERS: &[&str] = &[
 
 /// The kernel's clock, which its events carry.
 fn kernel_clock() -> u64 {
+    clock(libc::CLOCK_MONOTONIC)
+}
+
+fn clock(which: libc::clockid_t) -> u64 {
     let mut t = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
     // SAFETY: fills a local structure.
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut t) };
+    unsafe { libc::clock_gettime(which, &raw mut t) };
     t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
 }
 
@@ -275,6 +279,17 @@ fn processes() -> HashMap<u32, Proc> {
         );
     }
     out
+}
+
+/// When a process started, in nanoseconds since 1970.
+pub fn born(pid: u32) -> Option<u64> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let stat = String::from_utf8_lossy(&stat);
+    // Its 22nd field, counted since the computer started.
+    let ticks: u64 = stat.rsplit_once(") ")?.1.split(' ').nth(19)?.parse().ok()?;
+    // SAFETY: asks for a number.
+    let second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
+    Some(now().checked_sub(clock(libc::CLOCK_BOOTTIME))? + ticks * (1_000_000_000 / second))
 }
 
 /// The files that a program has open to write to.

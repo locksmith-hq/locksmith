@@ -213,6 +213,15 @@ pub fn record(
 
 /// The number of the account a process runs as, and the one of its group.
 pub fn ids_of(pid: u32) -> Option<(u32, u32)> {
+    info(pid).map(|i| (i.pbi_uid, i.pbi_gid))
+}
+
+/// When a process started, in nanoseconds since 1970.
+pub fn born(pid: u32) -> Option<u64> {
+    info(pid).map(|i| i.pbi_start_tvsec * 1_000_000_000 + i.pbi_start_tvusec * 1000)
+}
+
+fn info(pid: u32) -> Option<libc::proc_bsdinfo> {
     let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
     // SAFETY: a struct of numbers and characters, for which zero is a value.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
@@ -226,7 +235,7 @@ pub fn ids_of(pid: u32) -> Option<(u32, u32)> {
             size,
         )
     };
-    (got == size).then_some((info.pbi_uid, info.pbi_gid))
+    (got == size).then_some(info)
 }
 
 /// The files that a program has open to write to.

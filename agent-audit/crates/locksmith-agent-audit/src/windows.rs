@@ -385,24 +385,28 @@ fn whole_command(pid: u32, given: String) -> String {
         .unwrap_or(given + "…")
 }
 
+/// When a process started, in nanoseconds since 1970.
+pub fn born(pid: u32) -> Option<u64> {
+    /// From 1601, where Windows begins, to 1970, in its steps of 100 ns.
+    const TO_1970: u64 = 116_444_736_000_000_000;
+    let mut t = [FILETIME::default(); 4];
+    let [from, to, kernel, user] = &mut t;
+    // SAFETY: the handle is checked and closed, and every pointer is to a local value of the size given.
+    let ok = unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let ok = GetProcessTimes(h, from, to, kernel, user);
+        CloseHandle(h);
+        ok
+    };
+    let steps = u64::from(t[0].dwHighDateTime) << 32 | u64::from(t[0].dwLowDateTime);
+    (ok != 0).then(|| steps.saturating_sub(TO_1970) * 100)
+}
+
 /// Every program that runs now. Windows also tells of these when a session begins, but not reliably before the first agent starts.
 fn running() -> Result<Vec<Running>, Fail> {
-    // When it started: the number of a program that is gone can be a younger one's.
-    let born = |pid: u32| {
-        let mut t = [FILETIME::default(); 4];
-        let [from, to, kernel, user] = &mut t;
-        // SAFETY: the handle is checked and closed, and every pointer is to a local value of the size given.
-        let ok = unsafe {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if h.is_null() {
-                return None;
-            }
-            let ok = GetProcessTimes(h, from, to, kernel, user);
-            CloseHandle(h);
-            ok
-        };
-        (ok != 0).then_some((t[0].dwHighDateTime, t[0].dwLowDateTime))
-    };
     let mut one = PROCESSENTRY32W {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
         ..Default::default()
@@ -427,6 +431,7 @@ fn running() -> Result<Vec<Running>, Fail> {
         let args = split(&command_of(pid).unwrap_or_default());
         Running {
             pid,
+            // The number of a program that is gone can be a younger one's.
             parent: if born(parent) <= born(pid) { parent } else { 0 },
             program: image_of(pid).unwrap_or(name),
             args,

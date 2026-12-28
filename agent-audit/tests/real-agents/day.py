@@ -75,7 +75,8 @@ class Work:
                 # Cline knows one model for all its settings, and ours are one for each.
                 own = self.state == "elsewhere" or twin and name == "cline"
                 home = self.out / f"{name}{twin}-chosen" if own else None
-                if self.state == "resumed":
+                # Two that start for the first time at once both make OpenCode's database, and one of them ends.
+                if self.state == "resumed" or (self.state, name, twin) == ("twins", "opencode", ""):
                     self.yesterday(name, tool, folder)
                 agent = Agent(name, tool, folder, model.serve(talk), home)
                 line = agent.line(self.state == "silent", self.state == "resumed")
@@ -166,11 +167,23 @@ class Work:
         for e in (e for e in r["effects"] if e.get("instead")):
             print(f"\nInstead of \"{e['what']}\" that call has: " + "; ".join(f"`{k} {t[:160]}`" for k, t in e["instead"]))
 
+    def late(self, j):
+        """The steps right before the recorder was killed: what the system had not handed over yet was lost with it."""
+        if self.state != "crash":
+            return []
+        ago = {s: self.recorder.killed - t for s, t in j.talk.times.items()}
+        return [s for s, a in ago.items() if 0 < a < (2 if sys.platform == "linux" else 10)]
+
     def judge(self, j, r, seen):
         """What is wrong with this recording. Without a place that tells of the calls, none may be there or be made up."""
         no_calls = not STATES[self.state][1] and not seen.calls
         bad = [] if j.end[0] == 0 else [f"it ended with {j.end[0]}"]
-        bad += [f"{e['step']}: {e['what']}" for e in r["effects"] if not e["recording"]]
+        late = self.late(j)
+        lost = [e for e in r["effects"] if e["step"] in late and not e["recording"]]
+        if late:
+            ago = lambda s: f"{self.recorder.killed - j.talk.times[s]:.1f} s"
+            print("\nRight before the kill: " + ", ".join(f"{s} ({ago(s)})" for s in late) + f"; not recorded: {[e['what'] for e in lost] or 'none'}")
+        bad += [f"{e['step']}: {e['what']}" for e in r["effects"] if not e["recording"] and e not in lost]
         if self.state in ("day", "elsewhere", "resumed"):
             wrong = views.contents(j.folder, seen)
             print(f"\nThe texts in it: {'; '.join(wrong) or 'right'}")
@@ -183,7 +196,7 @@ class Work:
         if not no_calls:
             bad += [f"{c['step']}: tool call" for c in r["calls"] if not c["hook"]]
             bad += [f"{c['step']}: result of the tool call" for c in r["calls"] if c["hook"] and not c["hook_answer"] and c["step"] not in SAME]
-            bad += [f"{e['step']}: {e['what']}: not tied to its call" for e in r["effects"] if e["recording"] and not e["tied"]]
+            bad += [f"{e['step']}: {e['what']}: not tied to its call" for e in r["effects"] if e["recording"] and not e["tied"] and e["step"] not in late]
         bad += [f"{e['step']}: {e['what']}: tied to another call too: {e['wrongly']}" for e in r["effects"] if e.get("wrongly")]
         self.missing += [f"{j.name}: {b}" for b in bad]
 
@@ -211,9 +224,7 @@ class Work:
                 line.append(f"{j.name} {n} of {len(effects)} ({len(seen.calls)} calls)")
                 if self.state == "hard" and source in STATES[self.state][1]:
                     self.missing += [f"{j.name}: only by its {source}: {w}" for w in self.hard(j, seen, f"only the {source}")]
-                # What the agent did right before the recorder was killed: only its hook had told of it by then.
-                late = [s for s, t in j.talk.times.items() if self.state == "crash" and self.recorder.killed - 2 < t < self.recorder.killed]
-                effects = [e for e in effects if e["step"] not in late]
+                effects = [e for e in effects if e["step"] not in self.late(j)]
                 if source in STATES[self.state][1]:
                     self.missing += [f"{j.name}: only by its {source}: {e['step']}: {e['what']}: not tied{': to another call: ' + str(e['wrongly']) if e.get('wrongly') else ''}"
                                      for e in effects if e["recording"] and (not e["tied"] or e.get("wrongly"))]

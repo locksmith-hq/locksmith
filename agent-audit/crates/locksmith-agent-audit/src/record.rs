@@ -142,6 +142,8 @@ struct Open {
     heard: HashSet<(String, bool)>,
     /// The last tool call of each hook that is in the recording: a file that is saved twice says it twice.
     told: HashMap<u32, u64>,
+    /// What the hooks told the recording of this agent that was broken off, until their file was read once.
+    broken: Option<Vec<Row>>,
 }
 
 /// A file that an agent may keep its session in.
@@ -463,6 +465,7 @@ impl Sink {
                         logs: HashMap::new(),
                         heard: HashSet::new(),
                         told: HashMap::new(),
+                        broken: None,
                     },
                 );
                 let act = Act::Recording {
@@ -540,12 +543,18 @@ impl Sink {
         if let Some(r) = secret {
             self.put(root, r);
         }
-        let calls = match &row_path {
-            Some(p) => self
-                .reads(root, pid, Path::new(p))
-                .map_or_else(Vec::new, |f| calls(f, pid, t)),
-            None => vec![],
-        };
+        let file = row_path.and_then(|p| self.reads(root, pid, Path::new(&p)));
+        if let Some(f) = &file
+            && let Some(o) = self.open.get_mut(&root)
+            && let Some(told) = o.broken.take()
+        {
+            // This hook is the agent's, so its file is that of the agent's session.
+            let between = o.since..o.began;
+            for r in missed(f, between, told) {
+                self.put(root, r);
+            }
+        }
+        let calls = file.map_or_else(Vec::new, |f| calls(f, pid, t));
         if let Some(act) = held {
             self.put(
                 root,
@@ -598,9 +607,30 @@ impl Sink {
 
     /// A program of this agent ran before the recorder did: the session it has open already was opened unseen.
     pub fn found(&mut self, root: u32, pid: u32, ppid: u32) {
+        if pid == root {
+            self.goes_on(root);
+        }
         for path in crate::platform::writes_to(pid) {
             self.keeps(root, (pid, ppid), &path, false);
         }
+    }
+
+    /// When the recorder was killed, what its system had not handed over yet is lost with it. The tool calls among that are
+    /// not: the agent keeps its session, and the hooks their file. So this recording has those that the one before has not.
+    fn goes_on(&mut self, root: u32) {
+        let Some(o) = self.open.get_mut(&root) else {
+            return;
+        };
+        let Some((began, told)) = broken_off(&self.folder, &o.path, root) else {
+            return;
+        };
+        o.since = began / 1_000_000 * 1_000_000;
+        o.heard.extend(told.iter().filter_map(|r| match &r.act {
+            Act::Call { id, .. } => Some((id.clone(), false)),
+            Act::Answer { id, .. } => Some((id.clone(), true)),
+            _ => None,
+        }));
+        o.broken = Some(told);
     }
 
     fn keeps(&mut self, root: u32, (pid, ppid): (u32, u32), path: &str, new: bool) {
@@ -1274,6 +1304,76 @@ pub fn is_calls(path: &str) -> bool {
     p.ends_with(".jsonl") && (p.contains("/locksmith/calls/") || p.contains("/recordings/calls/"))
 }
 
+/// The recording of this same process that ends without its last line: when it began, and the tool calls in it.
+fn broken_off(folder: &Path, now: &Path, root: u32) -> Option<(u64, Vec<Row>)> {
+    // They are called after when they began, the agent and its number.
+    let of = |p: &Path| Some(p.file_name()?.to_str()?.split_at_checked(17)?.1.to_owned());
+    let agent = of(now)?;
+    let all = std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path());
+    let last = all.filter(|p| p < &now.to_path_buf() && of(p).as_ref() == Some(&agent));
+    let mut lines = BufReader::new(std::fs::File::open(last.max()?).ok()?).split(b'\n');
+    let row = |l: &[u8]| serde_json::from_slice::<Row>(l).ok();
+    let began = row(&lines.next()?.ok()?)?.t;
+    // Another one had this number then.
+    if crate::platform::born(root)? > began {
+        return None;
+    }
+    let mut calls = vec![];
+    for l in lines {
+        let l = Zeroizing::new(l.ok()?);
+        // Most lines are of files, and there can be a hundred thousand. What it is comes after three numbers.
+        let begins = String::from_utf8_lossy(&l[..l.len().min(120)]);
+        let is = |what: &&str| begins.contains(&format!(r#""do":"{what}""#));
+        if !["call", "answer", "prompt", "summary"].iter().any(is) {
+            continue;
+        }
+        match row(&l) {
+            Some(r) if matches!(r.act, Act::Summary { .. }) => return None,
+            Some(r) if is_told(&r) => calls.push(r),
+            _ => {}
+        }
+    }
+    Some((began, calls))
+}
+
+/// Whether hooks write this down.
+fn is_told(r: &Row) -> bool {
+    matches!(
+        r.act,
+        Act::Call { .. } | Act::Answer { .. } | Act::Prompt { .. }
+    )
+}
+
+/// What hooks wrote between those times and nobody told.
+fn missed(mut f: &std::fs::File, between: std::ops::Range<u64>, mut told: Vec<Row>) -> Vec<Row> {
+    use std::io::Seek;
+    // By the hook that told it, since some agents give no number and ask for the same twice. Its words may be hidden since.
+    let same = |a: &Row, b: &Row| {
+        a.pid == b.pid
+            && match (&a.act, &b.act) {
+                (Act::Call { id: a, .. }, Act::Call { id: b, .. })
+                | (Act::Answer { id: a, .. }, Act::Answer { id: b, .. }) => a == b,
+                (Act::Prompt { .. }, Act::Prompt { .. }) => true,
+                _ => false,
+            }
+    };
+    if f.rewind().is_err() {
+        return vec![];
+    }
+    let lines = BufReader::new(f.take(AT_ONCE)).split(b'\n').flatten();
+    lines
+        .filter_map(|l| serde_json::from_slice::<Row>(&Zeroizing::new(l)).ok())
+        .filter(|r| is_told(r) && between.contains(&r.t))
+        .filter(|r| match told.iter().position(|a| same(a, r)) {
+            Some(i) => {
+                told.swap_remove(i);
+                false
+            }
+            None => true,
+        })
+        .collect()
+}
+
 /// The tool calls that this hook just wrote. They go in the recording, which the agent cannot change afterwards, and
 /// from there to the server. A hook is one of the agent's own programs, so it can only speak for its own agent.
 fn calls(mut f: std::fs::File, pid: u32, t: u64) -> Vec<Row> {
@@ -1860,6 +1960,91 @@ mod tests {
             let got = super::calls(std::fs::File::open(&file).unwrap(), 7, t);
             assert_eq!(got, [said(if ask == "ls" { 9 } else { later }, 7, ask)]);
         }
+    }
+
+    #[test]
+    fn a_recorder_that_was_killed_has_the_calls_that_it_lost_when_it_runs_again() {
+        let d = folder();
+        std::fs::create_dir_all(d.path().join("locksmith/calls")).unwrap();
+        let file = d.path().join("locksmith/calls/codex-s.jsonl");
+        let me = std::process::id();
+        let of = |t, pid, id: &str, source| {
+            let act = Act::Call {
+                agent: "codex".into(),
+                session: "s".into(),
+                id: id.into(),
+                tool: "shell".into(),
+                asks: vec!["ls".into()],
+                source,
+            };
+            did(t, pid, act)
+        };
+        let t = now();
+        let hook = |ms: u64, pid| of(t + ms * 1_000_000, pid, "", Source::Hook);
+        let own = std::fs::canonicalize(d.path()).unwrap().join("own.jsonl");
+        let session = |ids: &[u64]| {
+            let line = |ms: &u64| {
+                format!(
+                    r#"{{"content":[{{"type":"tool_use","id":"at {ms}","name":"Bash","input":{{"command":"ls"}}}}],"ts":{}}}"#,
+                    t / 1_000_000 + ms
+                ) + "\n"
+            };
+            std::fs::write(&own, ids.iter().map(line).collect::<String>()).unwrap();
+        };
+        let told = |s: &mut Sink, ms: u64, pid| {
+            let path = file.to_string_lossy().into_owned();
+            s.row(
+                me,
+                did(t + ms * 1_000_000, pid, Act::Saved { path, size: None }),
+            );
+            let path = own.to_string_lossy().into_owned();
+            s.row(me, did(t + ms * 1_000_000, me, Act::OpenWrite { path }));
+        };
+        let store = |r| agent_audit_core::store::append(&file, vec![r]).unwrap();
+
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.begin(me, "Codex", t);
+        store(hook(5, 7));
+        session(&[5]);
+        told(&mut s, 6, 7);
+        s.flush().unwrap();
+        // It is killed: nothing says that the recording is over.
+        drop(s);
+        store(hook(500, 8));
+        store(hook(1500, 9));
+        session(&[5, 500, 1500]);
+
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.begin(me, "Codex", t + 1_000_000_000);
+        s.found(me, me, 0);
+        told(&mut s, 1501, 9);
+        s.end(me, 0);
+        let l = load(&s.done[0].0).unwrap();
+        let calls = |of: Source| {
+            let all = l.rows.iter().filter_map(move |r| match &r.act {
+                Act::Call { source, .. } if *source == of => Some((r.t - t) / 1_000_000),
+                _ => None,
+            });
+            all.collect::<Vec<_>>()
+        };
+        assert_eq!(calls(Source::Hook), [500, 1501 - u64::from(!cfg!(windows))]);
+        assert_eq!(calls(Source::Log).len(), 2, "{:?}", calls(Source::Log));
+
+        // That one ended as it should, and of another process with this number nothing is known.
+        let first = |s: &Sink| s.open[&me].broken.is_some();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.begin(me, "Codex", t + 2_000_000_000);
+        s.found(me, me, 0);
+        assert!(!first(&s));
+        let old = folder();
+        let mut s = Sink::new(old.path().into(), Keep::default());
+        s.begin(me, "Codex", 1);
+        s.flush().unwrap();
+        drop(s);
+        let mut s = Sink::new(old.path().into(), Keep::default());
+        s.begin(me, "Codex", t);
+        s.found(me, me, 0);
+        assert!(!first(&s), "that recording began before this process did");
     }
 
     #[test]

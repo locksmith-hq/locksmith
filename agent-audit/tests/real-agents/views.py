@@ -138,9 +138,12 @@ def chain(seen, step_calls, kind, pattern):
 
 def conversation(seen, own, files, heard):
     """What is wrong with the conversation that the recording says the agent worked on. It must be one, by an id that is the
-    agent's own: in what it wrote down, in the name of a file of it, or in what it sent to its model."""
+    agent's own: in what it wrote down, in the name of a file of it, or in what it sent to its model. Gemini CLI has only the
+    start of the id in the name of its session file, and the rest in the first line. One that starts deletes the file of
+    another that was not asked anything yet, and then that file comes back without its first line."""
     ids = {r["session"] for r in seen.rows if r["do"] == "session"}
-    unknown = [i for i in ids if not any(i in t for t in [*own, *files, *heard])]
+    named = lambda i: any(re.search(rf"[/\\]session-[^/\\]*-{re.escape(i[:8])}\.jsonl$", f) for f in files)
+    unknown = [i for i in ids if not any(i in t for t in [*own, *files, *heard]) and not named(i)]
     bad = [f"a conversation that the agent does not know: {i}" for i in unknown]
     return ids, bad + ([] if len(ids) == 1 else [f"{len(ids)} conversations instead of one: {sorted(ids)}"])
 

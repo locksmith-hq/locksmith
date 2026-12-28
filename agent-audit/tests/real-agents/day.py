@@ -240,6 +240,9 @@ class Work:
                 if source in STATES[self.state][1]:
                     self.missing += [f"{j.name}: only by its {source}: {e['step']}: {e['what']}: not tied{': to another call: ' + str(e['wrongly']) if e.get('wrongly') else ''}"
                                      for e in effects if e["recording"] and (not e["tied"] or e.get("wrongly"))]
+                    for e in effects:
+                        if e["recording"] and not e["tied"]:
+                            print(f"\nWhy \"{e['what']}\" of {j.name} is not tied only by its {source}: {e['why']}")
                 self.missing += [f"{j.name}: only by its {source}: a call of before: {c['id']}" for c, _ in seen.calls if "_old" in c["id"]]
             print(f"\nWith tool calls only from the {source}: tied {tied} of {all_}: {', '.join(line)}")
 

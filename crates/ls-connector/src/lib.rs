@@ -19,6 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use ls_redact::{Redactor, Secret};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,6 +44,12 @@ pub const ENROLLMENT_ENV: &str = "LOCKSMITH_ENROLLMENT_SECRET";
 pub const CONTROL_PLANE_ENV: &str = "LOCKSMITH_CONTROL_PLANE_URL";
 /// Gateway base URL.
 pub const GATEWAY_ENV: &str = "LOCKSMITH_GATEWAY_URL";
+/// The conversation this command is run in, said to the gateway: what the agent does belongs to one session there.
+const CONVERSATION_HEADER: &str = "x-locksmith-conversation";
+/// Where the agents that say it put the id of the conversation, for the commands they run.
+const CONVERSATION_ENVS: [&str; 2] = ["CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID"];
+/// Git's user name at the gateway when no conversation is known.
+const GIT_USER: &str = "locksmith-agent";
 /// State file name under the config dir.
 pub const STATE_FILE: &str = "agent.json";
 /// Largest response read from the gateway or control plane. The gateway caps an upstream answer at 10 MiB, which is 14 in
@@ -51,6 +58,22 @@ const MAX_RESPONSE: u64 = 24 * 1024 * 1024;
 /// Request headers a caller may not set on a relayed request: the gateway injects the credential,
 /// so a caller-supplied one is either a leak or a confused-deputy attempt.
 pub const CREDENTIAL_HEADERS: &[&str] = &["authorization", "proxy-authorization", "cookie"];
+
+/// An id as agents give them, and as the gateway takes them.
+fn is_conversation(id: &str) -> bool {
+    let good = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':');
+    (1..=200).contains(&id.len()) && id.bytes().all(good)
+}
+
+/// The conversation this process was started in, when the agent that started it says one.
+fn started_in() -> Option<String> {
+    conversation(|name| std::env::var(name).ok())
+}
+
+fn conversation(env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let id = CONVERSATION_ENVS.iter().find_map(|name| env(name))?;
+    is_conversation(&id).then_some(id)
+}
 
 /// Whether an error is the caller's input (usage) or anything else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +120,8 @@ pub struct State {
     expires_at: u64,
     control_plane_url: String,
     gateway_url: String,
+    /// The conversation the calls are of ([`Self::in_conversation`]). Never in the file.
+    conversation: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -187,6 +212,7 @@ impl State {
             expires_at: s.expires_at_unix,
             control_plane_url: s.control_plane_url,
             gateway_url: s.gateway_url,
+            conversation: started_in(),
         })
     }
 
@@ -223,11 +249,34 @@ impl State {
         &self.gateway_url
     }
 
+    /// The conversation of an agent that the next calls are of, by the agent's own id, or none. A command that an agent
+    /// runs has it from the start; a process that outlives a conversation says it for each call.
+    pub fn in_conversation(mut self, id: Option<&str>) -> Self {
+        self.conversation = id.filter(|id| is_conversation(id)).map(str::to_owned);
+        self
+    }
+
+    /// The header that says the conversation to the gateway: what the agent does belongs to one session there.
+    fn said(&self) -> HeaderMap {
+        let id = self
+            .conversation
+            .as_deref()
+            .and_then(|id| HeaderValue::from_str(id).ok());
+        id.map(|id| (HeaderName::from_static(CONVERSATION_HEADER), id))
+            .into_iter()
+            .collect()
+    }
+
     /// Git credential-helper answer (`username=` / `password=` lines). The only place the token
     /// leaves this crate, and only toward Git, which sends it to the gateway as the Basic password.
+    /// The user name says the conversation, as [`Self::said`] does elsewhere.
     pub fn git_credential_lines(&self) -> Zeroizing<String> {
         Zeroizing::new(format!(
-            "username=locksmith-agent\npassword={}\n",
+            "username={}\npassword={}\n",
+            match &self.conversation {
+                Some(id) => format!("conversation={id}"),
+                None => GIT_USER.to_owned(),
+            },
             self.token.expose_secret()
         ))
     }
@@ -545,6 +594,7 @@ pub fn login(
         expires_at: now_unix() + t.expires_in,
         control_plane_url: control_plane,
         gateway_url: gateway,
+        conversation: started_in(),
     };
     state.save()?;
     Ok((state, t.expires_in))
@@ -558,7 +608,8 @@ pub fn grants(st: &State) -> Result<Value> {
         "grants",
         client()?
             .get(format!("{}/v1/grants", st.gateway_url))
-            .bearer_auth(st.token.expose_secret()),
+            .bearer_auth(st.token.expose_secret())
+            .headers(st.said()),
     )?;
     let status = resp.status();
     let body = read_body(resp)?;
@@ -655,6 +706,7 @@ pub fn kms_call(
         client()?
             .post(format!("{}/v1/kms/keys/{key}/{operation}", st.gateway_url))
             .bearer_auth(st.token.expose_secret())
+            .headers(st.said())
             .header("content-type", "application/json")
             .body(std::mem::take(&mut *req)),
     )?;
@@ -682,7 +734,8 @@ pub fn gateway_access(st: &State) -> Result<(u16, String)> {
         "grants",
         client()?
             .get(format!("{}/v1/grants", st.gateway_url))
-            .bearer_auth(st.token.expose_secret()),
+            .bearer_auth(st.token.expose_secret())
+            .headers(st.said()),
     )?;
     let status = resp.status();
     let body = read_body(resp)?;
@@ -785,6 +838,7 @@ pub fn relay(st: &State, req: RelayRequest) -> Result<RelayOutput> {
         client()?
             .post(format!("{}/v1/relay", st.gateway_url))
             .bearer_auth(st.token.expose_secret())
+            .headers(st.said())
             .header("content-type", "application/json")
             .body(body.to_string()),
     )?;
@@ -835,6 +889,7 @@ pub fn aws_credentials(st: &State, duration_secs: Option<u32>) -> Result<Zeroizi
         client()?
             .post(format!("{}/v1/aws/credentials", st.gateway_url))
             .bearer_auth(st.token.expose_secret())
+            .headers(st.said())
             .header("content-type", "application/json")
             .body(body.to_string()),
     )
@@ -909,6 +964,7 @@ pub fn gcp_credentials(
         client()?
             .post(format!("{}/v1/gcp/credentials", st.gateway_url))
             .bearer_auth(st.token.expose_secret())
+            .headers(st.said())
             .header("content-type", "application/json")
             .body(json!({ "secret_id": secret_id, "duration_secs": duration_secs }).to_string()),
     )?;
@@ -974,7 +1030,8 @@ pub fn ssh_servers(st: &State) -> Result<Vec<SshServer>> {
         "ssh_servers",
         client()?
             .get(format!("{}/v1/ssh/servers", st.gateway_url))
-            .bearer_auth(st.token.expose_secret()),
+            .bearer_auth(st.token.expose_secret())
+            .headers(st.said()),
     )?;
     let status = resp.status();
     let raw = read_body(resp)?;
@@ -1044,6 +1101,7 @@ pub fn ssh_sign(st: &State, login: &SshLogin<'_>) -> Result<Vec<u8>> {
         client()?
             .post(format!("{}/v1/ssh/sign", st.gateway_url))
             .bearer_auth(st.token.expose_secret())
+            .headers(st.said())
             .header("content-type", "application/json")
             .body(body.to_string()),
     )?;
@@ -1087,6 +1145,33 @@ pub fn uuid_like(s: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_command_says_the_conversation_of_the_agent_that_runs_it() {
+        let env = |name: &'static str, id: &'static str| {
+            super::conversation(move |n| (n == name).then(|| id.to_owned()))
+        };
+        assert_eq!(env("CLAUDE_CODE_SESSION_ID", "c-1").as_deref(), Some("c-1"));
+        assert_eq!(env("CODEX_SESSION_ID", "c-2").as_deref(), Some("c-2"));
+        assert_eq!(env("CODEX_SESSION_ID", "a b"), None);
+        assert_eq!(env("OTHER", "c-3"), None);
+
+        let state = Server::json(vec![]).agent();
+        assert!(state.said().is_empty());
+        assert!(
+            state
+                .git_credential_lines()
+                .starts_with("username=locksmith-agent\n")
+        );
+        let state = state.in_conversation(Some("c-1"));
+        assert_eq!(state.said()["x-locksmith-conversation"], "c-1");
+        assert!(
+            state
+                .git_credential_lines()
+                .starts_with("username=conversation=c-1\n")
+        );
+        assert!(state.in_conversation(None).said().is_empty());
+    }
+
     #[test]
     fn http_fail_403_hints() {
         let forbidden = reqwest::StatusCode::FORBIDDEN;
@@ -1303,6 +1388,7 @@ mod tests {
                 expires_at: now_unix() + 900,
                 control_plane_url: self.url.clone(),
                 gateway_url: self.url.clone(),
+                conversation: None,
             }
         }
     }

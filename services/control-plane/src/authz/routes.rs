@@ -113,6 +113,7 @@ pub const ROUTES: &[(Need, &[&str])] = &[
             "lease_oauth_refresh",
             "list_reseal_pending",
             "list_scan_marks_pending",
+            "name_agent_conversation",
             "pin_org_binding",
             "put_gateway_bindings",
             "put_resealed_dek",

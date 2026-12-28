@@ -152,6 +152,7 @@ pub fn login_workload(
         expires_at: now_unix() + t.expires_in,
         control_plane_url: control_plane,
         gateway_url: gateway,
+        conversation: crate::started_in(),
     };
     state.save()?;
     Ok((state, t.expires_in))

@@ -7,7 +7,7 @@
 //! effect within 10 seconds. A read that fails is never served stale and never read as "nothing
 //! is paused": every agent is refused until it succeeds (fail closed, decision 4).
 //!
-//! Every authorized use is also noted in [`SessionReporter`] by token id, kind and slug, and a
+//! Every authorized use is also noted in [`SessionReporter`] by session ([`crate::session`]), kind and slug, and a
 //! background task sends what was seen to `POST /internal/v1/agent-sessions` every
 //! [`HEARTBEAT`], so the console lists the live sessions. A report that fails is dropped: the
 //! next heartbeat sends the sessions again, and a missed one only makes a session look idle.
@@ -24,17 +24,18 @@ use uuid::Uuid;
 
 use crate::auth::AgentIdentity;
 use crate::decrypt::{BoxFuture, ControlPlane};
+use crate::session::{OwnId, Session};
 use crate::ttl::TtlCell;
 
 const ACCESS_PATH: &str = "internal/v1/agent-access";
 const REFUSALS_PATH: &str = "internal/v1/audit/agent-refusals";
 const SESSIONS_PATH: &str = "internal/v1/agent-sessions";
+const CONVERSATIONS_PATH: &str = "internal/v1/agent-conversations";
 const MAX_RESPONSE: usize = 256 * 1024;
 /// Most bytes of the access state: an answer over it refuses every agent of the org, so it leaves room for about
 /// 100,000 revoked tokens and blocked agents (Lambda answers with at most 6 MB).
 const MAX_ACCESS_RESPONSE: usize = 4 * 1024 * 1024;
-/// How often the seen sessions are reported (T8 design decision 1). The control plane counts a
-/// session live for three heartbeats.
+/// How often the seen sessions are reported (T8 design decision 1).
 pub const HEARTBEAT: Duration = Duration::from_secs(5);
 /// Most sessions in one report: with a 256-character User-Agent each, a report stays well under
 /// the control plane's 64 KiB body limit (it accepts up to 200).
@@ -175,6 +176,50 @@ impl RefusalSink for ControlPlane {
     }
 }
 
+/// Tells the control plane which conversation an agent's next call is of.
+pub trait ConversationSink: Send + Sync {
+    fn name_call<'a>(
+        &'a self,
+        agent: &'a AgentIdentity,
+        conversation: OwnId,
+        call: OwnId,
+    ) -> BoxFuture<'a, Result<(), AccessError>>;
+}
+
+#[derive(Serialize)]
+struct NamedCall {
+    agent_id: Uuid,
+    token_jti: Uuid,
+    conversation: OwnId,
+    call_id: OwnId,
+}
+
+impl ConversationSink for ControlPlane {
+    fn name_call<'a>(
+        &'a self,
+        agent: &'a AgentIdentity,
+        conversation: OwnId,
+        call: OwnId,
+    ) -> BoxFuture<'a, Result<(), AccessError>> {
+        Box::pin(async move {
+            let body = serde_json::to_vec(&NamedCall {
+                agent_id: agent.agent_id,
+                token_jti: agent.session.jti.ok_or(AccessError)?,
+                conversation,
+                call_id: call,
+            })
+            .map_err(|_| AccessError)?;
+            match self
+                .internal_post_json(CONVERSATIONS_PATH, body, MAX_RESPONSE)
+                .await
+            {
+                Ok((204, _)) => Ok(()),
+                _ => Err(AccessError),
+            }
+        })
+    }
+}
+
 /// The check [`crate::auth::AgentAuth`] runs after verifying a token: one read of the source
 /// for at most the TTL. Errors are never cached.
 pub struct AccessCheck {
@@ -280,11 +325,13 @@ impl AccessCheck {
     }
 }
 
-/// One session the gateway saw: a token, what it was used for, how often and by whom.
+/// One session the gateway saw: a token and what its calls said of their conversation, what it was used for, how often
+/// and by whom.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SeenSession {
     pub agent_id: Uuid,
-    pub token_jti: Uuid,
+    #[serde(flatten)]
+    pub session: Session,
     /// `http`, `git`, `aws`, `pg` or `mcp`.
     pub kind: &'static str,
     /// The secret id the session uses, or `agent` for the agent MCP endpoint: never a host.
@@ -324,7 +371,7 @@ impl SessionSink for ControlPlane {
     }
 }
 
-type SessionKey = (Uuid, Uuid, &'static str, String);
+type SessionKey = (Uuid, Session, &'static str, String);
 
 /// The sessions seen since the last heartbeat. Cheap to note from any request path.
 #[derive(Default)]
@@ -346,14 +393,16 @@ impl SessionReporter {
     }
 
     fn note(&self, agent: &AgentIdentity, kind: &'static str, slug: String, calls: u32) {
-        let Some(token_jti) = agent.jti else { return };
+        if agent.session.jti.is_none() {
+            return;
+        }
         let caller = crate::client_meta::current().unwrap_or_default();
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let s = seen
-            .entry((agent.agent_id, token_jti, kind, slug.clone()))
+            .entry((agent.agent_id, agent.session, kind, slug.clone()))
             .or_insert_with(|| SeenSession {
                 agent_id: agent.agent_id,
-                token_jti,
+                session: agent.session,
                 kind,
                 slug,
                 calls: 0,
@@ -492,7 +541,7 @@ mod tests {
         AgentIdentity {
             agent_id: AGENT,
             org_id: ORG,
-            jti,
+            session: Session { jti, said: None },
         }
     }
 

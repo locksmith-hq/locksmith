@@ -2,19 +2,22 @@
 //! (T8 design decisions 1 to 3). Both routes are `/internal/v1`, reachable only with the gateway
 //! service token, and scoped to the org the gateway names.
 //!
-//! A session is one connection (agent data model v2, slice V3): the token chain one credential
-//! started. The token mint opens it ([`open_for_token`]) and a refresh with the same credential
-//! moves it to the new token, so one MCP client connection is one session however often it
-//! refreshes and whatever it uses.
+//! A session is one conversation of an agent, by the agent's own id of it ([`Said::conversation`]): the id its hooks and
+//! its recordings say too. It goes on when the agent signs in again, starts again and takes the conversation up, and
+//! whatever it uses. Agents say it to the gateway in three ways, and the gateway passes on what it was told:
 //!
-//! `POST /internal/v1/agent-sessions` is the gateway's heartbeat: every few seconds it sends the
-//! uses it saw since the last one, each keyed by the agent token's `jti`, a kind and a slug. The
-//! use lands on the token's session (by its current or previous token id), which has its
-//! `last_seen_at` moved on and the kind and slug noted in `used`; a token the mint did not record
-//! (minted before slice V3) gets a session of its own. A revoked session is never revived: its row
-//! keeps `revoked_at`, and the gateway refuses the token anyway. The console reads the rows
-//! (`GET /v1/agent-sessions`): a session is live while it is unrevoked and its newest token may
-//! still be valid, and ended sessions stay listed for a day.
+//! - with the call itself (Codex, in the `_meta` of an MCP call);
+//! - with the id of the call, which the agent's hook named a moment before together with the conversation (Claude Code:
+//!   [`conversation`]);
+//! - in a header of `smith`, which has the id from the agent that runs it.
+//!
+//! A call of an agent that says none is never guessed to be of a conversation: its token has a session of its own.
+//!
+//! `POST /internal/v1/agent-sessions` is the gateway's heartbeat: every few seconds it sends the uses it saw since the
+//! last one. Each opens its session or moves its `last_seen_at` on, and is noted in `used`. A revoked session is never
+//! revived: what still comes in with one of its tokens stays with it, and the gateway refuses the token anyway. With a
+//! new token the conversation goes on in a new session. The console reads the rows (`GET /v1/agent-sessions`): a session
+//! is live while it is unrevoked and was used in the last 15 minutes, and ended ones stay listed for a day.
 //!
 //! `GET /internal/v1/agent-access` is what the gateway checks right after verifying an agent
 //! token, before any grant lookup or decrypt: whether the org's agents are paused, and which
@@ -52,6 +55,14 @@ pub struct ReportedSession {
     pub agent_id: Uuid,
     /// The verified token's `jti`.
     pub token_jti: Uuid,
+    /// The agent's own id of the conversation, when the call said it.
+    #[serde(default)]
+    #[schema(max_length = 200)]
+    pub conversation: Option<String>,
+    /// The agent's id of the call, when the call said that alone.
+    #[serde(default)]
+    #[schema(max_length = 200)]
+    pub call_id: Option<String>,
     /// What the session is for: `http`, `git`, `aws`, `pg` or `mcp`.
     #[schema(max_length = 32)]
     pub kind: String,
@@ -79,20 +90,43 @@ pub struct SessionReport {
     pub items: Vec<ReportedSession>,
 }
 
-/// How long after its newest token expired a credential's session can still be continued by a
-/// new token: a client that refreshes late (after a 401) keeps its session, one that comes back
-/// later starts a new one.
-const CHAIN_GRACE_SECONDS: f64 = 15.0 * 60.0;
-
 /// Most entries of a session's `used` list (`kind:slug`), as the table's check allows.
 const MAX_USED: i32 = 16;
-/// How long past its `exp` a token can still verify: [`ls_agent_token::LEEWAY_SECS`] and as much
-/// again for clocks.
-const TOKEN_LEEWAY_SECONDS: f64 = 60.0;
-const _: () = assert!(ls_agent_token::LEEWAY_SECS <= 30);
-/// The most earlier tokens a session keeps (the migration's check). A refresh of a session that
-/// holds this many live ones starts a new session.
-const MAX_EARLIER_TOKENS: i32 = 32;
+/// Most tokens, and most call ids, a session keeps: the newest ones, as the table's checks allow.
+const MAX_KEPT: i32 = 64;
+/// How long a call may take to come after the hook that named it.
+const CALL_SECONDS: f64 = 60.0 * 60.0;
+
+/// What a call of an agent says about the session it belongs to.
+#[derive(Debug, Clone, Default)]
+pub struct Said {
+    /// The verified token's `jti`. Without one there is no session.
+    pub token_jti: Option<Uuid>,
+    /// The agent's own id of the conversation.
+    pub conversation: Option<String>,
+    /// The agent's id of the call.
+    pub call_id: Option<String>,
+}
+
+impl Said {
+    pub fn of(
+        token_jti: Option<Uuid>,
+        conversation: &Option<String>,
+        call_id: &Option<String>,
+    ) -> Self {
+        Self {
+            token_jti,
+            conversation: conversation.clone(),
+            call_id: call_id.clone(),
+        }
+    }
+}
+
+/// An id as agents give them. Anything else is as if it was not said: it must not stop the record of what was done.
+fn own_id(s: Option<String>) -> Option<String> {
+    let good = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':');
+    s.filter(|s| (1..=200).contains(&s.len()) && s.bytes().all(good))
+}
 
 /// Lowercase letters, digits, `-`, `_` and `.`, 1 to `max` characters: a kind or a binding slug.
 fn label(s: &str, max: usize) -> bool {
@@ -109,7 +143,7 @@ fn label(s: &str, max: usize) -> bool {
     operation_id = "report_agent_sessions",
     tag = "internal",
     summary = "Report the agent sessions the gateway saw (gateway only)",
-    description = "Lands each use on the session of its token (found by its current or previous token id; a token with no session gets one) and moves its `last_seen_at` on. The kind and slug are noted in the session's `used` list (at most 16). A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.",
+    description = "Lands each use on the session of its conversation, or on one of its token alone when the call did not say its conversation, opens it when there is none, and moves its `last_seen_at` on. The kind and slug are noted in the session's `used` list (at most 16). A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.",
     params(
         ("X-Locksmith-Org" = Uuid, Header, description = "The agents' org (the tokens' `org`)"),
     ),
@@ -151,20 +185,23 @@ pub async fn report(
                         .user_agent
                         .as_deref()
                         .and_then(|u| agent_profile::clean(u, agent_profile::USER_AGENT_MAX));
-                    // The token's session, opened here for a token the mint did not record.
                     // Only for an agent of this org (row-level security scopes the select), so a
                     // deleted agent's session is skipped, not an error.
                     touch(
                         &mut *c,
                         org_id,
                         s.agent_id,
-                        s.token_jti,
+                        Said {
+                            token_jti: Some(s.token_jti),
+                            conversation: s.conversation,
+                            call_id: s.call_id,
+                        },
                         Touch {
                             used: Some(format!("{}:{}", s.kind, s.slug)),
                             calls,
                             ip: ip.clone(),
                             user_agent: ua.clone(),
-                            open: true,
+                            ..Touch::default()
                         },
                     )
                     .await?;
@@ -212,173 +249,250 @@ impl SessionUse {
     }
 }
 
-/// What a heartbeat or a gateway event does to the session of a token.
+/// What a heartbeat, a hook or a gateway event does to the session of a call.
+#[derive(Default)]
 struct Touch {
     /// `kind:slug` to note in `used`.
     used: Option<String>,
     calls: i64,
     ip: Option<String>,
     user_agent: Option<String>,
-    /// Open a session for a token that has none (a token minted before slice V3).
-    open: bool,
+    /// A call that comes next, by its id.
+    next_call: Option<String>,
 }
 
-/// The session of the agent's token `jti` (its newest token or an earlier one of the chain), with the use noted.
-/// `None` when the token has no session and `open` is off, or the agent is not in the org.
+/// The conversation a call is of: as it says, or as the agent's hook said for its id.
+async fn conversation_of(
+    c: &mut sqlx_postgres::PgConnection,
+    org_id: Uuid,
+    agent_id: Uuid,
+    said: &Said,
+) -> sql::Result<Option<String>> {
+    if let Some(conversation) = own_id(said.conversation.clone()) {
+        return Ok(Some(conversation));
+    }
+    let Some(call) = own_id(said.call_id.clone()) else {
+        return Ok(None);
+    };
+    sql::query_scalar(
+        "SELECT conversation FROM agent_sessions \
+         WHERE org_id = $1 AND agent_id = $2 AND call_ids @> ARRAY[$3] \
+           AND last_seen_at > now() - make_interval(secs => $4) \
+         ORDER BY last_seen_at DESC LIMIT 1",
+    )
+    .bind(org_id)
+    .bind(agent_id)
+    .bind(call)
+    .bind(CALL_SECONDS)
+    .fetch_optional(c)
+    .await
+    .map(Option::flatten)
+}
+
+/// The session of a call, with the use noted and opened when there is none. `None` for a token without an id, and for an
+/// agent that is not in the org.
 async fn touch(
     c: &mut sqlx_postgres::PgConnection,
     org_id: Uuid,
     agent_id: Uuid,
-    jti: Uuid,
+    said: Said,
     t: Touch,
 ) -> sql::Result<Option<Uuid>> {
-    // Noted once, while there is room.
-    let found: Option<Uuid> = sql::query_scalar(
-        "UPDATE agent_sessions SET last_seen_at = now(), calls = calls + $4, \
-           ip = coalesce($5, ip), user_agent = coalesce($6, user_agent), \
-           used = CASE WHEN $7::text IS NULL OR $7 = ANY(used) OR cardinality(used) >= $8 THEN used \
-                       ELSE array_append(used, $7) END \
-         WHERE org_id = $1 AND agent_id = $2 AND (token_jti = $3 OR earlier_jtis @> ARRAY[$3]) \
-         RETURNING id",
+    let Some(jti) = said.token_jti else {
+        return Ok(None);
+    };
+    let conversation = conversation_of(&mut *c, org_id, agent_id, &said).await?;
+    if let Some(id) = go_on(&mut *c, org_id, agent_id, jti, conversation.as_deref(), &t).await? {
+        return Ok(Some(id));
+    }
+    let opened: Option<Uuid> = sql::query_scalar(
+        "INSERT INTO agent_sessions \
+           (org_id, agent_id, conversation, own_token, tokens, calls, ip, user_agent, used, call_ids) \
+         SELECT $1, a.id, $4, CASE WHEN $4::text IS NULL THEN $3::uuid END, ARRAY[$3::uuid], $5, $6, $7, \
+                array_remove(ARRAY[$8::text], NULL), array_remove(ARRAY[$9::text], NULL) \
+         FROM agents a WHERE a.id = $2 \
+         ON CONFLICT DO NOTHING RETURNING id",
     )
     .bind(org_id)
     .bind(agent_id)
     .bind(jti)
+    .bind(&conversation)
     .bind(t.calls)
     .bind(&t.ip)
     .bind(&t.user_agent)
     .bind(&t.used)
-    .bind(MAX_USED)
+    .bind(&t.next_call)
     .fetch_optional(&mut *c)
     .await?;
-    if found.is_some() || !t.open {
-        return Ok(found);
+    if opened.is_some() {
+        live::note(org_id, Topic::Sessions);
+        return Ok(opened);
     }
-    // A concurrent heartbeat may open it first: then this one lands on that row.
-    let opened = sql::query_scalar(
-        "INSERT INTO agent_sessions \
-           (org_id, agent_id, token_jti, calls, ip, user_agent, used, expires_at, acting_user_id) \
-         SELECT $1, a.id, $3, $4, $5, $6, coalesce(array_remove(ARRAY[$7::text], NULL), '{}'), \
-                now() + interval '15 minutes', a.owner_user_id \
-         FROM agents a WHERE a.id = $2 \
-         ON CONFLICT (org_id, token_jti) DO UPDATE \
-           SET last_seen_at = now(), calls = agent_sessions.calls + excluded.calls \
-           WHERE agent_sessions.agent_id = excluded.agent_id \
-         RETURNING id",
-    )
-    .bind(org_id)
-    .bind(agent_id)
-    .bind(jti)
-    .bind(t.calls)
-    .bind(&t.ip)
-    .bind(&t.user_agent)
-    .bind(&t.used)
-    .fetch_optional(c)
-    .await?;
-    live::note(org_id, Topic::Sessions);
-    Ok(opened)
+    // Another call opened it in the meantime.
+    go_on(c, org_id, agent_id, jti, conversation.as_deref(), &t).await
 }
 
-/// Record the token the mint just issued on its session. With `credential` and `chain`, the
-/// credential's newest open session that has not been over for longer than a token's lifetime
-/// moves to the new token (a refresh of the same connection; the replaced token stays recognised
-/// in `earlier_jtis` while it can still verify, and a session whose list is full is not continued,
-/// so no live token drops out of its session); otherwise, and for a new sign-in or a workload or platform
-/// proof (every run is its own connection), a new session starts. Returns the session's id, or
-/// `None` for an agent that is not in the org.
-pub(super) async fn open_for_token(
+/// Notes the use on the session there is. A token of a revoked session stays with that one.
+async fn go_on(
     c: &mut sqlx_postgres::PgConnection,
     org_id: Uuid,
     agent_id: Uuid,
-    credential: Option<Uuid>,
-    chain: bool,
     jti: Uuid,
-    expires_at: time::OffsetDateTime,
+    conversation: Option<&str>,
+    t: &Touch,
 ) -> sql::Result<Option<Uuid>> {
-    if let (Some(credential), true) = (credential, chain) {
-        let continued: Option<Uuid> = sql::query_scalar(
-            // Once the newest token is past its expiry and leeway, every earlier one is too (one
-            // credential mints them all with one lifetime), so the list starts over.
-            "UPDATE agent_sessions SET \
-               earlier_jtis = CASE WHEN expires_at < now() - make_interval(secs => $7) THEN '{}'::uuid[] \
-                                   ELSE array_append(earlier_jtis, token_jti) END, \
-               token_jti = $4, expires_at = $5 \
-             WHERE id = ( \
-               SELECT id FROM agent_sessions \
-               WHERE org_id = $1 AND agent_id = $2 AND credential_id = $3 AND revoked_at IS NULL \
-                 AND expires_at > now() - make_interval(secs => $6) \
-                 AND (cardinality(earlier_jtis) < $8 OR expires_at < now() - make_interval(secs => $7)) \
-               ORDER BY expires_at DESC, id LIMIT 1 FOR UPDATE) \
-             RETURNING id",
-        )
-        .bind(org_id)
-        .bind(agent_id)
-        .bind(credential)
-        .bind(jti)
-        .bind(expires_at)
-        .bind(CHAIN_GRACE_SECONDS)
-        .bind(TOKEN_LEEWAY_SECONDS)
-        .bind(MAX_EARLIER_TOKENS)
-        .fetch_optional(&mut *c)
-        .await?;
-        if continued.is_some() {
-            live::note(org_id, Topic::Sessions);
-            return Ok(continued);
-        }
-    }
-    let opened = sql::query_scalar(
-        "INSERT INTO agent_sessions \
-           (org_id, agent_id, token_jti, credential_id, expires_at, acting_user_id) \
-         SELECT $1, a.id, $3, $4, $5, a.owner_user_id FROM agents a WHERE a.id = $2 \
+    sql::query_scalar(
+        "UPDATE agent_sessions SET last_seen_at = now(), calls = calls + $5, \
+           ip = coalesce($6, ip), user_agent = coalesce($7, user_agent), \
+           used = CASE WHEN $8::text IS NULL OR $8 = ANY(used) OR cardinality(used) >= $10 THEN used \
+                       ELSE array_append(used, $8) END, \
+           tokens = CASE WHEN $3 = ANY(tokens) THEN tokens \
+                         ELSE (array_append(tokens, $3))[greatest(cardinality(tokens) + 2 - $11, 1):] END, \
+           call_ids = CASE WHEN $9::text IS NULL OR $9 = ANY(call_ids) THEN call_ids \
+                           ELSE (array_append(call_ids, $9))[greatest(cardinality(call_ids) + 2 - $11, 1):] END \
+         WHERE id = (SELECT id FROM agent_sessions \
+                     WHERE org_id = $1 AND agent_id = $2 \
+                       AND (conversation = $4 AND (revoked_at IS NULL OR $3 = ANY(tokens)) \
+                            OR $4::text IS NULL AND own_token = $3) \
+                     ORDER BY $3 = ANY(tokens) DESC, started_at DESC LIMIT 1) \
          RETURNING id",
     )
     .bind(org_id)
     .bind(agent_id)
     .bind(jti)
-    .bind(credential)
-    .bind(expires_at)
+    .bind(conversation)
+    .bind(t.calls)
+    .bind(&t.ip)
+    .bind(&t.user_agent)
+    .bind(&t.used)
+    .bind(&t.next_call)
+    .bind(MAX_USED)
+    .bind(MAX_KEPT)
     .fetch_optional(c)
-    .await?;
-    live::note(org_id, Topic::Sessions);
-    Ok(opened)
+    .await
 }
 
-/// Tag `event` with the id of the session of the agent's token `token_jti`, noting `used` on it and
-/// opening a session for a token that has none when this event is its first sign (the heartbeat
-/// only follows every few seconds). With no `used` (a refusal before any use is known), the
-/// token's session is named if it has one, and none is opened. Nothing is tagged without a `jti`,
-/// for an agent that is not in the org, or for a `jti` that belongs to another agent. The ledger
-/// gets the session's id only, never the token or its `jti`.
+/// The session a call is of, opened when there is none, and whether it may go on. For a part of the server that ties
+/// something of its own to a session. `None` as for [`tag_event`].
+pub async fn session_of(
+    c: &mut sqlx_postgres::PgConnection,
+    org_id: Uuid,
+    agent_id: Uuid,
+    said: Said,
+) -> sql::Result<Option<(Uuid, bool)>> {
+    let Some(id) = touch(&mut *c, org_id, agent_id, said, Touch::default()).await? else {
+        return Ok(None);
+    };
+    sql::query_as("SELECT id, revoked_at IS NULL FROM agent_sessions WHERE id = $1")
+        .bind(id)
+        .fetch_optional(c)
+        .await
+}
+
+/// Tag `event` with the id of the session of the call it is about, noting `used` on it. The event may be the session's
+/// first sign, because the heartbeat only follows every few seconds: then it opens it. With no `used` (a refusal before
+/// the call was read) only the revoked session that the token is refused for is named, and none is opened. Nothing is
+/// tagged without a token id or for an agent that is not in the org. The ledger gets the session's id only, never the
+/// token, its `jti` or the conversation.
 pub async fn tag_event(
     c: &mut sqlx_postgres::PgConnection,
     org_id: Uuid,
     agent_id: Uuid,
-    token_jti: Option<Uuid>,
+    said: Said,
     used: Option<SessionUse>,
     event: &mut ls_audit::Event,
 ) -> sql::Result<()> {
-    let Some(jti) = token_jti else {
-        return Ok(());
+    let id = match used {
+        Some(u) => {
+            let used = Some(format!("{}:{}", u.kind, u.slug));
+            let t = Touch {
+                used,
+                ..Touch::default()
+            };
+            touch(c, org_id, agent_id, said, t).await?
+        }
+        None => {
+            sql::query_scalar(
+                "SELECT id FROM agent_sessions \
+                 WHERE org_id = $1 AND agent_id = $2 AND revoked_at IS NOT NULL AND $3 = ANY(tokens) \
+                 ORDER BY revoked_at DESC LIMIT 1",
+            )
+            .bind(org_id)
+            .bind(agent_id)
+            .bind(said.token_jti)
+            .fetch_optional(c)
+            .await?
+        }
     };
-    let open = used.is_some();
-    let id = touch(
-        c,
-        org_id,
-        agent_id,
-        jti,
-        Touch {
-            used: used.map(|u| format!("{}:{}", u.kind, u.slug)),
-            calls: 0,
-            ip: None,
-            user_agent: None,
-            open,
-        },
-    )
-    .await?;
     if let Some(id) = id {
         event.attrs = std::mem::take(&mut event.attrs).id(ls_audit::attr::SESSION_ID, id);
     }
     Ok(())
+}
+
+/// What an agent's hook says right before a call.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NamedCall {
+    /// The verified token's `sub`.
+    pub agent_id: Uuid,
+    /// The verified token's `jti`.
+    pub token_jti: Uuid,
+    /// The agent's own id of the conversation.
+    #[schema(max_length = 200)]
+    pub conversation: String,
+    /// The agent's id of the call that comes next.
+    #[schema(max_length = 200)]
+    pub call_id: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/internal/v1/agent-conversations",
+    operation_id = "name_agent_conversation",
+    tag = "internal",
+    summary = "Say which conversation an agent's next call is of (gateway only)",
+    description = "The agent's hook tells the gateway, over the agent's own connection, before the call is made. The call comes with its id alone and is found by it for an hour. Opens the conversation's session when there is none. Nothing for an agent that does not exist in the org. An id with anything but letters, digits and `-_.:` is a `400`.",
+    params(
+        ("X-Locksmith-Org" = Uuid, Header, description = "The agent's org (the token's `org`)"),
+    ),
+    request_body = NamedCall,
+    responses(
+        (status = 204, description = "Noted"),
+        InternalWriteErrors,
+    ),
+    security(("service_token" = []))
+)]
+pub async fn conversation(
+    State(state): State<AppState>,
+    org: ServiceOrgBinding,
+    ApiJson(input): ApiJson<NamedCall>,
+) -> Result<StatusCode, ApiError> {
+    let (Some(conversation), Some(call)) = (
+        own_id(Some(input.conversation)),
+        own_id(Some(input.call_id)),
+    ) else {
+        return Err(ApiError::validation(
+            "`conversation` and `call_id` must be ids of at most 200 letters, digits and `-_.:`",
+        ));
+    };
+    let org_id = org.org_id;
+    let said = Said {
+        token_jti: Some(input.token_jti),
+        conversation: Some(conversation),
+        call_id: None,
+    };
+    let t = Touch {
+        next_call: Some(call),
+        ..Touch::default()
+    };
+    state
+        .db()
+        .with_org(org_id, move |c| {
+            Box::pin(async move { touch(c, org_id, input.agent_id, said, t).await })
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// What the gateway enforces right after token verification.
@@ -440,12 +554,9 @@ pub async fn access(
                 // A revoked `jti` stays listed for an hour: an agent token lives 15 minutes
                 // (`ls_agent_token::DEFAULT_TTL`) plus 30 seconds of leeway, so an hour covers
                 // every token that can still verify.
-                // Every token of a session: its newest and the earlier ones that may still verify.
                 let revoked_jtis: Vec<Uuid> = sql::query_scalar(
-                    "SELECT DISTINCT j FROM agent_sessions, \
-                       unnest(array_prepend(token_jti, earlier_jtis)) AS j \
-                     WHERE org_id = $1 AND revoked_at > now() - interval '1 hour' AND j IS NOT NULL \
-                     ORDER BY j",
+                    "SELECT DISTINCT j FROM agent_sessions, unnest(tokens) AS j \
+                     WHERE org_id = $1 AND revoked_at > now() - interval '1 hour' ORDER BY j",
                 )
                 .bind(org_id)
                 .fetch_all(&mut *c)
@@ -512,7 +623,7 @@ pub async fn access(
 
 #[cfg(test)]
 mod tests {
-    use super::label;
+    use super::{label, own_id};
 
     #[test]
     fn labels_are_lowercase_and_bounded() {
@@ -522,5 +633,16 @@ mod tests {
         for bad in ["", "HTTP", "a b", "https://x", "a/b", &"x".repeat(33)] {
             assert!(!label(bad, 32), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn only_an_id_counts_as_said() {
+        for ok in ["790c722e-1d2c", "ses_4fA", "a.b:c", &"x".repeat(200)] {
+            assert_eq!(own_id(Some(ok.to_owned())).as_deref(), Some(ok));
+        }
+        for bad in ["", "a b", "a/b", "é", &"x".repeat(201)] {
+            assert_eq!(own_id(Some(bad.to_owned())), None, "{bad:?}");
+        }
+        assert_eq!(own_id(None), None);
     }
 }

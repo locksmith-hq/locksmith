@@ -18,6 +18,7 @@ pub(super) static SPEC: Spec = Spec {
         versioned: false,
         bare: false,
         older: None,
+        names_calls: None,
     },
     repo: Repo {
         folders: &[".opencode"],
@@ -67,7 +68,7 @@ const COMMAND = @COMMAND@;
 export const Locksmith = async () => ({
   "tool.execute.before": async (input, output) => {
     const r = spawnSync("sh", ["-c", COMMAND], {
-      input: JSON.stringify({ tool: input.tool, args: output.args }),
+      input: JSON.stringify({ tool: input.tool, sessionID: input.sessionID, args: output.args }),
       encoding: "utf8",
       timeout: 10000,
     });

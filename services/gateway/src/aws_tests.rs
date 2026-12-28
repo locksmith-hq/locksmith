@@ -547,7 +547,7 @@ fn a_long_list_of_what_credentials_may_do_says_how_much_is_left_out() {
     let agent = AgentIdentity {
         agent_id: AGENT,
         org_id: ORG,
-        jti: None,
+        session: Default::default(),
     };
     let held = held_credentials(
         &agent,

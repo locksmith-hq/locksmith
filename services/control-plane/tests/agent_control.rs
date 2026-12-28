@@ -31,8 +31,8 @@ async fn agent(w: &World, org: Uuid, name: &str) -> Uuid {
     w.pg.make(org).await.agent(name).await
 }
 
-/// A session as the token mint and the gateway would record it: last seen `ago` seconds ago, opened `started` seconds
-/// ago with one 15-minute token, used for `kind` (the agent MCP endpoint).
+/// A session as the gateway would record it for a call that did not say its conversation: last seen `ago` seconds ago,
+/// opened `started` seconds ago, used for `kind` (the agent MCP endpoint).
 async fn session(
     w: &World,
     at: (Uuid, Uuid),
@@ -43,9 +43,9 @@ async fn session(
 ) -> Uuid {
     let mut c = w.pg.admin().await;
     sql::query_scalar(
-        "INSERT INTO agent_sessions (org_id, agent_id, token_jti, used, started_at, last_seen_at, expires_at) \
-         VALUES ($1, $2, $3, ARRAY[$4 || ':agent'], now() - make_interval(secs => $6), \
-                 now() - make_interval(secs => $5), now() - make_interval(secs => $6) + interval '15 minutes') \
+        "INSERT INTO agent_sessions (org_id, agent_id, own_token, tokens, used, started_at, last_seen_at) \
+         VALUES ($1, $2, $3, ARRAY[$3], ARRAY[$4 || ':agent'], now() - make_interval(secs => $6), \
+                 now() - make_interval(secs => $5)) \
          RETURNING id",
     )
     .bind(at.0)
@@ -116,15 +116,15 @@ async fn events(w: &World, org: Uuid) -> Vec<(String, String, Option<String>, Va
 }
 
 #[tokio::test]
-async fn sessions_of_the_last_day_are_listed_as_live_expired_or_revoked_without_a_token_id() {
+async fn sessions_of_the_last_day_are_listed_as_live_ended_or_revoked_without_a_token_id() {
     let w = World::start().await;
     let x = org_with_agent(&w, "list-x").await;
     let y = org_with_agent(&w, "list-y").await;
     let live = fresh(&w, x, "mcp").await;
-    // Between calls for a few minutes, its token still valid: still live.
+    // Between calls for a few minutes: still live.
     let idle = session(&w, x, Uuid::new_v4(), "http", 300.0, 400.0).await;
-    // Its 15-minute token has run out: ended.
-    let expired = session(&w, x, Uuid::new_v4(), "http", 600.0, 1200.0).await;
+    // Not used for more than 15 minutes: ended.
+    let ended = session(&w, x, Uuid::new_v4(), "http", 960.0, 1200.0).await;
     let revoked = fresh(&w, x, "mcp").await;
     w.exec(
         "UPDATE agent_sessions SET revoked_at = now() WHERE id = $1",
@@ -138,19 +138,17 @@ async fn sessions_of_the_last_day_are_listed_as_live_expired_or_revoked_without_
     let items = listed(&w, x.0).await;
     assert_eq!(items.len(), 4);
     assert_eq!(ids(&items, "live"), sorted(&[live, idle]));
-    assert_eq!(ids(&items, "expired"), sorted(&[expired]));
+    assert_eq!(ids(&items, "ended"), sorted(&[ended]));
     assert_eq!(ids(&items, "revoked"), sorted(&[revoked]));
     let find = |id: Uuid| items.iter().find(|s| s["id"] == id.to_string()).unwrap();
     let first = find(live);
     assert_eq!(first["agent_id"], x.1.to_string());
     assert_eq!(first["agent_name"], "list-x-agent");
     assert_eq!(first["used"], json!([{ "kind": "mcp", "slug": "agent" }]));
-    assert_eq!(first["credential_kind"], Value::Null);
+    assert_eq!(first["conversation"], Value::Null);
     assert_eq!(first["ended_at"], Value::Null);
-    let old = find(expired);
-    assert_eq!(old["ended_at"], old["expires_at"]);
-    let lifetime = time(&old["expires_at"]) - time(&old["started_at"]);
-    assert_eq!(lifetime.whole_seconds(), 900);
+    let old = find(ended);
+    assert_eq!(old["ended_at"], old["last_seen_at"]);
     assert!(find(revoked)["ended_at"].is_string());
     let mut keys: Vec<&str> = first
         .as_object()
@@ -166,9 +164,8 @@ async fn sessions_of_the_last_day_are_listed_as_live_expired_or_revoked_without_
             "agent_name",
             "blocked",
             "calls",
-            "credential_kind",
+            "conversation",
             "ended_at",
-            "expires_at",
             "id",
             "ip",
             "last_seen_at",
@@ -270,10 +267,10 @@ async fn revoke_all_ends_every_live_session_of_the_org_and_records_the_count() {
     let x = (bob.org, agent(&w, bob.org, "all").await);
     let y = org_with_agent(&w, "all-y").await;
     fresh(&w, x, "mcp").await;
-    // Idle, token still valid: live.
+    // Between calls: live.
     session(&w, x, Uuid::new_v4(), "http", 300.0, 400.0).await;
-    // Token run out: left alone.
-    let expired = session(&w, x, Uuid::new_v4(), "http", 600.0, 1200.0).await;
+    // Ended: left alone.
+    let ended = session(&w, x, Uuid::new_v4(), "http", 960.0, 1200.0).await;
     fresh(&w, y, "mcp").await;
 
     let all = format!("{SESSIONS}/revoke-all");
@@ -282,7 +279,7 @@ async fn revoke_all_ends_every_live_session_of_the_org_and_records_the_count() {
     let left = listed(&w, x.0).await;
     assert!(ids(&left, "live").is_empty());
     assert_eq!(ids(&left, "revoked").len(), 2);
-    assert_eq!(ids(&left, "expired"), sorted(&[expired]));
+    assert_eq!(ids(&left, "ended"), sorted(&[ended]));
     assert_eq!(ids(&listed(&w, y.0).await, "live").len(), 1);
     // The signed-in person is the actor.
     let recorded: Vec<_> = events(&w, x.0).await;

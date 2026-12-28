@@ -26,6 +26,7 @@ pub(super) static SPEC: Spec = Spec {
         versioned: false,
         bare: false,
         older: Some(older),
+        names_calls: Some(names_calls),
     },
     repo: Repo {
         folders: &[".claude"],
@@ -95,4 +96,19 @@ fn older(today: &Value) -> Value {
         hook.remove("onFailure");
     }
     was
+}
+
+/// Claude Code's calls to an MCP server say the id of the call only. This says, before each, which conversation it is
+/// of, over the connection the call takes. One that fails holds nothing up.
+fn names_calls(server: &str) -> Value {
+    json!({
+        "matcher": format!("^mcp__{}__.*$", server.replace(':', "_")),
+        "hooks": [{
+            "type": "mcp_tool",
+            "server": server,
+            "tool": NAMES_CALLS,
+            "input": {"conversation": "${session_id}", "call": "${tool_use_id}"},
+            "timeout": 5,
+        }],
+    })
 }

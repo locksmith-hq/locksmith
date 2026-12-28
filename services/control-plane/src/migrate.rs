@@ -967,6 +967,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "states_that_end",
         include_str!("../migrations/0195_states_that_end.sql"),
     ),
+    (
+        196,
+        "sessions_by_conversation",
+        include_str!("../migrations/0196_sessions_by_conversation.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

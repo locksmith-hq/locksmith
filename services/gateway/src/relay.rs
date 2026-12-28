@@ -768,7 +768,7 @@ fn span_host(url: &Url) -> String {
 /// origin matched the binding ([`Outcome::origin_checked`]).
 struct CallAudit {
     agent_id: Uuid,
-    token_jti: Option<Uuid>,
+    session: crate::session::Session,
     secret_id: Uuid,
     version: u32,
     method: Option<Method>,
@@ -806,7 +806,7 @@ impl CallAudit {
             status,
             attempt_id,
             issued: None,
-            token_jti: self.token_jti,
+            session: self.session,
             internal: host_ok && self.internal.load(std::sync::atomic::Ordering::Relaxed),
             refused_by: None,
             approval_id: self
@@ -896,7 +896,7 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
                 let agent = crate::auth::AgentIdentity {
                     agent_id: s.agent_id,
                     org_id: s.org_id,
-                    jti: None,
+                    session: Default::default(),
                 };
                 let only = Only {
                     secret_id: s.secret_id,
@@ -1064,7 +1064,7 @@ async fn handle_scoped(
     relay.auth.touch(&agent, "http", req.secret_id.to_string());
     let call = CallAudit {
         agent_id: agent.agent_id,
-        token_jti: agent.jti,
+        session: agent.session,
         secret_id: req.secret_id,
         version: req.version,
         method: Method::from_http(&req.method),
@@ -1412,7 +1412,7 @@ async fn run(
                     source
                         .held(crate::approvals::HeldCall {
                             agent_id,
-                            token_jti: call.token_jti,
+                            session: call.session,
                             secret_id: req.secret_id,
                             rule_sha256,
                             method: req.method.as_str(),
@@ -2714,7 +2714,7 @@ mod tests {
                 status: None,
                 attempt_id: None,
                 issued: None,
-                token_jti: attempt.token_jti,
+                session: attempt.session,
                 internal: false,
                 refused_by: None,
                 approval_id: None,
@@ -4631,7 +4631,10 @@ mod tests {
             status: None,
             attempt_id: None,
             issued: None,
-            token_jti: Some(Uuid::from_u128(9)),
+            session: crate::session::Session {
+                jti: Some(Uuid::from_u128(9)),
+                said: None,
+            },
             internal: false,
             refused_by: None,
             approval_id: None,

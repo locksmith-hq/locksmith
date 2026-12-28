@@ -90,7 +90,7 @@ function Actions({ id }: { id: string }) {
   );
 }
 
-const STATE = { live: "Live", expired: "Expired", revoked: "Revoked" } as const;
+const STATE = { live: "Live", ended: "Ended", revoked: "Revoked" } as const;
 
 export function Page() {
   const { data, error, again } = useRead(mySessions, ["sessions"]);
@@ -135,7 +135,7 @@ export function Page() {
                 logo={agentLogoFor(s.agent_name)}
                 name={s.agent_name}
                 detail={s.blocked ? "Blocked" : `${s.calls} ${s.calls === 1 ? "call" : "calls"}`}
-                state={s.state}
+                state={s.state === "ended" ? "expired" : s.state}
                 aside={STATE[s.state]}
                 selected={s.id === open.id}
                 onClick={() => setPicked(s.id)}

@@ -152,7 +152,7 @@ fn event(
         status: None,
         attempt_id,
         issued: None,
-        token_jti: agent.jti,
+        session: agent.session,
         internal: false,
         refused_by: None,
         approval_id: None,
@@ -180,7 +180,7 @@ async fn watch(
         if now.unix_timestamp() >= expires_at {
             return CloseReason::Expired;
         }
-        match relay.auth().check_access(agent_id, agent.jti).await {
+        match relay.auth().check_access(agent_id, agent.session.jti).await {
             Ok(()) => {}
             // Paused, revoked, blocked, or the state is unreadable: fail closed at once.
             Err(e) => {
@@ -251,7 +251,7 @@ fn held_connection(agent: &AgentIdentity, binding: &PgBinding) -> HeldAction {
     }
     HeldAction {
         agent_id: agent.agent_id,
-        token_jti: agent.jti,
+        session: agent.session,
         secret_id: binding.secret_id,
         rule_sha256: crate::approvals::limit_sha256("databases", Effect::Approve),
         payload_sha256: sha256.clone(),

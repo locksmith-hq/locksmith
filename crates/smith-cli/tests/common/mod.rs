@@ -31,6 +31,8 @@ impl Home {
             .env("LOCKSMITH_HOME", &self.0)
             .env("LOCKSMITH_INSECURE_TEST_KDF", "1")
             .env_remove("CLAUDECODE")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_SESSION_ID")
             .env_remove("CURSOR_TRACE_ID")
             .env_remove("CODEX_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")

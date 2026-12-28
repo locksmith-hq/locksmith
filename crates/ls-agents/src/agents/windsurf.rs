@@ -15,6 +15,7 @@ pub(super) static SPEC: Spec = Spec {
         versioned: false,
         bare: true,
         older: None,
+        names_calls: None,
     },
     repo: Repo {
         folders: &[".windsurf", ".devin"],

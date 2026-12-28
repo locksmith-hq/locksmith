@@ -55,7 +55,13 @@ pub(crate) struct Hooks {
     /// Our entry as an older version wrote it, from the one of today. It is brought up to date; one the user changed is
     /// left alone.
     pub older: Option<fn(&Value) -> Value>,
+    /// A second handler before a tool runs, for an agent whose calls to our MCP server do not say their conversation: it
+    /// tells the server, whose name this gets.
+    pub names_calls: Option<fn(&str) -> Value>,
 }
+
+/// The tool of our MCP servers that such a handler calls. No list of tools has it.
+pub(crate) const NAMES_CALLS: &str = "locksmith_conversation";
 
 /// Its files in a repository.
 pub(crate) struct Repo {

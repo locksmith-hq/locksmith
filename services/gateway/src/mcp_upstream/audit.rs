@@ -79,7 +79,7 @@ impl<'a> CallAudit<'a> {
             outcome,
             reason,
             attempt_id,
-            token_jti: self.agent.jti,
+            session: self.agent.session,
             rule_id: self.rule_id,
             input: None,
         }

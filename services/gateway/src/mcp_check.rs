@@ -225,7 +225,7 @@ async fn carry_out(
     let nobody = AgentIdentity {
         agent_id: Uuid::nil(),
         org_id: org,
-        jti: None,
+        session: Default::default(),
     };
     let found = catalogue::fetch(&deps, &upstream, nobody)
         .await

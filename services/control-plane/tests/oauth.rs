@@ -888,8 +888,6 @@ async fn an_agent_signs_in_with_its_id_and_enrollment_secret_until_it_is_deleted
         let claims = verify(access, &set.keys[0].verifying_key().unwrap()).unwrap();
         assert_eq!((claims.sub, claims.org), (id, o.id));
     }
-    // Asking again continues the agent's session, like every other renewal.
-    assert_eq!(w.count("agent_sessions", o.id, "true").await, 1);
 
     let gone = w.anonymous().dev(o.id);
     gone.delete(&format!("/v1/agents/{id}"))

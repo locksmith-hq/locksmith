@@ -8,7 +8,7 @@ Connects Claude Code (and any Claude surface that installs Claude plugins) to a 
 | `skills/locksmith-gateway` | How to use `list_my_keys`, `relay_http_request` and `query_database`, and the rules: never read, ask for or print a secret. |
 | `skills/locksmith-gateway-blocked` | What to do when the gateway refuses: stop, `explain_block`, tell the person. |
 | `icon.png` | The Locksmith app icon (rendered from `docs/brand/app-icon-light.svg`), named by `icon` in `plugin.json`. |
-| `hooks/hooks.json` | `SessionStart` adds the rules to every session. `PreToolUse` runs `smith hook` when the `smith` CLI is installed, which blocks reads of secret files and environment dumps. Without `smith` the protection is guidance only, not prevention. |
+| `hooks/hooks.json` | `SessionStart` adds the rules to every session. `PreToolUse` runs `smith hook` when the `smith` CLI is installed, which blocks reads of secret files and environment dumps. Without `smith` the protection is guidance only, not prevention. Before each call to the gateway, an `mcp_tool` hook tells the gateway which conversation the call belongs to, so the Sessions page shows one session per conversation. An older Claude Code without `mcp_tool` hooks skips it, and each token is then a session of its own. |
 
 ## Install (Claude Code and the Claude app)
 

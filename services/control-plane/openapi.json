@@ -1310,7 +1310,7 @@
         "type": "object"
       },
       "AgentSession": {
-        "description": "One agent session: one connection, from the sign-in or token that opened it through every refresh. Live, or ended\nin the last day.",
+        "description": "One agent session: one conversation of the agent, however often it signed in or started again. Live, or ended in the\nlast day.",
         "properties": {
           "agent_id": {
             "type": "string"
@@ -1327,25 +1327,20 @@
             "format": "int64",
             "type": "integer"
           },
-          "credential_kind": {
-            "description": "How the agent proved who it is for this connection: `secret`, `oauth`, `workload`, `platform` or\n`public_key`. `null` for a session the gateway saw before its token was recorded.",
+          "conversation": {
+            "description": "The agent's own id of the conversation, the same as in its recordings. `null` when the agent did not say it:\nthen this is what it did with one token.",
             "type": [
               "string",
               "null"
             ]
           },
           "ended_at": {
-            "description": "When it was revoked, or when its token expired; `null` while live.",
+            "description": "When it was revoked, or last used when it is not live any more; `null` while live.",
             "format": "date-time",
             "type": [
               "string",
               "null"
             ]
-          },
-          "expires_at": {
-            "description": "When the session's newest token expires; a refresh moves it on.",
-            "format": "date-time",
-            "type": "string"
           },
           "id": {
             "description": "The session's public id (`se_` and 14 characters).",
@@ -1388,13 +1383,12 @@
           "id",
           "agent_id",
           "agent_name",
+          "conversation",
           "used",
-          "credential_kind",
           "state",
           "blocked",
           "started_at",
           "last_seen_at",
-          "expires_at",
           "ended_at",
           "calls",
           "ip",
@@ -5496,6 +5490,22 @@
           "agent_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "call_id": {
+            "description": "The agent's id of the call, when the call said that alone.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conversation": {
+            "description": "The agent's own id of the conversation, when the call said it.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "operation_id": {
             "description": "The agent's idempotency key; the payload's hash and the key's id when it sent none, so the same call made\nwith another key is another approval.",
@@ -9657,6 +9667,39 @@
         ],
         "type": "object"
       },
+      "NamedCall": {
+        "additionalProperties": false,
+        "description": "What an agent's hook says right before a call.",
+        "properties": {
+          "agent_id": {
+            "description": "The verified token's `sub`.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "call_id": {
+            "description": "The agent's id of the call that comes next.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "conversation": {
+            "description": "The agent's own id of the conversation.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "token_jti": {
+            "description": "The verified token's `jti`.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "token_jti",
+          "conversation",
+          "call_id"
+        ],
+        "type": "object"
+      },
       "NewAccessGrant": {
         "additionalProperties": false,
         "properties": {
@@ -9901,7 +9944,7 @@
             "$ref": "#/components/schemas/AgentRefusalReason"
           },
           "token_jti": {
-            "description": "The verified agent token's `jti`, so the event is tagged with the session it belongs to\n(`session_id`). Never stored: the ledger gets the session's id only.",
+            "description": "The verified agent token's `jti`, so the event is tagged with the revoked session it is refused for\n(`session_id`). Never stored: the ledger gets the session's id only.",
             "format": "uuid",
             "type": [
               "string",
@@ -10610,6 +10653,22 @@
             "format": "uuid",
             "type": "string"
           },
+          "call_id": {
+            "description": "The agent's id of the call, when the call said that alone.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conversation": {
+            "description": "The agent's own id of the conversation, when the call said it.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "outcome": {
             "$ref": "#/components/schemas/McpCallOutcome"
           },
@@ -10625,7 +10684,7 @@
             ]
           },
           "token_jti": {
-            "description": "The verified agent token's `jti`, so the event is tagged with the session it belongs to\n(`session_id`). Never stored: the ledger gets the session's id only.",
+            "description": "The verified agent token's `jti`. This and the two below say which session the event is\ntagged with (`session_id`). The ledger gets the session's id only.",
             "format": "uuid",
             "type": [
               "string",
@@ -10915,6 +10974,22 @@
               "null"
             ]
           },
+          "call_id": {
+            "description": "The agent's id of the call, when the call said that alone.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conversation": {
+            "description": "The agent's own id of the conversation, when the call said it.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "decision": {
             "$ref": "#/components/schemas/McpUpstreamDecision"
           },
@@ -10955,7 +11030,7 @@
             ]
           },
           "token_jti": {
-            "description": "The verified agent token's `jti`, so the event is tagged with the session it belongs to\n(`session_id`). Never stored: the ledger gets the session's id only.",
+            "description": "The verified agent token's `jti`. This and the two below say which session the event is\ntagged with (`session_id`). The ledger gets the session's id only.",
             "format": "uuid",
             "type": [
               "string",
@@ -11164,6 +11239,22 @@
               "null"
             ]
           },
+          "call_id": {
+            "description": "The agent's id of the call, when the call said that alone.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conversation": {
+            "description": "The agent's own id of the conversation, when the call said it.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "credential_id": {
             "description": "The id of the short-lived credential (`credential.issued` only; never the credential).",
             "format": "uuid",
@@ -11287,7 +11378,7 @@
             ]
           },
           "token_jti": {
-            "description": "The verified agent token's `jti`, so the event is tagged with the session it belongs to\n(`session_id`). Never stored: the ledger gets the session's id only.",
+            "description": "The verified agent token's `jti`. This and the two below say which session the event is\ntagged with (`session_id`). The ledger gets the session's id only.",
             "format": "uuid",
             "type": [
               "string",
@@ -15405,11 +15496,27 @@
             "format": "uuid",
             "type": "string"
           },
+          "call_id": {
+            "description": "The agent's id of the call, when the call said that alone.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "calls": {
             "description": "Calls counted since the last report (0 from a gateway that does not count).",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "conversation": {
+            "description": "The agent's own id of the conversation, when the call said it.",
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "ip": {
             "description": "The caller's address as the gateway saw it; dropped unless it is an IP address.",
@@ -16960,7 +17067,7 @@
       "SessionState": {
         "enum": [
           "live",
-          "expired",
+          "ended",
           "revoked"
         ],
         "type": "string"
@@ -18767,9 +18874,121 @@
         ]
       }
     },
+    "/internal/v1/agent-conversations": {
+      "post": {
+        "description": "The agent's hook tells the gateway, over the agent's own connection, before the call is made. The call comes with its id alone and is found by it for an hour. Opens the conversation's session when there is none. Nothing for an agent that does not exist in the org. An id with anything but letters, digits and `-_.:` is a `400`.",
+        "operationId": "name_agent_conversation",
+        "parameters": [
+          {
+            "description": "The agent's org (the token's `org`)",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NamedCall"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Noted"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "Say which conversation an agent's next call is of (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
     "/internal/v1/agent-sessions": {
       "post": {
-        "description": "Lands each use on the session of its token (found by its current or previous token id; a token with no session gets one) and moves its `last_seen_at` on. The kind and slug are noted in the session's `used` list (at most 16). A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.",
+        "description": "Lands each use on the session of its conversation, or on one of its token alone when the call did not say its conversation, opens it when there is none, and moves its `last_seen_at` on. The kind and slug are noted in the session's `used` list (at most 16). A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.",
         "operationId": "report_agent_sessions",
         "parameters": [
           {

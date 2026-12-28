@@ -33,9 +33,10 @@ use serde::Deserialize;
 use url::Url;
 use uuid::Uuid;
 
-use crate::agent_access::{AccessCheck, Refusal, SessionReporter};
+use crate::agent_access::{AccessCheck, AccessError, ConversationSink, Refusal, SessionReporter};
 use crate::decrypt::BoxFuture;
 use crate::http_client;
+use crate::session::{OwnId, Said, Session};
 
 /// Where the control plane publishes the agent-token keys, relative to its base URL.
 pub const JWKS_PATH: &str = ".well-known/jwks.json";
@@ -55,9 +56,7 @@ const RETRY_WITHOUT_KEYS: Duration = Duration::from_millis(500);
 pub struct AgentIdentity {
     pub agent_id: Uuid,
     pub org_id: Uuid,
-    /// The token's id (T8): the session a revoke-one names. `None` for a token signed before T8
-    /// and for a short-lived credential, which only a pause stops.
-    pub jti: Option<Uuid>,
+    pub session: Session,
 }
 
 /// Why a caller was refused; none carries token text. `relay::auth_refused` says how each is answered.
@@ -325,6 +324,8 @@ pub struct AgentAuth {
     access: Option<AccessCheck>,
     /// The sessions seen since the last heartbeat (T8).
     sessions: Arc<SessionReporter>,
+    /// Where the conversation goes that an agent's hook says a call is of.
+    conversations: Option<Arc<dyn ConversationSink>>,
 }
 
 impl AgentAuth {
@@ -348,6 +349,7 @@ impl AgentAuth {
             fetching: tokio::sync::Mutex::new(()),
             access: None,
             sessions: Arc::new(SessionReporter::default()),
+            conversations: None,
         }
     }
 
@@ -356,6 +358,25 @@ impl AgentAuth {
     pub fn with_access(mut self, access: AccessCheck) -> Self {
         self.access = Some(access);
         self
+    }
+
+    /// Pass on what the hooks of agents say ([`Self::name_call`]).
+    pub fn with_conversations(mut self, sink: Arc<dyn ConversationSink>) -> Self {
+        self.conversations = Some(sink);
+        self
+    }
+
+    /// Say which conversation the next call of `agent` is of. Before the call is made, so it waits for the answer.
+    pub async fn name_call(
+        &self,
+        agent: &AgentIdentity,
+        conversation: OwnId,
+        call: OwnId,
+    ) -> Result<(), AccessError> {
+        match &self.conversations {
+            Some(sink) => sink.name_call(agent, conversation, call).await,
+            None => Err(AccessError),
+        }
     }
 
     /// The sessions seen, for the heartbeat task.
@@ -414,7 +435,9 @@ impl AgentAuth {
             .and_then(|v| ls_service::auth::bearer(v.as_bytes()))
             .ok_or(AuthError::Missing)?;
         let token = std::str::from_utf8(token).map_err(|_| AuthError::Malformed)?;
-        self.verify(token).await
+        let mut agent = self.verify(token).await?;
+        agent.session.said = Said::by_header(headers);
+        Ok(agent)
     }
 
     /// Verify one token: header (`ML-DSA-44-Ed25519`, a `kid`), key by `kid`, signature, audience, expiry,
@@ -499,7 +522,10 @@ impl AgentAuth {
             AgentIdentity {
                 agent_id: claims.sub,
                 org_id: claims.org,
-                jti: claims.jti,
+                session: Session {
+                    jti: claims.jti,
+                    said: None,
+                },
             },
             claims.exp,
             blocked,
@@ -679,7 +705,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!((id.agent_id, id.org_id), (AGENT, ORG));
-            assert!(id.jti.is_some(), "a minted token carries its jti");
+            assert!(id.session.jti.is_some(), "a minted token carries its jti");
         }
         assert_eq!(
             a.authenticate(&HeaderMap::new()).await,
@@ -1034,7 +1060,7 @@ mod tests {
         .with_access(AccessCheck::new(src.clone(), Duration::ZERO));
         let t = token(&s);
         let id = a.verify(&t).await.unwrap();
-        let jti = id.jti.unwrap();
+        let jti = id.session.jti.unwrap();
 
         src.set(AccessState {
             paused: false,

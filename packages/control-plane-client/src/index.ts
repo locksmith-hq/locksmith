@@ -207,7 +207,7 @@ export type NotificationRule = Json<paths["/v1/notification-rules"]["get"]["resp
 /** The channels this deployment can deliver, and whether email is on for the org. */
 export type NotificationChannels = Json<paths["/v1/notification-channels"]["get"]["responses"][200]>;
 export type AgentBlock = Json<paths["/v1/agents/{agent_id}/block"]["put"]["responses"][200]>;
-/** One agent session, one connection (agent data model v2, V3): ids, what it used and times; never a token. */
+/** One agent session, one conversation of the agent: ids, what it used and times; never a token. */
 export type AgentSession = Json<paths["/v1/agent-sessions"]["get"]["responses"][200]>["items"][number];
 export type AgentProfileList = Json<paths["/v1/agent-profiles"]["get"]["responses"][200]>;
 export type AgentProfile = AgentProfileList["items"][number];
@@ -812,7 +812,7 @@ export interface Client {
   getAgentSession(id: string): Promise<AgentSession>;
   /** What Locksmith knows about each agent: whose it is, its client, where and how much it is used. */
   listAgentProfiles(): Promise<AgentProfileList>;
-  /** Revoke one session's token; the gateway refuses it within 10 seconds. */
+  /** Revoke one session: the gateway refuses its tokens within 10 seconds. */
   revokeAgentSession(id: string): Promise<void>;
   /**
    * Blocks an agent for a preset length, until a time (`until`, ISO, at most a year away) or until unblocked: its live

@@ -119,7 +119,10 @@ mod tests {
         AgentIdentity {
             agent_id: Uuid::now_v7(),
             org_id: Uuid::now_v7(),
-            jti: Some(Uuid::now_v7()),
+            session: crate::session::Session {
+                jti: Some(Uuid::now_v7()),
+                said: None,
+            },
         }
     }
 

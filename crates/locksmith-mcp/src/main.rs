@@ -12,6 +12,9 @@
 //! With `--agent <id>` (such as `claude-code`; the Locksmith app writes it into the agent's settings) those two tools use
 //! that agent's own identity, which the app gets from the user's sign-in (`ls_connector::identity`): nothing to log in
 //! to, and this program never reads the user's sign-in.
+//!
+//! Both say to the gateway which conversation of the agent the call is of ([`conversation`]), as the agent says it with
+//! the call. What this program was started in counts for nothing: it goes on when the agent opens another conversation.
 // shortcut: hand-rolled JSON-RPC instead of `rmcp` (design D1 names it), to avoid a new
 // dependency for a handful of tools; switch to rmcp when request_secret/rotate_secret (task 1.3) land.
 
@@ -22,10 +25,19 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// The agent this server works for, from `--agent`. None: the one `smith login --agent` signed in.
 static AGENT: OnceLock<String> = OnceLock::new();
+
+/// The tool an agent's hook calls right before a call, with the `conversation` and the id of the `call`. The list of tools
+/// does not have it. The gateway's MCP endpoint has the same.
+const HOOK_TOOL: &str = "locksmith_conversation";
+/// Calls that were named and not made yet.
+const MAX_NAMED: usize = 64;
+
+/// The calls the hook named, with their conversation, the oldest first.
+static NAMED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 const BINDING_URI: &str = "locksmith://project/binding";
 
@@ -146,7 +158,32 @@ fn text(s: String, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": s}], "isError": is_error})
 }
 
-fn tool_call(name: &str, args: &Value) -> Value {
+/// Keeps what the hook says until the call comes.
+fn name_call(args: &Value) -> Value {
+    let (Some(conversation), Some(call)) = (args["conversation"].as_str(), args["call"].as_str())
+    else {
+        return text("`conversation` and `call` are required".into(), true);
+    };
+    let mut named = NAMED.lock().unwrap_or_else(PoisonError::into_inner);
+    if named.len() == MAX_NAMED {
+        named.remove(0);
+    }
+    named.push((call.to_owned(), conversation.to_owned()));
+    json!({"content": [], "isError": false})
+}
+
+/// The conversation a call is of: as it says (Codex), or as the hook said for its id (Claude Code).
+fn conversation(meta: &Value) -> Option<String> {
+    if let Some(id) = meta["sessionId"].as_str() {
+        return Some(id.to_owned());
+    }
+    let call = meta["claudecode/toolUseId"].as_str()?;
+    let mut named = NAMED.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = named.iter().position(|(id, _)| id == call)?;
+    Some(named.remove(at).1)
+}
+
+fn tool_call(name: &str, args: &Value, meta: &Value) -> Value {
     let strs = |k: &str| -> Vec<String> {
         args[k]
             .as_array()
@@ -206,8 +243,9 @@ fn tool_call(name: &str, args: &Value) -> Value {
             let r = args["reason"].as_str().unwrap_or_default();
             return text(explain(r).into(), false);
         }
-        "list_grants" => return remote(list_grants()),
-        "relay_request" => return remote(relay_request(args)),
+        HOOK_TOOL => return name_call(args),
+        "list_grants" => return remote(list_grants(meta)),
+        "relay_request" => return remote(relay_request(args, meta)),
         _ => return text(format!("unknown tool {name}"), true),
     };
     match call_daemon(&req) {
@@ -239,17 +277,18 @@ fn remote(r: Result<Value, ls_connector::Error>) -> Value {
     }
 }
 
-/// The agent's sign-in to the gateway, with a token that still works.
-fn signed_in() -> Result<State, ls_connector::Error> {
-    match AGENT.get() {
+/// The agent's sign-in to the gateway, with a token that still works, for the call with `meta`.
+fn signed_in(meta: &Value) -> Result<State, ls_connector::Error> {
+    let state = match AGENT.get() {
         Some(agent) => Identities::here().load(agent, WAIT),
         None => State::load_fresh(),
-    }
+    }?;
+    Ok(state.in_conversation(conversation(meta).as_deref()))
 }
 
 /// `list_grants`: names, modes, hosts and expiries from the gateway; the token is redacted.
-fn list_grants() -> Result<Value, ls_connector::Error> {
-    let st = signed_in()?;
+fn list_grants(meta: &Value) -> Result<Value, ls_connector::Error> {
+    let st = signed_in(meta)?;
     ls_connector::grants(&st)
 }
 
@@ -309,9 +348,9 @@ fn relay_args(args: &Value) -> Result<RelayRequest, ls_connector::Error> {
 }
 
 /// `relay_request`: the redacted upstream response `{status, headers, body | body_base64}`.
-fn relay_request(args: &Value) -> Result<Value, ls_connector::Error> {
+fn relay_request(args: &Value, meta: &Value) -> Result<Value, ls_connector::Error> {
     let req = relay_args(args)?;
-    let st = signed_in()?;
+    let st = signed_in(meta)?;
     Ok(ls_connector::relay(&st, req)?.to_json())
 }
 
@@ -353,6 +392,7 @@ fn handle(msg: &Value) -> Option<Value> {
         "tools/call" => Ok(tool_call(
             p["name"].as_str().unwrap_or_default(),
             &p["arguments"],
+            &p["_meta"],
         )),
         "resources/list" => Ok(json!({"resources": [{
             "uri": BINDING_URI, "name": "Project binding (.locksmith.toml)",
@@ -514,7 +554,7 @@ mod tests {
             json!({"project": "p", "env": "dev", "scopes": ["http"], "ttl_secs": -1}),
         ] {
             assert_eq!(
-                tool_call("locksmith_start_session", &args)["isError"],
+                tool_call("locksmith_start_session", &args, &Value::Null)["isError"],
                 true,
                 "{args}"
             );
@@ -526,8 +566,38 @@ mod tests {
     }
 
     #[test]
+    fn a_call_is_of_the_conversation_it_says_or_that_the_hook_said_for_it() {
+        assert_eq!(
+            conversation(&json!({"sessionId": "c-1"})).as_deref(),
+            Some("c-1")
+        );
+        let hook = |conversation: &str, call: &str| {
+            let args = json!({"conversation": conversation, "call": call});
+            assert_eq!(tool_call(HOOK_TOOL, &args, &Value::Null)["isError"], false);
+        };
+        let call = |id: &str| conversation(&json!({"claudecode/toolUseId": id}));
+        hook("c-1", "toolu_1");
+        hook("c-2", "toolu_2");
+        assert_eq!(call("toolu_2").as_deref(), Some("c-2"));
+        assert_eq!(call("toolu_1").as_deref(), Some("c-1"));
+        assert_eq!(call("toolu_3"), None);
+        assert_eq!(conversation(&Value::Null), None);
+        assert_eq!(
+            tool_call(HOOK_TOOL, &json!({}), &Value::Null)["isError"],
+            true
+        );
+        // Named and never made: the oldest go.
+        for i in 0..=MAX_NAMED {
+            hook("c-3", &format!("late-{i}"));
+        }
+        assert_eq!(call("late-0"), None);
+        assert_eq!(call("late-1").as_deref(), Some("c-3"));
+        assert!(!tools().to_string().contains(HOOK_TOOL));
+    }
+
+    #[test]
     fn issue_token_requires_a_key() {
-        let r = tool_call("locksmith_issue_token", &json!({}));
+        let r = tool_call("locksmith_issue_token", &json!({}), &Value::Null);
         assert_eq!(r["isError"], true);
     }
 

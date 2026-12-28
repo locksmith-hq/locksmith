@@ -70,8 +70,8 @@
 </head>
 <body>
   <div class="frame">
-    <h1>An agent session: live for fifteen minutes, or until you revoke it</h1>
-    <p class="note">A session is one agent token as the gateway saw it. The gateway re-reads who is paused, blocked or revoked at most every 10 seconds, and if it cannot read that list it refuses every agent. A paused or blocked agent gets a 403 that names the reason; a revoked token gets a bare 401.</p>
+    <h1>An agent session: one conversation, live until it goes quiet or you revoke it</h1>
+    <p class="note">A session is one conversation of an agent, by the agent's own id of it, however many tokens it was used with. When the agent does not say its conversation, what one token did is a session. The gateway re-reads who is paused, blocked or revoked at most every 10 seconds, and if it cannot read that list it refuses every agent. A paused or blocked agent gets a 403 that names the reason; a revoked token gets a bare 401.</p>
     <nav class="links" aria-label="Diagram types">
       <a href="architecture-getting-started.html">Start here</a>
       <a href="architecture.html">Architecture</a>
@@ -85,7 +85,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-agent-session-title architecture-agent-session-desc">
         <title id="architecture-agent-session-title">Locksmith agent session</title>
-        <desc id="architecture-agent-session-desc">State machine of an agent session: it becomes live on the agent's first call and is kept live by a heartbeat from the gateway every five seconds; it becomes expired when the fifteen minute token lifetime has passed; a member can revoke it, and a revoked session is never revived; expired and revoked sessions stay listed for one day. A side panel lists the other controls that stop an agent: pause every agent in the organization, block one agent for an hour, a day, until a set time or until unblocked, revoke a grant, and revoke every session.</desc>
+        <desc id="architecture-agent-session-desc">State machine of an agent session: it becomes live on the agent's first call and is kept live by a heartbeat from the gateway every five seconds; it becomes ended when it was not used for fifteen minutes, and live again when the conversation goes on; a member can revoke it, and a revoked session is never revived; ended and revoked sessions stay listed for one day. A side panel lists the other controls that stop an agent: pause every agent in the organization, block one agent for an hour, a day, until a set time or until unblocked, revoke a grant, and revoke every session.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -107,7 +107,7 @@
         <rect x="274" y="100" width="92" height="12" rx="2" fill="#f5f5f5"/>
         <text x="320" y="109" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HEARTBEAT · 5 S</text>
         <rect x="440" y="182" width="80" height="12" rx="2" fill="#f5f5f5"/>
-        <text x="480" y="191" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">15 MIN PASSED</text>
+        <text x="480" y="191" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">15 MIN QUIET</text>
         <rect x="382" y="342" width="116" height="12" rx="2" fill="#f5f5f5"/>
         <text x="440" y="351" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REVOKED BY A MEMBER</text>
         <rect x="756" y="182" width="88" height="12" rx="2" fill="#f5f5f5"/>
@@ -123,14 +123,14 @@
         <rect x="248" y="168" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="268" y="177" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STATE</text>
         <text x="320" y="208" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Live</text>
-        <text x="320" y="224" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">token may still be valid</text>
-        <!-- State: Expired -->
+        <text x="320" y="224" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">used in the last 15 min</text>
+        <!-- State: Ended -->
         <rect x="560" y="160" width="160" height="80" rx="8" fill="#f5f5f5"/>
         <rect x="560" y="160" width="160" height="80" rx="8" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="568" y="168" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="588" y="177" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STATE</text>
-        <text x="640" y="208" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Expired</text>
-        <text x="640" y="224" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">token lifetime passed</text>
+        <text x="640" y="208" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Ended</text>
+        <text x="640" y="224" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">live again on the next call</text>
         <!-- State: Revoked -->
         <rect x="560" y="320" width="160" height="80" rx="8" fill="#f5f5f5"/>
         <rect x="560" y="320" width="160" height="80" rx="8" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>

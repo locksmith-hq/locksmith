@@ -35,7 +35,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::agent_reach::{Reached, reached, reached_among};
-use super::agent_sessions::{SessionUse, tag_event};
+use super::agent_sessions::{Said, SessionUse, tag_event};
 use super::agents::{GrantMode, GrantScope};
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{InternalReadErrors, InternalWriteErrors};
@@ -879,9 +879,15 @@ pub struct NewRelayEvent {
     /// Lifetime of the credentials (`aws.credentials.*` and `gcp.credentials.*` only; required for `issued`).
     #[schema(minimum = 900, maximum = 3600)]
     pub duration_secs: Option<u32>,
-    /// The verified agent token's `jti`, so the event is tagged with the session it belongs to
-    /// (`session_id`). Never stored: the ledger gets the session's id only.
+    /// The verified agent token's `jti`. This and the two below say which session the event is
+    /// tagged with (`session_id`). The ledger gets the session's id only.
     pub token_jti: Option<Uuid>,
+    /// The agent's own id of the conversation, when the call said it.
+    #[schema(max_length = 200)]
+    pub conversation: Option<String>,
+    /// The agent's id of the call, when the call said that alone.
+    #[schema(max_length = 200)]
+    pub call_id: Option<String>,
     /// `internal` when the upstream is one of a self-hosted install's internal hosts. Only with
     /// `host`.
     pub network: Option<RelayNetwork>,
@@ -1285,7 +1291,11 @@ pub async fn append_event(
         RelayEventKind::Outcome => input.attempt_id,
         _ => None,
     };
-    let (agent_id, jti, used) = (input.agent_id, input.token_jti, input.session_use());
+    let (agent_id, said, used) = (
+        input.agent_id,
+        Said::of(input.token_jti, &input.conversation, &input.call_id),
+        input.session_use(),
+    );
     let used_secret = input.kind.uses_secret().then_some(input.secret_id);
     let approval = input.approval_id.clone();
     let mut event = input.into_event()?;
@@ -1294,7 +1304,7 @@ pub async fn append_event(
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                tag_event(c, org_id, agent_id, jti, Some(used), &mut event).await?;
+                tag_event(c, org_id, agent_id, said, Some(used), &mut event).await?;
                 if let Some(approval) = approval {
                     name_approval(c, agent_id, &approval, &mut event).await?;
                 }
@@ -1377,7 +1387,7 @@ pub struct NewAgentRefusal {
     /// The agent whose verified token made the request (the event's actor and target).
     pub agent_id: Uuid,
     pub reason: AgentRefusalReason,
-    /// The verified agent token's `jti`, so the event is tagged with the session it belongs to
+    /// The verified agent token's `jti`, so the event is tagged with the revoked session it is refused for
     /// (`session_id`). Never stored: the ledger gets the session's id only.
     pub token_jti: Option<Uuid>,
 }
@@ -1417,14 +1427,18 @@ pub async fn append_agent_refusal(
     ApiJson(input): ApiJson<NewAgentRefusal>,
 ) -> Result<(StatusCode, Json<AppendedEvent>), ApiError> {
     let org_id = org.org_id;
-    let (agent_id, jti) = (input.agent_id, input.token_jti);
+    let agent_id = input.agent_id;
+    let said = Said {
+        token_jti: input.token_jti,
+        ..Said::default()
+    };
     let mut event = input.into_event();
     let a = state
         .db()
         .with_org(org_id, move |c| {
             Box::pin(async move {
-                // A refusal is not a use: it names the token's latest session, if it has one.
-                tag_event(c, org_id, agent_id, jti, None, &mut event).await?;
+                // A refusal is not a use: it names the revoked session it is for, if it is for one.
+                tag_event(c, org_id, agent_id, said, None, &mut event).await?;
                 crate::audit::append(c, org_id, &event).await
             })
         })
@@ -1516,9 +1530,15 @@ pub struct NewMcpAgentCall {
     pub outcome: McpCallOutcome,
     /// Why a call was `denied` or `error`: a closed set of static codes.
     pub reason: Option<McpCallReason>,
-    /// The verified agent token's `jti`, so the event is tagged with the session it belongs to
-    /// (`session_id`). Never stored: the ledger gets the session's id only.
+    /// The verified agent token's `jti`. This and the two below say which session the event is
+    /// tagged with (`session_id`). The ledger gets the session's id only.
     pub token_jti: Option<Uuid>,
+    /// The agent's own id of the conversation, when the call said it.
+    #[schema(max_length = 200)]
+    pub conversation: Option<String>,
+    /// The agent's id of the call, when the call said that alone.
+    #[schema(max_length = 200)]
+    pub call_id: Option<String>,
 }
 
 /// Static reason codes for a refused or failed agent MCP call.
@@ -1586,7 +1606,10 @@ pub async fn append_agent_mcp_call(
         attrs = attrs.code(attr::REASON, r.code());
     }
     let org_id = org.org_id;
-    let (agent_id, jti) = (input.agent_id, input.token_jti);
+    let (agent_id, said) = (
+        input.agent_id,
+        Said::of(input.token_jti, &input.conversation, &input.call_id),
+    );
     let mut event = Event {
         kind: kind::MCP_CALL,
         actor: Actor::Agent(input.agent_id),
@@ -1606,7 +1629,7 @@ pub async fn append_agent_mcp_call(
                     c,
                     org_id,
                     agent_id,
-                    jti,
+                    said,
                     Some(SessionUse::mcp()),
                     &mut event,
                 )
@@ -1852,9 +1875,15 @@ pub struct NewMcpUpstreamCall {
     /// Links an `outcome` event to its `call` event; required with phase `outcome`, refused with
     /// phase `call`.
     pub attempt_id: Option<Uuid>,
-    /// The verified agent token's `jti`, so the event is tagged with the session it belongs to
-    /// (`session_id`). Never stored: the ledger gets the session's id only.
+    /// The verified agent token's `jti`. This and the two below say which session the event is
+    /// tagged with (`session_id`). The ledger gets the session's id only.
     pub token_jti: Option<Uuid>,
+    /// The agent's own id of the conversation, when the call said it.
+    #[schema(max_length = 200)]
+    pub conversation: Option<String>,
+    /// The agent's id of the call, when the call said that alone.
+    #[schema(max_length = 200)]
+    pub call_id: Option<String>,
     /// The MCP access rule that decided the call, when an org server's rules did.
     #[serde(default)]
     pub rule_id: Option<Uuid>,
@@ -2117,7 +2146,10 @@ pub async fn append_mcp_upstream_call(
     ApiJson(input): ApiJson<NewMcpUpstreamCall>,
 ) -> Result<(StatusCode, Json<AppendedEvent>), ApiError> {
     let org_id = org.org_id;
-    let (agent_id, jti) = (input.agent_id, input.token_jti);
+    let (agent_id, said) = (
+        input.agent_id,
+        Said::of(input.token_jti, &input.conversation, &input.call_id),
+    );
     // A skill file withheld because it held the server's credential: its owners and admins are told.
     let withheld = (input.phase == McpUpstreamPhase::SkillFileRead
         && input.reason == Some(McpUpstreamReason::SkillContainsSecret))
@@ -2132,7 +2164,7 @@ pub async fn append_mcp_upstream_call(
                     c,
                     org_id,
                     agent_id,
-                    jti,
+                    said,
                     Some(SessionUse::mcp()),
                     &mut event,
                 )

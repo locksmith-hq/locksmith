@@ -12,10 +12,9 @@ const session = (id: string, agent: string, name: string, state: S["SessionState
     state,
     blocked: false,
     calls,
-    credential_kind: "oauth",
+    conversation: `0d6f2a4e-91c7-4b1e-8a35-${id}`,
     started_at: ago(seen + 40),
     last_seen_at: ago(seen),
-    expires_at: ago(-10),
     ended_at: state === "live" ? null : ago(seen),
     ip: null,
     user_agent: null,
@@ -49,7 +48,7 @@ export default {
     items: [
       session("se_1", "agt_claude", "Claude Code", "live", 1, 5),
       session("se_2", "agt_codex", "Codex", "live", 6, 2),
-      session("se_3", "agt_claude", "Claude Code", "expired", 190, 31),
+      session("se_3", "agt_claude", "Claude Code", "ended", 190, 31),
     ],
   },
   "GET /v1/audit/events": {

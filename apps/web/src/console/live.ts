@@ -558,7 +558,7 @@ async function writeSealed(
  * A session as the Sessions page shows it: one connection, which may use several secrets and kinds. Each used slug is
  * a secret (its project, environment and name come from the secrets already loaded) or `agent` for the agent MCP
  * endpoint. The project and environment are set when every secret it used is in the same one. The API says whether it
- * is live, expired or revoked, and when its newest token expires.
+ * is live, ended or revoked.
  */
 function toSession(s: AgentSession): seed.Session {
   const used = s.used ?? [];
@@ -579,12 +579,11 @@ function toSession(s: AgentSession): seed.Session {
     env: env ?? "",
     secrets: names,
     started: secs(s.started_at),
-    expires: secs(s.expires_at),
     state: s.state !== "live" ? s.state : s.blocked ? "blocked" : "active",
     ...(s.ended_at ? { endedAt: secs(s.ended_at) } : {}),
     ...(kinds[0] ? { kind: kinds[0] } : {}),
     kinds,
-    credential: s.credential_kind ?? null,
+    conversation: s.conversation ?? null,
     calls: s.calls ?? 0,
     ip: s.ip ?? null,
     userAgent: s.user_agent ?? null,

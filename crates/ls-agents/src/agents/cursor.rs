@@ -20,6 +20,7 @@ pub(super) static SPEC: Spec = Spec {
         versioned: true,
         bare: false,
         older: None,
+        names_calls: None,
     },
     repo: Repo {
         folders: &[".cursor"],

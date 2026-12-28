@@ -805,25 +805,6 @@ async fn exchange(
                     .agent_signer()
                     .and_then(|s| s.mint(agent_id, org_id, OffsetDateTime::now_utc()).ok())
                     .ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
-                // A new sign-in is a new connection: its own session, on the credential the
-                // sign-in just started.
-                let credential: Option<Uuid> = sql::query_scalar(
-                    "SELECT id FROM agent_credentials WHERE agent_id = $1 AND revoked_at IS NULL \
-                       AND kind IN ('secret', 'oauth')",
-                )
-                .bind(agent_id)
-                .fetch_optional(&mut *c)
-                .await?;
-                super::agent_sessions::open_for_token(
-                    &mut *c,
-                    org_id,
-                    agent_id,
-                    credential,
-                    false,
-                    minted.jti,
-                    minted.expires_at,
-                )
-                .await?;
                 tracing::info!(agent_id = %agent_id, "MCP client signed its agent in");
                 Ok::<_, TokenError>((minted, secret))
             })

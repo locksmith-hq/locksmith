@@ -10,20 +10,22 @@ use axum::http::{Request, StatusCode};
 use common::people::{ORG, World};
 use futures_util::StreamExt as _;
 use ls_audit::{Code, kind};
-use ls_control_plane::agent_token::AgentTokenSigner;
+use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::live::{
     AccountChange, Change, LiveBus, LiveUpdates, Publisher, Publishing, Topic, notify_on_change,
 };
+use secrecy::SecretString;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
-use zeroize::Zeroizing;
+
+const SERVICE: &str = "test-only-live-service-token-0123456789ab";
 
 async fn world() -> (World, LiveBus) {
     let bus = LiveBus::default();
     let given = bus.clone();
     let w = World::start_on(
-        |s| s.with_agent_signer(AgentTokenSigner::from_seed(Zeroizing::new([7; 32])).unwrap()),
+        |s| s.with_service_token(ServiceToken::new(SecretString::from(SERVICE))),
         move |pg| pg.app_db(Default::default()).with_live(given),
     )
     .await;
@@ -117,27 +119,28 @@ async fn a_removed_user_hears_nothing_more_and_the_others_stay() {
 }
 
 #[tokio::test]
-async fn a_session_that_opens_or_gets_a_new_token_is_heard() {
+async fn a_session_that_opens_is_heard_once() {
     let (w, _) = world().await;
     let alice = w.person("alice").await;
-    let made = w
-        .as_("alice")
-        .org(alice.org)
-        .post("/v1/agents", json!({ "name": "bot" }))
-        .await
-        .expect(StatusCode::CREATED);
-    let proof = json!({ "enrollment_secret": made.body["enrollment_secret"] });
+    let agent = w.pg.make(alice.org).await.agent("bot").await;
     let mut hers = Ear::open(&w, "alice", alice.org).await;
-    for _ in ["opened", "renewed"] {
+    let used = json!({ "items": [{ "agent_id": agent, "token_jti": Uuid::now_v7(), "conversation": "c-1",
+                                   "kind": "mcp", "slug": "agent" }] });
+    let report = async || {
         w.anonymous()
-            .post("/v1/agent-tokens", proof.clone())
+            .header("authorization", &format!("Bearer {SERVICE}"))
+            .header("x-locksmith-org", &alice.org.to_string())
+            .post("/internal/v1/agent-sessions", used.clone())
             .await
-            .expect(StatusCode::OK);
-        assert_eq!(
-            hers.next().await,
-            Some(json!({ "v": 1, "topics": ["sessions"] }))
-        );
-    }
+            .expect(StatusCode::NO_CONTENT);
+    };
+    report().await;
+    assert_eq!(
+        hers.next().await,
+        Some(json!({ "v": 1, "topics": ["sessions"] }))
+    );
+    report().await;
+    hers.hears_nothing().await;
 }
 
 #[tokio::test]

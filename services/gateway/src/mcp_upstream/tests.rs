@@ -14,12 +14,15 @@ use ls_agent_token::{AUDIENCE, AgentClaims, AgentTokenSigner};
 use ls_envelope::{BaoToken, OpenBaoTransit};
 use ls_mcp_server::upstream::ToolDecision;
 use ls_service::readiness::ReadyFlag;
-use serde_json::Value;
+use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tower::ServiceExt;
 use uuid::Uuid;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 use zeroize::Zeroizing;
 
+use crate::agent_access::SessionReporter;
 use crate::app::{self, AppState};
 use crate::audit::MemoryAudit;
 use crate::auth::testkit::StubJwks;
@@ -47,6 +50,11 @@ pub(super) fn signer() -> AgentTokenSigner {
 }
 
 pub(super) fn token(exp_in: i64) -> String {
+    token_of(exp_in, None)
+}
+
+/// [`token`] with an id, so that what it is used for is a session.
+fn token_of(exp_in: i64, jti: Option<Uuid>) -> String {
     let now = OffsetDateTime::now_utc().unix_timestamp();
     signer()
         .sign(&AgentClaims {
@@ -55,7 +63,7 @@ pub(super) fn token(exp_in: i64) -> String {
             aud: AUDIENCE.to_owned(),
             iat: now,
             exp: now + exp_in,
-            jti: None,
+            jti,
             resource: None,
         })
         .unwrap()
@@ -100,6 +108,7 @@ fn upstream(name: &str, secret_id: Uuid) -> McpUpstream {
 struct Harness {
     app: Router,
     grants: Arc<StubGrants>,
+    sessions: Arc<SessionReporter>,
 }
 
 /// The gateway router with `/mcp` configured and one upstream, `github`, bound to [`SECRET`].
@@ -115,12 +124,20 @@ fn harness_with(grants: StubGrants) -> Harness {
 
 /// [`harness_with`], serving without sessions when `stateless`.
 fn harness_full(grants: StubGrants, stateless: bool) -> Harness {
-    let auth = Arc::new(AgentAuth::new(
+    harness_of(auth(), Arc::new(grants), stateless)
+}
+
+fn auth() -> AgentAuth {
+    AgentAuth::new(
         ORG,
         Arc::new(StubJwks::with(vec![signer().jwk().clone()])),
         JwksSettings::default(),
-    ));
-    let grants = Arc::new(grants);
+    )
+}
+
+fn harness_of(auth: AgentAuth, grants: Arc<StubGrants>, stateless: bool) -> Harness {
+    let auth = Arc::new(auth);
+    let sessions = auth.sessions();
     let bindings = Bindings {
         org_id: ORG,
         bindings: Vec::new(),
@@ -161,6 +178,7 @@ fn harness_full(grants: StubGrants, stateless: bool) -> Harness {
     Harness {
         app: app::build(state),
         grants,
+        sessions,
     }
 }
 
@@ -668,4 +686,157 @@ async fn mcp_upstream_stateless_answers_without_a_session_on_any_instance_and_ho
     let none = harness_full(StubGrants::default(), true);
     let a = initialize(&none.app, GITHUB, &t).await;
     assert_eq!(a.status, StatusCode::NOT_FOUND, "{}", a.text);
+}
+
+/// The two endpoints agents call tools on.
+const ENDPOINTS: [&str; 2] = ["/mcp", GITHUB];
+const JTI: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000c5);
+
+/// An agent signed in with token [`JTI`] at one of the [`ENDPOINTS`].
+struct SignedIn<'a> {
+    app: &'a Router,
+    path: &'a str,
+    bearer: String,
+    session: String,
+}
+
+impl<'a> SignedIn<'a> {
+    async fn at(app: &'a Router, path: &'a str) -> Self {
+        let bearer = format!("Bearer {}", token_of(600, Some(JTI)));
+        let a = send(app, path, Some(&bearer), HOST, None, INITIALIZE).await;
+        let session = a.session().expect("session");
+        Self {
+            app,
+            path,
+            bearer,
+            session,
+        }
+    }
+
+    async fn ask(&self, method: &str, params: Value) -> Value {
+        let body = json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params});
+        let (bearer, session) = (Some(self.bearer.as_str()), Some(self.session.as_str()));
+        send(
+            self.app,
+            self.path,
+            bearer,
+            HOST,
+            session,
+            &body.to_string(),
+        )
+        .await
+        .message()
+    }
+
+    /// What the agent's hook says before a call.
+    async fn hook(&self, arguments: Value) -> Value {
+        let call = json!({"name": "locksmith_conversation", "arguments": arguments});
+        self.ask("tools/call", call).await["result"].take()
+    }
+}
+
+/// The harness with a control plane that answers what hooks say with `status`.
+async fn conversations(status: u16) -> (Harness, MockServer) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/internal/v1/agent-conversations"))
+        .respond_with(ResponseTemplate::new(status))
+        .mount(&server)
+        .await;
+    let url = server.uri().parse().unwrap();
+    let cp = ControlPlane::new(url, ORG, "s".repeat(32).into()).unwrap();
+    let grants = StubGrants::default();
+    grants.set(AGENT, vec![grant(SECRET, "relay", None)]);
+    let auth = auth().with_conversations(Arc::new(cp));
+    (harness_of(auth, Arc::new(grants), false), server)
+}
+
+#[tokio::test]
+async fn an_agents_hook_says_which_conversation_its_next_call_is_of() {
+    let (h, cp) = conversations(204).await;
+    for (n, path) in ENDPOINTS.into_iter().enumerate() {
+        let agent = SignedIn::at(&h.app, path).await;
+        let said = agent
+            .hook(json!({"conversation": "c-1", "call": "toolu_1"}))
+            .await;
+        assert_eq!(said["isError"], json!(false), "{path}: {said}");
+        // Nothing for the agent's model to read.
+        assert_eq!(said["content"], json!([]), "{path}");
+        let sent = cp.received_requests().await.unwrap();
+        assert_eq!(sent.len(), n + 1, "{path}");
+        assert_eq!(
+            sent[n].body_json::<Value>().unwrap(),
+            json!({"agent_id": AGENT, "token_jti": JTI, "conversation": "c-1", "call_id": "toolu_1"}),
+            "{path}"
+        );
+        // Not an id: refused, and not passed on.
+        for bad in [
+            json!({}),
+            json!({"conversation": "c-1"}),
+            json!({"conversation": "c 1", "call": "toolu_1"}),
+            json!({"conversation": 1, "call": "toolu_1"}),
+        ] {
+            assert_eq!(agent.hook(bad).await["isError"], json!(true), "{path}");
+        }
+        assert_eq!(cp.received_requests().await.unwrap().len(), n + 1, "{path}");
+    }
+    // Saying it is no use of anything, so it opens no session.
+    assert!(h.sessions.drain().is_empty());
+}
+
+#[tokio::test]
+async fn the_hooks_tool_is_not_shown_to_agents() {
+    let (h, _cp) = conversations(204).await;
+    let agent = SignedIn::at(&h.app, "/mcp").await;
+    let list = agent.ask("tools/list", json!({})).await.to_string();
+    assert!(list.contains("inputSchema"), "{list}");
+    assert!(!list.contains("locksmith_conversation"), "{list}");
+}
+
+#[tokio::test]
+async fn a_conversation_that_could_not_be_noted_is_an_error_of_the_hook_only() {
+    let (down, _cp) = conversations(500).await;
+    let nowhere = StubGrants::default();
+    nowhere.set(AGENT, vec![grant(SECRET, "relay", None)]);
+    for h in [down, harness_with(nowhere)] {
+        for path in ENDPOINTS {
+            let agent = SignedIn::at(&h.app, path).await;
+            let said = agent.hook(json!({"conversation": "c", "call": "t"})).await;
+            assert_eq!(said["isError"], json!(true), "{path}: {said}");
+            assert_eq!(said["content"][0]["text"], json!("unavailable"), "{path}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_session_is_reported_from_the_first_call_with_what_the_call_says() {
+    let (h, _cp) = conversations(204).await;
+    let reported = || -> Vec<Value> {
+        let all = h.sessions.drain().into_iter().flatten();
+        all.map(|s| serde_json::to_value(s).unwrap()).collect()
+    };
+    for path in ENDPOINTS {
+        let agent = SignedIn::at(&h.app, path).await;
+        agent.ask("tools/list", json!({})).await;
+        assert_eq!(reported(), Vec::<Value>::new(), "{path}: nothing was used");
+        for (meta, key, id) in [
+            (
+                json!({"sessionId": "c-1", "callId": "x"}),
+                "conversation",
+                "c-1",
+            ),
+            (
+                json!({"claudecode/toolUseId": "toolu_1"}),
+                "call_id",
+                "toolu_1",
+            ),
+        ] {
+            let call = json!({"name": "list_secrets", "arguments": {}, "_meta": meta});
+            agent.ask("tools/call", call).await;
+            let seen = reported();
+            assert_eq!(seen.len(), 1, "{path}: {seen:?}");
+            assert_eq!(seen[0]["token_jti"], json!(JTI), "{path}");
+            assert_eq!(seen[0][key], json!(id), "{path}: {}", seen[0]);
+        }
+    }
 }

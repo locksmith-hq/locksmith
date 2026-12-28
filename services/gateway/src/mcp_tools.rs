@@ -439,7 +439,7 @@ async fn issue_short_lived_credential(
             credential_id: scope.credential_id,
             expires_at: expires_at.unix_timestamp(),
         }),
-        token_jti: agent.jti,
+        session: agent.session,
         internal: false,
         refused_by: None,
         approval_id: None,

@@ -179,24 +179,27 @@ export interface Session {
   env: string;
   secrets: string[];
   started: number;
-  expires: number;
+  /** Its last call. */
+  lastSeen: number;
   /** `blocked`: its agent is blocked for now, so it is refused until the block ends. */
-  state: "active" | "revoked" | "expired" | "blocked";
+  state: "active" | "revoked" | "ended" | "blocked";
   endedAt?: number;
   /** What a session reported by the gateway is for (`http`, `git`, `aws`, `pg`, `mcp`): its first use; unset on sample rows. */
   kind?: string;
   /** Every kind of use the session made, in the order first used; unset on sample rows. */
   kinds?: string[];
-  /** How the agent authenticated for this connection (`secret`, `oauth`, `workload`, `platform`, `public_key`). */
-  credential?: string | null;
+  /** The agent's own id of the conversation the session is; none when the agent does not say it. */
+  conversation?: string | null;
   /** Calls the gateway counted, and the caller's last address and User-Agent (admins only); unset on sample rows. */
   calls?: number;
   ip?: string | null;
   userAgent?: string | null;
-  lastSeen?: number;
 }
 
-/** Its token still counts: live, or held by a block that ends. Such a session can be revoked. */
+/** How long after its last call a session is live. */
+export const LIVE_SECS = 15 * 60;
+
+/** Not over: live, or held by a block that ends. Such a session can be revoked. */
 export const isOpen = (s: Pick<Session, "state">): boolean => s.state === "active" || s.state === "blocked";
 type Outcome = "ok" | "pending" | "denied" | "redaction_failed";
 export interface Event {
@@ -393,7 +396,6 @@ export const secrets: Secret[] = [
   s("acme-api", "production", "JIRA_API_TOKEN", 1, 40 * d, 2 * d, []),
 ];
 
-// Agent tokens live 15 minutes, so every bar ends within a quarter of an hour.
 export const sessions: Session[] = [
   {
     id: "tok_8f2a1c04",
@@ -402,7 +404,7 @@ export const sessions: Session[] = [
     env: "production",
     secrets: ["OPENAI_API_KEY", "STRIPE_SECRET_KEY"],
     started: NOW - 2 * m,
-    expires: NOW + 13 * m,
+    conversation: "0d6f2a4e-91c7-4b1e-8a35-5f2c7be0a914",
     state: "active",
     kind: "mcp",
     calls: 214,
@@ -417,7 +419,6 @@ export const sessions: Session[] = [
     env: "production",
     secrets: ["GITHUB_DEPLOY_TOKEN", "DATABASE_URL"],
     started: NOW - 6 * m,
-    expires: NOW + 9 * m,
     state: "active",
     kind: "git",
     calls: 12,
@@ -432,7 +433,7 @@ export const sessions: Session[] = [
     env: "production",
     secrets: ["STRIPE_SECRET_KEY"],
     started: NOW - 13 * m,
-    expires: NOW + 110,
+    conversation: "019a7c31-5be2-7d40-9f16-3c8ad2e47b05",
     state: "active",
     kind: "http",
     calls: 58,
@@ -446,9 +447,9 @@ export const sessions: Session[] = [
     project: "acme-api",
     env: "production",
     secrets: ["OPENAI_API_KEY"],
-    started: NOW - 5 * h - 15 * m,
-    expires: NOW - 5 * h,
-    state: "expired",
+    started: NOW - 5 * h - 40 * m,
+    lastSeen: NOW - 5 * h - 15 * m,
+    state: "ended",
     endedAt: NOW - 5 * h,
   },
   {
@@ -458,7 +459,7 @@ export const sessions: Session[] = [
     env: "staging",
     secrets: ["STRIPE_SECRET_KEY"],
     started: NOW - 50 * m,
-    expires: NOW - 40 * m,
+    lastSeen: NOW - 45 * m,
     state: "revoked",
     endedAt: NOW - 44 * m,
   },

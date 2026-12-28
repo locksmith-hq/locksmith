@@ -32,6 +32,8 @@ secrecy = "0.10"
 serde = { workspace = true }
 toml = "1.2"
 uuid = { workspace = true, features = ["serde", "v4"] }
+# The ids agents give their conversations, kept in place: in the tree already.
+arrayvec = { version = "0.7.9", default-features = false }
 url = "2"
 psl = "2"
 # The internal hosts of a self-hosted install (networks); already in the tree through reqwest.

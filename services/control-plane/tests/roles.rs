@@ -525,8 +525,8 @@ async fn members_see_only_their_own_agents_sessions() {
     let (olga_session, bob_session) = (Uuid::now_v7(), Uuid::now_v7());
     for (session, agent) in [(olga_session, olga_bot), (bob_session, bob_bot)] {
         t.w.exec(
-            "INSERT INTO agent_sessions (id, org_id, agent_id, token_jti, used) \
-             VALUES ($1, $2, $3, $4, ARRAY['mcp:agent'])",
+            "INSERT INTO agent_sessions (id, org_id, agent_id, own_token, tokens, used) \
+             VALUES ($1, $2, $3, $4, ARRAY[$4], ARRAY['mcp:agent'])",
             &[session, t.org, agent, Uuid::new_v4()],
         )
         .await;

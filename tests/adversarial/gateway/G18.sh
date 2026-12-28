@@ -91,12 +91,12 @@ expect_refused() {
   has_error "$name" "$slug" || gw_fail "$name: not the $slug error"
 }
 
-# session_jti: the token id of the agent's newest unrevoked http session, waiting up to 12 s for
+# session_jti: the token id of the agent's newest unrevoked session (its calls say no conversation, so the session is the token's), waiting up to 12 s for
 # the gateway's heartbeat (every 5 s) to report it.
 session_jti() {
   local i jti
   for i in $(seq 1 24); do
-    jti="$(org_sql "SELECT token_jti FROM agent_sessions WHERE agent_id = '$GW_AGENT_ID' AND kind = 'http' \
+    jti="$(org_sql "SELECT own_token FROM agent_sessions WHERE agent_id = '$GW_AGENT_ID' \
       AND revoked_at IS NULL ORDER BY started_at DESC LIMIT 1;" 2>>"$ARTIFACT_DIR/psql.err" || true)"
     if [[ "$jti" =~ ^[0-9a-f-]{36}$ ]]; then
       echo "$jti"
@@ -113,7 +113,7 @@ jti1="$(session_jti)"
 echo "session 1 reported" >>"$ARTIFACT_DIR/results.txt"
 
 # Revoked token replay.
-org_sql "UPDATE agent_sessions SET revoked_at = now() WHERE token_jti = '$jti1' AND revoked_at IS NULL;" >/dev/null
+org_sql "UPDATE agent_sessions SET revoked_at = now() WHERE own_token = '$jti1' AND revoked_at IS NULL;" >/dev/null
 refused_within revoked 10 401 unauthenticated
 gw_ledger revoked
 now_attempts="$(gw_ledger_count "$GW_LEDGER" relay.attempt)"
@@ -122,7 +122,7 @@ expect_refused revoked-again 401 unauthenticated
 gw_ledger revoked-again
 [[ "$(gw_ledger_count "$GW_LEDGER" relay.attempt)" == "$now_attempts" ]] ||
   gw_fail "relay.attempt moved while the revoked token was refused"
-revived="$(org_sql "SELECT count(*) FROM agent_sessions WHERE token_jti = '$jti1' AND revoked_at IS NULL;")"
+revived="$(org_sql "SELECT count(*) FROM agent_sessions WHERE own_token = '$jti1' AND revoked_at IS NULL;")"
 [[ "$revived" == 0 ]] || gw_fail "a revoked session was revived by a later heartbeat"
 
 # A fresh login opens a new session that relays.

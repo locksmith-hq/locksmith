@@ -260,7 +260,10 @@ fn decryptor() -> (Decryptor, Arc<FakeMaterial>) {
 const ME: AgentIdentity = AgentIdentity {
     agent_id: AGENT,
     org_id: ORG,
-    jti: None,
+    session: crate::session::Session {
+        jti: None,
+        said: None,
+    },
 };
 
 struct Kit {

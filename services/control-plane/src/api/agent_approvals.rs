@@ -33,6 +33,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::agent_reach::{admin_scope_limit_applies, environment_limit_applies};
+use super::agent_sessions::{Said, session_of};
 use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::responses::{InternalWriteErrors, ListErrors, WriteErrors};
 use super::{Page, PageParams, Paged};
@@ -512,6 +513,14 @@ pub struct HeldRelay {
     /// The verified token's `jti`, to name the session; absent for a short-lived credential.
     #[serde(default)]
     pub token_jti: Option<Uuid>,
+    /// The agent's own id of the conversation, when the call said it.
+    #[serde(default)]
+    #[schema(max_length = 200)]
+    pub conversation: Option<String>,
+    /// The agent's id of the call, when the call said that alone.
+    #[serde(default)]
+    #[schema(max_length = 200)]
+    pub call_id: Option<String>,
     pub secret_id: Uuid,
     /// SHA-256 of the holding rule as the gateway read it (its JSON), lowercase hex.
     pub rule_sha256: String,
@@ -680,6 +689,8 @@ pub async fn held_relay(
                 if open_count >= MAX_OPEN_PER_AGENT {
                     return Ok(answer(HeldRelayOutcome::Busy, None));
                 }
+                let said = Said::of(input.token_jti, &input.conversation, &input.call_id);
+                let session = session_of(c, org_id, agent, said).await?;
                 // Two gateways holding the same call at once: the unique open key keeps one approval. An agent or
                 // key of another org (or none) inserts nothing.
                 let created: Option<(Uuid, String)> = sql::query_as(
@@ -687,9 +698,7 @@ pub async fn held_relay(
                        operation_id, payload_sha256, rule_sha256, preview, expires_at, request_body, \
                        target_sha256, kind) \
                      SELECT $1, a.id, \
-                       (SELECT s.id FROM agent_sessions s WHERE s.agent_id = a.id \
-                          AND (s.token_jti = $3 OR s.earlier_jtis @> ARRAY[$3]) LIMIT 1), \
-                       a.owner_user_id, k.id, $5, $6, $7, $8::jsonb, now() + make_interval(hours => $9), $10::jsonb, $11, $12 \
+                       $3, a.owner_user_id, k.id, $5, $6, $7, $8::jsonb, now() + make_interval(hours => $9), $10::jsonb, $11, $12 \
                      FROM agents a JOIN secrets k ON k.org_id = a.org_id AND k.id = $4 \
                      WHERE a.id = $2 \
                      ON CONFLICT (org_id, agent_id, operation_id) WHERE state = 'open' DO NOTHING \
@@ -697,7 +706,7 @@ pub async fn held_relay(
                 )
                 .bind(org_id)
                 .bind(agent)
-                .bind(input.token_jti)
+                .bind(session.map(|(id, _)| id))
                 .bind(input.secret_id)
                 .bind(&operation)
                 .bind(&input.payload_sha256)

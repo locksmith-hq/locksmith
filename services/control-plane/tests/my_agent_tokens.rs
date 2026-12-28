@@ -89,7 +89,6 @@ async fn the_first_call_makes_the_users_agent_and_the_next_ones_find_it() {
     assert_eq!(row, ("user".to_owned(), Some(alice), true));
     assert_eq!(w.count("agents", org, "true").await, 1);
     assert_eq!(w.count("agent_grants", org, "true").await, 0);
-    assert_eq!(w.count("agent_sessions", org, "true").await, 1);
     let made = w.ledger(org).await;
     assert_eq!(made.iter().filter(|e| e.0 == "agent.created").count(), 1);
 }
@@ -295,7 +294,7 @@ async fn an_agent_past_its_end_or_paused_gets_no_token() {
 }
 
 #[tokio::test]
-async fn revoking_the_sign_in_starts_a_new_session() {
+async fn an_agent_whose_sign_in_was_revoked_signs_in_again() {
     let (w, org, _) = world().await;
     let first = call(&w, org, "alice", LAPTOP).await.expect(StatusCode::OK);
     let agent = agent_of(&w, &first).await;
@@ -306,7 +305,11 @@ async fn revoking_the_sign_in_starts_a_new_session() {
     .await;
     let next = call(&w, org, "alice", LAPTOP).await.expect(StatusCode::OK);
     assert_eq!(agent_of(&w, &next).await, agent);
-    assert_eq!(w.count("agent_sessions", org, "true").await, 2);
+    assert_eq!(
+        w.count("agent_credentials", org, "revoked_at IS NULL")
+            .await,
+        1
+    );
 }
 
 #[tokio::test]

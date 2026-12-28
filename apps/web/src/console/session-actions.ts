@@ -267,14 +267,13 @@ export function sampleActions(
     id: string;
     secrets: string[];
     started: number;
-    lastSeen?: number;
-    expires: number;
+    lastSeen: number;
     calls?: number;
     kind?: string;
   },
   secretRef: (name: string) => string | undefined,
 ): Action[] {
-  const end = s.lastSeen ?? Math.min(s.expires, s.started + 600);
+  const end = s.lastSeen;
   const count = Math.max(2, Math.min(s.calls ?? 6, 10));
   const step = Math.max(1, Math.floor((end - s.started) / (count - 1)));
   const out: Action[] = [];

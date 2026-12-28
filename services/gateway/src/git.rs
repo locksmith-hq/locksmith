@@ -414,7 +414,7 @@ fn git_event(
     RelayEvent {
         kind,
         agent_id: agent.agent_id,
-        token_jti: agent.jti,
+        session: agent.session,
         secret_id: binding.secret_id,
         version: binding.version,
         method: Some(if post {
@@ -511,7 +511,7 @@ impl Call<'_> {
 }
 
 /// Git sends the agent token as the Basic password (the credential helper's answer); accept
-/// that and a plain Bearer header.
+/// that and a plain Bearer header. The helper's user name says the conversation (`conversation=<id>`).
 fn agent_headers(headers: &HeaderMap) -> HeaderMap {
     let mut out = headers.clone();
     let basic = headers
@@ -525,11 +525,20 @@ fn agent_headers(headers: &HeaderMap) -> HeaderMap {
                 .ok()
         })
         .and_then(|raw| String::from_utf8(raw).ok())
-        .and_then(|up| up.split_once(':').map(|(_, pw)| pw.to_owned()));
-    if let Some(token) = basic
+        .and_then(|up| {
+            // A token has no colon.
+            up.rsplit_once(':')
+                .map(|(user, pw)| (user.to_owned(), pw.to_owned()))
+        });
+    if let Some((user, token)) = basic
         && let Ok(v) = HeaderValue::from_str(&format!("Bearer {token}"))
     {
         out.insert(header::AUTHORIZATION, v);
+        if let Some(id) = user.strip_prefix("conversation=")
+            && let Ok(id) = HeaderValue::from_str(id)
+        {
+            out.insert(crate::session::HEADER, id);
+        }
     }
     out
 }
@@ -545,7 +554,7 @@ fn held_push(
     let repo = format!("{}/{}", target.owner, target.repo);
     HeldAction {
         agent_id: agent.agent_id,
-        token_jti: agent.jti,
+        session: agent.session,
         secret_id: binding.secret_id,
         rule_sha256: crate::approvals::limit_sha256("git", says),
         payload_sha256: push.sha256(&binding.origin(), &repo),

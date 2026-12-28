@@ -151,7 +151,7 @@ import {
 import { Textarea } from "@locksmith-hq/ui/textarea";
 import { AppearanceToggle, type Appearance, useAppearance } from "@locksmith-hq/ui/appearance";
 import { UserPage, userHref, userRouteEmail } from "./UserPage";
-import { KIND as SESSION_KIND, Sessions, inProjectScope, personOf } from "./Sessions";
+import { KIND as SESSION_KIND, Sessions, sessionEnd, inProjectScope, personOf } from "./Sessions";
 import { AGENT_TYPE, AgentName, agentTitle } from "./agentName";
 import { AgentLogo, agentLabel } from "@locksmith-hq/ui/agent-logo";
 import { LiveDot } from "@locksmith-hq/ui/live-dot";
@@ -1117,7 +1117,7 @@ export function Console() {
     setSessions((ss) =>
       ss.map((s) => {
         if (!seed.isOpen(s) || !of(s.agent)) return s;
-        return { ...s, state: held ? "blocked" : s.expires > NOW ? "active" : "expired" };
+        return { ...s, state: held ? "blocked" : s.lastSeen + seed.LIVE_SECS > NOW ? "active" : "ended" };
       }),
     );
   const holdMemberSessions = (email: string, held: boolean) =>
@@ -1203,9 +1203,11 @@ export function Console() {
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- readSessions only sets state
   }, [onSessions]);
-  // A session that ends because its token ran out changes nothing on the server, so no message says so: read again once
+  // A session that ends because its agent went quiet for 15 minutes changes nothing on the server, so no message says so: read again once
   // the next one is due to end. The browser's clock may be ahead, so not sooner than in 15 seconds.
-  const nextEnd = onSessions ? Math.min(...sessions.filter(seed.isOpen).map((s) => s.expires)) : Infinity;
+  const nextEnd = onSessions
+    ? Math.min(...sessions.filter(seed.isOpen).map((s) => s.lastSeen + seed.LIVE_SECS))
+    : Infinity;
   useEffect(() => {
     if (nextEnd === Infinity) return;
     const wait = Math.max(nextEnd * 1000 - Date.now() + 2_000, 15_000);
@@ -4745,7 +4747,7 @@ function AgentSessions({ db, agent }: { db: Db; agent: string }) {
                     : (SESSION_KIND[s.kind ?? ""] ?? s.kind ?? s.secrets.join(", "))}
                 </span>
                 <span className="shrink-0 text-muted-foreground">
-                  {s.state === "active" ? `started ${ago(s.started)}` : `${s.state} ${ago(s.endedAt ?? s.expires)}`}
+                  {s.state === "active" ? `started ${ago(s.started)}` : `${s.state} ${ago(sessionEnd(s))}`}
                 </span>
                 <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
               </a>

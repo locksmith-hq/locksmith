@@ -181,7 +181,7 @@ fn held(agent: &AgentIdentity, binding: &SshBinding) -> HeldAction {
     let sha256 = crate::approvals::digest(b"locksmith.ssh.v1", parts);
     HeldAction {
         agent_id: agent.agent_id,
-        token_jti: agent.jti,
+        session: agent.session,
         secret_id: binding.secret_id,
         rule_sha256: crate::approvals::limit_sha256("databases", Effect::Approve),
         payload_sha256: sha256.clone(),
@@ -217,7 +217,7 @@ impl Call<'_> {
             status: None,
             attempt_id: None,
             issued: None,
-            token_jti: self.agent.jti,
+            session: self.agent.session,
             internal: false,
             refused_by: None,
             approval_id: None,

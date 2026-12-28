@@ -1,5 +1,5 @@
 {
-  "description": "Locksmith gateway: the rules at session start, and secret-file blocking when the smith CLI is installed",
+  "description": "Locksmith gateway: the rules at session start, secret-file blocking when the smith CLI is installed, and the conversation each call belongs to",
   "hooks": {
     "SessionStart": [
       {
@@ -22,6 +22,18 @@
             "command": "command -v smith >/dev/null 2>&1 || exit 0; exec smith hook claude-code PreToolUse",
             "onFailure": "block",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__plugin_locksmith-gateway_locksmith__.*$",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:locksmith-gateway:locksmith",
+            "tool": "locksmith_conversation",
+            "input": { "conversation": "${session_id}", "call": "${tool_use_id}" },
+            "timeout": 5
           }
         ]
       }

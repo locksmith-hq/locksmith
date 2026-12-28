@@ -35,6 +35,7 @@ use ls_mcp_server::upstream::ToolDecision;
 
 use crate::decrypt::{BoxFuture, ControlPlane, Internal};
 use crate::mcp_upstream::hop::HopError;
+use crate::session::Session;
 
 /// Largest append response read (`{"id": ..., "seq": ...}` or a problem body).
 const MAX_APPEND_RESPONSE: usize = 16 * 1024;
@@ -255,9 +256,9 @@ pub struct RelayEvent {
     pub attempt_id: Option<Uuid>,
     /// For [`EventKind::CredentialIssued`] only: which credential, and until when.
     pub issued: Option<Issued>,
-    /// The verified token's `jti`: the control plane tags the event with the session it belongs
-    /// to. Never stored in the ledger.
-    pub token_jti: Option<Uuid>,
+    /// The control plane tags the event with the session. Neither the token's id nor what the agent said is stored in
+    /// the ledger.
+    pub session: Session,
     /// The upstream is one of the install's internal hosts ([`crate::internal_hosts`]): recorded
     /// as `network: internal`. Only with a host.
     pub internal: bool,
@@ -433,8 +434,8 @@ pub struct McpUpstreamEvent {
     pub reason: Option<McpUpstreamReason>,
     /// The `pending` call event's id, on an outcome.
     pub attempt_id: Option<Uuid>,
-    /// The verified token's `jti` (the session the call belongs to).
-    pub token_jti: Option<Uuid>,
+    /// The session the call belongs to.
+    pub session: Session,
     /// The access rule that decided the call, when the server's rules did.
     pub rule_id: Option<Uuid>,
     /// On the input phases.
@@ -453,8 +454,8 @@ struct WireMcpUpstream<'a> {
     reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attempt_id: Option<Uuid>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    token_jti: Option<Uuid>,
+    #[serde(flatten)]
+    session: Session,
     #[serde(skip_serializing_if = "Option::is_none")]
     rule_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -532,8 +533,8 @@ pub struct CloudEvent {
     pub cloud: Cloud,
     /// The credential lifetime, once clamped.
     pub duration_secs: Option<u32>,
-    /// The verified token's `jti` (the session the call belongs to).
-    pub token_jti: Option<Uuid>,
+    /// The session the call belongs to.
+    pub session: Session,
     /// The approval that let held credentials through (`apv_...`).
     pub approval_id: Option<String>,
 }
@@ -549,8 +550,8 @@ struct WireCloudEvent {
     region: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     duration_secs: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    token_jti: Option<Uuid>,
+    #[serde(flatten)]
+    session: Session,
     #[serde(skip_serializing_if = "Option::is_none")]
     approval_id: Option<String>,
 }
@@ -583,8 +584,8 @@ pub struct McpCallEvent {
     pub tool: &'static str,
     pub outcome: McpOutcome,
     pub reason: Option<McpReason>,
-    /// The verified token's `jti` (the session the call belongs to).
-    pub token_jti: Option<Uuid>,
+    /// The session the call belongs to.
+    pub session: Session,
 }
 
 #[derive(Serialize)]
@@ -594,8 +595,8 @@ struct WireMcpCall {
     outcome: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    token_jti: Option<Uuid>,
+    #[serde(flatten)]
+    session: Session,
 }
 
 /// The wire body of `POST /internal/v1/audit/events` (`NewRelayEvent` in `openapi.json`).
@@ -629,8 +630,8 @@ struct WireEvent {
     credential_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     expires_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    token_jti: Option<Uuid>,
+    #[serde(flatten)]
+    session: Session,
     #[serde(skip_serializing_if = "Option::is_none")]
     network: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -672,7 +673,7 @@ impl HttpAudit {
                 Cloud::Gcp => None,
             },
             duration_secs: ev.duration_secs,
-            token_jti: ev.token_jti,
+            session: ev.session,
             approval_id: ev.approval_id,
         };
         let body = serde_json::to_vec(&wire).map_err(|_| AuditError::Rejected)?;
@@ -722,7 +723,7 @@ impl HttpAudit {
             bytes_out: closed.map(|c| c.bytes_out),
             credential_id: ev.issued.map(|i| i.credential_id),
             expires_at: ev.issued.map(|i| i.expires_at),
-            token_jti: ev.token_jti,
+            session: ev.session,
             network,
             refused_by: ev.refused_by,
             approval_id: ev.approval_id,
@@ -768,7 +769,7 @@ impl HttpAudit {
             tool: ev.tool,
             outcome: ev.outcome.as_str(),
             reason: ev.reason.map(McpReason::as_str),
-            token_jti: ev.token_jti,
+            session: ev.session,
         })
         .map_err(|_| AuditError::Rejected)?;
         self.append_to(MCP_CALLS_PATH, body, &[201]).await
@@ -784,7 +785,7 @@ impl HttpAudit {
             outcome: ev.outcome.as_str(),
             reason: ev.reason.map(McpUpstreamReason::as_str),
             attempt_id: ev.attempt_id,
-            token_jti: ev.token_jti,
+            session: ev.session,
             rule_id: ev.rule_id,
             input: ev.input.as_ref().map(|i| WireMcpInput {
                 round: i.round,
@@ -1019,7 +1020,10 @@ mod append_tests {
             status: None,
             attempt_id: None,
             issued: None,
-            token_jti: Some(Uuid::from_u128(4)),
+            session: Session {
+                jti: Some(Uuid::from_u128(4)),
+                said: None,
+            },
             internal: false,
             refused_by: None,
             approval_id: None,
@@ -1032,7 +1036,10 @@ mod append_tests {
             tool: "list_projects",
             outcome: McpOutcome::Ok,
             reason: None,
-            token_jti: Some(Uuid::from_u128(4)),
+            session: Session {
+                jti: Some(Uuid::from_u128(4)),
+                said: None,
+            },
         }
     }
 

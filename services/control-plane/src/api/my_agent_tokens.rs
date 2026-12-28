@@ -173,21 +173,11 @@ pub async fn create(
                         make(c, org, me, made).await?
                     }
                 };
-                let credential = credential(c, org, agent_id).await?;
+                signed_in(c, org, agent_id).await?;
                 let minted = signer
                     .agent_signer()
                     .and_then(|s| s.mint(agent_id, org_id, OffsetDateTime::now_utc()).ok())
                     .ok_or_else(|| ApiError::bare(Kind::Unavailable))?;
-                super::agent_sessions::open_for_token(
-                    c,
-                    org_id,
-                    agent_id,
-                    credential,
-                    true,
-                    minted.jti,
-                    minted.expires_at,
-                )
-                .await?;
                 Ok::<_, ApiError>((minted, agent_id, name))
             })
         })
@@ -281,23 +271,19 @@ async fn make(
     Ok((agent_id, name))
 }
 
-/// The credential the agent's sessions hang on, so that a renewed token continues its session. It is a sign-in like any
-/// user's agent has, whose secret nobody was given: only the user's sign-in gets a token.
-async fn credential(
-    c: &mut PgConnection,
-    org: OrgBinding,
-    agent_id: Uuid,
-) -> Result<Option<Uuid>, ApiError> {
-    let live: Option<Uuid> = sql::query_scalar(
+/// Notes when the agent last signed in. Its sign-in is one like any user's agent has, whose secret nobody was given:
+/// only the user's sign-in gets a token.
+async fn signed_in(c: &mut PgConnection, org: OrgBinding, agent_id: Uuid) -> Result<(), ApiError> {
+    let live = sql::query(
         "UPDATE agent_credentials SET last_used_at = now() \
-         WHERE agent_id = $1 AND kind = 'oauth' AND revoked_at IS NULL RETURNING id",
+         WHERE agent_id = $1 AND kind = 'oauth' AND revoked_at IS NULL",
     )
     .bind(agent_id)
-    .fetch_optional(&mut *c)
+    .execute(&mut *c)
     .await?;
-    if live.is_some() {
-        return Ok(live);
+    if live.rows_affected() == 0 {
+        let (_, hash) = agents::new_enrollment(org.org_id, agent_id).await?;
+        agents::new_secret(c, agent_id, &hash, None).await?;
     }
-    let (_, hash) = agents::new_enrollment(org.org_id, agent_id).await?;
-    Ok(agents::new_secret(c, agent_id, &hash, None).await?)
+    Ok(())
 }

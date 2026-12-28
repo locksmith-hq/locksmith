@@ -138,7 +138,7 @@ impl Setup {
         let agent = AgentIdentity {
             agent_id: AGENT,
             org_id: ORG,
-            jti: None,
+            session: Default::default(),
         };
         let args = args.as_object().cloned();
         crate::mcp_tools::call(Some(&self.relay), &agent, "query_database", args).await
@@ -213,7 +213,7 @@ async fn an_agent_without_access_reaches_nothing() {
     let agent = AgentIdentity {
         agent_id: AGENT,
         org_id: ORG,
-        jti: None,
+        session: Default::default(),
     };
     let keys = crate::mcp_tools::call(Some(&s.relay), &agent, "list_my_keys", None).await;
     let key = keys.unwrap().structured_content.unwrap()["items"][0].clone();

@@ -1,5 +1,7 @@
 //! Our hooks in one repository.
 
+use crate::agents::NAMES_CALLS;
+use crate::servers::SERVER;
 use crate::{ALL, Agent, parse_json, pretty};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -93,6 +95,13 @@ pub(crate) fn merge_settings(a: Agent, existing: Option<&str>) -> Result<String,
             list.push(want);
             changed = true;
         }
+    }
+    if let Some(names_calls) = spec.names_calls
+        && let Some(list) = hooks.get_mut("PreToolUse").and_then(|l| l.as_array_mut())
+        && !list.iter().any(|x| x.to_string().contains(NAMES_CALLS))
+    {
+        list.push(names_calls(SERVER));
+        changed = true;
     }
     match existing {
         Some(t) if !changed => Ok(t.to_string()),

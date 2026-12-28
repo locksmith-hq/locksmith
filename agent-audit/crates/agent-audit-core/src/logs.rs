@@ -35,6 +35,17 @@ pub fn shape(path: &str) -> Option<Shape> {
     }
 }
 
+/// The file that an agent keeps its session in, when it writes this one. What is new in a database is first written to a file
+/// next to it, and often for as long as the agent runs.
+pub fn kept_in(path: &str) -> &str {
+    let next_to = ["-wal", "-journal"]
+        .iter()
+        .find_map(|w| path.strip_suffix(w));
+    next_to
+        .filter(|db| shape(db) == Some(Shape::Database))
+        .unwrap_or(path)
+}
+
 /// One thing that was found: the time next to it, if there is one, and what it says.
 #[derive(Debug, PartialEq)]
 pub struct Found {
@@ -763,6 +774,8 @@ mod tests {
         ] {
             assert_eq!(shape(path), is, "{path}");
         }
+        assert_eq!(kept_in("/h/opencode.db-wal"), "/h/opencode.db");
+        assert_eq!(kept_in("/h/notes.txt-wal"), "/h/notes.txt-wal");
     }
 
     /// The next four are after the tests of `parser.rs` of AgentSight, which says what Cursor, CodeBuddy and Codex write.

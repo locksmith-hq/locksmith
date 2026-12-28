@@ -1,5 +1,6 @@
 //! Which processes belong to an agent, for the platforms that report the whole computer (macOS and Windows). On Linux
 //! the kernel part does the same, so nothing else ever reaches this program.
+use crate::again::Told;
 use crate::agents::{Agents, SCRIPT_AMONG, runs};
 use crate::row::{Act, Row};
 use std::collections::{HashMap, HashSet};
@@ -59,8 +60,10 @@ pub struct Follow {
     others: HashMap<u32, Other>,
     /// Processes that ended lately, and when: the network is told by another source, sometimes later than the end.
     ended: HashMap<u32, (Member, u64)>,
-    /// A file is reported once per process for each of reading and writing.
-    seen: HashSet<(u32, bool, String)>,
+    /// When each process was last said to read a file.
+    read: HashMap<(u32, String), Told>,
+    /// What each process writes now. It is told once until the file is saved.
+    writes: HashSet<(u32, String)>,
 }
 
 impl Follow {
@@ -74,7 +77,8 @@ impl Follow {
             wrote: HashMap::new(),
             others: HashMap::new(),
             ended: HashMap::new(),
-            seen: HashSet::new(),
+            read: HashMap::new(),
+            writes: HashSet::new(),
         }
     }
 
@@ -198,23 +202,24 @@ impl Follow {
                 self.leave(pid, root, t, &mut out);
             }
             Act::Program { .. } => {
-                self.seen.retain(|s| s.0 != pid);
+                self.forget(pid);
                 out.push(row(act));
             }
             Act::Read { ref path } => {
-                if self.seen.insert((pid, false, path.clone())) {
+                let file = (pid, path.clone());
+                if self.read.entry(file).or_default().again(t) {
                     out.push(row(act));
                 }
             }
             Act::Create { ref path } | Act::OpenWrite { ref path } => {
                 self.left(path, pid, root, t);
-                if self.seen.insert((pid, true, path.clone())) {
+                if self.writes.insert((pid, path.clone())) {
                     out.push(row(act));
                 }
             }
             Act::Saved { ref path, .. } => {
                 self.left(path, pid, root, t);
-                self.seen.remove(&(pid, true, path.clone()));
+                self.writes.remove(&(pid, path.clone()));
                 out.push(row(act));
             }
             Act::Rename { ref from, ref path } => {
@@ -227,8 +232,9 @@ impl Follow {
                 // An agent tells of a tool call. A file that it read before is read anew for this one.
                 if is_hook(args) {
                     let members = &self.members;
-                    self.seen
-                        .retain(|s| members.get(&s.0).is_none_or(|m| m.root != root));
+                    let others = |pid: &u32| members.get(pid).is_none_or(|m| m.root != root);
+                    self.read.retain(|(pid, _), _| others(pid));
+                    self.writes.retain(|(pid, _)| others(pid));
                 }
                 out.push(row(act));
             }
@@ -245,6 +251,12 @@ impl Follow {
         }
     }
 
+    /// What this process reads and writes from now on is told anew.
+    fn forget(&mut self, pid: u32) {
+        self.read.retain(|(p, _), _| *p != pid);
+        self.writes.retain(|(p, _)| *p != pid);
+    }
+
     /// A process id that starts anew: whoever had it is gone, also when nobody told of that end.
     fn over(&mut self, pid: u32, out: &mut Vec<Out>) {
         if let Some(root) = self.root_of(pid) {
@@ -257,7 +269,7 @@ impl Follow {
         if let Some(m) = self.members.remove(&pid).filter(|_| t > 0) {
             self.ended.insert(pid, (m, t));
         }
-        self.seen.retain(|s| s.0 != pid);
+        self.forget(pid);
         let left = self.alive.get_mut(&root).map(|n| {
             *n -= 1;
             *n
@@ -693,7 +705,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_read_again_and_again_is_one_row_until_the_program_changes() {
+    fn a_file_read_again_at_once_is_one_row_until_the_program_changes() {
         let mut f = Follow::new(Agents::new(&[]), false, 99);
         f.adopt(1, "a", 0);
         let read = || Act::Read { path: s("/x") };
@@ -708,6 +720,8 @@ mod tests {
             },
         );
         assert_eq!(f.see(4, 1, 0, read()).len(), 1);
+        // For another tool call, of which nothing told yet.
+        assert_eq!(f.see(5_000_000_000, 1, 0, read()).len(), 1);
     }
 
     #[test]

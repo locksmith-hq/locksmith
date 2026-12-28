@@ -78,7 +78,7 @@ pub struct Platform {
     /// How long an event may come after a later one of another source.
     pub late: Duration,
     pub exists: fn(u32) -> bool,
-    pub stop: fn() -> bool,
+    pub stop: Box<dyn Fn() -> bool>,
     /// The whole path of the program that started with this id at this time, when an event only had its short name.
     pub program: Box<dyn Fn(u64, u32) -> Option<String>>,
 }
@@ -213,6 +213,7 @@ pub fn record(
                 act => act,
             };
             let ended = matches!(act, Act::End { .. });
+            sink.handled = t;
             put(f.see(t, pid, ppid, act), sink);
             if ended {
                 sink.ended(t, pid);
@@ -221,6 +222,7 @@ pub fn record(
         for p in sent {
             piece(p, &f, sink);
         }
+        sink.handled = until.min(now());
         if looked.elapsed() > late.max(Duration::from_secs(5)) {
             // Missing twice in a row: its end is not only late, it was lost.
             let gone: HashSet<u32> = f
@@ -280,7 +282,7 @@ mod tests {
         Platform {
             late: Duration::from_millis(500),
             exists: |_| true,
-            stop,
+            stop: Box::new(stop),
             program: Box::new(|_, pid| (pid == 6).then(|| r"C:\x\node.exe".into())),
         }
     }

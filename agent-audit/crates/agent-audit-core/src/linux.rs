@@ -1,5 +1,6 @@
 //! Reads what the Linux kernel part (`bpf/agent-audit.bpf.c`) sends and turns it into rows. No system calls here, so it
 //! is tested with bytes.
+use crate::again::Told;
 use crate::row::{Act, Row};
 use crate::wire::Piece;
 use std::collections::{HashMap, HashSet};
@@ -252,28 +253,6 @@ pub fn piece(e: &Event<'_>, clock: u64) -> Option<Piece> {
 pub enum Out {
     Begin { root: u32, name: String },
     Row(u32, Row),
-}
-
-/// When a program's read of a file was last told. An agent works for hours and reads a file again for another tool call,
-/// which must be seen, but a program that looks at a file all the time must not fill the recording: each time that it is
-/// told, the wait for the next one doubles, up to a minute.
-#[derive(Default)]
-struct Told {
-    last: u64,
-    wait: u64,
-}
-
-impl Told {
-    fn again(&mut self, t: u64) -> bool {
-        const FIRST: u64 = 100_000_000;
-        const LAST: u64 = 60_000_000_000;
-        if self.wait != 0 && t.saturating_sub(self.last) < self.wait {
-            return false;
-        }
-        self.wait = (self.wait * 2).clamp(FIRST, LAST);
-        self.last = t;
-        true
-    }
 }
 
 /// Joins events that belong together: a program's arguments, the two names of a rename, an opened and closed file.

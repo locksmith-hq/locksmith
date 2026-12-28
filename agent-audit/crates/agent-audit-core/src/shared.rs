@@ -3,6 +3,9 @@
 //! Nothing in such a database says which process a session belongs to. So a call from it goes into the recording of the
 //! agent that is proven to have made it: its hook or its model told of the same id, or only it did what the call asks while
 //! the call ran. The rest of the session is that agent's too. What cannot be proven is in no recording.
+//!
+//! The database can be ahead of what the system told: macOS and Windows hand their events over seconds later. So a call waits
+//! until everything is known that happened before it, which includes who else opened the database.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -12,11 +15,15 @@ use crate::{Act, Row, Source, story};
 const LAST: usize = 2000;
 /// The times in a session are in milliseconds.
 const MS: u64 = 1_000_000;
+/// The clock of an agent and that of the system's events are not quite the same. Nobody starts and makes a call in this time.
+const APART: u64 = 1_000 * MS;
 
 #[derive(Default)]
 pub struct Shared {
     agents: HashMap<u32, One>,
     sessions: HashMap<String, Whose>,
+    /// When the last agent ended that had this database open.
+    alone: HashMap<String, u64>,
 }
 
 #[derive(Default)]
@@ -25,8 +32,8 @@ struct One {
     did: VecDeque<(u64, String)>,
     /// The calls its hooks and its model told of.
     ids: HashSet<String>,
-    /// What the database told and is not known to be this agent's.
-    waiting: Vec<(u64, Act)>,
+    /// The databases it has open, and what each told that is not known to be this agent's.
+    waiting: HashMap<String, Vec<(u64, Act)>>,
     /// The calls that are.
     own: HashSet<String>,
 }
@@ -38,14 +45,13 @@ struct Whose {
     shared: bool,
     /// Until then it was the session of an agent that is gone.
     gone: u64,
-    /// When the last other agent ended.
-    alone: u64,
 }
 
 impl Shared {
-    /// This agent keeps its session in a database.
-    pub fn joins(&mut self, agent: u32) {
-        self.agents.entry(agent).or_default();
+    /// This agent keeps its session in this database.
+    pub fn joins(&mut self, agent: u32, file: &str) {
+        let one = self.agents.entry(agent).or_default();
+        one.waiting.entry(file.to_owned()).or_default();
     }
 
     /// A row of an agent's recording.
@@ -73,16 +79,30 @@ impl Shared {
     }
 
     /// What the database newly told, read for this agent.
-    pub fn told(&mut self, agent: u32, acts: impl IntoIterator<Item = (u64, Act)>) {
-        self.agents.entry(agent).or_default().waiting.extend(acts);
+    pub fn told(&mut self, agent: u32, file: &str, acts: impl IntoIterator<Item = (u64, Act)>) {
+        self.joins(agent, file);
+        let waiting = self.agents.get_mut(&agent).map(|o| &mut o.waiting);
+        if let Some(w) = waiting.and_then(|w| w.get_mut(file)) {
+            w.extend(acts);
+        }
     }
 
-    /// What is known to be this agent's by now. `others`: another agent has the database open. `over`: this one ended.
-    pub fn take(&mut self, agent: u32, others: bool, over: bool) -> Vec<(u64, Act)> {
-        let Some(one) = self.agents.get_mut(&agent) else {
+    /// What is known to be this agent's by now. `seen`: everything that happened before is known. `over`: this one ended.
+    pub fn take(&mut self, agent: u32, file: &str, seen: u64, over: bool) -> Vec<(u64, Act)> {
+        let has = |(a, o): (&u32, &One)| *a != agent && o.waiting.contains_key(file);
+        let others = self.agents.iter().any(has);
+        let alone = self.alone.get(file).copied().unwrap_or(0);
+        let one = self.agents.get_mut(&agent);
+        let Some(all) = one.and_then(|o| o.waiting.get_mut(file)) else {
             return vec![];
         };
-        let waiting = std::mem::take(&mut one.waiting);
+        // After its end nothing is its own.
+        let known = if over {
+            seen.saturating_add(APART)
+        } else {
+            seen.saturating_sub(MS)
+        };
+        let waiting: Vec<_> = all.extract_if(.., |(t, _)| *t <= known).collect();
         let answers: HashMap<&str, u64> = waiting
             .iter()
             .filter_map(|(t, a)| match a {
@@ -100,11 +120,11 @@ impl Shared {
                 continue;
             };
             let w = self.sessions.entry(session.clone()).or_default();
-            w.shared |= others;
+            w.shared |= others || *t <= alone;
             if *t <= w.gone {
                 continue;
             }
-            if !w.shared || w.agent.is_none() && !others && *t > w.alone {
+            if !w.shared || w.agent.is_none() && !others && *t > alone {
                 w.agent.get_or_insert(agent);
             } else if let Some(until) = answers.get(id.as_str()) {
                 let by = proven(&self.agents, id, asks, *t, *until);
@@ -130,6 +150,7 @@ impl Shared {
             mine.insert(id.clone(), is);
         }
         let one = self.agents.entry(agent).or_default();
+        let still = one.waiting.entry(file.to_owned()).or_default();
         let mut out = vec![];
         for (t, act) in waiting {
             let id = match &act {
@@ -137,7 +158,7 @@ impl Shared {
                 _ => continue,
             };
             match mine.get(&id).copied() {
-                Some(None) => one.waiting.push((t, act)),
+                Some(None) => still.push((t, act)),
                 Some(Some(true)) => {
                     one.own.insert(id);
                     out.push((t, act));
@@ -152,17 +173,18 @@ impl Shared {
 
     /// This agent ended. Another one may go on with its session.
     pub fn ended(&mut self, agent: u32, t: u64) {
-        if self.agents.remove(&agent).is_none() {
+        let Some(one) = self.agents.remove(&agent) else {
             return;
-        }
+        };
+        self.alone.extend(one.waiting.into_keys().map(|f| (f, t)));
         for w in self.sessions.values_mut() {
-            w.alone = t;
             if w.agent == Some(agent) {
                 (w.agent, w.gone, w.shared) = (None, t, true);
             }
         }
         if self.agents.is_empty() {
             self.sessions.clear();
+            self.alone.clear();
         }
     }
 }
@@ -193,6 +215,7 @@ fn proven(
 mod tests {
     use super::*;
 
+    const DB: &str = "/h/opencode.db";
     const S: u64 = 1_000_000_000;
 
     fn call(t: u64, session: &str, id: &str, ask: &str) -> (u64, Act) {
@@ -247,18 +270,18 @@ mod tests {
     /// Two agents that see the same database.
     fn both(s: &mut Shared, acts: &[(u64, Act)]) {
         for a in [1, 2] {
-            s.joins(a);
-            s.told(a, acts.to_vec());
+            s.joins(a, DB);
+            s.told(a, DB, acts.to_vec());
         }
     }
 
     #[test]
     fn an_agent_alone_has_what_the_database_tells_at_once() {
         let mut s = Shared::default();
-        s.told(1, [call(S, "a", "1", "ls")]);
-        assert_eq!(ids(&s.take(1, false, false)), ["1"]);
-        s.told(1, [answer(2 * S, "a", "1")]);
-        assert_eq!(ids(&s.take(1, false, false)), ["1"]);
+        s.told(1, DB, [call(S, "a", "1", "ls")]);
+        assert_eq!(ids(&s.take(1, DB, 99 * S, false)), ["1"]);
+        s.told(1, DB, [answer(2 * S, "a", "1")]);
+        assert_eq!(ids(&s.take(1, DB, 99 * S, false)), ["1"]);
     }
 
     #[test]
@@ -272,12 +295,12 @@ mod tests {
         runs(&mut s, 2, 2 * S, "npm test");
         // The same words, but not while the call ran.
         runs(&mut s, 1, 9 * S, "npm test");
-        assert_eq!(ids(&s.take(1, true, false)), [""; 0]);
+        assert_eq!(ids(&s.take(1, DB, 99 * S, false)), [""; 0]);
         // The second call still runs.
-        assert_eq!(ids(&s.take(2, true, false)), ["1", "1"]);
-        s.told(2, [answer(5 * S, "a", "2")]);
-        assert_eq!(ids(&s.take(2, true, false)), ["2", "2"]);
-        assert_eq!(ids(&s.take(1, true, true)), [""; 0]);
+        assert_eq!(ids(&s.take(2, DB, 99 * S, false)), ["1", "1"]);
+        s.told(2, DB, [answer(5 * S, "a", "2")]);
+        assert_eq!(ids(&s.take(2, DB, 99 * S, false)), ["2", "2"]);
+        assert_eq!(ids(&s.take(1, DB, 99 * S, true)), [""; 0]);
     }
 
     #[test]
@@ -286,16 +309,16 @@ mod tests {
         both(&mut s, &[call(S, "a", "1", "ls"), answer(3 * S, "a", "1")]);
         runs(&mut s, 1, 2 * S, "ls");
         runs(&mut s, 2, 2 * S, "ls");
-        assert_eq!(ids(&s.take(1, true, false)), [""; 0]);
-        assert_eq!(ids(&s.take(2, true, false)), [""; 0]);
+        assert_eq!(ids(&s.take(1, DB, 99 * S, false)), [""; 0]);
+        assert_eq!(ids(&s.take(2, DB, 99 * S, false)), [""; 0]);
         // Its hook tells of the same call.
         let (_, mut hook) = call(S, "h", "1", "ls");
         if let Act::Call { source, .. } = &mut hook {
             *source = Source::Hook;
         }
         s.did(1, &row(S, 50, hook));
-        assert_eq!(ids(&s.take(1, true, false)), ["1", "1"]);
-        assert_eq!(ids(&s.take(2, true, true)), [""; 0]);
+        assert_eq!(ids(&s.take(1, DB, 99 * S, false)), ["1", "1"]);
+        assert_eq!(ids(&s.take(2, DB, 99 * S, true)), [""; 0]);
     }
 
     #[test]
@@ -306,22 +329,22 @@ mod tests {
         both(&mut s, &[first, second].concat());
         runs(&mut s, 1, 2 * S, "ls");
         runs(&mut s, 2, 5 * S, "pwd");
-        assert_eq!(ids(&s.take(1, true, false)), ["1", "1"]);
-        assert_eq!(ids(&s.take(2, true, false)), ["2", "2"]);
+        assert_eq!(ids(&s.take(1, DB, 99 * S, false)), ["1", "1"]);
+        assert_eq!(ids(&s.take(2, DB, 99 * S, false)), ["2", "2"]);
     }
 
     #[test]
     fn a_session_goes_on_in_another_agent_after_the_first_ended() {
         let mut s = Shared::default();
         let old = [call(S, "a", "1", "ls"), answer(2 * S, "a", "1")];
-        s.told(1, old.clone());
-        assert_eq!(ids(&s.take(1, false, false)), ["1", "1"]);
-        s.joins(2);
+        s.told(1, DB, old.clone());
+        assert_eq!(ids(&s.take(1, DB, 99 * S, false)), ["1", "1"]);
+        s.joins(2, DB);
         s.ended(1, 3 * S);
         // The first one's calls are not the second one's, the new ones are.
         let new = [call(4 * S, "a", "2", "pwd"), answer(5 * S, "a", "2")];
-        s.told(2, [old, new].concat());
-        assert_eq!(ids(&s.take(2, false, false)), ["2", "2"]);
+        s.told(2, DB, [old, new].concat());
+        assert_eq!(ids(&s.take(2, DB, 99 * S, false)), ["2", "2"]);
     }
 
     #[test]
@@ -331,8 +354,8 @@ mod tests {
             &mut s,
             &[call(S, "a", "1", "think"), answer(2 * S, "a", "1")],
         );
-        assert_eq!(ids(&s.take(1, true, true)), [""; 0]);
-        assert_eq!(ids(&s.take(1, true, true)), [""; 0]);
+        assert_eq!(ids(&s.take(1, DB, 99 * S, true)), [""; 0]);
+        assert_eq!(ids(&s.take(1, DB, 99 * S, true)), [""; 0]);
     }
 
     #[test]
@@ -343,7 +366,60 @@ mod tests {
         let read = || Act::Read { path: path.into() };
         s.did(1, &row(2 * S, 900, read()));
         s.did(2, &row(2 * S, 2, read()));
-        assert_eq!(ids(&s.take(2, true, false)), ["1", "1"]);
-        assert_eq!(ids(&s.take(1, true, false)), [""; 0]);
+        assert_eq!(ids(&s.take(2, DB, 99 * S, false)), ["1", "1"]);
+        assert_eq!(ids(&s.take(1, DB, 99 * S, false)), [""; 0]);
+    }
+
+    #[test]
+    fn a_call_waits_until_it_is_known_who_else_has_the_database_open() {
+        let mut s = Shared::default();
+        // The first agent reads it before the system told what the second one did.
+        s.told(
+            1,
+            DB,
+            [call(4 * S, "a", "1", "ls"), answer(6 * S, "a", "1")],
+        );
+        assert_eq!(ids(&s.take(1, DB, 3 * S, false)), [""; 0]);
+        s.joins(2, DB);
+        s.told(
+            2,
+            DB,
+            [call(4 * S, "a", "1", "ls"), answer(6 * S, "a", "1")],
+        );
+        // The answer may still have a program before it.
+        assert_eq!(ids(&s.take(1, DB, 5 * S, false)), [""; 0]);
+        runs(&mut s, 2, 5 * S, "ls");
+        assert_eq!(ids(&s.take(1, DB, 7 * S, false)), [""; 0]);
+        assert_eq!(ids(&s.take(2, DB, 7 * S, false)), ["1", "1"]);
+    }
+
+    #[test]
+    fn what_is_in_the_database_after_an_agents_end_is_not_its_own() {
+        let mut s = Shared::default();
+        let later = [call(9 * S, "a", "2", "ls"), answer(10 * S, "a", "2")];
+        s.told(1, DB, [call(S, "a", "1", "ls"), answer(2 * S, "a", "1")]);
+        s.told(1, DB, later);
+        assert_eq!(ids(&s.take(1, DB, 3 * S, true)), ["1", "1"]);
+    }
+
+    #[test]
+    fn who_looks_after_the_other_one_ended_needs_a_proof_for_what_was_before() {
+        let mut s = Shared::default();
+        s.joins(1, DB);
+        s.joins(2, "/other/opencode.db");
+        s.ended(1, 5 * S);
+        s.ended(3, 6 * S);
+        let acts = |session| {
+            [
+                call(S, session, session, "ls"),
+                answer(2 * S, session, session),
+            ]
+        };
+        s.told(2, DB, acts("a"));
+        assert_eq!(ids(&s.take(2, DB, 9 * S, true)), [""; 0]);
+        // A database that nobody else had.
+        s.told(2, "/other/opencode.db", acts("b"));
+        let got = s.take(2, "/other/opencode.db", 9 * S, true);
+        assert_eq!(ids(&got), ["b", "b"]);
     }
 }

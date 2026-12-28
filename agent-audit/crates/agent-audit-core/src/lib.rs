@@ -5,6 +5,7 @@
 //! happen" ([`story`]). It has no unsafe code and no platform code, so all of it is tested on any computer.
 #![forbid(unsafe_code)]
 
+mod again;
 pub mod agents;
 pub mod boring;
 pub mod clean;

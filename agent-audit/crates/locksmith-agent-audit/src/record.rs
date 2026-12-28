@@ -326,6 +326,8 @@ pub struct Sink {
     tidied: u64,
     /// When the files that agents keep their sessions in were last looked at.
     looked: u64,
+    /// Everything that happened before this moment was handed over.
+    pub handled: u64,
     /// The next row names a file that only its own process has under that name.
     pub there: bool,
     /// By process and the time it started.
@@ -372,6 +374,7 @@ impl Sink {
             open: HashMap::new(),
             wire: Wire::default(),
             shared: Shared::default(),
+            handled: 0,
             there: false,
             origins: BTreeMap::new(),
             missed: VecDeque::new(),
@@ -597,9 +600,9 @@ impl Sink {
     /// Remembers a file that may be an agent's own session: one that a program writes outside the project.
     fn kept(&mut self, root: u32, row: &Row) {
         match &row.act {
-            Act::Create { path, .. } => self.keeps(root, (row.pid, row.ppid), path, true),
-            Act::OpenWrite { path, .. } | Act::Saved { path, .. } => {
-                self.keeps(root, (row.pid, row.ppid), path, false);
+            Act::Create { path, .. } | Act::OpenWrite { path, .. } | Act::Saved { path, .. } => {
+                let new = matches!(row.act, Act::Create { .. }) && logs::kept_in(path) == path;
+                self.keeps(root, (row.pid, row.ppid), path, new);
             }
             _ => {}
         }
@@ -634,6 +637,7 @@ impl Sink {
     }
 
     fn keeps(&mut self, root: u32, (pid, ppid): (u32, u32), path: &str, new: bool) {
+        let path = logs::kept_in(path);
         let Some(shape) = logs::shape(path).filter(|_| !is_calls(path)) else {
             return;
         };
@@ -650,7 +654,7 @@ impl Sink {
             log.was_there();
         }
         if shape == Shape::Database {
-            self.shared.joins(root);
+            self.shared.joins(root, path);
         }
         o.logs.insert(
             path.to_owned(),
@@ -687,15 +691,11 @@ impl Sink {
                 _ => true,
             });
             if k.shape == Shape::Database {
-                let others = self.open.iter();
-                let others = others
-                    .filter(|(r, o)| **r != root && o.logs.contains_key(path))
-                    .count();
                 if let Some(o) = self.open.get_mut(&root) {
                     told.iter_mut().for_each(|(_, act)| o.contents.row(act));
                 }
-                self.shared.told(root, told);
-                told = self.shared.take(root, others > 0, over);
+                self.shared.told(root, path, told);
+                told = self.shared.take(root, path, self.handled, over);
             }
             rows.extend(told.into_iter().map(|(t, act)| Row {
                 t,
@@ -1587,6 +1587,21 @@ mod tests {
             linked: false,
             act,
         }
+    }
+
+    #[test]
+    fn who_writes_next_to_a_database_has_it_open() {
+        let d = folder();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        let t = now();
+        s.begin(5, "OpenCode", t);
+        // Windows tells only of writing, and for hours no agent writes to the database itself.
+        for next_to in ["/h/.x/opencode.db-wal", "/h/.x/opencode.db-journal"] {
+            let path = next_to.into();
+            s.row(5, did(t, 5, Act::Create { path }));
+        }
+        let logs: Vec<_> = s.open[&5].logs.keys().collect();
+        assert_eq!(logs, ["/h/.x/opencode.db"]);
     }
 
     #[test]

@@ -113,9 +113,10 @@ def nobody_made(calls, seen):
 
 def chain(seen, step_calls, kind, pattern):
     """Why something is not tied: the programs above it, and when the calls it could belong to ran."""
-    row = next((r for r in seen.rows if told(r)[0] in KINDS[kind] and re.search(pattern, told(r)[1])), None)
-    if not row:
+    there = [r for r in seen.rows if told(r)[0] in KINDS[kind] and re.search(pattern, told(r)[1])]
+    if not there:
         return "it is not there"
+    row = there[0]
     ms = lambda t: f"{(t - row['t']) / 1e6:.0f} ms"
 
     def above(pid, at, most):
@@ -132,7 +133,14 @@ def chain(seen, step_calls, kind, pattern):
 
     said = [f"{c['tool']} {c['asks']} told by {c['pid']} at {ms(c['t'])}, over at {ms(c['until']) if c['until'] else '?'}" for c, _ in step_calls]
     hooks = [above(c["pid"], c["t"], 6) for c, _ in step_calls]
-    return f"{above(row['pid'], row['t'], 12)}; calls: {said}; their hooks: {hooks}"
+    return f"{above(row['pid'], row['t'], 12)}; all of it: {[(r['pid'], ms(r['t'])) for r in there[:20]]}; calls: {said}; their hooks: {hooks}"
+
+
+def programs(seen, call):
+    """All that the recording has of the scripts that this call ran: to see what was lost of them."""
+    ran = {r["pid"] for r in seen.rows if r["do"] == "args" and re.search(rf"node.*scripts/{call}\.js", told(r)[1])}
+    rows = [r for r in seen.rows if r["pid"] in ran or r.get("child") in ran]
+    return [f"{r['t'] // 1_000_000 % 10_000_000} {r['pid']} {' '.join(told(r))[-90:]} {r.get('child', '')}" for r in rows if r["do"] != "content"][-60:]
 
 
 def only_from(source, s):
@@ -165,7 +173,7 @@ def compare(name, talk_file, log, seen, port):
         calls.append({
             "id": r["call"], "words": tidy(value if isinstance(value, str) else value[0]), "step": step, "tool": r["tool"], "answered": text is not None,
             "log": r["call"] in all_log, "log_answer": text is not None and start in tidy(all_log),
-            "hook": what == "agent" or bool(ours), "hook_answer": what == "agent" or any(c["ok"] is (step != "fail") for c, _ in ours),
+            "hook": what == "agent" or bool(ours), "hook_answer": what == "agent" or any(c["ok"] is (step != "fail") for c, _ in ours), "ok": [c["ok"] for c, _ in ours],
         })
     for step, title, kind, pattern, expected in EFFECTS:
         if step not in asked:
@@ -187,6 +195,9 @@ def compare(name, talk_file, log, seen, port):
             near = [t for _, rs in ours for t in map(told, rs) if t[0] in KINDS[kind]]
             effects[-1]["instead"] = near[:12]
             effects[-1]["why"] = chain(seen, ours, kind, pattern)
+            scripts = {"that program writes later": "later", "ends with code 3": "lint"}
+            if not effects[-1]["recording"]:
+                effects[-1]["programs"] = programs(seen, scripts.get(title, step))
         # And it is no other call's.
         if kind in ("ran", "wrote", "gone", "code"):
             others = [c["asks"] for c, rs in seen.calls if not any(c is o for o, _ in ours) and seen.has(rs, kind, pattern)]
@@ -272,7 +283,11 @@ def hooks(agent, output, seen):
         end = next((f"ended with {x['code']} after {(x['t'] - r['t']) / 1e6:.0f} ms" for x in its if x["do"] == "end"), "no end")
         lines = [w["do"] for w in wrote if w["pid"] == r["pid"] and abs(w["t"] - r["t"]) < 6e10]
         out.append(f"{r['pid']} of {r['ppid']}: {' '.join(r['args'])[-70:]}: {end}, did {[x['do'] for x in its][-6:]}, wrote {lines}")
-    return "\n".join(out[:60])
+    key = lambda r: (r["do"], r["session"], r["id"], tuple(r.get("asks", [])) or r.get("bytes"))
+    here = collections.Counter(key(r) for r in seen.rows if r["do"] in ("call", "answer") and r.get("source", "hook") == "hook")
+    sessions = {k[1] for k in here}
+    lost = collections.Counter(key(w) for w in wrote if w["do"] in ("call", "answer") and w["session"] in sessions) - here
+    return "\n".join(out[:60] + [f"Written by a hook and not in the recording: {[k[:3] for k in lost] or 'none'}"])
 
 
 def table(r):

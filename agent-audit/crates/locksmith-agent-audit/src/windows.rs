@@ -919,6 +919,7 @@ pub fn record(
     if matches!(what, What::Every) {
         already_running(running()?, &tell)?;
     }
+    let sessions = names.clone();
     std::thread::spawn(move || {
         let mut said = 0;
         loop {
@@ -946,7 +947,17 @@ pub fn record(
     let p = Platform {
         late: Duration::from_millis(2500),
         exists,
-        stop: || false,
+        stop: Box::new(move || {
+            let stop = crate::scm::asked_to_stop();
+            if stop {
+                // What Windows did not hand over yet is in the recording too.
+                for n in &sessions {
+                    ask(n, EVENT_TRACE_CONTROL_FLUSH);
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            stop
+        }),
         program: Box::new(move |t, pid| {
             let known = images.lock().ok()?;
             let (at, path) = known.get(&pid)?;

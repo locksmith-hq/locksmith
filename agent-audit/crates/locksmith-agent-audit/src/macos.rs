@@ -205,7 +205,7 @@ pub fn record(
     let p = Platform {
         late: Duration::from_millis(1500),
         exists,
-        stop: unix::asked_to_stop,
+        stop: Box::new(unix::asked_to_stop),
         program: Box::new(|_, _| None),
     };
     crate::whole::record(what, agents.clone(), sink, &news, &p)

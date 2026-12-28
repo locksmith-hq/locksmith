@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use windows_service::service::{
@@ -29,6 +30,7 @@ const BY_A_PERSON: i32 = 1063;
 type Work = Box<dyn Fn() -> Result<ExitCode, Fail> + Send + Sync>;
 static WORK: OnceLock<Work> = OnceLock::new();
 static STATUS: OnceLock<ServiceStatusHandle> = OnceLock::new();
+static STOP: AtomicBool = AtomicBool::new(false);
 
 define_windows_service!(begin, serve);
 
@@ -44,10 +46,10 @@ pub fn work(work: Work) -> Result<ExitCode, Fail> {
 
 fn serve(_: Vec<OsString>) {
     let asked = |c| match c {
-        // What it knows is on the disk already, as when the computer goes off.
         ServiceControl::Stop | ServiceControl::Shutdown => {
-            tell(ServiceState::Stopped, 0);
-            std::process::exit(0)
+            tell(ServiceState::StopPending, 0);
+            STOP.store(true, Ordering::Relaxed);
+            ServiceControlHandlerResult::NoError
         }
         ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
         _ => ServiceControlHandlerResult::NotImplemented,
@@ -64,13 +66,21 @@ fn serve(_: Vec<OsString>) {
     );
 }
 
+/// Windows asked the service to stop.
+pub fn asked_to_stop() -> bool {
+    STOP.load(Ordering::Relaxed)
+}
+
 /// It records now.
 pub fn running() {
     tell(ServiceState::Running, 0);
 }
 
 fn tell(state: ServiceState, failed: u32) {
-    let starts = state == ServiceState::StartPending;
+    let soon = matches!(
+        state,
+        ServiceState::StartPending | ServiceState::StopPending
+    );
     let Some(status) = STATUS.get() else {
         return;
     };
@@ -87,7 +97,7 @@ fn tell(state: ServiceState, failed: u32) {
             n => ServiceExitCode::ServiceSpecific(n),
         },
         checkpoint: 0,
-        wait_hint: if starts { SOON } else { Duration::ZERO },
+        wait_hint: if soon { SOON } else { Duration::ZERO },
         process_id: None,
     });
 }

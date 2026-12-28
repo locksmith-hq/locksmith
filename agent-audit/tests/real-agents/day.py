@@ -161,11 +161,16 @@ class Work:
         if j.end[0] != 0 or len(r["calls"]) < len(j.talk.steps) - 1:
             print(f"\nThe agent did not do the whole script. Its last words:\n```\n{j.last_words()}\n```")
         if not all(c["hook"] and c["hook_answer"] for c in r["calls"]):
+            said = {r["answer"]: r["text"] for r in map(json.loads, j.talk.file.read_text(encoding="utf-8").splitlines()) if "answer" in r}
+            for c in (c for c in r["calls"] if not c["hook_answer"]):
+                print(f"\nThe model was told of {c['step']}: `{said.get(c['id'], '')[:300]!r}`, and the recording that it worked: {c['ok']}")
             print(f"\nIts hooks:\n```\n{views.hooks(HOOKS.get(j.name, j.name), j.last_words(), seen)}\n```")
         for e in [e for e in r["effects"] if e.get("why") and e["recording"] and not e["tied"]][:4]:
             print(f"\nWhy \"{e['what']}\" is not tied: {e['why']}")
         for e in (e for e in r["effects"] if e.get("instead")):
             print(f"\nInstead of \"{e['what']}\" that call has: " + "; ".join(f"`{k} {t[:160]}`" for k, t in e["instead"]))
+        for e in (e for e in r["effects"] if e.get("programs")):
+            print(f"\nThe programs of \"{e['what']}\":\n```\n" + "\n".join(e["programs"]) + "\n```")
 
     def late(self, j):
         """The steps right before the recorder was killed: what the system had not handed over yet was lost with it."""

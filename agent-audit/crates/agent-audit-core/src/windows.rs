@@ -186,9 +186,11 @@ impl Decoder {
                 options,
             } => {
                 let path = self.path(&path);
-                self.open.remove(&object);
+                // A virus scanner can finish the work of the program that asked, in its own name or the system's.
+                let asked = self.open.remove(&object).filter(|o| o.path == path);
+                let pid = asked.map_or(pid, |o| o.pid);
                 if options & FOLDER != 0 {
-                    return one(Act::Mkdir { path });
+                    return vec![(pid, 0, Act::Mkdir { path })];
                 }
                 self.open.insert(
                     object,
@@ -201,7 +203,7 @@ impl Decoder {
                         later: false,
                     },
                 );
-                one(Act::Create { path })
+                vec![(pid, 0, Act::Create { path })]
             }
             Raw::Read { object } => match self.open.get_mut(&object) {
                 Some(o) if !o.read => {
@@ -322,12 +324,14 @@ impl Decoder {
 }
 
 /// Programs and files come from two sessions of Windows, and each took the time once, when it began. Both tell of a
-/// program that starts, which says how far apart they are: more than some programs live.
+/// program that starts, which says how far apart they are: more than some programs live. The session with the files tells
+/// it a little later, and on a busy computer much later, so the smallest differences are the right ones.
 #[derive(Default)]
 pub struct Clocks {
     /// When each program started, by the one session and by the other.
     starts: HashMap<u32, [Option<u64>; 2]>,
     apart: std::collections::VecDeque<i64>,
+    last: u64,
 }
 
 impl Clocks {
@@ -344,7 +348,7 @@ impl Clocks {
                 self.starts.remove(&pid);
                 self.apart
                     .push_back(files.cast_signed() - programs.cast_signed());
-                if self.apart.len() > 15 {
+                if self.apart.len() > 64 {
                     self.apart.pop_front();
                 }
             }
@@ -355,11 +359,15 @@ impl Clocks {
         !self.apart.is_empty()
     }
 
-    /// The time the session with the files would have given.
-    pub fn right(&self, t: u64) -> u64 {
+    /// The time the session with the files would have given. What was told in order stays in order, also when more is
+    /// known by now of how far apart they are: a program must not end before it starts.
+    pub fn right(&mut self, t: u64) -> u64 {
         let mut all: Vec<_> = self.apart.iter().copied().collect();
         all.sort_unstable();
-        t.saturating_add_signed(all.get(all.len() / 2).copied().unwrap_or(0))
+        // Not the very smallest: a number that two programs had within a second gives a wrong one.
+        let apart = all.get(all.len() / 8).copied().unwrap_or(0);
+        self.last = self.last.max(t.saturating_add_signed(apart));
+        self.last
     }
 }
 
@@ -669,16 +677,41 @@ mod tests {
             c.started(pid, 20_000 + late, false);
             c.started(pid, 20_000, true);
         }
-        assert_eq!(c.right(7_000), 7_310);
+        assert_eq!(c.right(8_000), 8_300);
         // The same number, another program.
         c.started(9, 1, true);
         c.started(9, 9_000_000_000, false);
-        assert_eq!(c.right(7_000), 7_310);
+        assert_eq!(c.right(9_000), 9_300);
         for pid in 10..40 {
             c.started(pid, 50_000, true);
-            c.started(pid, 49_900, false);
+            c.started(pid, 50_200, false);
         }
-        assert_eq!(c.right(7_000), 6_900);
+        // More is known now, and what comes later is still not told as earlier.
+        assert_eq!((c.right(9_010), c.right(9_200)), (9_300, 9_400));
+    }
+
+    #[test]
+    fn a_new_file_is_the_program_s_that_asked_for_it() {
+        let mut d = decoder();
+        let (path, options) = (format!(r"{C}\later.txt"), 0);
+        d.see(
+            7,
+            Raw::Open {
+                object: 1,
+                path: path.clone(),
+                options,
+            },
+        );
+        let new = Raw::New {
+            object: 1,
+            path,
+            options,
+        };
+        assert_eq!(acts(d.see(4, new)), [r"7:create:C:\later.txt"]);
+        assert_eq!(
+            acts(d.see(4, Raw::Done { object: 1 })),
+            [r"7:saved:C:\later.txt"]
+        );
     }
 
     #[test]

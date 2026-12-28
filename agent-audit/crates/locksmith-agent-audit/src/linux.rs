@@ -730,9 +730,16 @@ pub fn record(
         for _ in 0..4096 {
             // Nothing for this long: there is nothing in the kernel either.
             let wait = Duration::from_millis(if idle { 100 } else { 0 });
-            let Some(item) = events.next(wait) else { break };
+            let before = now();
+            let Some(item) = events.next(wait) else {
+                if idle {
+                    sink.handled = before;
+                }
+                break;
+            };
             idle = false;
             let Some(e) = parse(&item) else { continue };
+            sink.handled = sink.handled.max(e.t.wrapping_add(d.clock));
             if e.kind == Kind::Data {
                 if let Some(p) = piece(&e, d.clock) {
                     sink.piece(p);

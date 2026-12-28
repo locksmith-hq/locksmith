@@ -364,17 +364,22 @@ def main():
     [t.start() for t in threads]
     [t.join() for t in threads]
     time.sleep(12)  # what was left behind writes, and the recorder writes that down
-    # A busy computer hands its events over late. Wait until nothing is added for a while, and say how long that took.
-    began, before, changed = time.time(), None, 0
-    while time.time() - began < 240:
+    # A busy computer hands its events over late, and the recorder then waits longer to put them in order. A recording is
+    # whole when it has its last line, which comes after everything the agent started is over.
+    began = time.time()
+    whole = lambda s: any(r["do"] == "summary" for r in s["rows"])
+    while True:
         every = [show("show", f["file"]) for f in show("list")]
-        now = [sum(len(s["rows"]) for s in recordings(every, j[1])) for j in jobs]
-        if now != before:
-            before, changed = now, time.time()
-        elif time.time() - changed > 10:
+        open_ = [j[0] for j in jobs if not any(map(whole, recordings(every, j[1])))]
+        if not open_ or time.time() - began > 240:
             break
-        time.sleep(2)
-    print(f"The recorder wrote its last row about {12 + changed - began:.0f} s after the agents ended.")
+        time.sleep(3)
+    print(f"The recordings were done {12 + time.time() - began:.0f} s after the agents ended. Still open: {open_ or 'none'}")
+    if MAC:
+        # How busy its helpers were, and what it said.
+        run = lambda *c: subprocess.run([*admin, *c], capture_output=True, encoding="utf-8").stdout
+        busy = [l[:160] for l in run("ps", "-axo", "etime,time,%cpu,rss,command").splitlines() if re.search("eslogger|tcpdump|agent-audit watch", l)]
+        print("```\n" + "\n".join([*busy, run("tail", "-n", "15", "/Library/Logs/locksmith-agent-audit.log")]) + "\n```")
 
     results, missing = [], []
     if not all(recordings(every, j[1]) for j in jobs):
@@ -390,6 +395,8 @@ def main():
         results.append(r)
         print(table(r))
         print(f"\nIt ended with {ends[name][0]} after {ends[name][1]} s; recordings: {len(shown)}; files of other agents in them: {r['mixed'] or 'none'}")
+        for n in r["mixed"]:
+            print(f"For example, of {n}: `{next(' '.join(told(row)) for row in seen.rows if f'/shop-{n}/' in told(row)[1] + '/')[:200]}`")
         if ends[name][0] != 0 or len(r["calls"]) < 12:
             tail = (out / f"{name}-output.txt").read_text(encoding="utf-8", errors="replace")[-1500:]
             print(f"\nThe agent did not do the whole script. Its last words:\n```\n{tail}\n```")

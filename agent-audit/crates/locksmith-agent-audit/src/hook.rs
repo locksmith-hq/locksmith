@@ -674,7 +674,9 @@ mod tests {
             assert!(once.contains("mine"), "{a}");
             for e in *events {
                 assert_eq!(
-                    once.matches(&format!("locksmith-agent-audit hook {a} {e}\""))
+                    // On Windows the program's name is in quotes.
+                    once.replace("\\\"", "")
+                        .matches(&format!("locksmith-agent-audit hook {a} {e}\""))
                         .count(),
                     1,
                     "{a} {e}"
@@ -841,7 +843,7 @@ mod tests {
         assert!(c.ends_with("; /opt/a/locksmith-agent-audit hook codex Stop"));
         assert!(ours(&json!({"command": c})));
         // The test's own program has another name.
-        assert!(program().ends_with(NAME));
+        assert!(program().trim_end_matches(".exe").ends_with(NAME));
     }
 
     #[test]

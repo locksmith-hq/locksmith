@@ -1008,8 +1008,16 @@ fn calls(mut f: std::fs::File, pid: u32, t: u64) -> Vec<Row> {
         Ok(b)
     };
     let near = |r: &Row| r.pid == pid && r.t.abs_diff(t) < 60_000_000_000;
-    read()
-        .unwrap_or_default()
+    // On Windows nobody can read it while another hook writes there, which is over at once.
+    let mut told = read();
+    for _ in 0..20 {
+        if told.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        told = read();
+    }
+    told.unwrap_or_default()
         .split(|b| *b == b'\n')
         .filter_map(|l| serde_json::from_slice::<Row>(l).ok())
         .filter(|r| {

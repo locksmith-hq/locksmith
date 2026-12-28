@@ -39,7 +39,11 @@ pub enum Raw {
     Write {
         object: u64,
     },
-    /// The last handle was closed.
+    /// The last handle was closed: the program is done with the file.
+    Done {
+        object: u64,
+    },
+    /// Windows let go of the file. It keeps what was written in memory, so this can come long after `Done`.
     Close {
         object: u64,
     },
@@ -74,6 +78,7 @@ struct Open {
     pid: u32,
     read: bool,
     wrote: bool,
+    saved: bool,
 }
 
 #[derive(Default)]
@@ -162,6 +167,7 @@ impl Decoder {
                             pid,
                             read: false,
                             wrote: false,
+                            saved: false,
                         },
                     );
                 }
@@ -184,6 +190,7 @@ impl Decoder {
                         pid,
                         read: true,
                         wrote: true,
+                        saved: false,
                     },
                 );
                 one(Act::Create { path })
@@ -215,8 +222,22 @@ impl Decoder {
                 }
                 _ => vec![],
             },
+            Raw::Done { object } => match self.open.get_mut(&object) {
+                Some(o) if o.wrote && !o.saved => {
+                    o.saved = true;
+                    vec![(
+                        o.pid,
+                        0,
+                        Act::Saved {
+                            path: o.path.clone(),
+                            size: None,
+                        },
+                    )]
+                }
+                _ => vec![],
+            },
             Raw::Close { object } => match self.open.remove(&object) {
-                Some(o) if o.wrote => vec![(
+                Some(o) if o.wrote && !o.saved => vec![(
                     o.pid,
                     0,
                     Act::Saved {
@@ -547,6 +568,32 @@ mod tests {
             acts(d.see(7, Raw::Delete { path: f })),
             [r"7:delete:C:\Users\me\a.txt"]
         );
+    }
+
+    #[test]
+    fn a_file_is_saved_when_its_program_is_done_and_only_once() {
+        let mut d = decoder();
+        let path = format!(r"{C}\a.txt");
+        for (object, late) in [(1, false), (2, true)] {
+            d.see(
+                7,
+                Raw::Open {
+                    object,
+                    path: path.clone(),
+                    options: 0,
+                },
+            );
+            if !late {
+                d.see(7, Raw::Write { object });
+            }
+            let done = acts(d.see(7, Raw::Done { object }));
+            // What a program wrote through memory is only seen when Windows writes it down.
+            d.see(4, Raw::Write { object });
+            let close = acts(d.see(4, Raw::Close { object }));
+            let (told, not) = if late { (close, done) } else { (done, close) };
+            assert_eq!(told, [r"7:saved:C:\a.txt"]);
+            assert!(not.is_empty());
+        }
     }
 
     #[test]

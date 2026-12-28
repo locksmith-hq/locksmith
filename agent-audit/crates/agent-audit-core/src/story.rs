@@ -64,6 +64,12 @@ fn slashes(name: &str) -> String {
     name.replace('\\', "/")
 }
 
+/// Cline runs a script of its own for each hook, which is a program of Node on Windows.
+fn is_hook_script(command: &str) -> bool {
+    let all = slashes(command);
+    all.contains("/.cline/hooks/") || all.contains("/.clinerules/hooks/")
+}
+
 /// Whether a command line starts a shell. On Windows its name can have spaces: `C:\Program Files\Git\bin\bash.exe -c x`.
 fn is_shell(command: &str) -> bool {
     let all = slashes(command).replace('"', "").to_ascii_lowercase();
@@ -331,14 +337,14 @@ impl Story {
         })
     }
 
-    /// The agent's process: the nearest program above the hook that is not a shell.
+    /// The agent's process: the nearest program above the hook that is not a shell or the script that runs the hook.
     fn agent_of(&self, c: &Call) -> Option<u32> {
         let mut p = self.life(c.pid, c.t)?.parent?;
         for _ in 0..4 {
             let shell = self
                 .ran(p, c.t)
                 .next()
-                .is_some_and(|(_, cmd)| is_shell(cmd));
+                .is_some_and(|(_, cmd)| is_shell(cmd) || is_hook_script(cmd));
             if !shell {
                 break;
             }
@@ -734,6 +740,38 @@ mod tests {
             bytes: 0,
         }
     }
+    /// On Windows Cline's hook is a script of Node that starts ours.
+    #[test]
+    fn a_hook_that_a_script_starts_is_still_the_agents() {
+        let story = Story::new(vec![
+            r(1, 10, args("node cline")),
+            r(2, 10, Act::Start { child: 11 }),
+            r(3, 11, args(r"node C:\Users\a\.cline\hooks\PreToolUse")),
+            r(4, 11, Act::Start { child: 12 }),
+            r(
+                5,
+                12,
+                args("locksmith-agent-audit.exe hook cline PreToolUse"),
+            ),
+            r(6, 12, call("1", "src/price.js")),
+            r(7, 12, Act::End { code: 0, signal: 0 }),
+            r(8, 11, Act::End { code: 0, signal: 0 }),
+            r(
+                9,
+                10,
+                Act::Read {
+                    path: s(r"C:\shop\src\price.js"),
+                },
+            ),
+        ]);
+        let of: Vec<_> = story
+            .by_call()
+            .iter()
+            .map(|(c, r)| (c.id.clone(), r.len()))
+            .collect();
+        assert_eq!(of, [(s("1"), 1)]);
+    }
+
     /// The agent is 10, its hook 11, the command 12, a helper 13.
     fn run() -> Vec<Row> {
         vec![

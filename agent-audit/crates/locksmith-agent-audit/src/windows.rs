@@ -470,7 +470,7 @@ pub fn record(
     let files = listen(
         FILES,
         0x1FB0,
-        &[12, 14, 15, 16, 26, 27, 28, 30],
+        &[12, 13, 14, 15, 16, 26, 27, 28, 30],
         move |r, p| {
             let object = || pointer(p, "FileObject");
             let raw = match r.event_id() {
@@ -481,6 +481,7 @@ pub fn record(
                         path,
                         options: p.try_parse("CreateOptions").unwrap_or(0),
                     }),
+                13 => object().map(|object| Raw::Done { object }),
                 14 => object().map(|object| Raw::Close { object }),
                 15 => object().map(|object| Raw::Read { object }),
                 16 => object().map(|object| Raw::Write { object }),

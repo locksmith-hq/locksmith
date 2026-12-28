@@ -1,5 +1,5 @@
 """The recorder on this computer: turned on for everybody as its user does, or started here for a computer without services."""
-import json, os, pathlib, re, subprocess, sys, time
+import json, os, pathlib, re, socket, subprocess, sys, tempfile, time
 
 WINDOWS = os.name == "nt"
 
@@ -25,7 +25,16 @@ class Recorder:
 
     def start(self):
         """Without a service. What it says goes where this says its own."""
-        self.here = subprocess.Popen([self.program, "watch"], stdout=sys.stderr)
+        if sys.platform != "linux":
+            self.here = subprocess.Popen([self.program, "watch"], stdout=sys.stderr)
+            return
+        # It says when it is ready, as it does to a service manager.
+        with tempfile.TemporaryDirectory() as folder, socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as told:
+            told.bind(f"{folder}/ready")
+            told.settimeout(120)
+            self.here = subprocess.Popen([self.program, "watch"], stdout=sys.stderr, env={**os.environ, "NOTIFY_SOCKET": f"{folder}/ready"})
+            while b"READY=1" not in told.recv(1000):
+                pass
 
     def on(self):
         if self.install:

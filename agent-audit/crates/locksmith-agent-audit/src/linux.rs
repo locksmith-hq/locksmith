@@ -346,6 +346,23 @@ fn already_running(agents: &Agents, all: &HashMap<u32, Proc>) -> Vec<(u32, Strin
     out
 }
 
+/// What a program that runs already is made of: its file, and the libraries it has open.
+fn made_of(pid: u32) -> Vec<Act> {
+    let path = std::fs::read_link(format!("/proc/{pid}/exe"));
+    let path = path.map(|p| p.to_string_lossy().into_owned());
+    let mut out: Vec<Act> = path.map(|path| Act::Program { path }).into_iter().collect();
+    let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap_or_default();
+    let mut libraries: Vec<&str> = maps
+        .lines()
+        .filter_map(|l| Some(&l[l.find('/')?..]))
+        .filter(|p| p.contains(".so"))
+        .collect();
+    libraries.sort_unstable();
+    libraries.dedup();
+    out.extend(libraries.into_iter().map(|p| Act::Read { path: p.into() }));
+    out
+}
+
 struct Trees {
     kernel: KernelMap<MapData, u32, u32>,
     /// Agent -> its processes, as the events tell.
@@ -724,12 +741,18 @@ pub fn record(
             None
         }
     };
+    let events = Events::of(ring);
+    // An agent that runs already does not start its program again, and can be waiting for its model right now.
+    for pid in trees.alive.values().flatten() {
+        for act in made_of(*pid) {
+            sealing.look(&mut k, *pid, &act);
+        }
+    }
     ready();
     if one.is_none() {
         unix::tell_service("READY=1");
     }
 
-    let events = Events::of(ring);
     let mut stopping = None::<Instant>;
     let (mut said, mut last_tidy, mut last_table, mut flushed, mut ended) = (
         0,
@@ -903,6 +926,16 @@ mod tests {
         let mut got = already_running(&Agents::new(&[]), &all);
         got[0].2.sort_unstable();
         assert_eq!(got, [(10, "Codex".to_owned(), vec![10, 11, 12])]);
+    }
+
+    #[test]
+    fn a_program_that_runs_already_says_what_it_is_made_of() {
+        let all = made_of(std::process::id());
+        let me = std::env::current_exe().unwrap();
+        assert!(matches!(&all[0], Act::Program { path } if Path::new(path) == me));
+        let libc = |a: &Act| matches!(a, Act::Read { path } if path.contains("libc.so"));
+        assert_eq!(all.iter().filter(|a| libc(a)).count(), 1);
+        assert!(made_of(u32::MAX).is_empty());
     }
 
     #[test]

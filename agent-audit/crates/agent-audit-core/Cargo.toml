@@ -15,8 +15,10 @@ aho-corasick = { version = "1", default-features = false, features = ["std", "pe
 memchr = "2"
 ls-redact = { workspace = true }
 ls-secret-files = { workspace = true }
-# Only unpacks: answers of web servers come packed.
+# These three only unpack: what goes between a program and a web server comes packed, a question to a model too.
+brotli-decompressor = { version = "6.4", default-features = false, features = ["std"] }
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -8,6 +8,7 @@ use std::net::IpAddr;
 use crate::content::LOOK;
 use crate::http2::{BEGIN, Http2, Part};
 use crate::model::unfinished;
+use crate::websocket::WebSocket;
 
 /// One send or receive, as the platform saw it.
 #[derive(Clone, Default, PartialEq)]
@@ -86,6 +87,8 @@ pub struct Wire {
     open: HashSet<(u32, u64, bool)>,
     /// Connections that speak HTTP/2: what is sent, and what is received.
     binary: HashMap<Conn, [Http2; 2]>,
+    /// Connections that became a WebSocket.
+    messages: HashMap<Conn, WebSocket>,
     /// Bytes in `flows`.
     kept: usize,
     /// Connections that ended because another one took their place.
@@ -96,11 +99,13 @@ pub struct Wire {
 const QUIET: u64 = 1_000_000_000;
 /// A model may think this long in the middle of an answer.
 const THINKS: u64 = 120_000_000_000;
-/// How much of one question or answer is kept to be read, where the program was read from inside. A question to a model
-/// holds all that was said before.
-const OPENED: usize = 1 << 20;
+/// How long the end of one message is waited for, before a later one is told.
+const WAITS: u64 = 5 * QUIET;
+/// How much of one question or answer is kept to be read. A question to a model holds all that was said before, which can
+/// be a million words.
+const OPENED: usize = 8 << 20;
 /// All that is kept. An agent can open thousands of connections and leave each unfinished.
-const ALL: usize = 64 << 20;
+const ALL: usize = 128 << 20;
 
 impl Flow {
     fn is_full(&self) -> bool {
@@ -108,7 +113,13 @@ impl Flow {
     }
 
     fn room(&self) -> usize {
-        if self.p.opened { OPENED } else { LOOK }
+        // A model on the computer itself is mostly asked without encryption.
+        let web = [&b"POST "[..], b"HTTP/"];
+        if self.p.opened || web.iter().any(|w| self.p.data.starts_with(w)) {
+            OPENED
+        } else {
+            LOOK
+        }
     }
 
     fn is_quiet(&self, now: u64) -> bool {
@@ -169,6 +180,7 @@ impl Wire {
             self.hosts.remove(&conn);
             self.carried.remove(&conn);
             self.binary.remove(&conn);
+            self.messages.remove(&conn);
             return None;
         }
         let key = (p.pid, p.conn, p.received, 0);
@@ -184,8 +196,27 @@ impl Wire {
             self.binary.insert(conn, ways);
         } else if let Some(ways) = self.binary.get_mut(&conn) {
             parts = ways[usize::from(p.received)].take(&p.data, size);
+        } else if let Some(w) = self.messages.get_mut(&conn) {
+            parts = w.take(p.received, &p.data, size);
+        } else if p.received
+            && p.data.starts_with(b"HTTP/1.1 101")
+            && let Some(asked) = self.flows.get(&(p.pid, p.conn, false, 0))
+            && let Some((mut w, rest)) = WebSocket::begin(&asked.p.data, &p.data)
+        {
+            let begin = p.data.len() - rest.len();
+            if !rest.is_empty() {
+                parts = w.take(true, rest, size.saturating_sub(begin as u64));
+            }
+            p.data.truncate(begin);
+            parts.push(Part {
+                stream: 0,
+                size: begin as u64,
+                text: std::mem::take(&mut p.data),
+            });
+            self.messages.insert(conn, w);
         }
-        if parts.is_empty() && (sealed || !self.binary.contains_key(&conn)) {
+        let many = self.binary.contains_key(&conn) || self.messages.contains_key(&conn);
+        if parts.is_empty() && (sealed || !many) {
             parts.push(Part {
                 stream: 0,
                 size,
@@ -215,9 +246,7 @@ impl Wire {
             .find_map(|x| http_host(&x.text))
         {
             // The next question on a connection that is kept: what was asked and answered before is complete.
-            if !self.binary.contains_key(&conn)
-                && self.flows.contains_key(&(p.pid, p.conn, true, 0))
-            {
+            if !many && self.flows.contains_key(&(p.pid, p.conn, true, 0)) {
                 self.finish(conn);
             }
             self.hosts.insert(conn, h);
@@ -279,6 +308,17 @@ impl Wire {
             out.extend(self.tell(f));
         }
         out.sort_by_key(|x| x.t);
+        // A later question to a model repeats what came before it, so it is not told first.
+        let first = |x: &Told, f: &Flow| {
+            f.p.pid == x.pid
+                && f.p.t < x.t
+                && !f.sealed
+                && now.saturating_sub(f.p.t) < WAITS
+                && !(f.p.received && unfinished(&f.p.data))
+        };
+        (self.over, out) = out
+            .into_iter()
+            .partition(|x| self.flows.values().any(|f| first(x, f)));
         if let Some(pid) = ended {
             self.hosts.retain(|k, _| k.0 != pid);
             self.asked.retain(|k, _| k.0 != pid);
@@ -287,6 +327,7 @@ impl Wire {
             self.carried.retain(|k, _| k.0 != pid);
             self.open.retain(|k| k.0 != pid);
             self.binary.retain(|k, _| k.0 != pid);
+            self.messages.retain(|k, _| k.0 != pid);
         }
         out
     }
@@ -741,6 +782,26 @@ mod tests {
         assert!(w.full());
         let got = w.told(0, Some(5));
         assert_eq!((got[0].size, got[0].data.len()), (163_840, LOOK));
+    }
+
+    #[test]
+    fn messages_are_told_in_the_order_they_began() {
+        let mut w = Wire::default();
+        w.take(p(1, 1, "1.2.3.4:9", b"POST /first"));
+        w.take(p(QUIET / 2, 1, "1.2.3.4:9", b" and more"));
+        w.take(p(2, 2, "1.2.3.4:9", b"POST /second"));
+        // Another program waits for nobody.
+        let mut other = p(3, 3, "1.2.3.4:9", b"POST /other");
+        other.pid = 6;
+        w.take(other);
+        let names = |all: Vec<Told>| all.iter().map(|x| x.t).collect::<Vec<_>>();
+        assert_eq!(names(w.told(QUIET + 10, None)), [3]);
+        assert_eq!(names(w.told(2 * QUIET, None)), [1, 2]);
+        // One that goes on for long holds nothing back.
+        w.take(p(4, 4, "1.2.3.4:9", b"GET /long"));
+        w.take(p(9 * QUIET, 4, "1.2.3.4:9", b"more"));
+        w.take(p(8 * QUIET, 5, "1.2.3.4:9", b"POST /third"));
+        assert_eq!(names(w.told(9 * QUIET + 10, None)), [8 * QUIET]);
     }
 
     #[test]

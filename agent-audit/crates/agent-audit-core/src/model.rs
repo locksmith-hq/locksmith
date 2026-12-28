@@ -6,8 +6,8 @@ use crate::row::{Act, Source};
 use serde_json::Value;
 use std::fmt::Write as _;
 
-/// An answer unpacks to no more than this.
-const UNPACKED: usize = 4 << 20;
+/// A question or an answer unpacks to no more than this.
+const UNPACKED: usize = 16 << 20;
 /// One message of many must not leave no room for the others.
 const OF_ONE: usize = 1200;
 
@@ -51,8 +51,38 @@ fn whole(mut b: &[u8]) -> (Vec<u8>, bool) {
     }
 }
 
+/// As much as is there of a body that was packed in one of the ways that `Content-Encoding` can name. That some servers
+/// leave the head of a `deflate` out is after `http_decompressor.rs` of AgentSight (MIT, see `THIRD_PARTY.md`).
+fn unpack(how: &str, b: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let read = |from: &mut dyn Read| {
+        let mut out = vec![];
+        // The end may be missing: what came before it is kept.
+        let _ = from.take(UNPACKED as u64).read_to_end(&mut out);
+        (!out.is_empty()).then_some(out)
+    };
+    match how {
+        "gzip" | "x-gzip" => gunzip(b),
+        "br" => read(&mut brotli_decompressor::Decompressor::new(b, 4096)),
+        "zstd" => read(&mut ruzstd::decoding::StreamingDecoder::new(b).ok()?),
+        "deflate" => {
+            use miniz_oxide::inflate as z;
+            let has_head = b.len() > 1
+                && b[0] & 15 == 8
+                && u16::from_be_bytes([b[0], b[1]]).is_multiple_of(31);
+            let got = if has_head {
+                z::decompress_to_vec_zlib_with_limit(b, UNPACKED)
+            } else {
+                z::decompress_to_vec_with_limit(b, UNPACKED)
+            };
+            Some(got.unwrap_or_else(|e| e.output))
+        }
+        _ => None,
+    }
+}
+
 /// As much as can be unpacked of something packed with gzip.
-fn unpacked(b: &[u8]) -> Option<Vec<u8>> {
+fn gunzip(b: &[u8]) -> Option<Vec<u8>> {
     let flags = *b.strip_prefix(&[0x1f, 0x8b, 8])?.first()?;
     let mut at = 10;
     if flags & 4 != 0 {
@@ -77,8 +107,8 @@ fn unpacked(b: &[u8]) -> Option<Vec<u8>> {
 pub fn opened(b: &[u8]) -> Option<Vec<u8>> {
     let (head, body) = parts(b)?;
     let chunked = header(head, "transfer-encoding").is_some_and(|v| v.contains("chunked"));
-    let packed = header(head, "content-encoding").is_some_and(|v| v.contains("gzip"));
-    if !chunked && !packed {
+    let packed = header(head, "content-encoding").map(str::to_ascii_lowercase);
+    if !chunked && packed.is_none() {
         return None;
     }
     let mut body = if chunked {
@@ -86,8 +116,11 @@ pub fn opened(b: &[u8]) -> Option<Vec<u8>> {
     } else {
         body.to_vec()
     };
-    if packed && let Some(b) = unpacked(&body) {
-        body = b;
+    // The last way that is named was the last one used.
+    for how in packed.iter().flat_map(|p| p.rsplit(',')) {
+        if let Some(b) = unpack(how.trim(), &body) {
+            body = b;
+        }
     }
     let mut out = head.as_bytes().to_vec();
     out.extend(b"\r\n\r\n");
@@ -100,10 +133,18 @@ pub fn unfinished(b: &[u8]) -> bool {
     if !b.starts_with(b"HTTP/") {
         return false;
     }
-    parts(b).is_some_and(|(head, body)| {
-        let end = String::from_utf8_lossy(&body[body.len().saturating_sub(200)..]);
+    let chunked = |head| header(head, "transfer-encoding").is_some_and(|v| v.contains("chunked"));
+    // Its last piece can only be read when it is unpacked.
+    let open = parts(b)
+        .filter(|(head, _)| header(head, "content-encoding").is_some() && !chunked(head))
+        .and_then(|_| opened(b));
+    parts(open.as_deref().unwrap_or(b)).is_some_and(|(head, body)| {
+        // Its name, or its kind at the beginning of the last piece, which can be long.
+        let last = body.trim_ascii_end();
+        let last = &last[last.iter().rposition(|c| *c == b'\n').map_or(0, |i| i + 1)..];
+        let end = String::from_utf8_lossy(&last[..last.len().min(200)]);
         header(head, "content-type").is_some_and(|v| v.contains("event-stream"))
-            && if header(head, "transfer-encoding").is_some_and(|v| v.contains("chunked")) {
+            && if chunked(head) {
                 !whole(body).1
             } else {
                 !["[DONE]", "message_stop", "response.completed"]
@@ -185,7 +226,8 @@ fn asked(body: &Value) -> Option<String> {
     let said = said.as_array()?;
     // Others use these names too.
     if model.is_none() && body.get("contents").is_none()
-        || !said.iter().any(|m| m["role"].is_string())
+        // The rest of the conversation is kept by the model's side.
+        || !said.iter().any(|m| m["role"].is_string()) && !body["previous_response_id"].is_string()
     {
         return None;
     }
@@ -596,6 +638,49 @@ mod tests {
         // What says it is packed and is not stays as it is.
         let not = b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\nhi";
         assert!(opened(not).unwrap().ends_with(b"\r\n\r\nhi"));
+    }
+
+    #[test]
+    fn every_way_to_pack_a_body_is_unpacked() {
+        let hex = |s: &str| -> Vec<u8> {
+            let byte = |i| u8::from_str_radix(&s[i..i + 2], 16).unwrap();
+            (0..s.len()).step_by(2).map(byte).collect()
+        };
+        let zlib = hex(
+            "789c4b492c49b452a8562acecf4d55b2522a49ad285128c9482c51c82c56c8c9cf4b5748cdcb2f4dcfd041a3956ab9b80065ad1423",
+        );
+        let all = [
+            (
+                "br",
+                hex(
+                    "1b3a00c08cc3b8f1daf868b1738c50e9ad0092b6a7457458fa82430ed8bf28c0f086b505b47a29470898539adc415b374ce78d0e",
+                ),
+            ),
+            (
+                "zstd",
+                hex(
+                    "28b52ffd203b9d0100c402646174613a207b22736f6d65223a22746578742074686174206973206c6f6e6720656e6f7567682c227d0a0a01005857ca",
+                ),
+            ),
+            ("deflate", zlib.clone()),
+            // As some servers send it.
+            ("Deflate", zlib[2..].to_vec()),
+        ];
+        let said = "data: {\"some\":\"text that is long enough, enough, enough\"}\n\n";
+        for (how, packed) in all {
+            let mut b = format!(
+                "HTTP/2 200\r\ncontent-type: text/event-stream\r\ncontent-encoding: {how}\r\n\r\n"
+            )
+            .into_bytes();
+            let head = b.len();
+            b.extend(&packed);
+            let open = opened(&b).unwrap();
+            assert_eq!(String::from_utf8_lossy(&open[head..]), said, "{how}");
+            assert!(unfinished(&b));
+            for end in 0..b.len() {
+                opened(&b[..end]);
+            }
+        }
     }
 
     #[test]

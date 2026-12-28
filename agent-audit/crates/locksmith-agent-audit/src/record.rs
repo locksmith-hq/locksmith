@@ -7,6 +7,7 @@ use agent_audit_core::content::{Contents, LOOK, routine};
 use agent_audit_core::logs::{self, Log, Shape};
 use agent_audit_core::model::Calls;
 use agent_audit_core::secret::{Program, agent_signs_in_with, asked_for, is_secret};
+use agent_audit_core::shared::Shared;
 use agent_audit_core::store::{Private, Writer, in_use};
 use agent_audit_core::wire::{Piece, Wire};
 use agent_audit_core::{Act, Row, Source};
@@ -135,6 +136,8 @@ struct Open {
     models: HashMap<u32, Calls>,
     /// The files that agents here write and that may tell of their tool calls.
     logs: HashMap<String, Kept>,
+    /// The calls and the answers those told of.
+    heard: HashSet<(String, bool)>,
     /// The last tool call of each hook that is in the recording: a file that is saved twice says it twice.
     told: HashMap<u32, u64>,
 }
@@ -312,6 +315,8 @@ pub struct Sink {
     folder: PathBuf,
     open: HashMap<u32, Open>,
     wire: Wire,
+    /// The agents that keep their sessions in a database, which several can share.
+    shared: Shared,
     keep: Keep,
     /// When old recordings were last looked for.
     tidied: u64,
@@ -362,6 +367,7 @@ impl Sink {
             folder,
             open: HashMap::new(),
             wire: Wire::default(),
+            shared: Shared::default(),
             there: false,
             origins: BTreeMap::new(),
             missed: VecDeque::new(),
@@ -445,6 +451,7 @@ impl Sink {
                         began: t,
                         models: HashMap::new(),
                         logs: HashMap::new(),
+                        heard: HashSet::new(),
                         told: HashMap::new(),
                     },
                 );
@@ -570,11 +577,23 @@ impl Sink {
 
     /// Remembers a file that may be an agent's own session: one that a program writes outside the project.
     fn kept(&mut self, root: u32, row: &Row) {
-        let (Act::Create { path, .. } | Act::OpenWrite { path, .. } | Act::Saved { path, .. }) =
-            &row.act
-        else {
-            return;
-        };
+        match &row.act {
+            Act::Create { path, .. } => self.keeps(root, (row.pid, row.ppid), path, true),
+            Act::OpenWrite { path, .. } | Act::Saved { path, .. } => {
+                self.keeps(root, (row.pid, row.ppid), path, false);
+            }
+            _ => {}
+        }
+    }
+
+    /// A program of this agent ran before the recorder did: the session it has open already was opened unseen.
+    pub fn found(&mut self, root: u32, pid: u32, ppid: u32) {
+        for path in crate::platform::writes_to(pid) {
+            self.keeps(root, (pid, ppid), &path, false);
+        }
+    }
+
+    fn keeps(&mut self, root: u32, (pid, ppid): (u32, u32), path: &str, new: bool) {
         let Some(shape) = logs::shape(path).filter(|_| !is_calls(path)) else {
             return;
         };
@@ -584,18 +603,25 @@ impl Sink {
         if o.logs.contains_key(path) || o.logs.len() >= 200 || of_the_project(path, &o.folder) {
             return;
         }
+        o.contents.session(path);
         let session = Path::new(path).file_stem().unwrap_or_default();
-        let log = Log::new(
+        let mut log = Log::new(
             &o.agent,
             &session.to_string_lossy(),
             o.began.saturating_sub(1_000_000_000),
             Source::Log,
         );
+        if !new {
+            log.was_there();
+        }
+        if shape == Shape::Database {
+            self.shared.joins(root);
+        }
         o.logs.insert(
-            path.clone(),
+            path.to_owned(),
             Kept {
-                pid: row.pid,
-                ppid: row.ppid,
+                pid,
+                ppid,
                 shape,
                 log,
                 read: 0,
@@ -605,17 +631,37 @@ impl Sink {
     }
 
     /// The tool calls that agents wrote down since the last time.
-    fn sessions(&mut self, root: u32) {
-        let Some(mut all) = self
+    fn sessions(&mut self, root: u32, over: bool) {
+        let Some((mut all, mut heard)) = self
             .open
             .get_mut(&root)
-            .map(|o| std::mem::take(&mut o.logs))
+            .map(|o| (std::mem::take(&mut o.logs), std::mem::take(&mut o.heard)))
         else {
             return;
         };
         let mut rows = vec![];
         for (path, k) in &mut all {
-            let told = self.session(root, path, k).unwrap_or_default();
+            let mut told = self.session(root, path, k).unwrap_or_default();
+            if k.was.0 > 0 {
+                k.log.looked();
+            }
+            // A session that goes on in another file can begin with a copy of the first.
+            told.retain(|(_, act)| match act {
+                Act::Call { id, .. } => heard.insert((id.clone(), false)),
+                Act::Answer { id, .. } => heard.insert((id.clone(), true)),
+                _ => true,
+            });
+            if k.shape == Shape::Database {
+                let others = self.open.iter();
+                let others = others
+                    .filter(|(r, o)| **r != root && o.logs.contains_key(path))
+                    .count();
+                if let Some(o) = self.open.get_mut(&root) {
+                    told.iter_mut().for_each(|(_, act)| o.contents.row(act));
+                }
+                self.shared.told(root, told);
+                told = self.shared.take(root, others > 0, over);
+            }
             rows.extend(told.into_iter().map(|(t, act)| Row {
                 t,
                 pid: k.pid,
@@ -626,6 +672,7 @@ impl Sink {
         }
         if let Some(o) = self.open.get_mut(&root) {
             o.logs = all;
+            o.heard = heard;
         }
         rows.sort_by_key(|r| r.t);
         for r in rows {
@@ -658,6 +705,7 @@ impl Sink {
         }
         if k.shape == Shape::Whole || m.len() < k.read {
             k.read = 0;
+            k.log.again();
         }
         let mut out = vec![];
         f.seek(SeekFrom::Start(k.read)).ok()?;
@@ -880,6 +928,7 @@ impl Sink {
     fn put(&mut self, root: u32, mut row: Row) {
         if let Some(o) = self.open.get_mut(&root) {
             o.contents.row(&mut row.act);
+            self.shared.did(root, &row);
             if let Err(e) = o.out.put(row) {
                 self.failed = Some(e);
             }
@@ -923,6 +972,11 @@ impl Sink {
             }
             return None;
         };
+        // A file is empty for a moment before it is written again, and has its old time then. So nothing found is not
+        // told as what the agent read.
+        if of == "read" && bytes.is_empty() {
+            return None;
+        }
         let mut act = self
             .open
             .get_mut(&root)?
@@ -1079,7 +1133,8 @@ impl Sink {
             .get_mut(&root)
             .map(|o| std::mem::take(&mut o.asked));
         self.tried(root, left.unwrap_or_default());
-        self.sessions(root);
+        self.sessions(root, true);
+        self.shared.ended(root, now());
         if let Some(mut o) = self.open.remove(&root) {
             match o.out.finish(still_running) {
                 Ok(last) if o.out.full() => self.ending.push((o.path, last, o.out)),
@@ -1193,7 +1248,7 @@ impl Sink {
         if now().saturating_sub(self.looked) > LOOKED {
             self.looked = now();
             let all: Vec<u32> = self.open.keys().copied().collect();
-            all.into_iter().for_each(|root| self.sessions(root));
+            all.into_iter().for_each(|root| self.sessions(root, false));
         }
         self.tidy(now())?;
         for o in self.open.values_mut() {
@@ -1618,6 +1673,37 @@ mod tests {
             });
             assert_eq!(held, Some(("after".into(), after)));
         }
+    }
+
+    #[test]
+    fn an_empty_file_is_not_told_as_what_was_read() {
+        let d = folder();
+        let path = d.path().join("a.js");
+        std::fs::write(&path, "").unwrap();
+        let path = path.to_string_lossy().into_owned();
+        let to = folder();
+        let mut s = Sink::new(to.path().into(), Keep::default());
+        s.begin(5, "x", 1);
+        let t = crate::hook::now() + 20_000_000;
+        s.row(5, did(t, 5, Act::Read { path: path.clone() }));
+        s.row(
+            5,
+            did(
+                t,
+                5,
+                Act::Saved {
+                    path,
+                    size: Some(0),
+                },
+            ),
+        );
+        s.end(5, 0);
+        let l = load(&s.done[0].0).unwrap();
+        let held = l.rows.iter().filter_map(|r| match &r.act {
+            Act::Content { of, .. } => Some(of.as_str()),
+            _ => None,
+        });
+        assert_eq!(held.collect::<Vec<_>>(), ["saved"]);
     }
 
     #[test]

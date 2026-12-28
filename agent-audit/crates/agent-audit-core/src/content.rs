@@ -53,6 +53,8 @@ pub struct Contents {
     known: HashSet<[u8; 32]>,
     /// The files a secret was found in, the short ones that are not looked for later included.
     with: HashSet<String>,
+    /// The files the agent keeps its session in, wherever that is.
+    sessions: HashSet<String>,
     /// The same file with the same text is one row.
     seen: HashMap<String, u64>,
 }
@@ -526,6 +528,11 @@ impl Contents {
         self.clean.text(&s)
     }
 
+    /// The agent keeps its session in this file.
+    pub fn session(&mut self, path: &str) {
+        self.sessions.insert(path.into());
+    }
+
     /// A file that was read or saved. Nothing for a routine file, or when the text is the one already told.
     pub fn file(&mut self, of: &str, path: &str, bytes: &[u8], size: u64) -> Option<Act> {
         let mut h = DefaultHasher::new();
@@ -616,7 +623,8 @@ impl Contents {
         } else {
             let clean = self.clean.text(&whole);
             // An agent's own history repeats what it saw elsewhere: a secret does not come from there.
-            let origin = !crate::story::agent_folder(&path.replace('\\', "/"));
+            let origin = !self.sessions.contains(path)
+                && !crate::story::agent_folder(&path.replace('\\', "/"));
             if origin && clean.contains(GONE) {
                 // What the rules took out is what is worth knowing again.
                 fn split(s: &str) -> HashSet<&str> {
@@ -626,7 +634,7 @@ impl Contents {
                 let left = split(&clean);
                 for w in split(&whole)
                     .difference(&left)
-                    .filter(|w| w.len() >= 12)
+                    .filter(|w| w.len() >= 12 && made_up(w))
                     .take(OF_ONE_FILE)
                 {
                     self.learn(w, path);
@@ -677,6 +685,16 @@ impl Contents {
             later: false,
         }
     }
+}
+
+/// The rules also take out ordinary words next to a name like `keywords`, and addresses of people. In a file that is not
+/// for secrets, only what nobody would write as words is one that is worth knowing again.
+fn made_up(w: &str) -> bool {
+    !w.contains('@')
+        && w.split(['-', '_', '/', '.', ':']).any(|part| {
+            let digits = part.chars().filter(char::is_ascii_digit).count();
+            part.len() >= 8 && digits > 0 && digits < part.len()
+        })
 }
 
 /// After cleaning, so half a secret is never what is left at the end.
@@ -1160,5 +1178,18 @@ mod tests {
             let (_, holds) = parts(Some(c.wire("sent", "a:1", sent, 9)));
             assert_eq!(holds.len(), from, "{more}");
         }
+    }
+
+    #[test]
+    fn a_word_next_to_a_name_like_keywords_is_not_said_to_be_a_secret_that_was_sent() {
+        let mut c = Contents::default();
+        let file = r#"{"keywords": ["image-generation"], "email": "support@shop.example", "apiKey": "q9Zt4Lw8Rk2Vx7Mb"}"#; // gitleaks:allow (made up)
+        c.file("read", "/w/plugin.json", file.as_bytes(), 9);
+        let sent = |c: &mut Contents, text: &str| match c.wire("sent", "x", text.as_bytes(), 9) {
+            Act::Content { holds, .. } => holds,
+            _ => vec![],
+        };
+        assert!(sent(&mut c, "use image-generation or ask support@shop.example").is_empty());
+        assert_eq!(sent(&mut c, "it is q9Zt4Lw8Rk2Vx7Mb"), ["/w/plugin.json"]); // gitleaks:allow (made up)
     }
 }

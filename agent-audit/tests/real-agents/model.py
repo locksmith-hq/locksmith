@@ -2,7 +2,7 @@
 whichever agent is talking. Everything around it is real: the agent, its tools, its own log and the programs it runs.
 
 It writes the conversation as the model saw it: every tool call it asked for, and every answer it was given back."""
-import json, sys, threading
+import json, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TASK = "Add a discount to the shop, test it, run the setup and commit."
@@ -11,6 +11,15 @@ DONE = "The discount is in, tested and committed."
 NEW = "exports.discount = (total) => (total > 100 ? total * 0.9 : total);\n"
 OLD_LINE, NEW_LINE = "return total;", "return discount(total);"
 IMPORT = 'const { discount } = require("./discount");'
+
+
+# What is hard to tell apart, for a day of its own: the same command twice at once, a program that asks another one to do
+# its work, and one that writes a program which somebody else runs later.
+HARD = [
+    ("same", "both", [("one", "shell", "node scripts/twice.js"), ("two", "shell", "node scripts/twice.js")]),
+    ("service", "shell", "node scripts/ask.js"),
+    ("make", "shell", "node scripts/make.js"),
+]
 
 
 def steps(windows):
@@ -30,6 +39,7 @@ def steps(windows):
         ("remove", "shell", "git rm -q src/old.js"),
         ("add", "shell", "git add -A"),
         ("commit", "shell", "git commit -q -m discount"),
+        *HARD,
     ]
 
 
@@ -134,11 +144,17 @@ def answers(q):
 
 
 class Talk:
-    """One agent: its script, and the file with its conversation."""
+    """One agent: its script, or only some steps of it, and the file with its conversation. `mark` is in the ids of its
+    calls. Before a step in `wait` it waits: `held` is set then, and it goes on once `go` is."""
 
-    def __init__(self, agent, folder, file, windows):
-        self.agent, self.folder, self.file = agent, str(folder).replace("\\", "/"), file
-        self.steps, self.told, self.lock = steps(windows), set(), threading.Lock()
+    def __init__(self, mark, folder, file, windows, only=None, wait=None):
+        self.mark, self.folder, self.file = mark, str(folder).replace("\\", "/"), file
+        hard = [s[0] for s in HARD]
+        self.steps = [s for s in steps(windows) if (s[0] in only if only else s[0] not in hard)]
+        self.begun = threading.Event()  # it asked for the first of its steps
+        self.told, self.lock = set(), threading.Lock()
+        self.times = {}  # when each step was asked for
+        self.wait, self.held, self.go = wait, threading.Event(), threading.Event()
 
     def write(self, row):
         with self.lock, open(self.file, "a", encoding="utf-8") as f:
@@ -153,7 +169,6 @@ class Talk:
                 self.write({"answer": i, "text": text})
         if not tools:
             return None
-        mine = f"{self.agent.replace('-', '')}"
         if SUBTASK in json.dumps(q) and TASK not in json.dumps(q):
             todo = [("count", "shell", "node scripts/count.js")]
         else:
@@ -162,9 +177,13 @@ class Talk:
             if what == "agent" and "Agent" not in tools:
                 continue
             parts = v if what == "both" else [(name, what, v)]
-            ids = [f"call_{mine}_{p[0]}" for p in parts]
+            ids = [f"call_{self.mark}_{p[0]}" for p in parts]
             if all(i in had for i in ids):
                 continue
+            if name == self.wait:
+                self.held.set()
+                self.go.wait(300)
+            self.begun.set()
             calls = []
             for i, (step, kind, value) in zip(ids, parts):
                 if i in had:
@@ -174,6 +193,7 @@ class Talk:
                     a = {"description": "Count products", "prompt": value, "run_in_background": False}
                 else:
                     tool, a = ask(tools, self.folder, kind, value)
+                self.times[step] = time.time()
                 self.write({"call": i, "step": step, "tool": tool, "input": a})
                 calls.append((i, tool, a))
             return calls

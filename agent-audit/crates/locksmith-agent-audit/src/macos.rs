@@ -2,10 +2,9 @@
 //! `pktap` (which program sent what). Reading their output needs no permission from Apple, only administrator rights
 //! and Full Disk Access.
 use crate::Fail;
-use crate::hook::now;
 use crate::record::{Origin, Sink, What};
 use crate::safe::Account;
-use crate::whole::{News, Platform};
+use crate::whole::{News, Platform, Running, already_running};
 #[path = "unix.rs"]
 mod unix;
 use agent_audit_core::Act;
@@ -13,10 +12,11 @@ use agent_audit_core::agents::Agents;
 use agent_audit_core::macos::{
     Packet, Packets, Security, TCPDUMP, known, packets as worth_reading,
 };
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 pub use unix::name_of;
@@ -53,10 +53,9 @@ fn exists(pid: u32) -> bool {
     }
 }
 
-/// Agents that already run, as if they started now. `ps` lists a parent before its children only by chance, so this
-/// goes from the top of the tree down.
-fn already_running(tell: &Sender<News>) -> Result<(), Fail> {
-    let ps = |what: &str| -> Result<Vec<(u32, String)>, Fail> {
+/// Every program that runs now.
+fn running() -> Result<Vec<Running>, Fail> {
+    let ps = |what: &str| -> Result<HashMap<u32, String>, Fail> {
         let out = Command::new("/bin/ps")
             .args(["-axww", "-o", "pid=", "-o", what])
             .output()?;
@@ -67,39 +66,16 @@ fn already_running(tell: &Sender<News>) -> Result<(), Fail> {
             .filter_map(|(p, r)| Some((p.parse().ok()?, r.trim().to_owned())))
             .collect())
     };
-    let (parents, programs, commands) = (ps("ppid=")?, ps("comm=")?, ps("args=")?);
-    let find = |l: &[(u32, String)], p: u32| {
-        l.iter()
-            .find(|x| x.0 == p)
-            .map(|x| x.1.clone())
-            .unwrap_or_default()
+    let (parents, mut programs, commands) = (ps("ppid=")?, ps("comm=")?, ps("args=")?);
+    let one = |(pid, parent): (u32, String)| {
+        Some(Running {
+            pid,
+            parent: parent.parse().ok()?,
+            program: programs.remove(&pid)?,
+            args: commands.get(&pid)?.split(' ').map(str::to_owned).collect(),
+        })
     };
-    let (t, mut at) = (now(), vec![0u32]);
-    let mut i = 0;
-    while let Some(&p) = at.get(i) {
-        i += 1;
-        for (child, _) in parents
-            .iter()
-            .filter(|(c, up)| *c != p && up.parse() == Ok(p))
-        {
-            at.push(*child);
-            let args = find(&commands, *child)
-                .split(' ')
-                .map(str::to_owned)
-                .collect();
-            tell.send(News::Did(t, p, 0, Act::Start { child: *child }))?;
-            tell.send(News::Did(
-                t,
-                *child,
-                p,
-                Act::Program {
-                    path: find(&programs, *child),
-                },
-            ))?;
-            tell.send(News::Did(t, *child, p, Act::Args { args }))?;
-        }
-    }
-    Ok(())
+    Ok(parents.into_iter().filter_map(one).collect())
 }
 
 pub fn record(
@@ -189,7 +165,7 @@ pub fn record(
     }
     if matches!(what, What::Every) {
         unix::stop_when_asked();
-        already_running(&tell)?;
+        already_running(running()?, &tell)?;
     }
     std::thread::spawn(move || {
         let (mut s, mut holes) = (Security::default(), 0);
@@ -253,9 +229,75 @@ pub fn ids_of(pid: u32) -> Option<(u32, u32)> {
     (got == size).then_some((info.pbi_uid, info.pbi_gid))
 }
 
+/// The files that a program has open to write to.
+pub fn writes_to(pid: u32) -> Vec<String> {
+    /// `vnode_fdinfowithpath` of the system's `sys/proc_info.h`.
+    #[repr(C)]
+    struct File {
+        flags: u32,
+        status: u32,
+        offset: i64,
+        kind: i32,
+        guard: u32,
+        node: libc::vnode_info_path,
+    }
+    const PATH: i32 = 2;
+    const WRITES: u32 = 2;
+    let Ok(pid) = i32::try_from(pid) else {
+        return vec![];
+    };
+    let one = std::mem::size_of::<libc::proc_fdinfo>();
+    // SAFETY: without a place to write to, the system only says how much there is.
+    let size =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+    // It opens more meanwhile.
+    let room = usize::try_from(size).unwrap_or(0) / one + 32;
+    // SAFETY: a struct of numbers, for which zero is a value.
+    let mut all: Vec<libc::proc_fdinfo> =
+        (0..room).map(|_| unsafe { std::mem::zeroed() }).collect();
+    let bytes = i32::try_from(room * one).unwrap_or(0);
+    // SAFETY: the system writes at most `bytes` bytes, which `all` has.
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDLISTFDS,
+            0,
+            all.as_mut_ptr().cast(),
+            bytes,
+        )
+    };
+    all.truncate(usize::try_from(got).unwrap_or(0) / one);
+    let path = |f: libc::proc_fdinfo| {
+        // SAFETY: a struct of numbers and characters, for which zero is a value.
+        let mut about: File = unsafe { std::mem::zeroed() };
+        let size = i32::try_from(std::mem::size_of::<File>()).ok()?;
+        // SAFETY: the system writes at most `size` bytes, which `about` has.
+        let got =
+            unsafe { libc::proc_pidfdinfo(pid, f.proc_fd, PATH, (&raw mut about).cast(), size) };
+        (got == size && about.flags & WRITES != 0).then(|| path_of(&about.node))?
+    };
+    let files = |f: &libc::proc_fdinfo| f.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32;
+    all.into_iter()
+        .filter(files)
+        .filter_map(path)
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
+fn path_of(node: &libc::vnode_info_path) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let path: Vec<u8> = node
+        .vip_path
+        .as_flattened()
+        .iter()
+        .map(|c| c.cast_unsigned())
+        .take_while(|c| *c != 0)
+        .collect();
+    (!path.is_empty()).then(|| std::ffi::OsStr::from_bytes(&path).into())
+}
+
 /// The folder a program works in now.
 pub fn folder_of(pid: u32) -> Option<std::path::PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
     let pid = i32::try_from(pid).ok()?;
     let size = std::mem::size_of::<libc::proc_vnodepathinfo>();
     // SAFETY: a struct of numbers and characters, for which zero is a value.
@@ -273,13 +315,5 @@ pub fn folder_of(pid: u32) -> Option<std::path::PathBuf> {
     if usize::try_from(got).ok()? != size {
         return None;
     }
-    let path: Vec<u8> = info
-        .pvi_cdir
-        .vip_path
-        .as_flattened()
-        .iter()
-        .map(|c| c.cast_unsigned())
-        .take_while(|c| *c != 0)
-        .collect();
-    (!path.is_empty()).then(|| std::ffi::OsStr::from_bytes(&path).into())
+    path_of(&info.pvi_cdir)
 }

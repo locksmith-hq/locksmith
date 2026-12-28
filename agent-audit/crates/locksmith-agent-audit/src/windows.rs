@@ -2,10 +2,10 @@
 //! logger, which has the command line; files, the network, names and the registry come from the newer providers.
 use crate::Fail;
 use crate::record::{Origin, Sink, What};
-use crate::whole::{News, Platform};
+use crate::whole::{News, Platform, Running, already_running};
 use agent_audit_core::Act;
 use agent_audit_core::agents::Agents;
-use agent_audit_core::windows::{Clocks, Decoder, Keys, Raw};
+use agent_audit_core::windows::{Clocks, Decoder, Keys, Raw, split};
 use ferrisetw::parser::Parser;
 use ferrisetw::provider::{EventFilter, Provider, TraceFlags, kernel_providers::PROCESS_PROVIDER};
 use ferrisetw::schema_locator::SchemaLocator;
@@ -21,8 +21,8 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LocalFree,
-    STILL_ACTIVE,
+    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS,
+    FILETIME, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree, STILL_ACTIVE,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1,
@@ -34,16 +34,23 @@ use windows_sys::Win32::Security::{
     SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation, WinBuiltinAdministratorsSid,
     WinLocalSystemSid,
 };
-use windows_sys::Win32::Storage::FileSystem::{CreateDirectoryW, QueryDosDeviceW};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateDirectoryW, FILE_APPEND_DATA, FILE_TYPE_DISK, FILE_WRITE_DATA, GetFileType,
+    GetFinalPathNameByHandleW, QueryDosDeviceW,
+};
 use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::Etw::{
     CONTROLTRACE_HANDLE, ControlTraceW, EVENT_TRACE_CONTROL, EVENT_TRACE_CONTROL_FLUSH,
     EVENT_TRACE_CONTROL_QUERY, EVENT_TRACE_PROPERTIES,
 };
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::Threading::{
-    CREATE_SUSPENDED, GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+    CREATE_SUSPENDED, GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, OpenProcess,
+    OpenProcessToken, PROCESS_DUP_HANDLE, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW,
 };
 
 const FILES: &str = "edd08927-9cc4-4e65-b970-c2560fb5c289";
@@ -334,11 +341,8 @@ fn text(p: &Parser<'_, '_>, name: &str) -> Option<String> {
         .map(|s| s.trim_end_matches('\0').to_owned())
 }
 
-/// The event cuts a long command line after 512 characters. The rest is still in the program, while it runs.
-fn whole_command(pid: u32, given: String) -> String {
-    if given.chars().count() < 500 {
-        return given;
-    }
+/// The command line of a program that runs.
+fn command_of(pid: u32) -> Option<String> {
     // One length, one pointer, and up to 32,767 characters.
     let mut room = vec![0u64; 9000];
     let mut n = 0;
@@ -346,7 +350,7 @@ fn whole_command(pid: u32, given: String) -> String {
     let r = unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
-            return given + "…";
+            return None;
         }
         let r = NtQueryInformationProcess(
             h,
@@ -360,19 +364,187 @@ fn whole_command(pid: u32, given: String) -> String {
     };
     let units = (room[0] & 0xffff) as usize / 2;
     // SAFETY: the text follows the length and the pointer (16 bytes), inside `room`, which is only bytes.
-    let now = String::from_utf16_lossy(unsafe {
+    let text = unsafe {
         std::slice::from_raw_parts(
             room.as_ptr().add(2).cast::<u16>(),
             units.min(room.len() * 4 - 8),
         )
-    });
+    };
+    (r >= 0).then(|| String::from_utf16_lossy(text))
+}
+
+/// The event cuts a long command line after 512 characters. The rest is still in the program, while it runs.
+fn whole_command(pid: u32, given: String) -> String {
+    if given.chars().count() < 500 {
+        return given;
+    }
     // The id may already be another program's.
     let start: String = given.chars().take(400).collect();
-    if r >= 0 && now.starts_with(&start) {
-        now
-    } else {
-        given + "…"
+    command_of(pid)
+        .filter(|now| now.starts_with(&start))
+        .unwrap_or(given + "…")
+}
+
+/// Every program that runs now. Windows also tells of these when a session begins, but not reliably before the first agent starts.
+fn running() -> Result<Vec<Running>, Fail> {
+    // When it started: the number of a program that is gone can be a younger one's.
+    let born = |pid: u32| {
+        let mut t = [FILETIME::default(); 4];
+        let [from, to, kernel, user] = &mut t;
+        // SAFETY: the handle is checked and closed, and every pointer is to a local value of the size given.
+        let ok = unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return None;
+            }
+            let ok = GetProcessTimes(h, from, to, kernel, user);
+            CloseHandle(h);
+            ok
+        };
+        (ok != 0).then_some((t[0].dwHighDateTime, t[0].dwLowDateTime))
+    };
+    let mut one = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut out = vec![];
+    // SAFETY: the handle is checked and closed, and `one` says its own size.
+    unsafe {
+        let h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if h == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let mut more = Process32FirstW(h, &raw mut one);
+        while more != 0 {
+            let end = one.szExeFile.iter().position(|c| *c == 0);
+            let name = String::from_utf16_lossy(&one.szExeFile[..end.unwrap_or(0)]);
+            out.push((one.th32ProcessID, one.th32ParentProcessID, name));
+            more = Process32NextW(h, &raw mut one);
+        }
+        CloseHandle(h);
     }
+    let one = |(pid, parent, name): (u32, u32, String)| {
+        let args = split(&command_of(pid).unwrap_or_default());
+        Running {
+            pid,
+            parent: if born(parent) <= born(pid) { parent } else { 0 },
+            program: image_of(pid).unwrap_or(name),
+            args,
+        }
+    };
+    Ok(out.into_iter().map(one).collect())
+}
+
+/// The files that a program has open to write to.
+pub fn writes_to(pid: u32) -> Vec<String> {
+    let all = handles(pid);
+    let (mut out, mut next) = (vec![], 0);
+    // Windows lets nobody ask about a pipe while somebody waits for it, for as long as that takes. So another thread
+    // asks, and when it is stopped by one, the next goes on after that one.
+    while next < all.len() {
+        let (tell, told) = channel();
+        let rest = all[next..].to_vec();
+        std::thread::spawn(move || {
+            for h in rest {
+                if tell.send(file_of(pid, h)).is_err() {
+                    return;
+                }
+            }
+        });
+        while let Ok(path) = told.recv_timeout(Duration::from_millis(500)) {
+            next += 1;
+            out.extend(path);
+        }
+        next += 1;
+    }
+    out
+}
+
+/// The things a program has open that it may write to.
+fn handles(pid: u32) -> Vec<usize> {
+    // `ProcessHandleInformation`: how many, nothing, and for each its number, two counts, what it is open for and its
+    // kind, and two more. There since Windows 8.
+    const HANDLES: i32 = 51;
+    const TOO_SHORT: i32 = 0xC000_0004_u32.cast_signed();
+    const EACH: usize = 5;
+    let mut all = vec![0u64; 8 * 1024];
+    // SAFETY: the handle is checked and closed, and Windows is told the size of `all`.
+    let ok = unsafe {
+        let h = OpenProcess(PROCESS_QUERY_INFORMATION, 0, pid);
+        if h.is_null() {
+            return vec![];
+        }
+        let ok = loop {
+            let (size, mut n) = (size_of_val(&all[..]) as u32, 0);
+            let r =
+                NtQueryInformationProcess(h, HANDLES, all.as_mut_ptr().cast(), size, &raw mut n);
+            if r != TOO_SHORT || all.len() > 4 << 20 {
+                break r;
+            }
+            all.resize(all.len() * 2, 0);
+        };
+        CloseHandle(h);
+        ok
+    };
+    if ok < 0 {
+        return vec![];
+    }
+    let writes = |h: &&[u64; EACH]| h[3] as u32 & (FILE_WRITE_DATA | FILE_APPEND_DATA) != 0;
+    let there = all[2..].as_chunks::<EACH>().0.iter().take(all[0] as usize);
+    there.filter(writes).map(|h| h[0] as usize).collect()
+}
+
+/// The path of a file that another program has open, or nothing when it is no file.
+fn file_of(pid: u32, handle: usize) -> Option<String> {
+    let mut room = vec![0u16; 32 * 1024];
+    let mut ours = std::ptr::null_mut();
+    // SAFETY: both handles are checked and closed, and Windows is told the size of `room`.
+    let n = unsafe {
+        let h = OpenProcess(PROCESS_DUP_HANDLE, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let to = GetCurrentProcess();
+        let ok = DuplicateHandle(
+            h,
+            handle as _,
+            to,
+            &raw mut ours,
+            0,
+            0,
+            DUPLICATE_SAME_ACCESS,
+        );
+        CloseHandle(h);
+        if ok == 0 {
+            return None;
+        }
+        let n = if GetFileType(ours) == FILE_TYPE_DISK {
+            GetFinalPathNameByHandleW(ours, room.as_mut_ptr(), room.len() as u32, 0)
+        } else {
+            0
+        };
+        CloseHandle(ours);
+        n as usize
+    };
+    let path = String::from_utf16_lossy(room.get(..n).filter(|p| !p.is_empty())?);
+    Some(path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned())
+}
+
+/// The whole path of a program that runs.
+fn image_of(pid: u32) -> Option<String> {
+    let mut room = vec![0u16; 32 * 1024];
+    let mut n = room.len() as u32;
+    // SAFETY: the handle is checked and closed, and Windows is told the size of `room`.
+    let ok = unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let ok = QueryFullProcessImageNameW(h, 0, room.as_mut_ptr(), &raw mut n);
+        CloseHandle(h);
+        ok
+    };
+    (ok != 0).then(|| String::from_utf16_lossy(&room[..n as usize]))
 }
 
 /// The folder a program works in now, from its own memory: no event of Windows has it.
@@ -675,7 +847,7 @@ pub fn record(
                 c.right(t)
             });
             let mut call = None;
-            if matches!(r.opcode(), 1 | 3) {
+            if r.opcode() == 1 {
                 let (folder, said) = from_memory(pid, true);
                 call = said;
                 let from = Origin {
@@ -685,8 +857,7 @@ pub fn record(
                 let _ = to.send(News::Began(t, pid, from));
             }
             let raw = match r.opcode() {
-                // 3 is a program that already ran when the recorder started.
-                1 | 3 => Raw::ProcessStart {
+                1 => Raw::ProcessStart {
                     pid,
                     ppid: p.try_parse("ParentId").unwrap_or(0),
                     image: text(&p, "ImageFileName").unwrap_or_default(),
@@ -739,6 +910,9 @@ pub fn record(
             ask(n, EVENT_TRACE_CONTROL_FLUSH);
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+    if matches!(what, What::Every) {
+        already_running(running()?, &tell)?;
     }
     std::thread::spawn(move || {
         let mut said = 0;
@@ -804,6 +978,14 @@ mod tests {
         assert!(drives().iter().any(|d| d.1 == "C:"));
         assert!(exists(std::process::id()));
         assert_eq!(whole_command(4, "short".into()), "short");
+        let all = running().unwrap();
+        let me = all.iter().find(|r| r.pid == std::process::id()).unwrap();
+        assert!(
+            me.program.contains(r":\") && me.program.ends_with(".exe"),
+            "{}",
+            me.program
+        );
+        assert!(!me.args.is_empty() && all.iter().any(|r| r.pid == me.parent));
         assert!(whole_command(0, "x".repeat(511)).ends_with('…'));
         assert_eq!(unix(116_444_736_000_000_001), 100);
     }

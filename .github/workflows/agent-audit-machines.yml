@@ -3,7 +3,7 @@ name: agent-audit-machines
 # Agent Audit on whole computers of GitHub (free on a public repository), with administrator rights:
 # - a pretend agent does 26 to 35 different things, and the recording must have each;
 # - five real agents do a developer's work at the same time, and what the model asked for, what the agents wrote down and
-#   what the recording has are compared (agent-audit/tests/real-agents).
+#   what the recording has are compared, in each state the computer can be in (agent-audit/tests/real-agents).
 # The checks that need no administrator are in ci.yml (`agent-audit`).
 on:
   pull_request:
@@ -38,7 +38,8 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15, macos-15-intel, macos-26, macos-26-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # A small Intel Mac is minutes behind with its events when six agents work at once, in each of eight states.
+    timeout-minutes: 90
     permissions:
       contents: read
     defaults:

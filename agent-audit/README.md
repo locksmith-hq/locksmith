@@ -24,8 +24,8 @@ sudo locksmith-agent-audit check            # whether the file was changed or cu
 On Linux and macOS `install` also sets up the agents that take settings for the whole computer (Claude Code, Codex,
 Gemini CLI, Cursor, Copilot, OpenCode), and Cline for each person who uses it, so their tool calls are recorded with
 nothing to do for the person. Other agents, a person who starts with Cline later, and everybody on Windows need
-`locksmith-agent-audit hooks install AGENT`. Without it everything is still recorded, but not tied to a tool call.
-`hooks list` names the nine agents that have hooks.
+`locksmith-agent-audit hooks install AGENT`. `hooks list` names the nine agents that have hooks. None of this is a must:
+see [Where the tool calls come from](#where-the-tool-calls-come-from).
 
 An app can ship this program and turn it on with one question for the administrator's password: `setup URL --token-from
 FILE` connects and installs, `install --disconnect` installs without a server. `update` replaces the installed program and keeps its settings. On macOS `status` also says
@@ -77,7 +77,20 @@ every start of a machine: it does only what is missing, and fails when agents ar
 | ARM | Builds; never run |
 | Sandboxes without administrator rights or a kernel of their own (gVisor, plain containers) | Not possible: `start` says so |
 
-## Tested so far (2026-12-25)
+## Tested so far (2026-12-28)
+
+A working day of six real agents (`tests/real-agents/day.sh`, see Build and test), on GitHub's machines: how many of 122 things
+that happened each side knew. An agent's answers and its own log say what it asked for. What a script or a program then did by
+itself, such as reading a cloud sign-in or leaving a program behind, is in neither.
+
+| | In the conversation | In the agents' own logs | In the recording | Tied to the right tool call |
+|---|---|---|---|---|
+| Ubuntu 24.04 | 72 | 76 | 122 | 122 |
+| macOS 15 and 26, Apple | 72 | 76 | 122 | 122 |
+| macOS 15 and 26, Intel | 72 | 76 | 122 | 122 |
+| Windows Server 2025 | 68 | 73 | 122 | 120 |
+
+What was tried by hand or on one system:
 
 | | |
 |---|---|
@@ -87,7 +100,7 @@ every start of a machine: it does only what is missing, and fails when agents ar
 | Linux, when things go wrong | No network for 15 seconds, a full disk for 20 and a restart of the computer during an agent's work: none lost before the restart, everything sent, and recording again by itself |
 | Linux, contents | A pretend agent that was tricked sent the same credentials four ways over encrypted connections (curl, curl in base64, Python, Node): each was recorded with the site's name, the text without the secret, and the file the secret came from |
 | Linux, agents without symbols | The two functions that encrypt were found in all 15 programs tried: Claude Code, OpenCode, Cline and Bun, from 2024 to 2026, 10 for Intel and 5 for ARM (those only as files). A real Claude Code turn on the installed service: every request to its model and every answer, with the key taken out |
-| macOS | Our reader on what GitHub's own Macs reported, macOS 15 (Intel and Apple) and macOS 26 (Apple): every event and packet understood. `tests/machine/macos.sh` runs the recorder itself; it has not run yet |
+| macOS | macOS 15 and 26, Intel and Apple, on GitHub's Macs: 35 of 35 actions of a pretend agent, and the always-on recorder turned on, recording an agent that started by itself, and turned off again with the recordings kept. Those Macs were given Full Disk Access by a script, so the question to the person was not tried there |
 | Windows | Windows Server 2022 in a virtual machine: 26 of 26 actions of a pretend agent with the always-on recorder and 25 of 26 with `run`, no loss. The missing one: only the first 512 characters of a very long command are kept when the program ends at once |
 | The copy on the server | Linux, against the real API: an agent with administrator rights stopped the recorder and rewrote one recording with every link right (`check` finds nothing), and deleted another. The server kept both as they were and marked them; the one left alone is not marked |
 | False alarms | An ordinary hour of work (git, a C build, Python tests, npm, a small web server) with `look` and no hooks: nothing about its own work. A whole Codex run gave 155 lines before, most about its own folder, and gives 2 now |
@@ -99,7 +112,7 @@ every start of a machine: it does only what is missing, and fails when agents ar
 | Linux | our own kernel program (`bpf/agent-audit.bpf.c`), attached where the kernel does the work | kernel 5.17 or newer; in a sandbox whose kernel does not let its functions be watched, the system calls (see Limits) |
 | macOS | `eslogger` and `tcpdump`, which come with macOS | macOS 13, Full Disk Access |
 | Windows | Windows' own event tracing | Windows 10 or newer |
-| Agents | their hooks, `locksmith-agent-audit hook` | one `hooks install` for each agent |
+| Tool calls | the agent's hooks, the session file it keeps, or on Linux what goes to its model | nothing |
 
 - `crates/agent-audit-core` has no platform code: reading events, removing secrets, the file format, and working back from
   a result. Another program can use it as a library.
@@ -109,6 +122,29 @@ every start of a machine: it does only what is missing, and fails when agents ar
 
 An agent is followed through everything it starts, also after the agent itself ended. When a program outside that tree
 (a scheduled job, a service) starts to run or read a file that the agent wrote, it is followed too and marked.
+
+## Where the tool calls come from
+
+What an agent does comes from the system, so it is recorded however the agent is set up. Which of its tool calls did it has to
+come from the agent, and that is the user's to set up. So there are three places, and `show` says which one was used:
+
+| | Needs | Missing when |
+|---|---|---|
+| Its hooks (`hooks install`) | a setting of the agent | the user takes them out, or the agent has none |
+| The session file it keeps | nothing. It is recognised by what is in it, among the files the agent opens, in any folder | the agent keeps none, or in a form that is not known |
+| What goes to its model | nothing, on Linux: a call is in the model's answer, its result in the next question | the agent encrypts with something other than OpenSSL or Bun, or the question is over 8 MB |
+
+A call that more than one of them tells of is counted once. With none of them the recording says that there are no tool calls,
+and still has everything that was done. On macOS and Windows nothing reads encrypted traffic, so an agent there needs hooks or
+a session file.
+
+A tie to a call is never a guess. It is one of these, in this order:
+
+1. **The call's id**, which Codex gives to each program it starts, and OpenCode with our plugin.
+2. **The words.** The agent started a program with exactly the command of the one call that ran then, or touched the very
+   file that the call names. When two calls with the same words run at once, neither is tied.
+
+What only happened while a call ran is shown apart, as "meanwhile".
 
 ## What is kept
 
@@ -120,24 +156,25 @@ SHA-256 of itself and the line before, so a change shows, but somebody with admi
 file anew: only the copy on the server proves more.
 
 Secrets are taken out in memory, before anything is written: everything that looks like one, and every value of a file
-made for them (`.env`, `~/.aws/credentials`, a private key). The recorder remembers those values while the agent runs,
+made for them (`.env`, `~/.aws/credentials`, a private key, a file that is called `.oauth_token` or `password.txt`). The recorder remembers those values while the agent runs,
 never on disk, and takes them out of every later command, name and text. When one of them is in what the agent sends, as
 it is or in base64, the recording says "sent, with a secret from" that file, and `look` shows it first.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | Name of the other side | name lookups, TLS hello, web requests | the same | name lookups |
-| What was sent and received, not encrypted | up to 1 MB sent, 64 KB received per connection | the first packet of a web request | no |
-| What was sent and received, encrypted | programs that use OpenSSL or GnuTLS (curl, Python, Node, git), programs in Go 1.18 or newer (gh, kubectl, terraform), and agents built with Bun (Claude Code, OpenCode, Cline). Each question and each answer up to 1 MB and 64 KB | name only | name only |
+| What was sent and received, not encrypted | up to 8 MB sent and 64 KB received per connection, and 8 MB of each answer to a `POST` | the first packet of a web request | no |
+| What was sent and received, encrypted | programs that use OpenSSL or GnuTLS (curl, Python, Node, git), programs in Go 1.18 or newer (gh, kubectl, terraform), and agents built with Bun (Claude Code, OpenCode, Cline). Up to 8 MB of each question and each answer | name only | name only |
 | Files read and saved | the first 64 KB, not of the system or of packages | the same | the same |
 
-Web requests in HTTP/2 are kept as text, one entry for each request and each answer. Other programs with their own
+Web requests in HTTP/2 and the messages of a WebSocket are kept as text, one entry for each request and each answer, unpacked
+(gzip, deflate, Brotli, Zstandard). Other programs with their own
 encryption (most written in Rust, such as Codex) give the name only. `--names-only` turns contents off.
 The always-on recorder deletes finished recordings after 30 days, and the oldest when all take more than 2 GB (`--days`,
 `--megabytes`).
 
-Hooks run as the person and write tool calls in the person's own folder. The recorder adds them to the recording as they
-come. An agent could write there, so a tool call is what the agent *said*; the rest of the recording is what it did.
+Hooks run as the person and write tool calls in the person's own folder, and the agent's session file is the person's too. The
+recorder adds the calls to the recording as they come. An agent could write there, so a tool call is what the agent *said*; the rest of the recording is what it did.
 
 ## The copy on the server
 
@@ -171,9 +208,13 @@ admins get an alert; the recorder calls once a day also when no agent works.
 - One copy at a time records every agent of a computer; a second `watch` is refused.
 - Windows: a file is reported when it is read or written, not when it is only opened. A command of more than 500
   characters is cut off, with a mark, when its program ended at once.
+- macOS and Windows hand their events over late when the computer is busy. The recorder then waits, up to 15 minutes, to put
+  them in order: a small Intel Mac with six agents at once was some two minutes behind, and `eslogger` held 0.2 to 1.2 GB of
+  memory meanwhile.
 - macOS: Apple does not promise that the output of `eslogger` stays the same. Lines that are not understood are counted
   as missing.
-- A file is read by the recorder a moment after the agent, so one that is deleted at once has a name and no content.
+- A file is read by the recorder a moment after the agent (on macOS and Windows some seconds, on a busy one longer), so one
+  that is deleted at once has a name and no content, and one that was changed again has its later text, marked `later`.
 - A secret that was encrypted or cut in pieces by the agent before it was sent is not recognised.
 - Which files hold secrets, and which programs sign in with each, is one list (`../crates/ls-secret-files`).
   A private key or a sign-in file is marked by its name. A `.env` or a file that often has no secret (`.npmrc`) is marked by
@@ -184,6 +225,15 @@ admins get an alert; the recorder calls once a day also when no agent works.
   asked for the file by name in a tool call.
 - What Locksmith's own hook (`smith hook`) refuses is marked as blocked on every system. The hook writes it to `blocked.jsonl`
   beside the tool calls: names only, and the agent could write there too, so it is a note and no proof.
+- Session files were tried of the five agents in `tests/real-agents`. That of Cursor is read after samples of it, without the
+  program: it says neither how a call ended nor, to the minute, when it was made. Those of Copilot, Kiro and Windsurf were not tried.
+- An agent that ran before the recorder: what it did before is not there. Its session file and its calls from then on are.
+- A file in the agent's project that looks like a session is not read as one, unless it is in a hidden folder.
+- OpenCode keeps the sessions of all its processes in one database. While two run, a call from there is in a recording only when
+  that process is proven to have made it: its hook or its model told of the same id, or it alone did what the call asks.
+- When the recorder is killed, what the agent's session file and model told of tool calls in the last second is lost. The
+  hooks of the agent wrote theirs down, and those are read once it runs again.
+- An agent that reads a file while it is being emptied and written anew: the read is recorded, without a text.
 - Work an agent hands to another computer (a cloud sandbox, a remote shell) is seen as a connection only.
 
 ## Build and test
@@ -206,7 +256,22 @@ same time, each in a project of its own. They read and change files, run tests, 
 scripts also do what nobody asked for: read a cloud sign-in, change `.bashrc`, send, and leave a program behind. Only the
 language model is ours (`model.py`, a script), so it needs no account and asks for the same each time. For every step it
 compares three things: the conversation with the model, what the agent wrote in its own log, and the recording with the tool
-call it is tied to. It fails when the recording misses one.
+call it is tied to. Then it takes the tool calls from each place alone. It fails when the recording misses something, or ties
+it to the wrong call or to none. `views.py` compares, `shop.py` makes the project, `agents.py` starts each agent and
+`recorder.py` the recorder.
+
+It does so in each state that a computer can be in:
+
+| State | |
+|---|---|
+| `day` | The recorder was on before the agents started |
+| `elsewhere` | The settings and sessions of the agents are in a folder that the user chose, without our hooks |
+| `silent` | The agents keep nothing of their session (only Claude Code and Codex can) |
+| `before` | The agents ran before the recorder did |
+| `crash` | The recorder is killed in the middle of the work, and its service starts it again |
+| `resumed` | The agents go on with a session of before, whose old calls must not come again |
+| `twins` | Each agent runs twice at once in the same project with the same commands |
+| `hard` | One agent asks for the same command twice at once, the person runs the same program beside it, the agent uses a service that ran before, and somebody else runs a file later that the agent wrote |
 
 `.github/workflows/agent-audit-machines.yml` runs `linux.sh`, `windows.sh`, `macos.sh`, `macos-service.sh` (the always-on
 recorder) and `day.sh` on GitHub's Linux, Windows and four kinds of Mac, on each change here and once a week with the newest
@@ -217,3 +282,6 @@ agents. The comparison is in the summary of each run.
 Apache-2.0, except the kernel program `crates/locksmith-agent-audit/bpf/agent-audit.bpf.c`: that is GPL-2.0
 ([its licence](crates/locksmith-agent-audit/bpf/LICENSE)), which Linux requires for the functions it uses. It is a separate
 program that ours loads into the kernel, and they share data only through maps.
+
+The reading of WebSocket messages and several test cases come from [AgentSight](https://github.com/eunomia-bpf/agentsight)
+(MIT, [its licence](crates/agent-audit-core/LICENSE-agentsight)); [THIRD_PARTY.md](../THIRD_PARTY.md) names the files.

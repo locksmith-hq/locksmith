@@ -782,8 +782,12 @@ int BPF_PROG(on_listen, struct socket *s, int backlog) { return listens(s); }
 #define OPENED 2   // a: read inside the program, before it is encrypted
 #define OVER 4     // a: the program gave the connection up
 #define ADDRESS 28
-// Bytes of one connection that are copied, or of one question or answer of an opened one. What leaves matters more than what comes.
-#define LOOK(a) (((a) & (RECEIVED | OPENED)) == RECEIVED ? 64 * 1024 : 1024 * 1024)
+// Bytes of one connection that are copied, or of one question or answer of an opened one. A question to a model holds all
+// that was said before. What comes matters less than what leaves, except the answer to a question that was asked in the
+// open: MORE is added for that one.
+#define QUESTION (8 * 1024 * 1024)
+#define LOOK(a) (((a) & (RECEIVED | OPENED)) == RECEIVED ? 64 * 1024 : QUESTION)
+#define MORE (QUESTION - 64 * 1024)
 struct data {
   struct header h;
   char address[ADDRESS];
@@ -797,7 +801,7 @@ struct {
   __uint(type, BPF_MAP_TYPE_LRU_HASH);
   __uint(max_entries, 16384);
   __type(key, struct flow);
-  __type(value, __u64);
+  __type(value, __s64); // Below 0 with MORE.
 } copied SEC(".maps");
 // Where a thread wants what it receives.
 struct waiting {
@@ -861,16 +865,24 @@ static long copy_piece(__u32 i, void *of) {
   return !l;
 }
 
-// Up to 256 KB of one call, in pieces: a question to a model is sent in one. The first piece says how long the whole was.
+// Up to 8 MB of one call, in pieces: a question to a model can be sent in one. Of an encrypted one 16 KB: only its
+// beginning says something. The first piece says how long the whole was.
 // The kernel checks a function that `bpf_loop` calls once, and a loop written out as often as it runs.
-static __always_inline int copy_call(struct call *in) {
+__noinline int copy_call(struct call *in) {
+  if (!in)
+    return 0;
   struct call c = *in;
   __u32 a = c.a;
   __u64 conn = c.conn;
   struct flow f = {.conn = conn, .way = a, .pid = bpf_get_current_pid_tgid() >> 32};
-  __u64 *had, zero = 0;
+  __s64 *had, zero = 0, more = -MORE;
+  unsigned char begin[5] = {};
+  bool sealed;
   if (!(c.root = root()))
     return 0;
+  if (!(a & OPENED) && c.n >= sizeof(begin))
+    bpf_probe_read_user(begin, sizeof(begin), (void *)c.at);
+  sealed = begin[0] >= 0x14 && begin[0] <= 0x17 && begin[1] == 3;
   had = bpf_map_lookup_elem(&copied, &f);
   if (!had) {
     bpf_map_update_elem(&copied, &f, &zero, BPF_ANY);
@@ -881,11 +893,15 @@ static __always_inline int copy_call(struct call *in) {
   if (a & OPENED) {
     struct flow other = {.conn = conn, .way = a ^ RECEIVED, .pid = f.pid};
     bpf_map_delete_elem(&copied, &other);
+  } else if (!(a & RECEIVED) && begin[0] == 'P' && begin[1] == 'O' && begin[2] == 'S' && begin[3] == 'T' && begin[4] == ' ') {
+    struct flow answer = {.conn = conn, .way = RECEIVED, .pid = f.pid};
+    *had = 0;
+    bpf_map_update_elem(&copied, &answer, &more, BPF_ANY);
   }
   if (*had >= LOOK(a))
     c.n = 0;
   *had += c.n;
-  bpf_loop(a & OPENED ? 64 : 4, copy_piece, &c, 0);
+  bpf_loop(sealed ? 4 : QUESTION / (PIECE - ADDRESS) + 1, copy_piece, &c, 0);
   return 0;
 }
 

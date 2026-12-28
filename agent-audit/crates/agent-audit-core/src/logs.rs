@@ -49,7 +49,8 @@ pub enum What {
     Answer { ok: Option<bool>, bytes: u64 },
 }
 
-/// The calls that one file told of.
+/// The calls that one file told of. That Cursor gives a call no id and no time, that a session of Codex can begin with a
+/// copy of another one, and the tests of both are after `parser.rs` of AgentSight (MIT, see `THIRD_PARTY.md`).
 pub struct Log {
     agent: String,
     session: String,
@@ -60,6 +61,42 @@ pub struct Log {
     said: HashSet<(String, bool)>,
     /// The tool of a call, for its answer.
     tools: Vec<(String, String)>,
+    /// How many calls without an id there were in this file so far: the place of one names it.
+    nth: usize,
+    /// What is read now may have been there before the recording.
+    before: bool,
+    /// When the last question of the person was, where only those have a time. To the minute.
+    clock: Option<u64>,
+    /// A copy of another session is being read, up to the first turn after this moment.
+    copied: Option<u64>,
+}
+
+const MINUTE: u64 = 60_000_000_000;
+
+/// `Friday, Aug 7, 2026, 10:12 PM (UTC-5)`, which Cursor writes before each question of the person.
+fn clock(v: &Value) -> Option<u64> {
+    let all = v.get("message")?.get("content")?.as_array()?;
+    let said = all.iter().find_map(|p| {
+        let (_, after) = p.get("text")?.as_str()?.split_once("<timestamp>")?;
+        Some(after.split_once("</timestamp>")?.0.trim())
+    })?;
+    let (at, zone) = said.split_once(" (UTC").unwrap_or((said, ""));
+    // An hour is written with one digit or two.
+    let form = "[weekday], [month repr:short] [day padding:none], [year], [hour repr:12 padding:none]:[minute] [period]";
+    let form = time::format_description::parse_borrowed::<2>(form).ok()?;
+    let at = time::PrimitiveDateTime::parse(at, &form).ok()?.assume_utc();
+    let (hours, minutes) = zone
+        .trim_end_matches(')')
+        .split_once(':')
+        .unwrap_or((zone.trim_end_matches(')'), "0"));
+    let hours: i64 = if hours.is_empty() {
+        0
+    } else {
+        hours.parse().ok()?
+    };
+    let minutes: i64 = minutes.parse().ok()?;
+    let zone = hours * 60 + if hours < 0 { -minutes } else { minutes };
+    u64::try_from((at - time::Duration::minutes(zone)).unix_timestamp_nanos()).ok()
 }
 
 /// Deeper than any of these files goes.
@@ -138,6 +175,12 @@ fn went(v: &Value) -> Option<bool> {
             "Exit code: ",
             "Exit Code: ",
         ];
+        // Several commands of one call, each with its own. What they wrote comes after that, and may say anything.
+        let head = s.split("\nOutput:").next().unwrap_or(s);
+        let codes = head.lines().filter_map(|l| l.strip_prefix("Exit code: "));
+        if codes.clone().count() > 1 {
+            return Some(codes.into_iter().all(|n| n.trim() == "0"));
+        }
         marks.iter().find_map(|m| after(m)).map(|n| n == 0)
     };
     match v {
@@ -148,7 +191,11 @@ fn went(v: &Value) -> Option<bool> {
             {
                 return Some(false);
             }
-            a.iter().find_map(|x| went(x.get("text")?)).or_else(|| {
+            let each = || a.iter().filter_map(|x| went(x.get("text")?));
+            if each().any(|ok| !ok) {
+                return Some(false);
+            }
+            each().next().or_else(|| {
                 // The program that Codex had written ran to its end.
                 let done = |x: &Value| {
                     text(x, &["text"])?
@@ -197,8 +244,10 @@ pub fn find(v: &Value, t: Option<u64>, depth: usize, out: &mut Vec<Found>) {
     let kind = o.get("type").and_then(Value::as_str).unwrap_or("");
     match kind {
         "tool_use" | "server_tool_use" => {
-            if let Some(id) = text(v, &["id"]) {
-                add(now, id, call(text(v, &["name"]), input(o.get("input"))));
+            if let Some(tool) = text(v, &["name"]) {
+                // Cursor writes none.
+                let id = text(v, &["id"]).unwrap_or("");
+                add(now, id, call(Some(tool), input(o.get("input"))));
                 return;
             }
         }
@@ -329,18 +378,86 @@ impl Log {
             source,
             said: HashSet::new(),
             tools: vec![],
+            nth: 0,
+            before: false,
+            clock: None,
+            copied: None,
         }
+    }
+
+    /// The file was there already, so what the first look at it finds without a time may be of before.
+    pub fn was_there(&mut self) {
+        self.before = true;
+    }
+
+    /// The first look is over.
+    pub fn looked(&mut self) {
+        self.before = false;
+    }
+
+    /// The file is read from its beginning again.
+    pub fn again(&mut self) {
+        self.nth = 0;
+        self.copied = None;
+    }
+
+    /// Whether this line is of another session that this one was made from: its calls were made there.
+    fn copy(&mut self, v: &Value) -> bool {
+        let of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+        let Some(said) = v.get("payload") else {
+            return false;
+        };
+        if of(v, "type") == "session_meta" {
+            // Those of the copied sessions come after its own.
+            if self.copied.is_none() {
+                let spawned = said.pointer("/source/subagent/thread_spawn");
+                let from = ["parent_thread_id", "forked_from_id"].iter().any(|k| {
+                    !of(said, k).is_empty() || spawned.is_some_and(|s| !of(s, k).is_empty())
+                });
+                let began = ["payload/timestamp", "timestamp"]
+                    .iter()
+                    .find_map(|k| moment(v.pointer(&format!("/{k}"))?));
+                self.copied = from.then(|| began.unwrap_or(0));
+            }
+            return true;
+        }
+        let Some(began) = self.copied else {
+            return false;
+        };
+        if of(said, "type") == "task_started" {
+            // In seconds, as is what it is compared with.
+            let at = said
+                .get("started_at")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            if at as u64 >= began / 1_000_000_000 {
+                self.copied = None;
+            }
+        }
+        true
     }
 
     /// What is new in these: each with its time. `now` is for what has none.
     pub fn tell(&mut self, found: Vec<Found>, now: u64) -> Vec<(u64, Act)> {
         let mut out = vec![];
-        for f in found {
+        for mut f in found {
+            if f.id.is_empty() {
+                self.nth += 1;
+                f.id = format!("{}:{}", self.session, self.nth);
+            }
             let answer = matches!(f.what, What::Answer { .. });
             if !self.said.insert((f.id.clone(), answer)) {
                 continue;
             }
-            let t = f.t.unwrap_or(now);
+            let t = match f.t {
+                Some(t) => t,
+                None if !self.before => now,
+                // Not known to be new is left out.
+                None => match self.clock {
+                    Some(c) if c + MINUTE > self.since => now,
+                    _ => continue,
+                },
+            };
             if t < self.since {
                 continue;
             }
@@ -383,17 +500,29 @@ impl Log {
 
     /// Whole lines, each of them JSON, or one text of JSON.
     pub fn json(&mut self, text: &str, now: u64) -> Vec<(u64, Act)> {
-        let mut found = vec![];
+        let mut out = vec![];
         let whole = serde_json::from_str::<Value>(text).ok();
         let lines = if whole.is_none() { text } else { "" }.lines();
         // Most lines hold no call: those are not taken apart.
-        let marks = ["all", "tool"];
+        let marks = [
+            "all",
+            "tool",
+            "<timestamp>",
+            "\"session_meta\"",
+            "\"task_started\"",
+        ];
         let lines = lines.filter(|l| marks.iter().any(|m| l.contains(m)));
         let lines = lines.filter_map(|l| serde_json::from_str::<Value>(l).ok());
         for v in whole.into_iter().chain(lines) {
+            if self.copy(&v) {
+                continue;
+            }
+            self.clock = clock(&v).or(self.clock);
+            let mut found = vec![];
             find(&v, None, 0, &mut found);
+            out.extend(self.tell(found, now));
         }
-        self.tell(found, now)
+        out
     }
 
     /// The newest rows of the table where `OpenCode` keeps the parts of a session.
@@ -403,7 +532,7 @@ impl Log {
         wal: Option<W>,
         now: u64,
     ) -> Vec<(u64, Act)> {
-        let mut found = vec![];
+        let mut found: Vec<(Option<String>, Vec<Found>)> = vec![];
         let since = i64::try_from(self.since / 1_000_000).unwrap_or(i64::MAX);
         let read = sqlite::newest(db, wal, "part", |row| {
             let made = row.iter().find_map(|v| match v {
@@ -420,9 +549,11 @@ impl Log {
                 {
                     let mut one = vec![];
                     find(&v, None, 0, &mut one);
-                    // The rows come from the newest back, and a call before its answer.
-                    one.reverse();
-                    found.append(&mut one);
+                    let session = row.iter().find_map(|v| match v {
+                        sqlite::Value::Text(s) if s.starts_with("ses") => Some(s.clone()),
+                        _ => None,
+                    });
+                    found.push((session, one));
                 }
             }
             true
@@ -430,8 +561,15 @@ impl Log {
         if read.is_none() {
             return vec![];
         }
-        found.reverse();
-        self.tell(found, now)
+        let mut out = vec![];
+        // They came from the newest back.
+        for (session, one) in found.into_iter().rev() {
+            if let Some(session) = session {
+                self.session = session;
+            }
+            out.append(&mut self.tell(one, now));
+        }
+        out
     }
 }
 
@@ -625,6 +763,154 @@ mod tests {
         ] {
             assert_eq!(shape(path), is, "{path}");
         }
+    }
+
+    /// The next four are after the tests of `parser.rs` of AgentSight, which says what Cursor, CodeBuddy and Codex write.
+    #[test]
+    fn a_call_of_cursor_has_no_id_and_no_time() {
+        let mut log = Log::new("x", "s", T, Source::Log);
+        let ask = |tool: &str, input: &str| {
+            format!(
+                r#"{{"role":"assistant","message":{{"content":[{{"type":"tool_use","name":"{tool}","input":{input}}}]}}}}"#
+            ) + "\n"
+        };
+        let lines = [
+            r#"{"role":"user","message":{"content":[{"type":"text","text":"do work"}]}}"#
+                .to_owned()
+                + "\n",
+            ask("Shell", r#"{"command":"cargo test","description":"run"}"#),
+            ask(
+                "StrReplace",
+                r#"{"path":"/repo/a.rs","old_string":"x","new_string":"y"}"#,
+            ),
+            ask("NeverSeen", r#"{"whatever":1}"#),
+            r#"{"type":"turn_ended","status":"error","error":"aborted"}"#.to_owned() + "\n",
+        ];
+        let got = log.json(&lines.concat(), T + 5);
+        let calls = [
+            call("s:1", "Shell", &["cargo test", "(description)"]),
+            call(
+                "s:2",
+                "StrReplace",
+                &["(new_string)", "(old_string)", "/repo/a.rs"],
+            ),
+            call("s:3", "NeverSeen", &["(whatever)"]),
+        ];
+        assert_eq!(got, calls.clone().map(|c| (T + 5, c)));
+        // The next line goes on counting, and the same file from its beginning has nothing new.
+        let more = log.json(&ask("Shell", r#"{"command":"ls"}"#), T + 6);
+        assert_eq!(more, [(T + 6, call("s:4", "Shell", &["ls"]))]);
+        log.again();
+        assert_eq!(log.json(&lines.concat(), T + 7), []);
+    }
+
+    #[test]
+    fn a_session_that_goes_on_has_only_the_calls_since_then() {
+        // 10:12 PM five hours behind is 3:12 of the next day.
+        let at = |when: &str| {
+            format!(
+                r#"{{"role":"user","message":{{"content":[{{"type":"text","text":"<timestamp>{when}</timestamp>\n<user_query>go</user_query>"}}]}}}}"#
+            ) + "\n"
+        };
+        let of = |when: &str| clock(&serde_json::from_str(&at(when)).unwrap());
+        let then = 1_786_158_720_000 * MS;
+        assert_eq!(of("Friday, Aug 7, 2026, 10:12 PM (UTC-5)"), Some(then));
+        assert_eq!(of("Saturday, Aug 8, 2026, 3:12 AM"), Some(then));
+        assert_eq!(of("Saturday, Aug 8, 2026, 8:42 AM (UTC+5:30)"), Some(then));
+        assert_eq!(of("soon"), None);
+
+        let ask = |c: &str| {
+            format!(
+                r#"{{"role":"assistant","message":{{"content":[{{"type":"tool_use","name":"Shell","input":{{"command":"{c}"}}}}]}}}}"#
+            ) + "\n"
+        };
+        let new = || {
+            let mut log = Log::new("x", "s", then + 30_000 * MS, Source::Log);
+            log.was_there();
+            log
+        };
+        let all = ask("older")
+            + &at("Friday, Aug 7, 2026, 9:01 PM (UTC-5)")
+            + &ask("old")
+            + &at("Friday, Aug 7, 2026, 10:12 PM (UTC-5)")
+            + &ask("new");
+        let now = then + 31_000 * MS;
+        assert_eq!(
+            new().json(&all, now),
+            [(now, call("s:3", "Shell", &["new"]))]
+        );
+        // Nothing says when: it is not told as if it were now, and what comes after the first look is.
+        let mut log = new();
+        assert_eq!(log.json(&ask("when"), now), []);
+        log.looked();
+        assert_eq!(
+            log.json(&ask("now"), now),
+            [(now, call("s:2", "Shell", &["now"]))]
+        );
+    }
+
+    #[test]
+    fn a_session_of_codex_made_from_another_has_only_its_own_calls() {
+        let item = |id: &str| {
+            format!(
+                r#"{{"type":"response_item","payload":{{"type":"function_call","name":"sh","call_id":"{id}","arguments":"{{}}"}}}}"#
+            )
+        };
+        let began = |at: &str| {
+            format!(
+                r#"{{"type":"event_msg","payload":{{"type":"task_started","started_at":{at}}}}}"#
+            )
+        };
+        let meta = |more: &str| {
+            format!(
+                r#"{{"type":"session_meta","payload":{{"id":"child","timestamp":"2026-12-28T09:22:21Z"{more}}}}}"#
+            )
+        };
+        let ids = |lines: &[String]| -> Vec<String> {
+            let of = |(_, a)| match a {
+                Act::Call { id, .. } => id,
+                a => panic!("{a:?}"),
+            };
+            told(&lines.join("\n")).into_iter().map(of).collect()
+        };
+        for parent in [
+            r#","forked_from_id":"p""#,
+            r#","parent_thread_id":"p""#,
+            r#","source":{"subagent":{"thread_spawn":{"parent_thread_id":"p"}}}"#,
+        ] {
+            let lines = [
+                meta(parent),
+                meta(""),
+                began("1798449000.5"),
+                item("copied"),
+                began("1798449741"),
+                item("own"),
+            ];
+            assert_eq!(ids(&lines), ["own"], "{parent}");
+        }
+        assert_eq!(ids(&[meta(""), item("own")]), ["own"]);
+    }
+
+    #[test]
+    fn code_buddy_writes_like_others_and_one_of_several_commands_can_fail() {
+        let line = r#"{"id":"a1","timestamp":1798449741380,"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"},{"type":"tool_use","id":"tool-1","name":"Read","input":{"path":"/w/README.md"}}],"sessionId":"cb","cwd":"/w"}"#;
+        assert_eq!(
+            told(line),
+            [(T + 380 * MS, call("tool-1", "Read", &["/w/README.md"]))]
+        );
+
+        let ok = |s: &str| went(&Value::String(s.into()));
+        assert_eq!(
+            ok("Script completed\nExit code: 0\nExit code: 7"),
+            Some(false)
+        );
+        assert_eq!(
+            ok("Exit code: 0\nExit code: 0\nOutput:\nExit code: 7"),
+            Some(true)
+        );
+        assert_eq!(ok("Exit code: 0\nOutput:\nExit code: 7"), Some(true));
+        let each = serde_json::json!([{"text": "Exit code: 0"}, {"text": "Exit code: 2"}]);
+        assert_eq!(went(&each), Some(false));
     }
 
     #[test]

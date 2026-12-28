@@ -1,6 +1,6 @@
 # Third-party material
 
-Locksmith is licensed under AGPL-3.0 (server components, see `LICENSE`) and Apache-2.0 (SDKs, CLI, plugins, schemas, see `LICENSE-APACHE`). This file lists data vendored into the repository. Dependencies are tracked separately by `cargo deny check licenses` and `npm`.
+Locksmith is licensed under AGPL-3.0 (server components, see `LICENSE`) and Apache-2.0 (SDKs, CLI, plugins, schemas, see `LICENSE-APACHE`). This file lists data and code vendored into the repository. Dependencies are tracked separately by `cargo deny check licenses` and `npm`.
 
 | Material | Location | Source | Licence |
 |---|---|---|---|
@@ -11,3 +11,4 @@ Locksmith is licensed under AGPL-3.0 (server components, see `LICENSE`) and Apac
 | Key formats `smith scan` finds: the third | `crates/ls-hooks/src/rules.json` | Derived from `pkg/rule/rules` of Titus 1.3.1 (https://github.com/praetorian-inc/titus), itself derived from NoseyParker; changed by the same script | Apache-2.0, Copyright 2023-2026 Praetorian Security, Inc. (see `crates/ls-hooks/LICENSE-rules`) |
 | Brand marks of the secrets-sync providers (SVG path data and official colours) | `packages/integrations/src/provider-icons.ts` | Simple Icons 16.40.0 (https://github.com/simple-icons/simple-icons, npm `simple-icons`); each entry names the brand's own source page | CC0-1.0. The marks are trademarks of their owners, shown only to name the product a sync writes to |
 | Brand marks of the agent integrations (SVG) | `packages/integrations/src/icons.ts` | Lobe Icons (https://github.com/lobehub/lobe-icons) | MIT, Copyright (c) 2023 LobeHub. The marks are trademarks of their owners, shown only to name the product |
+| Agent Audit: how WebSocket messages between an agent and its model are unpacked, what Cursor, CodeBuddy and Codex write in their session files, when a process number is another program's, how packed web answers differ, and the tests of these | `websocket.rs`, `logs.rs`, `follow.rs` and `model.rs` in `agent-audit/crates/agent-audit-core/src/` (each names it at the place) | Adapted from `ext/analysis`, `ext/session` and `agentsight-capture` of AgentSight (https://github.com/eunomia-bpf/agentsight, commit `23cb283e`). None of its kernel programs, some of which are GPL, is used | MIT, Copyright (c) 2026 eunomia-bpf org. (see `agent-audit/crates/agent-audit-core/LICENSE-agentsight`) |

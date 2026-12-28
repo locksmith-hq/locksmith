@@ -17,6 +17,9 @@ use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 pub use unix::name_of;
 pub use unix::{
@@ -272,6 +275,27 @@ fn processes() -> HashMap<u32, Proc> {
         );
     }
     out
+}
+
+/// The files that a program has open to write to.
+pub fn writes_to(pid: u32) -> Vec<String> {
+    let all = std::fs::read_dir(format!("/proc/{pid}/fd"));
+    let one = |fd: std::fs::DirEntry| {
+        let path = std::fs::read_link(fd.path()).ok()?;
+        let path = path.to_str().filter(|p| p.starts_with('/'))?.to_owned();
+        let n = fd.file_name();
+        let about = format!("/proc/{pid}/fdinfo/{}", n.to_str()?);
+        let about = std::fs::read_to_string(about).ok()?;
+        let flags = about.lines().find_map(|l| l.strip_prefix("flags:"))?;
+        // Written in octal digits: the last one says whether it reads (0), writes (1) or does both (2).
+        let last = flags.trim().bytes().last()?;
+        ((last - b'0') & 3 != 0).then_some(path)
+    };
+    all.into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(one)
+        .collect()
 }
 
 /// Agents that already run: each with the processes under it.
@@ -536,14 +560,60 @@ impl Sealing {
     }
 }
 
-/// Events there is no time for any more are said to be missing.
-fn uncounted(ring: &mut RingBuf<MapData>, sink: &mut Sink) {
-    let mut n = 0;
-    while n < 1_000_000 && ring.next().is_some() {
-        n += 1;
+/// Events that wait for the recorder outside the kernel, whose own room holds a few seconds of a busy computer. Finding
+/// out where a large program encrypts takes that long, and nothing may be lost meanwhile.
+struct Events {
+    from: Receiver<Box<[u8]>>,
+    waiting: Arc<AtomicUsize>,
+}
+
+/// The memory they may take. After that they stay in the kernel, which counts those it has no room for.
+const WAITING_MOST: usize = 256 << 20;
+
+impl Events {
+    fn of(mut ring: RingBuf<MapData>) -> Self {
+        let (to, from) = channel();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let held = waiting.clone();
+        std::thread::spawn(move || {
+            loop {
+                while held.load(Ordering::Relaxed) < WAITING_MOST
+                    && let Some(e) = ring.next()
+                {
+                    held.fetch_add(e.len(), Ordering::Relaxed);
+                    if to.send(Box::from(&*e)).is_err() {
+                        return;
+                    }
+                }
+                let mut p = libc::pollfd {
+                    fd: ring.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // Full: what is in the kernel would end the wait at once.
+                let full = held.load(Ordering::Relaxed) >= WAITING_MOST;
+                // SAFETY: one valid entry, or none, for the time of the call.
+                unsafe { libc::poll(&raw mut p, u64::from(!full), 20) };
+            }
+        });
+        Self { from, waiting }
     }
-    if n > 0 {
-        sink.gap(n);
+
+    fn next(&self, wait: Duration) -> Option<Box<[u8]>> {
+        let e = self.from.recv_timeout(wait).ok()?;
+        self.waiting.fetch_sub(e.len(), Ordering::Relaxed);
+        Some(e)
+    }
+
+    /// Events there is no time for any more are said to be missing.
+    fn uncounted(&self, sink: &mut Sink) {
+        let mut n = 0;
+        while n < 1_000_000 && self.next(Duration::ZERO).is_some() {
+            n += 1;
+        }
+        if n > 0 {
+            sink.gap(n);
+        }
     }
 }
 
@@ -573,7 +643,7 @@ pub fn record(
         names.insert(name_key(a), 1, 0)?;
     }
     let lost: Array<_, u64> = Array::try_from(k.take_map("lost").ok_or_else(missing)?)?;
-    let mut ring = RingBuf::try_from(k.take_map("events").ok_or_else(missing)?)?;
+    let ring = RingBuf::try_from(k.take_map("events").ok_or_else(missing)?)?;
     let mut trees = Trees {
         kernel: KernelMap::try_from(k.take_map("tracked").ok_or_else(missing)?)?,
         alive: HashMap::new(),
@@ -607,15 +677,19 @@ pub fn record(
         What::One { pid, agent } => {
             trees.follow(pid, pid)?;
             sink.begin(pid, &agent, now());
+            sink.found(pid, pid, 0);
             Some(pid)
         }
         What::Every => {
             unix::stop_when_asked();
             settings.set(1, 1, 0)?;
-            for (root, label, tree) in already_running(agents, &processes()) {
+            let all = processes();
+            for (root, label, tree) in already_running(agents, &all) {
                 sink.begin(root, &label, now());
                 for p in tree {
+                    // First, so what it opens meanwhile is seen.
                     trees.follow(root, p)?;
+                    sink.found(root, p, all.get(&p).map_or(0, |x| x.parent));
                 }
             }
             None
@@ -626,6 +700,7 @@ pub fn record(
         unix::tell_service("READY=1");
     }
 
+    let events = Events::of(ring);
     let mut stopping = None::<Instant>;
     let (mut said, mut last_tidy, mut last_table, mut flushed, mut ended) = (
         0,
@@ -638,7 +713,9 @@ pub fn record(
         let mut idle = true;
         // In batches, so a busy agent's rows still reach the disk.
         for _ in 0..4096 {
-            let Some(item) = ring.next() else { break };
+            // Nothing for this long: there is nothing in the kernel either.
+            let wait = Duration::from_millis(if idle { 100 } else { 0 });
+            let Some(item) = events.next(wait) else { break };
             idle = false;
             let Some(e) = parse(&item) else { continue };
             if e.kind == Kind::Data {
@@ -747,7 +824,7 @@ pub fn record(
                 if !idle && stopping.get_or_insert_with(Instant::now).elapsed() < DRAIN {
                     continue;
                 }
-                uncounted(&mut ring, sink);
+                events.uncounted(sink);
                 println!(
                     "{left} programs the agent started are still running, and are no longer recorded. The always-on service follows them to their end."
                 );
@@ -758,19 +835,12 @@ pub fn record(
             if !idle && stopping.get_or_insert_with(Instant::now).elapsed() < DRAIN {
                 continue;
             }
-            uncounted(&mut ring, sink);
+            events.uncounted(sink);
             for (root, a) in std::mem::take(&mut trees.alive) {
                 sink.end(root, a.len() as u64);
             }
             break;
         }
-        let mut p = libc::pollfd {
-            fd: ring.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: one valid entry, for the time of the call.
-        unsafe { libc::poll(&raw mut p, 1, 100) };
     }
     sink.flush()
 }

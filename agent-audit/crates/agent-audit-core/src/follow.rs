@@ -112,6 +112,28 @@ impl Follow {
         self.members.get(&pid).copied().or_else(late)
     }
 
+    /// A program that was there before anybody looked, told once the events have begun. One that these told of already is
+    /// the same one, and not a new program with its number. Windows calls this a rundown.
+    pub fn runs(
+        &mut self,
+        t: u64,
+        pid: u32,
+        ppid: u32,
+        path: String,
+        args: Vec<String>,
+    ) -> Vec<Out> {
+        if self.members.contains_key(&pid)
+            || self.ended.contains_key(&pid)
+            || self.others.contains_key(&pid)
+        {
+            return vec![];
+        }
+        let mut out = self.see(t, ppid, 0, Act::Start { child: pid });
+        out.extend(self.see(t, pid, ppid, Act::Program { path }));
+        out.extend(self.see(t, pid, ppid, Act::Args { args }));
+        out
+    }
+
     /// Processes still running in a recording.
     pub fn alive(&self, root: Root) -> u32 {
         self.alive.get(&root).copied().unwrap_or(0)
@@ -143,7 +165,7 @@ impl Follow {
             return out;
         }
         let at = match act {
-            Act::Start { .. } | Act::Program { .. } | Act::Args { .. } | Act::End { .. } => {
+            Act::Program { .. } | Act::Args { .. } | Act::End { .. } => {
                 self.members.get(&pid).copied()
             }
             _ => self.member_at(pid, t),
@@ -508,6 +530,73 @@ mod tests {
         f.see(9, 3, 1, Act::End { code: 0, signal: 0 });
         f.see(10, 1, 0, Act::End { code: 0, signal: 0 });
         assert!(f.see(9, 3, 1, to("192.0.2.1:443")).is_empty());
+    }
+
+    // The next four are cases of `tracker.rs` of AgentSight (MIT, see `THIRD_PARTY.md`), in the words of this file.
+
+    #[test]
+    fn a_program_that_was_told_to_run_already_is_no_new_one_with_its_number() {
+        let mut f = watching();
+        f.adopt(20, "a", 5);
+        let runs = |f: &mut Follow, pid, ppid| {
+            acts(f.runs(6, pid, ppid, s("/bin/codex"), vec![s("codex")]))
+        };
+        // This one ended the recording of `run` on Windows at its first moment.
+        assert!(runs(&mut f, 20, 1).is_empty());
+        assert_eq!(f.alive(20), 1);
+        // One that started between the first event and the look, and one that is over by now.
+        start(&mut f, 7, 30, "codex");
+        assert!(runs(&mut f, 30, 50).is_empty());
+        f.see(8, 20, 1, Act::Start { child: 21 });
+        f.see(9, 21, 20, Act::End { code: 0, signal: 0 });
+        assert!(runs(&mut f, 21, 20).is_empty());
+        // A real new one with that number is another program.
+        assert_eq!(acts(f.see(9, 1, 0, Act::Start { child: 20 })), ["end 20"]);
+        assert!(f.see(10, 20, 1, Act::Read { path: s("/x") }).is_empty());
+    }
+
+    #[test]
+    fn programs_under_an_agent_that_runs_already_are_its_own() {
+        let mut f = watching();
+        let args = |a: &str| a.split(' ').map(str::to_owned).collect();
+        assert_eq!(
+            acts(f.runs(1, 20, 1, s("/bin/codex"), args("codex"))),
+            ["begin 20 Codex", "20:20:program", "20:20:args"]
+        );
+        assert_eq!(
+            acts(f.runs(1, 21, 20, s("/bin/sh"), args("sh -c x"))),
+            ["20:20:start", "20:21:program", "20:21:args"]
+        );
+        assert_eq!(f.alive(20), 2);
+    }
+
+    #[test]
+    fn the_start_of_a_program_told_after_the_end_of_the_one_that_started_it() {
+        let mut f = Follow::new(Agents::new(&[]), false, 99);
+        f.adopt(1, "a", 0);
+        f.see(1, 1, 0, Act::Start { child: 2 });
+        f.see(50, 2, 1, Act::End { code: 0, signal: 0 });
+        assert_eq!(
+            acts(f.see(49, 2, 1, Act::Start { child: 3 })),
+            ["1:2:start"]
+        );
+        assert_eq!(
+            acts(f.see(60, 3, 2, Act::Read { path: s("/x") })),
+            ["1:3:read"]
+        );
+    }
+
+    #[test]
+    fn a_program_with_the_number_of_one_that_ended_starts_nothing_for_the_agent() {
+        let mut f = Follow::new(Agents::new(&[]), false, 99);
+        f.adopt(1, "a", 0);
+        f.see(1, 1, 0, Act::Start { child: 2 });
+        f.see(50, 2, 1, Act::End { code: 0, signal: 0 });
+        // Somebody else's, and what it starts.
+        assert!(f.see(51, 900, 0, Act::Start { child: 2 }).is_empty());
+        assert!(f.see(52, 2, 900, Act::Start { child: 3 }).is_empty());
+        assert!(f.see(53, 3, 2, Act::Read { path: s("/x") }).is_empty());
+        assert_eq!(f.alive(1), 1);
     }
 
     #[test]

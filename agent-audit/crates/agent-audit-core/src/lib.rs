@@ -20,9 +20,11 @@ pub mod model;
 pub mod row;
 pub mod rustls;
 pub mod secret;
+pub mod shared;
 pub mod sqlite;
 pub mod store;
 pub mod story;
+pub mod websocket;
 pub mod windows;
 pub mod wire;
 

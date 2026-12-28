@@ -9,13 +9,15 @@ use agent_audit_core::follow::{Follow, Out};
 use agent_audit_core::wire::Piece;
 use std::collections::{BTreeMap, HashSet};
 use std::net::IpAddr;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 /// What a source says.
 pub enum News {
     /// Time, process, its parent (0 when not known), and what it did.
     Did(u64, u32, u32, Act),
+    /// Time, and a program that was there before the source began.
+    Runs(u64, Running),
     /// The first packet of a connection, or an answer to a name lookup.
     #[cfg_attr(
         all(windows, not(test)),
@@ -34,6 +36,41 @@ pub enum News {
     Lost(u64),
     /// The source ended, so the recording would go on with a hole.
     Broken(String),
+}
+
+pub struct Running {
+    pub pid: u32,
+    /// 0 when it is gone. Its number may be another program's by now.
+    pub parent: u32,
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+/// Tells of the programs that run already, each after the one that started it. To be asked for when the source has
+/// begun: a program that starts meanwhile is told of twice, which does no harm, and otherwise by nobody.
+pub fn already_running(all: Vec<Running>, tell: &Sender<News>) -> Result<(), Fail> {
+    let t = now();
+    let mut left: BTreeMap<u32, Vec<Running>> = BTreeMap::new();
+    let known: HashSet<u32> = all.iter().map(|r| r.pid).collect();
+    for r in all {
+        // Without a parent it is at the top.
+        let up = r.parent != r.pid && known.contains(&r.parent);
+        left.entry(if up { r.parent } else { 0 })
+            .or_default()
+            .push(r);
+    }
+    let mut at = left.remove(&0).unwrap_or_default();
+    while let Some(r) = at.pop() {
+        at.extend(left.remove(&r.pid).unwrap_or_default());
+        tell.send(News::Runs(t, r))?;
+    }
+    Ok(())
+}
+
+/// What waits for the events of the other sources.
+enum Told {
+    Did(u32, u32, Act),
+    Runs(Running),
 }
 
 /// What the platform knows better.
@@ -83,6 +120,7 @@ pub fn record(
     let one = match what {
         What::One { pid, agent } => {
             put(vec![f.adopt(pid, &agent, now())], sink);
+            sink.found(pid, pid, 0);
             Some(pid)
         }
         What::Every => None,
@@ -100,10 +138,14 @@ pub fn record(
             Ok(News::Did(t, pid, ppid, act)) => {
                 n += 1;
                 behind.saw(t);
-                waiting.insert((t, n), (pid, ppid, act));
+                waiting.insert((t, n), Told::Did(pid, ppid, act));
                 if Instant::now() < next {
                     continue;
                 }
+            }
+            Ok(News::Runs(t, r)) => {
+                n += 1;
+                waiting.insert((t, n), Told::Runs(r));
             }
             Ok(News::Data(p)) if p.root == 0 && p.received => sink.piece(p),
             Ok(News::Data(p)) => pieces.push(p),
@@ -123,7 +165,7 @@ pub fn record(
                 match x {
                     News::Did(t, pid, ppid, act) => {
                         n += 1;
-                        waiting.insert((t, n), (pid, ppid, act));
+                        waiting.insert((t, n), Told::Did(pid, ppid, act));
                     }
                     News::Began(t, pid, from) => sink.began(t, pid, from),
                     _ => {}
@@ -146,11 +188,24 @@ pub fn record(
             }
         };
         let later = waiting.split_off(&(until, 0));
-        for ((t, _), (pid, ppid, act)) in std::mem::replace(&mut waiting, later) {
+        for ((t, _), told) in std::mem::replace(&mut waiting, later) {
             // After the start of the program that sent it, and before the rows of the same time, which may be its end.
             while let Some(p) = sent.next_if(|p| p.t <= t) {
                 piece(p, &f, sink);
             }
+            let (pid, ppid, act) = match told {
+                Told::Did(pid, ppid, act) => (pid, ppid, act),
+                Told::Runs(r) => {
+                    // It may be over since, which was told before anybody knew it.
+                    if (p.exists)(r.pid) {
+                        put(f.runs(t, r.pid, r.parent, r.program, r.args), sink);
+                        if let Some(root) = f.root_of(r.pid) {
+                            sink.found(root, r.pid, r.parent);
+                        }
+                    }
+                    continue;
+                }
+            };
             let act = match act {
                 Act::Program { path } if !path.contains(['/', '\\']) => Act::Program {
                     path: (p.program)(t, pid).unwrap_or(path),
@@ -327,6 +382,79 @@ mod tests {
             })
             .collect();
         assert_eq!(folders, ["/work/shop", "/work/other"]);
+    }
+
+    #[test]
+    fn programs_that_run_already_are_told_from_the_top_down() {
+        let (tx, rx) = channel();
+        let one = |pid, parent| Running {
+            pid,
+            parent,
+            program: String::new(),
+            args: vec![],
+        };
+        // 7 was started by one that is gone, and Windows says of its first process that it started itself.
+        already_running(vec![one(3, 2), one(2, 1), one(1, 1), one(7, 99)], &tx).unwrap();
+        let got: Vec<u32> = rx
+            .try_iter()
+            .map(|n| match n {
+                News::Runs(_, r) => r.pid,
+                _ => 0,
+            })
+            .collect();
+        assert_eq!(got.len(), 4);
+        let at = |pid| got.iter().position(|p| *p == pid).unwrap();
+        assert!(at(1) < at(2) && at(2) < at(3));
+    }
+
+    #[test]
+    fn an_agent_that_runs_already_is_not_ended_by_being_told_of() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Sink::new(d.path().into(), crate::record::Keep::default());
+        let ((tx, rx), t) = (channel(), now());
+        let runs = |pid, parent| Running {
+            pid,
+            parent,
+            program: "/x/sh".into(),
+            args: vec!["sh".into()],
+        };
+        already_running(vec![runs(5, 1), runs(6, 5)], &tx).unwrap();
+        tx.send(News::Did(
+            t + 1_000_000_000,
+            6,
+            5,
+            Act::Read { path: "/a".into() },
+        ))
+        .unwrap();
+        for pid in [6, 5] {
+            tx.send(News::Did(
+                t + 1_100_000_000,
+                pid,
+                0,
+                Act::End { code: 0, signal: 0 },
+            ))
+            .unwrap();
+        }
+        let what = What::One {
+            pid: 5,
+            agent: "x".into(),
+        };
+        record(what, Agents::new(&[]), &mut s, &rx, &platform(|| false)).unwrap();
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let names: Vec<_> = rows.iter().map(|r| r.act.name()).collect();
+        assert_eq!(
+            names,
+            [
+                "recording",
+                "start",
+                "program",
+                "args",
+                "read",
+                "end",
+                "end",
+                "summary"
+            ]
+        );
     }
 
     #[test]

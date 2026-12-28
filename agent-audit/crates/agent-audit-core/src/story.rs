@@ -124,6 +124,13 @@ fn as_written(command: &str) -> Option<String> {
     Some(unquoted(&format!("{name}{rest}")))
 }
 
+fn without_exe(words: &str) -> Option<String> {
+    let (program, rest) = words.split_at(words.find(' ').unwrap_or(words.len()));
+    let at = program.len().checked_sub(4)?;
+    let exe = program.get(at..)?.eq_ignore_ascii_case(".exe");
+    exe.then(|| format!("{}{rest}", &program[..at]))
+}
+
 /// Whether these words are in the command as whole words: `ls` is not in `npm run tools`.
 fn has_words(command: &str, words: &str) -> bool {
     let part = |c: char| c.is_alphanumeric() || "_-.".contains(c);
@@ -134,6 +141,28 @@ fn has_words(command: &str, words: &str) -> bool {
         !(first && before.is_some_and(part))
             && !(last && after.is_some_and(|c| part(c) || c == '/'))
     })
+}
+
+/// Looks for the words of a call in a command.
+fn in_command(command: &str) -> impl Fn(&str) -> bool + use<> {
+    let (given, written) = (unquoted(command), as_written(command));
+    move |words| {
+        // On Windows a person may write `curl.exe` or `curl`.
+        let bare = || without_exe(words).unwrap_or_else(|| words.to_owned());
+        has_words(&given, words) || written.as_ref().is_some_and(|w| has_words(w, &bare()))
+    }
+}
+
+/// What a call asks, as [`in_command`] looks for it.
+fn words_of(ask: &str) -> Option<String> {
+    // In brackets is what only describes the call.
+    let words = unquoted(ask.trim().trim_end_matches('…'));
+    (!ask.starts_with('(') && words.len() > 1).then_some(words)
+}
+
+/// Whether this command, or the name of this file, is what a call asks.
+pub(crate) fn says(command: &str, ask: &str) -> bool {
+    words_of(ask).is_some_and(|w| in_command(command)(&w))
 }
 
 /// Windows writes names with the other slash, and agents there with either.
@@ -326,8 +355,6 @@ impl Story {
             .iter()
             .zip(answers)
             .map(|(c, answer)| {
-                let words = c.asks.iter().filter(|a| !a.starts_with('('));
-                let words = words.map(|a| unquoted(a.trim().trim_end_matches('…')));
                 let hook = c.source == Source::Hook;
                 let (agent, from) = if hook {
                     s.hook(c.pid, c.t)
@@ -342,7 +369,7 @@ impl Story {
                     .map(|u| began(u).unwrap_or(if hook { u } else { u + 1_000_000 }));
                 Told {
                     agent,
-                    words: words.filter(|a| a.len() > 1).collect(),
+                    words: c.asks.iter().filter_map(|a| words_of(a)).collect(),
                     from,
                     until,
                 }
@@ -473,12 +500,11 @@ impl Story {
         by: Option<u32>,
     ) -> Option<(usize, Option<&Call>)> {
         below.iter().rev().find_map(|(at, n, command)| {
-            let forms = [Some(unquoted(command)), as_written(command)];
+            let has = in_command(command);
             // `npm test -- --watch` has the words of `npm test` too: the call with the most words is meant.
             let fits = |i: usize| {
                 let words = self.told[i].words.iter();
-                let has = words.filter(|w| forms.iter().flatten().any(|c| has_words(c, w)));
-                let has = has.map(String::len);
+                let has = words.filter(|w| has(w)).map(String::len);
                 has.max().unwrap_or(0)
             };
             self.only(by, *at, fits).map(|c| (*n, c))
@@ -1460,8 +1486,10 @@ mod tests {
                 "npm run a",
             ),
             ("/usr/bin/git log", "git log"),
+            (r"C:\Windows\System32\curl.exe -sS a", "curl.exe -sS a"),
         ] {
-            assert_eq!(as_written(command).unwrap(), words);
+            let bare = without_exe(words).unwrap_or(words.into());
+            assert_eq!(as_written(command).unwrap(), bare);
             let mut rows = vec![
                 r(1, 5, args("cline")),
                 r(2, 5, Act::Start { child: 6 }),

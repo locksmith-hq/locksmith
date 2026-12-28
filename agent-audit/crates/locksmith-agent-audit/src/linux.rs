@@ -7,6 +7,7 @@ use crate::safe;
 mod unix;
 use agent_audit_core::Act;
 use agent_audit_core::agents::{Agents, NAME_MAX};
+use agent_audit_core::built_in;
 use agent_audit_core::follow::Missing;
 use agent_audit_core::linux::{Decoder, Kind, Mounts, Out, parse, piece};
 use aya::maps::{Array, HashMap as KernelMap, MapData, RingBuf};
@@ -198,7 +199,12 @@ fn load_by(by: By) -> Result<Ebpf, Fail> {
             "tls_read",
             "tls_read_ex",
             "tls_read_done",
-            "rs_read_done",
+            "aead_seal",
+            "aead_seal_scatter",
+            "aead_open",
+            "aead_open_done",
+            "aead_open_gather",
+            "aead_open_gather_done",
             "tls_over",
             "go_write",
             "go_read",
@@ -511,26 +517,30 @@ impl Sealing {
             probes.extend(go.read_ends.iter().map(|at| ("go_read_done", *at)));
             probes.extend(go.close.map(|at| ("go_over", at)));
         }
-        if matches!(act, Act::Program { .. })
-            && probes.is_empty()
-            && let Some(f) =
-                agent_audit_core::boring::places(&mut reader(&file, m.len(), READ_CODE))
-        {
-            probes.extend([
-                ("tls_write", f.write),
-                ("tls_read", f.read),
-                ("tls_read_done", f.read),
-            ]);
-            // Where one is freed cannot be found. The next one at the same place begins with this.
-            probes.extend(f.begin.map(|at| ("tls_over", at)));
-        }
-        if matches!(act, Act::Program { .. })
-            && probes.is_empty()
-            && let Some(f) =
-                agent_audit_core::rustls::places(&mut reader(&file, m.len(), READ_CODE))
-        {
-            // The entry is read like SSL_read (the buffer is the second argument); the count comes back the rustls way.
-            probes.extend([("tls_read", f.read), ("rs_read_done", f.read)]);
+        if matches!(act, Act::Program { .. }) && probes.is_empty() {
+            match built_in::places(&mut reader(&file, m.len(), READ_CODE)) {
+                Some(built_in::Places::Boring(f)) => {
+                    probes.extend([
+                        ("tls_write", f.write),
+                        ("tls_read", f.read),
+                        ("tls_read_done", f.read),
+                    ]);
+                    // Where one is freed cannot be found. The next one at the same place begins with this.
+                    probes.extend(f.begin.map(|at| ("tls_over", at)));
+                }
+                Some(built_in::Places::Aead(f)) => {
+                    let found = [
+                        ("aead_seal", f.seal),
+                        ("aead_seal_scatter", f.seal_scatter),
+                        ("aead_open", f.open),
+                        ("aead_open_done", f.open),
+                        ("aead_open_gather", f.open_gather),
+                        ("aead_open_gather_done", f.open_gather),
+                    ];
+                    probes.extend(found.into_iter().filter_map(|(p, at)| Some((p, at?))));
+                }
+                None => {}
+            }
         }
         if probes.is_empty() {
             return;

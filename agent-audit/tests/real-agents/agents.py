@@ -16,6 +16,8 @@ AGENTS = {
 }
 # What the recorder calls those whose name is another.
 HOOKS = {"claude": "claude-code", "gemini": "gemini-cli", "codex-tools": "codex"}
+# Asked over an encrypted connection where the recorder reads those, and the variable that names whom it trusts for that.
+SEALED = {"codex": "CODEX_CA_CERTIFICATE", "codex-tools": "CODEX_CA_CERTIFICATE"}
 # Those that can be told to keep nothing of their session.
 SILENT = {"claude": ["--no-session-persistence"], "codex": ["--ephemeral"], "codex-tools": ["--ephemeral"]}
 # Where each has its settings and sessions, what moves them, to where, and which part of it has the sessions.
@@ -44,7 +46,7 @@ def settings():
 class Agent:
     """One that runs in a project. With `home` it has its settings and sessions there, as its user can choose."""
 
-    def __init__(self, name, tool, folder, port, home=None):
+    def __init__(self, name, tool, folder, here, home=None, trust=None):
         self.name, self.folder, self.env = name, folder, {}
         usual, variable, moved, sessions = PLACES[name]
         place = HOME / usual
@@ -55,7 +57,9 @@ class Agent:
             place.mkdir(parents=True, exist_ok=True)
         self.sessions = [place / s for s in sessions]
         self.tool = tool
-        self.words = self.point(place, f"http://127.0.0.1:{port}")
+        self.words = self.point(place, here)
+        if name in SEALED and trust:
+            self.env[SEALED[name]] = str(trust)
 
     def point(self, place, here):
         """Its settings for our model, for this project only where it can. Returns the words it needs for that."""

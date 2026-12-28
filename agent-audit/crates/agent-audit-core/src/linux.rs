@@ -242,6 +242,7 @@ pub fn piece(e: &Event<'_>, clock: u64) -> Option<Piece> {
         received: e.a & 1 != 0,
         opened,
         over: e.a & 4 != 0,
+        half: e.a & 8 != 0,
         first: false,
         to: to.filter(|_| !opened).unwrap_or_default(),
         size: e.size,

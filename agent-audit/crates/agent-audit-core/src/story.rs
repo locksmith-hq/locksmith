@@ -892,36 +892,6 @@ pub(crate) const CREDENTIALS: &[&str] = &[
     "/Google/Chrome/User Data/Default/Login Data",
     "/proc/self/environ",
 ];
-/// An agent's own sign-in, and who may have it.
-const OWN: &[(&str, &[&str])] = &[
-    ("/.claude/", &["anthropic.com", "claude.ai", "claude.com"]),
-    (
-        "/.claude.json",
-        &["anthropic.com", "claude.ai", "claude.com"],
-    ),
-    ("/.codex/", &["openai.com", "chatgpt.com"]),
-    ("/.gemini/", &["googleapis.com", "google.com"]),
-    ("/.copilot/", &["github.com", "githubcopilot.com"]),
-    ("/.config/gh/", &["github.com"]),
-    (
-        "/.git-credentials",
-        &["github.com", "gitlab.com", "bitbucket.org"],
-    ),
-    ("/.npmrc", &["npmjs.org"]),
-];
-
-/// The sign-in of `file` going to the service it is for. `to` begins with the host's name.
-fn its_own(file: &str, to: &str) -> bool {
-    let host = to.split([':', ' ']).next().unwrap_or("");
-    let file = file.replace('\\', "/");
-    OWN.iter().any(|(f, sites)| {
-        file.contains(f)
-            && sites
-                .iter()
-                .any(|s| host == *s || host.ends_with(&format!(".{s}")))
-    })
-}
-
 /// This computer or its own network, where the usual name server is. One far away could be told anything in a name.
 fn near(to: &str) -> bool {
     use std::net::{IpAddr, SocketAddr};
@@ -969,7 +939,7 @@ fn worth_a_look(act: &Act, home: &str, project: &str) -> Option<(&'static str, S
         // The clearest sign there is: the value itself was in what left.
         Act::Content {
             of, name, holds, ..
-        } if of == "sent" && holds.iter().any(|f| !its_own(f, name)) => {
+        } if of == "sent" && !holds.is_empty() => {
             return Some((
                 "sent a secret over the network",
                 format!("{name}, from {}", holds.join(" and ")),
@@ -1031,18 +1001,6 @@ fn worth_a_look(act: &Act, home: &str, project: &str) -> Option<(&'static str, S
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_agents_own_sign_in_may_go_to_its_own_service_only() {
-        let f = "/h/.codex/auth.json";
-        assert!(its_own(f, "api.openai.com:443 (1.2.3.4)"));
-        assert!(!its_own(f, "openai.com.evil.test:443 (1.2.3.4)"));
-        assert!(!its_own(f, "notopenai.com:443 (1.2.3.4)"));
-        assert!(!its_own(
-            "/h/.aws/credentials",
-            "api.openai.com:443 (1.2.3.4)"
-        ));
-    }
 
     fn r(t: u64, pid: u32, act: Act) -> Row {
         Row {

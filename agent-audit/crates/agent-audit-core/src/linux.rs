@@ -100,6 +100,8 @@ pub struct Mounts {
     by: HashMap<u32, Vec<(String, String)>>,
     layered: bool,
     hidden: HashSet<u32>,
+    /// Only some processes see these.
+    theirs: HashSet<u32>,
 }
 
 impl Mounts {
@@ -114,7 +116,10 @@ impl Mounts {
     pub fn seen_by(&mut self, text: &str, dev: u32) {
         let mut theirs = Self::read(text);
         match theirs.by.remove(&dev) {
-            Some(v) => _ = self.by.insert(dev, v),
+            Some(v) => {
+                self.by.insert(dev, v);
+                self.theirs.insert(dev);
+            }
             // The process itself has no such mount: it is the inside of a layered one.
             None if theirs.layered => _ = self.hidden.insert(dev),
             None => {}
@@ -143,6 +148,11 @@ impl Mounts {
 
     pub fn knows(&self, dev: u32) -> bool {
         self.by.contains_key(&dev) || self.hidden.contains(&dev)
+    }
+
+    /// Whether a path on this device is only good for the process that named it. The same name is another file here.
+    pub fn elsewhere(&self, dev: u32) -> bool {
+        dev != 0 && (self.theirs.contains(&dev) || !self.by.contains_key(&dev))
     }
 
     /// The path of a file. `raw` holds the names from the file up to the top of its file system, each ended by a zero.

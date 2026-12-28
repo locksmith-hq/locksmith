@@ -2,7 +2,7 @@
 //! they happened, keeps those of agents, and writes them down.
 use crate::Fail;
 use crate::hook::now;
-use crate::record::{Sink, What};
+use crate::record::{Origin, Sink, What};
 use agent_audit_core::Act;
 use agent_audit_core::agents::Agents;
 use agent_audit_core::follow::{Follow, Out};
@@ -17,7 +17,10 @@ pub enum News {
     /// Time, process, its parent (0 when not known), and what it did.
     Did(u64, u32, u32, Act),
     /// The first packet of a connection, or an answer to a name lookup.
-    #[cfg_attr(windows, expect(dead_code, reason = "macOS shows packets"))]
+    #[cfg_attr(
+        all(windows, not(test)),
+        expect(dead_code, reason = "macOS shows packets")
+    )]
     Data(Piece),
     /// A name a program looked up, and its address.
     #[cfg_attr(
@@ -25,6 +28,8 @@ pub enum News {
         expect(dead_code, reason = "Windows says both")
     )]
     Name(String, IpAddr),
+    /// Time, process, and where and by whom it was started.
+    Began(u64, u32, Origin),
     /// This many events were lost.
     Lost(u64),
     /// The source ended, so the recording would go on with a hole.
@@ -100,6 +105,7 @@ pub fn record(
             Ok(News::Data(p)) if p.root == 0 && p.received => sink.piece(p),
             Ok(News::Data(p)) => pieces.push(p),
             Ok(News::Name(name, ip)) => sink.learn(&name, ip),
+            Ok(News::Began(t, pid, from)) => sink.began(t, pid, from),
             Ok(News::Lost(lost)) => sink.gap(lost),
             Ok(News::Broken(why)) => return Err(why.into()),
             Err(RecvTimeoutError::Timeout) => {}
@@ -111,9 +117,13 @@ pub fn record(
         let stop = (p.stop)();
         if stop {
             for x in news.try_iter() {
-                if let News::Did(t, pid, ppid, act) = x {
-                    n += 1;
-                    waiting.insert((t, n), (pid, ppid, act));
+                match x {
+                    News::Did(t, pid, ppid, act) => {
+                        n += 1;
+                        waiting.insert((t, n), (pid, ppid, act));
+                    }
+                    News::Began(t, pid, from) => sink.began(t, pid, from),
+                    _ => {}
                 }
             }
         }
@@ -138,7 +148,11 @@ pub fn record(
                 },
                 act => act,
             };
+            let ended = matches!(act, Act::End { .. });
             put(f.see(t, pid, ppid, act), sink);
+            if ended {
+                sink.ended(t, pid);
+            }
         }
         if looked.elapsed() > late.max(Duration::from_secs(5)) {
             // Missing twice in a row: its end is not only late, it was lost.
@@ -251,6 +265,56 @@ mod tests {
                 "summary"
             ]
         );
+    }
+
+    #[test]
+    fn an_agent_that_is_over_before_anybody_looked_still_has_its_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut s, (tx, rx), t) = (
+            Sink::new(d.path().into(), crate::record::Keep::default()),
+            channel(),
+            now(),
+        );
+        // No program has this number now.
+        let pid = 4_000_000_001;
+        let began = |after, folder: &str| {
+            let from = Origin {
+                folder: Some(folder.into()),
+                whose: None,
+            };
+            tx.send(News::Began(t + after, pid, from)).unwrap();
+        };
+        let did = |after, act| tx.send(News::Did(t + after, pid, 0, act)).unwrap();
+        // The second one got the number of the first one.
+        for (from, folder) in [(1, "/work/shop"), (10, "/work/other")] {
+            let args = vec!["codex".into()];
+            began(from, folder);
+            did(
+                from,
+                Act::Program {
+                    path: "/x/codex".into(),
+                },
+            );
+            did(from, Act::Args { args });
+            did(from + 5, Act::End { code: 0, signal: 0 });
+        }
+        record(
+            What::Every,
+            Agents::new(&[]),
+            &mut s,
+            &rx,
+            &platform(|| true),
+        )
+        .unwrap();
+        let folders: Vec<_> = s
+            .done
+            .iter()
+            .map(|f| match &load(&f.0).unwrap().rows[0].act {
+                Act::Recording { folder, .. } => folder.clone(),
+                a => panic!("{a:?}"),
+            })
+            .collect();
+        assert_eq!(folders, ["/work/shop", "/work/other"]);
     }
 
     #[test]

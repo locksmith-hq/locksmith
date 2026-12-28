@@ -162,7 +162,9 @@ impl Server {
             // A server that answers early closes it; what it answered says more than this error.
             let _ = to.write_all(b);
         }
-        let out = child.wait_with_output()?;
+        let mut out = child.wait_with_output()?;
+        // The answer to `enrol` is this computer's token.
+        let answer = Zeroizing::new(std::mem::take(&mut out.stdout));
         if !out.status.success() {
             let said = String::from_utf8_lossy(&out.stderr);
             return Err(match said.trim() {
@@ -170,7 +172,7 @@ impl Server {
                 s => s.into(),
             });
         }
-        let text = String::from_utf8_lossy(&out.stdout);
+        let text = String::from_utf8_lossy(&answer);
         let (answer, code) = text.rsplit_once('\n').ok_or("no answer")?;
         Ok((code.parse()?, answer.to_owned()))
     }
@@ -1547,8 +1549,6 @@ mod tests {
         assert!(ours.ends_with("answered 403"), "{ours}");
     }
 
-    /// Through the real `curl`: what arrives, and that the token is on no command line.
-    #[cfg(unix)]
     /// Answers one request, and says whether it had something with it.
     fn one(listener: &std::net::TcpListener, fake: &mut Fake) -> bool {
         let (mut c, _) = listener.accept().unwrap();

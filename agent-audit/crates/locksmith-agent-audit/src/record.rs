@@ -8,11 +8,12 @@ use agent_audit_core::secret::{Program, agent_signs_in_with, asked_for, is_secre
 use agent_audit_core::store::{Private, Writer, in_use};
 use agent_audit_core::wire::{Piece, Wire};
 use agent_audit_core::{Act, Row};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use time::OffsetDateTime;
+use zeroize::Zeroizing;
 
 /// Who asked for administrator rights through `sudo`.
 #[cfg(unix)]
@@ -121,6 +122,10 @@ struct Open {
     /// Calls to read a secret that nothing came of yet.
     asked: Vec<Asked>,
     agent: String,
+    /// Who sees the recording. Nothing is read from files when that is not known.
+    whose: Option<safe::Account>,
+    /// Where the agent was started.
+    folder: PathBuf,
     began: u64,
     /// The last tool call of each hook that is in the recording: a file that is saved twice says it twice.
     told: HashMap<u32, u64>,
@@ -239,13 +244,13 @@ impl Guarded {
 /// So many are remembered of one agent.
 const REMEMBERED: usize = 10_000;
 
-/// The account a program runs as; empty when the system does not say.
-fn user_of(pid: u32) -> String {
+/// The name of the account; empty when the system does not say.
+fn user_of(whose: Option<&safe::Account>) -> String {
     #[cfg(unix)]
-    return crate::platform::user_of(pid).unwrap_or_default();
+    return whose.map(safe::Account::name).unwrap_or_default();
     #[cfg(windows)]
     {
-        let _ = pid;
+        let _ = whose;
         String::new()
     }
 }
@@ -257,14 +262,25 @@ fn folder_of(pid: u32) -> String {
     #[cfg(target_os = "macos")]
     let folder = crate::platform::folder_of(pid);
     #[cfg(windows)]
-    let folder: Option<PathBuf> = {
-        let _ = pid;
-        None
-    };
-    // An app that was opened from the desktop is in "/", which is no project.
-    folder
-        .filter(|f| f.parent().is_some())
-        .map_or_else(String::new, |f| f.to_string_lossy().into_owned())
+    let folder = crate::platform::folder_of(pid);
+    folder.map_or_else(String::new, project)
+}
+
+/// An app that was opened from the desktop is in "/", which is no project.
+fn project(folder: PathBuf) -> String {
+    if folder.parent().is_none() {
+        return String::new();
+    }
+    folder.to_string_lossy().into_owned()
+}
+
+/// Where a program was started and by whom, when the system told that with its start. An agent can be over before its first
+/// event is handled on a busy computer, and then there is nothing left to ask.
+#[derive(Default)]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub struct Origin {
+    pub folder: Option<PathBuf>,
+    pub whose: Option<safe::Account>,
 }
 
 /// The open recordings.
@@ -275,6 +291,10 @@ pub struct Sink {
     keep: Keep,
     /// When old recordings were last looked for.
     tidied: u64,
+    /// The next row names a file that only its own process has under that name.
+    pub there: bool,
+    /// By process and the time it started.
+    origins: BTreeMap<(u32, u64), Origin>,
     /// Files that were saved and renamed before they could be looked at.
     missed: HashSet<(u32, String)>,
     /// Files that a program was refused, until it is known by whom.
@@ -302,11 +322,35 @@ impl Sink {
             folder,
             open: HashMap::new(),
             wire: Wire::default(),
+            there: false,
+            origins: BTreeMap::new(),
             missed: HashSet::new(),
             done: vec![],
             ending: vec![],
             full: false,
             failed: None,
+        }
+    }
+
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub fn began(&mut self, t: u64, pid: u32, from: Origin) {
+        // Only when many ends were lost.
+        if self.origins.len() > REMEMBERED {
+            self.origins.clear();
+        }
+        self.origins.insert((pid, t), from);
+    }
+
+    /// The system may give the number to another program from now on, or did so already.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub fn ended(&mut self, t: u64, pid: u32) {
+        let of: Vec<_> = self
+            .origins
+            .range((pid, 0)..=(pid, t))
+            .map(|o| *o.0)
+            .collect();
+        for o in of {
+            self.origins.remove(&o);
         }
     }
 
@@ -334,6 +378,11 @@ impl Sink {
             // The same agent a second time in one second: see `again`.
             return self.begin(root, agent, t + 1_000_000_000);
         }
+        let from = self.origins.range((root, 0)..=(root, t)).next_back();
+        let (folder, whose) =
+            from.map_or((None, None), |(_, o)| (o.folder.clone(), o.whose.clone()));
+        let folder = folder.map_or_else(|| folder_of(root), project);
+        let whose = whose.or_else(|| safe::Account::of(root));
         match Writer::create(&path) {
             Ok(w) => {
                 let contents = Contents::default();
@@ -347,6 +396,8 @@ impl Sink {
                         secrets: HashSet::new(),
                         asked: vec![],
                         agent: agent.into(),
+                        whose: whose.clone(),
+                        folder: folder.clone().into(),
                         began: t,
                         told: HashMap::new(),
                     },
@@ -355,8 +406,9 @@ impl Sink {
                     agent: agent.into(),
                     platform: std::env::consts::OS.into(),
                     version: env!("CARGO_PKG_VERSION").into(),
-                    folder: folder_of(root),
-                    user: user_of(root),
+                    folder,
+                    // The same account whose rights files are read with: it is who may see the recording.
+                    user: user_of(whose.as_ref()),
                 };
                 self.row(
                     root,
@@ -408,7 +460,9 @@ impl Sink {
             self.put(root, r);
         }
         let calls = match &row_path {
-            Some(p) => calls(Path::new(p), pid, t),
+            Some(p) => self
+                .reads(root, pid, Path::new(p))
+                .map_or_else(Vec::new, |f| calls(f, pid, t)),
             None => vec![],
         };
         if let Some(act) = held {
@@ -505,7 +559,7 @@ impl Sink {
             } => {
                 for path in asked_for(tool, asks) {
                     // Relative names start in the agent's folder, as far as anybody can say.
-                    let full = Path::new(&folder_of(root)).join(path);
+                    let full = o.folder.join(path);
                     // Asking for one that is not there is no try to read a secret.
                     if o.asked.len() < 100 && full.symlink_metadata().is_ok() {
                         o.asked.push(Asked {
@@ -648,6 +702,12 @@ impl Sink {
         }
     }
 
+    /// A file that a program of this agent named, when the account that sees the recording may read it.
+    fn reads(&self, root: u32, pid: u32, path: &Path) -> Option<std::fs::File> {
+        let whose = self.open.get(&root)?.whose.as_ref()?;
+        safe::named_by(pid, path, whose, self.there).ok()
+    }
+
     /// What the file of this row holds now. The recorder opens it a moment after the agent did, so a file that is gone
     /// by then has only its name in the recording.
     fn held(&mut self, root: u32, pid: u32, act: &Act) -> Option<Act> {
@@ -663,7 +723,8 @@ impl Sink {
         if !self.keep.contents || routine(path) {
             return None;
         }
-        let Some((bytes, size)) = beginning(pid, Path::new(path)) else {
+        let file = self.reads(root, pid, Path::new(path));
+        let Some((bytes, size)) = file.as_ref().and_then(beginning) else {
             if of == "saved" && self.missed.len() < 1000 {
                 self.missed.insert((root, path.clone()));
             }
@@ -844,12 +905,13 @@ impl Sink {
                     std::mem::take(&mut o.contents),
                     std::mem::take(&mut o.programs),
                     std::mem::take(&mut o.asked),
+                    o.whose.clone(),
                 )
             });
             self.finish(root, 1);
             self.begin(root, &agent, t);
             if let (Some(o), Some(known)) = (self.open.get_mut(&root), known) {
-                (o.contents, o.programs, o.asked) = known;
+                (o.contents, o.programs, o.asked, o.whose) = known;
             }
         }
     }
@@ -935,15 +997,14 @@ fn is_calls(path: &str) -> bool {
 
 /// The tool calls that this hook just wrote. They go in the recording, which the agent cannot change afterwards, and
 /// from there to the server. A hook is one of the agent's own programs, so it can only speak for its own agent.
-fn calls(path: &Path, pid: u32, t: u64) -> Vec<Row> {
+fn calls(mut f: std::fs::File, pid: u32, t: u64) -> Vec<Row> {
     use std::io::{Seek, SeekFrom};
-    let read = || -> std::io::Result<Vec<u8>> {
-        let mut f = safe::named_by(pid, path)?;
+    let mut read = || -> std::io::Result<Zeroizing<Vec<u8>>> {
         // Other hooks of the same agent write there too, so not only the last line.
         let from = f.metadata()?.len().saturating_sub(4 * LOOK as u64);
         f.seek(SeekFrom::Start(from))?;
-        let mut b = Vec::new();
-        f.take(4 * LOOK as u64).read_to_end(&mut b)?;
+        let mut b = Zeroizing::new(Vec::with_capacity(4 * LOOK + 64));
+        (&f).take(4 * LOOK as u64).read_to_end(&mut b)?;
         Ok(b)
     };
     let near = |r: &Row| r.pid == pid && r.t.abs_diff(t) < 60_000_000_000;
@@ -966,10 +1027,10 @@ fn calls(path: &Path, pid: u32, t: u64) -> Vec<Row> {
 }
 
 /// The beginning of an ordinary file, and its whole size.
-fn beginning(pid: u32, path: &Path) -> Option<(Vec<u8>, u64)> {
-    let f = safe::named_by(pid, path).ok()?;
+fn beginning(f: &std::fs::File) -> Option<(Zeroizing<Vec<u8>>, u64)> {
     let size = f.metadata().ok()?.len();
-    let mut b = Vec::new();
+    // With room for all of it, so that no copy is left behind when it grows.
+    let mut b = Zeroizing::new(Vec::with_capacity(LOOK + 64));
     f.take(LOOK as u64).read_to_end(&mut b).ok()?;
     Some((b, size))
 }
@@ -1089,7 +1150,7 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
     let folder = place.prepare()?;
     let _only = only_one(&folder)?;
     let own = std::env::current_exe().and_then(|p| p.canonicalize());
-    if let Err(e) = own.and_then(|p| safe::named_by(std::process::id(), &p)) {
+    if let Err(e) = own.and_then(|p| safe::named_by(std::process::id(), &p, &safe::ADMIN, false)) {
         eprintln!("What files and encrypted requests hold is not recorded: {e}");
     }
     let sending = send::start(folder.clone(), true);
@@ -1412,7 +1473,7 @@ mod tests {
             if contents {
                 let text = std::fs::read_to_string(&s.done[0].0).unwrap();
                 assert!(!text.contains("monkey"), "{text}");
-                assert!(text.contains("# mine") && text.contains("site.test:80 (192.0.2.1)"));
+                assert!(!text.contains("# mine") && text.contains("site.test:80 (192.0.2.1)"));
                 let story = agent_audit_core::story::Story::new(l.rows.clone());
                 let f = story.findings("/nohome", "/noproject");
                 assert!(
@@ -1719,8 +1780,9 @@ mod tests {
         let mut c = std::process::Command::new("sleep");
         let mut agent = c.arg("60").current_dir(&project).spawn().unwrap();
         assert_eq!(folder_of(agent.id()), project.to_string_lossy());
-        assert_eq!(user_of(agent.id()), user_of(std::process::id()));
-        assert!(!user_of(agent.id()).is_empty() && user_of(u32::MAX).is_empty());
+        let user = |pid| user_of(safe::Account::of(pid).as_ref());
+        assert_eq!(user(agent.id()), user(std::process::id()));
+        assert!(!user(agent.id()).is_empty() && user(u32::MAX).is_empty());
         agent.kill().unwrap();
         agent.wait().unwrap();
         // One that is gone, and one in no folder of its own.

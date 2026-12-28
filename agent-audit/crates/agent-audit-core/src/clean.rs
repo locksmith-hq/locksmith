@@ -2,8 +2,16 @@
 use crate::row::Act;
 use ls_redact::shapes::Redactor;
 use regex::{Captures, Regex};
+use std::borrow::Cow;
+use zeroize::Zeroize;
 
 pub(crate) const GONE: &str = "[REDACTED]";
+
+pub(crate) fn wipe(s: Cow<'_, str>) {
+    if let Cow::Owned(mut s) = s {
+        s.zeroize();
+    }
+}
 
 pub struct Cleaner {
     shapes: Redactor,
@@ -41,18 +49,23 @@ impl Cleaner {
 
     /// Free text: a command, a path, a web address.
     pub fn text(&self, s: &str) -> String {
-        let s = self.login.replace_all(s, |c: &Captures<'_>| {
+        let login = self.login.replace_all(s, |c: &Captures<'_>| {
             format!("{}{}{}{}{GONE}", &c[1], &c[2], &c[3], &c[4])
         });
-        let s = self.flag.replace_all(&s, |c: &Captures<'_>| {
+        let flag = self.flag.replace_all(&login, |c: &Captures<'_>| {
             if self.secret_flag(&c[1]) {
                 format!("{}{}{GONE}", &c[1], &c[2])
             } else {
                 c[0].to_owned()
             }
         });
-        let s = self.ours.replace_all(&s, GONE);
-        self.shapes.scrub(&s).into_owned()
+        let ours = self.ours.replace_all(&flag, GONE);
+        let clean = self.shapes.scrub(&ours).into_owned();
+        // What a later step took out is still in the text of an earlier one.
+        wipe(ours);
+        wipe(flag);
+        wipe(login);
+        clean
     }
 
     /// The arguments of a program. A flag's value goes when the flag's name says it is a secret.

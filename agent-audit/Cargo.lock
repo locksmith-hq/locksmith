@@ -23,6 +23,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "time",
+ "zeroize",
 ]
 
 [[package]]

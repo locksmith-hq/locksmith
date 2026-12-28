@@ -10,4 +10,5 @@ cd "$work"
 echo KEY=1 >act25.env
 "$recorder" run --to "$(cygpath -w "$work/kept")" -- ./agentbin.exe
 "$recorder" check --to "$(cygpath -w "$work/kept")"
-python -I "$here/score.py" kept/*.jsonl
+# Windows cuts a very long command, and the rest is only in the program while it runs. This one ends at once.
+python -I "$here/score.py" kept/*.jsonl "end of a long argument"

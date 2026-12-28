@@ -1,7 +1,7 @@
 //! Windows: its own event tracing reports the whole computer to an administrator. Programs come from the kernel's
 //! logger, which has the command line; files, the network, names and the registry come from the newer providers.
 use crate::Fail;
-use crate::record::{Sink, What};
+use crate::record::{Origin, Sink, What};
 use crate::whole::{News, Platform};
 use agent_audit_core::Act;
 use agent_audit_core::agents::Agents;
@@ -36,13 +36,14 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{CreateDirectoryW, QueryDosDeviceW};
 use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::Etw::{
     CONTROLTRACE_HANDLE, ControlTraceW, EVENT_TRACE_CONTROL, EVENT_TRACE_CONTROL_FLUSH,
     EVENT_TRACE_CONTROL_QUERY, EVENT_TRACE_PROPERTIES,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
 
 const FILES: &str = "edd08927-9cc4-4e65-b970-c2560fb5c289";
@@ -374,6 +375,45 @@ fn whole_command(pid: u32, given: String) -> String {
     }
 }
 
+/// The folder a program works in now, from its own memory: no event of Windows has it.
+pub fn folder_of(pid: u32) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    // What a process with 64 bits starts with (`PEB`, `RTL_USER_PROCESS_PARAMETERS`): the same since Windows 7.
+    const PARAMETERS: u64 = 0x20;
+    const FOLDER: u64 = 0x38;
+    let mut basic = [0u64; 6];
+    let mut n = 0;
+    // SAFETY: the handle is checked and closed, and every call is told the size of the local value it writes to.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let read = |at: u64, to: *mut std::ffi::c_void, size: usize| {
+            ReadProcessMemory(h, at as *const _, to, size, std::ptr::null_mut()) != 0
+        };
+        let mut find = || {
+            let (mut parameters, mut name) = (0u64, [0u64; 2]);
+            // ProcessBasicInformation. The second number is where the `PEB` is.
+            let size = size_of_val(&basic) as u32;
+            if NtQueryInformationProcess(h, 0, basic.as_mut_ptr().cast(), size, &raw mut n) < 0
+                || !read(basic[1] + PARAMETERS, (&raw mut parameters).cast(), 8)
+                || !read(parameters + FOLDER, name.as_mut_ptr().cast(), 16)
+            {
+                return None;
+            }
+            // A length in bytes, and where the text is.
+            let mut text = vec![0u16; (name[0] & 0xffff) as usize / 2];
+            read(name[1], text.as_mut_ptr().cast(), text.len() * 2).then_some(text)
+        };
+        let text = find();
+        CloseHandle(h);
+        let folder = PathBuf::from(std::ffi::OsString::from_wide(&text?));
+        // It ends with `\\`, which only a drive needs.
+        (!folder.as_os_str().is_empty()).then(|| folder.components().collect())
+    }
+}
+
 /// A provider whose events become raw ones, and then rows for the recorder.
 fn listen(
     guid: &str,
@@ -589,6 +629,13 @@ pub fn record(
             let Ok(pid) = p.try_parse::<u32>("ProcessId") else {
                 return;
             };
+            if matches!(r.opcode(), 1 | 3) {
+                let from = Origin {
+                    folder: folder_of(pid),
+                    whose: None,
+                };
+                let _ = to.send(News::Began(unix(r.raw_timestamp()), pid, from));
+            }
             let raw = match r.opcode() {
                 // 3 is a program that already ran when the recorder started.
                 1 | 3 => Raw::ProcessStart {

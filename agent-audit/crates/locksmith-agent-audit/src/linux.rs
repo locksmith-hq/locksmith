@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 pub use unix::name_of;
 pub use unix::{
     asked_to_stop, held, leave_interrupts_to_the_agent, start_held, still_working, stop_when_asked,
-    tell_service, user_of,
+    tell_service, uid_of,
 };
 
 static KERNEL_PART: &[u8] =
@@ -445,7 +445,8 @@ impl Sealing {
             }
             _ => return,
         };
-        let Ok(file) = safe::named_by(pid, Path::new(path)) else {
+        // Nothing in it is written down, only where its functions are, so it is read as an administrator.
+        let Ok(file) = safe::named_by(pid, Path::new(path), &safe::ADMIN, false) else {
             return;
         };
         let Ok(m) = file.metadata() else { return };
@@ -692,6 +693,7 @@ pub fn record(
                             }
                             _ => {}
                         }
+                        sink.there = d.mounts.elsewhere(e.dev);
                         sink.row(root, r);
                         if over {
                             trees.alive.remove(&root);

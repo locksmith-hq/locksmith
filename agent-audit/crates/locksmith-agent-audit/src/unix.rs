@@ -5,16 +5,11 @@ use std::process::{Child, Command, ExitCode};
 
 pub struct Held(Child);
 
-/// The name of the account a program runs as, or its number when it has no name.
-pub fn user_of(pid: u32) -> Option<String> {
-    #[cfg(target_os = "linux")]
-    let uid = {
-        use std::os::unix::fs::MetadataExt;
-        std::fs::metadata(format!("/proc/{pid}")).ok()?.uid()
-    };
-    #[cfg(target_os = "macos")]
-    let uid = crate::platform::uid_of(pid)?;
-    Some(name_of(uid))
+/// The number of the account a program runs as.
+#[cfg(target_os = "linux")]
+pub fn uid_of(pid: u32) -> Option<u32> {
+    let m = std::fs::metadata(format!("/proc/{pid}")).ok()?;
+    Some(std::os::unix::fs::MetadataExt::uid(&m))
 }
 
 /// The name of an account, or its number when it has no name.

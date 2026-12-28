@@ -47,8 +47,20 @@ pub struct Seen {
     pub act: Act,
 }
 
+/// Where a program was started and by whom, as the event of its start says. The program may be gone before anybody can ask.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Began {
+    pub t: u64,
+    pub pid: u32,
+    pub folder: Option<String>,
+    /// The account and its group.
+    pub ids: Option<(u32, u32)>,
+}
+
 #[derive(Default)]
 pub struct Security {
+    /// Of the programs that started since the reader took these.
+    pub began: Vec<Began>,
     next: Option<u64>,
     /// Events macOS says it dropped (a hole in its numbers).
     pub lost: u64,
@@ -75,7 +87,7 @@ impl Security {
         })
     }
 
-    fn read(&self, v: &Value) -> Option<Vec<Seen>> {
+    fn read(&mut self, v: &Value) -> Option<Vec<Seen>> {
         let t = OffsetDateTime::parse(v["time"].as_str()?, &Rfc3339)
             .ok()?
             .unix_timestamp_nanos() as u64;
@@ -111,6 +123,13 @@ impl Security {
                     .iter()
                     .filter_map(|a| a.as_str().map(str::to_owned))
                     .collect();
+                let id = |name: &str| Some(e["target"]["audit_token"][name].as_u64()? as u32);
+                self.began.push(Began {
+                    t,
+                    pid,
+                    folder: file(&e["cwd"]),
+                    ids: id("euid").zip(id("egid")),
+                });
                 vec![Act::Program { path }, Act::Args { args }]
             }
             "exit" => {
@@ -494,6 +513,34 @@ mod tests {
                 Act::Args {
                     args: vec!["node".into(), "/x/codex".into()]
                 }
+            ]
+        );
+    }
+
+    #[test]
+    fn a_start_says_in_which_folder_and_by_whom() {
+        let mut s = Security::default();
+        let start = |more: Value| {
+            let mut e = json!({"args": [], "target": {"executable": file("/bin/x", REG), "audit_token": more}});
+            e["cwd"] = file("/Users/me/shop", 0o40755);
+            json!({"exec": e})
+        };
+        // `sudo` runs as root, whoever called it.
+        s.line(&msg(
+            1,
+            start(json!({"pid": 40, "ruid": 501, "euid": 0, "egid": 20})),
+        ));
+        s.line(&msg(2, start(json!({"pid": 40}))));
+        let got: Vec<_> = s
+            .began
+            .iter()
+            .map(|b| (b.pid, b.folder.as_deref(), b.ids))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (40, Some("/Users/me/shop"), Some((0, 20))),
+                (40, Some("/Users/me/shop"), None)
             ]
         );
     }

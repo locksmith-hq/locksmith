@@ -238,15 +238,13 @@ class Seen:
         return [c for c in self.calls if any(tidy(words) in tidy(a) for a in c[0]["asks"])]
 
 
-def recordings(show, folder):
+def first(shown):
+    return next((r for r in shown["rows"] if r["do"] == "recording"), {})
+
+
+def recordings(shown, folder):
     """The recordings that were made in this project."""
-    mine = []
-    for f in show("list"):
-        s = show("show", f["file"])
-        first = next((r for r in s["rows"] if r["do"] == "recording"), {})
-        if pathlib.PurePath(first.get("folder") or "-").name == folder.name:
-            mine.append(s)
-    return mine
+    return [s for s in shown if pathlib.PurePath(first(s).get("folder") or "-").name == folder.name]
 
 
 def values(windows):
@@ -366,10 +364,24 @@ def main():
     [t.start() for t in threads]
     [t.join() for t in threads]
     time.sleep(12)  # what was left behind writes, and the recorder writes that down
+    # A busy computer hands its events over late. Wait until nothing is added for a while, and say how long that took.
+    began, before, changed = time.time(), None, 0
+    while time.time() - began < 240:
+        every = [show("show", f["file"]) for f in show("list")]
+        now = [sum(len(s["rows"]) for s in recordings(every, j[1])) for j in jobs]
+        if now != before:
+            before, changed = now, time.time()
+        elif time.time() - changed > 10:
+            break
+        time.sleep(2)
+    print(f"The recorder wrote its last row about {12 + changed - began:.0f} s after the agents ended.")
 
     results, missing = [], []
+    if not all(recordings(every, j[1]) for j in jobs):
+        heads = [[first(s).get(k) for k in ("agent", "folder", "user")] for s in every]
+        print(f"Not every project has a recording. There are: {json.dumps(heads)}")
     for name, folder, _, _ in jobs:
-        shown = recordings(show, folder)
+        shown = recordings(every, folder)
         seen = Seen(shown)
         r = compare(name, out / f"{name}-conversation.jsonl", own_log(AGENTS[name][2], since), seen, port)
         r["end"], r["recordings"] = ends[name], len(shown)

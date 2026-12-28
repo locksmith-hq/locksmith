@@ -98,6 +98,7 @@ if '"platform":"windows"' in text:
 missed = [name for name, kind, what in WANTED if not any(k == kind and re.search(what, t) for k, t in rows)]
 leaked = "ghp_FAKE" in text
 print(f"{len(WANTED) - len(missed)} of {len(WANTED)} actions seen, {len(rows)} rows, token kept: {leaked}")
+limits = sys.argv[2:]
 for name in missed:
-    print(f"missed: {name}")
-sys.exit(bool(missed or leaked))
+    print(f"missed{', a known limit' if name in limits else ''}: {name}")
+sys.exit(bool(set(missed) - set(limits) or leaked))

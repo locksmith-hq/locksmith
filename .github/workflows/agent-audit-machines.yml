@@ -81,3 +81,9 @@ jobs:
       - if: ${{ !cancelled() }}
         run: cargo test --workspace --locked
         working-directory: agent-audit
+      # Reading with the rights of another account needs an administrator. On Linux check.sh runs all tests as one.
+      - if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER="sudo -E" CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="sudo -E"
+          cargo test --locked -p locksmith-agent-audit --lib safe::
+        working-directory: agent-audit

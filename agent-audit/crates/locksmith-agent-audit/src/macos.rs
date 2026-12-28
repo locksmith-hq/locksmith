@@ -3,7 +3,8 @@
 //! and Full Disk Access.
 use crate::Fail;
 use crate::hook::now;
-use crate::record::{Sink, What};
+use crate::record::{Origin, Sink, What};
+use crate::safe::Account;
 use crate::whole::{News, Platform};
 #[path = "unix.rs"]
 mod unix;
@@ -19,7 +20,7 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 pub use unix::name_of;
-pub use unix::{held, leave_interrupts_to_the_agent, start_held, user_of};
+pub use unix::{held, leave_interrupts_to_the_agent, start_held};
 
 /// A tool that is stopped when the recorder ends.
 struct Tool(Child);
@@ -193,7 +194,18 @@ pub fn record(
     std::thread::spawn(move || {
         let (mut s, mut holes) = (Security::default(), 0);
         for l in std::iter::once(first).chain(lines.lines().map_while(Result::ok)) {
-            for e in s.line(l.trim_end()) {
+            let seen = s.line(l.trim_end());
+            for b in std::mem::take(&mut s.began) {
+                let from = Origin {
+                    folder: b.folder.map(Into::into),
+                    whose: b.ids.map(|(uid, gid)| Account::new(uid, gid)),
+                };
+                // Before what the program did.
+                if tell.send(News::Began(b.t, b.pid, from)).is_err() {
+                    return;
+                }
+            }
+            for e in seen {
                 if matches!(e.act, Act::End { .. })
                     && let Ok(mut p) = packets.lock()
                 {
@@ -223,8 +235,8 @@ pub fn record(
     crate::whole::record(what, agents.clone(), sink, &news, &p)
 }
 
-/// The number of the account a process runs as.
-pub fn uid_of(pid: u32) -> Option<u32> {
+/// The number of the account a process runs as, and the one of its group.
+pub fn ids_of(pid: u32) -> Option<(u32, u32)> {
     let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
     // SAFETY: a struct of numbers and characters, for which zero is a value.
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
@@ -238,7 +250,7 @@ pub fn uid_of(pid: u32) -> Option<u32> {
             size,
         )
     };
-    (got == size).then_some(info.pbi_uid)
+    (got == size).then_some((info.pbi_uid, info.pbi_gid))
 }
 
 /// The folder a program works in now.

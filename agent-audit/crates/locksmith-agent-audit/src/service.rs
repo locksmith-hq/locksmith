@@ -31,11 +31,11 @@ pub const NO_NETWORK: &str = "PrivateNetwork=yes\n";
 /// Where the app asks for recordings (`local.rs`). Everybody may enter it.
 const RUNTIME: &str = "RuntimeDirectory=locksmith-agent-audit\nRuntimeDirectoryMode=0755\n";
 
-/// Of an administrator's rights, only: load the kernel program, look into other programs, read their files, and stop its
-/// own `curl`. Without `PrivateTmp`, because agents write in `/tmp` too. Without `RestrictSUIDSGID`: it refuses every
+/// Of an administrator's rights, only: load the kernel program, look into other programs, read their files with the rights of
+/// the account that sees the recording, and stop its own `curl`. Without `PrivateTmp`, because agents write in `/tmp` too. Without `RestrictSUIDSGID`: it refuses every
 /// `openat2`, which is how the file of an agent is opened safely. The last to go when memory runs out.
 pub const LEAST: &str = "NoNewPrivileges=yes
-CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SYS_RESOURCE
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH CAP_SYS_RESOURCE CAP_SETUID CAP_SETGID
 PrivateDevices=yes
 ProtectClock=yes
 ProtectControlGroups=yes
@@ -240,6 +240,16 @@ fn unit(program: &Path, options: &[String]) -> String {
 /// The settings of a service from before the app could ask for recordings.
 fn with_runtime(unit: &str) -> String {
     const AFTER: &str = "StateDirectoryMode=0700\n";
+    let rights = |of: &'static str| of.lines().find(|l| l.starts_with("CapabilityBoundingSet="));
+    let now = rights(LEAST).unwrap_or_default();
+    let unit: String = unit
+        .split_inclusive('\n')
+        .map(|l| match l.strip_suffix('\n') {
+            Some(was) if was.starts_with("CapabilityBoundingSet=") => format!("{now}\n"),
+            _ => l.into(),
+        })
+        .collect();
+    let unit = unit.as_str();
     if unit.contains(RUNTIME) {
         return unit.into();
     }
@@ -449,6 +459,8 @@ fn install_with(place: &crate::place::Place, options: &[String]) -> Result<(), F
         &p.file,
         with_network(&p.text, sends || HERE != System::Linux),
     )?;
+    // What an earlier one said is not about this one.
+    let _ = std::fs::remove_file(SAYS);
     p.start.iter().try_for_each(|l| call(l))?;
     if HERE == System::MacOs {
         println!(
@@ -531,12 +543,13 @@ pub fn update(more: &dyn Beside) -> Result<(), Fail> {
     let now = with_runtime(&moved(&was, &program(HERE)));
     if now != was {
         std::fs::write(&p.file, now)?;
-        // The agents call it by its place too.
-        crate::hook::for_everyone(Path::new("/"));
-        #[cfg(unix)]
-        crate::hook::for_each_person(&program(HERE));
         let _ = std::fs::remove_file(FORMER);
     }
+    // The agents call it by its place too, and a new version may set them up in another way.
+    crate::hook::for_everyone(Path::new("/"));
+    #[cfg(unix)]
+    crate::hook::for_each_person(&program(HERE));
+    let _ = std::fs::remove_file(SAYS);
     p.start.iter().try_for_each(|l| call(l))?;
     more.updated()?;
     println!("Updated to {}.", env!("CARGO_PKG_VERSION"));
@@ -711,7 +724,11 @@ mod tests {
     #[test]
     fn an_update_lets_the_app_ask_a_recorder_from_before() {
         let unit = plan(System::Linux, &[]).text;
-        let before = unit.replace(RUNTIME, "");
+        // It could not read files with the rights of another account either.
+        let before = unit
+            .replace(RUNTIME, "")
+            .replace(" CAP_SETUID CAP_SETGID", "");
+        assert!(before.contains("CAP_SYS_RESOURCE\n"));
         assert!(before != unit && with_runtime(&before) == unit);
         assert_eq!(with_runtime(&unit), unit);
         let mac = plan(System::MacOs, &[]).text;

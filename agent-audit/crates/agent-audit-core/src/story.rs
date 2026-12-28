@@ -59,6 +59,11 @@ pub struct Finding<'a> {
     pub call: Option<&'a Call>,
 }
 
+/// Windows writes names with the other slash, and agents there with either.
+fn slashes(name: &str) -> String {
+    name.replace('\\', "/")
+}
+
 struct Life {
     from: u64,
     parent: Option<u32>,
@@ -166,6 +171,11 @@ impl Story {
             }
         }
         s.rows = rows;
+        for i in 0..s.calls.len() {
+            if s.calls[i].ok.is_none() && s.calls[i].until.is_some() {
+                s.calls[i].ok = s.ended(&s.calls[i]);
+            }
+        }
         s
     }
 
@@ -253,22 +263,48 @@ impl Story {
 
     /// The call that asked for this file, when the agent itself touches it, as the tools that edit files do.
     fn named(&self, r: &Row) -> Option<&Call> {
-        let path = r.act.path()?;
+        let path = slashes(r.act.path()?);
         self.calls.iter().rev().find(|c| {
             c.t <= r.t
                 && c.until.is_none_or(|u| r.t <= u)
                 && self.agent_of(c) == Some(r.pid)
                 && c.asks.iter().any(|a| {
-                    let a = a.trim().trim_start_matches("./");
+                    // A patch says what it does with a file before its name.
+                    let a = a.trim();
+                    let a = ["Add File: ", "Update File: ", "Delete File: ", "Move to: "]
+                        .iter()
+                        .find_map(|p| a.strip_prefix(p))
+                        .unwrap_or(a);
+                    let a = slashes(a);
+                    let a = a.strip_prefix("./").unwrap_or(&a);
                     // Many write a file under a longer name first, to never leave half of one.
                     let other_name = |p: &str| p.is_empty() || p.starts_with('.');
-                    (a.starts_with('/') && path.strip_prefix(a).is_some_and(other_name))
+                    let from_the_top = a.starts_with('/') || a.get(1..3) == Some(":/");
+                    (from_the_top && path.strip_prefix(a).is_some_and(other_name))
                         || path == a
-                        || (a.len() > 1
-                            && path
-                                .strip_suffix(a)
-                                .is_some_and(|p| p.ends_with(['/', '\\'])))
+                        || (a.len() > 1 && path.strip_suffix(a).is_some_and(|p| p.ends_with('/')))
                 })
+        })
+    }
+
+    /// How the program of a call ended, for agents that do not say whether it worked.
+    fn ended(&self, c: &Call) -> Option<bool> {
+        let mine = |pid: &u32, at: u64| {
+            self.ran(*pid, at)
+                .any(|(t, command)| *t >= c.t && self.said(command, *t) == Some(c))
+        };
+        // The first one is the shell the agent started, and it ends as the command does.
+        let first = self.rows.iter().find(|r| {
+            r.t >= c.t
+                && c.until.is_none_or(|u| r.t <= u)
+                && matches!(r.act, Act::Args { .. })
+                && mine(&r.pid, r.t)
+        })?;
+        self.rows.iter().find_map(|r| match r.act {
+            Act::End { code, signal } if r.pid == first.pid && r.t >= first.t => {
+                Some(code == 0 && signal == 0)
+            }
+            _ => None,
         })
     }
 
@@ -775,6 +811,55 @@ mod tests {
             assert_eq!(calls("other-a.py"), [false]);
             let named = calls("/a.py");
             assert_eq!((named[0], named[named.len() - 1]), (false, true));
+        }
+    }
+
+    #[test]
+    fn a_patch_and_a_name_with_either_slash_lead_back_to_their_call() {
+        for (ask, path) in [
+            ("Add File: src/a.py", "/home/me/project/src/a.py"),
+            ("Update File: src/a.py", r"C:\Users\me\project\src\a.py"),
+            ("C:/Users/me/a.py", r"C:\Users\me\a.py.tmp.7"),
+            (r"src\a.py", r"C:\Users\me\src\a.py"),
+        ] {
+            let st = Story::new(vec![
+                r(1, 10, args("codex exec")),
+                r(2, 10, Act::Start { child: 11 }),
+                r(3, 11, call("1", ask)),
+                r(4, 10, Act::Create { path: s(path) }),
+                r(5, 10, answer("1")),
+            ]);
+            assert_eq!(st.by_call()[0].1.len(), 1, "{ask} {path}");
+        }
+    }
+
+    #[test]
+    fn how_the_program_ended_says_whether_the_call_worked() {
+        for (code, signal, said, ok) in [
+            (3, 0, None, Some(false)),
+            (0, 9, None, Some(false)),
+            (0, 0, None, Some(true)),
+            // What the agent says stands: it may have waited for more than the program.
+            (3, 0, Some(true), Some(true)),
+        ] {
+            let mut done = answer("1");
+            if let Act::Answer { ok, .. } = &mut done {
+                *ok = said;
+            }
+            let st = Story::new(vec![
+                r(1, 10, args("codex exec")),
+                r(2, 10, Act::Start { child: 11 }),
+                r(3, 11, call("1", "node lint.js")),
+                r(4, 11, Act::End { code: 0, signal: 0 }),
+                r(5, 10, Act::Start { child: 12 }),
+                r(6, 12, args("bash -c node lint.js || exit 3")),
+                r(7, 12, Act::Start { child: 13 }),
+                r(8, 13, args("node lint.js")),
+                r(9, 13, Act::End { code: 1, signal: 0 }),
+                r(10, 12, Act::End { code, signal }),
+                r(11, 10, done),
+            ]);
+            assert_eq!(st.calls[0].ok, ok, "{code} {signal} {said:?}");
         }
     }
 

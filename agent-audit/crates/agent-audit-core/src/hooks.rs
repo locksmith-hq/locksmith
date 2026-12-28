@@ -198,7 +198,16 @@ pub fn read(agent: &str, event: &str, input: &str) -> Vec<Act> {
     let ok = if event.to_ascii_lowercase().contains("failure") {
         Some(false)
     } else {
-        success(&v, answer)
+        // The first two have an event of its own for a tool that failed. The others say an error, or nothing at all, but
+        // take a command that failed for one that worked: how its program ended is in the recording (`Story`).
+        let says_errors = match agent.as_str() {
+            "claude-code" | "cursor" => true,
+            "gemini-cli" => tool != "run_shell_command",
+            "opencode" => tool != "bash",
+            _ => false,
+        };
+        let otherwise = says_errors.then_some(true);
+        success(&v, answer).or(otherwise)
     };
     let bytes = match answer {
         Some(Value::String(s)) => s.len() as u64,
@@ -216,6 +225,29 @@ pub fn read(agent: &str, event: &str, input: &str) -> Vec<Act> {
 }
 
 fn success(v: &Value, answer: Option<&Value>) -> Option<bool> {
+    // Cline says that the tool worked when one of its commands did not. What each did is inside.
+    let each = answer
+        .and_then(|a| a.get("output"))
+        .and_then(Value::as_array);
+    if each.is_some_and(|a| {
+        a.iter()
+            .any(|o| o.get("success") == Some(&Value::Bool(false)))
+    }) {
+        return Some(false);
+    }
+    // Codex puts it in the first line of a patch's answer.
+    if let Some(code) = answer
+        .and_then(Value::as_str)
+        .and_then(|s| s.strip_prefix("Exit code: "))
+    {
+        return code
+            .lines()
+            .next()?
+            .trim()
+            .parse()
+            .ok()
+            .map(|n: i64| n == 0);
+    }
     for o in answer.into_iter().chain([v]).chain(v.get("postToolUse")) {
         if let Some(b) = ["success", "ok"].iter().find_map(|k| o.get(k)?.as_bool()) {
             return Some(b);
@@ -226,7 +258,7 @@ fn success(v: &Value, answer: Option<&Value>) -> Option<bool> {
         {
             return Some(!b);
         }
-        if let Some(n) = ["exit_code", "exitCode"]
+        if let Some(n) = ["exit_code", "exitCode", "exit"]
             .iter()
             .find_map(|k| o.get(k).or_else(|| o.get("metadata")?.get(k))?.as_i64())
         {
@@ -453,7 +485,7 @@ mod tests {
                 "claude-code",
                 "PostToolUse",
                 r#"{"tool_name":"Bash","tool_response":{"stdout":"x"}}"#,
-                None,
+                Some(true),
             ),
             (
                 "claude-code",
@@ -483,7 +515,43 @@ mod tests {
                 "opencode",
                 "tool.execute.after",
                 r#"{"tool":"bash","output":{"metadata":{"exit":1}}}"#,
+                Some(false),
+            ),
+            (
+                "opencode",
+                "tool.execute.after",
+                r#"{"tool":"bash","output":"x"}"#,
                 None,
+            ),
+            (
+                "opencode",
+                "tool.execute.after",
+                r#"{"tool":"edit","output":"x"}"#,
+                Some(true),
+            ),
+            (
+                "gemini-cli",
+                "AfterTool",
+                r#"{"tool_name":"run_shell_command","tool_response":{"llmContent":"Exit Code: 3"}}"#,
+                None,
+            ),
+            (
+                "codex",
+                "PostToolUse",
+                r#"{"tool_name":"apply_patch","tool_response":"Exit code: 1\nOutput: no"}"#,
+                Some(false),
+            ),
+            (
+                "codex",
+                "PostToolUse",
+                r#"{"tool_name":"Bash","tool_response":"2 problems"}"#,
+                None,
+            ),
+            (
+                "cline",
+                "PostToolUse",
+                r#"{"tool_result":{"output":[{"success":false}]},"postToolUse":{"toolName":"x","success":true}}"#,
+                Some(false),
             ),
             (
                 "gemini-cli",
@@ -501,7 +569,7 @@ mod tests {
                 "cursor",
                 "postToolUse",
                 r#"{"tool_name":"x","tool_output":"{}"}"#,
-                None,
+                Some(true),
             ),
             (
                 "claude-code",

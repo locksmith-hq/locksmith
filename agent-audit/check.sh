@@ -12,6 +12,10 @@ if [ "$(uname)" = Linux ]; then
   done
 fi
 cargo deny --config ../deny.toml check licenses bans sources advisories
+# Tests that only root can do say nothing for anybody else, and the coverage counts them.
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$(uname)" = Linux ]; then
+  export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="sudo -E"
+fi
 out="$(mktemp)"; trap 'rm -f "$out"' EXIT
 cargo llvm-cov --workspace --locked --lcov --output-path "$out"
 python3 -I ../scripts/coverage.py --root "$PWD" --config "$PWD/coverage.toml" "$out"

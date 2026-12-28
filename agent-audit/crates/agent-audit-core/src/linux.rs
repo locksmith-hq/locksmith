@@ -242,6 +242,28 @@ pub enum Out {
     Row(u32, Row),
 }
 
+/// When a program's read of a file was last told. An agent works for hours and reads a file again for another tool call,
+/// which must be seen, but a program that looks at a file all the time must not fill the recording: each time that it is
+/// told, the wait for the next one doubles, up to a minute.
+#[derive(Default)]
+struct Told {
+    last: u64,
+    wait: u64,
+}
+
+impl Told {
+    fn again(&mut self, t: u64) -> bool {
+        const FIRST: u64 = 100_000_000;
+        const LAST: u64 = 60_000_000_000;
+        if self.wait != 0 && t.saturating_sub(self.last) < self.wait {
+            return false;
+        }
+        self.wait = (self.wait * 2).clamp(FIRST, LAST);
+        self.last = t;
+        true
+    }
+}
+
 /// Joins events that belong together: a program's arguments, the two names of a rename, an opened and closed file.
 #[derive(Default)]
 pub struct Decoder {
@@ -252,7 +274,7 @@ pub struct Decoder {
     args: HashMap<u32, (u64, u32, u32, Vec<u8>)>,
     renames: HashMap<u32, Vec<(String, String)>>,
     written: HashSet<(u32, u32, u64)>,
-    read: HashSet<(u32, u32, u64)>,
+    read: HashMap<(u32, u32, u64), Told>,
     /// By thread, for the name that follows.
     folders: HashMap<u32, String>,
     blind: HashSet<u32>,
@@ -382,7 +404,7 @@ impl Decoder {
             }
             Kind::Exec => {
                 let path = path();
-                self.read.retain(|k| k.0 != e.pid);
+                self.read.retain(|k, _| k.0 != e.pid);
                 Act::Program { path }
             }
             Kind::Args => {
@@ -396,7 +418,7 @@ impl Decoder {
                 return out;
             }
             Kind::Exit => {
-                self.read.retain(|k| k.0 != e.pid);
+                self.read.retain(|k, _| k.0 != e.pid);
                 self.written.retain(|k| k.0 != e.pid);
                 let r = self.row(
                     e,
@@ -436,7 +458,7 @@ impl Decoder {
             }
             Kind::Read => {
                 let path = path();
-                if !self.read.insert(file) {
+                if !self.read.entry(file).or_default().again(e.t) {
                     return out;
                 }
                 Act::Read { path }
@@ -483,7 +505,7 @@ impl Decoder {
                 let path = path();
                 if followed {
                     self.linked.insert(e.pid);
-                } else if !self.read.insert(file) {
+                } else if !self.read.entry(file).or_default().again(e.t) {
                     return out;
                 }
                 let act = Act::PickedUp {
@@ -742,6 +764,24 @@ mod tests {
             see(&mut d, ev(Kind::OpenWrite, 5, ROOT, 3, 0, 0, &n)),
             [Act::OpenWrite { path: "/f".into() }]
         );
+    }
+
+    #[test]
+    fn a_file_read_again_is_told_again_but_less_and_less_often() {
+        let mut d = decoder();
+        let n = names("/f");
+        // A tool call each second for a while, and a program that looks at the file ten times a second for an hour.
+        let told = |d: &mut Decoder, every: u64, times: u64| {
+            (0..times)
+                .filter(|i| {
+                    let mut e = ev(Kind::Read, 5, ROOT, 3, 0, 0, &n);
+                    e.0[..8].copy_from_slice(&(i * every).to_ne_bytes());
+                    !see(d, e).is_empty()
+                })
+                .count()
+        };
+        assert_eq!(told(&mut d, 1_000_000_000, 3), 3);
+        assert!((60..80).contains(&told(&mut decoder(), 100_000_000, 36_000)));
     }
 
     #[test]

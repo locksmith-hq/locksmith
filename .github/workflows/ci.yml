@@ -222,7 +222,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
 
-  # Agent Audit (agent-audit/), a Cargo workspace of its own. agent-audit-macos.yml runs it on Macs.
+  # Agent Audit (agent-audit/), a Cargo workspace of its own. agent-audit-machines.yml runs it on whole computers.
   agent-audit:
     needs: changes
     if: needs.changes.outputs.agent_audit == 'true'

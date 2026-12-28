@@ -1138,15 +1138,38 @@ int BPF_PROG(on_call, void *regs, long nr) {
 // For the kernel a function of its own, which it checks once.
 __noinline int path_at(__u64 dentry, __u32 kind, __u32 a) { return path(kind, (struct dentry *)dentry, a); }
 
+// A name can go through a folder the program has open: `/proc/self/fd/10/notes.txt`. Claude Code writes files that way. The
+// folder is asked for now, because by the time the event is read it is closed. Returns where the rest of the name begins.
+static __always_inline __u32 through(const char *name, int *folder) {
+  static const char before[] = "/proc/self/fd/";
+  __u32 fd = 0;
+  for (int i = 0; i < 14; i++)
+    if (name[i] != before[i])
+      return 0;
+  for (int i = 14; i < 21; i++) {
+    if (name[i] == '/' && i > 14) {
+      *folder = fd;
+      return i + 1;
+    }
+    if (name[i] < '0' || name[i] > '9')
+      return 0;
+    fd = fd * 10 + (name[i] - '0');
+  }
+  return 0;
+}
+
 // `v` is what the event says beside the name. With `kernels` the name is in the kernel's memory, not the program's.
 __noinline int name_at(__u32 kind, int folder, __u64 at, __u32 v, bool kernels) {
   __u32 r = root();
   struct event *e;
-  char first = 0;
+  char first[24] = {};
   long n;
-  if (!r || (kernels ? bpf_probe_read_kernel(&first, 1, (void *)at) : bpf_probe_read_user(&first, 1, (void *)at)))
+  if (!r || (kernels ? bpf_probe_read_kernel_str(first, sizeof(first), (void *)at)
+                     : bpf_probe_read_user_str(first, sizeof(first), (void *)at)) < 0)
     return 0;
-  if (first != '/') {
+  n = through(first, &folder);
+  at += n;
+  if (n || first[0] != '/') {
     struct file *f;
     struct dentry *d;
     if (folder == AT_FDCWD)

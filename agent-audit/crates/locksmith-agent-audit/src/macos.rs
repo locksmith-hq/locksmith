@@ -165,7 +165,8 @@ pub fn record(
     }
     if matches!(what, What::Every) {
         unix::stop_when_asked();
-        already_running(running()?, &tell)?;
+        let t = crate::hook::now();
+        already_running(t, running()?, agents, &tell)?;
     }
     std::thread::spawn(move || {
         let (mut s, mut holes) = (Security::default(), 0);

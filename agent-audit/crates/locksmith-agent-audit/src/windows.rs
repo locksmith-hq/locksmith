@@ -917,7 +917,8 @@ pub fn record(
         std::thread::sleep(Duration::from_millis(50));
     }
     if matches!(what, What::Every) {
-        already_running(running()?, &tell)?;
+        let t = crate::hook::now();
+        already_running(t, running()?, agents, &tell)?;
     }
     let sessions = names.clone();
     std::thread::spawn(move || {

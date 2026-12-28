@@ -314,6 +314,35 @@ pub struct Origin {
     pub whose: Option<safe::Account>,
 }
 
+impl Origin {
+    /// Of a program that runs now.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub fn of(pid: u32) -> Self {
+        Self {
+            folder: Some(folder_of(pid).into()),
+            whose: safe::Account::of(pid),
+        }
+    }
+}
+
+/// What only a program that runs can be asked, of one that was there before the recorder.
+#[derive(Default)]
+pub struct Found {
+    /// When it started.
+    born: Option<u64>,
+    /// The files it has open to write to.
+    writes: Vec<String>,
+}
+
+impl Found {
+    pub fn of(pid: u32) -> Self {
+        Self {
+            born: platform::born(pid),
+            writes: platform::writes_to(pid),
+        }
+    }
+}
+
 /// The open recordings.
 pub struct Sink {
     folder: PathBuf,
@@ -612,11 +641,11 @@ impl Sink {
     }
 
     /// A program of this agent ran before the recorder did: the session it has open already was opened unseen.
-    pub fn found(&mut self, root: u32, pid: u32, ppid: u32) {
+    pub fn found(&mut self, root: u32, pid: u32, ppid: u32, it: Found) {
         if pid == root {
-            self.goes_on(root);
+            self.goes_on(root, it.born);
         }
-        for path in crate::platform::writes_to(pid) {
+        for path in it.writes {
             self.keeps(root, (pid, ppid), &path, false);
         }
     }
@@ -624,11 +653,11 @@ impl Sink {
     /// When the recorder was killed, what its system had not handed over yet is lost with it. The tool calls among that are
     /// not: the agent keeps its session, and the hooks their file. So this recording has those that the one before has not,
     /// and all of them when even the agent's start was among what was lost.
-    fn goes_on(&mut self, root: u32) {
-        let Some(o) = self.open.get_mut(&root) else {
+    fn goes_on(&mut self, root: u32, born: Option<u64>) {
+        let (Some(o), Some(born)) = (self.open.get_mut(&root), born) else {
             return;
         };
-        let Some((began, told)) = broken_off(&self.folder, &o.path, root, self.on_since) else {
+        let Some((began, told)) = broken_off(&self.folder, &o.path, born, self.on_since) else {
             return;
         };
         o.since = began / 1_000_000 * 1_000_000;
@@ -1312,10 +1341,9 @@ pub fn is_calls(path: &str) -> bool {
 fn broken_off(
     folder: &Path,
     now: &Path,
-    root: u32,
+    born: u64,
     on_since: Option<u64>,
 ) -> Option<(u64, Vec<Row>)> {
-    let born = crate::platform::born(root)?;
     let none = || on_since.map(|on| (born.max(on), vec![]));
     // They are called after when they began, the agent and its number.
     let of = |p: &Path| Some(p.file_name()?.to_str()?.split_at_checked(17)?.1.to_owned());
@@ -2079,7 +2107,7 @@ mod tests {
 
         let mut s = Sink::new(d.path().into(), Keep::default());
         s.begin(me, "Codex", t + 1_000_000_000);
-        s.found(me, me, 0);
+        s.found(me, me, 0, Found::of(me));
         told(&mut s, 1501, 9);
         s.end(me, 0);
         let l = load(&s.done[0].0).unwrap();
@@ -2097,14 +2125,14 @@ mod tests {
         let first = |s: &Sink| s.open[&me].broken.is_some();
         let mut s = Sink::new(d.path().into(), Keep::default());
         s.begin(me, "Codex", t + 2_000_000_000);
-        s.found(me, me, 0);
+        s.found(me, me, 0, Found::of(me));
         assert!(!first(&s));
         // Even its start was not told before the recorder was killed.
         let (none, on) = (folder(), t - 9_000_000_000);
         let mut s = Sink::new(none.path().into(), Keep::default());
         s.on_since = Some(on);
         s.begin(me, "Codex", t + 1_000_000_000);
-        s.found(me, me, 0);
+        s.found(me, me, 0, Found::of(me));
         assert!(first(&s) && s.open[&me].since >= on / 1_000_000 * 1_000_000);
         assert!(s.open[&me].since < t);
         let old = folder();
@@ -2114,7 +2142,7 @@ mod tests {
         drop(s);
         let mut s = Sink::new(old.path().into(), Keep::default());
         s.begin(me, "Codex", t);
-        s.found(me, me, 0);
+        s.found(me, me, 0, Found::of(me));
         assert!(!first(&s), "that recording began before this process did");
     }
 

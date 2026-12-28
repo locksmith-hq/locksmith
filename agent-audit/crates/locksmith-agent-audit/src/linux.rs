@@ -1,7 +1,7 @@
 //! Linux: loads the kernel part, tells it which agents to look for, and writes down what it sends.
 use crate::Fail;
 use crate::hook::now;
-use crate::record::{Sink, What};
+use crate::record::{Found, Sink, What};
 use crate::safe;
 #[path = "unix.rs"]
 mod unix;
@@ -692,7 +692,7 @@ pub fn record(
         What::One { pid, agent } => {
             trees.follow(pid, pid)?;
             sink.begin(pid, &agent, now());
-            sink.found(pid, pid, 0);
+            sink.found(pid, pid, 0, Found::of(pid));
             Some(pid)
         }
         What::Every => {
@@ -704,7 +704,7 @@ pub fn record(
                 for p in tree {
                     // First, so what it opens meanwhile is seen.
                     trees.follow(root, p)?;
-                    sink.found(root, p, all.get(&p).map_or(0, |x| x.parent));
+                    sink.found(root, p, all.get(&p).map_or(0, |x| x.parent), Found::of(p));
                 }
             }
             None

@@ -9,7 +9,7 @@ Then it compares, for every step:
   recording     what Agent Audit saw, and whether it ties it to the right tool call
 The scripts of the project also do things that nobody asked for, as a package can. RECORDER is installed as always-on, so
 this is for a throwaway computer: it writes in the home folder. It ends with 1 when the recording misses something."""
-import argparse, json, os, pathlib, re, shutil, socket, sqlite3, subprocess, sys, threading, time
+import argparse, collections, json, os, pathlib, re, shutil, socket, sqlite3, subprocess, sys, threading, time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import model  # noqa: E402
@@ -297,19 +297,20 @@ def compare(name, talk_file, log, seen, port):
             "lost": sum(r.get("lost", 0) for r in seen.rows if r["do"] == "gap")}
 
 
-def notes(agent, call, every_recording):
-    """What our hook wrote down of a call, and what the recording has of that hook: to see where a call was lost."""
+def hooks(agent, output, seen):
+    """What the agent said of its hooks, every hook that the recording has and what our hook wrote down: to see where a call was lost."""
     folder = HOME / ("AppData/Local/Locksmith" if WINDOWS else "Library/Application Support/Locksmith" if MAC else ".local/state/locksmith") / "calls"
-    every = [json.loads(l) for f in folder.glob("*.jsonl") for l in f.read_text(encoding="utf-8").splitlines()]
-    # An agent may give its hook other ids, and two agents may be asked for the same.
-    ids = {w["id"] for w in every if w["do"] == "call" and (w["id"] == call["id"] or any(call["words"] in tidy(a) for a in w["asks"]))}
-    out = []
-    for w in [w for w in every if w["do"] == "call" and w["agent"] == agent and w["id"] in ids][:3]:
-        # In whichever recording: also who started the hook, and whether that one is known.
-        near = [f"{at}: {r['pid']} {r['do']} {(r['t'] - w['t']) / 1e6:+.0f} ms {' '.join(told(r)[1].split())[:60]}" for at, s in enumerate(every_recording) for r in s["rows"]
-                if (r["pid"] == w["pid"] or r.get("child") == w["pid"]) and abs(r["t"] - w["t"]) < 3e8 and r["do"] in ("start", "program", "args", "saved", "end", "call")]
-        out.append(f"{w['pid']} at {w['t'] // 10**6 % 10**7}: {near}")
-    return "; ".join(out)
+    wrote = [json.loads(l) for f in folder.glob(f"{agent}-*.jsonl") for l in f.read_text(encoding="utf-8").splitlines()]
+    said = collections.Counter(l.strip()[:200] for l in output.splitlines() if re.search(r"(?i)\bhooks?\b", l))
+    out = [f"It said: {dict(said.most_common(12))}"]
+    for r in seen.rows:
+        if r["do"] != "args" or f"hook {agent}" not in " ".join(r["args"]):
+            continue
+        its = [x for x in seen.rows if x["pid"] == r["pid"] and 0 <= x["t"] - r["t"] < 6e10]
+        end = next((f"ended with {x['code']} after {(x['t'] - r['t']) / 1e6:.0f} ms" for x in its if x["do"] == "end"), "no end")
+        lines = [w["do"] for w in wrote if w["pid"] == r["pid"] and abs(w["t"] - r["t"]) < 6e10]
+        out.append(f"{r['pid']} of {r['ppid']}: {' '.join(r['args'])[-70:]}: {end}, did {[x['do'] for x in its][-6:]}, wrote {lines}")
+    return "\n".join(out[:60])
 
 
 def table(r):
@@ -415,9 +416,9 @@ def main():
         if ends[name][0] != 0 or len(r["calls"]) < 12:
             tail = (out / f"{name}-output.txt").read_text(encoding="utf-8", errors="replace")[-1500:]
             print(f"\nThe agent did not do the whole script. Its last words:\n```\n{tail}\n```")
-        for c in r["calls"]:
-            if not (c["hook"] and c["hook_answer"]):
-                print(f"The hook's own notes on {c['step']}: {notes(HOOKS.get(name, name), c, every) or 'none'}")
+        if not all(c["hook"] and c["hook_answer"] for c in r["calls"]):
+            output = (out / f"{name}-output.txt").read_text(encoding="utf-8", errors="replace")
+            print(f"\nIts hooks:\n```\n{hooks(HOOKS.get(name, name), output, seen)}\n```")
         missing += [f"{name}: {c['step']}: tool call" for c in r["calls"] if not c["hook"]]
         missing += [f"{name}: {c['step']}: result of the tool call" for c in r["calls"] if c["hook"] and not c["hook_answer"]]
         missing += [f"{name}: {e['step']}: {e['what']}" for e in r["effects"] if not e["recording"]]

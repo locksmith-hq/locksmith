@@ -1,0 +1,433 @@
+//! macOS and Windows report the whole computer, from more than one source at once. This puts the events in the order
+//! they happened, keeps those of agents, and writes them down.
+use crate::Fail;
+use crate::hook::now;
+use crate::record::{Sink, What};
+use agent_audit_core::Act;
+use agent_audit_core::agents::Agents;
+use agent_audit_core::follow::{Follow, Out};
+use agent_audit_core::wire::Piece;
+use std::collections::{BTreeMap, HashSet};
+use std::net::IpAddr;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+/// What a source says.
+pub enum News {
+    /// Time, process, its parent (0 when not known), and what it did.
+    Did(u64, u32, u32, Act),
+    /// The first packet of a connection, or an answer to a name lookup.
+    #[cfg_attr(windows, expect(dead_code, reason = "macOS shows packets"))]
+    Data(Piece),
+    /// A name a program looked up, and its address.
+    #[cfg_attr(
+        all(target_os = "macos", not(test)),
+        expect(dead_code, reason = "Windows says both")
+    )]
+    Name(String, IpAddr),
+    /// This many events were lost.
+    Lost(u64),
+    /// The source ended, so the recording would go on with a hole.
+    Broken(String),
+}
+
+/// What the platform knows better.
+pub struct Platform {
+    /// How long an event may come after a later one of another source.
+    pub late: Duration,
+    pub exists: fn(u32) -> bool,
+    pub stop: fn() -> bool,
+    /// The whole path of the program that started with this id at this time, when an event only had its short name.
+    pub program: Box<dyn Fn(u64, u32) -> Option<String>>,
+}
+
+/// How far behind the sources are. A busy computer hands its events over later than usual, and one source later than
+/// another, so the time to wait for the others follows the slowest event of the last while.
+struct Behind {
+    least: Duration,
+    worst: Duration,
+}
+
+impl Behind {
+    fn saw(&mut self, t: u64) {
+        let by = Duration::from_nanos(now().saturating_sub(t));
+        self.worst = self.worst.max(by.min(Duration::from_secs(30)));
+    }
+
+    /// Asked every 100 ms: half of a delay is forgotten in 14 seconds.
+    fn wait(&mut self) -> Duration {
+        self.worst = self.worst.mul_f64(0.995);
+        self.least.max(self.worst.mul_f64(1.5))
+    }
+}
+
+/// How long `run` waits for programs the agent left behind before it closes the recording.
+const LINGER: Duration = Duration::from_secs(2);
+
+pub fn record(
+    what: What,
+    agents: Agents,
+    sink: &mut Sink,
+    news: &Receiver<News>,
+    p: &Platform,
+) -> Result<(), Fail> {
+    let mut f = Follow::new(agents, matches!(what, What::Every), std::process::id());
+    let one = match what {
+        What::One { pid, agent } => {
+            put(vec![f.adopt(pid, &agent, now())], sink);
+            Some(pid)
+        }
+        What::Every => None,
+    };
+    let (mut waiting, mut pieces) = (BTreeMap::new(), Vec::new());
+    let (mut n, mut left, mut looked, mut missing) =
+        (0u64, None::<Instant>, Instant::now(), HashSet::new());
+    let mut next = Instant::now();
+    let mut behind = Behind {
+        least: p.late,
+        worst: Duration::ZERO,
+    };
+    loop {
+        match news.recv_timeout(next.saturating_duration_since(Instant::now())) {
+            Ok(News::Did(t, pid, ppid, act)) => {
+                n += 1;
+                behind.saw(t);
+                waiting.insert((t, n), (pid, ppid, act));
+                if Instant::now() < next {
+                    continue;
+                }
+            }
+            Ok(News::Data(p)) if p.root == 0 && p.received => sink.piece(p),
+            Ok(News::Data(p)) => pieces.push(p),
+            Ok(News::Name(name, ip)) => sink.learn(&name, ip),
+            Ok(News::Lost(lost)) => sink.gap(lost),
+            Ok(News::Broken(why)) => return Err(why.into()),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err("the events of the computer stopped".into());
+            }
+        }
+        next = Instant::now() + Duration::from_millis(100);
+        let stop = (p.stop)();
+        if stop {
+            for x in news.try_iter() {
+                if let News::Did(t, pid, ppid, act) = x {
+                    n += 1;
+                    waiting.insert((t, n), (pid, ppid, act));
+                }
+            }
+        }
+        let late = behind.wait();
+        let until = if stop {
+            u64::MAX
+        } else {
+            now().saturating_sub(late.as_nanos() as u64)
+        };
+        // Before the rows of the same time, which may be the end of the program.
+        for mut p in pieces.extract_if(.., |p: &mut Piece| p.t < until) {
+            if let Some(root) = f.root_of(p.pid) {
+                p.root = root;
+                sink.piece(p);
+            }
+        }
+        let later = waiting.split_off(&(until, 0));
+        for ((t, _), (pid, ppid, act)) in std::mem::replace(&mut waiting, later) {
+            let act = match act {
+                Act::Program { path } if !path.contains(['/', '\\']) => Act::Program {
+                    path: (p.program)(t, pid).unwrap_or(path),
+                },
+                act => act,
+            };
+            put(f.see(t, pid, ppid, act), sink);
+        }
+        if looked.elapsed() > late.max(Duration::from_secs(5)) {
+            // Missing twice in a row: its end is not only late, it was lost.
+            let gone: HashSet<u32> = f
+                .members()
+                .into_iter()
+                .filter(|m| !(p.exists)(*m))
+                .collect();
+            for g in gone.intersection(&missing) {
+                put(f.gone(*g), sink);
+            }
+            missing = gone;
+            looked = Instant::now();
+        }
+        sink.flush()?;
+        if let Some(root) = one {
+            let running = f.alive(root);
+            if running == 0 {
+                return Ok(());
+            }
+            // The agent itself ended and left programs running.
+            if f.root_of(root).is_none() && left.get_or_insert_with(Instant::now).elapsed() > LINGER
+            {
+                println!(
+                    "{running} programs the agent started are still running, and are no longer recorded. The always-on service follows them to \
+                     their end."
+                );
+                sink.end(root, u64::from(running));
+                return sink.flush();
+            }
+        }
+        if stop {
+            for root in f.roots() {
+                sink.end(root, u64::from(f.alive(root)));
+            }
+            return sink.flush();
+        }
+    }
+}
+
+fn put(out: Vec<Out>, sink: &mut Sink) {
+    for o in out {
+        match o {
+            Out::Begin { root, agent, t } => sink.begin(root, &agent, t),
+            Out::Row(root, row) => sink.row(root, row),
+            Out::End(root) => sink.end(root, 0),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_audit_core::store::{Check, load};
+    use std::sync::mpsc::channel;
+
+    fn platform(stop: fn() -> bool) -> Platform {
+        Platform {
+            late: Duration::from_millis(500),
+            exists: |_| true,
+            stop,
+            program: Box::new(|_, pid| (pid == 6).then(|| r"C:\x\node.exe".into())),
+        }
+    }
+
+    #[test]
+    fn events_of_two_sources_are_put_in_order_and_the_file_is_closed() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut s, (tx, rx), t) = (
+            Sink::new(d.path().into(), crate::record::Keep::default()),
+            channel(),
+            now(),
+        );
+        let did = |after: u64, pid, act| tx.send(News::Did(t + after, pid, 0, act)).unwrap();
+        did(3, 6, Act::Create { path: "/a".into() });
+        did(1, 5, Act::Start { child: 6 });
+        did(
+            2,
+            99,
+            Act::Create {
+                path: "/not the agent".into(),
+            },
+        );
+        tx.send(News::Lost(4)).unwrap();
+        did(5, 5, Act::End { code: 0, signal: 0 });
+        did(4, 6, Act::End { code: 0, signal: 0 });
+        record(
+            What::One {
+                pid: 5,
+                agent: "x".into(),
+            },
+            Agents::new(&[]),
+            &mut s,
+            &rx,
+            &platform(|| false),
+        )
+        .unwrap();
+        let l = load(&s.done[0].0).unwrap();
+        let names: Vec<_> = l.rows.iter().map(|r| r.act.name().to_owned()).collect();
+        assert_eq!((l.check, l.lost), (Check::Whole, 4));
+        assert_eq!(
+            names,
+            [
+                "recording",
+                "gap",
+                "start",
+                "create",
+                "end",
+                "end",
+                "summary"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_wait_follows_the_slowest_source_and_shrinks_again() {
+        let least = Duration::from_millis(500);
+        let mut b = Behind {
+            least,
+            worst: Duration::ZERO,
+        };
+        b.saw(now());
+        assert_eq!(b.wait(), least);
+        b.saw(now() - 8_000_000_000);
+        assert!(b.wait() > Duration::from_secs(11));
+        for _ in 0..1000 {
+            b.wait();
+        }
+        assert_eq!(b.wait(), least);
+    }
+
+    #[test]
+    fn a_connection_gets_the_name_that_was_looked_up_and_its_first_words() {
+        let d = tempfile::tempdir().unwrap();
+        let (tx, rx) = channel();
+        let (mut sink, t) = (
+            Sink::new(d.path().into(), crate::record::Keep::default()),
+            now(),
+        );
+        let connect = Act::Connect {
+            to: "192.0.2.1:80".into(),
+            proto: "tcp".into(),
+            host: String::new(),
+        };
+        let data = b"POST / HTTP/1.1\r\nHost: b.test\r\n\r\nhi".to_vec();
+        let piece = |pid| {
+            News::Data(Piece {
+                t: t + 3,
+                pid,
+                conn: 7,
+                first: true,
+                to: "192.0.2.1:80".into(),
+                size: data.len() as u64,
+                data: data.clone(),
+                ..Piece::default()
+            })
+        };
+        for n in [
+            piece(5),
+            piece(99),
+            News::Did(t + 2, 5, 1, connect),
+            News::Name("a.test".into(), "192.0.2.1".parse().unwrap()),
+            News::Did(t + 4, 5, 1, Act::End { code: 0, signal: 0 }),
+        ] {
+            tx.send(n).unwrap();
+        }
+        let what = What::One {
+            pid: 5,
+            agent: "x".into(),
+        };
+        record(what, Agents::new(&[]), &mut sink, &rx, &platform(|| false)).unwrap();
+        let rows = load(&sink.done[0].0).unwrap().rows;
+        assert!(
+            rows.iter()
+                .any(|r| matches!(&r.act, Act::Connect { host, .. } if host == "a.test"))
+        );
+        let held: Vec<_> = rows
+            .iter()
+            .filter_map(|r| match &r.act {
+                Act::Content { name, text, .. } => Some((name.as_str(), text.ends_with("hi"))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(held, [("b.test:80 (192.0.2.1)", true)]);
+    }
+
+    #[test]
+    fn a_short_program_name_gets_its_whole_path() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut s, (tx, rx), t) = (
+            Sink::new(d.path().into(), crate::record::Keep::default()),
+            channel(),
+            now(),
+        );
+        let did = |after: u64, pid, act| tx.send(News::Did(t + after, pid, 0, act)).unwrap();
+        did(1, 5, Act::Start { child: 6 });
+        did(
+            2,
+            6,
+            Act::Program {
+                path: "node.exe".into(),
+            },
+        );
+        did(3, 6, Act::End { code: 0, signal: 0 });
+        did(4, 5, Act::End { code: 0, signal: 0 });
+        let what = What::One {
+            pid: 5,
+            agent: "x".into(),
+        };
+        record(what, Agents::new(&[]), &mut s, &rx, &platform(|| false)).unwrap();
+        let l = load(&s.done[0].0).unwrap();
+        assert!(
+            l.rows
+                .iter()
+                .any(|r| r.act.path() == Some(r"C:\x\node.exe"))
+        );
+    }
+
+    #[test]
+    fn an_agent_that_starts_is_recorded_and_closed_when_the_recorder_stops() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut s, (tx, rx), t) = (
+            Sink::new(d.path().into(), crate::record::Keep::default()),
+            channel(),
+            now(),
+        );
+        tx.send(News::Did(
+            t,
+            5,
+            1,
+            Act::Program {
+                path: "/bin/claude".into(),
+            },
+        ))
+        .unwrap();
+        tx.send(News::Did(
+            t + 1,
+            5,
+            1,
+            Act::Args {
+                args: vec!["claude".into()],
+            },
+        ))
+        .unwrap();
+        record(
+            What::Every,
+            Agents::new(&[]),
+            &mut s,
+            &rx,
+            &platform(|| true),
+        )
+        .unwrap();
+        assert_eq!(load(&s.done[0].0).unwrap().check, Check::Whole);
+    }
+
+    #[test]
+    fn a_source_that_ends_is_an_error_and_left_programs_do_not_hold_it_open() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut s, (tx, rx), t) = (
+            Sink::new(d.path().into(), crate::record::Keep::default()),
+            channel(),
+            now(),
+        );
+        tx.send(News::Did(t, 5, 0, Act::Start { child: 6 }))
+            .unwrap();
+        tx.send(News::Did(t + 1, 5, 0, Act::End { code: 0, signal: 0 }))
+            .unwrap();
+        record(
+            What::One {
+                pid: 5,
+                agent: "x".into(),
+            },
+            Agents::new(&[]),
+            &mut s,
+            &rx,
+            &platform(|| false),
+        )
+        .unwrap();
+        assert_eq!(load(&s.done[0].0).unwrap().check, Check::Whole);
+        tx.send(News::Broken("gone".into())).unwrap();
+        assert!(
+            record(
+                What::Every,
+                Agents::new(&[]),
+                &mut s,
+                &rx,
+                &platform(|| false)
+            )
+            .is_err()
+        );
+    }
+}

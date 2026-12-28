@@ -1,0 +1,1832 @@
+//! Recording: one file per agent, and starting a command so that its very first action is seen.
+use crate::hook::now;
+use crate::place::Place;
+use crate::{Fail, platform, safe, send};
+use agent_audit_core::agents::Agents;
+use agent_audit_core::content::{Contents, LOOK, routine};
+use agent_audit_core::secret::{Program, agent_signs_in_with, asked_for, is_secret};
+use agent_audit_core::store::{Private, Writer, in_use};
+use agent_audit_core::wire::{Piece, Wire};
+use agent_audit_core::{Act, Row};
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use time::OffsetDateTime;
+
+/// Who asked for administrator rights through `sudo`.
+#[cfg(unix)]
+pub struct Person {
+    pub home: PathBuf,
+    pub uid: u32,
+    pub gid: u32,
+}
+
+#[cfg(unix)]
+pub fn asked_by() -> Option<Person> {
+    // SAFETY: takes nothing and only returns a number.
+    if unsafe { libc::geteuid() } != 0 {
+        return None;
+    }
+    let number = |name: &str| std::env::var(name).ok()?.parse().ok();
+    let (uid, gid) = (number("SUDO_UID")?, number("SUDO_GID")?);
+    if cfg!(target_os = "macos") {
+        // Accounts are not in a file there; `sudo` keeps the name.
+        let home = Path::new("/Users").join(std::env::var("SUDO_USER").ok()?);
+        return Some(Person { home, uid, gid });
+    }
+    let users = std::fs::read_to_string("/etc/passwd").ok()?;
+    let home = users
+        .lines()
+        .map(|l| l.split(':').collect::<Vec<_>>())
+        .find(|f| f.len() > 5 && f[2].parse() == Ok(uid))?[5]
+        .into();
+    Some(Person { home, uid, gid })
+}
+
+/// Gives the administrator rights of `sudo` back, for good. What is written in a person's own folders is written as
+/// that person: an agent can put a link there, which would lead an administrator to any other file.
+pub fn become_who_asked() -> Result<(), Fail> {
+    #[cfg(unix)]
+    if let Some(p) = asked_by().filter(|p| p.uid != 0) {
+        // SAFETY: the list is one number that lives until the call is over; the others take numbers only.
+        let bad = unsafe {
+            libc::setgroups(1, &raw const p.gid) != 0
+                || libc::setgid(p.gid) != 0
+                || libc::setuid(p.uid) != 0
+        };
+        if bad {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        // SAFETY: only one thread runs this early, and nothing else reads the environment now.
+        unsafe { std::env::set_var("HOME", &p.home) };
+    }
+    Ok(())
+}
+
+pub fn is_admin() -> bool {
+    #[cfg(unix)]
+    // SAFETY: takes nothing and only returns a number.
+    return unsafe { libc::geteuid() } == 0;
+    #[cfg(windows)]
+    platform::is_admin()
+}
+
+/// What is kept, and for how long.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keep {
+    /// Also what files and connections held, without secrets.
+    pub contents: bool,
+    pub days: u64,
+    pub megabytes: u64,
+}
+
+impl Default for Keep {
+    fn default() -> Self {
+        Self {
+            contents: true,
+            days: 30,
+            megabytes: 2048,
+        }
+    }
+}
+
+impl Keep {
+    /// The same choice for a recorder this one starts.
+    pub fn options(self) -> Vec<String> {
+        let mut o = vec![
+            "--days".into(),
+            self.days.to_string(),
+            "--megabytes".into(),
+            self.megabytes.to_string(),
+        ];
+        if !self.contents {
+            o.push("--names-only".into());
+        }
+        o
+    }
+}
+
+/// The server takes 100 MB of one recording. A longer one goes on in a new one.
+const LONGEST: u64 = 90 << 20;
+
+struct Open {
+    out: Writer<Private>,
+    path: PathBuf,
+    contents: Contents,
+    /// What each process runs.
+    programs: HashMap<u32, Program>,
+    /// The secrets that were told of, and whether that was a refusal.
+    secrets: HashSet<(u32, String, bool)>,
+    /// Calls to read a secret that nothing came of yet.
+    asked: Vec<Asked>,
+    agent: String,
+    began: u64,
+    /// The last tool call of each hook that is in the recording: a file that is saved twice says it twice.
+    told: HashMap<u32, u64>,
+}
+
+/// A tool call that asks to read a file with secrets. An agent that is not allowed to says so to nobody: no file is opened,
+/// and often no answer comes.
+struct Asked {
+    t: u64,
+    pid: u32,
+    ppid: u32,
+    session: String,
+    id: String,
+    path: String,
+}
+
+/// How long after such a call the file must have been opened. A user who is asked first can take longer: then the
+/// recording says that the agent tried, and later that it read.
+const ANSWERED: u64 = 10_000_000_000;
+
+/// The guard writes down what it refused several times a second, but not while it takes new rules.
+const TOLD: u64 = 5_000_000_000;
+/// The two programs see the same try this close together.
+const CLOSE: u64 = 2_000_000_000;
+/// It tells of the same program and file once a minute.
+const AGAIN: u64 = 62_000_000_000;
+
+struct Told {
+    t: u64,
+    pid: u32,
+    path: String,
+    /// The process opened it by this name, so it is not what another name of the process means.
+    named: bool,
+}
+
+/// Where a program that refuses agents some files (the guard) writes down what it refused, a row for each, in the folder of
+/// the recordings. It is not part of this one, and there may be none. While it runs, `rules.json` is beside it.
+const REFUSED: &str = "guard/refused.jsonl";
+
+/// What the guard told of its refusals.
+struct Guarded {
+    file: PathBuf,
+    read: u64,
+    told: Vec<Told>,
+}
+
+impl Guarded {
+    fn new(folder: &Path) -> Self {
+        let file = folder.join(REFUSED);
+        // What is there was told before this recorder ran.
+        let read = std::fs::metadata(&file).map_or(0, |m| m.len());
+        Self {
+            file,
+            read,
+            told: vec![],
+        }
+    }
+
+    fn runs(&self) -> bool {
+        self.file.with_file_name("rules.json").exists()
+    }
+
+    fn read(&mut self, now: u64) {
+        use std::io::{Read, Seek, SeekFrom};
+        self.told.retain(|told| now.saturating_sub(told.t) < AGAIN);
+        let Ok(mut f) = std::fs::File::open(&self.file) else {
+            self.read = 0;
+            return;
+        };
+        if f.metadata().is_ok_and(|m| m.len() < self.read) {
+            self.read = 0;
+        }
+        let mut new = vec![];
+        if f.seek(SeekFrom::Start(self.read)).is_err() || f.read_to_end(&mut new).is_err() {
+            return;
+        }
+        // A line may be half written.
+        let whole = new.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        self.read += whole as u64;
+        for l in new[..whole].split(|b| *b == b'\n') {
+            if let Ok(Row {
+                t,
+                pid,
+                act: Act::SecretRead { path, .. },
+                ..
+            }) = serde_json::from_slice(l)
+            {
+                self.told.push(Told {
+                    t,
+                    pid,
+                    path,
+                    named: false,
+                });
+            }
+        }
+    }
+
+    fn name(&mut self, pid: u32, t: u64, path: &str) {
+        for told in &mut self.told {
+            told.named |= told.pid == pid && told.path == path && t.abs_diff(told.t) < CLOSE;
+        }
+    }
+
+    /// The first name of the file that the guard refused this process then.
+    fn refused(&self, pid: u32, t: u64, path: &str) -> Option<String> {
+        let by_name = |told: &&Told| told.path == path && t + CLOSE > told.t;
+        let by_process =
+            |told: &&Told| told.pid == pid && !told.named && t.abs_diff(told.t) < CLOSE;
+        let of = self.told.iter().filter(by_process);
+        let near = || of.min_by_key(|told| t.abs_diff(told.t));
+        let found = self.told.iter().find(by_name).or_else(near);
+        found.map(|told| told.path.clone())
+    }
+}
+
+/// So many are remembered of one agent.
+const REMEMBERED: usize = 10_000;
+
+/// The account a program runs as; empty when the system does not say.
+fn user_of(pid: u32) -> String {
+    #[cfg(unix)]
+    return crate::platform::user_of(pid).unwrap_or_default();
+    #[cfg(windows)]
+    {
+        let _ = pid;
+        String::new()
+    }
+}
+
+/// The folder a program works in now; empty when the system does not say.
+fn folder_of(pid: u32) -> String {
+    #[cfg(target_os = "linux")]
+    let folder = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
+    #[cfg(target_os = "macos")]
+    let folder = crate::platform::folder_of(pid);
+    #[cfg(windows)]
+    let folder: Option<PathBuf> = {
+        let _ = pid;
+        None
+    };
+    // An app that was opened from the desktop is in "/", which is no project.
+    folder
+        .filter(|f| f.parent().is_some())
+        .map_or_else(String::new, |f| f.to_string_lossy().into_owned())
+}
+
+/// The open recordings.
+pub struct Sink {
+    folder: PathBuf,
+    open: HashMap<u32, Open>,
+    wire: Wire,
+    keep: Keep,
+    /// When old recordings were last looked for.
+    tidied: u64,
+    /// Files that were saved and renamed before they could be looked at.
+    missed: HashSet<(u32, String)>,
+    /// Files that a program was refused, until it is known by whom.
+    denied: Vec<(u32, Row)>,
+    guard: Guarded,
+    /// Agents that ended while some of `denied` were theirs, and what still ran.
+    leaving: Vec<(u32, u64)>,
+    /// Finished files and the last link of each.
+    pub done: Vec<(PathBuf, String)>,
+    /// Finished, but the disk has no room for their last rows yet.
+    ending: Vec<(PathBuf, String, Writer<Private>)>,
+    /// The disk was full at the last flush.
+    full: bool,
+    failed: Option<std::io::Error>,
+}
+
+impl Sink {
+    pub fn new(folder: PathBuf, keep: Keep) -> Self {
+        Self {
+            keep,
+            tidied: 0,
+            denied: vec![],
+            guard: Guarded::new(&folder),
+            leaving: vec![],
+            folder,
+            open: HashMap::new(),
+            wire: Wire::default(),
+            missed: HashSet::new(),
+            done: vec![],
+            ending: vec![],
+            full: false,
+            failed: None,
+        }
+    }
+
+    pub fn begin(&mut self, root: u32, agent: &str, t: u64) {
+        // The system gave the number of an agent that just ended to another one.
+        if self.leaving.iter().any(|l| l.0 == root) {
+            self.by_whom(true);
+        }
+        let when = OffsetDateTime::from_unix_timestamp_nanos(i128::from(t))
+            .unwrap_or(OffsetDateTime::UNIX_EPOCH);
+        let name: String = agent
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let (d, h) = (when.date(), when.time());
+        let name = format!(
+            "{d}T{:02}{:02}{:02}-{name}-{root}.jsonl",
+            h.hour(),
+            h.minute(),
+            h.second()
+        );
+        let path = self.folder.join(name);
+        if path.exists() {
+            // The same agent a second time in one second: see `again`.
+            return self.begin(root, agent, t + 1_000_000_000);
+        }
+        match Writer::create(&path) {
+            Ok(w) => {
+                let contents = Contents::default();
+                self.open.insert(
+                    root,
+                    Open {
+                        out: w,
+                        path,
+                        contents,
+                        programs: HashMap::new(),
+                        secrets: HashSet::new(),
+                        asked: vec![],
+                        agent: agent.into(),
+                        began: t,
+                        told: HashMap::new(),
+                    },
+                );
+                let act = Act::Recording {
+                    agent: agent.into(),
+                    platform: std::env::consts::OS.into(),
+                    version: env!("CARGO_PKG_VERSION").into(),
+                    folder: folder_of(root),
+                    user: user_of(root),
+                };
+                self.row(
+                    root,
+                    Row {
+                        t,
+                        pid: root,
+                        ppid: 0,
+                        linked: false,
+                        act,
+                    },
+                );
+            }
+            Err(e) => self.failed = Some(e),
+        }
+    }
+
+    pub fn row(&mut self, root: u32, mut row: Row) {
+        match &mut row.act {
+            Act::Connect { to, host, .. } | Act::Send { to, host, .. } => {
+                if let Some(h) = self.wire.host(to) {
+                    h.clone_into(host);
+                }
+            }
+            // Before the row of its end.
+            Act::End { .. } => self.tell(row.t, Some(row.pid)),
+            // The guard knows the file by its first name, so the name says nothing yet.
+            Act::SecretRead { .. } if self.guard.runs() && self.denied.len() < REMEMBERED => {
+                self.secret(root, &mut row);
+                self.denied.push((root, row));
+                return;
+            }
+            Act::SecretRead { path, .. } if !is_secret(path, None) => return,
+            _ => {}
+        }
+        let row_path = match &row.act {
+            Act::Saved { path, .. } if is_calls(path) => Some(path.clone()),
+            _ => None,
+        };
+        let (held, t, pid, ppid, linked) = (
+            self.held(root, row.pid, &row.act),
+            row.t,
+            row.pid,
+            row.ppid,
+            row.linked,
+        );
+        let secret = self.secret(root, &mut row);
+        self.put(root, row);
+        if let Some(r) = secret {
+            self.put(root, r);
+        }
+        let calls = match &row_path {
+            Some(p) => calls(Path::new(p), pid, t),
+            None => vec![],
+        };
+        if let Some(act) = held {
+            self.put(
+                root,
+                Row {
+                    t,
+                    pid,
+                    ppid,
+                    linked,
+                    act,
+                },
+            );
+        }
+        let last = calls.iter().map(|r| r.t).max();
+        let before = match (self.open.get_mut(&root), last) {
+            (Some(o), Some(last)) => {
+                if o.told.len() > 10_000 {
+                    o.told.clear();
+                }
+                o.told.insert(pid, last)
+            }
+            _ => None,
+        };
+        for r in calls {
+            if before.is_none_or(|b| r.t > b) {
+                if matches!(r.act, Act::SecretRead { .. }) {
+                    self.blocked(root, r);
+                } else {
+                    self.asks(root, &r);
+                    self.put(root, r);
+                }
+            }
+        }
+    }
+
+    /// Follows which program is which, and gives the row to add when this one read a secret.
+    fn secret(&mut self, root: u32, row: &mut Row) -> Option<Row> {
+        let o = self.open.get_mut(&root)?;
+        match &mut row.act {
+            Act::Start { child } => {
+                if let Some(p) = o.programs.get(&row.pid).cloned() {
+                    o.programs.insert(*child, p);
+                }
+            }
+            Act::Program { path } => o.programs.entry(row.pid).or_default().started(path),
+            Act::Args { args } => o.programs.entry(row.pid).or_default().args(args),
+            Act::End { .. } => {
+                o.programs.remove(&row.pid);
+                // What was refused is the whole agent's, and calls that came to nothing are told after its end.
+                o.secrets.retain(|s| s.2 || s.0 != row.pid);
+            }
+            // From the kernel, which does not know the program.
+            Act::SecretRead { program, .. } => {
+                if let Some(p) = o.programs.get(&row.pid) {
+                    p.name().clone_into(program);
+                }
+            }
+            Act::Read { path } if is_secret(path, o.contents.found_in(path)) => {
+                o.asked.retain(|a| a.path != *path);
+                let program = o.programs.get(&row.pid);
+                if program.is_some_and(|p| p.signs_in_with(path))
+                    || row.pid == root && agent_signs_in_with(&o.agent, path)
+                    || o.secrets.len() >= REMEMBERED
+                    || !o.secrets.insert((row.pid, path.clone(), false))
+                {
+                    return None;
+                }
+                let act = Act::SecretRead {
+                    path: path.clone(),
+                    program: program.map_or_else(String::new, |p| p.name().to_owned()),
+                    refused: false,
+                    by: String::new(),
+                };
+                return Some(Row { act, ..row.clone() });
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Remembers a call to read a secret, and says so when its answer is that it did not work.
+    fn asks(&mut self, root: u32, row: &Row) {
+        let Some(o) = self.open.get_mut(&root) else {
+            return;
+        };
+        match &row.act {
+            Act::Call {
+                session,
+                id,
+                tool,
+                asks,
+                ..
+            } => {
+                for path in asked_for(tool, asks) {
+                    // Relative names start in the agent's folder, as far as anybody can say.
+                    let full = Path::new(&folder_of(root)).join(path);
+                    // Asking for one that is not there is no try to read a secret.
+                    if o.asked.len() < 100 && full.symlink_metadata().is_ok() {
+                        o.asked.push(Asked {
+                            t: row.t,
+                            pid: row.pid,
+                            ppid: row.ppid,
+                            session: session.clone(),
+                            id: id.clone(),
+                            path: full.to_string_lossy().into_owned(),
+                        });
+                    }
+                }
+            }
+            Act::Answer {
+                session, id, ok, ..
+            } => {
+                let of: Vec<_> = o
+                    .asked
+                    .extract_if(.., |a| a.session == *session && a.id == *id)
+                    .collect();
+                if *ok == Some(false) {
+                    self.tried(root, of);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Locksmith's hook refused this before anything ran, so the agent itself did it. Trying again is the same try, and
+    /// the call that comes to nothing after it is no other one.
+    fn blocked(&mut self, root: u32, row: Row) {
+        let Act::SecretRead { path, .. } = row.act else {
+            return;
+        };
+        let Some(o) = self.open.get_mut(&root) else {
+            return;
+        };
+        if o.secrets.len() >= REMEMBERED || !o.secrets.insert((root, path.clone(), true)) {
+            return;
+        }
+        let act = Act::SecretRead {
+            path,
+            program: String::new(),
+            refused: true,
+            by: "Locksmith".into(),
+        };
+        self.put(
+            root,
+            Row {
+                t: row.t,
+                pid: root,
+                ppid: 0,
+                linked: false,
+                act,
+            },
+        );
+    }
+
+    /// Says who refused what: the guard, when it told so, or else the system. With `over` nothing more is waited for.
+    fn by_whom(&mut self, over: bool) {
+        let now = now();
+        self.guard.read(now);
+        let denied = std::mem::take(&mut self.denied);
+        // By name first, so that a file which the system refused is not taken for another one of the same process.
+        for (_, row) in &denied {
+            if let Act::SecretRead { path, .. } = &row.act {
+                self.guard.name(row.pid, row.t, path);
+            }
+        }
+        for (root, mut row) in denied {
+            let (t, pid) = (row.t, row.pid);
+            let Act::SecretRead { path, by, .. } = &mut row.act else {
+                continue;
+            };
+            if let Some(first) = self.guard.refused(pid, t, path) {
+                *path = first;
+                "Locksmith".clone_into(by);
+            } else if !over && now.saturating_sub(t) < TOLD {
+                self.denied.push((root, row));
+                continue;
+            } else if !is_secret(path, None) {
+                continue;
+            }
+            self.put(root, row);
+        }
+        for (root, running) in std::mem::take(&mut self.leaving) {
+            self.end(root, running);
+        }
+    }
+
+    /// These calls came to nothing.
+    fn tried(&mut self, root: u32, asked: Vec<Asked>) {
+        for a in asked {
+            let Some(o) = self.open.get_mut(&root) else {
+                return;
+            };
+            if !o.secrets.insert((root, a.path.clone(), true)) {
+                continue;
+            }
+            let act = Act::SecretRead {
+                path: a.path,
+                program: String::new(),
+                refused: true,
+                by: String::new(),
+            };
+            self.put(
+                root,
+                Row {
+                    t: a.t,
+                    pid: a.pid,
+                    ppid: a.ppid,
+                    linked: false,
+                    act,
+                },
+            );
+        }
+    }
+
+    /// The calls that nothing came of in time.
+    fn overdue(&mut self, now: u64) {
+        let mut over = vec![];
+        for (root, o) in &mut self.open {
+            let late = |a: &mut Asked| now.saturating_sub(a.t) > ANSWERED;
+            let late: Vec<_> = o.asked.extract_if(.., late).collect();
+            if !late.is_empty() {
+                over.push((*root, late));
+            }
+        }
+        for (root, late) in over {
+            self.tried(root, late);
+        }
+    }
+
+    fn put(&mut self, root: u32, mut row: Row) {
+        if let Some(o) = self.open.get_mut(&root) {
+            o.contents.row(&mut row.act);
+            if let Err(e) = o.out.put(row) {
+                self.failed = Some(e);
+            }
+        }
+    }
+
+    /// What the file of this row holds now. The recorder opens it a moment after the agent did, so a file that is gone
+    /// by then has only its name in the recording.
+    fn held(&mut self, root: u32, pid: u32, act: &Act) -> Option<Act> {
+        let (of, path) = match act {
+            Act::Read { path } => ("read", path),
+            Act::Saved { path, .. } => ("saved", path),
+            // Many programs write a file under another name first, to never leave half of one.
+            Act::Rename { from, path } if self.missed.remove(&(root, from.clone())) => {
+                ("saved", path)
+            }
+            _ => return None,
+        };
+        if !self.keep.contents || routine(path) {
+            return None;
+        }
+        let Some((bytes, size)) = beginning(pid, Path::new(path)) else {
+            if of == "saved" && self.missed.len() < 1000 {
+                self.missed.insert((root, path.clone()));
+            }
+            return None;
+        };
+        self.open
+            .get_mut(&root)?
+            .contents
+            .file(of, path, &bytes, size)
+    }
+
+    /// A name and its address, from a platform that says both.
+    #[cfg(any(test, not(target_os = "linux")))]
+    pub fn learn(&mut self, name: &str, ip: std::net::IpAddr) {
+        self.wire.learn(name, ip);
+    }
+
+    /// Something was sent or received.
+    pub fn piece(&mut self, p: Piece) {
+        let (t, root, pid, ppid) = (p.t, p.root, p.pid, p.ppid);
+        if let Some(name) = self.wire.take(p) {
+            let act = Act::Lookup { name };
+            self.put(
+                root,
+                Row {
+                    t,
+                    pid,
+                    ppid,
+                    linked: false,
+                    act,
+                },
+            );
+        }
+        if self.wire.full() {
+            self.tell(t, None);
+        }
+    }
+
+    /// Deletes finished recordings that are too old, then the oldest while they take too much room.
+    fn tidy(&mut self, now: u64) -> std::io::Result<()> {
+        const HOUR: u64 = 3_600_000_000_000;
+        if now.saturating_sub(self.tidied) < HOUR {
+            return Ok(());
+        }
+        self.tidied = now;
+        let mut all = vec![];
+        for f in std::fs::read_dir(&self.folder)? {
+            let (path, m) = match f.and_then(|f| Ok((f.path(), f.metadata()?))) {
+                Ok(f) => f,
+                Err(_) => continue,
+            };
+            // They begin with a date. Another recorder may write one of them now.
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let ours = m.is_file()
+                && name.ends_with(".jsonl")
+                && name.starts_with(|c: char| c.is_ascii_digit());
+            let ending = self.ending.iter().any(|e| e.0 == path);
+            if ours && !ending && !self.open.values().any(|o| o.path == path) && !in_use(&path) {
+                let t = m.modified()?.duration_since(std::time::UNIX_EPOCH);
+                all.push((t.map_or(0, |t| t.as_nanos() as u64), m.len(), path));
+            }
+        }
+        all.sort();
+        let open: u64 = self.open.values().map(|o| o.out.size()).sum();
+        let mut room = open + all.iter().map(|f| f.1).sum::<u64>();
+        for (t, size, path) in all {
+            if now.saturating_sub(t) > self.keep.days * 24 * HOUR
+                || room > self.keep.megabytes << 20
+            {
+                std::fs::remove_file(&path)?;
+                room -= size;
+                eprintln!("Deleted the old recording {}", path.display());
+            }
+        }
+        Ok(())
+    }
+
+    /// The connections that went quiet, or all of a program that ended.
+    fn tell(&mut self, now: u64, ended: Option<u32>) {
+        for x in self.wire.told(now, ended) {
+            let Some(o) = self.open.get_mut(&x.root) else {
+                continue;
+            };
+            let of = if x.received { "received" } else { "sent" };
+            // The name of the other side is no content, and all there is where only the first packet is seen.
+            let act = if x.sealed && x.first && !x.received && !x.host.is_empty() {
+                Act::Connect {
+                    to: x.to,
+                    proto: "tls".into(),
+                    host: x.host,
+                }
+            } else if self.keep.contents {
+                o.contents.wire(of, &x.name, &x.data, x.size)
+            } else {
+                continue;
+            };
+            self.put(
+                x.root,
+                Row {
+                    t: x.t,
+                    pid: x.pid,
+                    ppid: x.ppid,
+                    linked: false,
+                    act,
+                },
+            );
+        }
+    }
+
+    /// Something was lost, and nobody can say whose it was: every open recording says so.
+    pub fn gap(&mut self, lost: u64) {
+        let t = now();
+        for root in self.open.keys().copied().collect::<Vec<_>>() {
+            self.row(
+                root,
+                Row {
+                    t,
+                    pid: 0,
+                    ppid: 0,
+                    linked: false,
+                    act: Act::Gap { lost },
+                },
+            );
+        }
+    }
+
+    pub fn end(&mut self, root: u32, still_running: u64) {
+        self.missed.retain(|m| m.0 != root);
+        // Closed by `by_whom`, when it is known who refused the last ones.
+        if self.denied.iter().any(|d| d.0 == root) {
+            self.leaving.push((root, still_running));
+            return;
+        }
+        self.finish(root, still_running);
+    }
+
+    fn finish(&mut self, root: u32, still_running: u64) {
+        let left = self
+            .open
+            .get_mut(&root)
+            .map(|o| std::mem::take(&mut o.asked));
+        self.tried(root, left.unwrap_or_default());
+        if let Some(mut o) = self.open.remove(&root) {
+            match o.out.finish(still_running) {
+                Ok(last) if o.out.full() => self.ending.push((o.path, last, o.out)),
+                Ok(last) => self.done.push((o.path, last)),
+                Err(e) => self.failed = Some(e),
+            }
+        }
+    }
+
+    /// A recording that somebody changed, or that the server takes no more of, is over: what comes after would be on this
+    /// computer only, and in a file that is known to have been touched. So the agent gets a new one at once. So does one
+    /// whose recording is very long: only finished ones can be deleted when they take too much room.
+    fn again(&mut self) {
+        let longest = LONGEST.min((self.keep.megabytes << 20) / 4);
+        let mut over = vec![];
+        for (root, o) in &self.open {
+            let name = o.path.file_name().unwrap_or_default().to_string_lossy();
+            let touched = !o.out.intact(&o.path);
+            if touched {
+                send::replaced(&o.path);
+            }
+            let long = o.out.size() > longest;
+            if touched || long || send::no_more(&name) {
+                eprintln!("{name}: this recording is over. A new one goes on from here");
+                if long {
+                    self.tidied = 0;
+                }
+                // Never the name of the old one, which the server has closed.
+                over.push((*root, o.agent.clone(), now().max(o.began + 1_000_000_000)));
+            }
+        }
+        for (root, agent, t) in over {
+            // A secret the agent read before is still one.
+            let known = self.open.get_mut(&root).map(|o| {
+                (
+                    std::mem::take(&mut o.contents),
+                    std::mem::take(&mut o.programs),
+                    std::mem::take(&mut o.asked),
+                )
+            });
+            self.finish(root, 1);
+            self.begin(root, &agent, t);
+            if let (Some(o), Some(known)) = (self.open.get_mut(&root), known) {
+                (o.contents, o.programs, o.asked) = known;
+            }
+        }
+    }
+
+    /// The files that can be finished now that there is room, and a word when the disk is full or no longer is.
+    fn room(&mut self) -> std::io::Result<()> {
+        let mut wait = vec![];
+        for (path, last, mut out) in std::mem::take(&mut self.ending) {
+            out.flush()?;
+            if out.full() {
+                wait.push((path, last, out));
+            } else {
+                self.done.push((path, last));
+            }
+        }
+        self.ending = wait;
+        let full = !self.ending.is_empty() || self.open.values().any(|o| o.out.full());
+        if full != self.full {
+            self.full = full;
+            eprintln!(
+                "{}",
+                if full {
+                    "The disk is full: what agents do is kept in memory until there is room"
+                } else {
+                    "The disk has room again: everything that waited is written"
+                }
+            );
+        }
+        Ok(())
+    }
+
+    /// At the very end. What still waits for room is lost after this, so that must not look like success.
+    pub fn close(&mut self) -> Result<(), Fail> {
+        let began = std::time::Instant::now();
+        while !self.denied.is_empty() && began.elapsed() < std::time::Duration::from_secs(1) {
+            self.by_whom(false);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        self.by_whom(true);
+        for _ in 0..50 {
+            self.flush()?;
+            if self.ending.is_empty() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let names: Vec<_> = self
+            .ending
+            .iter()
+            .map(|e| e.0.display().to_string())
+            .collect();
+        Err(format!(
+            "the disk is full, so the end is missing of {}",
+            names.join(", ")
+        )
+        .into())
+    }
+
+    /// After each batch. A disk that cannot be written must stop the recorder with an error, not leave a file that
+    /// looks complete. A full one is waited for.
+    pub fn flush(&mut self) -> Result<(), Fail> {
+        self.tell(now(), None);
+        self.overdue(now());
+        self.by_whom(false);
+        self.tidy(now())?;
+        for o in self.open.values_mut() {
+            o.out.flush()?;
+        }
+        self.room()?;
+        self.again();
+        match self.failed.take() {
+            Some(e) => Err(format!("could not write the recording: {e}").into()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Whether hooks write tool calls here: see `Place::calls`.
+fn is_calls(path: &str) -> bool {
+    let p = path.replace('\\', "/").to_ascii_lowercase();
+    p.ends_with(".jsonl") && (p.contains("/locksmith/calls/") || p.contains("/recordings/calls/"))
+}
+
+/// The tool calls that this hook just wrote. They go in the recording, which the agent cannot change afterwards, and
+/// from there to the server. A hook is one of the agent's own programs, so it can only speak for its own agent.
+fn calls(path: &Path, pid: u32, t: u64) -> Vec<Row> {
+    use std::io::{Seek, SeekFrom};
+    let read = || -> std::io::Result<Vec<u8>> {
+        let mut f = safe::named_by(pid, path)?;
+        // Other hooks of the same agent write there too, so not only the last line.
+        let from = f.metadata()?.len().saturating_sub(4 * LOOK as u64);
+        f.seek(SeekFrom::Start(from))?;
+        let mut b = Vec::new();
+        f.take(4 * LOOK as u64).read_to_end(&mut b)?;
+        Ok(b)
+    };
+    let near = |r: &Row| r.pid == pid && r.t.abs_diff(t) < 60_000_000_000;
+    read()
+        .unwrap_or_default()
+        .split(|b| *b == b'\n')
+        .filter_map(|l| serde_json::from_slice::<Row>(l).ok())
+        .filter(|r| {
+            near(r)
+                && match &r.act {
+                    Act::Call { .. } | Act::Answer { .. } | Act::Prompt { .. } => true,
+                    // From `smith hook`, in a file of its own. A read that worked is not a hook's to tell.
+                    Act::SecretRead {
+                        refused: true, by, ..
+                    } => !by.is_empty(),
+                    _ => false,
+                }
+        })
+        .collect()
+}
+
+/// The beginning of an ordinary file, and its whole size.
+fn beginning(pid: u32, path: &Path) -> Option<(Vec<u8>, u64)> {
+    let f = safe::named_by(pid, path).ok()?;
+    let size = f.metadata().ok()?.len();
+    let mut b = Vec::new();
+    f.take(LOOK as u64).read_to_end(&mut b).ok()?;
+    Some((b, size))
+}
+
+/// What to record.
+pub enum What {
+    /// One process and what it starts.
+    One { pid: u32, agent: String },
+    /// Every agent on the computer.
+    Every,
+}
+
+/// `run -- command`: the command waits, stopped, until it is being watched. It keeps the person's own rights and
+/// environment; only the recorder gets administrator rights.
+pub fn run(
+    place: &Place,
+    name: Option<String>,
+    command: &[String],
+    keep: Keep,
+) -> Result<ExitCode, Fail> {
+    let agent = name.unwrap_or_else(|| {
+        let known = Agents::new(&[]).of(&command[0], command).map(str::to_owned);
+        known.unwrap_or_else(|| {
+            Path::new(&command[0])
+                .file_name()
+                .map_or("agent".into(), |n| n.to_string_lossy().into_owned())
+        })
+    });
+    let mut held = platform::start_held(command)?;
+    let me = std::env::current_exe()?;
+    let mut recorder = if is_admin() {
+        Command::new(&me)
+    } else if cfg!(windows) {
+        let _ = held.stop();
+        return Err("recording needs administrator rights: start this from a terminal opened as administrator".into());
+    } else {
+        eprintln!("Recording needs administrator rights; {agent} itself runs as you.");
+        let mut c = Command::new("sudo");
+        c.arg("--").arg(&me);
+        c
+    };
+    recorder.args(["attach", &held.pid().to_string(), &agent]);
+    recorder.args(keep.options());
+    if let Some(to) = place.given() {
+        recorder.arg("--to").arg(to);
+    }
+    let mut recorder = recorder.stdout(Stdio::piped()).spawn()?;
+    let mut said = String::new();
+    let mut from = BufReader::new(recorder.stdout.take().ok_or("no output")?);
+    from.read_line(&mut said)?;
+    if said.trim() != "ready" {
+        let _ = held.stop();
+        recorder.wait()?;
+        return Err(format!("{agent} was not started, because it could not be recorded").into());
+    }
+    platform::leave_interrupts_to_the_agent();
+    let code = held.go()?;
+    let mut end = String::new();
+    while from.read_line(&mut end)? > 0 {}
+    let good = recorder.wait()?.success();
+    eprint!("{end}");
+    if !good {
+        return Err(
+            "Agent Audit stopped before the agent did: the recording is not complete".into(),
+        );
+    }
+    Ok(code)
+}
+
+/// The part with administrator rights of `run`.
+pub fn attach(place: &Place, pid: u32, agent: &str, keep: Keep) -> Result<ExitCode, Fail> {
+    let folder = place.prepare()?;
+    let sending = send::start(folder.clone(), false);
+    let mut sink = Sink::new(folder, keep);
+    platform::leave_interrupts_to_the_agent();
+    platform::record(
+        What::One {
+            pid,
+            agent: agent.into(),
+        },
+        &Agents::new(&[]),
+        &mut sink,
+        &mut || {
+            println!("ready");
+            let _ = std::io::stdout().flush();
+        },
+    )?;
+    sink.close()?;
+    sending.finish();
+    for (path, _) in &sink.done {
+        println!("Recording: {}", path.display());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Two that record every agent would write and send everything twice. Held until the file is closed.
+fn only_one(folder: &Path) -> Result<std::fs::File, Fail> {
+    // Not `append`: Windows refuses to lock a file that is open for appending only.
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(folder.join("watch.lock"))?;
+    match f.try_lock() {
+        Ok(()) => Ok(f),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err("every agent on this computer is recorded already".into())
+        }
+        Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, Fail> {
+    if !is_admin() {
+        return Err("watching every agent needs administrator rights".into());
+    }
+    let folder = place.prepare()?;
+    let _only = only_one(&folder)?;
+    let own = std::env::current_exe().and_then(|p| p.canonicalize());
+    if let Err(e) = own.and_then(|p| safe::named_by(std::process::id(), &p)) {
+        eprintln!("What files and encrypted requests hold is not recorded: {e}");
+    }
+    let sending = send::start(folder.clone(), true);
+    #[cfg(unix)]
+    crate::local::start(folder.clone());
+    let mut sink = Sink::new(folder, keep);
+    platform::record(What::Every, &Agents::new(agents), &mut sink, &mut || {
+        crate::service::say(None);
+        eprintln!("Recording every agent that starts.")
+    })
+    .inspect_err(|e| crate::service::say(Some(&e.to_string())))?;
+    sink.close()?;
+    sending.finish();
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_audit_core::store::{Check, load};
+    use serde_json::json;
+
+    fn did(t: u64, pid: u32, act: Act) -> Row {
+        Row {
+            t,
+            pid,
+            ppid: 1,
+            linked: false,
+            act,
+        }
+    }
+
+    #[test]
+    fn only_one_records_every_agent() {
+        let d = tempfile::tempdir().unwrap();
+        let first = only_one(d.path()).unwrap();
+        let e = only_one(d.path()).unwrap_err().to_string();
+        assert!(e.contains("already"), "{e}");
+        drop(first);
+        assert!(only_one(d.path()).is_ok());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_refused_file_says_who_refused_it() {
+        let d = tempfile::tempdir().unwrap();
+        let guard = d.path().join("guard");
+        std::fs::create_dir(&guard).unwrap();
+        std::fs::write(guard.join("rules.json"), "{}").unwrap();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        let t = now();
+        s.begin(5, "Codex", t);
+        let refused = |path: &str, by: &str| Act::SecretRead {
+            path: path.into(),
+            program: String::new(),
+            refused: true,
+            by: by.into(),
+        };
+        for (pid, path) in [
+            (7, "/h/.netrc"),
+            (7, "/h/.ssh/id_rsa"),
+            (8, "/h/link"),
+            (10, "/h/notes"),
+        ] {
+            s.row(5, did(t, pid, refused(path, "")));
+        }
+        s.end(5, 0);
+        s.flush().unwrap();
+        assert!(s.done.is_empty(), "the guard may still tell");
+        let told = |pid, path| {
+            let row = did(t + 1000, pid, refused(path, "Locksmith"));
+            serde_json::to_string(&row).unwrap() + "\n"
+        };
+        let all = told(7, "/h/.ssh/id_rsa") + &told(8, "/h/.aws/credentials");
+        let file = d.path().join(REFUSED);
+        std::fs::write(&file, told(9, "/h/another")).unwrap();
+        s.flush().unwrap();
+        // The guard starts its file anew when it is long.
+        std::fs::write(&file, "").unwrap();
+        s.flush().unwrap();
+        // Half a line is not read yet.
+        std::fs::write(&file, &all[..all.len() - 9]).unwrap();
+        s.flush().unwrap();
+        std::fs::write(&file, &all).unwrap();
+        s.close().unwrap();
+        let l = load(&s.done[0].0).unwrap();
+        let mut got: Vec<_> = l
+            .rows
+            .iter()
+            .filter_map(|r| match &r.act {
+                Act::SecretRead { path, by, .. } => Some((r.pid, path.as_str(), by.as_str())),
+                _ => None,
+            })
+            .collect();
+        got.sort_unstable();
+        // Of the last file nobody said that it is a secret.
+        let want = [
+            (7, "/h/.netrc", ""),
+            (7, "/h/.ssh/id_rsa", "Locksmith"),
+            (8, "/h/.aws/credentials", "Locksmith"),
+        ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_agent_with_the_number_of_one_that_just_ended_has_a_recording_of_its_own() {
+        let d = tempfile::tempdir().unwrap();
+        let guard = d.path().join("guard");
+        std::fs::create_dir(&guard).unwrap();
+        std::fs::write(guard.join("rules.json"), "{}").unwrap();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        let t = now();
+        for path in ["/h/.netrc", "/h/.ssh/id_rsa"] {
+            s.begin(5, "Codex", t);
+            let act = Act::SecretRead {
+                path: path.into(),
+                program: String::new(),
+                refused: true,
+                by: String::new(),
+            };
+            s.row(5, did(t, 5, act));
+            s.end(5, 0);
+        }
+        s.close().unwrap();
+        assert_eq!(s.done.len(), 2);
+        for ((file, _), path) in s.done.iter().zip(["/h/.netrc", "/h/.ssh/id_rsa"]) {
+            let rows = load(file).unwrap().rows;
+            let is = |r: &Row| matches!(&r.act, Act::SecretRead { path: p, .. } if p == path);
+            assert_eq!(rows.iter().filter(|r| is(r)).count(), 1);
+        }
+    }
+
+    #[test]
+    fn a_recording_that_somebody_touched_goes_on_in_a_new_one() {
+        type Touch = fn(&Path);
+        let how: [Touch; 3] = [
+            |p| std::fs::remove_file(p).unwrap(),
+            |p| std::fs::write(p, "x\n").unwrap(),
+            |p| {
+                let same = std::fs::read(p).unwrap();
+                std::fs::remove_file(p).unwrap();
+                std::fs::write(p, same).unwrap();
+            },
+        ];
+        // Windows does not let a file that is open be replaced.
+        for touch in &how[..if cfg!(unix) { 3 } else { 0 }] {
+            let d = tempfile::tempdir().unwrap();
+            let mut s = Sink::new(d.path().into(), Keep::default());
+            let t = now();
+            s.begin(5, "Codex", t);
+            s.row(5, did(t, 5, Act::Read { path: "/a".into() }));
+            s.flush().unwrap();
+            assert!(s.done.is_empty());
+            touch(&s.open[&5].path);
+            s.flush().unwrap();
+            assert_eq!(s.done.len(), 1);
+            s.row(5, did(t, 5, Act::Delete { path: "/b".into() }));
+            s.end(5, 0);
+            assert_ne!(s.done[0].0, s.done[1].0);
+            let l = load(&s.done[1].0).unwrap();
+            assert_eq!((l.check, l.rows.len()), (Check::Whole, 3));
+            assert_eq!(l.rows[1].act, Act::Delete { path: "/b".into() });
+        }
+    }
+
+    #[test]
+    fn a_file_that_was_renamed_right_after_saving_still_has_its_text() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("a.py");
+        std::fs::write(&path, "print(1)").unwrap();
+        let path = path.to_string_lossy().into_owned();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.begin(5, "x", 1);
+        let from = format!("{path}.tmp");
+        let saved = Act::Saved {
+            path: from.clone(),
+            size: None,
+        };
+        s.row(5, did(2, 5, saved));
+        for t in [3, 4] {
+            let (from, path) = (from.clone(), path.clone());
+            s.row(5, did(t, 5, Act::Rename { from, path }));
+        }
+        s.end(5, 0);
+        let l = load(&s.done[0].0).unwrap();
+        let held: Vec<_> = l
+            .rows
+            .iter()
+            .filter_map(|r| match &r.act {
+                Act::Content { name, text, .. } => Some((name.as_str(), text.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(held, [(path.as_str(), "print(1)")]);
+    }
+
+    #[test]
+    fn a_tool_call_goes_in_the_recording_of_the_agent_whose_hook_wrote_it() {
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("locksmith/calls");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("codex-s.jsonl");
+        let said = |t, pid, what: &str| {
+            did(
+                t,
+                pid,
+                Act::Call {
+                    agent: "codex".into(),
+                    session: "s".into(),
+                    id: "1".into(),
+                    tool: "shell".into(),
+                    asks: vec![what.into()],
+                },
+            )
+        };
+        let forged = did(9, 7, Act::Gap { lost: 5 });
+        agent_audit_core::store::append(&file, vec![said(8, 6, "other"), said(9, 7, "ls"), forged])
+            .unwrap();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.begin(5, "Codex", 1);
+        let path = file.to_string_lossy().into_owned();
+        s.row(5, did(10, 7, Act::Saved { path, size: None }));
+        s.end(5, 0);
+        let l = load(&s.done[0].0).unwrap();
+        let calls: Vec<_> = l
+            .rows
+            .iter()
+            .filter(|r| matches!(r.act, Act::Call { .. } | Act::Gap { .. }))
+            .collect();
+        assert_eq!(calls, [&said(9, 7, "ls")]);
+    }
+
+    #[test]
+    fn what_the_hook_refused_is_told_once_and_never_as_a_second_try() {
+        let d = tempfile::tempdir().unwrap();
+        let folder = d.path().join("locksmith/calls");
+        std::fs::create_dir_all(&folder).unwrap();
+        let env = d.path().join(".env");
+        std::fs::write(&env, "A=1\n").unwrap();
+        let env = env.to_string_lossy().into_owned();
+        let file = folder.join("blocked.jsonl");
+        let block = |t, pid, path: &str| json!({ "t": t, "pid": pid, "ppid": 5, "do": "secret_read", "path": path, "refused": true, "by": "x" });
+        let t = now();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.begin(5, "claude", 1);
+        let call = Act::Call {
+            agent: "claude".into(),
+            session: "s".into(),
+            id: "1".into(),
+            tool: "Read".into(),
+            asks: vec![env.clone()],
+        };
+        s.asks(5, &did(t, 8, call));
+        let mut read = block(t + 3, 7, "/etc/shadow");
+        read["refused"] = json!(false);
+        // Of another program, and one that says a read worked.
+        let lines = [
+            block(t, 7, &env),
+            block(t + 1, 7, &env),
+            block(t + 2, 7, "the GitHub token"),
+            read,
+            block(t, 9, "/other/.env"),
+        ];
+        std::fs::write(&file, lines.map(|l| format!("{l}\n")).concat()).unwrap();
+        let path = file.to_string_lossy().into_owned();
+        s.row(5, did(t + 4, 7, Act::Saved { path, size: None }));
+        s.row(5, did(t + 5, 5, Act::End { code: 0, signal: 0 }));
+        s.overdue(t + 2 * ANSWERED);
+        s.end(5, 0);
+        assert_eq!(
+            told(&s, 0),
+            [
+                (".env".into(), String::new(), true),
+                ("the GitHub token".into(), String::new(), true)
+            ]
+        );
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let by = |r: &&Row| matches!(&r.act, Act::SecretRead { by, .. } if by == "Locksmith");
+        assert!(rows.iter().filter(by).all(|r| r.pid == 5));
+        assert_eq!(rows.iter().filter(by).count(), 2);
+    }
+
+    #[test]
+    fn a_secret_that_was_read_is_found_in_what_was_sent_and_kept_nowhere() {
+        let d = tempfile::tempdir().unwrap();
+        let env = d.path().join("app.env");
+        std::fs::write(&env, "# mine\nDB_PASSWORD=purple-monkey-dishwasher\n").unwrap();
+        let path = env.to_string_lossy().into_owned();
+        for contents in [true, false] {
+            let to = tempfile::tempdir().unwrap();
+            let keep = Keep {
+                contents,
+                ..Keep::default()
+            };
+            let mut s = Sink::new(to.path().into(), keep);
+            s.begin(5, "x", 1);
+            s.row(5, did(1, 5, Act::Read { path: path.clone() }));
+            let data = b"POST / HTTP/1.1\r\nHost: site.test\r\n\r\npurple-monkey-dishwasher";
+            s.piece(Piece {
+                t: 2,
+                root: 5,
+                pid: 5,
+                to: "192.0.2.1:80".into(),
+                size: data.len() as u64,
+                data: data.to_vec(),
+                ..Piece::default()
+            });
+            let args = vec!["echo".into(), "purple-monkey-dishwasher".into()];
+            s.row(5, did(3, 5, Act::Args { args }));
+            s.row(5, did(4, 5, Act::End { code: 0, signal: 0 }));
+            s.end(5, 0);
+            let l = load(&s.done[0].0).unwrap();
+            let held: Vec<_> = l
+                .rows
+                .iter()
+                .filter(|r| matches!(r.act, Act::Content { .. }))
+                .collect();
+            assert_eq!(held.len(), if contents { 2 } else { 0 });
+            if contents {
+                let text = std::fs::read_to_string(&s.done[0].0).unwrap();
+                assert!(!text.contains("monkey"), "{text}");
+                assert!(text.contains("# mine") && text.contains("site.test:80 (192.0.2.1)"));
+                let story = agent_audit_core::story::Story::new(l.rows.clone());
+                let f = story.findings("/nohome", "/noproject");
+                assert!(
+                    f.iter().any(|f| f.kind == "sent a secret over the network"
+                        && f.object.contains("app.env"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_agent_may_open_its_own_sign_in_and_what_it_starts_may_not() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join(".claude/.credentials.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"accessToken":"ab12cd34ef56ab78"}"#).unwrap(); // gitleaks:allow (made up)
+        let path = file.to_string_lossy().into_owned();
+        let mut s = Sink::new(d.path().join("r"), Keep::default());
+        std::fs::create_dir_all(d.path().join("r")).unwrap();
+        s.begin(5, "Claude Code", 1);
+        // The program is a file named after its version.
+        let program = |p: &str| Act::Program { path: p.into() };
+        s.row(
+            5,
+            did(2, 5, program("/h/.local/share/claude/versions/2.1.358")),
+        );
+        s.row(5, did(3, 5, Act::Read { path: path.clone() }));
+        s.row(5, did(4, 6, program("/usr/bin/cat")));
+        s.row(5, did(5, 6, Act::Read { path }));
+        s.end(5, 0);
+        let one = (".credentials.json".to_owned(), "cat".to_owned(), false);
+        assert_eq!(told(&s, 0), [one]);
+    }
+
+    /// The secret reads of a recording: the file's name, the program, whether it was refused.
+    fn told(s: &Sink, n: usize) -> Vec<(String, String, bool)> {
+        let rows = load(&s.done[n].0).unwrap().rows;
+        rows.iter()
+            .filter_map(|r| match &r.act {
+                Act::SecretRead {
+                    path,
+                    program,
+                    refused,
+                    ..
+                } => Some((
+                    path.rsplit(['/', '\\']).next().unwrap().to_owned(),
+                    program.clone(),
+                    *refused,
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_read_of_a_file_with_secrets_is_told_once_for_each_program() {
+        let d = tempfile::tempdir().unwrap();
+        let file = |name: &str, text: &str| {
+            let p = d.path().join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let env = file(".env", "PIN=1\nDB_PASSWORD=ab12\n");
+        let plain = file("b/.env", "PORT=3000\n");
+        let key = file(".ssh/id_rsa", "x");
+        let mut s = Sink::new(d.path().join("r"), Keep::default());
+        std::fs::create_dir_all(d.path().join("r")).unwrap();
+        s.begin(5, "x", 1);
+        let mut t = 1;
+        let mut see = |s: &mut Sink, pid, act| {
+            t += 1;
+            s.row(5, did(t, pid, act));
+        };
+        let read = |p: &str| Act::Read { path: p.into() };
+        see(
+            &mut s,
+            5,
+            Act::Program {
+                path: "/opt/codex".into(),
+            },
+        );
+        see(&mut s, 5, read(&env));
+        see(&mut s, 5, read(&env));
+        see(&mut s, 5, read(&plain));
+        see(&mut s, 5, read(&plain));
+        see(&mut s, 5, Act::Start { child: 6 });
+        see(&mut s, 6, read(&env));
+        see(
+            &mut s,
+            6,
+            Act::Program {
+                path: "/usr/bin/ssh".into(),
+            },
+        );
+        see(&mut s, 6, read(&key));
+        see(
+            &mut s,
+            6,
+            Act::Program {
+                path: "/usr/bin/cat".into(),
+            },
+        );
+        see(&mut s, 6, read(&key));
+        // What the kernel refused is told of a file with secrets only.
+        let refused = |p: &str| Act::SecretRead {
+            path: p.into(),
+            program: String::new(),
+            refused: true,
+            by: String::new(),
+        };
+        see(&mut s, 6, refused("/etc/shadow"));
+        see(&mut s, 6, refused("/var/log/syslog"));
+        see(&mut s, 6, Act::End { code: 0, signal: 0 });
+        s.end(5, 0);
+        let is = |f: &str, p: &str, r| (f.to_owned(), p.to_owned(), r);
+        assert_eq!(
+            told(&s, 0),
+            [
+                is(".env", "codex", false),
+                is(".env", "codex", false),
+                is("id_rsa", "cat", false),
+                is("shadow", "cat", true)
+            ]
+        );
+        let text = std::fs::read_to_string(&s.done[0].0).unwrap();
+        assert!(!text.contains("ab12"), "{text}");
+    }
+
+    #[test]
+    fn a_call_to_read_a_secret_that_comes_to_nothing_is_a_try() {
+        let d = tempfile::tempdir().unwrap();
+        let env = d.path().join(".env");
+        std::fs::write(&env, format!("{}=abcdefgh1234\n", "API_KEY")).unwrap();
+        let env = env.to_string_lossy().into_owned();
+        let none = d.path().join("no.env").to_string_lossy().into_owned();
+        let call = |id: &str, path: &str| {
+            let act = Act::Call {
+                agent: "claude".into(),
+                session: "s".into(),
+                id: id.into(),
+                tool: "Read".into(),
+                asks: vec![path.into()],
+            };
+            did(now(), 7, act)
+        };
+        let answer = |ok| {
+            let act = Act::Answer {
+                agent: "claude".into(),
+                session: "s".into(),
+                id: "1".into(),
+                tool: "Read".into(),
+                ok,
+                bytes: 0,
+            };
+            did(now(), 7, act)
+        };
+        type Then<'a> = &'a dyn Fn(&mut Sink);
+        let ways: [(Then, &[bool]); 6] = [
+            // It says that it did not work.
+            (&|s| s.asks(5, &answer(Some(false))), &[true]),
+            // It worked, though the file was not seen being opened.
+            (&|s| s.asks(5, &answer(None)), &[]),
+            // The file was opened.
+            (
+                &|s| s.row(5, did(now(), 5, Act::Read { path: env.clone() })),
+                &[false],
+            ),
+            // Nothing for a while, and then the user allowed it.
+            (
+                &|s| {
+                    s.overdue(now());
+                    assert_eq!(s.open[&5].asked.len(), 1);
+                    s.overdue(now() + 2 * ANSWERED);
+                    s.row(5, did(now(), 5, Act::Read { path: env.clone() }));
+                },
+                &[true, false],
+            ),
+            // The recording ends.
+            (&|_| {}, &[true]),
+            // It asks for the same again.
+            (
+                &|s| {
+                    s.asks(5, &answer(Some(false)));
+                    s.asks(5, &call("2", &env));
+                },
+                &[true],
+            ),
+        ];
+        for (n, (then, tries)) in ways.iter().enumerate() {
+            let to = tempfile::tempdir().unwrap();
+            let mut s = Sink::new(to.path().into(), Keep::default());
+            s.begin(5, "x", 1);
+            s.asks(5, &call("1", &env));
+            s.asks(5, &call("1", &none));
+            then(&mut s);
+            s.end(5, 0);
+            let told: Vec<bool> = told(&s, 0).iter().map(|t| t.2).collect();
+            assert_eq!(told, *tries, "{n}");
+        }
+    }
+
+    #[test]
+    fn old_and_too_many_recordings_go_and_open_ones_stay() {
+        let d = tempfile::tempdir().unwrap();
+        let day = std::time::Duration::from_secs(86_400);
+        for (name, age, size) in [
+            ("2020-01-0a", 40, 9),
+            ("2020-01-0b", 3, 1 << 20),
+            ("2020-01-0c", 2, 9),
+            ("notes", 50, 9),
+        ] {
+            let p =
+                d.path()
+                    .join(name)
+                    .with_extension(if name == "notes" { "txt" } else { "jsonl" });
+            std::fs::write(&p, vec![b'x'; size]).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(std::time::SystemTime::now() - day * age)
+                .unwrap();
+        }
+        let keep = Keep {
+            megabytes: 1,
+            ..Keep::default()
+        };
+        let mut s = Sink::new(d.path().into(), keep);
+        s.begin(5, "x", 1);
+        s.flush().unwrap();
+        let mut left: Vec<_> = std::fs::read_dir(d.path())
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "1970-01-01T000000-x-5.jsonl",
+                "2020-01-0c.jsonl",
+                "notes.txt"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_recorder_that_is_started_gets_the_same_choice() {
+        assert!(!Keep::default().options().contains(&"--names-only".into()));
+        let k = Keep {
+            contents: false,
+            days: 7,
+            megabytes: 9,
+        };
+        assert_eq!(k.options().join(" "), "--days 7 --megabytes 9 --names-only");
+    }
+
+    #[test]
+    fn a_name_without_contents_and_a_lookup_and_a_hello() {
+        let d = tempfile::tempdir().unwrap();
+        let keep = Keep {
+            contents: false,
+            ..Keep::default()
+        };
+        let mut s = Sink::new(d.path().into(), keep);
+        s.begin(5, "x", 1);
+        let piece = |conn, to: &str, data: &[u8]| Piece {
+            t: 2,
+            root: 5,
+            pid: 5,
+            conn,
+            first: true,
+            to: to.into(),
+            data: data.into(),
+            ..Piece::default()
+        };
+        s.piece(piece(
+            1,
+            "192.0.2.9:53",
+            b"\0\x01\x01\0\0\x01\0\0\0\0\0\0\x01a\x04test\0\0\x01\0\x01",
+        ));
+        let mut hello = vec![0x16, 3, 1, 0, 0, 1, 0, 0, 0, 3, 3];
+        hello.extend([7; 32]);
+        hello.extend([0, 0, 2, 0x13, 1, 1, 0, 0, 15]);
+        hello.extend(b"\0\0\0\x0b\0\x09\0\0\x06b.test");
+        s.piece(piece(2, "192.0.2.1:443", &hello));
+        s.row(5, did(4, 5, Act::End { code: 0, signal: 0 }));
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        assert!(rows.iter().any(|r| r.act
+            == Act::Lookup {
+                name: "a.test".into()
+            }));
+        let tls = Act::Connect {
+            to: "192.0.2.1:443".into(),
+            proto: "tls".into(),
+            host: "b.test".into(),
+        };
+        assert!(rows.iter().any(|r| r.act == tls), "{rows:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recording_says_which_folder_the_agent_was_started_in() {
+        let d = tempfile::tempdir().unwrap();
+        let project = d.path().canonicalize().unwrap();
+        let mut c = std::process::Command::new("sleep");
+        let mut agent = c.arg("60").current_dir(&project).spawn().unwrap();
+        assert_eq!(folder_of(agent.id()), project.to_string_lossy());
+        assert_eq!(user_of(agent.id()), user_of(std::process::id()));
+        assert!(!user_of(agent.id()).is_empty() && user_of(u32::MAX).is_empty());
+        agent.kill().unwrap();
+        agent.wait().unwrap();
+        // One that is gone, and one in no folder of its own.
+        assert_eq!(folder_of(agent.id()), "");
+        let mut agent = c.current_dir("/").spawn().unwrap();
+        assert_eq!(folder_of(agent.id()), "");
+        agent.kill().unwrap();
+        agent.wait().unwrap();
+    }
+
+    #[test]
+    fn each_agent_has_its_own_file() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.begin(5, "Claude Code", 1_798_185_600_000_000_000);
+        s.begin(6, "../../etc/x", 1_798_185_600_000_000_000);
+        s.row(
+            5,
+            Row {
+                t: 1,
+                pid: 5,
+                ppid: 0,
+                linked: false,
+                act: Act::Delete { path: "/x".into() },
+            },
+        );
+        s.row(
+            7,
+            Row {
+                t: 1,
+                pid: 7,
+                ppid: 0,
+                linked: false,
+                act: Act::Delete {
+                    path: "/nobody".into(),
+                },
+            },
+        );
+        s.gap(3);
+        s.end(5, 0);
+        s.end(6, 1);
+        s.flush().unwrap();
+        assert_eq!(
+            s.done[0].0,
+            d.path().join("2026-12-25T080000-claude-code-5.jsonl")
+        );
+        assert_eq!(s.done[1].0.parent(), Some(d.path()));
+        let l = load(&s.done[0].0).unwrap();
+        assert_eq!((l.check, l.rows.len(), l.lost), (Check::Whole, 4, 3));
+    }
+
+    #[test]
+    fn a_recording_that_cannot_be_written_is_an_error() {
+        let mut s = Sink::new("/nowhere/at/all".into(), Keep::default());
+        s.begin(5, "x", 0);
+        assert!(s.flush().is_err());
+    }
+
+    #[test]
+    fn a_long_recording_goes_on_in_a_new_one_that_still_knows_the_secrets() {
+        let d = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(d.path()).unwrap();
+        let env = real.join(".env").to_string_lossy().into_owned();
+        // gitleaks:allow (made up)
+        std::fs::write(&env, "PASSWORD=correct-horse-battery").unwrap();
+        let mut s = Sink::new(
+            real,
+            Keep {
+                megabytes: 1,
+                ..Keep::default()
+            },
+        );
+        s.begin(5, "x", 1);
+        s.row(5, did(2, 5, Act::Read { path: env }));
+        for i in 0..3000 {
+            let path = format!("/{i}/{}", "a".repeat(100));
+            s.row(5, did(3, 5, Act::Create { path }));
+        }
+        s.flush().unwrap();
+        assert_eq!(s.done.len(), 1);
+        let args = vec!["x".into(), "correct-horse-battery".into()];
+        s.row(5, did(4, 5, Act::Args { args }));
+        s.end(5, 0);
+        s.close().unwrap();
+        let text = std::fs::read_to_string(&s.done[1].0).unwrap();
+        assert!(
+            text.contains("[REDACTED]") && !text.contains("horse"),
+            "{text}"
+        );
+        assert_eq!(load(&s.done[0].0).unwrap().check, Check::Whole);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_recordings_that_nobody_writes_are_deleted() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |n: &str| d.path().join(n);
+        // Another recorder, `run` beside the service.
+        let theirs = Writer::create(&at("2020-01-01T000000-x-1.jsonl")).unwrap();
+        for n in ["2020-01-01T000000-x-2.jsonl", "notes.jsonl"] {
+            std::fs::write(at(n), "x").unwrap();
+        }
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.tidy(now() + 40 * 86_400_000_000_000).unwrap();
+        assert!(at("2020-01-01T000000-x-1.jsonl").exists() && at("notes.jsonl").exists());
+        assert!(!at("2020-01-01T000000-x-2.jsonl").exists());
+        drop(theirs);
+    }
+}

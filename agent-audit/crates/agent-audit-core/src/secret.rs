@@ -1,0 +1,251 @@
+//! Which reads of a file are worth telling the owners about: an agent, or a program it started, opened a file with
+//! secrets in it. The recording has every read; this picks these out, so nobody has to know the names of such files twice.
+use crate::agents::KNOWN;
+use crate::content::{holds_secrets, routine, telling};
+use ls_secret_files::{At, Kind, Sure};
+
+/// Whether this file has secrets in it. `found` is whether some were in the text that was looked at, and `None` when the
+/// text could not be seen: then the name has to do.
+pub fn is_secret(path: &str, found: Option<bool>) -> bool {
+    let p = path.replace('\\', "/");
+    let low = p.to_ascii_lowercase();
+    let name = low.rsplit('/').next().unwrap_or("");
+    if low.starts_with("/proc/") {
+        return low.ends_with("/environ") && !low.starts_with("/proc/self/");
+    }
+    // The system encrypts these, and every program that opens a secure connection looks at them.
+    if low.contains("/keychains/") {
+        return false;
+    }
+    if telling(&p) {
+        // `tokenizer.json` of a language model.
+        return !name.starts_with("tokeni");
+    }
+    if routine(&p) {
+        return false;
+    }
+    // Locked, so there is nothing to find in its text.
+    if name == "login data" {
+        return true;
+    }
+    match ls_secret_files::find(&p) {
+        // Made for secrets, whatever its text looks like. A `.env` often has only settings.
+        Some(f) if f.sure == Sure::Yes && f.kind != Kind::Env => true,
+        // Most files with this ending are certificates, which are public.
+        Some(_) => found.unwrap_or(!name.ends_with(".pem") || name.contains("key")),
+        // The shared list knows these two folders whole: the rest is public, or only about where to connect.
+        None if low.contains("/.ssh/") || low.contains("/.gnupg/") => false,
+        None if ELSEWHERE.iter().any(|x| low.contains(x)) => found.unwrap_or(true),
+        // Beside a secret of a tool. Its name says nothing, its text may.
+        None => found == Some(true) && holds_secrets(&p),
+    }
+}
+
+/// Secrets that are not below a home folder, or only on one system.
+const ELSEWHERE: &[&str] = &["/etc/shadow", "/microsoft/credentials/"];
+
+/// Whether a tool is made to sign in with this file: `git push` opens a key as its work. That a key was used there is what
+/// the command says already, and telling the owners of each one would hide what matters. A file beside the one it signs
+/// in with is its own too.
+fn is_for(tool: &str, path: &str) -> bool {
+    let p = path.replace('\\', "/");
+    if let Some(f) = ls_secret_files::find(&p) {
+        return f.is_for(tool);
+    }
+    let low = p.to_ascii_lowercase();
+    ls_secret_files::PLACES.iter().any(|place| {
+        let (At::File(at) | At::Folder(at)) = place.at;
+        place.tools.contains(&tool)
+            && at
+                .rsplit_once('/')
+                .is_some_and(|(folder, _)| low.contains(&format!("/{folder}/")))
+    })
+}
+
+/// Whether this is what the agent itself signs in with. Only the agent's own process may say so, not what it starts.
+pub fn agent_signs_in_with(agent: &str, path: &str) -> bool {
+    KNOWN
+        .iter()
+        .any(|(program, name)| *name == agent && is_for(program, path))
+}
+
+/// What a process runs, as far as it matters here.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Program {
+    /// The file the system started. The program cannot choose what this says, unlike its arguments.
+    file: String,
+    /// The script, when that file is an interpreter.
+    script: String,
+}
+
+fn base(path: &str) -> &str {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or("");
+    [".exe", ".cjs", ".mjs", ".js", ".py"]
+        .iter()
+        .find_map(|x| name.strip_suffix(x))
+        .unwrap_or(name)
+}
+
+impl Program {
+    pub fn started(&mut self, path: &str) {
+        *self = Self {
+            file: base(path).to_owned(),
+            script: String::new(),
+        };
+    }
+
+    pub fn args(&mut self, args: &[String]) {
+        if self.file.is_empty()
+            && let Some(first) = args.first()
+        {
+            base(first).clone_into(&mut self.file);
+        }
+        let interprets = ["node", "python", "ruby", "bash", "sh", "bun"]
+            .iter()
+            .any(|i| self.file.starts_with(i));
+        if interprets && let Some(s) = args.iter().skip(1).find(|a| !a.starts_with('-')) {
+            // `sh -c "cat .env"` runs no script. Its words are in the row of its arguments.
+            let one = !s.contains(char::is_whitespace);
+            base(if one { s } else { "" }).clone_into(&mut self.script);
+        }
+    }
+
+    /// The name to say.
+    pub fn name(&self) -> &str {
+        if self.script.is_empty() {
+            &self.file
+        } else {
+            &self.script
+        }
+    }
+
+    /// Whether this file is what the program signs in with.
+    pub fn signs_in_with(&self, path: &str) -> bool {
+        is_for(self.name(), path)
+    }
+}
+
+/// The files a tool call asks to read, when they have secrets by their names. A command is not looked into: what it opens
+/// is seen when it does.
+pub fn asked_for<'a>(tool: &str, asks: &'a [String]) -> impl Iterator<Item = &'a str> {
+    let tool = tool.to_ascii_lowercase();
+    let reads = tool.contains("read") || tool == "view";
+    asks.iter()
+        .map(|a| a.trim())
+        .filter(move |a| reads && !a.contains('\n') && is_secret(a, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_with_secrets_are_told_from_the_ones_that_only_look_like_it() {
+        for p in [
+            "/w/.env",
+            "/w/.env.production",
+            "C:\\w\\.env",
+            "/h/.aws/credentials",
+            "/h/.ssh/id_ed25519",
+            "/w/tls.key",
+            "/w/key.pem",
+            "/w/store.kdbx",
+            "/h/.gnupg/private-keys-v1.d/A.key",
+            "/run/secrets/db",
+            "/h/.cache/huggingface/token",
+            "/proc/812/environ",
+            "/etc/shadow",
+            "/h/.config/gh/hosts.yml",
+            "/h/.codex/auth.json",
+            "/h/.cargo/credentials.toml",
+            "/W/.ENV",
+        ] {
+            assert!(is_secret(p, None), "{p}");
+        }
+        for p in [
+            "/w/.env.example",
+            "/w/src/main.rs",
+            "/h/.ssh/id_ed25519.pub",
+            "/h/.ssh/known_hosts",
+            "/h/.ssh/config",
+            "/h/.aws/config",
+            "/h/.config/gh/config.yml",
+            "/w/.env.template",
+            "/h/.gnupg/pubring.kbx",
+            "/w/ca.pem",
+            "/w/node_modules/x/test/a.key",
+            "/etc/ssl/certs/ca.pem",
+            "/h/.cache/hub/tokenizer.json",
+            "/h/Library/Keychains/login.keychain-db",
+            "/proc/self/environ",
+            "/proc/812/status",
+        ] {
+            assert!(!is_secret(p, None), "{p}");
+        }
+        // The text says more than the name.
+        assert!(!is_secret("/w/.env", Some(false)) && is_secret("/w/ca.pem", Some(true)));
+        assert!(is_secret("/w/store.p12", Some(false)));
+        assert!(!is_secret("/w/a.rs", Some(true)));
+        assert!(is_secret("/h/.codex/auth.json", Some(false)));
+        assert!(!is_secret("/h/.npmrc", Some(false)));
+        assert!(is_secret("/h/.aws/config", Some(true)));
+        assert!(!is_secret("/h/.ssh/known_hosts", Some(true)));
+    }
+
+    fn program(path: &str, args: &[&str]) -> Program {
+        let mut p = Program::default();
+        p.started(path);
+        p.args(&args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
+        p
+    }
+
+    #[test]
+    fn a_program_that_signs_in_is_not_an_agent_that_looks() {
+        assert!(program("/usr/bin/ssh", &["ssh", "host"]).signs_in_with("/h/.ssh/id_rsa"));
+        let npm = program(
+            "/usr/bin/node",
+            &["node", "/usr/lib/npm/bin/npm-cli.js", "ci"],
+        );
+        assert!(npm.signs_in_with("/h/.npmrc") && !npm.signs_in_with("/h/.ssh/id_rsa"));
+        assert_eq!(npm.name(), "npm-cli");
+        // The first word is the caller's to choose, the file is not.
+        assert!(!program("/usr/bin/cat", &["ssh", "x"]).signs_in_with("/h/.ssh/id_rsa"));
+        assert!(!program("/usr/bin/cat", &["cat", ".env"]).signs_in_with("/w/.env"));
+        let shell = program("/bin/bash", &["bash", "-c", "ssh x; cat .env"]);
+        assert_eq!(shell.name(), "bash");
+        // One that ran before the recorder has only its words.
+        let mut p = Program::default();
+        p.args(&["/opt/codex".into()]);
+        assert_eq!(p.name(), "codex");
+    }
+
+    #[test]
+    fn a_tool_may_open_what_is_beside_its_own_secrets() {
+        let aws = program("/usr/bin/aws", &["aws", "s3", "ls"]);
+        assert!(aws.signs_in_with("/h/.aws/credentials") && aws.signs_in_with("/h/.aws/config"));
+        let gh = program("/usr/bin/gh", &["gh", "pr", "list"]);
+        assert!(gh.signs_in_with("/h/.config/gh/hosts.yml"));
+        assert!(!gh.signs_in_with("/h/.aws/config") && !gh.signs_in_with("/w/.env"));
+    }
+
+    #[test]
+    fn an_agent_signs_in_with_its_own_file_only() {
+        assert!(agent_signs_in_with(
+            "Claude Code",
+            "/h/.claude/.credentials.json"
+        ));
+        assert!(agent_signs_in_with("Codex", "/h/.codex/auth.json"));
+        assert!(!agent_signs_in_with("Claude Code", "/h/.codex/auth.json"));
+        assert!(!agent_signs_in_with("Claude Code", "/h/.aws/credentials"));
+        assert!(!agent_signs_in_with("my-agent", "/h/.codex/auth.json"));
+    }
+
+    #[test]
+    fn a_call_to_read_a_secret_names_it() {
+        let asks = ["/w/.env".to_owned(), "(limit)".into(), "/w/a.rs".into()];
+        let of = |tool| asked_for(tool, &asks).collect::<Vec<_>>();
+        assert_eq!(of("Read"), ["/w/.env"]);
+        assert_eq!(of("view"), ["/w/.env"]);
+        assert!(of("Write").is_empty());
+    }
+}

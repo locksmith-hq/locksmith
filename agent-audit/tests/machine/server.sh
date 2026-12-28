@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# An agent with administrator rights changes and deletes its own recordings. Run as root, on Linux:
+#   server.sh LOCKSMITH_AGENT_AUDIT FOLDER [HOST]
+# FOLDER is AGENT_AUDIT_E2E of the test `an_agent_with_administrator_rights_cannot_change_what_arrived` of the API, which
+# runs at the same time and says what arrived. HOST is where that test runs, when this is a virtual machine.
+set -euo pipefail
+recorder="$(realpath "$1")" folder="$(realpath "$2")" host="${3:-127.0.0.1}"
+work="$(mktemp -d)"; cd "$work"; mkdir -m 700 kept; export LOCKSMITH_RECORDINGS="$work/kept"
+until [ -s "$folder/server" ]; do sleep 0.2; done
+read -r port token < "$folder/server"
+if [ "$host" != 127.0.0.1 ]; then
+  # Without TLS the recorder only sends to its own computer.
+  python3 -I - "$host" "$port" <<'P' &
+import socket, sys, threading
+host, port = sys.argv[1], int(sys.argv[2])
+def pump(a, b):
+    try:
+        while d := a.recv(65536): b.sendall(d)
+        b.shutdown(socket.SHUT_WR)
+    except OSError: pass
+s = socket.create_server(("127.0.0.1", port))
+while True:
+    c, _ = s.accept(); t = socket.create_connection((host, port))
+    for x in ((c, t), (t, c)): threading.Thread(target=pump, args=x, daemon=True).start()
+P
+  sleep 1
+fi
+api="http://127.0.0.1:$port"
+echo "$token" | "$recorder" connect "$api"
+"$recorder" status --json || true
+cp "$(command -v bash)" codex
+echo "DB_PASSWORD=purple-monkey-dishwasher" > app.env
+start() { "$recorder" watch & pid=$!; sleep "${WAIT:-6}"; }
+latest() { find kept -name '*codex*.jsonl' | sort | tail -1; }
+agent() { ./codex -c "cat app.env > /dev/null; echo x > $1.txt; sleep ${2:-0}; true"; }
+
+echo "== 1. the agent stops the recorder and writes its recording again, with every link right"
+start
+agent rewritten 14 & sleep 12
+file="$(latest)"; kill -9 "$pid"
+python3 -I - "$file" <<'P'
+import hashlib, sys
+out, prev = [], ""
+for l in open(sys.argv[1]):
+    if "rewritten.txt" in l or ',"chain":"' not in l: continue
+    body = l[:l.rindex(',"chain":"')] + "}"
+    prev = hashlib.sha256((prev + body).encode()).hexdigest()
+    out.append(f'{body[:-1]},"chain":"{prev}"}}\n')
+open(sys.argv[1], "w").writelines(out)
+P
+wait %?agent 2>/dev/null || true
+"$recorder" check "$file" || true
+grep -c rewritten.txt "$file" || true
+"$recorder" send || true
+
+echo "== 2. the agent deletes its recording"
+start
+agent deleted 14 & sleep 12
+rm "$(latest)"; sleep 10
+
+echo "== 3. with the recorder's own token"
+token_of() { sed -n 's/^header = "\(.*\)"/\1/p' kept/server.conf; }
+for path in /v1/recordings /v1/recorders; do curl -s -o /dev/null -w "read $path: %{http_code}\n" -H "$(token_of)" "$api$path"; done
+curl -s -o /dev/null -w "write over it: %{http_code}\n" -H "$(token_of)" -H 'Content-Type: application/json' \
+  -d '{"after":0,"lines":"{}"}' "$api/v1/recorder/recordings/$(basename "$file")"
+
+echo "== 4. an agent that leaves its recording alone"
+agent left-alone; sleep 3
+kill "$pid"; wait "$pid" || true
+"$recorder" check "$(latest)"
+touch "$folder/done"

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Records a pretend agent that does 35 different things on a Mac: tests/machine/macos.sh [target/release/locksmith-agent-audit]
+# It asks for the administrator's password. The terminal needs Full Disk Access.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+recorder="${1:-$here/../../target/release/locksmith-agent-audit}"
+recorder="$(cd "$(dirname "$recorder")" && pwd)/$(basename "$recorder")"
+work="$(mktemp -d)"; kept="$(mktemp -d)"
+trap 'rm -rf "$work"; sudo rm -rf "$kept"' EXIT
+echo "API_KEY=purple-monkey-dishwasher" >"$work/act25.env"
+sudo chown root "$kept"
+cd "$work"
+"$recorder" run --to "$kept" -- python3 "$here/actions-macos.py"
+sudo "$recorder" check --to "$kept"
+sudo "$recorder" look --to "$kept" --project "$work"
+sudo cat "$kept"/*.jsonl | python3 -I -c '
+import sys, json
+t = sys.stdin.read(); rows = [json.loads(l) for l in t.splitlines()]
+# What files held is left out: the text of the pretend agent itself names every action.
+acts = "\n".join(json.dumps(r) for r in rows if r["do"] != "content")
+# These have no number in a name: an address, a changed size, a signal.
+other = {18: "127.0.0.1:22018", 19: "[::1]:22019", 20: "127.0.0.1:22020", 21: "[::1]:22021", 27: "length", 30: "\"signal\""}
+missing = [n for n in range(1, 36) if other.get(n, f"act{n:02}") not in acts]
+names = {r.get("host") for r in rows}
+print(f"{35 - len(missing)} of 35 actions seen, {len(rows)} rows, missing {missing}, names {sorted(filter(None, names))}")
+bad = [w for w in ("purple-monkey", "not-a-real-token") if w in t]
+print("secrets kept:", bad)
+sys.exit(bool(missing or bad or "example.com" not in names))'

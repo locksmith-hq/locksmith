@@ -1,0 +1,27 @@
+//! The part of Agent Audit that is the same on every computer.
+//!
+//! A platform backend (Linux, macOS, Windows) or an agent's hook turns what it sees into [`Act`]s. This crate takes
+//! secrets out ([`clean`]), writes them as a chained file ([`store`]), and reads a file back to answer "why did this
+//! happen" ([`story`]). It has no unsafe code and no platform code, so all of it is tested on any computer.
+#![forbid(unsafe_code)]
+
+pub mod agents;
+pub mod boring;
+pub mod clean;
+pub mod content;
+pub mod follow;
+pub mod go;
+pub mod hooks;
+pub mod http2;
+pub mod linux;
+pub mod macos;
+pub mod model;
+pub mod row;
+pub mod rustls;
+pub mod secret;
+pub mod store;
+pub mod story;
+pub mod windows;
+pub mod wire;
+
+pub use row::{Act, Row};

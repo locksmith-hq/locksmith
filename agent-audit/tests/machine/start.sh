@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# A machine that nobody sets up by hand joins with a key and records, without a service manager. As root on a Linux
+# machine, virtual machine or cloud agent's sandbox:
+#   start.sh LOCKSMITH_AGENT_AUDIT FOLDER
+# FOLDER is AGENT_AUDIT_E2E of the test `machines_that_join_by_themselves_send_what_their_agents_do` of the API, which
+# runs at the same time and says what arrived. It sets up the hooks of this machine's agents and takes them out again.
+set -euo pipefail
+recorder="$(realpath "$1")" folder="$(realpath "$2")"
+installed=/usr/local/sbin/locksmith-agent-audit
+[ "$(id -u)" = 0 ] || { echo "run this as root" >&2; exit 2; }
+[ ! -d /run/systemd/system ] || { echo "this is for a machine without systemd" >&2; exit 2; }
+[ ! -e "$installed" ] || { echo "Agent Audit is installed here already" >&2; exit 2; }
+work="$(mktemp -d)"; cd "$work"; mkdir -m 700 kept; export LOCKSMITH_RECORDINGS="$work/kept"
+trap '"$recorder" uninstall --disconnect >/dev/null 2>&1 || true; echo > "$folder/done"' EXIT
+until [ -s "$folder/server" ]; do sleep 0.2; done
+read -r port key < "$folder/server"
+api="http://127.0.0.1:$port" bad=0
+good() { if eval "$2"; then echo "good  $1"; else echo "BAD   $1"; bad=1; fi; }
+running() { pgrep -f "^$installed $1" >/dev/null; }
+cp "$(command -v bash)" codex
+agent() { ./codex -c "echo x > $1.txt; sleep ${2:-1}; true"; }
+
+LOCKSMITH_AGENT_AUDIT_KEY="${key}x" "$recorder" start "$api" >out 2>&1 && code=0 || code=$?
+good "a wrong key is an error" '[ $code != 0 ] && grep -q "does not take this enrollment key" out'
+good "and nothing runs" '! running keep'
+
+export LOCKSMITH_AGENT_AUDIT_KEY="$key"
+began=$(date +%s%N)
+"$recorder" start "$api"
+echo "started in $(( ($(date +%s%N) - began) / 1000000 )) ms"
+unset LOCKSMITH_AGENT_AUDIT_KEY
+good "it records when the command is over" 'running watch'
+good "status says so" '"$installed" status | grep -q "^On"'
+good "the key is not in the environment of what runs" '! tr "\0" "\n" < /proc/$(pgrep -f "^$installed keep")/environ | grep -q lsenr_'
+agent first
+"$recorder" start "$api" >out
+good "again changes nothing" 'grep -q "recorded already" out && [ "$(pgrep -cf "^$installed keep")" = 1 ]'
+pkill -9 -f "^$installed watch"; sleep 1
+# The kernel takes a moment to let go of what the killed one watched.
+for _ in $(seq 50); do ! running watch || break; sleep 0.2; done; sleep 2
+good "a recorder that is killed comes back" 'running watch'
+agent second
+
+# What was recorded is on the server before the machine is gone. A busy one takes longer.
+sleep 1; file="$(grep -l second.txt kept/*.jsonl | head -1)"
+line="$(grep -n second.txt "$file" | tail -1 | cut -d: -f1)"
+sent() {
+  curl -fsS --noproxy '*' -K kept/server.conf "$api/v1/recorder/recordings?from=2" |
+    python3 -c 'import json, sys; print(max([r["lines"] for r in json.load(sys.stdin) if r["name"] == sys.argv[1]], default=0))' "$(basename "$file")"
+}
+for _ in $(seq 60); do [ "$(sent)" -lt "$line" ] || break; sleep 0.5; done
+good "it was sent" '[ "$(sent)" -ge "$line" ]'
+
+# A copy of the machine's files, where nothing runs: the first prompt starts it, as another machine.
+pkill -9 -f "^$installed keep"; pkill -9 -f "^$installed watch"; sleep 0.3
+good "nothing runs in the copy" '! running keep && ! running watch'
+sed -i 's/"machine":"[^"]*"/"machine":"another"/' kept/start.json
+for _ in 1 2 3; do echo '{"session_id":"s","prompt":"go"}' | "$installed" hook claude-code UserPromptSubmit >>hook.out & done; wait
+good "the first hook starts it, once" 'running watch && [ "$(pgrep -cf "^$installed keep")" = 1 ]'
+good "and the agent is told nothing" '[ ! -s hook.out ]'
+agent third 3
+sleep 4
+"$installed" uninstall --disconnect
+good "uninstalled: nothing runs, nothing is left" '! running keep && ! running watch && [ ! -e "$installed" ] && [ ! -e kept/enrol.conf ]'
+good "and no hook" '[ ! -e /etc/claude-code/managed-settings.d/50-locksmith-agent-audit.json ]'
+exit $bad

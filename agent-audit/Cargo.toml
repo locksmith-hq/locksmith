@@ -1,0 +1,30 @@
+# Agent Audit: a program for the computer that an agent runs on. A workspace of its own, because the Linux build compiles a
+# kernel program (it needs clang and libbpf's headers), which nothing else here needs.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+agent-audit-core = { path = "crates/agent-audit-core" }
+ls-redact = { path = "../crates/ls-redact" }
+ls-secret-files = { path = "../crates/ls-secret-files" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = true
+codegen-units = 1
+# A crash names the file and line (observability decision 8).
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

@@ -13,7 +13,7 @@ Locksmith is an open-source secrets platform and credential gateway for AI codin
 - npm workspaces only. Never use pnpm or yarn. After changing a `package.json`, run `npm i` in that package's directory. `turbo.json` runs the JavaScript tasks (`npm run lint|build|test` call `turbo run`); TypeScript is checked with oxlint, oxfmt and knip.
 
 ## Layout
-`design-system/` is owner-reviewed (CODEOWNERS): do not take work there unless the owner asks. AWS and OpenTofu live in the private `locksmith-cloud` repo, not in `infra/`. `scripts/tree-check.sh` enforces the layout.
+`design-system/` is owner-reviewed (CODEOWNERS): do not take work there unless the owner asks. AWS and OpenTofu live in the private `locksmith-cloud` repo, not in `infra/`. `agent-audit/` (Agent Audit, which records what agents do on a computer) is a Cargo workspace of its own, because its Linux build needs clang and libbpf: check it with `just agent-audit`. `scripts/tree-check.sh` enforces the layout.
 
 ## The backend is Rust only
 Services, the core and the API are written in Rust (owner decision AR-7, 2026-12-05). The API is `locksmith-api` (crate `ls-control-plane`, in `services/control-plane`); it serves every route. The NestJS API (`apps/api`) is deleted.

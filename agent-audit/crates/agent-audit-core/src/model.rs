@@ -1,0 +1,448 @@
+//! A conversation with a language model, as a person would read it. A request to a model holds everything said so far,
+//! and an answer comes in hundreds of small pieces: here the first gives only what is new, and the second one text.
+use serde_json::Value;
+use std::fmt::Write as _;
+
+/// An answer unpacks to no more than this.
+const UNPACKED: usize = 4 << 20;
+/// One message of many must not leave no room for the others.
+const OF_ONE: usize = 1200;
+
+fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.split("\r\n")
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim())
+}
+
+/// The head of a web message and what follows it.
+fn parts(b: &[u8]) -> Option<(&str, &[u8])> {
+    let at = b.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = std::str::from_utf8(&b[..at]).ok()?;
+    let first = head.split("\r\n").next()?;
+    (first.starts_with("HTTP/") || first.contains(" HTTP/")).then_some((head, &b[at + 4..]))
+}
+
+/// Without the lengths a body that is sent in chunks has in it. Gives also whether the last one is there.
+fn whole(mut b: &[u8]) -> (Vec<u8>, bool) {
+    let mut out = vec![];
+    loop {
+        let line = b.iter().take(20).position(|c| *c == b'\n');
+        let long = line.and_then(|at| {
+            let line = std::str::from_utf8(&b[..at]).ok()?;
+            let long = usize::from_str_radix(line.split(';').next()?.trim(), 16).ok()?;
+            Some((at + 1, long))
+        });
+        let Some((at, long)) = long else {
+            return (out, false);
+        };
+        if long == 0 {
+            return (out, true);
+        }
+        b = &b[at..];
+        out.extend(&b[..long.min(b.len())]);
+        let Some(rest) = long.checked_add(2).and_then(|n| b.get(n..)) else {
+            return (out, false);
+        };
+        b = rest;
+    }
+}
+
+/// As much as can be unpacked of something packed with gzip.
+fn unpacked(b: &[u8]) -> Option<Vec<u8>> {
+    let flags = *b.strip_prefix(&[0x1f, 0x8b, 8])?.first()?;
+    let mut at = 10;
+    if flags & 4 != 0 {
+        at += 2 + usize::from(*b.get(at)?) + (usize::from(*b.get(at + 1)?) << 8);
+    }
+    for name in [8, 16] {
+        if flags & name != 0 {
+            at += b.get(at..)?.iter().position(|c| *c == 0)? + 1;
+        }
+    }
+    if flags & 2 != 0 {
+        at += 2;
+    }
+    let packed = b.get(at..)?;
+    Some(
+        miniz_oxide::inflate::decompress_to_vec_with_limit(packed, UNPACKED)
+            .unwrap_or_else(|e| e.output),
+    )
+}
+
+/// The same message with its body as it was before it was packed and cut for the way. `None`: it was not.
+pub fn opened(b: &[u8]) -> Option<Vec<u8>> {
+    let (head, body) = parts(b)?;
+    let chunked = header(head, "transfer-encoding").is_some_and(|v| v.contains("chunked"));
+    let packed = header(head, "content-encoding").is_some_and(|v| v.contains("gzip"));
+    if !chunked && !packed {
+        return None;
+    }
+    let mut body = if chunked {
+        whole(body).0
+    } else {
+        body.to_vec()
+    };
+    if packed && let Some(b) = unpacked(&body) {
+        body = b;
+    }
+    let mut out = head.as_bytes().to_vec();
+    out.extend(b"\r\n\r\n");
+    out.extend(body);
+    Some(out)
+}
+
+/// An answer that is still being written: more of it may come after a long pause.
+pub fn unfinished(b: &[u8]) -> bool {
+    if !b.starts_with(b"HTTP/") {
+        return false;
+    }
+    parts(b).is_some_and(|(head, body)| {
+        let end = String::from_utf8_lossy(&body[body.len().saturating_sub(200)..]);
+        header(head, "content-type").is_some_and(|v| v.contains("event-stream"))
+            && if header(head, "transfer-encoding").is_some_and(|v| v.contains("chunked")) {
+                !whole(body).1
+            } else {
+                !["[DONE]", "message_stop", "response.completed"]
+                    .iter()
+                    .any(|e| end.contains(e))
+            }
+    })
+}
+
+fn cut(s: &str) -> &str {
+    s.char_indices().nth(OF_ONE).map_or(s, |(i, _)| &s[..i])
+}
+
+/// The text of a message or of a part of one, whichever provider's form it has.
+fn text(v: &Value, out: &mut String) {
+    let mut say = |before: &str, s: &str| {
+        if !s.is_empty() {
+            let more = if cut(s).len() < s.len() { "…" } else { "" };
+            let _ = writeln!(out, "{before}{}{more}", cut(s));
+        }
+    };
+    match v {
+        Value::String(s) => say("", s),
+        Value::Array(a) => a.iter().for_each(|v| text(v, out)),
+        Value::Object(o) => {
+            // A tool is called: with an object, or with a text that holds one.
+            let call = ["function", "functionCall"]
+                .iter()
+                .find_map(|k| o.get(*k))
+                .unwrap_or(v);
+            let given = ["input", "arguments", "args"]
+                .iter()
+                .find_map(|k| call.get(*k));
+            if let (Some(name), Some(given)) = (call["name"].as_str(), given) {
+                let given = given
+                    .as_str()
+                    .map_or_else(|| given.to_string(), str::to_owned);
+                return say(&format!("calls {name}: "), &given);
+            }
+            for k in [
+                "text",
+                "thinking",
+                "reasoning_content",
+                "content",
+                "parts",
+                "output",
+                "functionResponse",
+                "response",
+                "result",
+                "tool_calls",
+            ] {
+                if let Some(v) = o.get(k) {
+                    text(v, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Who said a message.
+fn who(m: &Value) -> &str {
+    m["role"]
+        .as_str()
+        .or_else(|| m["type"].as_str())
+        .unwrap_or("message")
+}
+
+fn asked(body: &Value) -> Option<String> {
+    let said = ["messages", "input", "contents"]
+        .iter()
+        .find_map(|k| body.get(*k))?;
+    let model = body["model"].as_str();
+    let mut out = String::new();
+    if let Some(said) = said.as_str() {
+        let _ = writeln!(out, "To {}\nuser: {}", model?, cut(said));
+        return Some(out);
+    }
+    let said = said.as_array()?;
+    // Others use these names too.
+    if model.is_none() && body.get("contents").is_none()
+        || !said.iter().any(|m| m["role"].is_string())
+    {
+        return None;
+    }
+    let of_model = |m: &Value| {
+        matches!(
+            who(m),
+            "assistant" | "model" | "reasoning" | "function_call"
+        ) || who(m).ends_with("_call")
+    };
+    let new = said.iter().rposition(of_model).map_or(0, |i| i + 1);
+    let _ = writeln!(
+        out,
+        "To {}, message {} of the conversation",
+        model.unwrap_or("a model"),
+        said.len()
+    );
+    for m in &said[new..] {
+        let mut t = String::new();
+        text(m, &mut t);
+        if !t.is_empty() {
+            let _ = write!(out, "{}: {t}", who(m));
+        }
+    }
+    Some(out)
+}
+
+/// One piece of an answer. `false`: it is of no form this knows.
+fn piece(v: &Value, out: &mut String) -> bool {
+    let tool = |out: &mut String, name: &Value| {
+        if let Some(n) = name.as_str() {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            let _ = write!(out, "calls {n}: ");
+        }
+    };
+    let say = |out: &mut String, v: &Value| out.push_str(v.as_str().unwrap_or(""));
+    if let Some(choices) = v["choices"].as_array() {
+        for d in choices.iter().map(|c| &c["delta"]) {
+            say(out, &d["reasoning_content"]);
+            say(out, &d["content"]);
+            for f in d["tool_calls"].as_array().into_iter().flatten() {
+                tool(out, &f["function"]["name"]);
+                say(out, &f["function"]["arguments"]);
+            }
+        }
+        return true;
+    }
+    if let Some(c) = v["candidates"].as_array() {
+        for p in c.iter().filter_map(|c| c["content"]["parts"].as_array()) {
+            for p in p {
+                if p["functionCall"].is_object() {
+                    tool(out, &p["functionCall"]["name"]);
+                    let _ = write!(out, "{}", p["functionCall"]["args"]);
+                }
+                say(out, &p["text"]);
+            }
+        }
+        return true;
+    }
+    let kind = v["type"].as_str().unwrap_or("");
+    match kind {
+        "content_block_start" => {
+            let b = &v["content_block"];
+            if b["type"] == "text" || b["type"] == "thinking" {
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                say(out, &b["text"]);
+            } else {
+                tool(out, &b["name"]);
+            }
+        }
+        "content_block_delta" => {
+            for k in ["text", "thinking", "partial_json"] {
+                say(out, &v["delta"][k]);
+            }
+        }
+        "response.output_item.added" => tool(out, &v["item"]["name"]),
+        // What was said, reasoned and given to a tool. The whole comes again at the end, with other names.
+        k if k.starts_with("response.") && k.ends_with(".delta") => say(out, &v["delta"]),
+        "error" => {
+            let _ = write!(out, "error: {}", v["error"]["message"]);
+        }
+        k => return k.starts_with("response.") || k.starts_with("message_") || k == "ping",
+    }
+    true
+}
+
+/// What a request asked of a model, or what the model answered. `None`: the message is of another kind.
+pub fn told(b: &[u8]) -> Option<String> {
+    let (head, body) = parts(b)?;
+    let first = head.split("\r\n").next()?;
+    if !first.starts_with("HTTP/") {
+        let asked = asked(&serde_json::from_slice(body).ok()?)?;
+        return Some(format!("{first}\n{asked}"));
+    }
+    let mut out = String::new();
+    if header(head, "content-type").is_some_and(|v| v.contains("event-stream")) {
+        let body = String::from_utf8_lossy(body);
+        let pieces = body
+            .lines()
+            .filter_map(|l| serde_json::from_str(l.strip_prefix("data:")?).ok());
+        let mut any = false;
+        for v in pieces {
+            any |= piece(&v, &mut out);
+        }
+        any.then_some(())?;
+    } else {
+        let v: Value = serde_json::from_slice(body).ok()?;
+        let answer = |v: &Value| v["choices"][0].get("message").cloned();
+        let said = answer(&v)
+            .or_else(|| v["candidates"][0].get("content").cloned())
+            .or_else(|| (v["role"] == "assistant").then(|| v["content"].clone()))
+            .or_else(|| (v["object"] == "response").then(|| v["output"].clone()))?;
+        text(&said, &mut out);
+    }
+    Some(format!("{first}\n{out}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stream(pieces: &[&str]) -> Vec<u8> {
+        let mut b =
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+                .to_vec();
+        for p in pieces {
+            let p = format!("event: x\ndata: {p}\n\n");
+            b.extend(format!("{:x}\r\n{p}\r\n", p.len()).bytes());
+        }
+        b
+    }
+
+    fn answer(pieces: &[&str]) -> String {
+        told(&opened(&stream(pieces)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn an_answer_in_pieces_is_one_text() {
+        let claude = answer(&[
+            r#"{"type":"message_start","message":{"role":"assistant"}}"#,
+            r#"{"type":"content_block_start","content_block":{"type":"text","text":""}}"#,
+            r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"I will "}}"#,
+            r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"run it."}}"#,
+            r#"{"type":"content_block_start","content_block":{"type":"tool_use","name":"Bash"}}"#,
+            r#"{"type":"content_block_delta","delta":{"partial_json":"{\"command\":"}}"#,
+            r#"{"type":"content_block_delta","delta":{"partial_json":"\"ls\"}"}}"#,
+        ]);
+        let chat = answer(&[
+            r#"{"choices":[{"delta":{"content":"I will "}}]}"#,
+            r#"{"choices":[{"delta":{"content":"run it."}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"function":{"name":"Bash","arguments":"{\"command\":"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"\"ls\"}"}}]}}]}"#,
+            "[DONE]",
+        ]);
+        let responses = answer(&[
+            r#"{"type":"response.created"}"#,
+            r#"{"type":"response.output_text.delta","delta":"I will run it."}"#,
+            r#"{"type":"response.output_item.added","item":{"type":"function_call","name":"Bash"}}"#,
+            r#"{"type":"response.function_call_arguments.delta","delta":"{\"command\":\"ls\"}"}"#,
+        ]);
+        let gemini = answer(&[
+            r#"{"candidates":[{"content":{"parts":[{"text":"I will run it."}]}}]}"#,
+            r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"Bash","args":{"command":"ls"}}}]}}]}"#,
+        ]);
+        for a in [claude, chat, responses, gemini] {
+            assert_eq!(
+                a,
+                "HTTP/1.1 200 OK\nI will run it.\ncalls Bash: {\"command\":\"ls\"}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_request_gives_what_is_new_in_it() {
+        let ask =
+            |body: &str| told(format!("POST /v1/x HTTP/1.1\r\nHost: a\r\n\r\n{body}").as_bytes());
+        assert_eq!(
+            ask(r#"{"model":"m","messages":[{"role":"user","content":"old"},
+                {"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{}}]},
+                {"role":"user","content":[{"type":"tool_result","content":[{"type":"text","text":"2187"}]}]}]}"#)
+            .unwrap(),
+            "POST /v1/x HTTP/1.1\nTo m, message 3 of the conversation\nuser: 2187\n"
+        );
+        assert_eq!(
+            ask(r#"{"model":"m","input":[{"role":"user","content":"old"},
+                {"type":"function_call","name":"sh","arguments":"{}"},
+                {"type":"function_call_output","output":"2187"}]}"#)
+            .unwrap(),
+            "POST /v1/x HTTP/1.1\nTo m, message 3 of the conversation\nfunction_call_output: 2187\n"
+        );
+        assert_eq!(
+            ask(r#"{"model":"m","input":"hi"}"#).unwrap(),
+            "POST /v1/x HTTP/1.1\nTo m\nuser: hi\n"
+        );
+        assert_eq!(ask(r#"{"messages":["a"]}"#), None);
+        assert_eq!(ask(r#"{"messages":[{"role":"user"}]}"#), None);
+        assert_eq!(ask("name=value"), None);
+        let long = "a".repeat(OF_ONE + 1);
+        let long = ask(&format!(
+            r#"{{"model":"m","messages":[{{"role":"user","content":"{long}"}}]}}"#
+        ));
+        assert!(long.unwrap().ends_with("a…\n"));
+    }
+
+    #[test]
+    fn an_answer_in_one_piece_is_read_too() {
+        let get = |body: &str| {
+            told(format!("HTTP/2 200\r\ncontent-type: application/json\r\n\r\n{body}").as_bytes())
+        };
+        for body in [
+            r#"{"role":"assistant","content":[{"type":"text","text":"hi"}]}"#,
+            r#"{"choices":[{"message":{"role":"assistant","content":"hi"}}]}"#,
+            r#"{"object":"response","output":[{"type":"message","content":[{"text":"hi"}]}]}"#,
+            r#"{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}"#,
+        ] {
+            assert_eq!(get(body).unwrap(), "HTTP/2 200\nhi\n");
+        }
+        let call = r#"{"choices":[{"message":{"content":null,"tool_calls":[{"function":{"name":"sh","arguments":"{}"}}]}}]}"#;
+        assert_eq!(get(call).unwrap(), "HTTP/2 200\ncalls sh: {}\n");
+        assert_eq!(get(r#"{"ok":true}"#), None);
+    }
+
+    #[test]
+    fn a_packed_body_is_unpacked_as_far_as_it_is_there() {
+        let packed =
+            miniz_oxide::deflate::compress_to_vec(b"{\"some\":\"text that is long enough\"}", 6);
+        let mut b =
+            b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n\x1f\x8b\x08\x0c\0\0\0\0\0\x03"
+                .to_vec();
+        b.extend(b"\x02\0xxname\0");
+        b.extend(&packed);
+        assert!(
+            opened(&b)
+                .unwrap()
+                .ends_with(b"\"text that is long enough\"}")
+        );
+        for end in 0..b.len() {
+            opened(&b[..end]);
+        }
+        assert_eq!(opened(b"HTTP/1.1 200 OK\r\n\r\nhi"), None);
+        // What says it is packed and is not stays as it is.
+        let not = b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\nhi";
+        assert!(opened(not).unwrap().ends_with(b"\r\n\r\nhi"));
+    }
+
+    #[test]
+    fn an_answer_is_finished_with_its_last_piece() {
+        let mut b = stream(&["{}"]);
+        assert!(unfinished(&b));
+        b.extend(b"0\r\n\r\n");
+        assert!(!unfinished(&b));
+        assert!(!unfinished(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhi"
+        ));
+        assert!(!unfinished(b"anything"));
+        let two = b"HTTP/2 200\r\ncontent-type: text/event-stream\r\n\r\ndata: ";
+        assert!(unfinished(two));
+        assert!(!unfinished(&[two, &b"[DONE]\n\n"[..]].concat()));
+    }
+}

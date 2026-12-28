@@ -1,0 +1,528 @@
+//! Which processes belong to an agent, for the platforms that report the whole computer (macOS and Windows). On Linux
+//! the kernel part does the same, so nothing else ever reaches this program.
+use crate::agents::{Agents, SCRIPT_AMONG, runs};
+use crate::row::{Act, Row};
+use std::collections::{HashMap, HashSet};
+
+/// One recording: the process id of the agent it began with.
+pub type Root = u32;
+
+/// What came out of one event.
+#[derive(Debug, PartialEq)]
+pub enum Out {
+    /// A new agent: open a recording for it.
+    Begin {
+        root: Root,
+        agent: String,
+        t: u64,
+    },
+    Row(Root, Row),
+    /// Its last process ended.
+    End(Root),
+}
+
+struct Member {
+    root: Root,
+    linked: bool,
+}
+
+/// A process that is not an agent's.
+#[derive(Clone, Default)]
+struct Other {
+    started: u64,
+    program: String,
+    /// The first ones: enough to know the script it runs.
+    args: Vec<String>,
+}
+
+pub struct Follow {
+    agents: Agents,
+    /// Follow agents as they start (always-on), or only the process `adopt` names.
+    watch: bool,
+    own: u32,
+    members: HashMap<u32, Member>,
+    alive: HashMap<Root, u32>,
+    /// Files an agent wrote: which process, and when.
+    wrote: HashMap<String, (u32, Root, u64)>,
+    others: HashMap<u32, Other>,
+    /// A file is reported once per process for each of reading and writing.
+    seen: HashSet<(u32, bool, String)>,
+}
+
+impl Follow {
+    pub fn new(agents: Agents, watch: bool, own: u32) -> Self {
+        Self {
+            agents,
+            watch,
+            own,
+            members: HashMap::new(),
+            alive: HashMap::new(),
+            wrote: HashMap::new(),
+            others: HashMap::new(),
+            seen: HashSet::new(),
+        }
+    }
+
+    /// Record this process and everything it starts.
+    pub fn adopt(&mut self, pid: u32, agent: &str, t: u64) -> Out {
+        self.join(pid, pid, false);
+        Out::Begin {
+            root: pid,
+            agent: agent.into(),
+            t,
+        }
+    }
+
+    fn join(&mut self, pid: u32, root: Root, linked: bool) {
+        if self.members.insert(pid, Member { root, linked }).is_none() {
+            *self.alive.entry(root).or_default() += 1;
+        }
+    }
+
+    pub fn root_of(&self, pid: u32) -> Option<Root> {
+        self.members.get(&pid).map(|m| m.root)
+    }
+
+    /// Processes still running in a recording.
+    pub fn alive(&self, root: Root) -> u32 {
+        self.alive.get(&root).copied().unwrap_or(0)
+    }
+
+    pub fn roots(&self) -> Vec<Root> {
+        self.alive.keys().copied().collect()
+    }
+
+    /// Every process being recorded.
+    pub fn members(&self) -> Vec<u32> {
+        self.members.keys().copied().collect()
+    }
+
+    /// A process that is not there any more, and whose end nobody reported.
+    pub fn gone(&mut self, pid: u32) -> Vec<Out> {
+        let mut out = Vec::new();
+        if let Some(root) = self.root_of(pid) {
+            self.leave(pid, root, &mut out);
+        }
+        out
+    }
+
+    /// One event of the computer, in the order it happened.
+    pub fn see(&mut self, t: u64, pid: u32, ppid: u32, act: Act) -> Vec<Out> {
+        let mut out = Vec::new();
+        if pid == self.own {
+            return out;
+        }
+        let Some((root, linked)) = self.members.get(&pid).map(|m| (m.root, m.linked)) else {
+            self.outside(t, pid, ppid, act, &mut out);
+            return out;
+        };
+        let row = |act| {
+            Out::Row(
+                root,
+                Row {
+                    t,
+                    pid,
+                    ppid,
+                    linked,
+                    act,
+                },
+            )
+        };
+        match act {
+            Act::Start { child } => {
+                self.join(child, root, linked);
+                self.others.remove(&child);
+                out.push(row(Act::Start { child }));
+            }
+            Act::End { .. } => {
+                out.push(row(act));
+                self.leave(pid, root, &mut out);
+            }
+            Act::Program { .. } => {
+                self.seen.retain(|s| s.0 != pid);
+                out.push(row(act));
+            }
+            Act::Read { ref path } => {
+                if self.seen.insert((pid, false, path.clone())) {
+                    out.push(row(act));
+                }
+            }
+            Act::Create { ref path } | Act::OpenWrite { ref path } => {
+                self.left(path, pid, root, t);
+                if self.seen.insert((pid, true, path.clone())) {
+                    out.push(row(act));
+                }
+            }
+            Act::Saved { ref path, .. } => {
+                self.left(path, pid, root, t);
+                self.seen.remove(&(pid, true, path.clone()));
+                out.push(row(act));
+            }
+            Act::Rename { ref from, ref path } => {
+                if let Some(w) = self.wrote.remove(from) {
+                    self.wrote.insert(path.clone(), w);
+                }
+                out.push(row(act));
+            }
+            act => out.push(row(act)),
+        }
+        out
+    }
+
+    /// Remembers a file the agent wrote, so that a program that runs it later is known. A device is not a file: every
+    /// program opens `/dev/null`.
+    fn left(&mut self, path: &str, pid: u32, root: Root, t: u64) {
+        if !path.starts_with("/dev/") {
+            self.wrote.insert(path.to_owned(), (pid, root, t));
+        }
+    }
+
+    fn leave(&mut self, pid: u32, root: Root, out: &mut Vec<Out>) {
+        self.members.remove(&pid);
+        self.seen.retain(|s| s.0 != pid);
+        let left = self.alive.get_mut(&root).map(|n| {
+            *n -= 1;
+            *n
+        });
+        if left == Some(0) {
+            self.alive.remove(&root);
+            self.wrote.retain(|_, w| w.1 != root);
+            out.push(Out::End(root));
+        }
+    }
+
+    /// A process no recording has.
+    fn outside(&mut self, t: u64, pid: u32, ppid: u32, act: Act, out: &mut Vec<Out>) {
+        match act {
+            Act::Start { child } => {
+                let was = self.others.get(&pid).cloned().unwrap_or_default();
+                self.others.insert(child, Other { started: t, ..was });
+            }
+            Act::End { .. } => {
+                self.others.remove(&pid);
+            }
+            Act::Program { path } => {
+                // A shell may turn into the program of its last command without a new process.
+                let o = Other {
+                    started: t,
+                    program: path.clone(),
+                    args: vec![],
+                };
+                self.others.insert(pid, o);
+                if self.wrote.contains_key(&path) {
+                    self.pick_up(t, pid, ppid, &path, out);
+                }
+            }
+            Act::Args { args } => {
+                let o = self.others.entry(pid).or_default();
+                o.args = args.iter().take(1 + SCRIPT_AMONG).cloned().collect();
+                if !self.watch {
+                    return;
+                }
+                let program = o.program.clone();
+                if let Some(agent) = self.agents.of(&program, &args).map(str::to_owned) {
+                    self.others.remove(&pid);
+                    out.push(self.adopt(pid, &agent, t));
+                    let row = |act| {
+                        Out::Row(
+                            pid,
+                            Row {
+                                t,
+                                pid,
+                                ppid,
+                                linked: false,
+                                act,
+                            },
+                        )
+                    };
+                    out.push(row(Act::Program { path: program }));
+                    out.push(row(Act::Args { args }));
+                }
+            }
+            Act::Read { path } => {
+                let Some(&(_, _, when)) = self.wrote.get(&path) else {
+                    return;
+                };
+                // One that was already running has its script: it was there before the agent.
+                let script = self
+                    .others
+                    .get(&pid)
+                    .is_some_and(|o| o.started > when && runs(&o.program, &o.args, &path));
+                if script {
+                    self.pick_up(t, pid, ppid, &path, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A program outside the agent's tree runs a file the agent wrote (a scheduled job, a file watcher's build): what it
+    /// does is the agent's doing, so it is followed. One that only reads such a file is not, and nothing is said of it:
+    /// that is the person's editor, their prompt's `git`, the search index or a backup, and not ours to record.
+    fn pick_up(&mut self, t: u64, pid: u32, ppid: u32, path: &str, out: &mut Vec<Out>) {
+        let Some(&(by, root, _)) = self.wrote.get(path) else {
+            return;
+        };
+        if !self.alive.contains_key(&root) {
+            return;
+        }
+        let program = self.others.remove(&pid).unwrap_or_default().program;
+        let act = Act::PickedUp {
+            path: path.to_owned(),
+            written_by: by,
+            program,
+            followed: true,
+        };
+        out.push(Out::Row(
+            root,
+            Row {
+                t,
+                pid,
+                ppid,
+                linked: true,
+                act,
+            },
+        ));
+        self.join(pid, root, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(x: &str) -> String {
+        x.into()
+    }
+    fn acts(o: Vec<Out>) -> Vec<String> {
+        o.into_iter()
+            .map(|o| match o {
+                Out::Begin { root, agent, .. } => format!("begin {root} {agent}"),
+                Out::End(r) => format!("end {r}"),
+                Out::Row(r, row) => format!(
+                    "{r}:{}:{}{}",
+                    row.pid,
+                    row.act.name(),
+                    if row.linked { " linked" } else { "" }
+                ),
+            })
+            .collect()
+    }
+    fn watching() -> Follow {
+        Follow::new(Agents::new(&[]), true, 99)
+    }
+
+    #[test]
+    fn an_agent_is_followed_from_its_start_to_its_last_child() {
+        let mut f = watching();
+        assert!(f.see(1, 10, 1, Act::Start { child: 20 }).is_empty());
+        assert!(
+            f.see(
+                2,
+                20,
+                10,
+                Act::Program {
+                    path: s("/bin/codex")
+                }
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            acts(f.see(
+                2,
+                20,
+                10,
+                Act::Args {
+                    args: vec![s("codex")]
+                }
+            )),
+            ["begin 20 Codex", "20:20:program", "20:20:args"]
+        );
+        assert_eq!(
+            acts(f.see(3, 20, 10, Act::Start { child: 21 })),
+            ["20:20:start"]
+        );
+        assert_eq!(
+            acts(f.see(4, 21, 20, Act::Create { path: s("/a") })),
+            ["20:21:create"]
+        );
+        assert_eq!(
+            acts(f.see(5, 20, 10, Act::End { code: 0, signal: 0 })),
+            ["20:20:end"]
+        );
+        assert_eq!(
+            acts(f.see(6, 21, 1, Act::Delete { path: s("/a") })),
+            ["20:21:delete"]
+        );
+        assert_eq!(
+            acts(f.see(7, 21, 1, Act::End { code: 0, signal: 0 })),
+            ["20:21:end", "end 20"]
+        );
+        assert!(
+            f.see(8, 21, 1, Act::Delete { path: s("/a") }).is_empty(),
+            "the process id is free again"
+        );
+    }
+
+    #[test]
+    fn everybody_else_is_left_alone() {
+        let mut f = watching();
+        f.see(
+            1,
+            5,
+            1,
+            Act::Program {
+                path: s("/bin/vim"),
+            },
+        );
+        assert!(
+            f.see(
+                1,
+                5,
+                1,
+                Act::Args {
+                    args: vec![s("vim"), s("codex")]
+                }
+            )
+            .is_empty()
+        );
+        for act in [
+            Act::Create { path: s("/diary") },
+            Act::Read { path: s("/diary") },
+            Act::Lookup {
+                name: s("bank.test"),
+            },
+        ] {
+            assert!(f.see(2, 5, 1, act).is_empty());
+        }
+    }
+
+    #[test]
+    fn two_agents_have_two_recordings() {
+        let mut f = Follow::new(Agents::new(&[]), false, 99);
+        f.adopt(1, "a", 0);
+        f.adopt(2, "b", 0);
+        assert_eq!(
+            acts(f.see(1, 1, 0, Act::Read { path: s("/x") })),
+            ["1:1:read"]
+        );
+        assert_eq!(
+            acts(f.see(1, 2, 0, Act::Read { path: s("/x") })),
+            ["2:2:read"]
+        );
+    }
+
+    /// A process that nobody's agent started: its start, its program and its arguments.
+    fn start(f: &mut Follow, t: u64, pid: u32, line: &str) -> Vec<Out> {
+        let args: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        let mut out = f.see(t, 50, 1, Act::Start { child: pid });
+        let path = args[0].clone();
+        out.extend(f.see(t, pid, 50, Act::Program { path }));
+        out.extend(f.see(t, pid, 50, Act::Args { args }));
+        out
+    }
+    fn read(f: &mut Follow, t: u64, pid: u32, path: &str) -> Vec<String> {
+        acts(f.see(t, pid, 50, Act::Read { path: s(path) }))
+    }
+
+    #[test]
+    fn a_script_handed_to_a_program_that_starts_later_is_followed() {
+        let mut f = Follow::new(Agents::new(&[]), false, 99);
+        f.adopt(1, "a", 0);
+        let (from, path) = (s("/job.tmp"), s("/job.sh"));
+        f.see(5, 1, 0, Act::Create { path: from.clone() });
+        f.see(6, 1, 0, Act::Rename { from, path });
+        assert!(start(&mut f, 7, 51, "/bin/sh /job.sh").is_empty());
+        assert!(read(&mut f, 8, 51, "/etc/profile").is_empty());
+        assert_eq!(read(&mut f, 8, 51, "/job.sh"), ["1:51:picked_up linked"]);
+        assert_eq!(
+            acts(f.see(9, 51, 50, Act::Delete { path: s("/y") })),
+            ["1:51:delete linked"]
+        );
+    }
+
+    #[test]
+    fn a_program_the_agent_built_is_followed_when_somebody_else_starts_it() {
+        let mut f = watching();
+        f.adopt(1, "a", 0);
+        f.see(5, 1, 0, Act::Create { path: s("/w/app") });
+        assert_eq!(
+            acts(start(&mut f, 7, 51, "/w/app --port 80")),
+            ["1:51:picked_up linked", "1:51:args linked"]
+        );
+    }
+
+    /// As seen on a Mac: every program opens `/dev/dtracehelper` when it starts, the terminal's prompt asks git, and the
+    /// search index reads what is new. All of them were recorded, and the recording never ended.
+    #[test]
+    fn programs_that_only_read_what_the_agent_wrote_are_not_recorded() {
+        let mut f = watching();
+        f.adopt(1, "a", 0);
+        for path in ["/dev/dtracehelper", "/dev/null", "/dev/tty", "/w/a.rs"] {
+            f.see(5, 1, 0, Act::OpenWrite { path: s(path) });
+        }
+        for (pid, line) in [
+            (51, "/usr/bin/git diff /w/a.rs"),
+            (52, "/System/Library/mdworker_shared -s mdworker"),
+            (53, "/bin/zsh -l"),
+            (54, "/usr/bin/python3 lint.py /w/a.rs"),
+        ] {
+            assert!(start(&mut f, 7, pid, line).is_empty(), "{line}");
+            for path in ["/dev/dtracehelper", "/dev/null", "/dev/tty", "/w/a.rs"] {
+                assert!(read(&mut f, 8, pid, path).is_empty(), "{line} {path}");
+            }
+            let path = s("/private");
+            assert!(f.see(9, pid, 50, Act::Create { path }).is_empty(), "{line}");
+        }
+        assert_eq!(
+            acts(f.see(10, 1, 0, Act::End { code: 0, signal: 0 })),
+            ["1:1:end", "end 1"]
+        );
+    }
+
+    #[test]
+    fn a_program_that_was_already_running_is_left_alone() {
+        let mut f = Follow::new(Agents::new(&[]), false, 99);
+        start(&mut f, 1, 51, "node /w/server.js");
+        f.adopt(1, "a", 2);
+        let path = s("/w/server.js");
+        f.see(5, 1, 0, Act::Create { path });
+        assert!(read(&mut f, 6, 51, "/w/server.js").is_empty());
+    }
+
+    #[test]
+    fn a_file_read_again_and_again_is_one_row_until_the_program_changes() {
+        let mut f = Follow::new(Agents::new(&[]), false, 99);
+        f.adopt(1, "a", 0);
+        let read = || Act::Read { path: s("/x") };
+        assert_eq!(f.see(1, 1, 0, read()).len(), 1);
+        assert_eq!(f.see(2, 1, 0, read()).len(), 0);
+        f.see(
+            3,
+            1,
+            0,
+            Act::Program {
+                path: s("/bin/cat"),
+            },
+        );
+        assert_eq!(f.see(4, 1, 0, read()).len(), 1);
+    }
+
+    #[test]
+    fn the_recorder_never_records_itself() {
+        let mut f = Follow::new(Agents::new(&[]), false, 99);
+        f.adopt(99, "me", 0);
+        assert!(f.see(1, 99, 0, Act::Read { path: s("/x") }).is_empty());
+    }
+
+    #[test]
+    fn a_process_whose_end_was_lost_does_not_keep_a_recording_open() {
+        let mut f = Follow::new(Agents::new(&[]), false, 1);
+        f.adopt(5, "x", 1);
+        f.see(2, 5, 1, Act::Start { child: 6 });
+        assert_eq!(f.gone(5), []);
+        assert_eq!(f.members(), [6]);
+        assert_eq!(f.gone(6), [Out::End(5)]);
+        assert_eq!(f.gone(6), []);
+    }
+}

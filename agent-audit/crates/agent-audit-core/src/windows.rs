@@ -1,0 +1,680 @@
+//! Windows, with administrator rights. Windows reports programs, files, the registry, the network and name lookups
+//! through its own event tracing. This turns those events, already read into plain values, into [`Act`]s; the calls to
+//! Windows are in the program itself.
+use crate::row::Act;
+use std::collections::HashMap;
+
+/// One event of Windows, as the values this program reads from it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Raw {
+    /// The kernel's process event. It has the command line, unlike the newer one.
+    ProcessStart {
+        pid: u32,
+        ppid: u32,
+        image: String,
+        command: String,
+    },
+    ProcessEnd {
+        pid: u32,
+        code: u32,
+    },
+    /// A file was opened. `object` names it in the events that follow.
+    Open {
+        object: u64,
+        path: String,
+        options: u32,
+    },
+    New {
+        object: u64,
+        path: String,
+        options: u32,
+    },
+    /// A second name for a file.
+    Link {
+        path: String,
+    },
+    Read {
+        object: u64,
+    },
+    Write {
+        object: u64,
+    },
+    /// The last handle was closed.
+    Close {
+        object: u64,
+    },
+    Delete {
+        path: String,
+    },
+    Rename {
+        object: u64,
+        path: String,
+    },
+    Tcp {
+        address: String,
+    },
+    Udp {
+        address: String,
+    },
+    Lookup {
+        name: String,
+    },
+    Registry {
+        key: String,
+        value: String,
+        deleted: bool,
+    },
+}
+
+/// `CreateOptions` bit of a folder.
+const FOLDER: u32 = 1;
+
+struct Open {
+    path: String,
+    pid: u32,
+    read: bool,
+    wrote: bool,
+}
+
+#[derive(Default)]
+pub struct Decoder {
+    /// `\Device\HarddiskVolume3` and the drive letter it has.
+    pub drives: Vec<(String, String)>,
+    open: HashMap<u64, Open>,
+}
+
+/// Who did it and what it was. `pid` differs from the event's for a new process, which is its own first row.
+pub type Seen = (u32, u32, Act);
+
+impl Decoder {
+    pub fn new(drives: Vec<(String, String)>) -> Self {
+        Self {
+            drives,
+            open: HashMap::new(),
+        }
+    }
+
+    /// `\Device\HarddiskVolume3\Users\me` as `C:\Users\me`.
+    pub fn path(&self, p: &str) -> String {
+        for (device, drive) in &self.drives {
+            if let Some(rest) = p
+                .strip_prefix(device.as_str())
+                .filter(|r| r.is_empty() || r.starts_with('\\'))
+            {
+                return format!("{drive}{rest}");
+            }
+        }
+        p.strip_prefix(r"\??\").unwrap_or(p).to_owned()
+    }
+
+    pub fn see(&mut self, pid: u32, raw: Raw) -> Vec<Seen> {
+        let one = |act| vec![(pid, 0, act)];
+        match raw {
+            Raw::ProcessStart {
+                pid: child,
+                ppid,
+                image,
+                command,
+            } => {
+                let args = split(&command);
+                // The short name the event has is only used when the command line does not start with the full one.
+                let program = args
+                    .first()
+                    .filter(|a| a.contains('\\'))
+                    .cloned()
+                    .unwrap_or(image);
+                vec![
+                    (ppid, 0, Act::Start { child }),
+                    (
+                        child,
+                        ppid,
+                        Act::Program {
+                            path: self.path(&program),
+                        },
+                    ),
+                    (child, ppid, Act::Args { args }),
+                ]
+            }
+            Raw::ProcessEnd { pid, code } => {
+                self.open.retain(|_, o| o.pid != pid);
+                vec![(
+                    pid,
+                    0,
+                    Act::End {
+                        code: i64::from(code),
+                        signal: 0,
+                    },
+                )]
+            }
+            Raw::Open {
+                object,
+                path,
+                options,
+            } => {
+                // A file that could not be opened has no close, and its number is used again.
+                self.open.remove(&object);
+                // The low 24 bits are the options; a folder is opened to be listed.
+                if options & FOLDER == 0 {
+                    self.open.insert(
+                        object,
+                        Open {
+                            path: self.path(&path),
+                            pid,
+                            read: false,
+                            wrote: false,
+                        },
+                    );
+                }
+                vec![]
+            }
+            Raw::New {
+                object,
+                path,
+                options,
+            } => {
+                let path = self.path(&path);
+                self.open.remove(&object);
+                if options & FOLDER != 0 {
+                    return one(Act::Mkdir { path });
+                }
+                self.open.insert(
+                    object,
+                    Open {
+                        path: path.clone(),
+                        pid,
+                        read: true,
+                        wrote: true,
+                    },
+                );
+                one(Act::Create { path })
+            }
+            Raw::Read { object } => match self.open.get_mut(&object) {
+                Some(o) if !o.read => {
+                    o.read = true;
+                    vec![(
+                        o.pid,
+                        0,
+                        Act::Read {
+                            path: o.path.clone(),
+                        },
+                    )]
+                }
+                _ => vec![],
+            },
+            // Written later by the system's own process, from memory: the program that opened the file did it.
+            Raw::Write { object } => match self.open.get_mut(&object) {
+                Some(o) if !o.wrote => {
+                    o.wrote = true;
+                    vec![(
+                        o.pid,
+                        0,
+                        Act::OpenWrite {
+                            path: o.path.clone(),
+                        },
+                    )]
+                }
+                _ => vec![],
+            },
+            Raw::Close { object } => match self.open.remove(&object) {
+                Some(o) if o.wrote => vec![(
+                    o.pid,
+                    0,
+                    Act::Saved {
+                        path: o.path,
+                        size: None,
+                    },
+                )],
+                _ => vec![],
+            },
+            Raw::Link { path } => one(Act::Link {
+                path: self.path(&path),
+            }),
+            Raw::Delete { path } => {
+                let path = self.path(&path);
+                // The handle it was deleted through is closed later. That does not save it.
+                self.open.retain(|_, o| o.path != path);
+                one(Act::Delete { path })
+            }
+            Raw::Rename { object, path } => {
+                let path = self.path(&path);
+                let from = match self.open.get_mut(&object) {
+                    Some(o) => std::mem::replace(&mut o.path, path.clone()),
+                    None => String::new(),
+                };
+                one(Act::Rename { from, path })
+            }
+            Raw::Tcp { address } => one(Act::Connect {
+                to: address,
+                proto: "tcp".into(),
+                host: String::new(),
+            }),
+            Raw::Udp { address } => one(Act::Send {
+                to: address,
+                proto: "udp".into(),
+                host: String::new(),
+            }),
+            Raw::Lookup { name } => one(Act::Lookup { name }),
+            Raw::Registry {
+                key,
+                value,
+                deleted,
+            } => {
+                // Windows' own notes on which programs ran, made in the name of whoever started them.
+                if value.starts_with(r"\Device\HarddiskVolume") {
+                    return vec![];
+                }
+                let path = if value.is_empty() {
+                    key
+                } else {
+                    format!("{key}\\{value}")
+                };
+                one(if deleted {
+                    Act::Delete { path }
+                } else {
+                    Act::Change {
+                        path,
+                        what: vec!["registry".into()],
+                    }
+                })
+            }
+        }
+    }
+}
+
+/// The names of open registry keys: a change only says which open key it was made through.
+#[derive(Default)]
+pub struct Keys(HashMap<u64, String>);
+
+impl Keys {
+    pub fn open(&mut self, object: u64, base: u64, base_name: &str, relative: &str) {
+        let over = if base_name.is_empty() {
+            self.0.get(&base).cloned().unwrap_or_default()
+        } else {
+            base_name.to_owned()
+        };
+        let name = match (over.is_empty(), relative.is_empty()) {
+            (false, false) => format!(
+                "{}\\{}",
+                over.trim_end_matches('\\'),
+                relative.trim_start_matches('\\')
+            ),
+            (true, _) => relative.to_owned(),
+            (_, true) => over,
+        };
+        self.0.insert(object, name);
+    }
+
+    pub fn close(&mut self, object: u64) {
+        self.0.remove(&object);
+    }
+
+    /// `HKLM\...`, from the name the event has or the one the key was opened with.
+    pub fn name(&self, object: u64, given: &str) -> String {
+        let n = if given.is_empty() {
+            self.0.get(&object).map_or("(unknown key)", String::as_str)
+        } else {
+            given
+        };
+        let short = |from: &str, to: &str| {
+            n.get(..from.len())
+                .filter(|h| h.eq_ignore_ascii_case(from))
+                .map(|_| format!("{to}{}", &n[from.len()..]))
+        };
+        short(r"\REGISTRY\MACHINE", "HKLM")
+            .or_else(|| short(r"\REGISTRY\USER", "HKU"))
+            .unwrap_or_else(|| n.to_owned())
+    }
+}
+
+/// An address and a port, from the numbers of an event: the address has network order, and so has the port.
+pub fn address_v4(address: u32, port: u16) -> String {
+    let a = address.to_le_bytes();
+    format!("{}.{}.{}.{}:{}", a[0], a[1], a[2], a[3], port.swap_bytes())
+}
+
+pub fn address_v6(address: [u8; 16], port: u16) -> String {
+    format!(
+        "[{}]:{}",
+        std::net::Ipv6Addr::from(address),
+        port.swap_bytes()
+    )
+}
+
+/// A command line in its arguments, by the rules of Microsoft's C runtime.
+pub fn split(line: &str) -> Vec<String> {
+    let (mut out, mut now, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    let c: Vec<char> = line.trim().chars().collect();
+    let mut i = 0;
+    while i < c.len() {
+        match c[i] {
+            '\\' => {
+                let n = c[i..].iter().take_while(|x| **x == '\\').count();
+                i += n;
+                if c.get(i) == Some(&'"') {
+                    now.extend(std::iter::repeat_n('\\', n / 2));
+                    if n % 2 == 1 {
+                        now.push('"');
+                        i += 1;
+                    }
+                } else {
+                    now.extend(std::iter::repeat_n('\\', n));
+                }
+                any = true;
+                continue;
+            }
+            '"' if quoted && c.get(i + 1) == Some(&'"') => {
+                now.push('"');
+                i += 1;
+            }
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            ' ' | '\t' if !quoted => {
+                if any || !now.is_empty() {
+                    out.push(std::mem::take(&mut now));
+                }
+                any = false;
+            }
+            x => now.push(x),
+        }
+        i += 1;
+    }
+    if any || !now.is_empty() {
+        out.push(now);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const C: &str = r"\Device\HarddiskVolume3";
+    fn decoder() -> Decoder {
+        Decoder {
+            drives: vec![(C.into(), "C:".into())],
+            ..Decoder::default()
+        }
+    }
+    fn acts(v: Vec<Seen>) -> Vec<String> {
+        v.into_iter()
+            .map(|(p, _, a)| format!("{p}:{}:{}", a.name(), a.path().unwrap_or("-")))
+            .collect()
+    }
+
+    #[test]
+    fn a_command_line_is_split_as_the_program_sees_it() {
+        for (line, want) in [
+            (
+                r#""C:\Program Files\nodejs\node.exe" codex.js "a b""#,
+                vec![r"C:\Program Files\nodejs\node.exe", "codex.js", "a b"],
+            ),
+            (
+                r#"x "a\"b" c\\d "e\\""#,
+                vec!["x", r#"a"b"#, r"c\\d", r"e\"],
+            ),
+            (r#"x "" "a""b""#, vec!["x", "", r#"a"b"#]),
+            ("", vec![]),
+        ] {
+            assert_eq!(split(line), want, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_new_process_is_its_parents_start_and_its_own_program() {
+        let raw = Raw::ProcessStart {
+            pid: 8,
+            ppid: 4,
+            image: "cmd.exe".into(),
+            command: r#"C:\Windows\system32\cmd.exe /c "dir""#.into(),
+        };
+        let got = decoder().see(4, raw);
+        assert_eq!(got[0], (4, 0, Act::Start { child: 8 }));
+        assert_eq!(
+            got[1],
+            (
+                8,
+                4,
+                Act::Program {
+                    path: r"C:\Windows\system32\cmd.exe".into()
+                }
+            )
+        );
+        assert_eq!(
+            got[2],
+            (
+                8,
+                4,
+                Act::Args {
+                    args: vec![
+                        r"C:\Windows\system32\cmd.exe".into(),
+                        "/c".into(),
+                        "dir".into()
+                    ]
+                }
+            )
+        );
+        let short = Raw::ProcessStart {
+            pid: 8,
+            ppid: 4,
+            image: "node.exe".into(),
+            command: "node x".into(),
+        };
+        assert_eq!(decoder().see(4, short)[1].2.path(), Some("node.exe"));
+    }
+
+    #[test]
+    fn a_folder_a_second_name_a_deleted_file_and_windows_own_notes() {
+        let mut d = decoder();
+        let f = format!(r"{C}\a");
+        let new = |options| Raw::New {
+            object: 1,
+            path: f.clone(),
+            options,
+        };
+        assert_eq!(acts(d.see(7, new(0x0200_0001))), [r"7:mkdir:C:\a"]);
+        assert!(d.see(7, Raw::Close { object: 1 }).is_empty());
+        assert_eq!(
+            acts(d.see(7, Raw::Link { path: f.clone() })),
+            [r"7:link:C:\a"]
+        );
+        d.see(7, new(0));
+        assert_eq!(
+            acts(d.see(7, Raw::Delete { path: f.clone() })),
+            [r"7:delete:C:\a"]
+        );
+        assert!(d.see(7, Raw::Close { object: 1 }).is_empty());
+        let note = Raw::Registry {
+            key: "S-1-5-21".into(),
+            value: format!(r"{C}\Windows\System32\cmd.exe"),
+            deleted: false,
+        };
+        assert!(d.see(7, note).is_empty());
+    }
+
+    #[test]
+    fn a_file_is_reported_by_who_opened_it() {
+        let mut d = decoder();
+        let f = format!(r"{C}\Users\me\a.txt");
+        assert!(
+            d.see(
+                7,
+                Raw::Open {
+                    object: 1,
+                    path: f.clone(),
+                    options: 0
+                }
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            acts(d.see(7, Raw::Read { object: 1 })),
+            [r"7:read:C:\Users\me\a.txt"]
+        );
+        assert!(d.see(7, Raw::Read { object: 1 }).is_empty());
+        assert_eq!(
+            acts(d.see(4, Raw::Write { object: 1 })),
+            [r"7:open_write:C:\Users\me\a.txt"],
+            "the system writes it later"
+        );
+        assert_eq!(
+            acts(d.see(
+                7,
+                Raw::Rename {
+                    object: 1,
+                    path: format!(r"{C}\b.txt")
+                }
+            )),
+            [r"7:rename:C:\b.txt"]
+        );
+        assert_eq!(
+            acts(d.see(7, Raw::Close { object: 1 })),
+            [r"7:saved:C:\b.txt"]
+        );
+        assert_eq!(
+            acts(d.see(
+                7,
+                Raw::New {
+                    object: 2,
+                    path: f.clone(),
+                    options: 0
+                }
+            )),
+            [r"7:create:C:\Users\me\a.txt"]
+        );
+        assert_eq!(
+            acts(d.see(7, Raw::Delete { path: f })),
+            [r"7:delete:C:\Users\me\a.txt"]
+        );
+    }
+
+    #[test]
+    fn a_number_used_again_is_not_the_file_that_could_not_be_opened() {
+        let mut d = decoder();
+        let open = |object, options| Raw::Open {
+            object,
+            path: "missing.dll".into(),
+            options,
+        };
+        let folder = Raw::New {
+            object: 2,
+            path: "f".into(),
+            options: 1,
+        };
+        for object in [1, 2] {
+            d.see(7, open(object, 0));
+        }
+        d.see(7, open(1, 1));
+        d.see(7, folder);
+        for object in [1, 2] {
+            assert!(d.see(7, Raw::Write { object }).is_empty());
+        }
+    }
+
+    #[test]
+    fn folders_unknown_files_and_ended_programs_give_nothing() {
+        let mut d = decoder();
+        d.see(
+            7,
+            Raw::Open {
+                object: 1,
+                path: "x".into(),
+                options: 1,
+            },
+        );
+        d.see(
+            7,
+            Raw::Open {
+                object: 2,
+                path: "x".into(),
+                options: 0,
+            },
+        );
+        assert!(
+            d.see(7, Raw::Read { object: 1 }).is_empty()
+                && d.see(7, Raw::Write { object: 99 }).is_empty()
+        );
+        assert_eq!(
+            acts(d.see(1, Raw::ProcessEnd { pid: 7, code: 3 })),
+            ["7:end:-"]
+        );
+        assert!(
+            d.see(7, Raw::Read { object: 2 }).is_empty()
+                && d.see(7, Raw::Close { object: 2 }).is_empty()
+        );
+    }
+
+    #[test]
+    fn the_network_the_registry_and_lookups() {
+        let mut d = decoder();
+        assert_eq!(
+            address_v4(u32::from_le_bytes([1, 2, 3, 4]), 443u16.swap_bytes()),
+            "1.2.3.4:443"
+        );
+        assert_eq!(
+            address_v6(std::net::Ipv6Addr::LOCALHOST.octets(), 53u16.swap_bytes()),
+            "[::1]:53"
+        );
+        for (raw, want) in [
+            (
+                Raw::Tcp {
+                    address: "a:1".into(),
+                },
+                "connect",
+            ),
+            (
+                Raw::Udp {
+                    address: "a:1".into(),
+                },
+                "send",
+            ),
+            (Raw::Lookup { name: "x".into() }, "lookup"),
+            (
+                Raw::Registry {
+                    key: "K".into(),
+                    value: "V".into(),
+                    deleted: false,
+                },
+                "change",
+            ),
+            (
+                Raw::Registry {
+                    key: "K".into(),
+                    value: "".into(),
+                    deleted: true,
+                },
+                "delete",
+            ),
+        ] {
+            assert_eq!(d.see(7, raw)[0].2.name(), want);
+        }
+    }
+
+    #[test]
+    fn a_path_without_a_drive_letter_stays_as_windows_says_it() {
+        let d = decoder();
+        assert_eq!(
+            d.path(r"\Device\HarddiskVolume30\x"),
+            r"\Device\HarddiskVolume30\x"
+        );
+        assert_eq!(d.path(r"\??\C:\x"), r"C:\x");
+        assert_eq!(
+            d.path(r"\Device\Mup\server\share"),
+            r"\Device\Mup\server\share"
+        );
+    }
+
+    #[test]
+    fn a_registry_key_has_the_name_it_was_opened_with() {
+        let mut k = Keys::default();
+        k.open(1, 0, "", r"\REGISTRY\MACHINE\Software");
+        k.open(2, 1, "", r"Microsoft\Run");
+        k.open(3, 9, r"\Registry\User\S-1", "");
+        assert_eq!(k.name(2, ""), r"HKLM\Software\Microsoft\Run");
+        assert_eq!(k.name(3, ""), r"HKU\S-1");
+        assert_eq!(k.name(2, r"\REGISTRY\USER\x"), r"HKU\x");
+        k.close(2);
+        assert_eq!(k.name(2, ""), "(unknown key)");
+    }
+}

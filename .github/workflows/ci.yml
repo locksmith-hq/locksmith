@@ -35,6 +35,7 @@ jobs:
       rust: ${{ github.event_name != 'pull_request' || steps.f.outputs.rust == 'true' }}
       web: ${{ github.event_name != 'pull_request' || steps.f.outputs.web == 'true' }}
       desktop: ${{ github.event_name != 'pull_request' || steps.f.outputs.desktop == 'true' }}
+      agent_audit: ${{ github.event_name != 'pull_request' || steps.f.outputs.agent_audit == 'true' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: github.event_name == 'pull_request'
@@ -221,19 +222,41 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
 
+  # Agent Audit (agent-audit/), a Cargo workspace of its own. agent-audit-macos.yml runs it on Macs.
+  agent-audit:
+    needs: changes
+    if: needs.changes.outputs.agent_audit == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: bash scripts/apt-install.sh libbpf-dev clang
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: agent-audit -> target
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just,cargo-llvm-cov@0.9.4,cargo-deny
+      - run: just agent-audit
+
   # The required check (ruleset main-threads). Fails when any Rust job failed or was cancelled; passes when they
   # passed, or were skipped because the pull request changes nothing Rust reads.
   rust:
-    needs: [changes, rust-lint, rust-test, rust-coverage]
+    needs: [changes, rust-lint, rust-test, rust-coverage, agent-audit]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: every Rust job passed or was skipped
         env:
-          RESULTS: ${{ needs.changes.result }} ${{ needs.rust-lint.result }} ${{ needs.rust-test.result }} ${{ needs.rust-coverage.result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.rust-lint.result }} ${{ needs.rust-test.result }} ${{ needs.rust-coverage.result }} ${{ needs.agent-audit.result }}
         run: |
-          echo "changes, rust-lint, rust-test, rust-coverage: $RESULTS"
+          echo "changes, rust-lint, rust-test, rust-coverage, agent-audit: $RESULTS"
           for r in $RESULTS; do
             case "$r" in success | skipped) ;; *) exit 1 ;; esac
           done

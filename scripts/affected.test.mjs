@@ -71,7 +71,7 @@ const EXPECTED = {
   "package-lock.json": "web,image",
   "scripts/web-coverage.ts": "web",
   "Cargo.lock": "rust,adversarial,image,platform",
-  "deny.toml": "rust",
+  "deny.toml": "rust,agent_audit",
   "scripts/coverage.toml": "rust",
   "crates/ls-kms/src/lib.rs": "rust,adversarial",
   "crates/ls-ipc/src/lib.rs": "rust,adversarial,platform",
@@ -84,9 +84,12 @@ const EXPECTED = {
   "apps/desktop/src/App.tsx": "web,platform",
   "apps/desktop/src-tauri/src/main.rs": "web,desktop,platform",
   "crates/ls-connector/src/lib.rs": "rust,desktop,adversarial",
+  "agent-audit/crates/agent-audit-core/src/lib.rs": "agent_audit",
+  "agent-audit/README.md": "agent_audit",
+  "crates/ls-secret-files/src/lib.rs": "rust,desktop,agent_audit,adversarial",
   // Everything they are part of, and a file nobody has heard of.
-  ".github/workflows/ci.yml": "rust,web,desktop",
-  justfile: "rust,web,desktop,adversarial",
+  ".github/workflows/ci.yml": "rust,web,desktop,agent_audit",
+  justfile: "rust,web,desktop,agent_audit,adversarial",
   "new-folder/file": "rust,web,adversarial",
 };
 for (const [file, want] of Object.entries(EXPECTED))

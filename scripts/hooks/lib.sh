@@ -29,7 +29,7 @@ turbo_filters() {
 }
 
 # rust_packages FILE...: cargo arguments for the crates that own the files (-p name, or --manifest-path for the
-# desktop crate, which is outside the workspace).
+# desktop crate and Agent Audit, which are outside the workspace).
 rust_packages() {
   local f d
   for f in "$@"; do
@@ -37,6 +37,7 @@ rust_packages() {
     until [ -f "$d/Cargo.toml" ] || [ "$d" = . ]; do d=$(dirname "$d"); done
     case "$d" in
       apps/desktop/*) echo "--manifest-path $d/Cargo.toml" ;;
+      agent-audit | agent-audit/*) echo "--manifest-path agent-audit/Cargo.toml" ;;
       .) echo "--workspace" ;;
       *) echo "-p $(sed -n 's/^name *= *"\(.*\)"/\1/p' "$d/Cargo.toml" | head -1)" ;;
     esac

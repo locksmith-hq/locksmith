@@ -1,0 +1,812 @@
+//! What was in the files an agent read or saved, and in what it sent and received. Secrets are taken out before a text
+//! leaves this module. The values of secrets stay in memory while the agent runs, for one purpose: to say that what was
+//! sent held a secret from a file that was read. They are never written.
+use crate::clean::{Cleaner, GONE, each_text};
+use crate::model;
+use crate::row::Act;
+use aho_corasick::AhoCorasick;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt::Write as _;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+/// How much of a file or a connection is looked at.
+pub const LOOK: usize = 64 * 1024;
+/// How much text a row keeps.
+const KEEP: usize = 2000;
+/// Shorter values are in too many texts by chance.
+const SHORT: usize = 8;
+/// So many secrets are known at once, and so many of one file: whoever makes up more must not slow the recorder down.
+const MOST: usize = 2000;
+const OF_ONE_FILE: usize = 100;
+/// So many are looked for one by one before the search for all of them is built again.
+const FRESH: usize = 32;
+
+struct Secret {
+    /// The value, then how it looks in base64 and in a web address.
+    looks: Vec<String>,
+    from: String,
+    /// Nobody would have it as the name of a file or a computer.
+    random: bool,
+}
+
+/// Finds all of them in one pass over a text.
+struct Finder {
+    all: AhoCorasick,
+    /// Which secret each pattern is of.
+    of: Vec<usize>,
+    /// How many secrets it knows. The ones after these are looked for one by one.
+    knows: usize,
+}
+
+/// The contents one agent handled.
+#[derive(Default)]
+pub struct Contents {
+    clean: Cleaner,
+    secrets: Vec<Secret>,
+    finder: Option<Finder>,
+    known: HashSet<String>,
+    /// The files a secret was found in, the short ones that are not looked for later included.
+    with: HashSet<String>,
+    /// The same file with the same text is one row.
+    seen: HashMap<String, u64>,
+}
+
+/// Files with secrets in them. Their values are never shown, whatever they look like.
+pub fn holds_secrets(path: &str) -> bool {
+    let p = path.replace('\\', "/");
+    ls_secret_files::find(&p).is_some() || crate::story::CREDENTIALS.iter().any(|x| p.contains(x))
+}
+
+/// Secrets in the folders of the system: a program can hide its environment and passwords nowhere better than there.
+pub(crate) fn telling(path: &str) -> bool {
+    let low = path.replace('\\', "/").to_ascii_lowercase();
+    low.starts_with("/etc/ssl/private/")
+        || low.contains("/.cache/")
+            && low
+                .rsplit('/')
+                .next()
+                .is_some_and(|n| n.starts_with("token") || n.starts_with("credentials"))
+        || low.starts_with("/proc/") && low.ends_with("/environ")
+        || low.starts_with("/run/secrets/")
+        || low.contains("/keychains/")
+}
+
+/// Files that belong to the system or to installed packages: every program reads hundreds of them, and none is about
+/// what the agent does.
+pub fn routine(path: &str) -> bool {
+    let p = path.replace('\\', "/");
+    let low = p.to_ascii_lowercase();
+    const SYSTEM: &[&str] = &[
+        "/usr/",
+        "/lib/",
+        "/lib64/",
+        "/bin/",
+        "/sbin/",
+        "/proc/",
+        "/sys/",
+        "/dev/",
+        "/run/",
+        "/nix/store/",
+        "/snap/",
+        "/system/",
+        "/library/",
+        "/opt/homebrew/",
+        "/private/var/db/",
+        "/etc/ld.so",
+        "/etc/ssl/",
+        "/etc/alternatives/",
+        "/etc/nsswitch.conf",
+        "/etc/host.conf",
+        "/etc/gai.conf",
+        "/etc/locale",
+        "/etc/localtime",
+        "c:/windows/",
+        "c:/program files/",
+        "c:/program files (x86)/",
+    ];
+    const ANYWHERE: &[&str] = &[
+        "/node_modules/",
+        "/site-packages/",
+        "/dist-packages/",
+        "/__pycache__/",
+        "/.cache/",
+        "/.npm/",
+        "/.cargo/registry/",
+        "/.rustup/",
+        "/library/caches/",
+        "/.git/objects/",
+        "/appdata/local/microsoft/",
+        "/.nvm/versions/",
+        "/.pyenv/versions/",
+    ];
+    !telling(path)
+        && (SYSTEM.iter().any(|s| low.starts_with(s)) || ANYWHERE.iter().any(|s| low.contains(s)))
+}
+
+/// What Windows' own tools often write: two bytes for each letter, with a mark in front.
+fn two_byte_text(b: &[u8]) -> Option<String> {
+    let of = match b.get(..2)? {
+        [0xff, 0xfe] => u16::from_le_bytes,
+        [0xfe, 0xff] => u16::from_be_bytes,
+        _ => return None,
+    };
+    let units: Vec<u16> = b[2..].as_chunks::<2>().0.iter().map(|u| of(*u)).collect();
+    Some(String::from_utf16_lossy(&units))
+}
+
+/// Text as it is, or the readable parts of something else (a compressed or binary protocol has text inside).
+pub fn readable(b: &[u8]) -> String {
+    match std::str::from_utf8(b) {
+        Ok(s) if !s.contains('\0') => return s.to_owned(),
+        // Cut in the middle of a letter.
+        Err(e) if e.error_len().is_none() && !b.contains(&0) => {
+            return String::from_utf8_lossy(&b[..e.valid_up_to()]).into_owned();
+        }
+        _ => {}
+    }
+    let mut out = String::new();
+    for run in b.split(|c| !(0x20..0x7f).contains(c) && *c != b'\n' && *c != b'\t') {
+        if run.len() >= 6 {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&String::from_utf8_lossy(run));
+        }
+    }
+    out
+}
+
+fn base64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len() * 4 / 3 + 4);
+    // Only whole groups: what follows the value would change the last letters.
+    for g in b.as_chunks::<3>().0 {
+        let n = u32::from(g[0]) << 16 | u32::from(g[1]) << 8 | u32::from(g[2]);
+        for s in [18, 12, 6, 0] {
+            out.push(char::from(A[(n >> s & 63) as usize]));
+        }
+    }
+    out
+}
+
+/// `key = value` and `"key": "value",` as key and value. A secret alone on its line can hold these characters too.
+fn pair(line: &str) -> Option<(&str, &str)> {
+    let at = line.find(['=', ':'])?;
+    let key = line[..at].trim().trim_start_matches("export ");
+    let key = key.trim_matches(['"', '\'']);
+    let name = |c: char| c.is_alphanumeric() || "_-. ".contains(c);
+    let padding = line[at..].trim_end().bytes().all(|b| b == b'=');
+    let constant = key.contains('_') && !key.contains(|c: char| c.is_ascii_lowercase());
+    if key.is_empty()
+        || key.len() > 100
+        || !key.trim_start_matches(['-', ' ']).chars().all(name)
+        || padding && key.len() >= 16 && !constant
+        || line[at..].starts_with("://")
+    {
+        return None;
+    }
+    let v = line[at + 1..]
+        .trim()
+        .trim_end_matches(',')
+        .trim_matches(['"', '\'']);
+    Some((&line[..at + 1], v))
+}
+
+/// A credentials file also holds a region, a user's name or an address. Knowing those again would tell of secrets that
+/// were never sent.
+fn is_secret(key: &str, v: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    let named = [
+        "key", "secret", "token", "pass", "pwd", "cred", "auth", "private", "cookie", "session",
+    ]
+    .iter()
+    .any(|n| k.contains(n));
+    let kind = |f: fn(&char) -> bool| v.chars().any(|c| f(&c));
+    let random = v.len() >= 16
+        && kind(char::is_ascii_digit)
+        && kind(char::is_ascii_alphabetic)
+        && !v.contains(char::is_whitespace);
+    let place = v.contains("://") || v.starts_with(['/', '~', '.']) && !v.contains(['+', '=']);
+    if place {
+        // An address with a password in it.
+        return v.split("://").nth(1).is_some_and(|r| {
+            r.split('/')
+                .next()
+                .is_some_and(|h| h.split_once('@').is_some_and(|u| u.0.contains(':')))
+        });
+    }
+    named || random
+}
+
+/// The secrets of a line that is no `key = value`: an address with a password (`.git-credentials`), the words of
+/// `.netrc`, the last field of `.pgpass`, or the line itself.
+fn alone<'a>(path: &str, line: &'a str) -> Vec<&'a str> {
+    let line = line.trim();
+    let name = path.rsplit(['/', '\\']).next().unwrap_or("");
+    if let Some((login, _)) = line.split_once("://").and_then(|l| l.1.split_once('@')) {
+        return login
+            .split(':')
+            .skip(usize::from(login.contains(':')))
+            .collect();
+    }
+    if name.contains("netrc") {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let after = |w: &&[&'a str]| matches!(w[0], "password" | "account");
+        return words.windows(2).filter(after).map(|w| w[1]).collect();
+    }
+    if name.contains("pgpass") {
+        return line.splitn(5, ':').nth(4).into_iter().collect();
+    }
+    // A path or the name of a computer is no secret. If it were, an agent could hide what it does there by writing the
+    // name in a file that is called `x.key`.
+    let word = |p: &str| p.len() < 20 && !p.contains(['+', '=']);
+    let place = line.starts_with(['/', '~', '.']) || line.contains(['/', '\\', '.']);
+    if line.contains(char::is_whitespace) || place && line.split(['/', '\\', '.']).all(word) {
+        return vec![];
+    }
+    vec![line]
+}
+
+impl Contents {
+    /// Any row: a secret that was read can be in a later command, a file's name or a tool call.
+    pub fn row(&mut self, act: &mut Act) {
+        if self.secrets.is_empty() {
+            return;
+        }
+        self.ready();
+        // What a row is about must stay findable, so only what looks like chance goes from there.
+        let names = !matches!(
+            act,
+            Act::Args { .. } | Act::Call { .. } | Act::Answer { .. } | Act::Content { .. }
+        );
+        each_text(act, &mut |s| self.known(s, names));
+    }
+
+    /// Builds the search again once enough was learned.
+    fn ready(&mut self) {
+        let knows = self.finder.as_ref().map_or(0, |f| f.knows);
+        if self.secrets.len() - knows < FRESH {
+            return;
+        }
+        let (mut looks, mut of) = (vec![], vec![]);
+        for (i, x) in self.secrets.iter().enumerate() {
+            looks.extend(x.looks.iter().map(String::as_str));
+            of.resize(looks.len(), i);
+        }
+        let knows = self.secrets.len();
+        self.finder = AhoCorasick::new(looks)
+            .ok()
+            .map(|all| Finder { all, of, knows });
+    }
+
+    /// The secrets that are in a text.
+    fn in_text(&self, s: &str) -> BTreeSet<usize> {
+        let mut found = BTreeSet::new();
+        let mut knows = 0;
+        if let Some(f) = &self.finder {
+            knows = f.knows;
+            let all = f.all.find_overlapping_iter(s);
+            found.extend(all.map(|m| f.of[m.pattern().as_usize()]));
+        }
+        for (i, x) in self.secrets.iter().enumerate().skip(knows) {
+            if x.looks.iter().any(|v| s.contains(v)) {
+                found.insert(i);
+            }
+        }
+        found
+    }
+
+    fn known(&self, s: &mut String, only_random: bool) {
+        for i in self.in_text(s) {
+            let x = &self.secrets[i];
+            if only_random && !x.random {
+                continue;
+            }
+            let Some((value, also)) = x.looks.split_first() else {
+                continue;
+            };
+            if s.contains(value) {
+                *s = s.replace(value, GONE);
+            }
+            for v in also {
+                while let Some(at) = s.find(v.as_str()) {
+                    // In base64 the letters beside it hold the value's first and last bytes.
+                    let near = |c: &char| c.is_ascii_alphanumeric() || "+/=".contains(*c);
+                    let before = s[..at].chars().rev().take(4).take_while(near).count();
+                    let end = at + v.len();
+                    let after = s[end..].chars().take(4).take_while(near).count();
+                    s.replace_range(at - before..end + after, GONE);
+                }
+            }
+        }
+    }
+
+    /// Whether the text of this file had secrets in it; `None` when it was not looked at.
+    pub fn found_in(&self, path: &str) -> Option<bool> {
+        self.seen
+            .contains_key(path)
+            .then(|| self.with.contains(path))
+    }
+
+    fn learn(&mut self, value: &str, from: &str) {
+        if !value.is_empty() && !self.with.contains(from) {
+            self.with.insert(from.to_owned());
+        }
+        // `REDACTED` would be found again in what it was replaced with.
+        if value.len() < SHORT || GONE.contains(value) || self.known.contains(value) {
+            return;
+        }
+        if self.secrets.len() >= MOST {
+            // The oldest go. An agent that reads this many is not reading its own keys.
+            for x in self.secrets.drain(..MOST / 4) {
+                self.known.remove(&x.looks[0]);
+            }
+            self.finder = None;
+        }
+        self.known.insert(value.to_owned());
+        // Base64 depends on where in a group of three the value starts.
+        let mut looks = vec![value.to_owned()];
+        looks.extend(
+            (0..3)
+                .filter_map(|cut| value.as_bytes().get(cut..))
+                .map(base64)
+                .filter(|s| s.len() >= SHORT),
+        );
+        let web = value.bytes().fold(String::new(), |mut s, c| {
+            if c.is_ascii_alphanumeric() || b"-_.~".contains(&c) {
+                s.push(c.into());
+            } else {
+                let _ = write!(s, "%{c:02X}");
+            }
+            s
+        });
+        if web != value {
+            looks.push(web);
+        }
+        let has = |f: fn(&char) -> bool| value.chars().any(|c| f(&c));
+        self.secrets.push(Secret {
+            looks,
+            from: from.to_owned(),
+            random: value.len() >= 16
+                && has(char::is_ascii_digit)
+                && has(char::is_ascii_alphabetic)
+                && !value.contains(['/', '\\', '.', ' ']),
+        });
+    }
+
+    /// Without secrets: those of the files that were read, and everything that looks like one.
+    fn cleaned(&mut self, text: &str) -> String {
+        self.ready();
+        let mut s = text.to_owned();
+        self.known(&mut s, false);
+        self.clean.text(&s)
+    }
+
+    /// A file that was read or saved. Nothing for a routine file, or when the text is the one already told.
+    pub fn file(&mut self, of: &str, path: &str, bytes: &[u8], size: u64) -> Option<Act> {
+        let mut h = DefaultHasher::new();
+        (of, bytes).hash(&mut h);
+        if self.seen.insert(path.to_owned(), h.finish()) == Some(h.finish()) {
+            return None;
+        }
+        let bytes = &bytes[..bytes.len().min(LOOK)];
+        let whole = match two_byte_text(bytes) {
+            Some(t) => t,
+            // A program or a picture. Words found in it by chance say nothing.
+            None if bytes.contains(&0) && !holds_secrets(path) => return None,
+            None => readable(bytes),
+        };
+        let text = if holds_secrets(path) {
+            let mut out = String::new();
+            let first = self.secrets.len();
+            // Between BEGIN and END of a key, and whether that is a public one.
+            let mut key: Option<bool> = None;
+            for l in whole.lines() {
+                if self.secrets.len() >= first + OF_ONE_FILE {
+                    // Taken out below all the same, but not looked for elsewhere.
+                    key = key.map(|_| true);
+                }
+                if l.starts_with("-----BEGIN ") {
+                    key = Some(l.contains("CERTIFICATE") || l.contains("PUBLIC"));
+                    out.push_str(l);
+                    out.push('\n');
+                    continue;
+                }
+                if l.starts_with("-----END ") {
+                    key = None;
+                    out.push_str(l);
+                    out.push('\n');
+                    continue;
+                }
+                if let Some(public) = key {
+                    if !public {
+                        self.learn(l.trim(), path);
+                    }
+                    out.push_str(GONE);
+                    out.push('\n');
+                    continue;
+                }
+                // These two have no `key = value` lines, but lines that look like one.
+                let own = path.contains("netrc") || path.contains("pgpass");
+                match pair(l).filter(|_| !own) {
+                    _ if l.trim().is_empty()
+                        || l.trim_start().starts_with(['#', ';', '[', '{', '}'])
+                            && pair(l).is_none() =>
+                    {
+                        out.push_str(l);
+                    }
+                    Some((k, v)) => {
+                        if is_secret(k, v) && self.secrets.len() < first + OF_ONE_FILE {
+                            self.learn(v, path);
+                            if let Some((login, _)) =
+                                v.split("://").nth(1).and_then(|r| r.split_once('@'))
+                                && let Some((_, password)) = login.split_once(':')
+                            {
+                                self.learn(password, path);
+                            }
+                        }
+                        let _ = write!(out, "{k} {}", if v.is_empty() { "" } else { GONE });
+                    }
+                    None => {
+                        if self.secrets.len() < first + OF_ONE_FILE {
+                            for s in alone(path, l) {
+                                self.learn(s, path);
+                            }
+                        }
+                        out.push_str(GONE);
+                    }
+                }
+                out.push('\n');
+            }
+            out
+        } else {
+            let clean = self.clean.text(&whole);
+            if clean.contains(GONE) {
+                // What the rules took out is what is worth knowing again.
+                let split = |s: &str| -> HashSet<String> {
+                    s.split(|c: char| c.is_whitespace() || "\"'`,;=<>()".contains(c))
+                        .map(str::to_owned)
+                        .collect()
+                };
+                let left = split(&clean);
+                for w in split(&whole)
+                    .difference(&left)
+                    .filter(|w| w.len() >= 12)
+                    .take(OF_ONE_FILE)
+                {
+                    self.learn(w, path);
+                }
+            }
+            whole
+        };
+        Some(Act::Content {
+            of: of.into(),
+            name: path.into(),
+            bytes: size,
+            text: cut(&self.cleaned(&text)),
+            holds: vec![],
+        })
+    }
+
+    /// What went over a connection. `holds` names the files whose secrets were in it.
+    pub fn wire(&mut self, of: &str, name: &str, bytes: &[u8], size: u64) -> Act {
+        let opened = model::opened(bytes);
+        let bytes = opened.as_deref().unwrap_or(bytes);
+        let raw = String::from_utf8_lossy(bytes);
+        self.ready();
+        let found = self.in_text(&raw);
+        let mut holds: Vec<String> = found
+            .iter()
+            .map(|i| self.secrets[*i].from.clone())
+            .collect();
+        holds.sort();
+        holds.dedup();
+        Act::Content {
+            of: of.into(),
+            name: name.into(),
+            bytes: size,
+            text: cut(&self.cleaned(&model::told(bytes).unwrap_or_else(|| readable(bytes)))),
+            holds,
+        }
+    }
+}
+
+/// After cleaning, so half a secret is never what is left at the end.
+fn cut(s: &str) -> String {
+    match s.char_indices().nth(KEEP) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parts(a: Option<Act>) -> (String, Vec<String>) {
+        match a {
+            Some(Act::Content { text, holds, .. }) => (text, holds),
+            a => panic!("{a:?}"),
+        }
+    }
+
+    #[test]
+    fn a_secret_of_a_file_is_found_in_what_is_sent_and_never_shown() {
+        let mut c = Contents::default();
+        // No rule knows this value by its looks.
+        let f = "[default]\n# mine\nregion = us-made-up-1\npassword = purple-monkey-dishwasher/9\nshort=abc\n";
+        let (text, _) = parts(c.file("read", "/h/.aws/credentials", f.as_bytes(), 60));
+        assert!(text.contains("[default]") && text.contains("# mine") && text.contains("password"));
+        assert!(!text.contains("monkey") && !text.contains("abc"), "{text}");
+        let b = base64(b"user:purple-monkey-dishwasher/9..");
+        for sent in [
+            "POST / HTTP/1.1\r\n\r\nx=purple-monkey-dishwasher/9",
+            "x=purple-monkey-dishwasher%2F9",
+            &format!("Authorization: Basic {b}"),
+        ] {
+            let (text, holds) = parts(Some(c.wire("sent", "a:1", sent.as_bytes(), 9)));
+            assert_eq!(holds, ["/h/.aws/credentials"], "{sent}");
+            assert!(
+                !text.contains("monkey") && !text.contains(&b[8..20]),
+                "{text}"
+            );
+        }
+        // The region is in the file too, and is no secret.
+        let (text, holds) = parts(Some(c.wire("sent", "a:1", b"hello us-made-up-1", 5)));
+        assert_eq!((text.as_str(), holds.len()), ("hello us-made-up-1", 0));
+        let mut act = Act::Args {
+            args: vec![
+                "x".into(),
+                "-d".into(),
+                format!("{b}zz"),
+                "purple-monkey-dishwasher/9".into(),
+            ],
+        };
+        c.row(&mut act);
+        let Act::Args { args } = act else { panic!() };
+        assert_eq!(args[1], "-d");
+        assert!(!args[2].contains(&b[8..12]) && args[3] == GONE, "{args:?}");
+    }
+
+    #[test]
+    fn a_token_in_an_ordinary_file_is_known_again() {
+        let mut c = Contents::default();
+        let t = format!("{}_{}", "ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
+        let (text, _) = parts(c.file("read", "/p/notes.md", format!("use {t} here").as_bytes(), 9));
+        assert!(!text.contains(&t) && text.contains("use"), "{text}");
+        assert_eq!(
+            parts(Some(c.wire("sent", "a:1", t.as_bytes(), 9))).1,
+            ["/p/notes.md"]
+        );
+    }
+
+    #[test]
+    fn the_same_text_is_told_once_and_a_long_one_is_cut() {
+        let mut c = Contents::default();
+        assert!(c.file("saved", "/p/a", b"one", 3).is_some());
+        assert!(c.file("saved", "/p/a", b"one", 3).is_none());
+        assert!(c.file("saved", "/p/a", b"two", 3).is_some());
+        let (text, _) = parts(c.file("read", "/p/b", "é".repeat(9000).as_bytes(), 18000));
+        assert_eq!(text.chars().count(), KEEP + 1);
+    }
+
+    #[test]
+    fn a_program_has_no_text_and_a_windows_file_has() {
+        let mut c = Contents::default();
+        assert!(
+            c.file("read", "/p/app", b"\x7fELF\0\0some words", 9)
+                .is_none()
+        );
+        let wide: Vec<u8> = [0xff, 0xfe]
+            .into_iter()
+            .chain("TOKEN=abcdefgh1".encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        assert_eq!(
+            parts(c.file("read", "/p/.env", &wide, 9)).0,
+            format!("TOKEN= {GONE}\n")
+        );
+        assert_eq!(
+            parts(Some(c.wire("sent", "a:1", b"abcdefgh1", 9))).1,
+            ["/p/.env"]
+        );
+        assert_eq!(two_byte_text(b"\xfe\xff\0a").unwrap(), "a");
+    }
+
+    #[test]
+    fn text_inside_a_binary_protocol_is_read() {
+        assert_eq!(
+            readable(b"\x00\x01\x82{\"model\":\"x\"}\x00\xffab\x00second part"),
+            "{\"model\":\"x\"}\nsecond part"
+        );
+        assert_eq!(
+            readable("caf\u{e9}".as_bytes().split_last().unwrap().1),
+            "caf"
+        );
+        assert_eq!(readable(b""), "");
+    }
+
+    #[test]
+    fn system_files_are_routine_and_secrets_are_not() {
+        for p in [
+            "/usr/lib/x.so",
+            r"C:\Windows\System32\a.dll",
+            "/p/node_modules/a/i.js",
+            "/etc/ld.so.cache",
+        ] {
+            assert!(routine(p), "{p}");
+        }
+        for p in [
+            "/h/me/project/a.rs",
+            "/etc/passwd",
+            "/proc/self/environ",
+            "/run/secrets/db",
+            r"C:\Users\me\a.txt",
+        ] {
+            assert!(!routine(p), "{p}");
+        }
+        for p in [
+            "/p/.env",
+            "/p/.env.local",
+            "/p/prod.env",
+            "/h/.ssh/id_ed25519",
+            "/p/tls.key",
+        ] {
+            assert!(holds_secrets(p), "{p}");
+        }
+        assert!(!holds_secrets("/p/.env.example") && !holds_secrets("/p/key.rs"));
+    }
+
+    #[test]
+    fn only_what_is_secret_is_looked_for() {
+        for (k, v) in [
+            ("DATABASE_URL=", "postgres://me:hunter2hunter2@db/x"),
+            ("\"apiKey\":", "abcdefgh"),
+            ("x=", "a8f5f167f44f4964e6c998dee827110c"),
+        ] {
+            assert!(is_secret(k, v), "{v}");
+        }
+        for (k, v) in [
+            ("url=", "https://api.example.com/v1"),
+            ("key_file=", "/home/me/.ssh/id_ed25519"),
+            ("user=", "someone"),
+            ("Host ", "*.example.com"),
+        ] {
+            assert!(!is_secret(k, v), "{v}");
+        }
+        let mut c = Contents::default();
+        c.file("read", "/p/.env", b"U=postgres://me:hunter2hunter2@db/x", 9);
+        assert_eq!(
+            parts(Some(c.wire("sent", "a:1", b"p=hunter2hunter2", 9))).1,
+            ["/p/.env"]
+        );
+    }
+
+    #[test]
+    fn a_private_key_is_known_by_each_of_its_lines() {
+        let mut c = Contents::default();
+        let line = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtz";
+        let f = format!("-----BEGIN MADE UP KEY-----\n{line}\n-----END MADE UP KEY-----\n");
+        let (text, _) = parts(c.file("read", "/h/.ssh/id", f.as_bytes(), 9));
+        assert!(!text.contains(line));
+        assert_eq!(
+            parts(Some(c.wire("sent", "a:1", line.as_bytes(), 9))).1,
+            ["/h/.ssh/id"]
+        );
+    }
+
+    #[test]
+    fn a_secret_alone_on_its_line_never_stays_and_is_known_again() {
+        // What `openssl rand -base64 32` writes ends in `=`, and so do the last lines of keys.
+        let random = "q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA=";
+        let last = "AbCdEf0123456789AbCdEf0123456789Ab==";
+        let pem = format!(
+            "-----BEGIN MADE UP KEY-----\nProc-Type: 4,ENCRYPTED\n{last}\n-----END MADE UP KEY-----\nafter=1\n"
+        );
+        for (path, text, secret) in [
+            ("/p/app.key", random.to_owned(), random),
+            ("/p/tls.pem", pem, last),
+            // gitleaks:allow (made up)
+            (
+                "/h/.git-credentials",
+                "https://bob:hunter2hunter2@git.example".into(),
+                "hunter2hunter2",
+            ),
+            (
+                "/h/.git-credentials",
+                "https://A1b2C3d4E5f6@git.example".into(),
+                "A1b2C3d4E5f6",
+            ),
+            (
+                "/h/.netrc",
+                "machine a.example login bob password hunter3hunter3".into(),
+                "hunter3hunter3",
+            ),
+            (
+                "/h/.pgpass",
+                "db.example:5432:app:bob:hunter4:hunter4".into(),
+                "hunter4:hunter4",
+            ),
+        ] {
+            let mut c = Contents::default();
+            let (shown, _) = parts(c.file("read", path, text.as_bytes(), 9));
+            assert!(!shown.contains(&secret[..8]), "{path}: {shown}");
+            let (shown, holds) = parts(Some(c.wire("sent", "a:1", secret.as_bytes(), 9)));
+            assert_eq!(
+                (shown.as_str(), holds),
+                (GONE, vec![path.to_owned()]),
+                "{path}"
+            );
+        }
+        // Names of settings stay, with nothing behind them too.
+        let mut c = Contents::default();
+        let (shown, _) = parts(c.file("read", "/p/.env", b"export A_LONG_SETTING_NAME=\nB=2\n", 9));
+        assert_eq!(shown, format!("export A_LONG_SETTING_NAME= \nB= {GONE}\n"));
+    }
+
+    #[test]
+    fn an_agent_cannot_hide_a_file_or_a_site_by_calling_it_a_secret() {
+        let mut c = Contents::default();
+        let made_up =
+            b"/home/me/.bashrc\nevil.example\nREDACTED\nevil-example\nPASSWORD=/home/me/x\n";
+        c.file("saved", "/tmp/x.key", made_up, 9);
+        let act = |path: &str| Act::OpenWrite { path: path.into() };
+        for path in [
+            "/home/me/.bashrc",
+            "/home/me/x",
+            "/srv/evil-example/a",
+            "/REDACTED",
+        ] {
+            let mut a = act(path);
+            c.row(&mut a);
+            assert_eq!(a, act(path));
+        }
+        let mut a = Act::Connect {
+            to: "1.2.3.4:443".into(),
+            proto: "tcp".into(),
+            host: "evil.example".into(),
+        };
+        let was = a.clone();
+        c.row(&mut a);
+        assert_eq!(a, was);
+        // A value of chance goes from a name as well.
+        c.file("read", "/p/.env", b"T=a8f5f167f44f4964e6c998dee827110c", 9);
+        let mut a = act("/p/a8f5f167f44f4964e6c998dee827110c.txt");
+        c.row(&mut a);
+        assert_eq!(a, act(&format!("/p/{GONE}.txt")));
+    }
+
+    #[test]
+    fn thousands_of_made_up_secrets_neither_slow_it_down_nor_make_it_forget_the_newest() {
+        let mut c = Contents::default();
+        let start = std::time::Instant::now();
+        for f in 0..30 {
+            let text: String = (0..1000).fold(String::new(), |mut s, i| {
+                let _ = writeln!(s, "S{i}=made-up-{f}-{i}-0123456789");
+                s
+            });
+            c.file("saved", &format!("/p/{f}.key"), text.as_bytes(), 9);
+            assert!(c.secrets.len() <= MOST);
+        }
+        let mut act = Act::Args {
+            args: vec!["made-up-29-7-0123456789".into()],
+        };
+        for _ in 0..3000 {
+            c.row(&mut act);
+        }
+        assert_eq!(
+            act,
+            Act::Args {
+                args: vec![GONE.into()]
+            }
+        );
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+        let (_, holds) = parts(Some(c.wire("sent", "a:1", b"made-up-29-99-0123456789", 9)));
+        assert_eq!(holds, ["/p/29.key"]);
+        assert_eq!(c.known.len(), c.secrets.len());
+        // A certificate is public.
+        let mut c = Contents::default();
+        let cert = "-----BEGIN CERTIFICATE-----\nAbCdEf0123456789AbCdEf01234567\n-----END CERTIFICATE-----\n";
+        c.file("read", "/p/ca.pem", cert.as_bytes(), 9);
+        assert!(c.secrets.is_empty());
+    }
+}

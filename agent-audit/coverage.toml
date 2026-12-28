@@ -1,0 +1,10 @@
+# The coverage gate of the recorder (`just agent-audit`), as scripts/coverage.toml for the rest. Never lower it.
+minimum = 85
+
+[exclude_crates]
+
+# Only code that no test on this machine can run (another system's API) or that is generated belongs here.
+[exclude]
+"crates/locksmith-agent-audit/src/linux.rs" = "loads the kernel program, which needs root on a machine or virtual machine: tests/machine/linux.sh runs it"
+"crates/locksmith-agent-audit/src/macos.rs" = "reads macOS' own event programs as root; what it makes of their lines is in agent-audit-core and tested there"
+"crates/locksmith-agent-audit/src/windows.rs" = "Windows' event tracing; what it makes of the events is in agent-audit-core and tested there"

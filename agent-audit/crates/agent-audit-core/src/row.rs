@@ -1,0 +1,243 @@
+//! One line of a recording.
+use serde::{Deserialize, Serialize};
+
+/// One thing that happened, with who did it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Row {
+    /// Nanoseconds since 1970, UTC.
+    pub t: u64,
+    pub pid: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ppid: u32,
+    /// The program was not started by the agent: it is here because it ran something the agent wrote.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linked: bool,
+    #[serde(flatten)]
+    pub act: Act,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// What happened. Program output and the text of a prompt are never here. What files and connections held is only in
+/// [`Act::Content`], without its secrets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Act {
+    /// The first row: which agent this is and how it is being recorded.
+    Recording {
+        agent: String,
+        platform: String,
+        version: String,
+        /// The folder it was started in, which is the project mostly. Empty when that is not known.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        folder: String,
+        /// The computer's account it runs as. Empty when that is not known.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        user: String,
+    },
+    /// A program started another one.
+    Start {
+        child: u32,
+    },
+    /// The program file a process now runs.
+    Program {
+        path: String,
+    },
+    Args {
+        args: Vec<String>,
+    },
+    End {
+        code: i64,
+        #[serde(default)]
+        signal: u32,
+    },
+    Read {
+        path: String,
+    },
+    /// After its [`Act::Read`]: the file has secrets in it. Or it was not read, because that was refused.
+    SecretRead {
+        path: String,
+        /// The program that did it, by name.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        program: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        refused: bool,
+        /// Who refused it, when that was not the system: Locksmith's own hook. `path` is then what it kept back, which
+        /// may have no file ("the GitHub token").
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        by: String,
+    },
+    Create {
+        path: String,
+    },
+    OpenWrite {
+        path: String,
+    },
+    /// A file that was open for writing was closed.
+    Saved {
+        path: String,
+        size: Option<u64>,
+    },
+    Delete {
+        path: String,
+    },
+    Rename {
+        from: String,
+        path: String,
+    },
+    Mkdir {
+        path: String,
+    },
+    Rmdir {
+        path: String,
+    },
+    Link {
+        path: String,
+    },
+    Symlink {
+        path: String,
+    },
+    Mknod {
+        path: String,
+    },
+    /// Permissions, owner or length changed.
+    Change {
+        path: String,
+        what: Vec<String>,
+    },
+    Connect {
+        to: String,
+        proto: String,
+        /// The name the address was looked up by.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        host: String,
+    },
+    Send {
+        to: String,
+        proto: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        host: String,
+    },
+    /// What a file or one direction of a connection held, with secrets taken out.
+    Content {
+        /// `read`, `saved`, `sent` or `received`.
+        of: String,
+        /// The file, or the other side's name and address.
+        name: String,
+        bytes: u64,
+        /// The beginning. Empty when it was encrypted and could not be read inside the program.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        text: String,
+        /// The files whose secrets were in what was sent.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holds: Vec<String>,
+    },
+    Listen {
+        to: String,
+        proto: String,
+    },
+    Bind {
+        to: String,
+        proto: String,
+    },
+    Lookup {
+        name: String,
+    },
+    /// A signal sent to another process.
+    Signal {
+        target: u32,
+        signal: u32,
+    },
+    /// A program the agent did not start opened a file the agent wrote.
+    PickedUp {
+        path: String,
+        written_by: u32,
+        program: String,
+        followed: bool,
+    },
+    /// The agent asked for a tool (from its hook).
+    Call {
+        agent: String,
+        session: String,
+        id: String,
+        tool: String,
+        asks: Vec<String>,
+    },
+    /// The tool answered. `ok` is `None` when the agent does not say.
+    Answer {
+        agent: String,
+        session: String,
+        id: String,
+        tool: String,
+        ok: Option<bool>,
+        bytes: u64,
+    },
+    /// The person wrote to the agent. Only the length is kept.
+    Prompt {
+        agent: String,
+        session: String,
+        chars: u64,
+    },
+    /// Rows were lost here, because the computer was faster than the recorder.
+    Gap {
+        lost: u64,
+    },
+    /// The last row. A recording without one was cut off.
+    Summary {
+        rows: u64,
+        lost: u64,
+        still_running: u64,
+    },
+}
+
+impl Act {
+    /// The file a row is about.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Act::Program { path }
+            | Act::Read { path }
+            | Act::SecretRead { path, .. }
+            | Act::Create { path }
+            | Act::OpenWrite { path }
+            | Act::Saved { path, .. }
+            | Act::Delete { path }
+            | Act::Rename { path, .. }
+            | Act::Mkdir { path }
+            | Act::Rmdir { path }
+            | Act::Link { path }
+            | Act::Symlink { path }
+            | Act::Mknod { path }
+            | Act::Change { path, .. }
+            | Act::PickedUp { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
+    /// The row's name in the file (`open_write`).
+    pub fn name(&self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|v| v["do"].as_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// Whether the row changes a file or a folder.
+    pub fn changes_a_file(&self) -> bool {
+        matches!(
+            self,
+            Act::Create { .. }
+                | Act::OpenWrite { .. }
+                | Act::Saved { .. }
+                | Act::Delete { .. }
+                | Act::Rename { .. }
+                | Act::Mkdir { .. }
+                | Act::Rmdir { .. }
+                | Act::Link { .. }
+                | Act::Symlink { .. }
+                | Act::Mknod { .. }
+                | Act::Change { .. }
+        )
+    }
+}

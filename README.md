@@ -241,6 +241,7 @@ Releases are published on [GitHub](https://github.com/locksmith-hq/locksmith/rel
 |---|---|
 | `crates/` | Rust libraries and binaries (`smith`, `locksmithd`, `locksmith-mcp`, crypto, gateway, audit) |
 | `services/` | Rust backends: the API (`control-plane`), the gateway, and the `locksmith` server binary |
+| `agent-audit/` | Agent Audit: records what agents do on a computer (Linux, macOS, Windows) |
 | `apps/` | web console, docs, website, desktop app (Tauri, in development) |
 | `packages/` | shared TypeScript: SDK, API types, seal, emails |
 | `design-system/` | the UI component kit, `@locksmith-hq/ui` |
@@ -259,6 +260,7 @@ Humans and agents are both welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and t
 
 - The server (`services/`, `apps/web`) is licensed under AGPL-3.0-only: see [LICENSE](LICENSE).
 - The `smith` CLI, libraries, SDKs, connectors, integrations, the desktop app and the docs are licensed under Apache-2.0: see [LICENSE-APACHE](LICENSE-APACHE).
+- Agent Audit (`agent-audit/`) is Apache-2.0 too, except its Linux kernel program, which is GPL-2.0: see [LICENSING.md](LICENSING.md).
 - Third-party components keep their own licences: see [THIRD_PARTY.md](THIRD_PARTY.md).
 
 [LICENSING.md](LICENSING.md) says which licence covers which part, and how paid features stay out of this repository.

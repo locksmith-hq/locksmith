@@ -14,14 +14,16 @@ pub mod go;
 pub mod hooks;
 pub mod http2;
 pub mod linux;
+pub mod logs;
 pub mod macos;
 pub mod model;
 pub mod row;
 pub mod rustls;
 pub mod secret;
+pub mod sqlite;
 pub mod store;
 pub mod story;
 pub mod windows;
 pub mod wire;
 
-pub use row::{Act, Row};
+pub use row::{Act, Row, Source};

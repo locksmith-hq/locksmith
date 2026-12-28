@@ -1,5 +1,8 @@
 //! A conversation with a language model, as a person would read it. A request to a model holds everything said so far,
 //! and an answer comes in hundreds of small pieces: here the first gives only what is new, and the second one text.
+use crate::hooks::asks;
+use crate::logs::{self, Found, Log, What};
+use crate::row::{Act, Source};
 use serde_json::Value;
 use std::fmt::Write as _;
 
@@ -303,6 +306,170 @@ pub fn told(b: &[u8]) -> Option<String> {
     Some(format!("{first}\n{out}"))
 }
 
+/// The tool calls in what goes between an agent and its model. The model asks for each with an id, and the agent sends
+/// what came of it under the same one.
+pub struct Calls {
+    log: Log,
+    /// When the last question to the model was sent.
+    asked: u64,
+    /// How many calls the conversation had then, for an API that gives them no id.
+    before: usize,
+}
+
+impl Calls {
+    /// Of one program: an API does not say which session of the agent a question is of.
+    pub fn new(agent: &str, pid: u32, since: u64) -> Self {
+        Self {
+            log: Log::new(agent, &format!("model-{pid}"), since, Source::Model),
+            asked: 0,
+            before: 0,
+        }
+    }
+
+    /// What is new in one question or answer, which began at `t`.
+    pub fn take(&mut self, t: u64, b: &[u8]) -> Vec<(u64, Act)> {
+        let unpacked = opened(b);
+        let Some((head, body)) = parts(unpacked.as_deref().unwrap_or(b)) else {
+            return vec![];
+        };
+        let mut found = vec![];
+        if head.starts_with("HTTP/") {
+            if header(head, "content-type").is_some_and(|v| v.contains("event-stream")) {
+                self.stream(&String::from_utf8_lossy(body), &mut found);
+            } else if let Ok(v) = serde_json::from_slice(body) {
+                logs::find(&v, None, 0, &mut found);
+                self.unnamed(&v, &mut found);
+            }
+            return self.log.tell(found, t);
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(body) else {
+            return vec![];
+        };
+        if asked(&v).is_none() {
+            return vec![];
+        }
+        for k in ["messages", "input", "contents"] {
+            if let Some(v) = v.get(k) {
+                logs::find(v, None, 0, &mut found);
+            }
+        }
+        if v.get("contents").is_some() {
+            self.before = 0;
+            self.unnamed(&v["contents"], &mut found);
+        }
+        // A call whose answer was not seen is known from the next question. It ran after the last one was sent. In the
+        // first question they are of before: what came of them then is not in this recording.
+        for f in &mut found {
+            if matches!(f.what, What::Call { .. }) {
+                f.t = Some(self.asked);
+            }
+        }
+        self.asked = t;
+        self.log.tell(found, t)
+    }
+
+    /// An answer that comes in pieces: the input of a call is the text of several.
+    fn stream(&mut self, body: &str, found: &mut Vec<Found>) {
+        // Its number in the answer, its id, the tool and the input so far.
+        let mut open: Vec<(u64, String, String, String)> = vec![];
+        let word = |v: &Value| v.as_str().unwrap_or("").to_owned();
+        for l in body.lines() {
+            let Some(v) = l
+                .strip_prefix("data:")
+                .and_then(|l| serde_json::from_str::<Value>(l).ok())
+            else {
+                continue;
+            };
+            let n = v["index"].as_u64().unwrap_or(0);
+            match v["type"].as_str().unwrap_or("") {
+                "content_block_start" if v["content_block"]["type"] == "tool_use" => {
+                    let b = &v["content_block"];
+                    let given = b["input"].as_object().filter(|o| !o.is_empty());
+                    let given = given.map_or(String::new(), |_| b["input"].to_string());
+                    open.push((n, word(&b["id"]), word(&b["name"]), given));
+                }
+                "content_block_delta" => {
+                    if let (Some(more), Some(c)) = (
+                        v["delta"]["partial_json"].as_str(),
+                        open.iter_mut().rfind(|c| c.0 == n),
+                    ) {
+                        c.3.push_str(more);
+                    }
+                }
+                "response.output_item.done" => logs::find(&v["item"], None, 0, found),
+                _ => {}
+            }
+            for d in v["choices"].as_array().into_iter().flatten() {
+                for f in d["delta"]["tool_calls"].as_array().into_iter().flatten() {
+                    let n = f["index"].as_u64().unwrap_or(0);
+                    if let Some(id) = f["id"].as_str().filter(|i| !i.is_empty())
+                        && !open.iter().any(|c| c.1 == id)
+                    {
+                        open.push((n, id.into(), word(&f["function"]["name"]), String::new()));
+                    }
+                    if let (Some(more), Some(c)) = (
+                        f["function"]["arguments"].as_str(),
+                        open.iter_mut().rfind(|c| c.0 == n),
+                    ) {
+                        c.3.push_str(more);
+                    }
+                }
+            }
+            if v["candidates"].is_array() {
+                self.unnamed(&v, found);
+            }
+        }
+        for (_, id, tool, given) in open {
+            let asks = logs::input(Some(&Value::String(given)));
+            if !id.is_empty() {
+                found.push(Found {
+                    t: None,
+                    id,
+                    what: What::Call { tool, asks },
+                });
+            }
+        }
+    }
+
+    /// Gemini's API: a call has no id, so its place in the conversation is its name.
+    fn unnamed(&mut self, v: &Value, found: &mut Vec<Found>) {
+        let mut answers = 0;
+        let all = match v.as_array() {
+            Some(a) => a.iter().collect(),
+            None => vec![&v["candidates"][0]["content"]],
+        };
+        let parts = all.iter().filter_map(|m| m["parts"].as_array()).flatten();
+        for p in parts {
+            if let Some(f) = p.get("functionCall") {
+                self.before += 1;
+                found.push(Found {
+                    t: None,
+                    id: format!("call {}", self.before),
+                    what: What::Call {
+                        tool: f["name"].as_str().unwrap_or("unknown").into(),
+                        asks: asks(&f["args"]),
+                    },
+                });
+            } else if let Some(f) = p.get("functionResponse") {
+                answers += 1;
+                let said = f["response"].to_string();
+                let ended = said.split("Exit Code: ").nth(1);
+                found.push(Found {
+                    t: None,
+                    id: format!("call {answers}"),
+                    what: What::Answer {
+                        ok: Some(
+                            f["response"].get("error").is_none()
+                                && ended.is_none_or(|n| n.starts_with('0')),
+                        ),
+                        bytes: said.len() as u64,
+                    },
+                });
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,5 +611,123 @@ mod tests {
         let two = b"HTTP/2 200\r\ncontent-type: text/event-stream\r\n\r\ndata: ";
         assert!(unfinished(two));
         assert!(!unfinished(&[two, &b"[DONE]\n\n"[..]].concat()));
+    }
+
+    fn calls(c: &mut Calls, t: u64, b: &[u8]) -> Vec<String> {
+        let say = |(t, a)| match a {
+            Act::Call {
+                id,
+                tool,
+                asks,
+                source: Source::Model,
+                ..
+            } => format!("{t} {id} {tool} {asks:?}"),
+            Act::Answer { id, tool, ok, .. } => format!("{t} {id} {tool} {ok:?}"),
+            a => panic!("{a:?}"),
+        };
+        c.take(t, b).into_iter().map(say).collect()
+    }
+
+    fn question(body: &str) -> Vec<u8> {
+        format!("POST /v1/x HTTP/1.1\r\nHost: a\r\n\r\n{body}").into_bytes()
+    }
+
+    #[test]
+    fn a_call_has_the_id_that_the_model_gave_it_whatever_the_api() {
+        let claude = [
+            r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"a","name":"Bash","input":{}}}"#,
+            r#"{"type":"content_block_delta","index":1,"delta":{"partial_json":"{\"command\":"}}"#,
+            r#"{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"b","name":"Bash","input":{"command":"ls"}}}"#,
+            r#"{"type":"content_block_delta","index":1,"delta":{"partial_json":"\"pwd\"}"}}"#,
+        ];
+        let chat = [
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"Bash","arguments":"{\"command\":"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"pwd\"}"}},{"index":1,"id":"b","function":{"name":"Bash","arguments":"{\"command\":\"ls\"}"}}]}}]}"#,
+            "[DONE]",
+        ];
+        let responses = [
+            r#"{"type":"response.output_item.done","item":{"type":"function_call","call_id":"a","name":"Bash","arguments":"{\"command\":\"pwd\"}"}}"#,
+            r#"{"type":"response.output_item.done","item":{"type":"function_call","call_id":"b","name":"Bash","arguments":"{\"command\":\"ls\"}"}}"#,
+        ];
+        for (answer, question_) in [
+            (
+                &claude[..],
+                r#"{"model":"m","messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"b","is_error":true}]}]}"#,
+            ),
+            (
+                &chat,
+                r#"{"model":"m","messages":[{"role":"tool","tool_call_id":"b","content":"Exit code: 1"}]}"#,
+            ),
+            (
+                &responses,
+                r#"{"model":"m","input":[{"role":"user"},{"type":"function_call_output","call_id":"b","output":"Exit code: 1"}]}"#,
+            ),
+        ] {
+            let mut c = Calls::new("x", 7, 0);
+            assert_eq!(
+                calls(&mut c, 5, &stream(answer)),
+                [r#"5 a Bash ["pwd"]"#, r#"5 b Bash ["ls"]"#]
+            );
+            assert_eq!(
+                calls(&mut c, 9, &question(question_)),
+                ["9 b Bash Some(false)"]
+            );
+            assert!(calls(&mut c, 10, &question(question_)).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_call_without_an_id_has_its_place_in_the_conversation() {
+        let mut c = Calls::new("x", 7, 0);
+        let ask = |more: &str| {
+            question(&format!(
+                r#"{{"contents":[{{"role":"user","parts":[{{"text":"x"}}]}}{more}]}}"#
+            ))
+        };
+        assert!(calls(&mut c, 1, &ask("")).is_empty());
+        let call =
+            r#"{"role":"model","parts":[{"functionCall":{"name":"sh","args":{"command":"ls"}}}]}"#;
+        let answer = format!(r#"{{"candidates":[{{"content":{call}}}]}}"#);
+        assert_eq!(
+            calls(&mut c, 2, &stream(&[&answer])),
+            [r#"2 call 1 sh ["ls"]"#]
+        );
+        let went = r#"{"parts":[{"functionResponse":{"name":"sh","response":{"output":"Exit Code: 2"}}}]}"#;
+        let more = format!(",{call},{went}");
+        assert_eq!(calls(&mut c, 3, &ask(&more)), ["3 call 1 sh Some(false)"]);
+        assert_eq!(
+            calls(&mut c, 4, &stream(&[&answer])),
+            [r#"4 call 2 sh ["ls"]"#]
+        );
+        // The answer with the third was not seen: it came after the last question.
+        assert_eq!(
+            calls(&mut c, 9, &ask(&format!("{more}{more}{more}"))),
+            [
+                "9 call 2 sh Some(false)",
+                r#"3 call 3 sh ["ls"]"#,
+                "9 call 3 sh Some(false)"
+            ]
+        );
+    }
+
+    #[test]
+    fn what_was_asked_before_the_recording_and_what_is_no_talk_with_a_model_is_left_out() {
+        let mut c = Calls::new("x", 7, 3);
+        let old = r#"[{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"B","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"a"}]}]"#;
+        assert!(
+            calls(
+                &mut c,
+                5,
+                &question(&format!(r#"{{"model":"m","messages":{old}}}"#))
+            )
+            .is_empty()
+        );
+        let mut c = Calls::new("x", 7, 3);
+        assert!(calls(&mut c, 5, &question(&format!(r#"{{"saved":{old}}}"#))).is_empty());
+        assert!(calls(&mut c, 5, b"hello").is_empty());
+        assert!(calls(&mut c, 5, &question("{")).is_empty());
+        let whole = r#"{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"B","input":{"command":"ls"}}]}"#;
+        let whole = format!("HTTP/1.1 200 OK\r\n\r\n{whole}");
+        assert_eq!(calls(&mut c, 6, whole.as_bytes()), [r#"6 a B ["ls"]"#]);
     }
 }

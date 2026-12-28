@@ -5,7 +5,7 @@ use crate::safe;
 use agent_audit_core::content::routine;
 use agent_audit_core::store::{Check, Loaded, load_from};
 use agent_audit_core::story::{Did, Story, Tie};
-use agent_audit_core::{Act, Row};
+use agent_audit_core::{Act, Row, Source};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -110,36 +110,21 @@ fn story(place: &Place, file: Option<&str>) -> Result<(Story, Loaded, PathBuf), 
     let path = pick(place, file)?;
     let l = load(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut rows = l.rows.clone();
-    let (from, to) = span(&rows);
-    let has: std::collections::HashSet<u32> = rows
-        .iter()
-        .flat_map(|r| {
-            [
-                Some(r.pid),
-                if let Act::Start { child } = r.act {
-                    Some(child)
-                } else {
-                    None
-                },
-            ]
-        })
-        .flatten()
-        .filter(|p| *p != 0)
-        .collect();
-    // The recorder adds the calls it sees being written. Older recordings do not have them.
-    // Their time there may be the recorder's.
-    let mut added = std::collections::HashMap::<u32, Vec<u64>>::new();
-    for r in rows.iter().filter(|r| said(&r.act)) {
-        added.entry(r.pid).or_default().push(r.t);
-    }
-    let there = |r: &Row| {
-        let of = added.get(&r.pid);
-        of.is_some_and(|all| all.iter().any(|t| t.abs_diff(r.t) < 10_000_000_000))
-    };
-    if let Some(folder) = place.calls(None) {
+    // The recorder adds the calls it sees being told of. Older recordings have none, and then the files of the hooks are asked.
+    // Only then: a computer uses the number of a program again, so a call there can be of another agent.
+    if !rows.iter().any(|r| said(&r.act))
+        && let Some(folder) = place.calls(None)
+    {
+        let (from, to) = span(&rows);
+        let child = |r: &Row| match r.act {
+            Act::Start { child } => Some(child),
+            _ => None,
+        };
+        let pids = rows.iter().flat_map(|r| [Some(r.pid), child(r)]);
+        let has: std::collections::HashSet<u32> = pids.flatten().filter(|p| *p != 0).collect();
         // The hook is one of the agent's own programs, so a call of another agent is not taken for this one's.
         rows.extend(calls(&folder).into_iter().filter(|r| {
-            !there(r) && r.t >= from && r.t <= to && (has.contains(&r.pid) || has.contains(&r.ppid))
+            r.t >= from && r.t <= to && (has.contains(&r.pid) || has.contains(&r.ppid))
         }));
     }
     Ok((Story::new(rows), l, path))
@@ -345,7 +330,7 @@ pub fn show(place: &Place, file: Option<&str>, as_data: bool) -> Result<(), Fail
     let calls = s.by_call();
     if calls.is_empty() {
         println!(
-            "No tool calls: the agent has no hook (`locksmith-agent-audit hooks install`), so this is everything it did.\n"
+            "No tool calls: this agent keeps none in a file, and it has no hook (`locksmith-agent-audit hooks install`). This is everything it did.\n"
         );
         l.rows.iter().for_each(|r| {
             if let Some(w) = say(r) {
@@ -357,6 +342,7 @@ pub fn show(place: &Place, file: Option<&str>, as_data: bool) -> Result<(), Fail
         }
         return Ok(());
     }
+    println!("{}", whence(&calls));
     for Did {
         call: c,
         rows,
@@ -391,6 +377,18 @@ pub fn show(place: &Place, file: Option<&str>, as_data: bool) -> Result<(), Fail
         }
     }
     Ok(())
+}
+
+/// Where the tool calls are from, so that a reader knows whom to believe.
+fn whence(calls: &[Did]) -> String {
+    let from = [
+        (Source::Hook, "the agent's hook"),
+        (Source::Log, "what the agent keeps of its session"),
+        (Source::Model, "what went between the agent and its model"),
+    ];
+    let has = |s: &Source| calls.iter().any(|d| d.call.source == *s);
+    let from: Vec<_> = from.iter().filter(|(s, _)| has(s)).map(|x| x.1).collect();
+    format!("Tool calls from {}.", from.join(" and "))
 }
 
 pub fn why(place: &Place, text: &str, file: Option<&str>, as_data: bool) -> Result<(), Fail> {
@@ -569,6 +567,7 @@ mod tests {
             id: id.into(),
             tool: "Bash".into(),
             asks: vec!["make".into()],
+            source: agent_audit_core::Source::Hook,
         };
         append(
             &d.path().join("calls/c.jsonl"),
@@ -812,6 +811,7 @@ mod tests {
             id: "1".into(),
             tool: "shell".into(),
             asks: vec!["ls".into()],
+            source: agent_audit_core::Source::Hook,
         };
         let forged = Act::Delete {
             path: "/etc/x".into(),

@@ -4,10 +4,12 @@ use crate::place::Place;
 use crate::{Fail, platform, safe, send};
 use agent_audit_core::agents::Agents;
 use agent_audit_core::content::{Contents, LOOK, routine};
+use agent_audit_core::logs::{self, Log, Shape};
+use agent_audit_core::model::Calls;
 use agent_audit_core::secret::{Program, agent_signs_in_with, asked_for, is_secret};
 use agent_audit_core::store::{Private, Writer, in_use};
 use agent_audit_core::wire::{Piece, Wire};
-use agent_audit_core::{Act, Row};
+use agent_audit_core::{Act, Row, Source};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -129,9 +131,29 @@ struct Open {
     /// Where the agent was started.
     folder: PathBuf,
     began: u64,
+    /// The tool calls in what each program sends to a model and gets from it.
+    models: HashMap<u32, Calls>,
+    /// The files that agents here write and that may tell of their tool calls.
+    logs: HashMap<String, Kept>,
     /// The last tool call of each hook that is in the recording: a file that is saved twice says it twice.
     told: HashMap<u32, u64>,
 }
+
+/// A file that an agent may keep its session in.
+struct Kept {
+    pid: u32,
+    ppid: u32,
+    shape: Shape,
+    log: Log,
+    /// How much of it was read.
+    read: u64,
+    /// Its size and when it was changed, the last time.
+    was: (u64, Option<std::time::SystemTime>),
+}
+
+/// How often those are looked at, and how much is read at once.
+const LOOKED: u64 = 1_000_000_000;
+const AT_ONCE: u64 = 64 << 20;
 
 /// A tool call that asks to read a file with secrets. An agent that is not allowed to says so to nobody: no file is opened,
 /// and often no answer comes.
@@ -293,6 +315,8 @@ pub struct Sink {
     keep: Keep,
     /// When old recordings were last looked for.
     tidied: u64,
+    /// When the files that agents keep their sessions in were last looked at.
+    looked: u64,
     /// The next row names a file that only its own process has under that name.
     pub there: bool,
     /// By process and the time it started.
@@ -313,11 +337,25 @@ pub struct Sink {
     failed: Option<std::io::Error>,
 }
 
+/// A file that the agent works on, which may look like a session, as test data does. Programs keep their own files in
+/// a hidden folder or in the one the system has for them, and that can be below the folder the agent was started in.
+fn of_the_project(path: &str, folder: &Path) -> bool {
+    let Ok(below) = Path::new(path).strip_prefix(folder) else {
+        return false;
+    };
+    let own = |c: std::path::Component| {
+        let c = c.as_os_str().to_string_lossy();
+        c.starts_with('.') || c == "Library" || c == "AppData"
+    };
+    !folder.as_os_str().is_empty() && !below.components().any(own)
+}
+
 impl Sink {
     pub fn new(folder: PathBuf, keep: Keep) -> Self {
         Self {
             keep,
             tidied: 0,
+            looked: 0,
             denied: vec![],
             guard: Guarded::new(&folder),
             leaving: vec![],
@@ -405,6 +443,8 @@ impl Sink {
                         whose: whose.clone(),
                         folder: folder.clone().into(),
                         began: t,
+                        models: HashMap::new(),
+                        logs: HashMap::new(),
                         told: HashMap::new(),
                     },
                 );
@@ -466,6 +506,7 @@ impl Sink {
             Act::SecretRead { path, .. } if !is_secret(path, None) => return,
             _ => {}
         }
+        self.kept(root, &row);
         let row_path = match &row.act {
             Act::Saved { path, .. } if is_calls(path) => Some(path.clone()),
             _ => None,
@@ -524,6 +565,121 @@ impl Sink {
                     self.put(root, r);
                 }
             }
+        }
+    }
+
+    /// Remembers a file that may be an agent's own session: one that a program writes outside the project.
+    fn kept(&mut self, root: u32, row: &Row) {
+        let (Act::Create { path, .. } | Act::OpenWrite { path, .. } | Act::Saved { path, .. }) =
+            &row.act
+        else {
+            return;
+        };
+        let Some(shape) = logs::shape(path).filter(|_| !is_calls(path)) else {
+            return;
+        };
+        let Some(o) = self.open.get_mut(&root) else {
+            return;
+        };
+        if o.logs.contains_key(path) || o.logs.len() >= 200 || of_the_project(path, &o.folder) {
+            return;
+        }
+        let session = Path::new(path).file_stem().unwrap_or_default();
+        let log = Log::new(
+            &o.agent,
+            &session.to_string_lossy(),
+            o.began.saturating_sub(1_000_000_000),
+            Source::Log,
+        );
+        o.logs.insert(
+            path.clone(),
+            Kept {
+                pid: row.pid,
+                ppid: row.ppid,
+                shape,
+                log,
+                read: 0,
+                was: (0, None),
+            },
+        );
+    }
+
+    /// The tool calls that agents wrote down since the last time.
+    fn sessions(&mut self, root: u32) {
+        let Some(mut all) = self
+            .open
+            .get_mut(&root)
+            .map(|o| std::mem::take(&mut o.logs))
+        else {
+            return;
+        };
+        let mut rows = vec![];
+        for (path, k) in &mut all {
+            let told = self.session(root, path, k).unwrap_or_default();
+            rows.extend(told.into_iter().map(|(t, act)| Row {
+                t,
+                pid: k.pid,
+                ppid: k.ppid,
+                linked: false,
+                act,
+            }));
+        }
+        if let Some(o) = self.open.get_mut(&root) {
+            o.logs = all;
+        }
+        rows.sort_by_key(|r| r.t);
+        for r in rows {
+            self.put(root, r);
+        }
+    }
+
+    fn session(&self, root: u32, path: &str, k: &mut Kept) -> Option<Vec<(u64, Act)>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = self.reads(root, k.pid, Path::new(path))?;
+        if k.shape == Shape::Database {
+            // What is new is in its log for long, so the size of the file says nothing.
+            let wal = self.reads(root, k.pid, Path::new(&format!("{path}-wal")));
+            let sizes = |f: &std::fs::File| f.metadata().ok().map(|m| (m.len(), m.modified().ok()));
+            let now = wal.as_ref().and_then(sizes).or_else(|| sizes(&f))?;
+            if std::mem::replace(&mut k.was, now) == now {
+                return None;
+            }
+            let buffered = std::io::BufReader::new;
+            return Some(
+                k.log
+                    .database(buffered(f), wal.map(buffered), crate::hook::now()),
+            );
+        }
+        let m = f.metadata().ok()?;
+        let now = (m.len(), m.modified().ok());
+        if std::mem::replace(&mut k.was, now) == now || k.shape == Shape::Whole && m.len() > AT_ONCE
+        {
+            return None;
+        }
+        if k.shape == Shape::Whole || m.len() < k.read {
+            k.read = 0;
+        }
+        let mut out = vec![];
+        f.seek(SeekFrom::Start(k.read)).ok()?;
+        loop {
+            // The user's words are in there, so nothing of it stays in memory.
+            let mut b = Zeroizing::new(Vec::new());
+            (&f).take(AT_ONCE).read_to_end(&mut b).ok()?;
+            let end = match k.shape {
+                Shape::Whole => b.len(),
+                // The last line may not be whole yet.
+                _ => b.iter().rposition(|c| *c == b'\n').map_or(0, |i| i + 1),
+            };
+            if end == 0 {
+                return Some(out);
+            }
+            let text = Zeroizing::new(String::from_utf8_lossy(&b[..end]).into_owned());
+            out.extend(k.log.json(&text, crate::hook::now()));
+            k.read += end as u64;
+            if (b.len() as u64) < AT_ONCE {
+                return Some(out);
+            }
+            f.seek(SeekFrom::Start(k.read)).ok()?;
         }
     }
 
@@ -857,28 +1013,36 @@ impl Sink {
                 continue;
             };
             let of = if x.received { "received" } else { "sent" };
+            let calls = if x.data.is_empty() || o.models.len() >= 1000 {
+                vec![]
+            } else {
+                let since = o.began.saturating_sub(1_000_000_000);
+                let new = || Calls::new(&o.agent, x.pid, since);
+                let calls = o.models.entry(x.pid).or_insert_with(new);
+                calls.take(x.t, &x.data)
+            };
             // The name of the other side is no content, and all there is where only the first packet is seen.
             let act = if x.sealed && x.first && !x.received && !x.host.is_empty() {
-                Act::Connect {
+                Some(Act::Connect {
                     to: x.to,
                     proto: "tls".into(),
                     host: x.host,
-                }
-            } else if self.keep.contents {
-                o.contents.wire(of, &x.name, &x.data, x.size)
+                })
             } else {
-                continue;
+                let kept = self.keep.contents;
+                kept.then(|| o.contents.wire(of, &x.name, &x.data, x.size))
             };
-            self.put(
-                x.root,
-                Row {
-                    t: x.t,
-                    pid: x.pid,
-                    ppid: x.ppid,
-                    linked: false,
-                    act,
-                },
-            );
+            let row = |t, act| Row {
+                t,
+                pid: x.pid,
+                ppid: x.ppid,
+                linked: false,
+                act,
+            };
+            let all = act.map(|a| (x.t, a)).into_iter().chain(calls);
+            for r in all.map(|(t, act)| row(t, act)).collect::<Vec<_>>() {
+                self.put(x.root, r);
+            }
         }
     }
 
@@ -915,6 +1079,7 @@ impl Sink {
             .get_mut(&root)
             .map(|o| std::mem::take(&mut o.asked));
         self.tried(root, left.unwrap_or_default());
+        self.sessions(root);
         if let Some(mut o) = self.open.remove(&root) {
             match o.out.finish(still_running) {
                 Ok(last) if o.out.full() => self.ending.push((o.path, last, o.out)),
@@ -954,12 +1119,13 @@ impl Sink {
                     std::mem::take(&mut o.programs),
                     std::mem::take(&mut o.asked),
                     o.whose.clone(),
+                    (std::mem::take(&mut o.logs), std::mem::take(&mut o.models)),
                 )
             });
             self.finish(root, 1);
             self.begin(root, &agent, t);
             if let (Some(o), Some(known)) = (self.open.get_mut(&root), known) {
-                (o.contents, o.programs, o.asked, o.whose) = known;
+                (o.contents, o.programs, o.asked, o.whose, (o.logs, o.models)) = known;
             }
         }
     }
@@ -1024,6 +1190,11 @@ impl Sink {
         self.tell(now(), None);
         self.overdue(now());
         self.by_whom(false);
+        if now().saturating_sub(self.looked) > LOOKED {
+            self.looked = now();
+            let all: Vec<u32> = self.open.keys().copied().collect();
+            all.into_iter().for_each(|root| self.sessions(root));
+        }
         self.tidy(now())?;
         for o in self.open.values_mut() {
             o.out.flush()?;
@@ -1450,6 +1621,79 @@ mod tests {
     }
 
     #[test]
+    fn a_file_of_the_project_is_no_session_of_the_agent() {
+        let of = |path, folder: &str| of_the_project(path, Path::new(folder));
+        assert!(of("/home/me/shop/messages.json", "/home/me/shop"));
+        // Started in the home folder, or with its sessions in the project.
+        assert!(!of("/home/me/.agent/s/1.jsonl", "/home/me"));
+        assert!(!of(
+            "/home/me/Library/Application Support/a/1.jsonl",
+            "/home/me"
+        ));
+        assert!(!of("/home/me/shop/.agent/1.jsonl", "/home/me/shop"));
+        assert!(!of("/home/me/.agent/1.jsonl", "/home/me/shop"));
+        assert!(
+            !of("/home/me/.agent/1.jsonl", ""),
+            "its folder is not known"
+        );
+    }
+
+    #[test]
+    fn tool_calls_are_read_from_the_file_where_the_agent_keeps_its_session() {
+        let d = folder();
+        let real = std::fs::canonicalize(d.path()).unwrap();
+        let to = folder();
+        let mut s = Sink::new(to.path().into(), Keep::default());
+        let t = now() - 1_000_000;
+        s.begin(5, "x", t);
+        let ask = |id: &str| {
+            let call = format!(
+                r#"{{"type":"tool_use","id":"{id}","name":"Bash","input":{{"command":"ls {id}"}}}}"#
+            );
+            format!(r#"{{"content":[{call}],"ts":{}}}"#, now() / 1_000_000 + 1)
+        };
+        let lines = real.join("any/where.jsonl");
+        std::fs::create_dir(real.join("any")).unwrap();
+        let write = |f: &Path, text: &str| std::fs::write(f, text).unwrap();
+        write(&lines, &format!("{}\n{}", ask("1"), &ask("2")[..20]));
+        let whole = real.join("a.messages.json");
+        write(&whole, &format!("[{}]", ask("3")));
+        for f in [&lines, &whole] {
+            let path = f.to_string_lossy().into_owned();
+            s.row(5, did(t + 1, 6, Act::Create { path }));
+        }
+        s.flush().unwrap();
+        // The line that was not whole is now, and the other file is written again with one more.
+        write(&lines, &format!("{}\n{}\n", ask("1"), ask("2")));
+        write(&whole, &format!("[{},{}]", ask("3"), ask("4")));
+        s.end(5, 0);
+        let mut got: Vec<_> = load(&s.done[0].0).unwrap().rows;
+        got.retain(|r| matches!(r.act, Act::Call { .. }));
+        let mut ids: Vec<_> = got
+            .iter()
+            .map(|r| match &r.act {
+                Act::Call {
+                    id,
+                    asks,
+                    source: Source::Log,
+                    ..
+                } => (r.pid, id.as_str(), asks[0].as_str()),
+                _ => panic!("{r:?}"),
+            })
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            [
+                (6, "1", "ls 1"),
+                (6, "2", "ls 2"),
+                (6, "3", "ls 3"),
+                (6, "4", "ls 4")
+            ]
+        );
+    }
+
+    #[test]
     fn a_tool_call_goes_in_the_recording_of_the_agent_whose_hook_wrote_it() {
         let d = folder();
         let folder = d.path().join("locksmith/calls");
@@ -1465,6 +1709,7 @@ mod tests {
                     id: "1".into(),
                     tool: "shell".into(),
                     asks: vec![what.into()],
+                    source: agent_audit_core::Source::Hook,
                 },
             )
         };
@@ -1517,6 +1762,7 @@ mod tests {
             id: "1".into(),
             tool: "Read".into(),
             asks: vec![env.clone()],
+            source: agent_audit_core::Source::Hook,
         };
         s.asks(5, &did(t, 8, call));
         let mut read = block(t + 3, 7, "/etc/shadow");
@@ -1732,6 +1978,7 @@ mod tests {
                 id: id.into(),
                 tool: "Read".into(),
                 asks: vec![path.into()],
+                source: agent_audit_core::Source::Hook,
             };
             did(now(), 7, act)
         };
@@ -1743,6 +1990,7 @@ mod tests {
                 tool: "Read".into(),
                 ok,
                 bytes: 0,
+                source: agent_audit_core::Source::Hook,
             };
             did(now(), 7, act)
         };

@@ -661,6 +661,7 @@ mod tests {
             id: "i".repeat(session),
             tool: "t".into(),
             asks: vec!["x".into(); asks],
+            source: crate::Source::Hook,
         };
         for act in [call(200_000, 1), call(1, 90_000), call(200_000, 90_000)] {
             let mut out = vec![];

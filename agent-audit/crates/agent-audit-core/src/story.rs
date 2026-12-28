@@ -1,7 +1,7 @@
 //! Reading a recording backwards: from something that happened, up through the programs that led to it, to the tool
 //! call that asked for it. And forwards: what a tool call did that its own words do not say.
 use crate::agents::Agents;
-use crate::row::{Act, Row};
+use crate::row::{Act, Row, Source};
 use crate::secret::is_secret;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -18,8 +18,24 @@ pub struct Call {
     pub tool: String,
     pub asks: Vec<String>,
     pub ok: Option<bool>,
-    /// The process that reported it: the agent's hook.
+    /// The process that reported it: the agent's hook, or the agent.
     pub pid: u32,
+    /// How the recorder knows of it.
+    pub source: Source,
+}
+
+/// Where to take the calls of each agent from: a call that two of them tell of must not be two. The one that knows most.
+fn sources(rows: &[Row]) -> HashMap<&str, Source> {
+    let mut many: HashMap<(&str, Source), usize> = HashMap::new();
+    for r in rows {
+        if let Act::Call { agent, source, .. } = &r.act {
+            *many.entry((agent, *source)).or_default() += 1;
+        }
+    }
+    let mut all: Vec<_> = many.into_iter().collect();
+    // What went to a model may be cut off, or of a program that the agent only ran.
+    all.sort_by_key(|((_, source), n)| (*source != Source::Model, *n, std::cmp::Reverse(*source)));
+    all.into_iter().map(|(k, _)| k).collect()
 }
 
 /// How a program was tied to a call.
@@ -87,6 +103,25 @@ fn unquoted(s: &str) -> String {
         out.push_str(w);
     }
     out
+}
+
+/// A command as a person writes it: `git status` for `"C:\Program Files\Git\bin\git.exe" status`, and `npm test` for the
+/// program of Node that npm is. Windows tells of programs in this way, and some agents there give their shell the command
+/// where nobody sees it, so only what the shell then starts has the words.
+fn as_written(command: &str) -> Option<String> {
+    let all = slashes(command).replace('"', "");
+    let (program, rest) = if all.get(1..3) == Some(":/") {
+        all.split_at(all.find(".exe")? + 4)
+    } else {
+        all.split_at(all.find(' ')?)
+    };
+    let name = program.rsplit('/').next()?.trim_end_matches(".exe");
+    for tool in ["npm", "npx"] {
+        if let ("node", Some((_, more))) = (name, rest.split_once(&format!("/{tool}-cli.js"))) {
+            return Some(unquoted(&format!("{tool}{more}")));
+        }
+    }
+    Some(unquoted(&format!("{name}{rest}")))
 }
 
 /// Whether these words are in the command as whole words: `ls` is not in `npm run tools`.
@@ -186,7 +221,13 @@ impl Story {
             told: vec![],
             folder: None,
         };
+        let sources = sources(&rows);
         for r in &rows {
+            if let Act::Call { agent, source, .. } | Act::Answer { agent, source, .. } = &r.act
+                && sources.get(agent.as_str()) != Some(source)
+            {
+                continue;
+            }
             if let Act::Recording { folder, .. } = &r.act {
                 let folder = slashes(folder);
                 let name = folder.trim_end_matches('/').rsplit('/').next();
@@ -221,6 +262,7 @@ impl Story {
                     id,
                     tool,
                     asks,
+                    source,
                     // An agent with two hooks (the computer's and the person's own) says everything twice.
                 } if id.is_empty()
                     || !s.calls.iter().any(|c| c.id == *id && c.session == *session) =>
@@ -235,6 +277,7 @@ impl Story {
                         asks: asks.clone(),
                         ok: None,
                         pid: r.pid,
+                        source: *source,
                     });
                     answers.push(None);
                 }
@@ -285,9 +328,18 @@ impl Story {
             .map(|(c, answer)| {
                 let words = c.asks.iter().filter(|a| !a.starts_with('('));
                 let words = words.map(|a| unquoted(a.trim().trim_end_matches('…')));
-                let (agent, from) = s.hook(c.pid, c.t);
+                let hook = c.source == Source::Hook;
+                let (agent, from) = if hook {
+                    s.hook(c.pid, c.t)
+                } else {
+                    // Told by the agent itself, with a time in milliseconds.
+                    (Some(c.pid), c.t.saturating_sub(1_000_000))
+                };
+                let answer = answer.filter(|_| hook);
                 let began = |u| answer.map(|p| s.hook(p, u).1).filter(|b| *b > from);
-                let until = c.until.map(|u| began(u).unwrap_or(u));
+                let until = c
+                    .until
+                    .map(|u| began(u).unwrap_or(if hook { u } else { u + 1_000_000 }));
                 Told {
                     agent,
                     words: words.filter(|a| a.len() > 1).collect(),
@@ -421,11 +473,12 @@ impl Story {
         by: Option<u32>,
     ) -> Option<(usize, Option<&Call>)> {
         below.iter().rev().find_map(|(at, n, command)| {
-            let command = unquoted(command);
+            let forms = [Some(unquoted(command)), as_written(command)];
             // `npm test -- --watch` has the words of `npm test` too: the call with the most words is meant.
             let fits = |i: usize| {
                 let words = self.told[i].words.iter();
-                let has = words.filter(|w| has_words(&command, w)).map(String::len);
+                let has = words.filter(|w| forms.iter().flatten().any(|c| has_words(c, w)));
+                let has = has.map(String::len);
                 has.max().unwrap_or(0)
             };
             self.only(by, *at, fits).map(|c| (*n, c))
@@ -527,26 +580,34 @@ impl Story {
     /// and when the agent started that.
     fn hook(&self, pid: u32, t: u64) -> (Option<u32>, u64) {
         let (mut p, mut from) = (pid, t);
-        for _ in 0..5 {
+        // A program without a command that may be the agent, and when it started the hook.
+        let mut unnamed = None;
+        for _ in 0..8 {
             let Some(life) = self.life(p, t) else {
-                return (None, t);
+                break;
             };
             if life.from > 0 {
                 from = life.from;
             }
             let Some(above) = life.parent else {
-                return (None, t);
+                break;
             };
             p = above;
-            let shell = self
-                .ran(p, t)
-                .next()
-                .is_some_and(|(_, cmd)| is_shell(cmd) || is_hook_script(cmd));
-            if !shell {
-                break;
+            match self.ran(p, t).next() {
+                Some((_, cmd)) if is_shell(cmd) || is_hook_script(cmd) => {}
+                Some(_) => return (Some(p), from),
+                // On Windows a shell can be gone before anybody could read its command. It started just before the hook,
+                // and an agent did not.
+                None => {
+                    unnamed.get_or_insert((Some(p), from));
+                    let new = |l: &Life| l.from > 0 && t.saturating_sub(l.from) < 5_000_000_000;
+                    if !self.life(p, t).is_some_and(new) {
+                        break;
+                    }
+                }
             }
         }
-        (Some(p), from)
+        unnamed.unwrap_or((None, t))
     }
 
     /// Why a file is the way it is: every time something changed it, the last first.
@@ -930,6 +991,7 @@ mod tests {
             id: s(id),
             tool: s("Bash"),
             asks: vec![s(ask)],
+            source: crate::Source::Hook,
         }
     }
     fn answer(id: &str) -> Act {
@@ -940,6 +1002,7 @@ mod tests {
             tool: s("Bash"),
             ok: Some(true),
             bytes: 0,
+            source: crate::Source::Hook,
         }
     }
     /// On Windows Cline's hook is a script of Node that starts ours.
@@ -1383,6 +1446,122 @@ mod tests {
         assert_eq!(tie(10, 16), Some(("1", Tie::Id)));
         assert_eq!(tie(11, 18), None);
         assert_eq!(st.by_call()[0].by_id, 6);
+    }
+
+    #[test]
+    fn a_command_that_the_shell_got_where_nobody_sees_it_is_known_by_what_it_starts() {
+        for (command, words) in [
+            (
+                r#""C:\Program Files\Git\bin\git.exe" status --short"#,
+                "git status --short",
+            ),
+            (
+                r#""C:\Program Files\nodejs\node.exe" "C:\Program Files\nodejs\node_modules\npm\bin\npm-cli.js" run a"#,
+                "npm run a",
+            ),
+            ("/usr/bin/git log", "git log"),
+        ] {
+            assert_eq!(as_written(command).unwrap(), words);
+            let mut rows = vec![
+                r(1, 5, args("cline")),
+                r(2, 5, Act::Start { child: 6 }),
+                r(3, 6, args("locksmith-agent-audit hook codex PreToolUse")),
+                r(4, 6, call("1", words)),
+                r(5, 5, Act::Start { child: 7 }),
+                r(
+                    6,
+                    7,
+                    args("powershell -Command $c=[Console]::In.ReadToEnd()"),
+                ),
+                r(7, 7, Act::Start { child: 8 }),
+                r(8, 8, args(command)),
+            ];
+            rows.iter_mut().for_each(|r| r.ppid = 5);
+            let st = Story::new(rows);
+            assert_eq!(st.above(8, 9).1.map(|x| x.1), Some(Tie::Words), "{command}");
+            // The shell itself may be that call's, or another's.
+            assert_eq!(st.above(7, 6).1.map(|x| x.1), Some(Tie::Time));
+        }
+    }
+
+    #[test]
+    fn a_shell_of_a_hook_whose_command_nobody_could_read_is_not_the_agent() {
+        let hook = "locksmith-agent-audit hook claude PreToolUse";
+        let agent = |shell_at: u64| {
+            let s = 1_000_000_000;
+            let mut rows = vec![
+                r(1, 5, args("claude -p x")),
+                r(shell_at * s, 5, Act::Start { child: 6 }),
+                r(20 * s, 6, Act::Start { child: 7 }),
+                r(20 * s + 1, 7, args(hook)),
+                r(20 * s + 2, 7, call("1", "make")),
+            ];
+            rows.iter_mut().for_each(|r| r.ppid = 1);
+            Story::new(rows).told[0].agent
+        };
+        assert_eq!(agent(19), Some(5));
+        assert_eq!(
+            agent(10),
+            Some(6),
+            "this one was there long before its hook"
+        );
+    }
+
+    #[test]
+    fn calls_that_the_agent_wrote_down_itself_do_what_calls_of_a_hook_do_and_none_is_told_twice() {
+        let from = |a: Act, to: Source| match a {
+            Act::Call {
+                agent,
+                session,
+                id,
+                tool,
+                asks,
+                ..
+            } => Act::Call {
+                agent,
+                session,
+                id,
+                tool,
+                asks,
+                source: to,
+            },
+            a => a,
+        };
+        let mut rows = vec![
+            r(1, 5, args("codex")),
+            r(2_000_000, 5, from(call("a", "make"), Source::Log)),
+            r(2_500_000, 5, Act::Start { child: 6 }),
+            r(2_500_001, 6, args("sh -c make")),
+            r(2_600_000, 6, Act::Delete { path: s("/x") }),
+            r(9_000_000, 5, from(call("b", "ls"), Source::Log)),
+        ];
+        let st = Story::new(rows.clone());
+        assert_eq!(st.calls.len(), 2);
+        assert_eq!(
+            st.above(6, 2_600_000)
+                .1
+                .map(|(c, tie)| (c.id.as_str(), tie)),
+            Some(("a", Tie::Words))
+        );
+        // A hook that was set up later knows of one of them, under a name of its own.
+        rows.push(r(9_000_001, 5, Act::Start { child: 7 }));
+        rows.push(r(
+            9_000_002,
+            7,
+            args("locksmith-agent-audit hook codex PreToolUse"),
+        ));
+        rows.push(r(9_000_003, 7, call("other", "ls")));
+        let ids = |rows: &[Row]| {
+            Story::new(rows.to_vec())
+                .calls
+                .iter()
+                .map(|c| c.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&rows), ["a", "b"]);
+        // And one that knows as many is asked first.
+        rows.push(r(9_000_004, 7, call("more", "ls")));
+        assert_eq!(ids(&rows), ["other", "more"]);
     }
 
     #[test]

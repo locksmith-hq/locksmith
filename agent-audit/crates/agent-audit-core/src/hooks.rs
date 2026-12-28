@@ -182,6 +182,7 @@ pub fn read(agent: &str, event: &str, input: &str) -> Vec<Act> {
             id,
             tool,
             asks: asks(&body),
+            source: crate::Source::Hook,
         }];
     }
     let answer = find(
@@ -221,6 +222,7 @@ pub fn read(agent: &str, event: &str, input: &str) -> Vec<Act> {
         tool,
         ok,
         bytes,
+        source: crate::Source::Hook,
     }]
 }
 
@@ -276,7 +278,7 @@ fn success(v: &Value, answer: Option<&Value>) -> Option<bool> {
 
 /// What a tool's input acts on. A key that is not in the list gives its name only, so a value that could be content or a
 /// secret under an unknown name is never kept.
-fn asks(input: &Value) -> Vec<String> {
+pub(crate) fn asks(input: &Value) -> Vec<String> {
     let mut out = Vec::new();
     match input {
         Value::Object(o) => {

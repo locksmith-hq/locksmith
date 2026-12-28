@@ -156,6 +156,7 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
             id,
             asks,
             tool,
+            ..
         } => {
             fix(agent);
             fix(session);
@@ -358,6 +359,7 @@ mod tests {
                 id: s(),
                 tool: s(),
                 asks: vec![s()],
+                source: crate::Source::Hook,
             },
             Act::Answer {
                 agent: s(),
@@ -366,6 +368,7 @@ mod tests {
                 tool: s(),
                 ok: None,
                 bytes: 0,
+                source: crate::Source::Hook,
             },
         ] {
             let out = serde_json::to_string(&c.act(act)).unwrap();

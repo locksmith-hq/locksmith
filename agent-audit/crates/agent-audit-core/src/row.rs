@@ -16,6 +16,28 @@ pub struct Row {
     pub act: Act,
 }
 
+/// How the recorder knows of a tool call. A hook has to be set up. The other two need nothing from the user or the agent.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    #[default]
+    Hook,
+    /// What the agent keeps of its session.
+    Log,
+    /// What went between the agent and its model.
+    Model,
+}
+
+impl Source {
+    // Serde gives a reference.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn is_hook(&self) -> bool {
+        *self == Self::Hook
+    }
+}
+
 fn is_zero(n: &u32) -> bool {
     *n == 0
 }
@@ -165,13 +187,15 @@ pub enum Act {
         program: String,
         followed: bool,
     },
-    /// The agent asked for a tool (from its hook).
+    /// The agent asked for a tool.
     Call {
         agent: String,
         session: String,
         id: String,
         tool: String,
         asks: Vec<String>,
+        #[serde(default, skip_serializing_if = "Source::is_hook")]
+        source: Source,
     },
     /// The tool answered. `ok` is `None` when the agent does not say.
     Answer {
@@ -181,6 +205,8 @@ pub enum Act {
         tool: String,
         ok: Option<bool>,
         bytes: u64,
+        #[serde(default, skip_serializing_if = "Source::is_hook")]
+        source: Source,
     },
     /// The person wrote to the agent. Only the length is kept.
     Prompt {

@@ -282,17 +282,47 @@ def chain(seen, step_calls, kind, pattern):
     if not row:
         return "it is not there"
     ms = lambda t: f"{(t - row['t']) / 1e6:.0f} ms"
-    out, pid, at = [], row["pid"], row["t"]
-    for _ in range(12):
-        ran = [r for r in seen.rows if r["do"] == "args" and r["pid"] == pid and r["t"] <= at + 1e6]
-        born = [r for r in seen.rows if r.get("child") == pid and r["do"] == "start" and r["t"] <= at + 1e6]
-        out.append(f"{pid} from {ms(born[-1]['t']) if born else '?'}: {told(ran[-1])[1][:160] if ran else '?'}")
-        if not born:
-            break
-        pid, at = born[-1]["pid"], born[-1]["t"]
+
+    def above(pid, at, most):
+        out = []
+        for _ in range(most):
+            born = [r for r in seen.rows if r.get("child") == pid and r["do"] == "start" and r["t"] <= at + 1e6]
+            since = born[-1]["t"] if born else 0
+            ran = [r for r in seen.rows if r["do"] == "args" and r["pid"] == pid and since <= r["t"] <= at + 1e6]
+            out.append(f"{pid} from {ms(since) if born else '?'}: {told(ran[-1])[1][:160] if ran else '?'}")
+            if not born:
+                break
+            pid, at = born[-1]["pid"], since
+        return out
+
     said = [f"{c['tool']} {c['asks']} told by {c['pid']} at {ms(c['t'])}, over at {ms(c['until']) if c['until'] else '?'}" for c, _ in step_calls]
-    above = [f"{r['pid']} from {ms(r['t'])} by {r['ppid']}" for c, _ in step_calls for r in seen.rows if r["pid"] == c["pid"] and r["do"] == "args"]
-    return f"{out}; calls: {said}; their hooks: {above}"
+    hooks = [above(c["pid"], c["t"], 6) for c, _ in step_calls]
+    return f"{above(row['pid'], row['t'], 12)}; calls: {said}; their hooks: {hooks}"
+
+
+def alone(jobs, each, out, port, show):
+    """The same recordings as if only one source had told of the tool calls. What an agent keeps itself has to be enough
+    everywhere, and on Linux what goes to its model too: nobody has to set up a hook, or let the agent write a log."""
+    missing, need = [], ["log", "model"] if sys.platform == "linux" else ["log"]
+    for source in ("hook", "log", "model"):
+        line, tied, all_ = [], 0, 0
+        for name, folder, _, _ in jobs:
+            shown = []
+            for i, s in enumerate(each[name]):
+                rows = [r for r in s["rows"] if r["do"] not in ("call", "answer") or r.get("source", "hook") == source]
+                f = out / f"{name}-{i}-{source}.jsonl"
+                f.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+                # In a place without the calls that hooks wrote.
+                shown.append(show("show", str(f), env={**os.environ, "LOCKSMITH_RECORDINGS": str(out / "alone")}))
+            seen = Seen(shown)
+            effects = compare(name, out / f"{name}-conversation.jsonl", [], seen, port)["effects"]
+            tied, all_ = tied + sum(e["tied"] for e in effects), all_ + len(effects)
+            line.append(f"{name} {sum(e['tied'] for e in effects)} of {len(effects)} ({len(seen.calls)} calls)")
+            if source in need:
+                missing += [f"{name}: {e['step']}: {e['what']}: only by its {source}: not tied{': to another call: ' + str(e['wrongly']) if e.get('wrongly') else ''}"
+                            for e in effects if e["recording"] and (not e["tied"] or e.get("wrongly"))]
+        print(f"\nWith tool calls only from the {source}: tied {tied} of {all_}: {', '.join(line)}")
+    return missing
 
 
 def values(windows):
@@ -409,6 +439,7 @@ def main():
     p.add_argument("--agents", type=pathlib.Path, action="append", default=[])
     p.add_argument("--only", action="append")
     p.add_argument("--to", type=pathlib.Path, default=pathlib.Path("day"))
+    p.add_argument("--no-hooks", action="store_true", help="tool calls only from what agents keep themselves")
     p.add_argument("--no-install", action="store_true", help="the recorder is on already")
     a = p.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" and (HOME / ".aws/credentials").exists():
@@ -417,8 +448,8 @@ def main():
     admin = [] if WINDOWS or os.geteuid() == 0 else ["sudo"]
     out.mkdir(parents=True, exist_ok=True)
 
-    def show(*what):
-        done = subprocess.run([*admin, recorder, *what, "--json"], capture_output=True, encoding="utf-8")
+    def show(*what, env=None):
+        done = subprocess.run([*([] if env else admin), recorder, *what, "--json"], capture_output=True, encoding="utf-8", env=env)
         return json.loads(done.stdout) if done.returncode == 0 else sys.exit(f"{what}: {done.stderr}")
 
     settings()
@@ -431,7 +462,7 @@ def main():
         else:
             sys.exit(f"the recorder does not run: {show('status')}")
     names = a.only or list(AGENTS)
-    if WINDOWS or a.no_install:
+    if (WINDOWS or a.no_install) and not a.no_hooks:
         # Windows has no settings for everybody of the computer: each person turns it on.
         for h in sorted({HOOKS.get(n, n) for n in names}):
             subprocess.run([recorder, "hooks", "install", h], check=True)
@@ -523,6 +554,7 @@ def main():
         of = lambda n: [f"{(x['t'] - r['t']) / 1e6:.0f} ms, by {x['ppid']}: {' '.join(told(x))[:110]}" for s in each[n] for x in s["rows"]
                         if x["pid"] == r["pid"] and x["do"] in ("args", "end", "saved", "call", "answer") or x.get("child") == r["pid"]]
         print(f"\nProgram {r['pid']} told {name} of a call of {own}. It is in {name} as {of(name)} and in {own} as {of(own)}")
+    missing += alone(jobs, each, out, port, show)
     again = [show("show", s["file"]) for s in every]
     missing += [f"{s['file']}: read again, it has other calls" for s, x in zip(every, again) if s["calls"] != x["calls"]]
     for name, recs in each.items():

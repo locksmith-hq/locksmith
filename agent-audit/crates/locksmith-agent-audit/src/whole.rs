@@ -133,15 +133,21 @@ pub fn record(
         } else {
             now().saturating_sub(late.as_nanos() as u64)
         };
-        // Before the rows of the same time, which may be the end of the program.
-        for mut p in pieces.extract_if(.., |p: &mut Piece| p.t < until) {
+        let mut sent: Vec<Piece> = pieces.extract_if(.., |p: &mut Piece| p.t < until).collect();
+        sent.sort_by_key(|p| p.t);
+        let mut sent = sent.into_iter().peekable();
+        let piece = |mut p: Piece, f: &Follow, sink: &mut Sink| {
             if let Some(root) = f.root_at(p.pid, p.t) {
                 p.root = root;
                 sink.piece(p);
             }
-        }
+        };
         let later = waiting.split_off(&(until, 0));
         for ((t, _), (pid, ppid, act)) in std::mem::replace(&mut waiting, later) {
+            // After the start of the program that sent it, and before the rows of the same time, which may be its end.
+            while let Some(p) = sent.next_if(|p| p.t <= t) {
+                piece(p, &f, sink);
+            }
             let act = match act {
                 Act::Program { path } if !path.contains(['/', '\\']) => Act::Program {
                     path: (p.program)(t, pid).unwrap_or(path),
@@ -153,6 +159,9 @@ pub fn record(
             if ended {
                 sink.ended(t, pid);
             }
+        }
+        for p in sent {
+            piece(p, &f, sink);
         }
         if looked.elapsed() > late.max(Duration::from_secs(5)) {
             // Missing twice in a row: its end is not only late, it was lost.
@@ -363,6 +372,9 @@ mod tests {
         for n in [
             piece(5),
             piece(99),
+            // Started a moment before it sent something.
+            piece(6),
+            News::Did(t + 2, 5, 1, Act::Start { child: 6 }),
             News::Did(t + 2, 5, 1, connect),
             News::Name("a.test".into(), "192.0.2.1".parse().unwrap()),
             News::Did(t + 4, 5, 1, Act::End { code: 0, signal: 0 }),
@@ -386,7 +398,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(held, [("b.test:80 (192.0.2.1)", true)]);
+        assert_eq!(held, [("b.test:80 (192.0.2.1)", true); 2]);
     }
 
     #[test]

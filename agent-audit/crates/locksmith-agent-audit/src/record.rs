@@ -383,6 +383,9 @@ impl Sink {
             from.map_or((None, None), |(_, o)| (o.folder.clone(), o.whose.clone()));
         let folder = folder.map_or_else(|| folder_of(root), project);
         let whose = whose.or_else(|| safe::Account::of(root));
+        // The programs of tests are made up, and only Linux happens to have some with their numbers.
+        #[cfg(test)]
+        let whose = whose.or_else(|| safe::Account::of(std::process::id()));
         match Writer::create(&path) {
             Ok(w) => {
                 let contents = Contents::default();

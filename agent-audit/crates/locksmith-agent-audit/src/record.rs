@@ -1173,6 +1173,17 @@ mod tests {
     use agent_audit_core::store::{Check, load};
     use serde_json::json;
 
+    /// By its real name, as the systems tell it: on macOS the usual one leads through a link.
+    fn folder() -> tempfile::TempDir {
+        let usual = std::env::temp_dir();
+        let real = if cfg!(unix) {
+            usual.canonicalize().unwrap()
+        } else {
+            usual
+        };
+        tempfile::tempdir_in(real).unwrap()
+    }
+
     fn did(t: u64, pid: u32, act: Act) -> Row {
         Row {
             t,
@@ -1185,7 +1196,7 @@ mod tests {
 
     #[test]
     fn only_one_records_every_agent() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let first = only_one(d.path()).unwrap();
         let e = only_one(d.path()).unwrap_err().to_string();
         assert!(e.contains("already"), "{e}");
@@ -1196,7 +1207,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn a_refused_file_says_who_refused_it() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let guard = d.path().join("guard");
         std::fs::create_dir(&guard).unwrap();
         std::fs::write(guard.join("rules.json"), "{}").unwrap();
@@ -1258,7 +1269,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn an_agent_with_the_number_of_one_that_just_ended_has_a_recording_of_its_own() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let guard = d.path().join("guard");
         std::fs::create_dir(&guard).unwrap();
         std::fs::write(guard.join("rules.json"), "{}").unwrap();
@@ -1298,7 +1309,7 @@ mod tests {
         ];
         // Windows does not let a file that is open be replaced.
         for touch in &how[..if cfg!(unix) { 3 } else { 0 }] {
-            let d = tempfile::tempdir().unwrap();
+            let d = folder();
             let mut s = Sink::new(d.path().into(), Keep::default());
             let t = now();
             s.begin(5, "Codex", t);
@@ -1319,7 +1330,7 @@ mod tests {
 
     #[test]
     fn a_file_that_was_renamed_right_after_saving_still_has_its_text() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let path = d.path().join("a.py");
         std::fs::write(&path, "print(1)").unwrap();
         let path = path.to_string_lossy().into_owned();
@@ -1350,7 +1361,7 @@ mod tests {
 
     #[test]
     fn a_tool_call_goes_in_the_recording_of_the_agent_whose_hook_wrote_it() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let folder = d.path().join("locksmith/calls");
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("codex-s.jsonl");
@@ -1386,7 +1397,7 @@ mod tests {
 
     #[test]
     fn what_the_hook_refused_is_told_once_and_never_as_a_second_try() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let folder = d.path().join("locksmith/calls");
         std::fs::create_dir_all(&folder).unwrap();
         let env = d.path().join(".env");
@@ -1436,12 +1447,12 @@ mod tests {
 
     #[test]
     fn a_secret_that_was_read_is_found_in_what_was_sent_and_kept_nowhere() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let env = d.path().join("app.env");
         std::fs::write(&env, "# mine\nDB_PASSWORD=purple-monkey-dishwasher\n").unwrap();
         let path = env.to_string_lossy().into_owned();
         for contents in [true, false] {
-            let to = tempfile::tempdir().unwrap();
+            let to = folder();
             let keep = Keep {
                 contents,
                 ..Keep::default()
@@ -1486,7 +1497,7 @@ mod tests {
 
     #[test]
     fn an_agent_may_open_its_own_sign_in_and_what_it_starts_may_not() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let file = d.path().join(".claude/.credentials.json");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, r#"{"accessToken":"ab12cd34ef56ab78"}"#).unwrap(); // gitleaks:allow (made up)
@@ -1530,7 +1541,7 @@ mod tests {
 
     #[test]
     fn a_read_of_a_file_with_secrets_is_told_once_for_each_program() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let file = |name: &str, text: &str| {
             let p = d.path().join(name);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1605,7 +1616,7 @@ mod tests {
 
     #[test]
     fn a_call_to_read_a_secret_that_comes_to_nothing_is_a_try() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let env = d.path().join(".env");
         std::fs::write(&env, format!("{}=abcdefgh1234\n", "API_KEY")).unwrap();
         let env = env.to_string_lossy().into_owned();
@@ -1664,7 +1675,7 @@ mod tests {
             ),
         ];
         for (n, (then, tries)) in ways.iter().enumerate() {
-            let to = tempfile::tempdir().unwrap();
+            let to = folder();
             let mut s = Sink::new(to.path().into(), Keep::default());
             s.begin(5, "x", 1);
             s.asks(5, &call("1", &env));
@@ -1678,7 +1689,7 @@ mod tests {
 
     #[test]
     fn old_and_too_many_recordings_go_and_open_ones_stay() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let day = std::time::Duration::from_secs(86_400);
         for (name, age, size) in [
             ("2020-01-0a", 40, 9),
@@ -1730,7 +1741,7 @@ mod tests {
 
     #[test]
     fn a_name_without_contents_and_a_lookup_and_a_hello() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let keep = Keep {
             contents: false,
             ..Keep::default()
@@ -1775,7 +1786,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_recording_says_which_folder_the_agent_was_started_in() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let project = d.path().canonicalize().unwrap();
         let mut c = std::process::Command::new("sleep");
         let mut agent = c.arg("60").current_dir(&project).spawn().unwrap();
@@ -1795,7 +1806,7 @@ mod tests {
 
     #[test]
     fn each_agent_has_its_own_file() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let mut s = Sink::new(d.path().into(), Keep::default());
         s.begin(5, "Claude Code", 1_798_185_600_000_000_000);
         s.begin(6, "../../etc/x", 1_798_185_600_000_000_000);
@@ -1843,7 +1854,7 @@ mod tests {
 
     #[test]
     fn a_long_recording_goes_on_in_a_new_one_that_still_knows_the_secrets() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let real = std::fs::canonicalize(d.path()).unwrap();
         let env = real.join(".env").to_string_lossy().into_owned();
         // gitleaks:allow (made up)
@@ -1878,7 +1889,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn only_recordings_that_nobody_writes_are_deleted() {
-        let d = tempfile::tempdir().unwrap();
+        let d = folder();
         let at = |n: &str| d.path().join(n);
         // Another recorder, `run` beside the service.
         let theirs = Writer::create(&at("2020-01-01T000000-x-1.jsonl")).unwrap();

@@ -72,7 +72,7 @@ EFFECTS = [
 ]
 KINDS = {
     "ran": ("args", "program"), "read": ("read", "secret_read"), "wrote": ("create", "open_write", "saved", "rename"),
-    "gone": ("delete",), "net": ("connect", "send", "lookup"), "code": ("end",),
+    "gone": ("delete",), "net": ("connect", "send", "lookup", "content"), "code": ("end",),
 }
 AGENTS = {
     "claude": ("claude", ["-p", "TASK", "--dangerously-skip-permissions"], [".claude/projects"]),

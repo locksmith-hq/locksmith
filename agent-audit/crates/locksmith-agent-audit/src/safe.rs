@@ -280,7 +280,8 @@ mod tests {
             assert!(Account::of(1).is_none_or(|a| a.uid == 0));
             return;
         }
-        let d = tempfile::tempdir().unwrap();
+        // Everybody may go through this one, which the usual one of macOS does not allow.
+        let d = tempfile::tempdir_in("/tmp").unwrap();
         let real = std::fs::canonicalize(d.path()).unwrap();
         std::fs::set_permissions(&real, PermissionsExt::from_mode(0o755)).unwrap();
         let read = |name: &str, whose: &Account| named_by(me, &real.join(name), whose, false);

@@ -38,6 +38,12 @@ struct Other {
     args: Vec<String>,
 }
 
+/// Whether this is our own hook, which an agent runs before and after a tool call.
+fn is_hook(args: &[String]) -> bool {
+    let ours = |a: &String| a.contains("locksmith-agent-audit");
+    args.first().is_some_and(ours) && args.get(1).is_some_and(|a| a == "hook")
+}
+
 pub struct Follow {
     agents: Agents,
     /// Follow agents as they start (always-on), or only the process `adopt` names.
@@ -186,6 +192,15 @@ impl Follow {
             Act::Rename { ref from, ref path } => {
                 if let Some(w) = self.wrote.remove(from) {
                     self.wrote.insert(path.clone(), w);
+                }
+                out.push(row(act));
+            }
+            Act::Args { ref args } => {
+                // An agent tells of a tool call. A file that it read before is read anew for this one.
+                if is_hook(args) {
+                    let members = &self.members;
+                    self.seen
+                        .retain(|s| members.get(&s.0).is_none_or(|m| m.root != root));
                 }
                 out.push(row(act));
             }
@@ -560,6 +575,27 @@ mod tests {
             },
         );
         assert_eq!(f.see(4, 1, 0, read()).len(), 1);
+    }
+
+    #[test]
+    fn a_file_is_told_again_for_each_tool_call_that_reads_it() {
+        let mut f = Follow::new(Agents::new(&[]), false, 99);
+        f.adopt(1, "a", 0);
+        let read = || Act::Read { path: s("/x") };
+        let runs = |f: &mut Follow, args: &[&str]| {
+            f.see(2, 1, 0, Act::Start { child: 2 });
+            let args = args.iter().map(|a| s(a)).collect();
+            f.see(3, 2, 1, Act::Args { args });
+        };
+        assert_eq!(f.see(1, 1, 0, read()).len(), 1);
+        runs(&mut f, &["/usr/bin/git", "hook"]);
+        assert_eq!(f.see(4, 1, 0, read()).len(), 0);
+        runs(
+            &mut f,
+            &["/usr/local/bin/locksmith-agent-audit", "hook", "opencode"],
+        );
+        assert_eq!(f.see(5, 1, 0, read()).len(), 1);
+        assert_eq!(f.see(6, 1, 0, read()).len(), 0);
     }
 
     #[test]

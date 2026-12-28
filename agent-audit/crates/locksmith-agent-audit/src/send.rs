@@ -1719,23 +1719,28 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
+        let name = "9999-x.jsonl";
+        let (came, comes) = std::sync::mpsc::channel();
         let serve = std::thread::spawn(move || {
             let mut fake = Fake::default();
-            while fake.calls < 3 {
-                one(&listener, &mut fake);
+            while fake.kept.get(name).is_none_or(|k| k != "a\nb\n") {
+                if one(&listener, &mut fake) {
+                    came.send(fake.kept[name].clone()).unwrap();
+                }
             }
-            fake
         });
+        // However slow this computer is, and it does not wait for ever.
+        let arrived = || comes.recv_timeout(Duration::from_secs(60)).unwrap();
         assert!(Server::read(d.path()).is_none());
         let server = Server::write(d.path(), &url, "lsrec_abc").unwrap();
         assert_eq!(Server::read(d.path()), Some(server));
         let s = start(d.path().into(), false);
-        let name = "9999-x.jsonl";
         std::fs::write(d.path().join(name), "a\n").unwrap();
-        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(arrived(), "a\n");
         std::fs::write(d.path().join(name), "a\nb\n").unwrap();
         s.finish();
-        assert_eq!(serve.join().unwrap().kept[name], "a\nb\n");
+        assert_eq!(arrived(), "a\nb\n");
+        serve.join().unwrap();
         // Nobody answers there any more.
         let s = Server::read(d.path()).unwrap();
         assert!(s.ask("", None).is_err());

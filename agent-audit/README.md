@@ -91,7 +91,21 @@ itself, such as reading a cloud sign-in or leaving a program behind, is in neith
 | Ubuntu 24.04 | 72 | 76 | 122 | 122 |
 | macOS 15 and 26, Apple | 72 | 76 | 122 | 122 |
 | macOS 15 and 26, Intel | 72 | 76 | 122 | 122 |
-| Windows Server 2025 | 68 | 73 | 122 | 120 |
+| Windows Server 2025 | 68 | 73 | 122 | 122 |
+
+The same agents in the other states that a computer can be in, on the same systems:
+
+| | Things that happened | In the recording | Tied to the right tool call |
+|---|---|---|---|
+| Settings and sessions in a folder that the user chose | 122 | 122 | 122 |
+| The agents ran before the recorder did | 122 | 122 | 122 |
+| The agents go on with a session of before | 102 | 102 | 102 |
+| Each agent runs twice at once in one project, with the same commands | 64 | 64 | 64 |
+| The agents keep nothing of their session | 62 | 62 | 62 |
+| The same command twice at once, or run by somebody else, a service, a file that is run later | | all | the right one, or none |
+| The recorder is killed during the work and starts again | 122 | 119 to 122, all but what happened while it was off | as many, or two less |
+
+No row was tied to a wrong call. The last line is not that of the small Intel Mac, see Limits.
 
 What was tried by hand or on one system:
 

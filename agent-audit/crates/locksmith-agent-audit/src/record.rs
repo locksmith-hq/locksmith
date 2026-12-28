@@ -1559,7 +1559,7 @@ mod tests {
             std::fs::write(&p, text).unwrap();
             p.to_string_lossy().into_owned()
         };
-        let env = file(".env", "PIN=1\nDB_PASSWORD=ab12\n");
+        let env = file(".env", "PIN=1\nDB_PASSWORD=wx-12\n");
         let plain = file("b/.env", "PORT=3000\n");
         let key = file(".ssh/id_rsa", "x");
         let mut s = Sink::new(d.path().join("r"), Keep::default());
@@ -1622,7 +1622,8 @@ mod tests {
             ]
         );
         let text = std::fs::read_to_string(&s.done[0].0).unwrap();
-        assert!(!text.contains("ab12"), "{text}");
+        // No letters that a link of the chain could have by chance.
+        assert!(!text.contains("wx-12"), "{text}");
     }
 
     #[test]

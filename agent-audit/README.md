@@ -27,6 +27,9 @@ nothing to do for the person. Other agents, a person who starts with Cline later
 `locksmith-agent-audit hooks install AGENT`. `hooks list` names the nine agents that have hooks. None of this is a must:
 see [Where the tool calls come from](#where-the-tool-calls-come-from).
 
+The always-on recorder is a service of the system (systemd, launchd, the services of Windows). It starts with the computer and
+again by itself, within seconds, when somebody kills it.
+
 An app can ship this program and turn it on with one question for the administrator's password: `setup URL --token-from
 FILE` connects and installs, `install --disconnect` installs without a server. `update` replaces the installed program and keeps its settings. On macOS `status` also says
 when Full Disk Access is missing (`"state": "needs_access"`); launchd starts it again every few seconds, so recording

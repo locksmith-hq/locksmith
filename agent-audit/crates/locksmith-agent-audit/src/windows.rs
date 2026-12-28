@@ -260,7 +260,7 @@ fn is_an_admins(name: &[u16]) -> Result<bool, u32> {
     }
 }
 
-fn exists(pid: u32) -> bool {
+pub fn exists(pid: u32) -> bool {
     let mut code = 0;
     // SAFETY: the handle is checked, used once and closed; `code` is local.
     unsafe {

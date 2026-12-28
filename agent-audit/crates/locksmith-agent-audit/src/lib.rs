@@ -15,6 +15,8 @@ pub mod place;
 mod read;
 pub mod record;
 mod safe;
+#[cfg(windows)]
+mod scm;
 mod send;
 pub mod service;
 #[cfg(target_os = "linux")]
@@ -186,6 +188,12 @@ pub fn run(mut args: Vec<String>, more: &dyn Beside) -> Result<ExitCode, Fail> {
     }
     match (words.as_slice(), command) {
         (["run"], Some(c)) if !c.is_empty() => record::run(&place, name, &c, keep),
+        #[cfg(windows)]
+        (["watch"], None) => {
+            let (place, agents) = (place.clone(), agents.clone());
+            scm::work(Box::new(move || record::watch(&place, &agents, keep)))
+        }
+        #[cfg(not(windows))]
         (["watch"], None) => record::watch(&place, &agents, keep),
         // Started by `run`, with administrator rights.
         (["attach", pid, agent], None) => record::attach(&place, pid.parse()?, agent, keep),

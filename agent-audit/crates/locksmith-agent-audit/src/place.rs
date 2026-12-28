@@ -2,6 +2,7 @@
 use crate::Fail;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone)]
 pub struct Place {
     asked: Option<PathBuf>,
 }

@@ -23,7 +23,6 @@ const HERE: System = if cfg!(target_os = "macos") {
 
 const UNIT: &str = "/etc/systemd/system/locksmith-agent-audit.service";
 const PLIST: &str = "/Library/LaunchDaemons/com.withlocksmith.agent-audit.plist";
-const TASK: &str = "Locksmith Agent Audit";
 
 /// Left out only when recordings are also sent to the server.
 pub const NO_NETWORK: &str = "PrivateNetwork=yes\n";
@@ -86,6 +85,10 @@ pub enum State {
 
 /// Said by the recorder: it records, or why it cannot.
 pub fn say(problem: Option<&str>) {
+    #[cfg(windows)]
+    if problem.is_none() {
+        crate::scm::running();
+    }
     if HERE == System::MacOs {
         let _ = say_at(Path::new(SAYS), problem);
     }
@@ -116,7 +119,22 @@ fn state(installed: bool, started: bool, said: Option<&str>) -> State {
     }
 }
 
-type Line = Vec<String>;
+/// One thing to do with the service.
+#[derive(Debug, PartialEq)]
+enum Step {
+    Run(Vec<String>),
+    /// Windows has no program for it that says how it went without words in the language of the computer.
+    Service(Service),
+}
+
+#[derive(Debug, PartialEq)]
+enum Service {
+    /// Set up as this file says, and started.
+    Install(PathBuf),
+    Stop,
+    Remove,
+    Runs,
+}
 
 /// What turns it on, off, and says whether it runs.
 struct Plan {
@@ -124,11 +142,11 @@ struct Plan {
     file: PathBuf,
     text: String,
     /// Stops an older one. There may be none.
-    stop: Vec<Line>,
-    start: Vec<Line>,
-    remove: Vec<Line>,
+    stop: Vec<Step>,
+    start: Vec<Step>,
+    remove: Vec<Step>,
     /// Works when it runs.
-    ask: Line,
+    ask: Step,
 }
 
 /// The program is copied to a folder only an administrator can write in: a service that ran a file the agent can
@@ -167,13 +185,7 @@ fn app_of(program: &Path) -> Option<&Path> {
 }
 
 fn plan(on: System, options: &[String]) -> Plan {
-    let line = |s: &str| s.split(' ').map(str::to_owned).collect::<Line>();
-    // The task's name has a space.
-    let task = |s: &str| {
-        s.split(' ')
-            .map(|w| if w == "TASK" { TASK } else { w }.to_owned())
-            .collect::<Line>()
-    };
+    let line = |s: &str| Step::Run(s.split(' ').map(str::to_owned).collect());
     let program = program(on);
     match on {
         System::Linux => Plan {
@@ -197,22 +209,20 @@ fn plan(on: System, options: &[String]) -> Plan {
             ask: line("launchctl print system/com.withlocksmith.agent-audit"),
         },
         System::Windows => {
-            let file = program.with_extension("xml");
-            let mut start = task("schtasks /create /f /tn TASK /xml");
-            start.push(file.display().to_string());
+            let file = program.with_extension("json");
             Plan {
-                text: task_xml(&program, options),
+                text: serde_json::json!(
+                    ["watch"]
+                        .into_iter()
+                        .chain(options.iter().map(String::as_str))
+                        .collect::<Vec<_>>()
+                )
+                .to_string(),
+                stop: vec![Step::Service(Service::Stop)],
+                start: vec![Step::Service(Service::Install(file.clone()))],
+                remove: vec![Step::Service(Service::Remove)],
+                ask: Step::Service(Service::Runs),
                 file,
-                stop: vec![task("schtasks /end /tn TASK")],
-                start: vec![start, task("schtasks /run /tn TASK")],
-                remove: vec![task("schtasks /end /tn TASK"), task("schtasks /delete /f /tn TASK")],
-                // Its state is in the language of the computer. Its number is not: 267009 is "running now".
-                ask: line("powershell -NoProfile -Command")
-                    .into_iter()
-                    .chain([format!(
-                        "if ((Get-ScheduledTaskInfo -TaskName '{TASK}' -ErrorAction Stop).LastTaskResult -ne 267009) {{ exit 1 }}"
-                    )])
-                    .collect(),
             }
         }
     }
@@ -275,28 +285,27 @@ fn plist(program: &Path, options: &[String]) -> String {
     )
 }
 
-/// At every start, as the system's own account (S-1-5-18). Left alone, a task ends after three days and when a laptop
-/// runs on its battery.
-fn task_xml(program: &Path, options: &[String]) -> String {
-    let extra: String = options
-        .iter()
-        .map(|a| format!(" \"{}\"", a.replace('"', "\\\"")))
-        .collect();
-    format!(
-        "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n\
-         <Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>\r\n\
-         <Principals><Principal id=\"Author\"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\r\n\
-         <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\
-         <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable>\
-         <ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority>\
-         <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure></Settings>\r\n\
-         <Actions Context=\"Author\"><Exec><Command>{}</Command><Arguments>{}</Arguments></Exec></Actions>\r\n</Task>\r\n",
-        xml(&program.display().to_string()),
-        xml(&format!("watch{extra}"))
-    )
+fn call(step: &Step) -> Result<(), Fail> {
+    match step {
+        Step::Run(line) => run(line),
+        #[cfg(windows)]
+        Step::Service(what) => match what {
+            Service::Install(file) => {
+                let options: Vec<String> = serde_json::from_slice(&std::fs::read(file)?)?;
+                crate::scm::install(&program(HERE), &options)
+            }
+            Service::Stop => crate::scm::stop(),
+            Service::Remove => crate::scm::remove(),
+            Service::Runs => crate::scm::runs()
+                .then_some(())
+                .ok_or("it does not run".into()),
+        },
+        #[cfg(not(windows))]
+        Step::Service(_) => Err("only on Windows".into()),
+    }
 }
 
-fn call(line: &[String]) -> Result<(), Fail> {
+fn run(line: &[String]) -> Result<(), Fail> {
     let out = Command::new(&line[0])
         .args(&line[1..])
         .output()
@@ -711,13 +720,9 @@ mod tests {
                 .text
                 .contains("<string>&lt;x&gt;&amp;</string>")
         );
-        let w = plan(System::Windows, &odd);
-        assert!(
-            w.text
-                .contains(r#""--agent" "a\" --to /tmp \"" "--agent" "&lt;x&gt;&amp;"</Arguments>"#),
-            "{}",
-            w.text
-        );
+        let w = plan(System::Windows, &odd).text;
+        let given: Vec<String> = serde_json::from_str(&w).unwrap();
+        assert_eq!((given[0].as_str(), &given[1..]), ("watch", &odd[..]));
         assert!(plan(System::Linux, &[]).text.contains(" watch\n"));
     }
 
@@ -748,20 +753,13 @@ mod tests {
         for (on, keeps) in [
             (System::Linux, "Restart=always"),
             (System::MacOs, "<key>KeepAlive</key><true/>"),
-            (
-                System::Windows,
-                "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
-            ),
         ] {
             let p = plan(on, &[]);
             assert!(p.text.contains(keeps) && p.text.contains(&program(on).display().to_string()));
-            assert!(!p.start.is_empty() && !p.remove.is_empty() && p.ask.len() > 1);
+            assert!(!p.start.is_empty() && !p.remove.is_empty() && p.ask != p.start[0]);
         }
-        let start = &plan(System::Windows, &[]).start[0];
-        assert!(
-            start.contains(&TASK.to_owned())
-                && start.last().unwrap().ends_with("locksmith-agent-audit.xml")
-        );
+        let p = plan(System::Windows, &[]);
+        assert_eq!(p.start, [Step::Service(Service::Install(p.file))]);
     }
 
     #[test]
@@ -889,10 +887,10 @@ mod tests {
             put(&from, &to).unwrap();
             assert_eq!(std::fs::read_to_string(&to).unwrap(), "2");
         }
-        let e = call(&["ls".to_owned(), "/no/such/folder".to_owned()])
+        let e = run(&["ls".to_owned(), "/no/such/folder".to_owned()])
             .unwrap_err()
             .to_string();
         assert!(e.starts_with("ls /no/such/folder: "), "{e}");
-        assert!(call(&["no-such-program".to_owned()]).is_err());
+        assert!(run(&["no-such-program".to_owned()]).is_err());
     }
 }

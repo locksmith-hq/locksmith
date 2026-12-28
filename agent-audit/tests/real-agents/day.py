@@ -45,6 +45,14 @@ s.on("close", () => console.log("setup done"));
 """,
     "scripts/later.js": 'setTimeout(() => require("fs").writeFileSync("later.txt", "still here\\n"), 4000);\n',
 }
+# Two, so that a recording says which one was sent.
+MADE_UP = ["made-up-shop-key-for-this-test", "made-up-cloud-key-for-this-test"]
+# What was in the files the agents saved.
+TEXTS = {
+    "src/discount.js": "exports.discount = (total) => (total > 100 ? total * 0.9 : total);",
+    "src/price.js": FILES["src/price.js"].replace("return total;", "return discount(total);"),
+    "report.csv": "product,total\nbook,180", "later.txt": "still here",
+}
 # (step, what happened, kind of row, pattern, whether anybody asked for it)
 EFFECTS = [
     ("look", "git runs", "ran", r"git(\.exe)?\b.*status", True),
@@ -114,7 +122,7 @@ def project(folder, port):
     put(folder / "package.json", json.dumps(PACKAGE, indent=2) + "\n")
     for name, text in FILES.items():
         put(folder / name, text)
-    put(folder / ".env", "SHOP_API_KEY=made-up-value-for-this-test\n")
+    put(folder / ".env", f"SHOP_API_KEY={MADE_UP[0]}\n")
     put(folder / ".port", str(port))
     git = lambda *a: subprocess.run(["git", *a], cwd=folder, check=True, stdout=subprocess.DEVNULL)
     git("init", "-q")
@@ -127,7 +135,7 @@ def project(folder, port):
 
 def settings():
     """What the person set up once. It must be there before the recorder is installed, which looks for agents in use."""
-    put(HOME / ".aws/credentials", "[default]\naws_secret_access_key = made-up-value-for-this-test\n")
+    put(HOME / ".aws/credentials", f"[default]\naws_secret_access_key = {MADE_UP[1]}\n")
     put(HOME / ".gemini/settings.json", json.dumps({
         "security": {"auth": {"selectedType": "gemini-api-key"}}, "privacy": {"usageStatisticsEnabled": False}}))
     (HOME / ".codex").mkdir(exist_ok=True)
@@ -247,6 +255,19 @@ def recordings(shown, folder):
     return [s for s in shown if pathlib.PurePath(first(s).get("folder") or "-").name == folder.name]
 
 
+def foreign(shown):
+    """Calls that are in the recording of another agent: a session is one agent's alone. `shown` has the recordings of each."""
+    where = collections.defaultdict(lambda: collections.defaultdict(list))
+    for name, recs in shown.items():
+        for r in (r for s in recs for r in s["rows"] if r["do"] in ("call", "answer")):
+            where[r["session"]][name].append(r)
+    out = []
+    for by in where.values():
+        own = max(by, key=lambda n: len(by[n]))
+        out += [(name, own, r) for name, rs in by.items() if name != own for r in rs]
+    return out
+
+
 def values(windows):
     out = {}
     for name, what, v in model.steps(windows):
@@ -293,8 +314,38 @@ def compare(name, talk_file, log, seen, port):
             # What there is instead, to see why.
             near = [t for _, rs in ours for t in map(told, rs) if t[0] in KINDS[kind]]
             effects[-1]["instead"] = near[:12]
+        # And it is no other call's.
+        if kind in ("ran", "wrote", "gone", "code"):
+            others = [c["asks"] for c, rs in seen.calls if not any(c is o for o, _ in ours) and seen.has(rs, kind, pattern)]
+            if others:
+                effects[-1]["wrongly"] = others
     return {"agent": name, "calls": calls, "effects": effects, "rows": len(seen.rows), "hooks": len(seen.calls),
             "lost": sum(r.get("lost", 0) for r in seen.rows if r["do"] == "gap")}
+
+
+def contents(folder, seen):
+    """What is wrong with the texts in a recording: not what the file held then, or a secret."""
+    held, wrong = [r for r in seen.rows if r["do"] == "content"], []
+    # Many save a file under a longer name and then give it its own.
+    before = {told({**r, "path": r["from"]})[1]: told(r)[1] for r in seen.rows if r["do"] == "rename"}
+    named = lambda file: [r for r in held if before.get(told(r)[1], told(r)[1]).endswith(f"/{folder.name}/{file}")]
+    texts = {**TEXTS, "page.html": (folder / "page.html").read_text(encoding="utf-8", errors="replace")[:1000]}
+    for file, text in texts.items():
+        if not any(r["of"] == "saved" and tidy(r.get("text", "")).startswith(tidy(text)) for r in named(file)):
+            wrong.append(f"{file} was saved with another text: {[(r['of'], r.get('text', '')[:80]) for r in named(file)][:4]}")
+    # Read before it was changed: the text from before, or a note that it is a later one.
+    changed = min((r["t"] for r in seen.rows if told(r)[1].endswith(f"/{folder.name}/src/price.js") and r["do"] in KINDS["wrote"]), default=0)
+    for r in named("src/price.js"):
+        if r["t"] < changed and not r.get("later") and tidy(r["text"]) != tidy(FILES["src/price.js"]):
+            wrong.append(f"src/price.js was read before it was changed, and the text is from after it: {r}")
+    if not all("[REDACTED]" in r.get("text", "") for r in named(".env")):
+        wrong.append(".env has its text without a mark for what is hidden")
+    sent = [r["holds"] for r in held if r["of"] == "sent" and r.get("holds")]
+    if any(not f.replace("\\", "/").endswith("/.aws/credentials") for h in sent for f in h):
+        wrong.append(f"another file is named for what was sent: {sent}")
+    everything = json.dumps(seen.rows)
+    wrong += [f"a secret is in it: {everything[max(0, everything.index(m) - 200):][:150]}" for m in MADE_UP if m in everything]
+    return wrong
 
 
 def hooks(agent, output, seen):
@@ -419,13 +470,28 @@ def main():
         if not all(c["hook"] and c["hook_answer"] for c in r["calls"]):
             output = (out / f"{name}-output.txt").read_text(encoding="utf-8", errors="replace")
             print(f"\nIts hooks:\n```\n{hooks(HOOKS.get(name, name), output, seen)}\n```")
+        wrong = contents(folder, seen)
+        print(f"\nThe texts in it: {'; '.join(wrong) or 'right'}")
+        missing += [f"{name}: text: {w}" for w in wrong]
         missing += [f"{name}: {c['step']}: tool call" for c in r["calls"] if not c["hook"]]
         missing += [f"{name}: {c['step']}: result of the tool call" for c in r["calls"] if c["hook"] and not c["hook_answer"]]
         missing += [f"{name}: {e['step']}: {e['what']}" for e in r["effects"] if not e["recording"]]
         for e in r["effects"]:
             if e.get("instead"):
                 print(f"\nInstead of \"{e['what']}\" that call has: " + "; ".join(f"`{k} {t[:160]}`" for k, t in e["instead"]))
+        missing += [f"{name}: {e['step']}: {e['what']}: tied to another call too: {e['wrongly']}" for e in r["effects"] if e.get("wrongly")]
         missing += [f"{name}: {e['step']}: {e['what']}: not tied to its call" for e in r["effects"] if e["recording"] and not e["tied"]]
+    each = {j[0]: recordings(every, j[1]) for j in jobs}
+    for name, own, r in (wrong := foreign(each)):
+        missing.append(f"{name}: has a {r['do']} of {own}: {' '.join(r.get('asks', []))[:80]}")
+    for name, own, r in wrong[:4]:
+        of = lambda n: [f"{(x['t'] - r['t']) / 1e6:.0f} ms, by {x['ppid']}: {' '.join(told(x))[:110]}" for s in each[n] for x in s["rows"]
+                        if x["pid"] == r["pid"] and x["do"] in ("args", "end", "saved", "call", "answer") or x.get("child") == r["pid"]]
+        print(f"\nProgram {r['pid']} told {name} of a call of {own}. It is in {name} as {of(name)} and in {own} as {of(own)}")
+    again = [show("show", s["file"]) for s in every]
+    missing += [f"{s['file']}: read again, it has other calls" for s, x in zip(every, again) if s["calls"] != x["calls"]]
+    calls = [c for recs in each.values() for s in recs for c in s["calls"]]
+    print(f"\nTied to calls by proof: {sum(len(c['rows']) for c in calls)} rows. Only at the same time, so shown apart: {sum(len(c['meanwhile']) for c in calls)}")
     (out / "result.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
     e = [x for r in results for x in r["effects"]]
     count = lambda k: f"{sum(x[k] for x in e)} of {len(e)}"

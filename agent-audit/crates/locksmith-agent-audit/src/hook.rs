@@ -350,6 +350,12 @@ fn command(program: &str, agent: &str, event: &str, windows: bool) -> String {
         }
         // PowerShell runs a name in quotes only after `&`.
         (true, "gemini-cli" | "copilot") => format!("& \"{program}\" hook {agent} {event}"),
+        // Codex takes PowerShell or `cmd`, whichever the computer has. This says the same in both. PowerShell leaves out
+        // quotes it does not need, and `cmd` only knows the other slash then.
+        (true, "codex") => {
+            let program = program.replace('/', "\\");
+            format!("cmd /d /c call \"{program}\" hook {agent} {event}")
+        }
         (true, _) => format!("\"{program}\" hook {agent} {event}"),
     }
 }
@@ -861,6 +867,11 @@ mod tests {
         for (agent, wanted) in [
             ("claude-code", format!("\"{installed}\" hook claude-code E")),
             ("gemini-cli", format!("& \"{installed}\" hook gemini-cli E")),
+            (
+                "codex",
+                r#"cmd /d /c call "C:\Program Files\Locksmith\locksmith-agent-audit.exe" hook codex E"#
+                    .into(),
+            ),
         ] {
             let c = command(&installed, agent, "E", true);
             assert_eq!(c, wanted);

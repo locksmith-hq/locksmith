@@ -4,7 +4,7 @@ use crate::place::{Place, home_folder};
 use crate::safe;
 use agent_audit_core::content::routine;
 use agent_audit_core::store::{Check, Loaded, load_from};
-use agent_audit_core::story::{Story, Tie};
+use agent_audit_core::story::{Did, Story, Tie};
 use agent_audit_core::{Act, Row};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -247,8 +247,12 @@ fn words(r: &Row) -> Option<String> {
             bytes,
             text,
             holds,
+            later,
         } if of != "read" || !holds.is_empty() => {
             let mut s = format!("{of:<9} {name}, {bytes} bytes");
+            if *later {
+                s += ", changed again since";
+            }
             if !holds.is_empty() {
                 s += &format!(", with a secret from {}", holds.join(" and "));
             }
@@ -332,12 +336,9 @@ pub fn list(place: &Place, as_data: bool) -> Result<(), Fail> {
 pub fn show(place: &Place, file: Option<&str>, as_data: bool) -> Result<(), Fail> {
     let (s, l, path) = story(place, file)?;
     if as_data {
-        let calls: Vec<Value> = s
-            .by_call()
-            .into_iter()
-            .map(|(call, rows)| json!({"call": call, "rows": rows}))
-            .collect();
-        return data(&json!({"file": path, "check": state(&l), "rows": l.rows, "calls": calls}));
+        return data(
+            &json!({"file": path, "check": state(&l), "rows": l.rows, "calls": s.by_call()}),
+        );
     }
     warn(&l);
     println!("{}", path.display());
@@ -356,7 +357,12 @@ pub fn show(place: &Place, file: Option<&str>, as_data: bool) -> Result<(), Fail
         }
         return Ok(());
     }
-    for (c, rows) in calls {
+    for Did {
+        call: c,
+        rows,
+        meanwhile,
+    } in calls
+    {
         let ok = match c.ok {
             Some(true) => "worked",
             Some(false) => "failed",
@@ -374,6 +380,12 @@ pub fn show(place: &Place, file: Option<&str>, as_data: bool) -> Result<(), Fail
             .for_each(|w| println!("            {w}"));
         if let Some(w) = routine_reads(&mut rows.iter().copied()) {
             println!("            {w}");
+        }
+        let more = meanwhile.iter().filter(|r| say(r).is_some()).count();
+        if more > 0 {
+            println!(
+                "            {more} more actions at the same time, which may be the agent's own (`show --json` has them)"
+            );
         }
     }
     Ok(())
@@ -458,6 +470,11 @@ pub fn look(
                 plain(&c.tool),
                 short(&c.asks.join(" "))
             );
+            if f.tie == Some(Tie::Time) {
+                println!(
+                    "                (a guess: it was the only tool call running at that moment)"
+                );
+            }
         }
         println!();
     }
@@ -717,6 +734,7 @@ mod tests {
             bytes: 7,
             text: "two\nlines".into(),
             holds: holds.iter().map(|h| (*h).into()).collect(),
+            later: false,
         };
         let w = say(&row(1, 5, content("sent", &["/p/.env"]))).unwrap();
         assert_eq!(

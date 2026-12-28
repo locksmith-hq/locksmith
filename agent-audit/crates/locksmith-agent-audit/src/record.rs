@@ -8,7 +8,7 @@ use agent_audit_core::secret::{Program, agent_signs_in_with, asked_for, is_secre
 use agent_audit_core::store::{Private, Writer, in_use};
 use agent_audit_core::wire::{Piece, Wire};
 use agent_audit_core::{Act, Row};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -296,7 +296,7 @@ pub struct Sink {
     /// By process and the time it started.
     origins: BTreeMap<(u32, u64), Origin>,
     /// Files that were saved and renamed before they could be looked at.
-    missed: HashSet<(u32, String)>,
+    missed: VecDeque<(u32, String)>,
     /// Files that a program was refused, until it is known by whom.
     denied: Vec<(u32, Row)>,
     guard: Guarded,
@@ -324,7 +324,7 @@ impl Sink {
             wire: Wire::default(),
             there: false,
             origins: BTreeMap::new(),
-            missed: HashSet::new(),
+            missed: VecDeque::new(),
             done: vec![],
             ending: vec![],
             full: false,
@@ -451,7 +451,7 @@ impl Sink {
             _ => None,
         };
         let (held, t, pid, ppid, linked) = (
-            self.held(root, row.pid, &row.act),
+            self.held(root, row.pid, row.t, &row.act),
             row.t,
             row.pid,
             row.ppid,
@@ -718,12 +718,17 @@ impl Sink {
 
     /// What the file of this row holds now. The recorder opens it a moment after the agent did, so a file that is gone
     /// by then has only its name in the recording.
-    fn held(&mut self, root: u32, pid: u32, act: &Act) -> Option<Act> {
+    fn held(&mut self, root: u32, pid: u32, t: u64, act: &Act) -> Option<Act> {
         let (of, path) = match act {
             Act::Read { path } => ("read", path),
             Act::Saved { path, .. } => ("saved", path),
             // Many programs write a file under another name first, to never leave half of one.
-            Act::Rename { from, path } if self.missed.remove(&(root, from.clone())) => {
+            Act::Rename { from, path } => {
+                let missed = self
+                    .missed
+                    .iter()
+                    .rposition(|m| m.0 == root && m.1 == *from);
+                self.missed.remove(missed?);
                 ("saved", path)
             }
             _ => return None,
@@ -732,16 +737,26 @@ impl Sink {
             return None;
         }
         let file = self.reads(root, pid, Path::new(path));
-        let Some((bytes, size)) = file.as_ref().and_then(beginning) else {
-            if of == "saved" && self.missed.len() < 1000 {
-                self.missed.insert((root, path.clone()));
+        let Some((bytes, size, changed)) = file.as_ref().and_then(beginning) else {
+            if of == "saved" {
+                // Most are only deleted again, so the newest are kept.
+                if self.missed.len() >= 1000 {
+                    self.missed.pop_front();
+                }
+                self.missed.push_back((root, path.clone()));
             }
             return None;
         };
-        self.open
+        let mut act = self
+            .open
             .get_mut(&root)?
             .contents
-            .file(of, path, &bytes, size)
+            .file(of, path, &bytes, size)?;
+        if let Act::Content { later, .. } = &mut act {
+            // The system may note the time of saving a little after it told of it. What was read has no such doubt.
+            *later = changed > t + if of == "saved" { 20_000_000 } else { 0 };
+        }
+        Some(act)
     }
 
     /// A name and its address, from a platform that says both.
@@ -1048,13 +1063,15 @@ fn calls(mut f: std::fs::File, pid: u32, t: u64) -> Vec<Row> {
     all
 }
 
-/// The beginning of an ordinary file, and its whole size.
-fn beginning(f: &std::fs::File) -> Option<(Zeroizing<Vec<u8>>, u64)> {
-    let size = f.metadata().ok()?.len();
+/// The beginning of an ordinary file, its whole size, and when it was last changed.
+fn beginning(f: &std::fs::File) -> Option<(Zeroizing<Vec<u8>>, u64, u64)> {
     // With room for all of it, so that no copy is left behind when it grows.
     let mut b = Zeroizing::new(Vec::with_capacity(LOOK + 64));
     f.take(LOOK as u64).read_to_end(&mut b).ok()?;
-    Some((b, size))
+    // Asked after reading, so that a change while it was read counts.
+    let m = f.metadata().ok()?;
+    let changed = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
+    Some((b, m.len(), changed.map_or(0, |c| c.as_nanos() as u64)))
 }
 
 /// What to record.
@@ -1379,6 +1396,28 @@ mod tests {
             })
             .collect();
         assert_eq!(held, [(path.as_str(), "print(1)")]);
+    }
+
+    #[test]
+    fn a_text_from_after_a_later_change_is_told_as_such() {
+        let d = folder();
+        let path = d.path().join("a.js");
+        std::fs::write(&path, "after").unwrap();
+        let path = path.to_string_lossy().into_owned();
+        let changed = crate::hook::now();
+        for (t, after) in [(changed - 5_000_000_000, true), (changed + 1, false)] {
+            let to = folder();
+            let mut s = Sink::new(to.path().into(), Keep::default());
+            s.begin(5, "x", 1);
+            s.row(5, did(t, 5, Act::Read { path: path.clone() }));
+            s.end(5, 0);
+            let l = load(&s.done[0].0).unwrap();
+            let held = l.rows.iter().find_map(|r| match &r.act {
+                Act::Content { text, later, .. } => Some((text.clone(), *later)),
+                _ => None,
+            });
+            assert_eq!(held, Some(("after".into(), after)));
+        }
     }
 
     #[test]

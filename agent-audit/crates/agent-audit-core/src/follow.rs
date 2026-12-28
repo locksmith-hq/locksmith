@@ -166,9 +166,10 @@ impl Follow {
         };
         match act {
             Act::Start { child } => {
+                out.push(row(Act::Start { child }));
+                self.over(child, &mut out);
                 self.join(child, root, linked);
                 self.others.remove(&child);
-                out.push(row(Act::Start { child }));
             }
             Act::End { .. } => {
                 out.push(row(act));
@@ -222,6 +223,13 @@ impl Follow {
         }
     }
 
+    /// A process id that starts anew: whoever had it is gone, also when nobody told of that end.
+    fn over(&mut self, pid: u32, out: &mut Vec<Out>) {
+        if let Some(root) = self.root_of(pid) {
+            self.leave(pid, root, 0, out);
+        }
+    }
+
     fn leave(&mut self, pid: u32, root: Root, t: u64, out: &mut Vec<Out>) {
         self.ended.retain(|_, e| e.1 + LATE > t);
         if let Some(m) = self.members.remove(&pid).filter(|_| t > 0) {
@@ -244,6 +252,7 @@ impl Follow {
     fn outside(&mut self, t: u64, pid: u32, ppid: u32, act: Act, out: &mut Vec<Out>) {
         match act {
             Act::Start { child } => {
+                self.over(child, out);
                 self.ended.remove(&child);
                 let was = self.others.get(&pid).cloned().unwrap_or_default();
                 self.others.insert(child, Other { started: t, ..was });
@@ -412,6 +421,26 @@ mod tests {
             f.see(8, 21, 1, Act::Delete { path: s("/a") }).is_empty(),
             "the process id is free again"
         );
+    }
+
+    #[test]
+    fn a_process_id_that_starts_again_has_left_its_first_agent() {
+        let mut f = watching();
+        let agent = |f: &mut Follow, pid| {
+            let args = vec![s("codex")];
+            let path = s("/bin/codex");
+            f.see(1, pid, 1, Act::Program { path });
+            f.see(1, pid, 1, Act::Args { args });
+        };
+        agent(&mut f, 20);
+        agent(&mut f, 30);
+        f.see(2, 20, 1, Act::Start { child: 21 });
+        // Nobody told of the end of 21.
+        f.see(3, 30, 1, Act::Start { child: 21 });
+        assert_eq!((f.root_of(21), f.alive(20), f.alive(30)), (Some(30), 1, 2));
+        f.see(4, 7, 1, Act::Start { child: 21 });
+        assert_eq!((f.root_of(21), f.alive(30)), (None, 1));
+        assert!(f.see(5, 21, 7, Act::Delete { path: s("/a") }).is_empty());
     }
 
     #[test]

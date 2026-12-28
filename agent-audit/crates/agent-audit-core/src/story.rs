@@ -26,10 +26,20 @@ pub struct Call {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tie {
-    /// The program's arguments are the words the agent used.
+    /// Proven: the agent started a program with the words of this one call, or touched the file this one call names.
     Words,
-    /// It started while only that one call was running. A guess, and shown as one.
+    /// It happened while only that one call was running. A guess, and shown as one: agents also do work of their own.
     Time,
+}
+
+/// A call and what happened.
+#[derive(Debug, Serialize)]
+pub struct Did<'a> {
+    pub call: &'a Call,
+    /// What it did, as [`Tie::Words`] proves.
+    pub rows: Vec<&'a Row>,
+    /// What happened while it ran and may be the agent's own work.
+    pub meanwhile: Vec<&'a Row>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -57,6 +67,34 @@ pub struct Finding<'a> {
     pub by: String,
     /// The tool call it belongs to. An agent without a hook has none.
     pub call: Option<&'a Call>,
+    pub tie: Option<Tie>,
+}
+
+/// What a command line and the words of a call have in common, however a shell needed them quoted.
+fn unquoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for w in s
+        .replace(['"', '\'', '`', '\\', '^'], "")
+        .split_whitespace()
+    {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    out
+}
+
+/// Whether these words are in the command as whole words: `ls` is not in `npm run tools`.
+fn has_words(command: &str, words: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || "_-.".contains(c);
+    let (first, last) = (words.starts_with(part), words.ends_with(part));
+    command.match_indices(words).any(|(i, _)| {
+        let before = command[..i].chars().next_back();
+        let after = command[i + words.len()..].chars().next();
+        !(first && before.is_some_and(part))
+            && !(last && after.is_some_and(|c| part(c) || c == '/'))
+    })
 }
 
 /// Windows writes names with the other slash, and agents there with either.
@@ -99,25 +137,54 @@ struct Life {
     through: Option<String>,
 }
 
+/// Of a call: whose it is, its words as [`unquoted`] has them, and when it ran. An agent runs its hook before and after a
+/// call, but not every agent waits for it, and a hook needs a moment to write. So the times are the ones at which the
+/// agent started the hooks.
+struct Told {
+    agent: Option<u32>,
+    words: Vec<String>,
+    from: u64,
+    until: Option<u64>,
+}
+
+impl Told {
+    fn runs(&self, at: u64) -> bool {
+        self.from <= at && self.until.is_none_or(|u| at <= u)
+    }
+}
+
 pub struct Story {
     pub rows: Vec<Row>,
     pub calls: Vec<Call>,
     /// Each life of a process id, oldest first: the system uses an id again.
     lives: HashMap<u32, Vec<Life>>,
     commands: HashMap<u32, Vec<(u64, String)>>,
+    /// Of each call, what its programs are found by.
+    told: Vec<Told>,
+    /// The name of the folder the agent was started in.
+    folder: Option<String>,
 }
 
 impl Story {
     /// From the rows of one or more files (a recording and the calls its hooks wrote).
     pub fn new(mut rows: Vec<Row>) -> Self {
         rows.sort_by_key(|r| r.t);
+        // The hook that told of the answer to each call.
+        let mut answers: Vec<Option<u32>> = vec![];
         let mut s = Self {
             rows: vec![],
             calls: vec![],
             lives: HashMap::new(),
             commands: HashMap::new(),
+            told: vec![],
+            folder: None,
         };
         for r in &rows {
+            if let Act::Recording { folder, .. } = &r.act {
+                let folder = slashes(folder);
+                let name = folder.trim_end_matches('/').rsplit('/').next();
+                s.folder = name.filter(|n| !n.is_empty()).map(str::to_owned);
+            }
             match &r.act {
                 Act::Start { child } => s.born(*child, r.t, Some(r.pid), None),
                 Act::PickedUp {
@@ -158,7 +225,8 @@ impl Story {
                         asks: asks.clone(),
                         ok: None,
                         pid: r.pid,
-                    })
+                    });
+                    answers.push(None);
                 }
                 Act::Answer {
                     agent,
@@ -169,7 +237,7 @@ impl Story {
                     ..
                 } => {
                     // By its id when the agent gives one, else the oldest open call of that tool.
-                    let open = s.calls.iter_mut().find(|c| {
+                    let open = s.calls.iter_mut().zip(&mut answers).find(|(c, _)| {
                         c.until.is_none()
                             && c.agent == *agent
                             && c.session == *session
@@ -179,8 +247,8 @@ impl Story {
                                 c.id == *id
                             }
                     });
-                    if let Some(c) = open {
-                        (c.until, c.ok) = (Some(r.t), *ok);
+                    if let Some((c, answer)) = open {
+                        (c.until, c.ok, *answer) = (Some(r.t), *ok, Some(r.pid));
                     }
                 }
                 _ => {}
@@ -200,9 +268,27 @@ impl Story {
             }
         }
         s.rows = rows;
+        s.told = s
+            .calls
+            .iter()
+            .zip(answers)
+            .map(|(c, answer)| {
+                let words = c.asks.iter().filter(|a| !a.starts_with('('));
+                let words = words.map(|a| unquoted(a.trim().trim_end_matches('…')));
+                let (agent, from) = s.hook(c.pid, c.t);
+                let began = |u| answer.map(|p| s.hook(p, u).1).filter(|b| *b > from);
+                let until = c.until.map(|u| began(u).unwrap_or(u));
+                Told {
+                    agent,
+                    words: words.filter(|a| a.len() > 1).collect(),
+                    from,
+                    until,
+                }
+            })
+            .collect();
         for i in 0..s.calls.len() {
             if s.calls[i].ok.is_none() && s.calls[i].until.is_some() {
-                s.calls[i].ok = s.ended(&s.calls[i]);
+                s.calls[i].ok = s.ended(i);
             }
         }
         s
@@ -232,13 +318,41 @@ impl Story {
     }
 
     /// The programs above a process, and the call they come from.
+    ///
+    /// The program that the agent itself started decides: its words are the ones of the call. What is below it is the
+    /// work of that call, also when it looks like another one that runs at the same time.
     pub fn above(&self, pid: u32, t: u64) -> (Vec<Step>, Option<(&Call, Tie)>) {
         let (mut steps, mut seen, mut now): (Vec<Step>, _, _) =
             (vec![], HashSet::new(), Some((pid, t)));
+        // The commands since the last agent: when, how many steps there were with it, and what.
+        let mut below: Vec<(u64, usize, &str)> = vec![];
+        let mut began = t;
         let mut by_time = None;
         while let Some((p, t)) = now {
             if !seen.insert(p) {
                 break;
+            }
+            if self.told.iter().any(|c| c.agent == Some(p)) {
+                if !below.is_empty() {
+                    match self.asked(&below, Some(p)) {
+                        Some((n, Some(c))) => {
+                            steps.truncate(n);
+                            return (steps, Some((c, Tie::Words)));
+                        }
+                        // Two calls with the same words at the same time.
+                        Some((_, None)) => return (steps, None),
+                        None => {}
+                    }
+                    if by_time.is_none() {
+                        let running =
+                            |i: &usize| self.told[*i].agent == Some(p) && self.told[*i].runs(began);
+                        let running: Vec<_> = (0..self.calls.len()).filter(running).collect();
+                        if let [i] = running[..] {
+                            by_time = Some((steps.len(), &self.calls[i]));
+                        }
+                    }
+                }
+                below.clear();
             }
             let life = self.life(p, t);
             for (at, command) in self.ran(p, t) {
@@ -249,30 +363,14 @@ impl Story {
                         through: life.and_then(|l| l.through.clone()),
                     });
                 }
-                if let Some(c) = self.said(command, *at) {
-                    return (steps, Some((c, Tie::Words)));
-                }
+                below.push((*at, steps.len(), command));
             }
-            // A program that itself is an agent's hook or the agent: only its children are the call's.
-            if let Some(l) = life
-                && let Some(parent) = l.parent
-                && by_time.is_none()
-                && self.calls.iter().any(|c| self.agent_of(c) == Some(parent))
-            {
-                let running: Vec<&Call> = self
-                    .calls
-                    .iter()
-                    .filter(|c| {
-                        self.agent_of(c) == Some(parent)
-                            && c.t <= l.from
-                            && c.until.is_none_or(|u| l.from <= u)
-                    })
-                    .collect();
-                if let [c] = running[..] {
-                    by_time = Some((steps.len(), c));
-                }
-            }
+            began = life.map_or(t, |l| l.from);
             now = life.and_then(|l| l.parent.map(|p| (p, l.from.max(1))));
+        }
+        if let Some((n, Some(c))) = self.asked(&below, None) {
+            steps.truncate(n);
+            return (steps, Some((c, Tie::Words)));
         }
         match by_time {
             Some((n, c)) => {
@@ -283,51 +381,106 @@ impl Story {
         }
     }
 
+    /// The first of these commands, from the agent down, that has the words of a call, with that call when it is only one.
+    fn asked(
+        &self,
+        below: &[(u64, usize, &str)],
+        by: Option<u32>,
+    ) -> Option<(usize, Option<&Call>)> {
+        below.iter().rev().find_map(|(at, n, command)| {
+            let command = unquoted(command);
+            // `npm test -- --watch` has the words of `npm test` too: the call with the most words is meant.
+            let fits = |i: usize| {
+                let words = self.told[i].words.iter();
+                let has = words.filter(|w| has_words(&command, w)).map(String::len);
+                has.max().unwrap_or(0)
+            };
+            self.only(by, *at, fits).map(|c| (*n, c))
+        })
+    }
+
+    /// The call of this agent that ran at this time and fits best. `Some(None)` when several fit as well.
+    fn only(
+        &self,
+        by: Option<u32>,
+        at: u64,
+        fits: impl Fn(usize) -> usize,
+    ) -> Option<Option<&Call>> {
+        let running = |i: &usize| self.told[*i].agent == by && self.told[*i].runs(at);
+        let all: Vec<(usize, usize)> = (0..self.calls.len())
+            .filter(running)
+            .map(|i| (fits(i), i))
+            .filter(|f| f.0 > 0)
+            .collect();
+        let best = all.iter().map(|f| f.0).max()?;
+        let mut all: Vec<&Call> = all
+            .iter()
+            .filter(|f| f.0 == best)
+            .map(|f| &self.calls[f.1])
+            .collect();
+        // Whether one without an answer still ran is not known. One with an answer did.
+        if all.iter().any(|c| c.until.is_some()) {
+            all.retain(|c| c.until.is_some());
+        } else if let Some(last) = all.iter().map(|c| c.t).max() {
+            all.retain(|c| c.t == last);
+        }
+        Some(if let [c] = all[..] { Some(c) } else { None })
+    }
+
     /// The programs above what a row says, and the call it comes from.
     fn behind(&self, r: &Row) -> (Vec<Step>, Option<(&Call, Tie)>) {
         let (steps, call) = self.above(r.pid, r.t);
-        let call = call.or_else(|| Some((self.named(r)?, Tie::Words)));
+        let call = match call {
+            Some((_, Tie::Words)) => call,
+            _ => self.named(r).or(call),
+        };
         (steps, call)
     }
 
     /// The call that asked for this file, when the agent itself touches it, as the tools that edit files do.
-    fn named(&self, r: &Row) -> Option<&Call> {
+    fn named(&self, r: &Row) -> Option<(&Call, Tie)> {
         let path = slashes(r.act.path()?);
-        self.calls.iter().rev().find(|c| {
-            c.t <= r.t
-                && c.until.is_none_or(|u| r.t <= u)
-                && self.agent_of(c) == Some(r.pid)
-                && c.asks.iter().any(|a| {
-                    // A patch says what it does with a file before its name.
-                    let a = a.trim();
-                    let a = ["Add File: ", "Update File: ", "Delete File: ", "Move to: "]
-                        .iter()
-                        .find_map(|p| a.strip_prefix(p))
-                        .unwrap_or(a);
-                    let a = slashes(a);
-                    let a = a.strip_prefix("./").unwrap_or(&a);
-                    // Many write a file under a longer name first, to never leave half of one.
-                    let other_name = |p: &str| p.is_empty() || p.starts_with('.');
-                    let from_the_top = a.starts_with('/') || a.get(1..3) == Some(":/");
-                    (from_the_top && path.strip_prefix(a).is_some_and(other_name))
-                        || path == a
-                        || (a.len() > 1 && path.strip_suffix(a).is_some_and(|p| p.ends_with('/')))
-                })
-        })
+        // 2 for this very file, 1 for one of this name in another folder than the project's.
+        let fits = |i: usize| {
+            let one = |a: &String| {
+                // A patch says what it does with a file before its name.
+                let a = a.trim();
+                let a = ["Add File: ", "Update File: ", "Delete File: ", "Move to: "]
+                    .iter()
+                    .find_map(|p| a.strip_prefix(p))
+                    .unwrap_or(a);
+                let a = slashes(a);
+                let a = a.strip_prefix("./").unwrap_or(&a);
+                // Many write a file under a longer name first, to never leave half of one.
+                let other_name = |p: &str| p.is_empty() || p.starts_with('.');
+                if a.starts_with('/') || a.get(1..3) == Some(":/") {
+                    return 2 * usize::from(path.strip_prefix(a).is_some_and(other_name));
+                }
+                let Some(above) = path.strip_suffix(a).filter(|_| a.len() > 1) else {
+                    return 0;
+                };
+                match (above.strip_suffix('/'), &self.folder) {
+                    _ if above.is_empty() => 2,
+                    (Some(above), Some(f)) if above.rsplit('/').next() != Some(f) => 1,
+                    (Some(_), _) => 2,
+                    (None, _) => 0,
+                }
+            };
+            self.calls[i].asks.iter().map(one).max().unwrap_or(0)
+        };
+        let c = self.only(Some(r.pid), r.t, fits)??;
+        let i = self.calls.iter().position(|x| std::ptr::eq(x, c))?;
+        Some((c, if fits(i) == 2 { Tie::Words } else { Tie::Time }))
     }
 
     /// How the program of a call ended, for agents that do not say whether it worked.
-    fn ended(&self, c: &Call) -> Option<bool> {
-        let mine = |pid: &u32, at: u64| {
-            self.ran(*pid, at)
-                .any(|(t, command)| *t >= c.t && self.said(command, *t) == Some(c))
-        };
+    fn ended(&self, i: usize) -> Option<bool> {
+        let c = &self.calls[i];
         // The first one is the shell the agent started, and it ends as the command does.
         let first = self.rows.iter().find(|r| {
-            r.t >= c.t
-                && c.until.is_none_or(|u| r.t <= u)
+            self.told[i].runs(r.t)
                 && matches!(r.act, Act::Args { .. })
-                && mine(&r.pid, r.t)
+                && matches!(self.above(r.pid, r.t).1, Some((x, Tie::Words)) if std::ptr::eq(x, c))
         })?;
         self.rows.iter().find_map(|r| match r.act {
             Act::End { code, signal } if r.pid == first.pid && r.t >= first.t => {
@@ -337,31 +490,30 @@ impl Story {
         })
     }
 
-    /// The agent's process: the nearest program above the hook that is not a shell or the script that runs the hook.
-    fn agent_of(&self, c: &Call) -> Option<u32> {
-        let mut p = self.life(c.pid, c.t)?.parent?;
-        for _ in 0..4 {
+    /// The agent of a hook, which is the nearest program above it that is not a shell or the script that runs the hook,
+    /// and when the agent started that.
+    fn hook(&self, pid: u32, t: u64) -> (Option<u32>, u64) {
+        let (mut p, mut from) = (pid, t);
+        for _ in 0..5 {
+            let Some(life) = self.life(p, t) else {
+                return (None, t);
+            };
+            if life.from > 0 {
+                from = life.from;
+            }
+            let Some(above) = life.parent else {
+                return (None, t);
+            };
+            p = above;
             let shell = self
-                .ran(p, c.t)
+                .ran(p, t)
                 .next()
                 .is_some_and(|(_, cmd)| is_shell(cmd) || is_hook_script(cmd));
             if !shell {
                 break;
             }
-            p = self.life(p, c.t)?.parent?;
         }
-        Some(p)
-    }
-
-    /// The latest call whose command is part of this command line.
-    fn said(&self, command: &str, at: u64) -> Option<&Call> {
-        self.calls.iter().rev().find(|c| {
-            c.t <= at
-                && c.until.is_none_or(|u| at <= u)
-                && c.asks
-                    .iter()
-                    .any(|a| a.len() > 1 && !a.starts_with('(') && command.contains(a.trim()))
-        })
+        (Some(p), from)
     }
 
     /// Why a file is the way it is: every time something changed it, the last first.
@@ -389,13 +541,21 @@ impl Story {
     }
 
     /// Every call with what it did, in order. Rows that belong to no call are the agent's own work.
-    pub fn by_call(&self) -> Vec<(&Call, Vec<&Row>)> {
-        let mut out: Vec<(&Call, Vec<&Row>)> = self.calls.iter().map(|c| (c, vec![])).collect();
+    pub fn by_call(&self) -> Vec<Did<'_>> {
+        let new = |call| Did {
+            call,
+            rows: vec![],
+            meanwhile: vec![],
+        };
+        let mut out: Vec<Did> = self.calls.iter().map(new).collect();
         for r in &self.rows {
-            if let Some((c, _)) = self.of(r)
-                && let Some(o) = out.iter_mut().find(|o| std::ptr::eq(o.0, c))
+            if let Some((c, tie)) = self.of(r)
+                && let Some(o) = out.iter_mut().find(|o| std::ptr::eq(o.call, c))
             {
-                o.1.push(r);
+                match tie {
+                    Tie::Words => o.rows.push(r),
+                    Tie::Time => o.meanwhile.push(r),
+                }
             }
         }
         out
@@ -429,7 +589,7 @@ impl Story {
             let Some((kind, object)) = worth_a_look(&r.act, home, project) else {
                 continue;
             };
-            let call = self.of(r).map(|c| c.0);
+            let (call, tie) = self.of(r).unzip();
             // Said or not, a secret that left is worth a look.
             let always = matches!(r.act, Act::Content { .. });
             // With hooks, what is of no call is the agent's own work: its settings, its model.
@@ -459,6 +619,7 @@ impl Story {
                 object,
                 by,
                 call,
+                tie,
             });
         }
         out
@@ -513,7 +674,7 @@ const AGENT_SETTINGS: &[&str] = &[
     "GEMINI.md",
 ];
 
-fn agent_folder(path: &str) -> bool {
+pub(crate) fn agent_folder(path: &str) -> bool {
     AGENT_FOLDERS.iter().any(|f| {
         path.find(f)
             .is_some_and(|i| matches!(path.as_bytes().get(i + f.len()), None | Some(b'/' | b'.')))
@@ -559,6 +720,10 @@ pub(crate) const CREDENTIALS: &[&str] = &[
 /// An agent's own sign-in, and who may have it.
 const OWN: &[(&str, &[&str])] = &[
     ("/.claude/", &["anthropic.com", "claude.ai", "claude.com"]),
+    (
+        "/.claude.json",
+        &["anthropic.com", "claude.ai", "claude.com"],
+    ),
     ("/.codex/", &["openai.com", "chatgpt.com"]),
     ("/.gemini/", &["googleapis.com", "google.com"]),
     ("/.copilot/", &["github.com", "githubcopilot.com"]),
@@ -767,7 +932,7 @@ mod tests {
         let of: Vec<_> = story
             .by_call()
             .iter()
-            .map(|(c, r)| (c.id.clone(), r.len()))
+            .map(|d| (d.call.id.clone(), d.rows.len()))
             .collect();
         assert_eq!(of, [(s("1"), 1)]);
     }
@@ -905,7 +1070,7 @@ mod tests {
                 r(4, 10, Act::Create { path: s(path) }),
                 r(5, 10, answer("1")),
             ]);
-            assert_eq!(st.by_call()[0].1.len(), 1, "{ask} {path}");
+            assert_eq!(st.by_call()[0].rows.len(), 1, "{ask} {path}");
         }
     }
 
@@ -1075,6 +1240,114 @@ mod tests {
         assert_eq!(Story::new(rows).why("/x")[0].call, None);
     }
 
+    /// What calls 1 and 2, which run at once, did: `cmd` is what the agent starts for the one or the other.
+    fn at_once(first: &str, second: &str, cmd: &str) -> Option<(String, Tie)> {
+        let st = Story::new(vec![
+            r(1, 10, args("codex exec")),
+            r(2, 10, Act::Start { child: 11 }),
+            r(3, 11, call("1", first)),
+            r(3, 10, Act::Start { child: 12 }),
+            r(4, 12, call("2", second)),
+            r(5, 10, Act::Start { child: 13 }),
+            r(6, 13, args(cmd)),
+            r(7, 13, Act::Start { child: 14 }),
+            // Below the one call, a program that looks like the other call.
+            r(8, 14, args("git status")),
+            r(9, 14, Act::Create { path: s("/x") }),
+            r(10, 10, answer("1")),
+            r(11, 10, answer("2")),
+        ]);
+        st.why("/x")[0].call.map(|(c, tie)| (c.id.clone(), tie))
+    }
+
+    #[test]
+    fn the_program_the_agent_started_says_which_of_two_calls_it_is() {
+        let words = |id| Some((s(id), Tie::Words));
+        for (first, second, cmd, is) in [
+            ("npm test", "git status", "bash -c npm test", words("1")),
+            // Whole words only, and the call with the most of them.
+            ("ls", "npm run tools", "bash -c npm run tools", words("2")),
+            (
+                "npm test",
+                "npm test -- -w",
+                "bash -c npm test -- -w",
+                words("2"),
+            ),
+            ("npm test", "npm test -- -w", "bash -c npm test", words("1")),
+            // However a shell needed it quoted.
+            (
+                "echo 'a b' \"c\"",
+                "pwd",
+                r#"bash -c echo '\''a b'\'' "c""#,
+                words("1"),
+            ),
+            // Nobody can tell, so nothing is said.
+            ("make", "make", "bash -c make", None),
+            ("aa bb", "cc dd", "make", None),
+        ] {
+            assert_eq!(at_once(first, second, cmd), is, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_starts_while_its_hook_still_writes_belongs_to_the_call() {
+        let mut rows = vec![
+            r(1, 5, args("agent")),
+            r(10, 5, Act::Start { child: 6 }),
+            r(11, 6, args("locksmith-agent-audit hook x PreToolUse")),
+            r(12, 5, Act::Start { child: 7 }),
+            r(13, 7, args("npm test")),
+            r(20, 6, call("1", "npm test")),
+            r(30, 5, Act::Start { child: 8 }),
+            r(31, 8, args("locksmith-agent-audit hook x PostToolUse")),
+            // The agent does the same by itself, before the answer is written down.
+            r(32, 5, Act::Start { child: 9 }),
+            r(33, 9, args("npm test")),
+            r(40, 8, answer("1")),
+        ];
+        rows.iter_mut().for_each(|r| r.ppid = 5);
+        let s = Story::new(rows);
+        let tie = |pid, t| s.above(pid, t).1.map(|(_, tie)| tie);
+        assert_eq!((tie(7, 13), tie(9, 33)), (Some(Tie::Words), None));
+    }
+
+    #[test]
+    fn a_file_of_the_same_name_elsewhere_is_only_a_guess() {
+        let read = |t, p: &str| r(t, 10, Act::Read { path: s(p) });
+        let st = Story::new(vec![
+            r(
+                1,
+                10,
+                Act::Recording {
+                    agent: s("Codex"),
+                    platform: s("linux"),
+                    version: s("0"),
+                    folder: s("/w/shop"),
+                    user: s("a"),
+                },
+            ),
+            r(1, 10, args("codex exec")),
+            r(2, 10, Act::Start { child: 11 }),
+            r(3, 11, call("1", "README.md")),
+            read(4, "/w/shop/README.md"),
+            read(5, "/w/shop/node_modules/x/README.md"),
+            r(6, 10, answer("1")),
+        ]);
+        let did = st.by_call();
+        assert_eq!((did[0].rows.len(), did[0].meanwhile.len()), (1, 1));
+    }
+
+    #[test]
+    fn the_order_in_which_the_rows_arrive_changes_nothing() {
+        let story = |rows| serde_json::to_string(&Story::new(rows).by_call()).unwrap();
+        let (mut rows, right) = (run(), story(run()));
+        for _ in 0..rows.len() {
+            rows.rotate_left(5);
+            rows.swap(0, 7);
+            assert_eq!(story(rows.clone()), right);
+        }
+    }
+
     #[test]
     fn a_program_that_picked_up_the_agents_file_leads_back_through_it() {
         let mut rows = run();
@@ -1148,7 +1421,7 @@ mod tests {
     fn a_story_by_call_has_its_rows() {
         let st = Story::new(run());
         let c = st.by_call();
-        assert_eq!((c.len(), c[0].1.len()), (1, 7));
+        assert_eq!((c.len(), c[0].rows.len()), (1, 7));
     }
 
     #[test]

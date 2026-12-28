@@ -60,7 +60,42 @@ pub struct Contents {
 /// Files with secrets in them. Their values are never shown, whatever they look like.
 pub fn holds_secrets(path: &str) -> bool {
     let p = path.replace('\\', "/");
-    ls_secret_files::find(&p).is_some() || crate::story::CREDENTIALS.iter().any(|x| p.contains(x))
+    ls_secret_files::find(&p).is_some()
+        || crate::story::CREDENTIALS.iter().any(|x| p.contains(x))
+        || named_as_secret(&p)
+}
+
+/// A file that is called `.oauth_token`, `api-key` or `password.txt` is one, whatever wrote it. Code that is about them
+/// (`tokens.css`, `auth_token.py`) has an ending of its own.
+fn named_as_secret(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    let (stem, ending) = match name.rsplit_once('.') {
+        // `.token` has no ending.
+        Some((stem, ending)) if !stem.is_empty() => (stem, ending),
+        _ => (name.trim_start_matches('.'), ""),
+    };
+    let word = |w: &str| {
+        stem.strip_suffix(w)
+            .is_some_and(|before| before.is_empty() || before.ends_with(['.', '_', '-', ' ']))
+    };
+    // The colors and sizes of a design are kept in `tokens.json`.
+    matches!(ending, "" | "txt" | "json" | "jwt")
+        && name != "tokens.json"
+        && [
+            "token",
+            "tokens",
+            "apikey",
+            "api_key",
+            "api-key",
+            "secret",
+            "secrets",
+            "password",
+            "passwords",
+            "credential",
+            "credentials",
+        ]
+        .iter()
+        .any(|w| word(w))
 }
 
 /// Secrets in the folders of the system: a program can hide its environment and passwords nowhere better than there.
@@ -569,7 +604,9 @@ impl Contents {
             Zeroizing::new(out)
         } else {
             let clean = self.clean.text(&whole);
-            if clean.contains(GONE) {
+            // An agent's own history repeats what it saw elsewhere: a secret does not come from there.
+            let origin = !crate::story::agent_folder(&path.replace('\\', "/"));
+            if origin && clean.contains(GONE) {
                 // What the rules took out is what is worth knowing again.
                 fn split(s: &str) -> HashSet<&str> {
                     s.split(|c: char| c.is_whitespace() || "\"'`,;=<>()".contains(c))
@@ -592,6 +629,7 @@ impl Contents {
             bytes: size,
             text: cut(&self.cleaned(&text)),
             holds: vec![],
+            later: false,
         })
     }
 
@@ -603,7 +641,16 @@ impl Contents {
         self.ready();
         let found = self.in_text(&raw);
         wipe(raw);
-        let said = Zeroizing::new(model::told(bytes).unwrap_or_else(|| readable(bytes)));
+        let said = Zeroizing::new(model::told(bytes).unwrap_or_else(|| {
+            let said = readable(bytes);
+            // Letters are found by chance in what is packed or encrypted, and say nothing. A protocol begins with some.
+            let begins = bytes.iter().take(6).all(|b| (0x20..0x7f).contains(b));
+            if begins || said.len() * 10 >= bytes.len() {
+                said
+            } else {
+                String::new()
+            }
+        }));
         let mut holds: Vec<String> = found
             .iter()
             .map(|i| self.secrets[*i].from.clone())
@@ -616,6 +663,7 @@ impl Contents {
             bytes: size,
             text: cut(&self.cleaned(&said)),
             holds,
+            later: false,
         }
     }
 }
@@ -1019,5 +1067,72 @@ mod tests {
         let cert = "-----BEGIN CERTIFICATE-----\nAbCdEf0123456789AbCdEf01234567\n-----END CERTIFICATE-----\n";
         c.file("read", "/p/ca.pem", cert.as_bytes(), 9);
         assert!(c.secrets.is_empty());
+    }
+
+    #[test]
+    fn a_file_that_is_called_a_secret_shows_nothing_of_it_whatever_it_looks_like() {
+        let odd = "correct-horse-battery-staple";
+        for name in [
+            ".oauth_token",
+            ".session_ingress_token",
+            "token",
+            "api-key",
+            "password.txt",
+            "My Password.txt",
+            "access_token.json",
+            ".token",
+        ] {
+            let mut c = Contents::default();
+            let text = if name.ends_with("json") {
+                format!(r#"{{"value":"{odd}"}}"#)
+            } else {
+                odd.to_owned()
+            };
+            let (shown, _) = parts(c.file("read", &format!("/h/x/{name}"), text.as_bytes(), 9));
+            assert!(
+                shown.contains(GONE) && !shown.contains("horse"),
+                "{name}: {shown}"
+            );
+        }
+        for name in [
+            "tokens.css",
+            "auth_token.py",
+            "tokens.json",
+            "tokenizer.txt",
+            "secrets.md",
+        ] {
+            let mut c = Contents::default();
+            let (shown, _) = parts(c.file("read", &format!("/h/x/{name}"), b"about words", 9));
+            assert_eq!(shown, "about words", "{name}");
+        }
+    }
+
+    #[test]
+    fn letters_found_by_chance_in_a_packed_download_are_not_told() {
+        let mut packed = vec![0xf3u8; 4000];
+        packed[1000..1007].copy_from_slice(b"9#x:Lq2");
+        let mut c = Contents::default();
+        let told = |c: &mut Contents, b: &[u8]| parts(Some(c.wire("received", "a:1", b, 9))).0;
+        assert_eq!(told(&mut c, &packed), "");
+        // The beginning of an answer whose body is packed says what it is.
+        let mut answer = b"HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\n\r\n".to_vec();
+        answer.extend(packed);
+        assert!(told(&mut c, &answer).contains("content-encoding: gzip"));
+    }
+
+    #[test]
+    fn an_agents_own_history_is_not_where_a_secret_comes_from() {
+        let key = format!("{}_{}", "ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
+        let line = format!("use {key} here");
+        for (file, from) in [
+            ("/h/.claude/projects/p/1.jsonl", vec![]),
+            ("/p/notes.md", vec!["/p/notes.md"]),
+        ] {
+            let mut c = Contents::default();
+            let (shown, _) = parts(c.file("read", file, line.as_bytes(), 9));
+            let (sent, holds) = parts(Some(c.wire("sent", "a:1", line.as_bytes(), 9)));
+            assert!(!shown.contains(&key) && !sent.contains(&key));
+            assert_eq!(holds, from);
+        }
     }
 }

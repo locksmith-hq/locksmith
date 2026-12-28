@@ -48,6 +48,10 @@ pub enum Act {
     Args {
         args: Vec<String>,
     },
+    /// The agent started this program for this tool call: it said so in the program's environment.
+    ForCall {
+        id: String,
+    },
     End {
         code: i64,
         #[serde(default)]
@@ -133,7 +137,8 @@ pub enum Act {
         /// The files whose secrets were in what was sent.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         holds: Vec<String>,
-        /// The file was changed again before the recorder could look at it: this is its text after that.
+        /// The file was changed again before the recorder could look at it, or so close to it that this may be its text
+        /// after that.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         later: bool,
     },

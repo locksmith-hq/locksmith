@@ -360,6 +360,7 @@ pub fn show(place: &Place, file: Option<&str>, as_data: bool) -> Result<(), Fail
     for Did {
         call: c,
         rows,
+        by_id,
         meanwhile,
     } in calls
     {
@@ -368,8 +369,9 @@ pub fn show(place: &Place, file: Option<&str>, as_data: bool) -> Result<(), Fail
             Some(false) => "failed",
             None => "",
         };
+        let by = if by_id > 0 { "  (tied by its id)" } else { "" };
         println!(
-            "\n{}  {} {}: {}  {ok}",
+            "\n{}  {} {}: {}  {ok}{by}",
             clock(c.t),
             plain(&c.agent),
             plain(&c.tool),
@@ -417,11 +419,14 @@ pub fn why(place: &Place, text: &str, file: Option<&str>, as_data: bool) -> Resu
                     plain(&c.tool),
                     short(&c.asks.join(" "))
                 );
-                if tie == Tie::Time {
-                    println!(
-                        "                (a guess: it was the only tool call running at that moment)"
-                    );
-                }
+                println!(
+                    "                ({})",
+                    match tie {
+                        Tie::Id => "proven: the program was started with the id of this call",
+                        Tie::Words => "proven: this call has the same command or names this file",
+                        Tie::Time => "a guess: it was the only tool call running at that moment",
+                    }
+                );
             }
             None => println!("   no tool call explains this"),
         }

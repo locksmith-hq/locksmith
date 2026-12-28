@@ -26,6 +26,8 @@ pub struct Call {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tie {
+    /// Proven: the agent gave the program it started the id of the call.
+    Id,
     /// Proven: the agent started a program with the words of this one call, or touched the file this one call names.
     Words,
     /// It happened while only that one call was running. A guess, and shown as one: agents also do work of their own.
@@ -36,8 +38,10 @@ pub enum Tie {
 #[derive(Debug, Serialize)]
 pub struct Did<'a> {
     pub call: &'a Call,
-    /// What it did, as [`Tie::Words`] proves.
+    /// What it did, as [`Tie::Id`] or [`Tie::Words`] proves.
     pub rows: Vec<&'a Row>,
+    /// How many of these rows have the call's id as their proof.
+    pub by_id: usize,
     /// What happened while it ran and may be the agent's own work.
     pub meanwhile: Vec<&'a Row>,
 }
@@ -159,6 +163,8 @@ pub struct Story {
     /// Each life of a process id, oldest first: the system uses an id again.
     lives: HashMap<u32, Vec<Life>>,
     commands: HashMap<u32, Vec<(u64, String)>>,
+    /// The call a program was started for, as it was told.
+    ids: HashMap<u32, Vec<(u64, String)>>,
     /// Of each call, what its programs are found by.
     told: Vec<Told>,
     /// The name of the folder the agent was started in.
@@ -176,6 +182,7 @@ impl Story {
             calls: vec![],
             lives: HashMap::new(),
             commands: HashMap::new(),
+            ids: HashMap::new(),
             told: vec![],
             folder: None,
         };
@@ -199,6 +206,9 @@ impl Story {
                         .entry(r.pid)
                         .or_default()
                         .push((r.t, program.clone()));
+                }
+                Act::ForCall { id } => {
+                    s.ids.entry(r.pid).or_default().push((r.t, id.clone()));
                 }
                 Act::Args { args } => s
                     .commands
@@ -326,6 +336,8 @@ impl Story {
             (vec![], HashSet::new(), Some((pid, t)));
         // The commands since the last agent: when, how many steps there were with it, and what.
         let mut below: Vec<(u64, usize, &str)> = vec![];
+        // The program just below, and until when it is looked at.
+        let mut under: Option<(u32, u64)> = None;
         let mut began = t;
         let mut by_time = None;
         while let Some((p, t)) = now {
@@ -333,6 +345,13 @@ impl Story {
                 break;
             }
             if self.told.iter().any(|c| c.agent == Some(p)) {
+                // What the agent itself started. A program further down has the id too, or could make one up.
+                if let Some(c) = under.and_then(|(child, t)| self.given(child, t, p)) {
+                    if let Some(first) = below.last() {
+                        steps.truncate(first.1);
+                    }
+                    return (steps, Some((c, Tie::Id)));
+                }
                 if !below.is_empty() {
                     match self.asked(&below, Some(p)) {
                         Some((n, Some(c))) => {
@@ -365,6 +384,7 @@ impl Story {
                 }
                 below.push((*at, steps.len(), command));
             }
+            under = Some((p, t));
             began = life.map_or(t, |l| l.from);
             now = life.and_then(|l| l.parent.map(|p| (p, l.from.max(1))));
         }
@@ -379,6 +399,19 @@ impl Story {
             }
             None => (steps, None),
         }
+    }
+
+    /// The call of this agent whose id the program was started with.
+    fn given(&self, pid: u32, t: u64, agent: u32) -> Option<&Call> {
+        let from = self.life(pid, t).map_or(0, |l| l.from);
+        let all = self.ids.get(&pid)?.iter();
+        // The row comes right after the program's start, so one that is a little later is still this one's.
+        let (_, id) = all
+            .rev()
+            .find(|i| i.0 >= from && i.0 <= t.max(from + 1_000_000_000))?;
+        let i = (0..self.calls.len())
+            .find(|i| self.calls[*i].id == *id && self.told[*i].agent == Some(agent))?;
+        Some(&self.calls[i])
     }
 
     /// The first of these commands, from the agent down, that has the words of a call, with that call when it is only one.
@@ -431,7 +464,7 @@ impl Story {
     fn behind(&self, r: &Row) -> (Vec<Step>, Option<(&Call, Tie)>) {
         let (steps, call) = self.above(r.pid, r.t);
         let call = match call {
-            Some((_, Tie::Words)) => call,
+            Some((_, Tie::Id | Tie::Words)) => call,
             _ => self.named(r).or(call),
         };
         (steps, call)
@@ -480,7 +513,7 @@ impl Story {
         let first = self.rows.iter().find(|r| {
             self.told[i].runs(r.t)
                 && matches!(r.act, Act::Args { .. })
-                && matches!(self.above(r.pid, r.t).1, Some((x, Tie::Words)) if std::ptr::eq(x, c))
+                && matches!(self.above(r.pid, r.t).1, Some((x, Tie::Id | Tie::Words)) if std::ptr::eq(x, c))
         })?;
         self.rows.iter().find_map(|r| match r.act {
             Act::End { code, signal } if r.pid == first.pid && r.t >= first.t => {
@@ -545,6 +578,7 @@ impl Story {
         let new = |call| Did {
             call,
             rows: vec![],
+            by_id: 0,
             meanwhile: vec![],
         };
         let mut out: Vec<Did> = self.calls.iter().map(new).collect();
@@ -553,7 +587,10 @@ impl Story {
                 && let Some(o) = out.iter_mut().find(|o| std::ptr::eq(o.call, c))
             {
                 match tie {
-                    Tie::Words => o.rows.push(r),
+                    Tie::Id | Tie::Words => {
+                        o.by_id += usize::from(tie == Tie::Id);
+                        o.rows.push(r);
+                    }
                     Tie::Time => o.meanwhile.push(r),
                 }
             }
@@ -1309,6 +1346,43 @@ mod tests {
         let s = Story::new(rows);
         let tie = |pid, t| s.above(pid, t).1.map(|(_, tie)| tie);
         assert_eq!((tie(7, 13), tie(9, 33)), (Some(Tie::Words), None));
+    }
+
+    #[test]
+    fn the_id_says_which_of_two_calls_with_the_same_words_it_is() {
+        let id = |x: &str| Act::ForCall { id: s(x) };
+        let start = |child| Act::Start { child };
+        let mut rows = vec![
+            r(1, 5, args("codex")),
+            r(2, 5, start(6)),
+            r(3, 6, args("locksmith-agent-audit hook codex PreToolUse")),
+            r(4, 6, call("1", "make")),
+            r(5, 5, start(7)),
+            r(6, 7, args("locksmith-agent-audit hook codex PreToolUse")),
+            r(7, 7, call("2", "make")),
+            r(10, 5, start(8)),
+            r(11, 8, args("sh -c make")),
+            r(11, 8, id("2")),
+            r(12, 5, start(9)),
+            r(13, 9, args("sh -c make")),
+            r(13, 9, id("1")),
+            // Below, a program that says it is for another call, and one with an id that no call has.
+            r(14, 9, start(10)),
+            r(15, 10, args("cc")),
+            r(15, 10, id("2")),
+            r(16, 10, Act::Delete { path: s("/a") }),
+            r(17, 5, start(11)),
+            r(18, 11, args("git gc")),
+            r(18, 11, id("3")),
+        ];
+        rows.iter_mut().for_each(|r| r.ppid = 5);
+        let st = Story::new(rows);
+        let tie = |pid, t| st.above(pid, t).1.map(|(c, tie)| (c.id.as_str(), tie));
+        assert_eq!(tie(8, 11), Some(("2", Tie::Id)));
+        assert_eq!(tie(9, 13), Some(("1", Tie::Id)));
+        assert_eq!(tie(10, 16), Some(("1", Tie::Id)));
+        assert_eq!(tie(11, 18), None);
+        assert_eq!(st.by_call()[0].by_id, 6);
     }
 
     #[test]

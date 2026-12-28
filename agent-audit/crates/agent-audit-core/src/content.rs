@@ -98,6 +98,13 @@ fn named_as_secret(path: &str) -> bool {
         .any(|w| word(w))
 }
 
+/// The certificates a computer trusts are in a file like the one of a private key, but everybody has them.
+fn only_public(path: &str, text: &str) -> bool {
+    [".pem", ".crt", ".cer"].iter().any(|e| path.ends_with(e))
+        && (text.contains("-----BEGIN CERTIFICATE") || text.contains("-----BEGIN PUBLIC KEY"))
+        && !text.contains("PRIVATE KEY")
+}
+
 /// Secrets in the folders of the system: a program can hide its environment and passwords nowhere better than there.
 pub(crate) fn telling(path: &str) -> bool {
     let low = path.replace('\\', "/").to_ascii_lowercase();
@@ -538,11 +545,15 @@ impl Contents {
             Zeroizing::new(self.json(&whole, path, most))
         } else if holds_secrets(path) {
             let mut out = String::new();
-            let first = self.secrets.len();
+            let most = if only_public(path, &whole) {
+                0
+            } else {
+                self.secrets.len() + OF_ONE_FILE
+            };
             // Between BEGIN and END of a key, and whether that is a public one.
             let mut key: Option<bool> = None;
             for l in whole.lines() {
-                if self.secrets.len() >= first + OF_ONE_FILE {
+                if self.secrets.len() >= most {
                     // Taken out below all the same, but not looked for elsewhere.
                     key = key.map(|_| true);
                 }
@@ -576,10 +587,10 @@ impl Contents {
                     _ if says_nothing(l) => out.push_str(l),
                     Some((k, v)) => {
                         let words = comment && v.contains(char::is_whitespace);
-                        if !words && self.secrets.len() < first + OF_ONE_FILE {
+                        if !words && self.secrets.len() < most {
                             self.learn_named(k, v, path);
                             if v.starts_with(['{', '[']) {
-                                self.json(v, path, first + OF_ONE_FILE);
+                                self.json(v, path, most);
                             }
                         }
                         if comment {
@@ -588,7 +599,7 @@ impl Contents {
                         let _ = write!(out, "{k} {}", if v.is_empty() { "" } else { GONE });
                     }
                     None => {
-                        if self.secrets.len() < first + OF_ONE_FILE {
+                        if self.secrets.len() < most {
                             for s in alone(path, if comment { said } else { l }) {
                                 self.learn(s, path);
                             }
@@ -1133,6 +1144,21 @@ mod tests {
             let (sent, holds) = parts(Some(c.wire("sent", "a:1", line.as_bytes(), 9)));
             assert!(!shown.contains(&key) && !sent.contains(&key));
             assert_eq!(holds, from);
+        }
+    }
+
+    #[test]
+    fn the_certificates_a_computer_trusts_are_no_secrets() {
+        let file = "### An Authority\n    Serial = made-up-serial-000111222333\nsha1/made-up-print-444555666777\n\
+                    -----BEGIN CERTIFICATE-----\nbWFkZS11cC1jZXJ0aWZpY2F0ZQ==\n-----END CERTIFICATE-----\n";
+        let sent = b"made-up-serial-000111222333 made-up-print-444555666777";
+        for (more, from) in [("", 0), ("-----BEGIN PRIVATE KEY-----\n", 1)] {
+            let mut c = Contents::default();
+            let text = format!("{file}{more}");
+            c.file("read", "/etc/ssl/cert.pem", text.as_bytes(), 9);
+            assert_eq!(c.found_in("/etc/ssl/cert.pem"), Some(from == 1));
+            let (_, holds) = parts(Some(c.wire("sent", "a:1", sent, 9)));
+            assert_eq!(holds.len(), from, "{more}");
         }
     }
 }

@@ -598,6 +598,10 @@ const tell = (event, about) => {
 };
 
 export const LocksmithAgentAudit = async () => ({
+  // The commands of a tool say which call they are for.
+  "shell.env": async (input, output) => {
+    if (input.callID) output.env.LOCKSMITH_TOOL_CALL_ID = input.callID;
+  },
   "tool.execute.before": async (input, output) => tell("tool.execute.before", { ...input, args: output.args }),
   "tool.execute.after": async (input, output) =>
     tell("tool.execute.after", { tool: input.tool, sessionID: input.sessionID, callID: input.callID, output: output.output, metadata: output.metadata }),

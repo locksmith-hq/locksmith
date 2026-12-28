@@ -44,13 +44,15 @@ pub enum Kind {
     Blind,
     /// A file that was not opened for reading, because the kernel refused.
     Refused,
+    /// A variable of a program that may say for which tool call it was started: `NAME=value`.
+    Id,
 }
-const KINDS: [Kind; 29] = {
+const KINDS: [Kind; 30] = {
     use Kind::*;
     [
         Fork, Exec, Args, Exit, OpenWrite, Read, Closed, Unlink, Rmdir, Mkdir, Link, Symlink, From,
         To, Renamed, Attr, Connect, Send, Listen, Bind, Mknod, Picked, Begin, Signal, Data, Dir,
-        Name, Blind, Refused,
+        Name, Blind, Refused, Id,
     ]
 };
 
@@ -426,6 +428,16 @@ impl Decoder {
                     a.3.extend(e.data);
                 }
                 return out;
+            }
+            Kind::Id => {
+                let text = String::from_utf8_lossy(e.data.strip_suffix(&[0]).unwrap_or(e.data));
+                match text
+                    .split_once('=')
+                    .and_then(|(k, v)| crate::hooks::call_id(k, v))
+                {
+                    Some(act) => act,
+                    None => return out,
+                }
             }
             Kind::Exit => {
                 self.read.retain(|k, _| k.0 != e.pid);

@@ -180,6 +180,7 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
             fix(session);
         }
         Act::Recording { folder, .. } => fix(folder),
+        Act::ForCall { id } => fix(id),
         Act::Start { .. }
         | Act::End { .. }
         | Act::Signal { .. }

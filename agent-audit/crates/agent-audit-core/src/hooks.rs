@@ -340,6 +340,15 @@ fn cut(s: &str) -> String {
     }
 }
 
+/// What a variable that an agent gives to the programs of its tools says about the call they are for. Codex names the call.
+/// Our plugin does that for `OpenCode`.
+pub fn call_id(name: &str, value: &str) -> Option<Act> {
+    let ours = matches!(name, "CODEX_TOOL_CALL_ID" | "LOCKSMITH_TOOL_CALL_ID");
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_-.:".contains(c);
+    (ours && !value.is_empty() && value.len() <= 200 && value.chars().all(plain))
+        .then(|| Act::ForCall { id: value.into() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,6 +617,24 @@ mod tests {
             for e in *events {
                 assert_eq!(read(agent, e, "{}").len(), 1, "{agent} {e}");
             }
+        }
+    }
+
+    #[test]
+    fn only_the_id_of_a_call_is_taken_from_an_environment() {
+        let id = |k: &str, v: &str| call_id(k, v);
+        let one = Some(Act::ForCall {
+            id: "call_1".into(),
+        });
+        assert_eq!(id("CODEX_TOOL_CALL_ID", "call_1"), one);
+        assert_eq!(id("LOCKSMITH_TOOL_CALL_ID", "call_1"), one);
+        for (k, v) in [
+            ("LOCKSMITH_TOKEN", "call_1"),
+            ("CODEX_TOOL_CALL_ID", ""),
+            ("CODEX_TOOL_CALL_ID", "a b"),
+            ("CODEX_TOOL_CALL_ID", &"a".repeat(201)),
+        ] {
+            assert_eq!(id(k, v), None, "{k}");
         }
     }
 }

@@ -26,7 +26,7 @@ char LICENSE[] SEC("license") = "GPL";
 // The kernel's own types, only the fields used here. Their places are filled in for the running kernel at load time.
 #pragma clang attribute push(__attribute__((preserve_access_index)), apply_to = record)
 struct mm_struct {
-  unsigned long arg_start, arg_end;
+  unsigned long arg_start, arg_end, env_start, env_end;
   struct file *exe_file;
 };
 typedef struct {
@@ -192,6 +192,7 @@ enum kind {
   K_NAME,
   K_BLIND,
   K_REFUSED,
+  K_ID,
 };
 
 #define S_IFMT 0170000
@@ -507,6 +508,45 @@ static __always_inline bool runs(struct dentry *d) {
   return false;
 }
 
+// The variables that say for which tool call an agent started a program begin with these eight letters.
+#define EIGHT(a, b, c, d, e, f, g, h)                                                                                  \
+  ((__u64)a | (__u64)b << 8 | (__u64)c << 16 | (__u64)d << 24 | (__u64)e << 32 | (__u64)f << 40 | (__u64)g << 48 |    \
+   (__u64)h << 56)
+struct walk {
+  unsigned long at, end;
+  __u32 root;
+  bool inside;
+};
+static long variable(__u32 i, struct walk *w) {
+  __u32 k = 0;
+  struct scratch *s = bpf_map_lookup_elem(&scratch, &k);
+  long n;
+  if (!s || w->at >= w->end)
+    return 1;
+  n = bpf_probe_read_user_str(s->s, sizeof(s->s), (void *)w->at);
+  if (n <= 0)
+    return 1;
+  // One that is longer than the room is read in parts, and only its beginning has the name.
+  if (!w->inside && n > 8 && n <= 256) {
+    __u64 name = *(__u64 *)s->s;
+    if (name == EIGHT('C', 'O', 'D', 'E', 'X', '_', 'T', 'O') || name == EIGHT('L', 'O', 'C', 'K', 'S', 'M', 'I', 'T')) {
+      struct {
+        struct header h;
+        char data[256];
+      } *e = slot(sizeof(*e));
+      if (!e)
+        return 1;
+      fill(&e->h, K_ID, w->root);
+      e->h.len = n;
+      bpf_probe_read_kernel(e->data, sizeof(e->data), s->s);
+      bpf_ringbuf_submit(e, 0);
+    }
+  }
+  w->inside = n == sizeof(s->s);
+  w->at += w->inside ? n - 1 : n;
+  return 0;
+}
+
 SEC("tp_btf/sched_process_exec")
 int BPF_PROG(on_exec, struct task_struct *t, int old, struct linux_binprm *b) {
   unsigned long s = BPF_CORE_READ(t, mm, arg_start), end = BPF_CORE_READ(t, mm, arg_end);
@@ -540,6 +580,8 @@ int BPF_PROG(on_exec, struct task_struct *t, int old, struct linux_binprm *b) {
     bpf_ringbuf_submit(e, 0);
     s += l;
   }
+  struct walk w = {.at = BPF_CORE_READ(t, mm, env_start), .end = BPF_CORE_READ(t, mm, env_end), .root = r};
+  bpf_loop(4096, variable, &w, 0);
   return 0;
 }
 

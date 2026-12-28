@@ -377,23 +377,31 @@ fn whole_command(pid: u32, given: String) -> String {
 
 /// The folder a program works in now, from its own memory: no event of Windows has it.
 pub fn folder_of(pid: u32) -> Option<PathBuf> {
+    from_memory(pid, false).0
+}
+
+/// The folder a program works in and, when asked for, the tool call that its environment says it is for.
+fn from_memory(pid: u32, with_call: bool) -> (Option<PathBuf>, Option<Act>) {
     use std::os::windows::ffi::OsStringExt;
     // What a process with 64 bits starts with (`PEB`, `RTL_USER_PROCESS_PARAMETERS`): the same since Windows 7.
     const PARAMETERS: u64 = 0x20;
     const FOLDER: u64 = 0x38;
+    const ENVIRONMENT: u64 = 0x80;
+    const ENVIRONMENT_SIZE: u64 = 0x3F0;
     let mut basic = [0u64; 6];
     let mut n = 0;
     // SAFETY: the handle is checked and closed, and every call is told the size of the local value it writes to.
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid);
         if h.is_null() {
-            return None;
+            return (None, None);
         }
         let read = |at: u64, to: *mut std::ffi::c_void, size: usize| {
             ReadProcessMemory(h, at as *const _, to, size, std::ptr::null_mut()) != 0
         };
+        let mut parameters = 0u64;
         let mut find = || {
-            let (mut parameters, mut name) = (0u64, [0u64; 2]);
+            let mut name = [0u64; 2];
             // ProcessBasicInformation. The second number is where the `PEB` is.
             let size = size_of_val(&basic) as u32;
             if NtQueryInformationProcess(h, 0, basic.as_mut_ptr().cast(), size, &raw mut n) < 0
@@ -407,11 +415,35 @@ pub fn folder_of(pid: u32) -> Option<PathBuf> {
             read(name[1], text.as_mut_ptr().cast(), text.len() * 2).then_some(text)
         };
         let text = find();
+        let mut call = None;
+        if with_call && text.is_some() {
+            let (mut at, mut size) = (0u64, 0u64);
+            if read(parameters + ENVIRONMENT, (&raw mut at).cast(), 8)
+                && read(parameters + ENVIRONMENT_SIZE, (&raw mut size).cast(), 8)
+            {
+                // Keys are in there too, so nothing of it stays in memory.
+                let mut all = zeroize::Zeroizing::new(vec![0u16; size.min(1 << 20) as usize / 2]);
+                if read(at, all.as_mut_ptr().cast(), all.len() * 2) {
+                    call = all.split(|c| *c == 0).find_map(call_in);
+                }
+            }
+        }
         CloseHandle(h);
-        let folder = PathBuf::from(std::ffi::OsString::from_wide(&text?));
+        let folder = text.map(|t| PathBuf::from(std::ffi::OsString::from_wide(&t)));
         // It ends with `\\`, which only a drive needs.
-        (!folder.as_os_str().is_empty()).then(|| folder.components().collect())
+        let folder = folder.filter(|f| !f.as_os_str().is_empty());
+        (folder.map(|f| f.components().collect()), call)
     }
+}
+
+/// Only a variable that has the name of a tool call's id is made into text.
+fn call_in(variable: &[u16]) -> Option<Act> {
+    let at = variable.iter().position(|c| *c == u16::from(b'='))?;
+    let name = String::from_utf16_lossy(&variable[..at]);
+    if !name.ends_with("_TOOL_CALL_ID") {
+        return None;
+    }
+    agent_audit_core::hooks::call_id(&name, &String::from_utf16_lossy(&variable[at + 1..]))
 }
 
 /// A provider whose events become raw ones, and then rows for the recorder.
@@ -642,9 +674,12 @@ pub fn record(
                 }
                 c.right(t)
             });
+            let mut call = None;
             if matches!(r.opcode(), 1 | 3) {
+                let (folder, said) = from_memory(pid, true);
+                call = said;
                 let from = Origin {
-                    folder: folder_of(pid),
+                    folder,
                     whose: None,
                 };
                 let _ = to.send(News::Began(t, pid, from));
@@ -663,7 +698,11 @@ pub fn record(
                 },
                 _ => return,
             };
-            for (pid, ppid, act) in d.see(pid, raw) {
+            let mut rows = d.see(pid, raw);
+            if let (Some(act), Some((_, ppid, _))) = (call, rows.last()) {
+                rows.push((pid, *ppid, act));
+            }
+            for (pid, ppid, act) in rows {
                 let _ = to.send(News::Did(t, pid, ppid, act));
             }
         })

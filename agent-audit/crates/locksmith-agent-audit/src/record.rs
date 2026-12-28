@@ -117,6 +117,8 @@ struct Open {
     contents: Contents,
     /// What each process runs.
     programs: HashMap<u32, Program>,
+    /// The tool call each program was started for. What a program starts has it from there, and is not told again.
+    calls: HashMap<u32, String>,
     /// The secrets that were told of, and whether that was a refusal.
     secrets: HashSet<(u32, String, bool)>,
     /// Calls to read a secret that nothing came of yet.
@@ -396,6 +398,7 @@ impl Sink {
                         path,
                         contents,
                         programs: HashMap::new(),
+                        calls: HashMap::new(),
                         secrets: HashSet::new(),
                         asked: vec![],
                         agent: agent.into(),
@@ -429,6 +432,23 @@ impl Sink {
     }
 
     pub fn row(&mut self, root: u32, mut row: Row) {
+        if let Some(o) = self.open.get_mut(&root) {
+            match &row.act {
+                Act::Start { child } => {
+                    match o.calls.get(&row.pid).cloned() {
+                        Some(id) => o.calls.insert(*child, id),
+                        None => o.calls.remove(child),
+                    };
+                }
+                Act::ForCall { id } => {
+                    if o.calls.insert(row.pid, id.clone()).as_ref() == Some(id) {
+                        return;
+                    }
+                }
+                Act::End { .. } => _ = o.calls.remove(&row.pid),
+                _ => {}
+            }
+        }
         match &mut row.act {
             Act::Connect { to, host, .. } | Act::Send { to, host, .. } => {
                 if let Some(h) = self.wire.host(to) {
@@ -753,8 +773,13 @@ impl Sink {
             .contents
             .file(of, path, &bytes, size)?;
         if let Act::Content { later, .. } = &mut act {
-            // The system may note the time of saving a little after it told of it. What was read has no such doubt.
-            *later = changed > t + if of == "saved" { 20_000_000 } else { 0 };
+            // The system may note the time of saving a little after it told of it. And Linux's clock for files is up to
+            // 10 ms behind, so what an agent read and changed at once may be either text: that is said too.
+            *later = if of == "saved" {
+                changed > t + 20_000_000
+            } else {
+                changed + 10_000_000 > t
+            };
         }
         Some(act)
     }
@@ -1405,7 +1430,11 @@ mod tests {
         std::fs::write(&path, "after").unwrap();
         let path = path.to_string_lossy().into_owned();
         let changed = crate::hook::now();
-        for (t, after) in [(changed - 5_000_000_000, true), (changed + 1, false)] {
+        for (t, after) in [
+            (changed - 5_000_000_000, true),
+            (changed + 1, true),
+            (changed + 20_000_000, false),
+        ] {
             let to = folder();
             let mut s = Sink::new(to.path().into(), Keep::default());
             s.begin(5, "x", 1);

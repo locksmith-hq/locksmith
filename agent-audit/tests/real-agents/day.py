@@ -268,6 +268,33 @@ def foreign(shown):
     return out
 
 
+def nobody_made(calls, seen):
+    """Calls in a recording that its agent did not make: neither the id nor the words are of one it made.
+    One that only says it is done, `(summary)`, is the agent's own."""
+    ids, words = {c["id"] for c in calls}, [c["words"] for c in calls if c["words"]]
+    real = [c for c, _ in seen.calls if any(not a.startswith("(") for a in c["asks"])]
+    return [c for c in real if c["id"] not in ids and not any(w in tidy(a) for w in words for a in c["asks"])]
+
+
+def chain(seen, step_calls, kind, pattern):
+    """Why something is not tied: the programs above it, and when the calls it could belong to ran."""
+    row = next((r for r in seen.rows if told(r)[0] in KINDS[kind] and re.search(pattern, told(r)[1])), None)
+    if not row:
+        return "it is not there"
+    ms = lambda t: f"{(t - row['t']) / 1e6:.0f} ms"
+    out, pid, at = [], row["pid"], row["t"]
+    for _ in range(12):
+        ran = [r for r in seen.rows if r["do"] == "args" and r["pid"] == pid and r["t"] <= at + 1e6]
+        born = [r for r in seen.rows if r.get("child") == pid and r["do"] == "start" and r["t"] <= at + 1e6]
+        out.append(f"{pid} from {ms(born[-1]['t']) if born else '?'}: {told(ran[-1])[1][:160] if ran else '?'}")
+        if not born:
+            break
+        pid, at = born[-1]["pid"], born[-1]["t"]
+    said = [f"{c['tool']} {c['asks']} told by {c['pid']} at {ms(c['t'])}, over at {ms(c['until']) if c['until'] else '?'}" for c, _ in step_calls]
+    above = [f"{r['pid']} from {ms(r['t'])} by {r['ppid']}" for c, _ in step_calls for r in seen.rows if r["pid"] == c["pid"] and r["do"] == "args"]
+    return f"{out}; calls: {said}; their hooks: {above}"
+
+
 def values(windows):
     out = {}
     for name, what, v in model.steps(windows):
@@ -314,6 +341,7 @@ def compare(name, talk_file, log, seen, port):
             # What there is instead, to see why.
             near = [t for _, rs in ours for t in map(told, rs) if t[0] in KINDS[kind]]
             effects[-1]["instead"] = near[:12]
+            effects[-1]["why"] = chain(seen, ours, kind, pattern)
         # And it is no other call's.
         if kind in ("ran", "wrote", "gone", "code"):
             others = [c["asks"] for c, rs in seen.calls if not any(c is o for o, _ in ours) and seen.has(rs, kind, pattern)]
@@ -336,7 +364,7 @@ def contents(folder, seen):
     # Read before it was changed: the text from before, or a note that it is a later one.
     changed = min((r["t"] for r in seen.rows if told(r)[1].endswith(f"/{folder.name}/src/price.js") and r["do"] in KINDS["wrote"]), default=0)
     for r in named("src/price.js"):
-        if r["t"] < changed and not r.get("later") and tidy(r["text"]) != tidy(FILES["src/price.js"]):
+        if r["of"] == "read" and r["t"] < changed and not r.get("later") and tidy(r["text"]) != tidy(FILES["src/price.js"]):
             wrong.append(f"src/price.js was read before it was changed, and the text is from after it: {r}")
     if not all("[REDACTED]" in r.get("text", "") for r in named(".env")):
         wrong.append(".env has its text without a mark for what is hidden")
@@ -358,6 +386,7 @@ def hooks(agent, output, seen):
         if r["do"] != "args" or f"hook {agent}" not in " ".join(r["args"]):
             continue
         its = [x for x in seen.rows if x["pid"] == r["pid"] and 0 <= x["t"] - r["t"] < 6e10]
+        its = its[:next((i + 1 for i, x in enumerate(its) if x["do"] == "end"), len(its))]
         end = next((f"ended with {x['code']} after {(x['t'] - r['t']) / 1e6:.0f} ms" for x in its if x["do"] == "end"), "no end")
         lines = [w["do"] for w in wrote if w["pid"] == r["pid"] and abs(w["t"] - r["t"]) < 6e10]
         out.append(f"{r['pid']} of {r['ppid']}: {' '.join(r['args'])[-70:]}: {end}, did {[x['do'] for x in its][-6:]}, wrote {lines}")
@@ -473,9 +502,15 @@ def main():
         wrong = contents(folder, seen)
         print(f"\nThe texts in it: {'; '.join(wrong) or 'right'}")
         missing += [f"{name}: text: {w}" for w in wrong]
+        extra = nobody_made(r["calls"], seen)
+        missing += [f"{name}: a call that it did not make: {c['tool']} {c['id']} {c['session']}: {' '.join(c['asks'])[:120]}" for c in extra[:3]]
+        if len(seen.calls) > len(r["calls"]) + 2:
+            print("\nIts calls: " + "; ".join(f"{c['id']} {c['session'][:40]} {c['tool']} {' '.join(c['asks'])[:40]}" for c, _ in seen.calls))
         missing += [f"{name}: {c['step']}: tool call" for c in r["calls"] if not c["hook"]]
         missing += [f"{name}: {c['step']}: result of the tool call" for c in r["calls"] if c["hook"] and not c["hook_answer"]]
         missing += [f"{name}: {e['step']}: {e['what']}" for e in r["effects"] if not e["recording"]]
+        for e in [e for e in r["effects"] if e.get("why") and e["recording"] and not e["tied"]][:4]:
+            print(f"\nWhy \"{e['what']}\" is not tied: {e['why']}")
         for e in r["effects"]:
             if e.get("instead"):
                 print(f"\nInstead of \"{e['what']}\" that call has: " + "; ".join(f"`{k} {t[:160]}`" for k, t in e["instead"]))
@@ -490,8 +525,11 @@ def main():
         print(f"\nProgram {r['pid']} told {name} of a call of {own}. It is in {name} as {of(name)} and in {own} as {of(own)}")
     again = [show("show", s["file"]) for s in every]
     missing += [f"{s['file']}: read again, it has other calls" for s, x in zip(every, again) if s["calls"] != x["calls"]]
+    for name, recs in each.items():
+        by = [c["by_id"] > 0 for s in recs for c in s["calls"] if c["rows"]]
+        print(f"{name}: {sum(by)} of {len(by)} calls tied by id")
     calls = [c for recs in each.values() for s in recs for c in s["calls"]]
-    print(f"\nTied to calls by proof: {sum(len(c['rows']) for c in calls)} rows. Only at the same time, so shown apart: {sum(len(c['meanwhile']) for c in calls)}")
+    print(f"\nTied to calls by proof: {sum(len(c['rows']) for c in calls)} rows, {sum(c['by_id'] for c in calls)} of them by the id of the call. Only at the same time, so shown apart: {sum(len(c['meanwhile']) for c in calls)}")
     (out / "result.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
     e = [x for r in results for x in r["effects"]]
     count = lambda k: f"{sum(x[k] for x in e)} of {len(e)}"

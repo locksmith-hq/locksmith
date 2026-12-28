@@ -130,7 +130,14 @@ impl Security {
                     folder: file(&e["cwd"]),
                     ids: id("euid").zip(id("egid")),
                 });
-                vec![Act::Program { path }, Act::Args { args }]
+                let said = e["env"].as_array().into_iter().flatten().filter_map(|v| {
+                    let (name, value) = v.as_str()?.split_once('=')?;
+                    crate::hooks::call_id(name, value)
+                });
+                [Act::Program { path }, Act::Args { args }]
+                    .into_iter()
+                    .chain(said)
+                    .collect()
             }
             "exit" => {
                 let s = e["stat"].as_i64()?;
@@ -501,7 +508,7 @@ mod tests {
     #[test]
     fn a_program_and_its_arguments() {
         let got = one(
-            json!({"exec": {"args": ["node", "/x/codex"], "env": ["KEY=never kept"], "cwd": file("/x", 0o40755),
+            json!({"exec": {"args": ["node", "/x/codex"], "env": ["KEY=never kept", "CODEX_TOOL_CALL_ID=call_1"], "cwd": file("/x", 0o40755),
             "target": {"executable": file("/usr/bin/node", REG), "audit_token": {"pid": 40}}}}),
         );
         assert_eq!(
@@ -512,6 +519,9 @@ mod tests {
                 },
                 Act::Args {
                     args: vec!["node".into(), "/x/codex".into()]
+                },
+                Act::ForCall {
+                    id: "call_1".into()
                 }
             ]
         );

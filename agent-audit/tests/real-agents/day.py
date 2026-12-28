@@ -60,7 +60,7 @@ class Work:
         self.state, self.a, self.recorder, self.port = state, a, recorder, port
         self.out = (a.to / state).resolve()
         self.names = [n for n in names if (state != "silent" or n in SILENT) and n not in NEVER.get(state, ())]
-        self.missing, self.jobs, self.since = [], [], time.time()
+        self.missing, self.jobs, self.began, self.since = [], [], time.time(), time.time()
 
     def prepare(self):
         only = {"twins": ALONE, "hard": [s[0] for s in model.HARD]}.get(self.state)
@@ -153,7 +153,7 @@ class Work:
             r["conversations"] = sorted(r["conversations"])
             print(f"\n{j.name} worked on the conversation {', '.join(r['conversations']) or '(not known)'}")
             if self.state == "resumed":
-                old = {r["session"] for s in recordings(self.every, j.folder, 0) if s not in shown for r in s["rows"] if r["do"] == "session"}
+                old = {r["session"] for s in recordings(self.every, j.folder, self.began) if s not in shown for r in s["rows"] if r["do"] == "session"}
                 self.missing += [f"{j.name}: goes on with {sorted(old)} as {r['conversations']}"] if old != set(r["conversations"]) else []
             # Where nothing tells of the calls, nothing tells of the conversation.
             if seen.calls or STATES[self.state][1]:

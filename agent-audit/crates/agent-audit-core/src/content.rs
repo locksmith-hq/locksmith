@@ -1087,7 +1087,8 @@ mod tests {
                 args: vec![GONE.into()]
             }
         );
-        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+        // Two seconds here; the slowest Mac of GitHub needs 21.
+        assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
         let (_, holds) = parts(Some(c.wire("sent", "a:1", b"made-up-29-99-0123456789", 9)));
         assert_eq!(holds, ["/p/29.key"]);
         assert_eq!(c.known.len(), c.secrets.len());

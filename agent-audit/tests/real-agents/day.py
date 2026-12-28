@@ -297,15 +297,19 @@ def compare(name, talk_file, log, seen, port):
             "lost": sum(r.get("lost", 0) for r in seen.rows if r["do"] == "gap")}
 
 
-def notes(call, seen):
+def notes(agent, call, every_recording):
     """What our hook wrote down of a call, and what the recording has of that hook: to see where a call was lost."""
     folder = HOME / ("AppData/Local/Locksmith" if WINDOWS else "Library/Application Support/Locksmith" if MAC else ".local/state/locksmith") / "calls"
     every = [json.loads(l) for f in folder.glob("*.jsonl") for l in f.read_text(encoding="utf-8").splitlines()]
     # An agent may give its hook other ids, and two agents may be asked for the same.
     ids = {w["id"] for w in every if w["do"] == "call" and (w["id"] == call["id"] or any(call["words"] in tidy(a) for a in w["asks"]))}
-    wrote = [w for w in every if w.get("id") in ids]
-    near = lambda w: [f"{r['do']} {(r['t'] - w['t']) / 1e6:+.1f} ms" for r in seen.rows if r["pid"] == w["pid"] and abs(r["t"] - w["t"]) < 2e9]
-    return "; ".join(f"{w['do']} by {w['pid']}, which {near(w)[-6:]}" for w in wrote)
+    out = []
+    for w in [w for w in every if w["do"] == "call" and w["agent"] == agent and w["id"] in ids][:3]:
+        # In whichever recording: also who started the hook, and whether that one is known.
+        near = [f"{at}: {r['pid']} {r['do']} {(r['t'] - w['t']) / 1e6:+.0f} ms {' '.join(told(r)[1].split())[:60]}" for at, s in enumerate(every_recording) for r in s["rows"]
+                if (r["pid"] == w["pid"] or r.get("child") == w["pid"]) and abs(r["t"] - w["t"]) < 3e8 and r["do"] in ("start", "program", "args", "saved", "end", "call")]
+        out.append(f"{w['pid']} at {w['t'] // 10**6 % 10**7}: {near}")
+    return "; ".join(out)
 
 
 def table(r):
@@ -413,7 +417,7 @@ def main():
             print(f"\nThe agent did not do the whole script. Its last words:\n```\n{tail}\n```")
         for c in r["calls"]:
             if not (c["hook"] and c["hook_answer"]):
-                print(f"The hook's own notes on {c['step']}: {notes(c, seen) or 'none'}")
+                print(f"The hook's own notes on {c['step']}: {notes(HOOKS.get(name, name), c, every) or 'none'}")
         missing += [f"{name}: {c['step']}: tool call" for c in r["calls"] if not c["hook"]]
         missing += [f"{name}: {c['step']}: result of the tool call" for c in r["calls"] if c["hook"] and not c["hook_answer"]]
         missing += [f"{name}: {e['step']}: {e['what']}" for e in r["effects"] if not e["recording"]]

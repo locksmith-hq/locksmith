@@ -521,6 +521,9 @@ impl Sink {
                         act,
                     },
                 );
+                // Whoever goes on after a kill needs to read that it began.
+                let written = self.open.get_mut(&root).map(|o| o.out.flush());
+                self.failed = written.and_then(Result::err).or(self.failed.take());
             }
             Err(e) => self.failed = Some(e),
         }
@@ -1351,13 +1354,19 @@ fn broken_off(
     let of = |p: &Path| Some(p.file_name()?.to_str()?.split_at_checked(17)?.1.to_owned());
     let agent = of(now)?;
     let all = std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path());
-    let last = all.filter(|p| p < &now.to_path_buf() && of(p).as_ref() == Some(&agent));
-    let Some(last) = last.max() else {
+    let before = all.filter(|p| p < &now.to_path_buf() && of(p).as_ref() == Some(&agent));
+    let mut before: Vec<_> = before.collect();
+    before.sort();
+    let row = |l: &[u8]| serde_json::from_slice::<Row>(l).ok();
+    // One without a whole first line, as when the disk was full, tells nothing.
+    let begun = |p: &PathBuf| {
+        let mut lines = BufReader::new(std::fs::File::open(p).ok()?).split(b'\n');
+        let began = row(&lines.next()?.ok()?)?.t;
+        Some((began, lines))
+    };
+    let Some((began, lines)) = before.iter().rev().find_map(begun) else {
         return none();
     };
-    let mut lines = BufReader::new(std::fs::File::open(last).ok()?).split(b'\n');
-    let row = |l: &[u8]| serde_json::from_slice::<Row>(l).ok();
-    let began = row(&lines.next()?.ok()?)?.t;
     // Another one had this number then.
     if born > began {
         return none();
@@ -2188,6 +2197,23 @@ mod tests {
         s.found(me, me, 0, Found::of(me));
         assert!(first(&s) && s.open[&me].since >= on / 1_000_000 * 1_000_000);
         assert!(s.open[&me].since < t);
+        // Or its recording was only just made, with nothing in it yet.
+        let (empty, on) = (folder(), t - 9_000_000_000);
+        let mut s = Sink::new(empty.path().into(), Keep::default());
+        s.begin(me, "Codex", t);
+        let made = s.open[&me].path.clone();
+        assert_eq!(
+            load(&made).unwrap().rows.len(),
+            1,
+            "it says at once that it began"
+        );
+        drop(s);
+        std::fs::write(&made, "").unwrap();
+        let mut s = Sink::new(empty.path().into(), Keep::default());
+        s.on_since = Some(on);
+        s.begin(me, "Codex", t + 1_000_000_000);
+        s.found(me, me, 0, Found::of(me));
+        assert!(first(&s) && s.open[&me].since < t);
         let old = folder();
         let mut s = Sink::new(old.path().into(), Keep::default());
         s.begin(me, "Codex", 1);

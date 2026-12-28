@@ -146,13 +146,26 @@ class Work:
                 heads = [[first(s).get(k) for k in ("agent", "folder", "user")] for s in self.every]
                 print(f"{j.name} has no recording. There are: {json.dumps(heads)}")
             seen = Seen(shown)
-            r = views.compare(j.name, j.talk.file, views.own_log(j.agent.sessions, self.since), seen, self.port)
+            own = views.own_log(j.agent.sessions, self.since)
+            r = views.compare(j.name, j.talk.file, own, seen, self.port)
+            files = [str(f) for d in j.agent.sessions for f in d.rglob("*")]
+            r["conversations"], wrong = views.conversation(seen, own, files, j.talk.heard)
+            r["conversations"] = sorted(r["conversations"])
+            print(f"\n{j.name} worked on the conversation {', '.join(r['conversations']) or '(not known)'}")
+            if self.state == "resumed":
+                old = {r["session"] for s in recordings(self.every, j.folder, 0) if s not in shown for r in s["rows"] if r["do"] == "session"}
+                self.missing += [f"{j.name}: goes on with {sorted(old)} as {r['conversations']}"] if old != set(r["conversations"]) else []
+            # Where nothing tells of the calls, nothing tells of the conversation.
+            if seen.calls or STATES[self.state][1]:
+                self.missing += [f"{j.name}: {w}" for w in wrong]
             others = [n for n in self.names if n != j.name]
             r["end"], r["recordings"] = j.end, len(shown)
             r["mixed"] = sorted({n for n in others for row in seen.rows if f"/shop-{n}/" in told(row)[1] + "/"})
             self.results.append(r)
             self.tell(j, r, seen)
             self.judge(j, r, seen)
+        whose = [i for r in self.results for i in r["conversations"]]
+        self.missing += [f"two agents on one conversation: {i}" for i in sorted({i for i in whose if whose.count(i) > 1})]
         self.each = {j.talk.mark: self.of(j) for j in self.jobs}
         for name, own, r in views.foreign(self.each):
             self.missing.append(f"{name}: has a {r['do']} of {own}: {' '.join(r.get('asks', []))[:80]}")

@@ -153,6 +153,7 @@ class Talk:
         self.steps = [s for s in steps(windows) if (s[0] in only if only else s[0] not in hard)]
         self.begun = threading.Event()  # it asked for the first of its steps
         self.told, self.lock = set(), threading.Lock()
+        self.heard = set()  # the head of each request, and what its body says beside the conversation
         self.times = {}  # when each step was asked for
         self.wait, self.held, self.go = wait, threading.Event(), threading.Event()
 
@@ -240,6 +241,8 @@ def handler(talk):
             q = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
             if "count_tokens" in self.path or "countTokens" in self.path:
                 return self.send({"input_tokens": 10, "totalTokens": 10})
+            about = {k: v for k, v in q.items() if k in ("metadata", "client_metadata")}
+            talk.heard.add(str(self.headers) + json.dumps(about))
             calls = talk.next(q)
             words = "Next step." if calls else DONE
             if "/messages" in self.path:

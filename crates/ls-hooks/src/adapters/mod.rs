@@ -121,6 +121,27 @@ pub fn cannot_decide(agent: &str, event: &str) -> Option<Out> {
     })
 }
 
+/// The agent's own id of the conversation this hook runs in, which every agent gives its hooks. It is the same for the
+/// whole conversation, also when a later run of the agent goes on with it.
+pub fn conversation(input: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(input).ok()?;
+    // Cline gives each agent of a conversation an id of its own (`taskId`), and beside it that of the conversation.
+    let root = v
+        .get("sessionContext")
+        .and_then(|c| field(c, "rootSessionId"));
+    let names = [
+        "session_id",
+        "sessionId",
+        "sessionID",
+        "conversation_id",
+        "taskId",
+        "trajectory_id",
+    ];
+    let id = root.or_else(|| names.iter().find_map(|k| field(&v, k)))?;
+    let good = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':');
+    (id.len() <= 200 && id.bytes().all(good)).then(|| id.to_owned())
+}
+
 /// Parse, decide, render. `None` means an unknown agent.
 pub fn handle(agent: &str, event: &str, input: &str, v: &dyn Vault) -> Option<Handled> {
     type Parse = fn(&str, &Value) -> Option<Event>;

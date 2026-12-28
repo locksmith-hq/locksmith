@@ -131,11 +131,16 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
             fix(program);
         }
         Act::SecretRead {
-            path, program, by, ..
+            path,
+            program,
+            by,
+            session,
+            ..
         } => {
             fix(path);
             fix(program);
             fix(by);
+            fix(session);
         }
         Act::Connect { to, host, .. } | Act::Send { to, host, .. } => {
             fix(to);
@@ -176,7 +181,7 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
             fix(id);
             fix(tool);
         }
-        Act::Prompt { agent, session, .. } => {
+        Act::Prompt { agent, session, .. } | Act::Session { agent, session } => {
             fix(agent);
             fix(session);
         }
@@ -310,6 +315,7 @@ mod tests {
                 program: s(),
                 refused: false,
                 by: s(),
+                session: String::new(),
             },
             Act::Create { path: s() },
             Act::OpenWrite { path: s() },

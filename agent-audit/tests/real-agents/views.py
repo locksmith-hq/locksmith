@@ -136,6 +136,15 @@ def chain(seen, step_calls, kind, pattern):
     return f"{above(row['pid'], row['t'], 12)}; all of it: {[(r['pid'], ms(r['t'])) for r in there[:20]]}; calls: {said}; their hooks: {hooks}"
 
 
+def conversation(seen, own, files, heard):
+    """What is wrong with the conversation that the recording says the agent worked on. It must be one, by an id that is the
+    agent's own: in what it wrote down, in the name of a file of it, or in what it sent to its model."""
+    ids = {r["session"] for r in seen.rows if r["do"] == "session"}
+    unknown = [i for i in ids if not any(i in t for t in [*own, *files, *heard])]
+    bad = [f"a conversation that the agent does not know: {i}" for i in unknown]
+    return ids, bad + ([] if len(ids) == 1 else [f"{len(ids)} conversations instead of one: {sorted(ids)}"])
+
+
 def programs(seen, call, calls):
     """All that the recording has of the scripts that this call ran, or of all programs meanwhile: to see what was lost."""
     ran = {r["pid"] for r in seen.rows if r["do"] == "args" and re.search(rf"node.*scripts/{call}\.js", told(r)[1])}

@@ -1,9 +1,10 @@
 //! A conversation with a language model, as a person would read it. A request to a model holds everything said so far,
 //! and an answer comes in hundreds of small pieces: here the first gives only what is new, and the second one text.
 use crate::hooks::asks;
-use crate::logs::{self, Found, Log, What};
+use crate::logs::{self, Found, Log, What, is_id, named};
 use crate::row::{Act, Source};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 /// A question or an answer unpacks to no more than this.
@@ -348,34 +349,83 @@ pub fn told(b: &[u8]) -> Option<String> {
     Some(format!("{first}\n{out}"))
 }
 
+/// The conversation that a question to a model is of, in the words of the agent that asks. One of a helper is of the
+/// conversation it was begun from. That agents say it in the body too, and in which forms, is after `ext/session` of AgentSight
+/// (MIT, see `THIRD_PARTY.md`).
+fn session(head: &str, body: &Value) -> Option<String> {
+    let json = |s: &str| serde_json::from_str::<Value>(s).ok();
+    let id = |s: &str| Some(s.trim()).filter(|s| is_id(s)).map(str::to_owned);
+    let named = |v: &Value| named(v).map(str::to_owned);
+    let heads = [
+        "x-claude-code-session-id",
+        "x-opencode-parent-session-id",
+        "x-parent-session-id",
+        "x-opencode-session-id",
+        "x-session-id",
+    ];
+    let turn = || named(&json(header(head, "x-codex-turn-metadata")?)?);
+    let user = || {
+        let user = body["metadata"]["user_id"].as_str()?;
+        json(user).and_then(|v| named(&v)).or_else(|| {
+            let (_, last) = user.rsplit_once("_session_")?;
+            id(last)
+        })
+    };
+    turn()
+        .or_else(|| heads.iter().find_map(|h| id(header(head, h)?)))
+        .or_else(|| named(&body["client_metadata"]))
+        .or_else(|| named(&body["metadata"]))
+        .or_else(user)
+        .or_else(|| named(body))
+}
+
 /// The tool calls in what goes between an agent and its model. The model asks for each with an id, and the agent sends
 /// what came of it under the same one.
 pub struct Calls {
     log: Log,
-    /// When the last question to the model was sent.
-    asked: u64,
+    /// What tells the calls of this program from those of others while it does not say whose they are.
+    name: String,
+    /// The conversation of each question whose answer may still come, by its connection. The newest last.
+    open: Vec<((u64, u32), Option<String>)>,
+    /// When the last question of each conversation was sent.
+    asked: HashMap<Option<String>, u64>,
     /// How many calls the conversation had then, for an API that gives them no id.
     before: usize,
 }
 
 impl Calls {
-    /// Of one program: an API does not say which session of the agent a question is of.
+    /// Of one program, which can have several conversations at once.
     pub fn new(agent: &str, pid: u32, since: u64) -> Self {
+        let name = format!("model-{pid}");
         Self {
-            log: Log::new(agent, &format!("model-{pid}"), since, Source::Model),
-            asked: 0,
+            log: Log::new(agent, &name, since, Source::Model),
+            name,
+            open: vec![],
+            asked: HashMap::new(),
             before: 0,
         }
     }
 
-    /// What is new in one question or answer, which began at `t`.
-    pub fn take(&mut self, t: u64, b: &[u8]) -> Vec<(u64, Act)> {
+    fn is_of(&mut self, session: Option<&str>) {
+        match session {
+            Some(s) => self.log.is_of(s),
+            None => self.log.is_of_nobody(self.name.clone()),
+        }
+    }
+
+    /// What is new in one question or answer, which began at `t`. `of`: its connection, which an answer shares with its
+    /// question.
+    pub fn take(&mut self, t: u64, of: (u64, u32), b: &[u8]) -> Vec<(u64, Act)> {
         let unpacked = opened(b);
         let Some((head, body)) = parts(unpacked.as_deref().unwrap_or(b)) else {
             return vec![];
         };
         let mut found = vec![];
         if head.starts_with("HTTP/") {
+            // An answer does not say whose it is. When its question was not seen, nobody knows.
+            let its = self.open.iter().rfind(|o| o.0 == of);
+            let its = its.and_then(|o| o.1.clone());
+            self.is_of(its.as_deref());
             if header(head, "content-type").is_some_and(|v| v.contains("event-stream")) {
                 self.stream(&String::from_utf8_lossy(body), &mut found);
             } else if let Ok(v) = serde_json::from_slice(body) {
@@ -390,6 +440,14 @@ impl Calls {
         if asked(&v).is_none() {
             return vec![];
         }
+        let session = session(head, &v);
+        self.is_of(session.as_deref());
+        self.open.retain(|o| o.0 != of);
+        if self.open.len() >= 1000 {
+            self.open.remove(0);
+        }
+        self.open.push((of, session.clone()));
+        let before = self.asked.insert(session, t).unwrap_or(0);
         for k in ["messages", "input", "contents"] {
             if let Some(v) = v.get(k) {
                 logs::find(v, None, 0, &mut found);
@@ -403,11 +461,11 @@ impl Calls {
         // first question they are of before: what came of them then is not in this recording.
         for f in &mut found {
             if matches!(f.what, What::Call { .. }) {
-                f.t = Some(self.asked);
+                f.t = Some(before);
             }
         }
-        self.asked = t;
-        self.log.tell(found, t)
+        let says = self.log.says().map(|a| (t, a));
+        says.into_iter().chain(self.log.tell(found, t)).collect()
     }
 
     /// An answer that comes in pieces: the input of a call is the text of several.
@@ -708,9 +766,10 @@ mod tests {
                 ..
             } => format!("{t} {id} {tool} {asks:?}"),
             Act::Answer { id, tool, ok, .. } => format!("{t} {id} {tool} {ok:?}"),
+            Act::Session { session, .. } => format!("{t} works on {session}"),
             a => panic!("{a:?}"),
         };
-        c.take(t, b).into_iter().map(say).collect()
+        c.take(t, (1, 0), b).into_iter().map(say).collect()
     }
 
     fn question(body: &str) -> Vec<u8> {
@@ -814,5 +873,91 @@ mod tests {
         let whole = r#"{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"B","input":{"command":"ls"}}]}"#;
         let whole = format!("HTTP/1.1 200 OK\r\n\r\n{whole}");
         assert_eq!(calls(&mut c, 6, whole.as_bytes()), [r#"6 a B ["ls"]"#]);
+    }
+
+    /// What real agents sent, with other ids: Claude Code 2.1, Codex 0.180, `OpenCode` 1.19.
+    #[test]
+    fn a_question_says_which_conversation_it_is_of() {
+        let of = |head: &str, body: &str| session(head, &serde_json::from_str(body).unwrap());
+        let post = |h: &str| format!("POST /v1/x HTTP/1.1\r\nHost: a\r\n{h}");
+        for (head, body, id) in [
+            ("X-Claude-Code-Session-Id: a", "{}", Some("a")),
+            (
+                "",
+                r#"{"metadata":{"user_id":"{\"device_id\":\"d\",\"session_id\":\"a\"}"}}"#,
+                Some("a"),
+            ),
+            (
+                "",
+                r#"{"metadata":{"user_id":"user_1_account__session_a-1"}}"#,
+                Some("a-1"),
+            ),
+            ("", r#"{"metadata":{"user_id":"user_1"}}"#, None),
+            (
+                r#"x-codex-turn-metadata: {"session_id":"a","thread_id":"helper"}"#,
+                "{}",
+                Some("a"),
+            ),
+            (
+                "",
+                r#"{"prompt_cache_key":"no","client_metadata":{"session_id":"a","thread_id":"t"}}"#,
+                Some("a"),
+            ),
+            (
+                "x-opencode-session-id: a\r\nx-session-id: a",
+                "{}",
+                Some("a"),
+            ),
+            (
+                "x-opencode-session-id: helper\r\nx-opencode-parent-session-id: a",
+                "{}",
+                Some("a"),
+            ),
+            ("x-session-id: two words", "{}", None),
+            ("", "{}", None),
+        ] {
+            assert_eq!(of(&post(head), body).as_deref(), id, "{head} {body}");
+        }
+    }
+
+    #[test]
+    fn an_answer_is_of_the_conversation_of_its_question() {
+        let mut c = Calls::new("x", 7, 0);
+        let ask = |of: &str| {
+            let body = r#"{"model":"m","messages":[{"role":"user","content":"x"}]}"#;
+            format!("POST /v1/x HTTP/1.1\r\nx-session-id: {of}\r\n\r\n{body}").into_bytes()
+        };
+        let answer = |id: &str| {
+            let call = format!(r#"{{"type":"tool_use","id":"{id}","name":"B","input":{{}}}}"#);
+            format!("HTTP/1.1 200 OK\r\n\r\n{{\"role\":\"assistant\",\"content\":[{call}]}}")
+                .into_bytes()
+        };
+        let mut take = |t, of, b: Vec<u8>| {
+            let say = |(_, a)| match a {
+                Act::Call { session, id, .. } => format!("{id} of {session}"),
+                Act::Session { session, .. } => session,
+                a => panic!("{a:?}"),
+            };
+            c.take(t, of, &b).into_iter().map(say).collect::<Vec<_>>()
+        };
+        assert_eq!(take(1, (1, 1), ask("a")), ["a"]);
+        assert_eq!(take(2, (1, 3), ask("b")), ["b"]);
+        assert_eq!(take(3, (1, 1), answer("1")), ["1 of a"]);
+        assert_eq!(take(4, (1, 3), answer("2")), ["2 of b"]);
+        // The question was not seen, so it is not said to be of any.
+        assert_eq!(take(5, (2, 1), answer("3")), ["3 of model-7"]);
+    }
+
+    #[test]
+    fn the_calls_of_an_old_conversation_that_is_opened_again_are_of_before() {
+        let mut c = Calls::new("x", 7, 3);
+        let ask = |of: &str, said: &str| {
+            let body =
+                format!(r#"{{"model":"m","messages":[{{"role":"user","content":"x"}}{said}]}}"#);
+            format!("POST /v1/x HTTP/1.1\r\nx-session-id: {of}\r\n\r\n{body}").into_bytes()
+        };
+        assert_eq!(calls(&mut c, 5, &ask("a", "")), ["5 works on a"]);
+        let old = r#",{"role":"assistant","content":[{"type":"tool_use","id":"o","name":"B","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"o"}]}"#;
+        assert_eq!(calls(&mut c, 6, &ask("b", old)), ["6 works on b"]);
     }
 }

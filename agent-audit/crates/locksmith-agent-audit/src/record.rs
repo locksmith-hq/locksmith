@@ -136,6 +136,8 @@ struct Open {
     since: u64,
     /// The tool calls in what each program sends to a model and gets from it.
     models: HashMap<u32, Calls>,
+    /// The conversation that each program works on, and since when that is known.
+    sessions: HashMap<u32, (u64, String)>,
     /// The files that agents here write and that may tell of their tool calls.
     logs: HashMap<String, Kept>,
     /// The calls and the answers those told of.
@@ -497,6 +499,7 @@ impl Sink {
                         began: t,
                         since,
                         models: HashMap::new(),
+                        sessions: HashMap::new(),
                         logs: HashMap::new(),
                         heard: HashSet::new(),
                         told: HashMap::new(),
@@ -718,7 +721,10 @@ impl Sink {
         };
         let mut rows = vec![];
         for (path, k) in &mut all {
-            let mut told = self.session(root, path, k).unwrap_or_default();
+            let old = k.log.is_old();
+            let told = self.session(root, path, k);
+            let changed = told.is_some();
+            let mut told = told.unwrap_or_default();
             if k.was.0 > 0 {
                 k.log.looked();
             }
@@ -734,6 +740,25 @@ impl Sink {
                 }
                 self.shared.told(root, path, told);
                 told = self.shared.take(root, path, self.handled, over);
+                // Several agents share the file, so only its calls say who works on what.
+                let says = |(t, act): &(u64, Act)| match act {
+                    Act::Call { agent, session, .. } => Some((
+                        *t,
+                        Act::Session {
+                            agent: agent.clone(),
+                            session: k.log.main(session).to_owned(),
+                        },
+                    )),
+                    _ => None,
+                };
+                let says: Vec<_> = told.iter().filter_map(says).collect();
+                told.splice(0..0, says);
+            } else if changed && let Some(act) = k.log.says() {
+                // The file was written to, in this recording unless this was the first look at one of before.
+                let t = told.iter().map(|x| x.0).min();
+                if let Some(t) = t.or((!old).then(crate::hook::now)) {
+                    told.insert(0, (t, act));
+                }
             }
             rows.extend(told.into_iter().map(|(t, act)| Row {
                 t,
@@ -841,6 +866,7 @@ impl Sink {
                     program: program.map_or_else(String::new, |p| p.name().to_owned()),
                     refused: false,
                     by: String::new(),
+                    session: String::new(),
                 };
                 return Some(Row { act, ..row.clone() });
             }
@@ -896,20 +922,24 @@ impl Sink {
     /// Locksmith's hook refused this before anything ran, so the agent itself did it. Trying again is the same try, and
     /// the call that comes to nothing after it is no other one.
     fn blocked(&mut self, root: u32, row: Row) {
-        let Act::SecretRead { path, .. } = row.act else {
+        let Act::SecretRead { path, session, .. } = row.act else {
             return;
         };
         let Some(o) = self.open.get_mut(&root) else {
             return;
         };
-        if o.secrets.len() >= REMEMBERED || !o.secrets.insert((root, path.clone(), true)) {
+        // In another conversation it is another try.
+        let tried = (root, format!("{path}\0{session}"), true);
+        if o.secrets.len() >= REMEMBERED || !o.secrets.insert(tried) {
             return;
         }
+        o.secrets.insert((root, path.clone(), true));
         let act = Act::SecretRead {
             path,
             program: String::new(),
             refused: true,
             by: "Locksmith".into(),
+            session,
         };
         self.put(
             root,
@@ -969,6 +999,7 @@ impl Sink {
                 program: String::new(),
                 refused: true,
                 by: String::new(),
+                session: String::new(),
             };
             self.put(
                 root,
@@ -998,7 +1029,63 @@ impl Sink {
         }
     }
 
-    fn put(&mut self, root: u32, mut row: Row) {
+    /// The row that says which conversation a program works on from here, when this one shows that it is another than
+    /// before. Several sources tell of it, some of them late.
+    fn goes_to(&mut self, root: u32, row: &Row) -> Option<Row> {
+        let (agent, session, pid) = match &row.act {
+            Act::Session { agent, session } => (agent, session, row.pid),
+            Act::Call {
+                agent,
+                session,
+                source: Source::Hook,
+                ..
+            }
+            | Act::Prompt { agent, session, .. } => (agent, session, row.ppid),
+            _ => return None,
+        };
+        let o = self.open.get_mut(&root)?;
+        // A hook may be started through a shell.
+        let known = o.sessions.contains_key(&pid) || matches!(row.act, Act::Session { .. });
+        let pid = if known { pid } else { root };
+        if session.is_empty() || o.sessions.len() >= 1000 {
+            return None;
+        }
+        let told = o.sessions.values().any(|s| s.1 == *session);
+        match o.sessions.get_mut(&pid) {
+            Some(s) if s.1 == *session => {
+                s.0 = s.0.max(row.t);
+                return None;
+            }
+            // It worked on that one before.
+            Some(s) if s.0 > row.t => return None,
+            // Another program of the agent told of it, which does the work.
+            None if told => return None,
+            _ => {}
+        }
+        o.sessions.insert(pid, (row.t, session.clone()));
+        let act = Act::Session {
+            agent: agent.clone(),
+            session: session.clone(),
+        };
+        Some(Row {
+            pid,
+            ppid: if pid == row.pid { row.ppid } else { 0 },
+            linked: false,
+            act,
+            t: row.t,
+        })
+    }
+
+    fn put(&mut self, root: u32, row: Row) {
+        if let Some(says) = self.goes_to(root, &row) {
+            self.write(root, says);
+        }
+        if !matches!(row.act, Act::Session { .. }) {
+            self.write(root, row);
+        }
+    }
+
+    fn write(&mut self, root: u32, mut row: Row) {
         if let Some(o) = self.open.get_mut(&root) {
             o.contents.row(&mut row.act);
             self.shared.did(root, &row);
@@ -1146,7 +1233,7 @@ impl Sink {
                 let since = o.since;
                 let new = || Calls::new(&o.agent, x.pid, since);
                 let calls = o.models.entry(x.pid).or_insert_with(new);
-                calls.take(x.t, &x.data)
+                calls.take(x.t, x.of, &x.data)
             };
             // The name of the other side is no content, and all there is where only the first packet is seen.
             let act = if x.sealed && x.first && !x.received && !x.host.is_empty() {
@@ -1240,6 +1327,8 @@ impl Sink {
             }
         }
         for (root, agent, t) in over {
+            let sessions = self.open.get_mut(&root);
+            let sessions = sessions.map_or_else(HashMap::new, |o| std::mem::take(&mut o.sessions));
             // A secret the agent read before is still one.
             let known = self.open.get_mut(&root).map(|o| {
                 (
@@ -1254,6 +1343,23 @@ impl Sink {
             self.begin(root, &agent, t);
             if let (Some(o), Some(known)) = (self.open.get_mut(&root), known) {
                 (o.contents, o.programs, o.asked, o.whose, (o.logs, o.models)) = known;
+            }
+            // The new one says what the agent is in the middle of.
+            for (pid, (_, session)) in sessions {
+                let act = Act::Session {
+                    agent: agent.clone(),
+                    session,
+                };
+                self.put(
+                    root,
+                    Row {
+                        t,
+                        pid,
+                        ppid: 0,
+                        linked: false,
+                        act,
+                    },
+                );
             }
         }
     }
@@ -1749,6 +1855,7 @@ mod tests {
             program: String::new(),
             refused: true,
             by: by.into(),
+            session: String::new(),
         };
         for (pid, path) in [
             (7, "/h/.netrc"),
@@ -1812,6 +1919,7 @@ mod tests {
                 program: String::new(),
                 refused: true,
                 by: String::new(),
+                session: String::new(),
             };
             s.row(5, did(t, 5, act));
             s.end(5, 0);
@@ -2275,6 +2383,11 @@ mod tests {
         let env = env.to_string_lossy().into_owned();
         let file = folder.join("blocked.jsonl");
         let block = |t, pid, path: &str| json!({ "t": t, "pid": pid, "ppid": 5, "do": "secret_read", "path": path, "refused": true, "by": "x" });
+        // The same try in another conversation is another one.
+        let of = |id: &str, mut line: serde_json::Value| {
+            line["session"] = json!(id);
+            line
+        };
         let t = now();
         let mut s = Sink::new(d.path().into(), Keep::default());
         s.begin(5, "claude", 1);
@@ -2296,6 +2409,8 @@ mod tests {
             block(t + 2, 7, "the GitHub token"),
             read,
             block(t, 9, "/other/.env"),
+            of("b", block(t + 3, 7, &env)),
+            of("b", block(t + 3, 7, &env)),
         ];
         std::fs::write(&file, lines.map(|l| format!("{l}\n")).concat()).unwrap();
         let path = file.to_string_lossy().into_owned();
@@ -2307,13 +2422,16 @@ mod tests {
             told(&s, 0),
             [
                 (".env".into(), String::new(), true),
-                ("the GitHub token".into(), String::new(), true)
+                ("the GitHub token".into(), String::new(), true),
+                (".env".into(), String::new(), true)
             ]
         );
         let rows = load(&s.done[0].0).unwrap().rows;
+        let of_b = |r: &&Row| matches!(&r.act, Act::SecretRead { session, .. } if session == "b");
+        assert_eq!(rows.iter().filter(of_b).count(), 1);
         let by = |r: &&Row| matches!(&r.act, Act::SecretRead { by, .. } if by == "Locksmith");
         assert!(rows.iter().filter(by).all(|r| r.pid == 5));
-        assert_eq!(rows.iter().filter(by).count(), 2);
+        assert_eq!(rows.iter().filter(by).count(), 3);
     }
 
     #[test]
@@ -2466,6 +2584,7 @@ mod tests {
             program: String::new(),
             refused: true,
             by: String::new(),
+            session: String::new(),
         };
         see(&mut s, 6, refused("/etc/shadow"));
         see(&mut s, 6, refused("/var/log/syslog"));
@@ -2775,5 +2894,52 @@ mod tests {
         assert!(at("2020-01-01T000000-x-1.jsonl").exists() && at("notes.jsonl").exists());
         assert!(!at("2020-01-01T000000-x-2.jsonl").exists());
         drop(theirs);
+    }
+
+    #[test]
+    fn a_recording_says_which_conversation_the_agent_works_on() {
+        let d = folder();
+        let real = std::fs::canonicalize(d.path()).unwrap();
+        let to = folder();
+        let mut s = Sink::new(to.path().into(), Keep::default());
+        let t = now() - 1_000_000;
+        s.begin(5, "x", t);
+        let says = |id: &str| Act::Session {
+            agent: "x".into(),
+            session: id.into(),
+        };
+        let prompt = |id: &str| Act::Prompt {
+            agent: "x".into(),
+            session: id.into(),
+            chars: 1,
+        };
+        // Its file, without any call.
+        let file = real.join("s.jsonl");
+        std::fs::write(&file, "{\"sessionId\":\"a\"}\n").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        s.row(5, did(t + 1, 5, Act::Create { path }));
+        s.sessions(5, false);
+        // Its model and its hook say the same, and then the user begins another one.
+        let t = now() + 1_000_000_000;
+        s.put(5, did(t, 5, says("a")));
+        s.put(5, did(t + 1, 9, prompt("a")));
+        s.put(5, did(t + 2, 9, prompt("b")));
+        s.put(5, did(t + 3, 5, says("b")));
+        // This was told late, and is of before.
+        s.put(5, did(t + 1, 5, says("a")));
+        // A helper program on the same one, and an agent that this one started.
+        s.put(5, did(t + 4, 6, says("b")));
+        s.put(5, did(t + 5, 7, says("other")));
+        s.put(5, did(t + 6, 5, says("a")));
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let got = rows.iter().filter_map(|r| match &r.act {
+            Act::Session { session, .. } => Some((r.pid, session.as_str())),
+            _ => None,
+        });
+        assert_eq!(
+            got.collect::<Vec<_>>(),
+            [(5, "a"), (5, "b"), (7, "other"), (5, "a")]
+        );
     }
 }

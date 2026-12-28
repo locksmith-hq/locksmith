@@ -95,7 +95,7 @@ class Agent:
         args = [model.TASK if x == "TASK" else x for x in AGENTS[self.name][1]]
         more = [*self.words, *(SILENT[self.name] if silent else [])]
         if self.name.startswith("codex"):
-            return [self.tool, args[0], *more, *args[1:-1], *(["resume", "--last"] if resume else []), args[-1]]
+            return [self.tool, args[0], *more, *args[1:-1], *(["resume", self.last_session()] if resume else []), args[-1]]
         last = {"claude": ["--continue"], "gemini": ["--resume", "latest"], "opencode": ["--continue"]}
         if resume and self.name == "cline":
             last["cline"] = ["--id", self.last_session()]
@@ -103,6 +103,11 @@ class Agent:
                 *(last[self.name] if resume and self.name != "opencode" else [])]
 
     def last_session(self):
+        # The last one that Codex itself looks for is one with the same name for our model, which each run has its own of.
+        if self.name.startswith("codex"):
+            files = sorted((f for d in self.sessions for f in d.rglob("rollout-*.jsonl")), key=lambda f: f.stat().st_mtime)
+            heads = [json.loads(f.open(encoding="utf-8").readline())["payload"] for f in files]
+            return [h["id"] for h in heads if pathlib.Path(h["cwd"]).name == self.folder.name][-1]
         done = subprocess.run([self.tool, "history", "--json"], cwd=self.folder, stdin=subprocess.DEVNULL, capture_output=True,
                               encoding="utf-8", timeout=60, env={**clean(), **self.env})
         return next(s["sessionId"] for s in json.loads(done.stdout) if pathlib.Path(s["cwd"]).name == self.folder.name)

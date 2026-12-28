@@ -253,7 +253,8 @@ def contents(folder, seen):
     texts = {**TEXTS, "page.html": page.read_text(encoding="utf-8", errors="replace")[:1000]}
     for file, text in texts.items():
         if not any(r["of"] == "saved" and tidy(r.get("text", "")).startswith(tidy(text)) for r in named(file)):
-            wrong.append(f"{file} was saved with another text: {[(r['of'], r.get('text', '')[:80]) for r in named(file)][:4]}")
+            did = [(r["do"], r["pid"]) for r in seen.rows if told(r)[1].endswith(f"/{folder.name}/{file}") and r["do"] in KINDS["wrote"]]
+            wrong.append(f"{file} was saved with another text: {[(r['of'], r.get('text', '')[-80:]) for r in named(file)][:4]}, its rows: {did[:12]}")
     # Read before it was changed: the text from before, or a note that it is a later one.
     changed = min((r["t"] for r in seen.rows if told(r)[1].endswith(f"/{folder.name}/src/price.js") and r["do"] in KINDS["wrote"]), default=0)
     for r in named("src/price.js"):

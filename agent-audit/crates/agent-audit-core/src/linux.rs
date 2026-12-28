@@ -264,7 +264,8 @@ pub struct Decoder {
     linked: HashSet<u32>,
     args: HashMap<u32, (u64, u32, u32, Vec<u8>)>,
     renames: HashMap<u32, Vec<(String, String)>>,
-    written: HashSet<(u32, u32, u64)>,
+    /// The files each process has open to write to, and who started it.
+    written: HashMap<(u32, u32, u64), u32>,
     read: HashMap<(u32, u32, u64), Told>,
     /// By thread, for the name that follows.
     folders: HashMap<u32, String>,
@@ -420,7 +421,7 @@ impl Decoder {
             }
             Kind::Exit => {
                 self.read.retain(|k, _| k.0 != e.pid);
-                self.written.retain(|k| k.0 != e.pid);
+                self.written.retain(|k, _| k.0 != e.pid);
                 let r = self.row(
                     e,
                     Act::End {
@@ -437,7 +438,7 @@ impl Decoder {
             }
             Kind::OpenWrite => {
                 let path = path();
-                if !self.written.insert(file) {
+                if self.written.insert(file, e.ppid).is_some() {
                     return out;
                 }
                 // FMODE_CREATED: this open made the file.
@@ -449,13 +450,26 @@ impl Decoder {
             }
             Kind::Closed => {
                 let path = path();
-                if !self.written.remove(&file) {
+                // A program that is being started has the files of the one that starts it for a moment, and may be the last
+                // to let go of one.
+                let by = [e.pid, e.ppid].into_iter().find_map(|pid| {
+                    let ppid = self.written.remove(&(pid, file.1, file.2))?;
+                    Some((pid, ppid))
+                });
+                let Some((pid, ppid)) = by else {
                     return out;
-                }
-                Act::Saved {
+                };
+                let act = Act::Saved {
                     path,
                     size: Some(e.size),
+                };
+                let mut row = self.row(e, act);
+                if let Out::Row(_, r) = &mut row {
+                    (r.pid, r.ppid) = (pid, ppid);
+                    r.linked = self.linked.contains(&pid);
                 }
+                out.push(row);
+                return out;
             }
             Kind::Read => {
                 let path = path();
@@ -764,6 +778,24 @@ mod tests {
         assert_eq!(
             see(&mut d, ev(Kind::OpenWrite, 5, ROOT, 3, 0, 0, &n)),
             [Act::OpenWrite { path: "/f".into() }]
+        );
+    }
+
+    #[test]
+    fn a_file_is_saved_by_who_wrote_it_when_a_program_it_starts_closes_it() {
+        let mut d = decoder();
+        let n = names("/f");
+        see(&mut d, ev(Kind::OpenWrite, 1, ROOT, 3, 0, 0, &n));
+        // Process 1 started process 5.
+        let closed = ev(Kind::Closed, 5, ROOT, 3, 0, 0, &n);
+        match &d.see(&parse(&closed.0).unwrap())[..] {
+            [Out::Row(9, r)] => assert_eq!((r.pid, r.act.name().as_str()), (1, "saved")),
+            other => panic!("{other:?}"),
+        }
+        // And what it writes next is told again.
+        assert_eq!(
+            see(&mut d, ev(Kind::OpenWrite, 1, ROOT, 3, 0, 0, &n)).len(),
+            1
         );
     }
 

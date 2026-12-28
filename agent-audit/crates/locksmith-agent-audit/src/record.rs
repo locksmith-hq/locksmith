@@ -490,8 +490,13 @@ impl Sink {
             }
             _ => None,
         };
-        for r in calls {
+        for mut r in calls {
             if before.is_none_or(|b| r.t > b) {
+                // The hook has the clock of the computer, which the events of Windows only had when the recorder began.
+                // The agent waits for its hook, so the call is not told too late.
+                if cfg!(windows) || r.t > t {
+                    r.t = t;
+                }
                 if matches!(r.act, Act::SecretRead { .. }) {
                     self.blocked(root, r);
                 } else {
@@ -1403,7 +1408,7 @@ mod tests {
             .iter()
             .filter(|r| matches!(r.act, Act::Call { .. } | Act::Gap { .. }))
             .collect();
-        assert_eq!(calls, [&said(9, 7, "ls")]);
+        assert_eq!(calls, [&said(if cfg!(windows) { 10 } else { 9 }, 7, "ls")]);
     }
 
     #[test]

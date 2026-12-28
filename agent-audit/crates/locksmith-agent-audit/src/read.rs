@@ -127,18 +127,19 @@ fn story(place: &Place, file: Option<&str>) -> Result<(Story, Loaded, PathBuf), 
         .filter(|p| *p != 0)
         .collect();
     // The recorder adds the calls it sees being written. Older recordings do not have them.
-    let added: std::collections::HashSet<(u32, u64)> = rows
-        .iter()
-        .filter(|r| said(&r.act))
-        .map(|r| (r.pid, r.t))
-        .collect();
+    // Their time there may be the recorder's.
+    let mut added = std::collections::HashMap::<u32, Vec<u64>>::new();
+    for r in rows.iter().filter(|r| said(&r.act)) {
+        added.entry(r.pid).or_default().push(r.t);
+    }
+    let there = |r: &Row| {
+        let of = added.get(&r.pid);
+        of.is_some_and(|all| all.iter().any(|t| t.abs_diff(r.t) < 10_000_000_000))
+    };
     if let Some(folder) = place.calls(None) {
         // The hook is one of the agent's own programs, so a call of another agent is not taken for this one's.
         rows.extend(calls(&folder).into_iter().filter(|r| {
-            !added.contains(&(r.pid, r.t))
-                && r.t >= from
-                && r.t <= to
-                && (has.contains(&r.pid) || has.contains(&r.ppid))
+            !there(r) && r.t >= from && r.t <= to && (has.contains(&r.pid) || has.contains(&r.ppid))
         }));
     }
     Ok((Story::new(rows), l, path))

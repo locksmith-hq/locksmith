@@ -321,6 +321,48 @@ impl Decoder {
     }
 }
 
+/// Programs and files come from two sessions of Windows, and each took the time once, when it began. Both tell of a
+/// program that starts, which says how far apart they are: more than some programs live.
+#[derive(Default)]
+pub struct Clocks {
+    /// When each program started, by the one session and by the other.
+    starts: HashMap<u32, [Option<u64>; 2]>,
+    apart: std::collections::VecDeque<i64>,
+}
+
+impl Clocks {
+    /// `programs` is the session with the command lines, whose times are corrected.
+    pub fn started(&mut self, pid: u32, t: u64, programs: bool) {
+        if self.starts.len() > 1000 {
+            self.starts.clear();
+        }
+        let both = self.starts.entry(pid).or_default();
+        both[usize::from(programs)] = Some(t);
+        if let [Some(files), Some(programs)] = *both {
+            // The same number much later is another program.
+            if files.abs_diff(programs) < 1_000_000_000 {
+                self.starts.remove(&pid);
+                self.apart
+                    .push_back(files.cast_signed() - programs.cast_signed());
+                if self.apart.len() > 15 {
+                    self.apart.pop_front();
+                }
+            }
+        }
+    }
+
+    pub fn known(&self) -> bool {
+        !self.apart.is_empty()
+    }
+
+    /// The time the session with the files would have given.
+    pub fn right(&self, t: u64) -> u64 {
+        let mut all: Vec<_> = self.apart.iter().copied().collect();
+        all.sort_unstable();
+        t.saturating_add_signed(all.get(all.len() / 2).copied().unwrap_or(0))
+    }
+}
+
 /// The names of open registry keys: a change only says which open key it was made through.
 #[derive(Default)]
 pub struct Keys(HashMap<u64, String>);
@@ -613,6 +655,30 @@ mod tests {
             assert_eq!(told, [r"7:saved:C:\a.txt"]);
             assert!(not.is_empty());
         }
+    }
+
+    #[test]
+    fn two_sessions_get_one_clock() {
+        let mut c = Clocks::default();
+        c.started(5, 1_000, true);
+        assert_eq!((c.known(), c.right(7_000)), (false, 7_000));
+        c.started(5, 1_300, false);
+        assert_eq!((c.known(), c.right(7_000)), (true, 7_300));
+        // One that was slow to be told changes nothing.
+        for (pid, late) in [(6, 300), (7, 9_000), (8, 310)] {
+            c.started(pid, 20_000 + late, false);
+            c.started(pid, 20_000, true);
+        }
+        assert_eq!(c.right(7_000), 7_310);
+        // The same number, another program.
+        c.started(9, 1, true);
+        c.started(9, 9_000_000_000, false);
+        assert_eq!(c.right(7_000), 7_310);
+        for pid in 10..40 {
+            c.started(pid, 50_000, true);
+            c.started(pid, 49_900, false);
+        }
+        assert_eq!(c.right(7_000), 6_900);
     }
 
     #[test]

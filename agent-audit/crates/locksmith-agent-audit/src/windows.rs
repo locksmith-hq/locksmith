@@ -5,7 +5,7 @@ use crate::record::{Origin, Sink, What};
 use crate::whole::{News, Platform};
 use agent_audit_core::Act;
 use agent_audit_core::agents::Agents;
-use agent_audit_core::windows::{Decoder, Keys, Raw};
+use agent_audit_core::windows::{Clocks, Decoder, Keys, Raw};
 use ferrisetw::parser::Parser;
 use ferrisetw::provider::{EventFilter, Provider, TraceFlags, kernel_providers::PROCESS_PROVIDER};
 use ferrisetw::schema_locator::SchemaLocator;
@@ -596,7 +596,8 @@ pub fn record(
     );
     // The event with the command line has only the short name of the program. This one has the whole path.
     let images = Arc::new(Mutex::new(HashMap::<u32, (u64, String)>::new()));
-    let (d, known) = (Decoder::new(drives()), images.clone());
+    let clocks = Arc::new(Mutex::new(Clocks::default()));
+    let (d, known, clock) = (Decoder::new(drives()), images.clone(), clocks.clone());
     let paths = Provider::by_guid(PROGRAMS)
         .any(0x10)
         .add_filter(EventFilter::ByEventIds(vec![1]))
@@ -614,6 +615,9 @@ pub fn record(
                 known.lock(),
             ) {
                 let t = unix(r.raw_timestamp());
+                if let Ok(mut c) = clock.lock() {
+                    c.started(pid, t, false);
+                }
                 if k.len() > 4096 {
                     k.retain(|_, (at, _)| at.abs_diff(t) < 60_000_000_000);
                 }
@@ -621,7 +625,7 @@ pub fn record(
             }
         })
         .build();
-    let (mut d, to) = (Decoder::new(drives()), tell.clone());
+    let (mut d, to, clock) = (Decoder::new(drives()), tell.clone(), clocks.clone());
     let programs = Provider::kernel(&PROCESS_PROVIDER)
         .add_callback(move |r: &EventRecord, schemas: &SchemaLocator| {
             let Ok(schema) = schemas.event_schema(r) else {
@@ -631,12 +635,19 @@ pub fn record(
             let Ok(pid) = p.try_parse::<u32>("ProcessId") else {
                 return;
             };
+            let t = unix(r.raw_timestamp());
+            let t = clock.lock().map_or(t, |mut c| {
+                if r.opcode() == 1 {
+                    c.started(pid, t, true);
+                }
+                c.right(t)
+            });
             if matches!(r.opcode(), 1 | 3) {
                 let from = Origin {
                     folder: folder_of(pid),
                     whose: None,
                 };
-                let _ = to.send(News::Began(unix(r.raw_timestamp()), pid, from));
+                let _ = to.send(News::Began(t, pid, from));
             }
             let raw = match r.opcode() {
                 // 3 is a program that already ran when the recorder started.
@@ -653,7 +664,7 @@ pub fn record(
                 _ => return,
             };
             for (pid, ppid, act) in d.see(pid, raw) {
-                let _ = to.send(News::Did(unix(r.raw_timestamp()), pid, ppid, act));
+                let _ = to.send(News::Did(t, pid, ppid, act));
             }
         })
         .build();
@@ -679,6 +690,17 @@ pub fn record(
         .enable(programs)
         .start_and_process()
         .map_err(refused)?;
+    // A program of our own that both sessions tell of, so that their clocks are known from the first agent on.
+    let _ = Command::new("cmd").args(["/c", "exit"]).status();
+    for _ in 0..50 {
+        if clocks.lock().is_ok_and(|c| c.known()) {
+            break;
+        }
+        for n in &names {
+            ask(n, EVENT_TRACE_CONTROL_FLUSH);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     std::thread::spawn(move || {
         let mut said = 0;
         loop {

@@ -9,6 +9,9 @@ pub type Root = u32;
 /// How long a process that ended is remembered, in nanoseconds.
 const LATE: u64 = 60_000_000_000;
 
+/// Sources of one system do not have quite the same clock: what a program did may have a time just after its end.
+const APART: u64 = 20_000_000;
+
 /// What came out of one event.
 #[derive(Debug, PartialEq)]
 pub enum Out {
@@ -104,7 +107,7 @@ impl Follow {
     fn member_at(&self, pid: u32, t: u64) -> Option<Member> {
         let late = || {
             let (m, end) = self.ended.get(&pid)?;
-            (t <= *end && self.alive.contains_key(&m.root)).then_some(*m)
+            (t <= *end + APART && self.alive.contains_key(&m.root)).then_some(*m)
         };
         self.members.get(&pid).copied().or_else(late)
     }
@@ -140,8 +143,10 @@ impl Follow {
             return out;
         }
         let at = match act {
-            Act::Connect { .. } | Act::Send { .. } | Act::Lookup { .. } => self.member_at(pid, t),
-            _ => self.members.get(&pid).copied(),
+            Act::Start { .. } | Act::Program { .. } | Act::Args { .. } | Act::End { .. } => {
+                self.members.get(&pid).copied()
+            }
+            _ => self.member_at(pid, t),
         };
         let Some(Member { root, linked }) = at else {
             self.outside(t, pid, ppid, act, &mut out);
@@ -454,9 +459,19 @@ mod tests {
         f.see(1, 1, 0, Act::Start { child: 2 });
         f.see(5, 2, 1, Act::End { code: 0, signal: 0 });
         assert_eq!(acts(f.see(4, 2, 1, to("192.0.2.1:443"))), ["1:2:connect"]);
-        assert_eq!((f.root_at(2, 4), f.root_at(2, 6)), (Some(1), None));
+        assert_eq!(
+            (f.root_at(2, 5 + APART), f.root_at(2, 6 + APART)),
+            (Some(1), None)
+        );
         // Later than its end it is another program with the same number, which a new start says too.
-        assert!(f.see(6, 2, 1, to("192.0.2.1:443")).is_empty());
+        let late = f.see(6 + APART, 2, 1, to("192.0.2.1:443"));
+        assert!(late.is_empty());
+        // What it did to files too: a hook lives for a few milliseconds only.
+        let saved = Act::Saved {
+            path: s("/calls"),
+            size: None,
+        };
+        assert_eq!(acts(f.see(6, 2, 1, saved)), ["1:2:saved"]);
         f.see(7, 50, 1, Act::Start { child: 2 });
         assert!(f.see(4, 2, 1, to("192.0.2.1:443")).is_empty());
         // A closed recording takes nothing more.

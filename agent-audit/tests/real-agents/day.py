@@ -270,7 +270,7 @@ def compare(name, talk_file, log, seen, port):
         start = tidy(max((text or "").splitlines() or [""], key=len))[:60]
         ours = [] if what == "agent" else seen.of({**r, "what": what, "value": value})
         calls.append({
-            "step": step, "tool": r["tool"], "answered": text is not None,
+            "id": r["call"], "step": step, "tool": r["tool"], "answered": text is not None,
             "log": r["call"] in all_log, "log_answer": text is not None and start in tidy(all_log),
             "hook": what == "agent" or bool(ours), "hook_answer": what == "agent" or any(c["ok"] is (step != "fail") for c, _ in ours),
         })
@@ -295,6 +295,14 @@ def compare(name, talk_file, log, seen, port):
             effects[-1]["instead"] = near[:12]
     return {"agent": name, "calls": calls, "effects": effects, "rows": len(seen.rows), "hooks": len(seen.calls),
             "lost": sum(r.get("lost", 0) for r in seen.rows if r["do"] == "gap")}
+
+
+def notes(call, seen):
+    """What our hook wrote down of a call, and what the recording has of that hook: to see where a call was lost."""
+    folder = HOME / ("AppData/Local/Locksmith" if WINDOWS else "Library/Application Support/Locksmith" if MAC else ".local/state/locksmith") / "calls"
+    wrote = [json.loads(l) for f in folder.glob("*.jsonl") for l in f.read_text(encoding="utf-8").splitlines() if call in l]
+    near = lambda w: [f"{r['do']} {(r['t'] - w['t']) / 1e6:+.1f} ms" for r in seen.rows if r["pid"] == w["pid"] and abs(r["t"] - w["t"]) < 2e9]
+    return "; ".join(f"{w['do']} by {w['pid']}, which {near(w)[-6:]}" for w in wrote)
 
 
 def table(r):
@@ -355,9 +363,9 @@ def main():
         with open(out / f"{name}-output.txt", "wb") as f:
             started = time.time()
             try:
-                code = subprocess.run(line, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=f, timeout=240).returncode
+                code = subprocess.run(line, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=f, timeout=420).returncode
             except subprocess.TimeoutExpired:
-                code = "no end after 240 s"
+                code = "no end after 420 s"
             ends[name] = (code, round(time.time() - started))
 
     threads = [threading.Thread(target=work, args=j) for j in jobs]
@@ -400,6 +408,9 @@ def main():
         if ends[name][0] != 0 or len(r["calls"]) < 12:
             tail = (out / f"{name}-output.txt").read_text(encoding="utf-8", errors="replace")[-1500:]
             print(f"\nThe agent did not do the whole script. Its last words:\n```\n{tail}\n```")
+        for c in r["calls"]:
+            if not (c["hook"] and c["hook_answer"]):
+                print(f"The hook's own notes on {c['step']}: {notes(c['id'], seen) or 'none'}")
         missing += [f"{name}: {c['step']}: tool call" for c in r["calls"] if not c["hook"]]
         missing += [f"{name}: {c['step']}: result of the tool call" for c in r["calls"] if c["hook"] and not c["hook_answer"]]
         missing += [f"{name}: {e['step']}: {e['what']}" for e in r["effects"] if not e["recording"]]

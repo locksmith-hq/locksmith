@@ -47,16 +47,19 @@ pub struct Platform {
 }
 
 /// How far behind the sources are. A busy computer hands its events over later than usual, and one source later than
-/// another, so the time to wait for the others follows the slowest event of the last while.
+/// another, so the time to wait for the others follows the slowest event of the last while. A slow Mac was minutes behind.
 struct Behind {
     least: Duration,
     worst: Duration,
 }
 
+/// An event with a time from long ago does not hold up the others for ever.
+const MOST: Duration = Duration::from_secs(600);
+
 impl Behind {
     fn saw(&mut self, t: u64) {
         let by = Duration::from_nanos(now().saturating_sub(t));
-        self.worst = self.worst.max(by.min(Duration::from_secs(30)));
+        self.worst = self.worst.max(by.min(MOST));
     }
 
     /// Asked every 100 ms: half of a delay is forgotten in 14 seconds.
@@ -337,7 +340,9 @@ mod tests {
         assert_eq!(b.wait(), least);
         b.saw(now() - 8_000_000_000);
         assert!(b.wait() > Duration::from_secs(11));
-        for _ in 0..1000 {
+        b.saw(1);
+        assert!(b.wait() <= MOST.mul_f64(1.5));
+        for _ in 0..2000 {
             b.wait();
         }
         assert_eq!(b.wait(), least);

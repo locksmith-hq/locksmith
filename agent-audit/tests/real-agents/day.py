@@ -371,7 +371,7 @@ def main():
     while True:
         every = [show("show", f["file"]) for f in show("list")]
         open_ = [j[0] for j in jobs if not any(map(whole, recordings(every, j[1])))]
-        if not open_ or time.time() - began > 240:
+        if not open_ or time.time() - began > 420:
             break
         time.sleep(3)
     print(f"The recordings were done {12 + time.time() - began:.0f} s after the agents ended. Still open: {open_ or 'none'}")

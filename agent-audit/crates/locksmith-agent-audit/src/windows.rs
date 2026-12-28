@@ -467,6 +467,7 @@ pub fn record(
     };
 
     let mut files = Decoder::new(drives());
+    files.always = Some(crate::record::is_calls);
     let files = listen(
         FILES,
         0x1FB0,

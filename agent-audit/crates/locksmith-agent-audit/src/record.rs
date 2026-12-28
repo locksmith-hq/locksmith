@@ -993,7 +993,7 @@ impl Sink {
 }
 
 /// Whether hooks write tool calls here: see `Place::calls`.
-fn is_calls(path: &str) -> bool {
+pub fn is_calls(path: &str) -> bool {
     let p = path.replace('\\', "/").to_ascii_lowercase();
     p.ends_with(".jsonl") && (p.contains("/locksmith/calls/") || p.contains("/recordings/calls/"))
 }

@@ -79,12 +79,17 @@ struct Open {
     read: bool,
     wrote: bool,
     saved: bool,
+    /// Windows wrote to it before its program did anything with it that shows it was opened at all.
+    later: bool,
 }
 
 #[derive(Default)]
 pub struct Decoder {
     /// `\Device\HarddiskVolume3` and the drive letter it has.
     pub drives: Vec<(String, String)>,
+    /// Files that are saved whenever a program is done with them. Windows writes what several programs added to a file
+    /// at once, in the name of one of them.
+    pub always: Option<fn(&str) -> bool>,
     open: HashMap<u64, Open>,
 }
 
@@ -95,6 +100,7 @@ impl Decoder {
     pub fn new(drives: Vec<(String, String)>) -> Self {
         Self {
             drives,
+            always: None,
             open: HashMap::new(),
         }
     }
@@ -168,6 +174,7 @@ impl Decoder {
                             read: false,
                             wrote: false,
                             saved: false,
+                            later: false,
                         },
                     );
                 }
@@ -191,6 +198,7 @@ impl Decoder {
                         read: true,
                         wrote: true,
                         saved: false,
+                        later: false,
                     },
                 );
                 one(Act::Create { path })
@@ -209,7 +217,13 @@ impl Decoder {
                 _ => vec![],
             },
             // Written later by the system's own process, from memory: the program that opened the file did it.
+            // A file that could not be opened looks the same, and its number may be another file's by now: that one is
+            // told only when its program closes it.
             Raw::Write { object } => match self.open.get_mut(&object) {
+                Some(o) if pid != o.pid && !o.read && !o.wrote && !o.saved => {
+                    o.later = true;
+                    vec![]
+                }
                 Some(o) if !o.wrote => {
                     o.wrote = true;
                     vec![(
@@ -222,20 +236,25 @@ impl Decoder {
                 }
                 _ => vec![],
             },
-            Raw::Done { object } => match self.open.get_mut(&object) {
-                Some(o) if o.wrote && !o.saved => {
-                    o.saved = true;
-                    vec![(
-                        o.pid,
-                        0,
-                        Act::Saved {
-                            path: o.path.clone(),
-                            size: None,
-                        },
-                    )]
+            Raw::Done { object } => {
+                let always = self.always;
+                let Some(o) = self.open.get_mut(&object) else {
+                    return vec![];
+                };
+                let path = o.path.clone();
+                // From here on Windows is known to have opened it.
+                o.read = true;
+                let mut out = vec![];
+                if o.later && !o.wrote {
+                    o.wrote = true;
+                    out.push((o.pid, 0, Act::OpenWrite { path: path.clone() }));
                 }
-                _ => vec![],
-            },
+                if !o.saved && (o.wrote || always.is_some_and(|a| a(&path))) {
+                    o.saved = true;
+                    out.push((o.pid, 0, Act::Saved { path, size: None }));
+                }
+                out
+            }
             Raw::Close { object } => match self.open.remove(&object) {
                 Some(o) if o.wrote && !o.saved => vec![(
                     o.pid,
@@ -594,6 +613,31 @@ mod tests {
             assert_eq!(told, [r"7:saved:C:\a.txt"]);
             assert!(not.is_empty());
         }
+    }
+
+    #[test]
+    fn a_file_that_was_never_opened_is_not_written() {
+        let mut d = decoder();
+        d.always = Some(|p| p.ends_with("calls.jsonl"));
+        let open = |object, name: &str| Raw::Open {
+            object,
+            path: format!(r"{C}\{name}"),
+            options: 0,
+        };
+        for object in [1, 2] {
+            d.see(7, open(object, "a.txt"));
+            // The number is another file's by now, or it is this one: only its program's end with it tells.
+            assert!(d.see(4, Raw::Write { object }).is_empty());
+        }
+        assert_eq!(
+            acts(d.see(7, Raw::Done { object: 2 })),
+            [r"7:open_write:C:\a.txt", r"7:saved:C:\a.txt"]
+        );
+        d.see(7, open(3, "calls.jsonl"));
+        assert_eq!(
+            acts(d.see(7, Raw::Done { object: 3 })),
+            [r"7:saved:C:\calls.jsonl"]
+        );
     }
 
     #[test]

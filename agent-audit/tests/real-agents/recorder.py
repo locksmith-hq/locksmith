@@ -1,5 +1,5 @@
 """The recorder on this computer: turned on for everybody as its user does, or started here for a computer without services."""
-import json, os, pathlib, subprocess, sys, time
+import json, os, pathlib, re, subprocess, sys, time
 
 WINDOWS = os.name == "nt"
 
@@ -19,8 +19,8 @@ class Recorder:
             ask = "Get-CimInstance Win32_Process -Filter \"Name='locksmith-agent-audit.exe'\" | Where-Object { $_.CommandLine -match ' watch' } | ForEach-Object ProcessId"
             out = subprocess.run(["powershell", "-NoProfile", "-Command", ask], capture_output=True, encoding="utf-8").stdout
         else:
-            # A Mac tells only an administrator with which words another user's program was started.
-            out = subprocess.run([*self.admin, "pgrep", "-f", r"^\S*locksmith-agent-audit watch"], capture_output=True, encoding="utf-8").stdout
+            out = subprocess.run(["ps", "-axww", "-o", "pid=,args="], capture_output=True, encoding="utf-8").stdout
+            out = " ".join(re.findall(r"^ *(\d+) \S*locksmith-agent-audit watch", out, re.M))
         return {int(p) for p in out.split()}
 
     def start(self):

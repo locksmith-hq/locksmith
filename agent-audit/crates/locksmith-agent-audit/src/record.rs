@@ -132,6 +132,8 @@ struct Open {
     /// Where the agent was started.
     folder: PathBuf,
     began: u64,
+    /// Its tool calls are those since then. One before is of an earlier recording, or of nobody's.
+    since: u64,
     /// The tool calls in what each program sends to a model and gets from it.
     models: HashMap<u32, Calls>,
     /// The files that agents here write and that may tell of their tool calls.
@@ -401,6 +403,13 @@ impl Sink {
     }
 
     pub fn begin(&mut self, root: u32, agent: &str, t: u64) {
+        // Agents write their times in milliseconds.
+        let since = t.min(now()) / 1_000_000 * 1_000_000;
+        self.begin_as(root, agent, t, since);
+    }
+
+    /// `t` is what its name says.
+    fn begin_as(&mut self, root: u32, agent: &str, t: u64, since: u64) {
         // The system gave the number of an agent that just ended to another one.
         if self.leaving.iter().any(|l| l.0 == root) {
             self.by_whom(true);
@@ -422,7 +431,7 @@ impl Sink {
         let path = self.folder.join(name);
         if path.exists() {
             // The same agent a second time in one second: see `again`.
-            return self.begin(root, agent, t + 1_000_000_000);
+            return self.begin_as(root, agent, t + 1_000_000_000, since);
         }
         let from = self.origins.range((root, 0)..=(root, t)).next_back();
         let (folder, whose) =
@@ -449,6 +458,7 @@ impl Sink {
                         whose: whose.clone(),
                         folder: folder.clone().into(),
                         began: t,
+                        since,
                         models: HashMap::new(),
                         logs: HashMap::new(),
                         heard: HashSet::new(),
@@ -605,12 +615,7 @@ impl Sink {
         }
         o.contents.session(path);
         let session = Path::new(path).file_stem().unwrap_or_default();
-        let mut log = Log::new(
-            &o.agent,
-            &session.to_string_lossy(),
-            o.began.saturating_sub(1_000_000_000),
-            Source::Log,
-        );
+        let mut log = Log::new(&o.agent, &session.to_string_lossy(), o.since, Source::Log);
         if !new {
             log.was_there();
         }
@@ -1070,7 +1075,7 @@ impl Sink {
             let calls = if x.data.is_empty() || o.models.len() >= 1000 {
                 vec![]
             } else {
-                let since = o.began.saturating_sub(1_000_000_000);
+                let since = o.since;
                 let new = || Calls::new(&o.agent, x.pid, since);
                 let calls = o.models.entry(x.pid).or_insert_with(new);
                 calls.take(x.t, &x.data)
@@ -1777,6 +1782,34 @@ mod tests {
                 (6, "4", "ls 4")
             ]
         );
+    }
+
+    #[test]
+    fn a_call_of_the_agent_that_just_ended_is_not_told_as_one_of_the_next() {
+        let d = folder();
+        let file = std::fs::canonicalize(d.path()).unwrap().join("s.jsonl");
+        let to = folder();
+        let mut s = Sink::new(to.path().into(), Keep::default());
+        let t = now() - 1_000_000_000;
+        let ask = |id: &str, t: u64| {
+            format!(
+                r#"{{"content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{{"command":"ls"}}}}],"ts":{}}}"#,
+                t / 1_000_000
+            ) + "\n"
+        };
+        // The second is in the same millisecond as the start of this agent.
+        let lines = ask("before", t - 200_000_000) + &ask("first", t);
+        std::fs::write(&file, lines).unwrap();
+        s.begin(5, "x", t);
+        let path = file.to_string_lossy().into_owned();
+        s.row(5, did(t + 1, 5, Act::OpenWrite { path }));
+        s.end(5, 0);
+        let l = load(&s.done[0].0).unwrap();
+        let ids = l.rows.iter().filter_map(|r| match &r.act {
+            Act::Call { id, .. } => Some(id.as_str()),
+            _ => None,
+        });
+        assert_eq!(ids.collect::<Vec<_>>(), ["first"]);
     }
 
     #[test]

@@ -221,6 +221,98 @@ impl Told {
     }
 }
 
+/// The calls that one source told of.
+#[derive(Default)]
+struct Heard {
+    calls: Vec<Call>,
+    /// The hook that told of the answer to each.
+    answers: Vec<Option<u32>>,
+}
+
+impl Heard {
+    fn add(&mut self, r: &Row) {
+        match &r.act {
+            Act::Call {
+                agent,
+                session,
+                id,
+                tool,
+                asks,
+                source,
+                // An agent with two hooks (the computer's and the person's own) says everything twice.
+            } if id.is_empty()
+                || !self
+                    .calls
+                    .iter()
+                    .any(|c| c.id == *id && c.session == *session) =>
+            {
+                self.calls.push(Call {
+                    t: r.t,
+                    until: None,
+                    agent: agent.clone(),
+                    session: session.clone(),
+                    id: id.clone(),
+                    tool: tool.clone(),
+                    asks: asks.clone(),
+                    ok: None,
+                    pid: r.pid,
+                    source: *source,
+                });
+                self.answers.push(None);
+            }
+            Act::Answer {
+                agent,
+                session,
+                id,
+                tool,
+                ok,
+                ..
+            } => {
+                // By its id when the agent gives one, else the oldest open call of that tool.
+                let open = self.calls.iter_mut().zip(&mut self.answers).find(|(c, _)| {
+                    c.until.is_none()
+                        && c.agent == *agent
+                        && c.session == *session
+                        && if id.is_empty() {
+                            c.tool == *tool
+                        } else {
+                            c.id == *id
+                        }
+                });
+                if let Some((c, answer)) = open {
+                    (c.until, c.ok, *answer) = (Some(r.t), *ok, Some(r.pid));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// How a call of `mine` ended, when only this other source knows: it has the same id here, or some agents say another one
+    /// to their hooks, and then it is the only call with these words that ran at the time.
+    fn outcome(&self, c: &Call, mine: &[Call]) -> Option<bool> {
+        let id = |a: &Call, b: &Call| a.agent == b.agent && !a.id.is_empty() && a.id == b.id;
+        let words = |a: &Call, b: &Call| {
+            let ran = |a: &Call, b: &Call| a.until.is_none_or(|u| b.t <= u);
+            let sorted = |c: &Call| {
+                let mut all = c.asks.clone();
+                all.sort();
+                all
+            };
+            a.agent == b.agent
+                && !a.asks.is_empty()
+                && ran(a, b)
+                && ran(b, a)
+                && sorted(a) == sorted(b)
+        };
+        let only = |same: &dyn Fn(&Call, &Call) -> bool| {
+            let mut all = self.calls.iter().filter(|x| same(c, x));
+            let x = all.next().filter(|_| all.next().is_none())?;
+            (mine.iter().filter(|m| same(m, x)).count() == 1).then_some(x)
+        };
+        only(&id).or_else(|| only(&words))?.ok
+    }
+}
+
 pub struct Story {
     pub rows: Vec<Row>,
     pub calls: Vec<Call>,
@@ -239,8 +331,8 @@ impl Story {
     /// From the rows of one or more files (a recording and the calls its hooks wrote).
     pub fn new(mut rows: Vec<Row>) -> Self {
         rows.sort_by_key(|r| r.t);
-        // The hook that told of the answer to each call.
-        let mut answers: Vec<Option<u32>> = vec![];
+        // Of the source that is asked, and of the others.
+        let (mut heard, mut others) = (Heard::default(), HashMap::<Source, Heard>::new());
         let mut s = Self {
             rows: vec![],
             calls: vec![],
@@ -255,6 +347,7 @@ impl Story {
             if let Act::Call { agent, source, .. } | Act::Answer { agent, source, .. } = &r.act
                 && sources.get(agent.as_str()) != Some(source)
             {
+                others.entry(*source).or_default().add(r);
                 continue;
             }
             if let Act::Recording { folder, .. } = &r.act {
@@ -285,60 +378,15 @@ impl Story {
                     .entry(r.pid)
                     .or_default()
                     .push((r.t, args.join(" "))),
-                Act::Call {
-                    agent,
-                    session,
-                    id,
-                    tool,
-                    asks,
-                    source,
-                    // An agent with two hooks (the computer's and the person's own) says everything twice.
-                } if id.is_empty()
-                    || !s.calls.iter().any(|c| c.id == *id && c.session == *session) =>
-                {
-                    s.calls.push(Call {
-                        t: r.t,
-                        until: None,
-                        agent: agent.clone(),
-                        session: session.clone(),
-                        id: id.clone(),
-                        tool: tool.clone(),
-                        asks: asks.clone(),
-                        ok: None,
-                        pid: r.pid,
-                        source: *source,
-                    });
-                    answers.push(None);
-                }
-                Act::Answer {
-                    agent,
-                    session,
-                    id,
-                    tool,
-                    ok,
-                    ..
-                } => {
-                    // By its id when the agent gives one, else the oldest open call of that tool.
-                    let open = s.calls.iter_mut().zip(&mut answers).find(|(c, _)| {
-                        c.until.is_none()
-                            && c.agent == *agent
-                            && c.session == *session
-                            && if id.is_empty() {
-                                c.tool == *tool
-                            } else {
-                                c.id == *id
-                            }
-                    });
-                    if let Some((c, answer)) = open {
-                        (c.until, c.ok, *answer) = (Some(r.t), *ok, Some(r.pid));
-                    }
-                }
+                Act::Call { .. } | Act::Answer { .. } => heard.add(r),
                 _ => {}
             }
             if !s.lives.contains_key(&r.pid) && r.pid != 0 {
                 s.born(r.pid, 0, (r.ppid != 0).then_some(r.ppid), None);
             }
         }
+        let Heard { calls, answers } = heard;
+        s.calls = calls;
         for i in 0..s.calls.len() {
             if s.calls[i].until.is_none() {
                 let session = &s.calls[i].session;
@@ -377,7 +425,10 @@ impl Story {
             .collect();
         for i in 0..s.calls.len() {
             if s.calls[i].ok.is_none() && s.calls[i].until.is_some() {
-                s.calls[i].ok = s.ended(i);
+                s.calls[i].ok = s.ended(i).or_else(|| {
+                    let mut all = [Source::Hook, Source::Log, Source::Model].into_iter();
+                    all.find_map(|x| others.get(&x)?.outcome(&s.calls[i], &s.calls))
+                });
             }
         }
         s
@@ -1590,6 +1641,59 @@ mod tests {
         // And one that knows as many is asked first.
         rows.push(r(9_000_004, 7, call("more", "ls")));
         assert_eq!(ids(&rows), ["other", "more"]);
+    }
+
+    #[test]
+    fn how_a_call_ended_is_taken_from_the_one_who_knows() {
+        let (hook, log) = (Source::Hook, Source::Log);
+        let told = |t, pid, id: &str, ask: &str, source| {
+            let act = Act::Call {
+                agent: s("codex"),
+                session: format!("{source:?}"),
+                id: s(id),
+                tool: s("x"),
+                asks: vec![s(ask), s("(description)")],
+                source,
+            };
+            r(t, pid, act)
+        };
+        let over = |t, pid, id: &str, ok, source| {
+            let act = Act::Answer {
+                agent: s("codex"),
+                session: format!("{source:?}"),
+                id: s(id),
+                tool: s("x"),
+                ok,
+                bytes: 0,
+                source,
+            };
+            r(t, pid, act)
+        };
+        // Nothing of the programs is there: they ran while no recorder did.
+        let rows = vec![
+            told(10, 5, "a", "ls", log),
+            told(11, 6, "a", "ls", hook),
+            over(12, 7, "a", None, hook),
+            over(13, 5, "a", Some(true), log),
+            // The hook knows it by another name.
+            told(20, 5, "b", "make", log),
+            told(21, 8, "exec-1", "make", hook),
+            over(22, 9, "exec-1", None, hook),
+            over(23, 5, "b", Some(false), log),
+            // The same twice at once.
+            told(30, 5, "c", "date", log),
+            told(30, 5, "d", "date", log),
+            told(31, 10, "exec-2", "date", hook),
+            told(31, 11, "exec-3", "date", hook),
+            over(32, 12, "exec-2", None, hook),
+            over(32, 13, "exec-3", None, hook),
+            over(33, 5, "c", Some(true), log),
+            over(33, 5, "d", Some(false), log),
+        ];
+        let st = Story::new(rows);
+        let got: Vec<_> = st.calls.iter().map(|c| (c.source, c.ok)).collect();
+        let known = [Some(true), Some(false), None, None];
+        assert_eq!(got, known.map(|ok| (hook, ok)));
     }
 
     #[test]

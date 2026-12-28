@@ -266,7 +266,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let at = d.path().join("r.sock");
         drop(UnixListener::bind(&at).unwrap());
-        assert!(UnixStream::connect(&at).is_err());
+        // A program that another test starts has it too, until it runs.
+        while UnixStream::connect(&at).is_ok() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         listen(&at, d.path().into()).unwrap();
         assert_eq!(ask(&at, "list"), "ok\n");
         assert_eq!(

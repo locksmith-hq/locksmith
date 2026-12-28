@@ -560,6 +560,14 @@ impl Log {
                 {
                     let mut one = vec![];
                     find(&v, None, 0, &mut one);
+                    // OpenCode says that a tool starts when it gets to it, and the tool can be at work by then. The row is
+                    // made when the model asks for the tool, which is always before.
+                    let made = made.and_then(|m| u64::try_from(m).ok()?.checked_mul(1_000_000));
+                    for f in &mut one {
+                        if let (What::Call { .. }, Some(m)) = (&f.what, made) {
+                            f.t = Some(f.t.map_or(m, |t| t.min(m)));
+                        }
+                    }
                     let session = row.iter().find_map(|v| match v {
                         sqlite::Value::Text(s) if s.starts_with("ses") => Some(s.clone()),
                         _ => None,
@@ -587,6 +595,7 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
 
     const T: u64 = 1_798_449_741_000_000_000;
 
@@ -759,6 +768,21 @@ mod tests {
                 (T + 200 * MS, answer("2", "bash", Some(false), 1)),
             ]
         );
+    }
+
+    #[test]
+    fn a_tool_of_open_code_can_be_at_work_before_it_is_said_to_start() {
+        let db = include_bytes!("../tests/sqlite/opencode.db");
+        let mut log = Log::new("x", "s", T, Source::Log);
+        let all = log.database(Cursor::new(db), None::<Cursor<&[u8]>>, T + 9000 * MS);
+        let mut call = call("1", "read", &["/a/README.md"]);
+        let mut answer = answer("1", "read", Some(true), 1);
+        for a in [&mut call, &mut answer] {
+            if let Act::Call { session, .. } | Act::Answer { session, .. } = a {
+                *session = "ses_1".into();
+            }
+        }
+        assert_eq!(all, [(T + 80 * MS, call), (T + 120 * MS, answer)]);
     }
 
     #[test]

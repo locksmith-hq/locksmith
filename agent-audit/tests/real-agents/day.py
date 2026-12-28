@@ -15,7 +15,7 @@ import argparse, json, os, pathlib, platform, re, subprocess, sys, threading, ti
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import model, shop, views  # noqa: E402
 from agents import AGENTS, HOME, HOOKS, SEALED, SILENT, Agent, program, settings  # noqa: E402
-from recorder import Recorder  # noqa: E402
+from recorder import Packets, Recorder  # noqa: E402
 from views import Seen, first, recordings, told  # noqa: E402
 
 WINDOWS, MAC, LINUX = os.name == "nt", sys.platform == "darwin", sys.platform == "linux"
@@ -317,11 +317,16 @@ def main():
                     subprocess.run([recorder.program, "hooks", "install", h], check=True, stdout=subprocess.DEVNULL)
         try:
             work.prepare()
+            packets = Packets(recorder, work.out / "packets.txt") if MAC else None
             work.do()
+            if packets:
+                packets.stop()
             work.wait()
             if MAC:
                 busy(recorder)
             work.compare()
+            if packets and any("asks example.com" in m for m in work.missing):
+                print(f"\nThe packets of curl, as tcpdump tells them:\n```\n{packets.of('curl')}\n```")
             work.alone()
             lines.append(work.sum())
             wrong += len(work.missing)

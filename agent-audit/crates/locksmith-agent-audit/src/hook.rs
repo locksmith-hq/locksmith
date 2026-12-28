@@ -589,13 +589,21 @@ fn save(file: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
 }
 
 const OPENCODE: &str = r#"// Written by locksmith-agent-audit. Records which tool was called; it never blocks.
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 
-const tell = (event, about) => {
-  try {
-    spawnSync("COMMAND", ["hook", "opencode", event], { input: JSON.stringify(about), timeout: 10000 });
-  } catch {}
-};
+// Not `spawnSync`: it holds all of OpenCode while it waits, and once it never came back.
+const tell = (event, about) =>
+  new Promise((goOn) => {
+    const late = setTimeout(goOn, 10000);
+    const over = () => (clearTimeout(late), goOn());
+    try {
+      const hook = spawn("COMMAND", ["hook", "opencode", event], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+      hook.on("error", over).on("exit", over);
+      hook.stdin.on("error", () => {}).end(JSON.stringify(about));
+    } catch {
+      over();
+    }
+  });
 
 export const LocksmithAgentAudit = async () => ({
   // The commands of a tool say which call they are for.
@@ -815,7 +823,7 @@ mod tests {
         let t =
             std::fs::read_to_string(d.path().join(".opencode/plugins/locksmith-agent-audit.js"))
                 .unwrap();
-        assert!(t.contains(r#"spawnSync("locksmith-agent-audit""#));
+        assert!(t.contains(r#"spawn("locksmith-agent-audit""#));
     }
 
     #[cfg(unix)]

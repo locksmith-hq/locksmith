@@ -1207,7 +1207,7 @@ impl Sink {
             .map(|o| std::mem::take(&mut o.asked));
         self.tried(root, left.unwrap_or_default());
         self.sessions(root, true);
-        self.shared.ended(root, now());
+        self.shared.ended(root, self.handled);
         if let Some(mut o) = self.open.remove(&root) {
             match o.out.finish(still_running) {
                 Ok(last) if o.out.full() => self.ending.push((o.path, last, o.out)),
@@ -2019,6 +2019,46 @@ mod tests {
                 (6, "4", "ls 4")
             ]
         );
+    }
+
+    /// A busy Mac hands its events over minutes later: the next agent worked and ended before the end of the last one is told.
+    #[test]
+    fn an_agents_calls_are_its_own_when_the_end_of_the_one_before_is_told_late() {
+        // Its only call was made 80 ms after this moment.
+        let t = 1_798_449_741_000_000_000;
+        let s = 1_000_000_000;
+        let d = folder();
+        let file = d.path().join("opencode.db");
+        let db = include_bytes!("../../agent-audit-core/tests/sqlite/opencode.db");
+        std::fs::write(&file, db).unwrap();
+        let path = || Act::OpenWrite {
+            path: file.to_string_lossy().into_owned(),
+        };
+        let ids = |f: &Path| {
+            let rows = load(f).unwrap().rows.into_iter();
+            let id = |r: Row| match r.act {
+                Act::Call { id, .. } => Some(id),
+                _ => None,
+            };
+            rows.filter_map(id).collect::<Vec<_>>()
+        };
+        // What the first one left behind may run on for long after it.
+        for behind in [0, 9 * s] {
+            let to = folder();
+            let mut sink = Sink::new(to.path().into(), Keep::default());
+            sink.begin(5, "OpenCode", t - 3 * s);
+            sink.row(5, did(t - 3 * s, 5, path()));
+            let end = Act::End { code: 0, signal: 0 };
+            sink.row(5, did(t - 2 * s, 5, end));
+            sink.begin(6, "OpenCode", t - s);
+            sink.row(6, did(t - s, 6, path()));
+            sink.handled = t - s + behind;
+            sink.end(5, 0);
+            sink.handled = t + 9 * s;
+            sink.end(6, 0);
+            assert_eq!(ids(&sink.done[0].0), [""; 0], "{behind}");
+            assert_eq!(ids(&sink.done[1].0), ["1"], "{behind}");
+        }
     }
 
     #[test]

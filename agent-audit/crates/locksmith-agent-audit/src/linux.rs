@@ -7,6 +7,7 @@ use crate::safe;
 mod unix;
 use agent_audit_core::Act;
 use agent_audit_core::agents::{Agents, NAME_MAX};
+use agent_audit_core::built_in;
 use agent_audit_core::follow::Missing;
 use agent_audit_core::linux::{Decoder, Kind, Mounts, Out, parse, piece};
 use aya::maps::{Array, HashMap as KernelMap, MapData, RingBuf};
@@ -198,7 +199,12 @@ fn load_by(by: By) -> Result<Ebpf, Fail> {
             "tls_read",
             "tls_read_ex",
             "tls_read_done",
-            "rs_read_done",
+            "aead_seal",
+            "aead_seal_scatter",
+            "aead_open",
+            "aead_open_done",
+            "aead_open_gather",
+            "aead_open_gather_done",
             "tls_over",
             "go_write",
             "go_read",
@@ -337,6 +343,23 @@ fn already_running(agents: &Agents, all: &HashMap<u32, Proc>) -> Vec<(u32, Strin
         }
         out.push((pid, label.to_owned(), tree));
     }
+    out
+}
+
+/// What a program that runs already is made of: its file, and the libraries it has open.
+fn made_of(pid: u32) -> Vec<Act> {
+    let path = std::fs::read_link(format!("/proc/{pid}/exe"));
+    let path = path.map(|p| p.to_string_lossy().into_owned());
+    let mut out: Vec<Act> = path.map(|path| Act::Program { path }).into_iter().collect();
+    let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap_or_default();
+    let mut libraries: Vec<&str> = maps
+        .lines()
+        .filter_map(|l| Some(&l[l.find('/')?..]))
+        .filter(|p| p.contains(".so"))
+        .collect();
+    libraries.sort_unstable();
+    libraries.dedup();
+    out.extend(libraries.into_iter().map(|p| Act::Read { path: p.into() }));
     out
 }
 
@@ -511,30 +534,36 @@ impl Sealing {
             probes.extend(go.read_ends.iter().map(|at| ("go_read_done", *at)));
             probes.extend(go.close.map(|at| ("go_over", at)));
         }
-        if matches!(act, Act::Program { .. })
-            && probes.is_empty()
-            && let Some(f) =
-                agent_audit_core::boring::places(&mut reader(&file, m.len(), READ_CODE))
-        {
-            probes.extend([
-                ("tls_write", f.write),
-                ("tls_read", f.read),
-                ("tls_read_done", f.read),
-            ]);
-            // Where one is freed cannot be found. The next one at the same place begins with this.
-            probes.extend(f.begin.map(|at| ("tls_over", at)));
-        }
-        if matches!(act, Act::Program { .. })
-            && probes.is_empty()
-            && let Some(f) =
-                agent_audit_core::rustls::places(&mut reader(&file, m.len(), READ_CODE))
-        {
-            // The entry is read like SSL_read (the buffer is the second argument); the count comes back the rustls way.
-            probes.extend([("tls_read", f.read), ("rs_read_done", f.read)]);
+        if matches!(act, Act::Program { .. }) && probes.is_empty() {
+            match built_in::places(&mut reader(&file, m.len(), READ_CODE)) {
+                Some(built_in::Places::Boring(f)) => {
+                    probes.extend([
+                        ("tls_write", f.write),
+                        ("tls_read", f.read),
+                        ("tls_read_done", f.read),
+                    ]);
+                    // Where one is freed cannot be found. The next one at the same place begins with this.
+                    probes.extend(f.begin.map(|at| ("tls_over", at)));
+                }
+                Some(built_in::Places::Aead(f)) => {
+                    let found = [
+                        ("aead_seal", f.seal),
+                        ("aead_seal_scatter", f.seal_scatter),
+                        ("aead_open", f.open),
+                        ("aead_open_done", f.open),
+                        ("aead_open_gather", f.open_gather),
+                        ("aead_open_gather_done", f.open_gather),
+                    ];
+                    probes.extend(found.into_iter().filter_map(|(p, at)| Some((p, at?))));
+                }
+                None => {}
+            }
         }
         if probes.is_empty() {
             return;
         }
+        // The ends first: a call that begins before its end is watched would leave what nobody takes away.
+        probes.sort_by_key(|(program, _)| !program.ends_with("_done"));
         // The file that was looked at, whatever has its name now.
         let this = format!("/proc/self/fd/{}", file.as_raw_fd());
         let mut links = vec![];
@@ -567,7 +596,7 @@ impl Sealing {
                 return;
             };
             self.seen.remove(&old.file);
-            for (program, l) in old.links {
+            for (program, l) in old.links.into_iter().rev() {
                 if let Some(p) = k.program_mut(program)
                     && let Ok(p) = <&mut UProbe>::try_from(p)
                 {
@@ -714,12 +743,18 @@ pub fn record(
             None
         }
     };
+    let events = Events::of(ring);
+    // An agent that runs already does not start its program again, and can be waiting for its model right now.
+    for pid in trees.alive.values().flatten() {
+        for act in made_of(*pid) {
+            sealing.look(&mut k, *pid, &act);
+        }
+    }
     ready();
     if one.is_none() {
         unix::tell_service("READY=1");
     }
 
-    let events = Events::of(ring);
     let mut stopping = None::<Instant>;
     let (mut said, mut last_tidy, mut last_table, mut flushed, mut ended) = (
         0,
@@ -893,6 +928,16 @@ mod tests {
         let mut got = already_running(&Agents::new(&[]), &all);
         got[0].2.sort_unstable();
         assert_eq!(got, [(10, "Codex".to_owned(), vec![10, 11, 12])]);
+    }
+
+    #[test]
+    fn a_program_that_runs_already_says_what_it_is_made_of() {
+        let all = made_of(std::process::id());
+        let me = std::env::current_exe().unwrap();
+        assert!(matches!(&all[0], Act::Program { path } if Path::new(path) == me));
+        let libc = |a: &Act| matches!(a, Act::Read { path } if path.contains("libc.so"));
+        assert_eq!(all.iter().filter(|a| libc(a)).count(), 1);
+        assert!(made_of(u32::MAX).is_empty());
     }
 
     #[test]

@@ -25,6 +25,8 @@ pub struct Piece {
     pub opened: bool,
     /// The program gave this connection up. What comes later under the same `conn` is another one.
     pub over: bool,
+    /// Read where each message is sealed or opened: `conn` names a key, which is of one direction only.
+    pub half: bool,
     /// Only the first packet of a connection is seen on this platform, so its size says nothing.
     pub first: bool,
     pub to: String,
@@ -83,6 +85,8 @@ pub struct Wire {
     sealing: HashMap<(u32, u32), Option<u64>>,
     /// The connection inside the program -> the sealed one that carries it.
     carried: HashMap<Conn, (u64, String)>,
+    /// The sealed connection -> the key inside the program that seals what it sends (`half`).
+    sends: HashMap<Conn, u64>,
     /// Sealed connections whose text was read inside the program.
     open: HashSet<(u32, u64, bool)>,
     /// Connections that speak HTTP/2: what is sent, and what is received.
@@ -174,11 +178,23 @@ impl Wire {
             (p.conn, &p.to).hash(&mut h);
             p.conn = h.finish();
         }
+        // The key that opens an answer is of the same connection as the one that sealed the question.
+        if p.half
+            && p.received
+            && let Some(by) = self.used.get(&(p.pid, p.tid))
+        {
+            let (by, _) = self.carried.entry((p.pid, p.conn)).or_insert(by.clone());
+            if let Some(sends) = self.sends.get(&(p.pid, *by)) {
+                p.conn = *sends;
+            }
+        }
         let conn = (p.pid, p.conn);
         if p.over {
             self.finish(conn);
             self.hosts.remove(&conn);
-            self.carried.remove(&conn);
+            if let Some((by, _)) = self.carried.remove(&conn) {
+                self.sends.remove(&(p.pid, by));
+            }
             self.binary.remove(&conn);
             self.messages.remove(&conn);
             return None;
@@ -238,7 +254,9 @@ impl Wire {
             } else if parts[0].text[0] == 0x17
                 && let Some(Some(inside)) = self.sealing.remove(&thread)
             {
-                self.carried.insert((p.pid, inside), (p.conn, p.to.clone()));
+                let by = (p.conn, p.to.clone());
+                self.carried.insert((p.pid, inside), by);
+                self.sends.insert(conn, inside);
             }
         } else if let Some(h) = parts
             .iter()
@@ -325,6 +343,7 @@ impl Wire {
             self.used.retain(|k, _| k.0 != pid);
             self.sealing.retain(|k, _| k.0 != pid);
             self.carried.retain(|k, _| k.0 != pid);
+            self.sends.retain(|k, _| k.0 != pid);
             self.open.retain(|k| k.0 != pid);
             self.binary.retain(|k, _| k.0 != pid);
             self.messages.retain(|k, _| k.0 != pid);
@@ -676,6 +695,54 @@ mod tests {
                 ("three.test", "to three")
             ]
         );
+    }
+
+    #[test]
+    fn a_key_for_each_direction_makes_one_connection() {
+        let mut w = Wire::default();
+        let sealed = [0x17, 3, 3, 0, 1, 9];
+        let half = |t, conn, received, data: &[u8]| Piece {
+            opened: true,
+            half: true,
+            received,
+            ..p(t, conn, "", data)
+        };
+        let comes = |t, conn, to: &str| Piece {
+            received: true,
+            ..p(t, conn, to, &sealed)
+        };
+        let ask = |host: &str| {
+            format!(
+                "GET /ws HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n"
+            )
+        };
+        let accepted = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
+        // Two connections of one thread, whose answers come in the other order. An answer is only understood with its
+        // question, so each must find its own.
+        for (t, socket, key, host) in [(1, 1, 91, "one.test"), (3, 2, 92, "two.test")] {
+            w.take(half(t, key, false, ask(host).as_bytes()));
+            w.take(p(t + 1, socket, &format!("9.0.0.{socket}:443"), &sealed));
+        }
+        for (t, socket, key, word) in [(5, 2, 72, b"\x81\x03two"), (8, 1, 71, b"\x81\x03one")] {
+            w.take(comes(t, socket, &format!("9.0.0.{socket}:443")));
+            w.take(half(t + 1, key, true, accepted));
+            w.take(half(t + 2, key, true, word));
+        }
+        let got = w.told(0, Some(5));
+        let answer = |name: &str, word: &str| {
+            let of = |g: &&Told| g.received && g.name == name;
+            let text = got
+                .iter()
+                .filter(of)
+                .map(|g| String::from_utf8_lossy(&g.data));
+            text.collect::<String>()
+                .ends_with(&format!("data: {word}\n\n"))
+        };
+        assert!(answer("one.test:443 (9.0.0.1)", "one"));
+        assert!(answer("two.test:443 (9.0.0.2)", "two"));
+        assert_eq!(got.len(), 4, "two questions and their answers");
+        assert!(got.iter().all(|g| !g.sealed), "told once, as text");
+        assert!(w.sends.is_empty() && w.carried.is_empty());
     }
 
     #[test]

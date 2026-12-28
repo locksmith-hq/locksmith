@@ -5,11 +5,14 @@
 //! happen" ([`story`]). It has no unsafe code and no platform code, so all of it is tested on any computer.
 #![forbid(unsafe_code)]
 
+pub mod aead;
 mod again;
 pub mod agents;
 pub mod boring;
+pub mod built_in;
 pub mod clean;
 pub mod content;
+mod errors;
 pub mod follow;
 pub mod go;
 pub mod hooks;
@@ -19,7 +22,6 @@ pub mod logs;
 pub mod macos;
 pub mod model;
 pub mod row;
-pub mod rustls;
 pub mod secret;
 pub mod shared;
 pub mod sqlite;

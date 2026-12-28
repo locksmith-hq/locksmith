@@ -36,6 +36,8 @@ struct One {
     waiting: HashMap<String, Vec<(u64, Act)>>,
     /// The calls that are.
     own: HashSet<String>,
+    /// When it ended itself. Its recording goes on for as long as a program that it left behind runs.
+    over: Option<u64>,
 }
 
 #[derive(Default)]
@@ -62,6 +64,10 @@ impl Shared {
         let what = match &row.act {
             Act::Call { id, source, .. } if *source != Source::Log => {
                 one.ids.insert(id.clone());
+                return;
+            }
+            Act::End { .. } if row.pid == agent => {
+                one.over = Some(row.t);
                 return;
             }
             Act::Args { args } => args.join(" "),
@@ -139,7 +145,12 @@ impl Shared {
             };
             let w = &self.sessions[session];
             let settled = !w.shared || over || answers.contains_key(id.as_str());
-            let by = proofs.get(id.as_str()).copied().flatten().or(w.agent);
+            let lives = |a: &u32| {
+                let over = self.agents.get(a).and_then(|o| o.over);
+                over.is_none_or(|over| *t <= over.saturating_add(APART))
+            };
+            let by = proofs.get(id.as_str()).copied().flatten();
+            let by = by.or(w.agent.filter(lives));
             let is = if *t <= w.gone {
                 Some(false)
             } else if settled {
@@ -171,11 +182,13 @@ impl Shared {
         out
     }
 
-    /// This agent ended. Another one may go on with its session.
+    /// This agent's recording is over at `t`. Another agent may go on with its session, and may have long done so: a busy
+    /// computer tells of an end minutes later.
     pub fn ended(&mut self, agent: u32, t: u64) {
         let Some(one) = self.agents.remove(&agent) else {
             return;
         };
+        let t = one.over.unwrap_or(t);
         self.alone.extend(one.waiting.into_keys().map(|f| (f, t)));
         for w in self.sessions.values_mut() {
             if w.agent == Some(agent) {
@@ -345,6 +358,24 @@ mod tests {
         let new = [call(4 * S, "a", "2", "pwd"), answer(5 * S, "a", "2")];
         s.told(2, DB, [old, new].concat());
         assert_eq!(ids(&s.take(2, DB, 99 * S, false)), ["2", "2"]);
+    }
+
+    #[test]
+    fn what_an_agent_left_behind_makes_no_call_of_the_next_one() {
+        let mut s = Shared::default();
+        let old = [call(S, "a", "1", "ls"), answer(2 * S, "a", "1")];
+        s.told(1, DB, old.clone());
+        assert_eq!(ids(&s.take(1, DB, 3 * S, false)), ["1", "1"]);
+        s.did(1, &row(3 * S, 1, Act::End { code: 0, signal: 0 }));
+        // A program of the first one still runs while the second one goes on with its session.
+        let new = [call(6 * S, "a", "2", "think"), answer(7 * S, "a", "2")];
+        s.told(2, DB, [&old[..], &new].concat());
+        s.told(1, DB, new);
+        assert_eq!(ids(&s.take(1, DB, 9 * S, false)), [""; 0]);
+        assert_eq!(ids(&s.take(2, DB, 9 * S, false)), [""; 0]);
+        assert_eq!(ids(&s.take(1, DB, 20 * S, true)), [""; 0]);
+        s.ended(1, 20 * S);
+        assert_eq!(ids(&s.take(2, DB, 21 * S, false)), ["2", "2"]);
     }
 
     #[test]

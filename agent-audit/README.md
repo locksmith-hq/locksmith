@@ -117,7 +117,7 @@ What was tried by hand or on one system:
 | Linux, heavy work | 241,966 rows in two agent runs with none lost and at most 160 MB of memory. Programs that only read and write small files, one after the other, took 13% longer |
 | Linux, when things go wrong | No network for 15 seconds, a full disk for 20 and a restart of the computer during an agent's work: none lost before the restart, everything sent, and recording again by itself |
 | Linux, contents | A pretend agent that was tricked sent the same credentials four ways over encrypted connections (curl, curl in base64, Python, Node): each was recorded with the site's name, the text without the secret, and the file the secret came from |
-| Linux, agents without symbols | The two functions that encrypt were found in all 15 programs tried: Claude Code, OpenCode, Cline and Bun, from 2024 to 2026, 10 for Intel and 5 for ARM (those only as files). A real Claude Code turn on the installed service: every request to its model and every answer, with the key taken out |
+| Linux, agents without symbols | The two functions that encrypt were found in all 15 programs tried: Claude Code, OpenCode, Cline and Bun, from 2024 to 2026, 10 for Intel and 5 for ARM (those only as files). A real Claude Code turn on the installed service: every request to its model and every answer, with the key taken out. In Codex the four functions of AWS-LC were found in all 8 builds tried, from 0.140 to 0.180, 6 for Intel and 2 for ARM (those only as files) |
 | macOS | macOS 15 and 26, Intel and Apple, on GitHub's Macs: 35 of 35 actions of a pretend agent, and the always-on recorder turned on, recording an agent that started by itself, and turned off again with the recordings kept. Those Macs were given Full Disk Access by a script, so the question to the person was not tried there |
 | Windows | Windows Server 2022 in a virtual machine: 26 of 26 actions of a pretend agent with the always-on recorder and 25 of 26 with `run`, no loss. The missing one: only the first 512 characters of a very long command are kept when the program ends at once |
 | The copy on the server | Linux, against the real API: an agent with administrator rights stopped the recorder and rewrote one recording with every link right (`check` finds nothing), and deleted another. The server kept both as they were and marked them; the one left alone is not marked |
@@ -150,7 +150,7 @@ come from the agent, and that is the user's to set up. So there are three places
 |---|---|---|
 | Its hooks (`hooks install`) | a setting of the agent | the user takes them out, or the agent has none |
 | The session file it keeps | nothing. It is recognised by what is in it, among the files the agent opens, in any folder | the agent keeps none, or in a form that is not known |
-| What goes to its model | nothing, on Linux: a call is in the model's answer, its result in the next question | the agent encrypts with something other than OpenSSL or Bun, or the question is over 8 MB |
+| What goes to its model | nothing, on Linux: a call is in the model's answer, its result in the next question | the agent encrypts with something else than what is read (below), or the question is over 8 MB |
 
 A call that more than one of them tells of is counted once. With none of them the recording says that there are no tool calls,
 and still has everything that was done. On macOS and Windows nothing reads encrypted traffic, so an agent there needs hooks or
@@ -182,12 +182,12 @@ it is or in base64, the recording says "sent, with a secret from" that file, and
 |---|---|---|---|
 | Name of the other side | name lookups, TLS hello, web requests | the same | name lookups |
 | What was sent and received, not encrypted | up to 8 MB sent and 64 KB received per connection, and 8 MB of each answer to a `POST` | the first packet of a web request | no |
-| What was sent and received, encrypted | programs that use OpenSSL or GnuTLS (curl, Python, Node, git), programs in Go 1.18 or newer (gh, kubectl, terraform), and agents built with Bun (Claude Code, OpenCode, Cline). Up to 8 MB of each question and each answer | name only | name only |
+| What was sent and received, encrypted | programs that use OpenSSL or GnuTLS (curl, Python, Node, git), programs in Go 1.18 or newer (gh, kubectl, terraform), agents built with Bun (Claude Code, OpenCode, Cline), and programs in Rust that encrypt with AWS-LC (Codex). Up to 8 MB of each question and each answer | name only | name only |
 | Files read and saved | the first 64 KB, not of the system or of packages | the same | the same |
 
 Web requests in HTTP/2 and the messages of a WebSocket are kept as text, one entry for each request and each answer, unpacked
 (gzip, deflate, Brotli, Zstandard). Other programs with their own
-encryption (most written in Rust, such as Codex) give the name only. `--names-only` turns contents off.
+encryption (in Rust those with `ring` instead of AWS-LC) give the name only. `--names-only` turns contents off.
 The always-on recorder deletes finished recordings after 30 days, and the oldest when all take more than 2 GB (`--days`,
 `--megabytes`).
 
@@ -233,6 +233,8 @@ admins get an alert; the recorder calls once a day also when no agent works.
   as missing.
 - A file is read by the recorder a moment after the agent (on macOS and Windows some seconds, on a busy one longer), so one
   that is deleted at once has a name and no content, and one that was changed again has its later text, marked `later`.
+- The first time that a version of a program is seen on Linux, it takes a moment (a quarter of a second for Codex) to find where it encrypts. What it sends
+  before that gives the name only.
 - A secret that was encrypted or cut in pieces by the agent before it was sent is not recognised.
 - Which files hold secrets, and which programs sign in with each, is one list (`../crates/ls-secret-files`).
   A private key or a sign-in file is marked by its name. A `.env` or a file that often has no secret (`.npmrc`) is marked by
@@ -273,7 +275,8 @@ These need a machine or virtual machine, as root (a privileged one; ordinary con
 Code, Codex (with a model of today and one of before), Gemini CLI, OpenCode and Cline, the real programs from npm, work at the
 same time, each in a project of its own. They read and change files, run tests, install, fetch a page and commit, and the project's
 scripts also do what nobody asked for: read a cloud sign-in, change `.bashrc`, send, and leave a program behind. Only the
-language model is ours (`model.py`, a script), so it needs no account and asks for the same each time. For every step it
+language model is ours (`model.py`, a script), so it needs no account and asks for the same each time. On Linux Codex asks it
+over an encrypted connection, as it asks a real one. For every step it
 compares three things: the conversation with the model, what the agent wrote in its own log, and the recording with the tool
 call it is tied to. Then it takes the tool calls from each place alone. It fails when the recording misses something, or ties
 it to the wrong call or to none. `views.py` compares, `shop.py` makes the project, `agents.py` starts each agent and

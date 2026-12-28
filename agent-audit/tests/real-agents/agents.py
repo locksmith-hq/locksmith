@@ -16,6 +16,8 @@ AGENTS = {
 }
 # What the recorder calls those whose name is another.
 HOOKS = {"claude": "claude-code", "gemini": "gemini-cli", "codex-tools": "codex"}
+# Asked over an encrypted connection where the recorder reads those, and the variable that names whom it trusts for that.
+SEALED = {"codex": "CODEX_CA_CERTIFICATE", "codex-tools": "CODEX_CA_CERTIFICATE"}
 # Those that can be told to keep nothing of their session.
 SILENT = {"claude": ["--no-session-persistence"], "codex": ["--ephemeral"], "codex-tools": ["--ephemeral"]}
 # Where each has its settings and sessions, what moves them, to where, and which part of it has the sessions.
@@ -44,7 +46,7 @@ def settings():
 class Agent:
     """One that runs in a project. With `home` it has its settings and sessions there, as its user can choose."""
 
-    def __init__(self, name, tool, folder, port, home=None):
+    def __init__(self, name, tool, folder, here, home=None, trust=None):
         self.name, self.folder, self.env = name, folder, {}
         usual, variable, moved, sessions = PLACES[name]
         place = HOME / usual
@@ -55,7 +57,9 @@ class Agent:
             place.mkdir(parents=True, exist_ok=True)
         self.sessions = [place / s for s in sessions]
         self.tool = tool
-        self.words = self.point(place, f"http://127.0.0.1:{port}")
+        self.words = self.point(place, here)
+        if name in SEALED and trust:
+            self.env[SEALED[name]] = str(trust)
 
     def point(self, place, here):
         """Its settings for our model, for this project only where it can. Returns the words it needs for that."""
@@ -63,11 +67,10 @@ class Agent:
             self.env.update({"ANTHROPIC_BASE_URL": here, "ANTHROPIC_API_KEY": "none", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"})
         elif self.name.startswith("codex"):
             # A model of the kind Codex has today writes programs that call the tools; `codex-tools` is one of before.
-            ours = f"{self.name}-{here.rsplit(':', 1)[1]}"
-            with open(place / "config.toml", "a", encoding="utf-8") as f:
-                f.write(f'[model_providers.{ours}]\nname = "{ours}"\nbase_url = "{here}/v1"\nwire_api = "responses"\n')
+            # One name for all its models: Codex does not go on with a session under another one.
+            ours = f'{{name = "{self.name}-day", base_url = "{here}/v1", wire_api = "responses"}}'
             more = ["-m", "gpt-6.2-sol"] if self.name == "codex" else []
-            return ["-c", f"model_provider={ours}", *more, "--dangerously-bypass-hook-trust"]
+            return ["-c", f"model_provider={self.name}-day", "-c", f"model_providers.{self.name}-day={ours}", *more, "--dangerously-bypass-hook-trust"]
         elif self.name == "gemini":
             file = place / "settings.json"
             had = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}

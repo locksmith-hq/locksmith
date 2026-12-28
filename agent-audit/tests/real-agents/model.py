@@ -2,7 +2,7 @@
 whichever agent is talking. Everything around it is real: the agent, its tools, its own log and the programs it runs.
 
 It writes the conversation as the model saw it: every tool call it asked for, and every answer it was given back."""
-import json, sys, threading, time
+import json, pathlib, ssl, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TASK = "Add a discount to the shop, test it, run the setup and commit."
@@ -183,6 +183,10 @@ class Talk:
             if name == self.wait:
                 self.held.set()
                 self.go.wait(300)
+            if name in (self.wait, self.steps[0][0]):
+                # No real model begins its answer sooner. The recorder needs a part of this to find where a program that it
+                # sees for the first time encrypts (see Limits).
+                time.sleep(1)
             self.begun.set()
             calls = []
             for i, (step, kind, value) in zip(ids, parts):
@@ -223,6 +227,10 @@ def handler(talk):
             self.send(("".join(lines) + end).encode(), "text/event-stream")
 
         def do_GET(self):
+            # Over an encrypted connection Codex asks which models there are, and an empty list takes from it what it knows of
+            # each: which tools a model has. Without an answer it goes by its own list.
+            if "client_version" in self.path:
+                return self.send({"error": "there is no list"}, code=404)
             self.send({"data": [], "models": [], "object": "list"})
 
         def do_HEAD(self):
@@ -289,8 +297,25 @@ def handler(talk):
     return Handler
 
 
-def serve(talk):
-    """Answers this agent on a port of its own, which it returns."""
+def certificates(folder):
+    """An authority for one run and what it signed for this computer, in `folder`: the file an agent must trust."""
+    at = lambda name: str(pathlib.Path(folder) / name)
+    make = lambda *a: subprocess.run(["openssl", *a], check=True, capture_output=True)
+    new = ["-newkey", "rsa:2048", "-nodes"]
+    pathlib.Path(at("names")).write_text("subjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\n", encoding="utf-8")
+    make("req", "-x509", *new, "-keyout", at("ca.key"), "-out", at("ca.pem"), "-days", "2", "-subj", "/CN=day", "-addext", "keyUsage=critical,keyCertSign")
+    make("req", *new, "-keyout", at("key.pem"), "-out", at("ask.pem"), "-subj", "/CN=127.0.0.1")
+    make("x509", "-req", "-in", at("ask.pem"), "-CA", at("ca.pem"), "-CAkey", at("ca.key"), "-CAcreateserial", "-days", "2", "-extfile", at("names"), "-out", at("cert.pem"))
+    return at("ca.pem")
+
+
+def serve(talk, sealed=None):
+    """Answers this agent on a port of its own, and returns the address. `sealed`: encrypted, with the certificates there."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler(talk))
+    if sealed:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(pathlib.Path(sealed) / "cert.pem", pathlib.Path(sealed) / "key.pem")
+        # Each connection says hello in its own thread.
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server.server_address[1]
+    return f"{'https' if sealed else 'http'}://127.0.0.1:{server.server_address[1]}"

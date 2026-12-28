@@ -14,7 +14,7 @@ import argparse, json, os, pathlib, platform, re, subprocess, sys, threading, ti
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import model, shop, views  # noqa: E402
-from agents import AGENTS, HOME, HOOKS, SILENT, Agent, program, settings  # noqa: E402
+from agents import AGENTS, HOME, HOOKS, SEALED, SILENT, Agent, program, settings  # noqa: E402
 from recorder import Recorder  # noqa: E402
 from views import Seen, first, recordings, told  # noqa: E402
 
@@ -78,14 +78,18 @@ class Work:
                 # Two that start for the first time at once both make OpenCode's database, and one of them ends.
                 if self.state == "resumed" or (self.state, name, twin) == ("twins", "opencode", ""):
                     self.yesterday(name, tool, folder)
-                agent = Agent(name, tool, folder, model.serve(talk), home)
+                agent = Agent(name, tool, folder, model.serve(talk, self.sealed(name)), home, self.a.trust)
                 line = agent.line(self.state == "silent", self.state == "resumed")
                 self.jobs.append(Job(agent, talk, line, self.out / f"{name}{twin}-output.txt"))
+
+    def sealed(self, name):
+        """Where the certificates are, for an agent whose model is asked over an encrypted connection."""
+        return self.a.trust.parent if self.a.trust and name in SEALED else None
 
     def yesterday(self, name, tool, folder):
         """A session of before, with two of the commands of today."""
         talk = model.Talk(f"old{name.replace('-', '')}", folder, self.out / f"{name}-old-conversation.jsonl", WINDOWS, ("look", "fail"))
-        agent = Agent(name, tool, folder, model.serve(talk))
+        agent = Agent(name, tool, folder, model.serve(talk, self.sealed(name)), trust=self.a.trust)
         self.missing += [f"{name}: the session of before ended with {end}" for end in [agent.run(agent.line(), self.out / f"{name}-old-output.txt")[0]] if end != 0]
 
     def do(self):
@@ -236,6 +240,9 @@ class Work:
                 if source in STATES[self.state][1]:
                     self.missing += [f"{j.name}: only by its {source}: {e['step']}: {e['what']}: not tied{': to another call: ' + str(e['wrongly']) if e.get('wrongly') else ''}"
                                      for e in effects if e["recording"] and (not e["tied"] or e.get("wrongly"))]
+                    for e in effects:
+                        if e["recording"] and not e["tied"]:
+                            print(f"\nWhy \"{e['what']}\" of {j.name} is not tied only by its {source}: {e['why']}")
                 self.missing += [f"{j.name}: only by its {source}: a call of before: {c['id']}" for c, _ in seen.calls if "_old" in c["id"]]
             print(f"\nWith tool calls only from the {source}: tied {tied} of {all_}: {', '.join(line)}")
 
@@ -277,6 +284,12 @@ def main():
         sys.exit("this home folder is somebody's: use a throwaway computer or another HOME")
     names, port = a.only or list(AGENTS), shop.listen()
     recorder = Recorder(a.recorder, not a.no_install)
+    # Elsewhere nothing reads encrypted traffic, and the agents' own logs are what is compared.
+    a.trust = None
+    if LINUX:
+        trust = a.to.resolve() / "trust"
+        trust.mkdir(parents=True, exist_ok=True)
+        a.trust = pathlib.Path(model.certificates(trust))
     settings()
     lines, wrong = [], 0
     for state in a.state or STATES:

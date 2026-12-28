@@ -4,6 +4,7 @@
 use crate::clean::{Cleaner, GONE, each_text, wipe};
 use crate::model;
 use crate::row::Act;
+use crate::secret::its_own;
 use aho_corasick::AhoCorasick;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -652,7 +653,8 @@ impl Contents {
         })
     }
 
-    /// What went over a connection. `holds` names the files whose secrets were in it.
+    /// What went over a connection. `holds` names the files whose secrets left with it. An agent's sign-in at its own
+    /// service is none of these, and what came in did not leave.
     pub fn wire(&mut self, of: &str, name: &str, bytes: &[u8], size: u64) -> Act {
         let opened = model::opened(bytes).map(Zeroizing::new);
         let bytes = opened.as_deref().map_or(bytes, Vec::as_slice);
@@ -673,6 +675,7 @@ impl Contents {
         let mut holds: Vec<String> = found
             .iter()
             .map(|i| self.secrets[*i].from.clone())
+            .filter(|from| of == "sent" && !its_own(from, name))
             .collect();
         holds.sort();
         holds.dedup();
@@ -1064,6 +1067,21 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_that_signs_in_to_its_own_service_gives_nothing_away() {
+        let mut c = Contents::default();
+        let token = r#"{"accessToken":"ab12cd34ef56ab78"}"#; // gitleaks:allow (made up)
+        c.file("read", "/h/.claude/.credentials.json", token.as_bytes(), 9);
+        let mut left = |of: &str, to: &str| {
+            let (text, holds) = parts(Some(c.wire(of, to, b"Bearer ab12cd34ef56ab78", 9)));
+            assert!(!text.contains("ab12"), "{text}");
+            holds.len()
+        };
+        assert_eq!(left("sent", "api.anthropic.com:443 (192.0.2.1)"), 0);
+        assert_eq!(left("sent", "evil.test:443 (192.0.2.1)"), 1);
+        assert_eq!(left("received", "evil.test:443 (192.0.2.1)"), 0);
+    }
+
+    #[test]
     fn thousands_of_made_up_secrets_neither_slow_it_down_nor_make_it_forget_the_newest() {
         let mut c = Contents::default();
         let start = std::time::Instant::now();
@@ -1087,7 +1105,8 @@ mod tests {
                 args: vec![GONE.into()]
             }
         );
-        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+        // Two seconds here; the slowest Mac of GitHub needs 21.
+        assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
         let (_, holds) = parts(Some(c.wire("sent", "a:1", b"made-up-29-99-0123456789", 9)));
         assert_eq!(holds, ["/p/29.key"]);
         assert_eq!(c.known.len(), c.secrets.len());

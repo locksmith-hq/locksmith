@@ -562,6 +562,8 @@ impl Sealing {
         if probes.is_empty() {
             return;
         }
+        // The ends first: a call that begins before its end is watched would leave what nobody takes away.
+        probes.sort_by_key(|(program, _)| !program.ends_with("_done"));
         // The file that was looked at, whatever has its name now.
         let this = format!("/proc/self/fd/{}", file.as_raw_fd());
         let mut links = vec![];
@@ -594,7 +596,7 @@ impl Sealing {
                 return;
             };
             self.seen.remove(&old.file);
-            for (program, l) in old.links {
+            for (program, l) in old.links.into_iter().rev() {
                 if let Some(p) = k.program_mut(program)
                     && let Ok(p) = <&mut UProbe>::try_from(p)
                 {

@@ -660,6 +660,7 @@ impl Sink {
         let Some((began, told)) = broken_off(&self.folder, &o.path, born, self.on_since) else {
             return;
         };
+        let told = answered(told);
         o.since = began / 1_000_000 * 1_000_000;
         // What the hooks told is no reason to leave out what the session says: only that may know how a call ended.
         o.heard.extend(told.iter().filter_map(|r| match &r.act {
@@ -1379,6 +1380,39 @@ fn broken_off(
     Some((began, calls))
 }
 
+/// Without the calls that had no answer yet: the next recording has those whole, since an answer alone says nothing.
+fn answered(mut told: Vec<Row>) -> Vec<Row> {
+    told.sort_by_key(|r| r.t);
+    let mut open: Vec<usize> = vec![];
+    for (i, r) in told.iter().enumerate() {
+        match &r.act {
+            Act::Call { .. } => open.push(i),
+            Act::Answer {
+                session,
+                id,
+                tool,
+                source,
+                ..
+            } => {
+                let its = |c: &usize| {
+                    matches!(&told[*c].act, Act::Call { session: s, id: i, tool: t, source: o, .. }
+                        if s == session && o == source && if id.is_empty() { t == tool } else { i == id })
+                };
+                if let Some(c) = open.iter().position(its) {
+                    open.remove(c);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut i = 0;
+    told.retain(|_| {
+        i += 1;
+        !open.contains(&(i - 1))
+    });
+    told
+}
+
 /// Whether hooks write this down.
 fn is_told(r: &Row) -> bool {
     matches!(
@@ -2079,7 +2113,7 @@ mod tests {
         let session = |ids: &[u64]| {
             let line = |ms: &u64| {
                 format!(
-                    r#"{{"content":[{{"type":"tool_use","id":"at {ms}","name":"Bash","input":{{"command":"ls"}}}}],"ts":{}}}"#,
+                    r#"{{"content":[{{"type":"tool_use","id":"at {ms}","name":"Bash","input":{{"command":"ls"}}}},{{"type":"tool_result","tool_use_id":"at {ms}"}}],"ts":{}}}"#,
                     t / 1_000_000 + ms
                 ) + "\n"
             };
@@ -2100,8 +2134,22 @@ mod tests {
         s.begin(me, "Codex", t);
         // A hook tells of this one, and the session does so only when the recorder is gone.
         store(of(t + 5_000_000, 7, "at 500", Source::Hook));
+        let over = Act::Answer {
+            agent: "codex".into(),
+            session: "s".into(),
+            id: "at 500".into(),
+            tool: "shell".into(),
+            ok: None,
+            bytes: 0,
+            source: Source::Hook,
+        };
+        store(did(t + 6_000_000, 17, over));
+        // This one runs when the recorder is killed.
+        store(of(t + 7_000_000, 18, "runs", Source::Hook));
         session(&[5]);
-        told(&mut s, 6, 7);
+        for pid in [7, 17, 18] {
+            told(&mut s, 8, pid);
+        }
         s.flush().unwrap();
         // It is killed: nothing says that the recording is over.
         drop(s);
@@ -2122,7 +2170,8 @@ mod tests {
             });
             all.collect::<Vec<_>>()
         };
-        assert_eq!(calls(Source::Hook), [500, 1501 - u64::from(!cfg!(windows))]);
+        let last = 1501 - u64::from(!cfg!(windows));
+        assert_eq!(calls(Source::Hook), [7, 500, last]);
         assert_eq!(calls(Source::Log).len(), 2, "{:?}", calls(Source::Log));
 
         // That one ended as it should, and of another process with this number nothing is known.

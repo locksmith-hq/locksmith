@@ -328,6 +328,8 @@ pub struct Sink {
     looked: u64,
     /// Everything that happened before this moment was handed over.
     pub handled: u64,
+    /// Since when the recorder was to be on, when the one before this was killed.
+    on_since: Option<u64>,
     /// The next row names a file that only its own process has under that name.
     pub there: bool,
     /// By process and the time it started.
@@ -375,6 +377,7 @@ impl Sink {
             wire: Wire::default(),
             shared: Shared::default(),
             handled: 0,
+            on_since: None,
             there: false,
             origins: BTreeMap::new(),
             missed: VecDeque::new(),
@@ -619,12 +622,13 @@ impl Sink {
     }
 
     /// When the recorder was killed, what its system had not handed over yet is lost with it. The tool calls among that are
-    /// not: the agent keeps its session, and the hooks their file. So this recording has those that the one before has not.
+    /// not: the agent keeps its session, and the hooks their file. So this recording has those that the one before has not,
+    /// and all of them when even the agent's start was among what was lost.
     fn goes_on(&mut self, root: u32) {
         let Some(o) = self.open.get_mut(&root) else {
             return;
         };
-        let Some((began, told)) = broken_off(&self.folder, &o.path, root) else {
+        let Some((began, told)) = broken_off(&self.folder, &o.path, root, self.on_since) else {
             return;
         };
         o.since = began / 1_000_000 * 1_000_000;
@@ -1305,18 +1309,28 @@ pub fn is_calls(path: &str) -> bool {
 }
 
 /// The recording of this same process that ends without its last line: when it began, and the tool calls in it.
-fn broken_off(folder: &Path, now: &Path, root: u32) -> Option<(u64, Vec<Row>)> {
+fn broken_off(
+    folder: &Path,
+    now: &Path,
+    root: u32,
+    on_since: Option<u64>,
+) -> Option<(u64, Vec<Row>)> {
+    let born = crate::platform::born(root)?;
+    let none = || on_since.map(|on| (born.max(on), vec![]));
     // They are called after when they began, the agent and its number.
     let of = |p: &Path| Some(p.file_name()?.to_str()?.split_at_checked(17)?.1.to_owned());
     let agent = of(now)?;
     let all = std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path());
     let last = all.filter(|p| p < &now.to_path_buf() && of(p).as_ref() == Some(&agent));
-    let mut lines = BufReader::new(std::fs::File::open(last.max()?).ok()?).split(b'\n');
+    let Some(last) = last.max() else {
+        return none();
+    };
+    let mut lines = BufReader::new(std::fs::File::open(last).ok()?).split(b'\n');
     let row = |l: &[u8]| serde_json::from_slice::<Row>(l).ok();
     let began = row(&lines.next()?.ok()?)?.t;
     // Another one had this number then.
-    if crate::platform::born(root)? > began {
-        return None;
+    if born > began {
+        return none();
     }
     let mut calls = vec![];
     for l in lines {
@@ -1522,15 +1536,40 @@ pub fn attach(place: &Place, pid: u32, agent: &str, keep: Keep) -> Result<ExitCo
 }
 
 /// Two that record every agent would write and send everything twice. Held until the file is closed.
-fn only_one(folder: &Path) -> Result<std::fs::File, Fail> {
+#[derive(Debug)]
+struct Only {
+    file: std::fs::File,
+    /// Since when it was to be on, when nobody turned it off before this one began: it was killed, or the computer was.
+    on_since: Option<u64>,
+}
+
+impl Only {
+    fn says(&self, on_since: &str) -> std::io::Result<()> {
+        use std::io::{Seek, Write as _};
+        self.file.set_len(0)?;
+        (&self.file).seek(std::io::SeekFrom::Start(0))?;
+        (&self.file).write_all(on_since.as_bytes())
+    }
+}
+
+fn only_one(folder: &Path) -> Result<Only, Fail> {
     // Not `append`: Windows refuses to lock a file that is open for appending only.
-    let f = std::fs::OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .create(true)
+        .read(true)
         .write(true)
         .truncate(false)
         .open(folder.join("watch.lock"))?;
-    match f.try_lock() {
-        Ok(()) => Ok(f),
+    match file.try_lock() {
+        Ok(()) => {
+            let mut was = String::new();
+            // A file with something else in it says nothing.
+            let _ = (&file).take(100).read_to_string(&mut was);
+            let on_since = was.parse().ok();
+            let only = Only { file, on_since };
+            only.says(&on_since.unwrap_or_else(now).to_string())?;
+            Ok(only)
+        }
         Err(std::fs::TryLockError::WouldBlock) => {
             Err("every agent on this computer is recorded already".into())
         }
@@ -1543,7 +1582,7 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
         return Err("watching every agent needs administrator rights".into());
     }
     let folder = place.prepare()?;
-    let _only = only_one(&folder)?;
+    let only = only_one(&folder)?;
     let own = std::env::current_exe().and_then(|p| p.canonicalize());
     if let Err(e) = own.and_then(|p| safe::named_by(std::process::id(), &p, &safe::ADMIN, false)) {
         eprintln!("What files and encrypted requests hold is not recorded: {e}");
@@ -1552,12 +1591,14 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
     #[cfg(unix)]
     crate::local::start(folder.clone());
     let mut sink = Sink::new(folder, keep);
+    sink.on_since = only.on_since;
     platform::record(What::Every, &Agents::new(agents), &mut sink, &mut || {
         crate::service::say(None);
         eprintln!("Recording every agent that starts.")
     })
     .inspect_err(|e| crate::service::say(Some(&e.to_string())))?;
     sink.close()?;
+    only.says("")?;
     sending.finish();
     Ok(ExitCode::SUCCESS)
 }
@@ -1610,8 +1651,15 @@ mod tests {
         let first = only_one(d.path()).unwrap();
         let e = only_one(d.path()).unwrap_err().to_string();
         assert!(e.contains("already"), "{e}");
+        assert_eq!(first.on_since, None);
         drop(first);
-        assert!(only_one(d.path()).is_ok());
+        // It was not turned off, twice.
+        let since = only_one(d.path()).unwrap().on_since;
+        let again = only_one(d.path()).unwrap();
+        assert!(since.is_some() && again.on_since == since);
+        again.says("").unwrap();
+        drop(again);
+        assert_eq!(only_one(d.path()).unwrap().on_since, None);
     }
 
     #[test]
@@ -2051,6 +2099,14 @@ mod tests {
         s.begin(me, "Codex", t + 2_000_000_000);
         s.found(me, me, 0);
         assert!(!first(&s));
+        // Even its start was not told before the recorder was killed.
+        let (none, on) = (folder(), t - 9_000_000_000);
+        let mut s = Sink::new(none.path().into(), Keep::default());
+        s.on_since = Some(on);
+        s.begin(me, "Codex", t + 1_000_000_000);
+        s.found(me, me, 0);
+        assert!(first(&s) && s.open[&me].since >= on / 1_000_000 * 1_000_000);
+        assert!(s.open[&me].since < t);
         let old = folder();
         let mut s = Sink::new(old.path().into(), Keep::default());
         s.begin(me, "Codex", 1);

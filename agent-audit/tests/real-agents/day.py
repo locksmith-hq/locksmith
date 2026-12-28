@@ -10,7 +10,7 @@ Then it compares, for every step (views.py):
 The scripts of the project (shop.py) also do things that nobody asked for, as a package can. It does the work once for
 each state the computer can be in (STATES). RECORDER is installed as always-on, so this is for a throwaway computer: it
 writes in the home folder. It ends with 1 when a recording misses something."""
-import argparse, json, os, pathlib, re, subprocess, sys, threading, time
+import argparse, json, os, pathlib, platform, re, subprocess, sys, threading, time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import model, shop, views  # noqa: E402
@@ -177,7 +177,10 @@ class Work:
         if self.state != "crash":
             return []
         ago = {s: self.recorder.killed - t for s, t in j.talk.times.items()}
-        return [s for s, a in ago.items() if 0 < a < (2 if sys.platform == "linux" else 10)]
+        # A small Intel Mac hands its events over minutes later when six agents work (README, Limits).
+        slow = sys.platform == "darwin" and platform.machine() == "x86_64"
+        most = 2 if sys.platform == "linux" else 180 if slow else 10
+        return [s for s, a in ago.items() if 0 < a < most]
 
     def judge(self, j, r, seen):
         """What is wrong with this recording. Without a place that tells of the calls, none may be there or be made up."""

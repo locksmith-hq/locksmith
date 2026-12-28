@@ -235,8 +235,8 @@ admins get an alert; the recorder calls once a day also when no agent works.
 - OpenCode keeps the sessions of all its processes in one database. While two run, a call from there is in a recording only when
   that process is proven to have made it: its hook or its model told of the same id, or it alone did what the call asks.
 - When the recorder is killed, what the agent did in the last moment is lost: about a second on Linux, and on macOS and Windows
-  what the system had not handed over yet, some seconds on a busy computer. Its tool calls are not: the recorder that starts
-  again reads those that are missing from the hooks' file and the agent's session.
+  what the system had not handed over yet, some seconds on a busy computer and minutes on that small Mac. Its tool calls are not:
+  the recorder that starts again reads those that are missing from the hooks' file and the agent's session.
 - An agent that reads a file while it is being emptied and written anew: the read is recorded, without a text.
 - Work an agent hands to another computer (a cloud sandbox, a remote shell) is seen as a connection only.
 

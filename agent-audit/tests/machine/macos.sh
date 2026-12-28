@@ -13,7 +13,8 @@ cd "$work"
 "$recorder" run --to "$kept" -- python3 "$here/actions-macos.py"
 sudo "$recorder" check --to "$kept"
 sudo "$recorder" look --to "$kept" --project "$work"
-sudo cat "$kept"/*.jsonl | python3 -I -c '
+# Only an administrator can list the folder, so the shell that fills in the names needs the rights too.
+sudo sh -c 'cat "$1"/*.jsonl' sh "$kept" | python3 -I -c '
 import sys, json
 t = sys.stdin.read(); rows = [json.loads(l) for l in t.splitlines()]
 # What files held is left out: the text of the pretend agent itself names every action.

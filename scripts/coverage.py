@@ -59,8 +59,10 @@ def read_lcov(paths: list[str], root: str) -> dict[str, dict[int, int]]:
         current: dict[int, int] = {}
         for line in open(p, encoding="utf-8"):
             if line.startswith("SF:"):
+                source = line[3:].strip()
                 # A file downloaded from CI names its sources in the runner's checkout.
-                source = re.sub(r"^/home/runner/work/([^/]+)/\1/", root + "/", line[3:].strip())
+                if not source.startswith(root + "/"):
+                    source = re.sub(r"^/home/runner/work/([^/]+)/\1/", root + "/", source)
                 current = hits.setdefault(os.path.relpath(source, root), {})
             elif line.startswith("DA:"):
                 n, count = line[3:].split(",")[:2]

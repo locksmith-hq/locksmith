@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { commandsIn, headOf, home, momentsOf, names, serverIn, type Moment } from "./recordings-moments";
+import { commandsIn, headOf, home, momentsOf, names, sameMoment, serverIn, type Moment } from "./recordings-moments";
 import { EARLIER } from "./recordings-model";
 import type { Step } from "./recordings-steps";
 
@@ -178,4 +178,23 @@ test("files that were gone again at once, and Git's own, are not files the agent
     { kind: "file" as const, verb: "Changed", names: ["/p/.git", "/p/a.ts"] },
   ];
   expect(momentsOf([ran("npm run build", { effects })])[0]!.files).toEqual(["/p/a.ts"]);
+});
+
+test("a moment is the same only while it says the same, also inside", () => {
+  const deed = { t: 1, verb: "Read", what: "/p/a", times: 1 };
+  const command = { id: 1, pid: 1, t: 1, text: "make", deeds: [deed], routine: 0 };
+  const read = { kind: "file" as const, verb: "Changed", names: ["/p/a"] };
+  const make = (more: Partial<Step> = {}) =>
+    momentsOf([
+      ran("make", { id: "x", t: 1, until: 2, commands: [command], effects: [read], ...more } as Partial<Step>),
+    ])[0]!;
+  expect(sameMoment(make(), make())).toBe(true);
+  for (const more of [
+    { until: 9 },
+    { failed: 1 },
+    { effects: [{ ...read, names: ["/p/b"] }] },
+    { commands: [{ ...command, deeds: [{ ...deed, times: 2 }] }] },
+    { commands: [command, command] },
+  ])
+    expect(sameMoment(make(), make(more as Partial<Step>))).toBe(false);
 });

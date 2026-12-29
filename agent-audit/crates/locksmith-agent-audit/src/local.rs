@@ -338,14 +338,22 @@ pub mod tests {
         assert_eq!(ask(&at, "sends"), "ok yes\n");
     }
 
-    /// One who follows, after the `ok`.
+    /// One who follows, after the `ok`. A program that another test starts has the connections of this one too, until it
+    /// runs, so a place can be free a moment after its connection was dropped.
     fn following(at: &Path) -> BufReader<UnixStream> {
-        let mut c = UnixStream::connect(at).unwrap();
-        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        writeln!(c, "follow").unwrap();
-        let mut c = BufReader::new(c);
-        assert_eq!(next(&mut c), "ok\n");
-        c
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let mut c = UnixStream::connect(at).unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            writeln!(c, "follow").unwrap();
+            let mut c = BufReader::new(c);
+            let said = next(&mut c);
+            if said == "ok\n" {
+                return c;
+            }
+            assert!(std::time::Instant::now() < until, "{said:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn next(c: &mut BufReader<UnixStream>) -> String {
@@ -388,6 +396,11 @@ pub mod tests {
         let pid = std::process::id();
         s.begin(pid, "Codex", 1_800_000_000_000_000_000);
         s.flush().unwrap();
+        let of: Vec<_> = std::fs::read_dir(d.path())
+            .unwrap()
+            .filter_map(|f| f.unwrap().file_name().into_string().ok())
+            .filter_map(|name| Some((whose(d.path(), &name)?.0, name)))
+            .collect();
         // Nothing new.
         s.flush().unwrap();
         tell(&me, "x\n");
@@ -395,7 +408,10 @@ pub mod tests {
         while heard.last().is_none_or(|l| l != "x\n") {
             heard.push(next(&mut c));
         }
-        assert!(heard.len() > 1 && heard[0] == WRITTEN, "{heard:?}");
+        assert!(
+            heard.len() > 1 && heard[0] == WRITTEN,
+            "{me} heard {heard:?} of {of:?}"
+        );
         s.end(pid, 0);
         assert_eq!(next(&mut c), WRITTEN);
 

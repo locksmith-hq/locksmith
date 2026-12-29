@@ -4,6 +4,7 @@
 // sign-in and hands the JSON here (`src-tauri/src/recordings`).
 // Secret values never arrive: the recorder removes them before a line is written, and this page shows only what it kept.
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -26,7 +27,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/i
 import { Loader } from "@locksmith-hq/ui/loader";
 import { SessionCard } from "@locksmith-hq/ui/session-card";
 import { Spinner } from "@locksmith-hq/ui/spinner";
-import { Timeline, TimelineItem } from "@locksmith-hq/ui/timeline";
+import { Timeline, TimelineItem, useArrivals } from "@locksmith-hq/ui/timeline";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import {
   Bot,
@@ -51,9 +52,22 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import { api, call, messageOf } from "../../lib/bridge";
+import { motion } from "motion/react";
+import { api, call, messageOf, remembered } from "../../lib/bridge";
+import { clock, date } from "../../lib/clock";
 import { useRead, type Topic } from "../../lib/read";
-import { headOf, home, momentsOf, nameOf, names, plural, type Moment, type MomentKind } from "./recordings-moments";
+import { Appears, Unfolds } from "./moving";
+import {
+  headOf,
+  home,
+  momentsOf,
+  nameOf,
+  names,
+  plural,
+  sameMoment,
+  type Moment,
+  type MomentKind,
+} from "./recordings-moments";
 import {
   conversationsOf,
   isMore,
@@ -121,19 +135,43 @@ interface Recording extends Part {
 }
 type Talk = Conversation<Recording>;
 
-/** `local`: only the recorder here had news, so the plan is the one last heard of, and the server is not asked for it. */
-const recordingsList = async (before?: string, looking?: Record<string, string | undefined>, local = false) =>
-  call<Recording[]>("plugin:recordings|recordings_list", {
-    before,
+/** `before` is the last one of the answer before, and `opened` the one whose conversation is asked for. */
+const recordingsList = async (
+  before?: Recording,
+  looking?: Record<string, string | undefined>,
+  local = false,
+  opened?: string,
+) => {
+  const plan = remembered().get(PLAN_NOW) as boolean | undefined;
+  // What is known shows at once. Whoever shows the list also asks for the plan, and hears when it changed (`onPlan`).
+  const free = !(plan ?? (await entitled()));
+  // The page and the number beside its name hear the same news at the same moment.
+  const key = JSON.stringify([before?.id, looking, free, local, opened]);
+  const same = asked.get(key);
+  if (same) return same;
+  const answer = call<Recording[]>("plugin:recordings|recordings_list", {
+    before: before && { id: before.id, name: before.name },
     looking,
-    free: !(local && plan !== undefined ? plan : await entitled()),
+    opened,
+    free,
+    local,
   });
+  asked.set(key, answer);
+  setTimeout(() => asked.delete(key));
+  return answer;
+};
+/** What was asked for in this moment. */
+const asked = new Map<string, Promise<Recording[]>>();
 const newestRecordings = (local = false) => recordingsList(undefined, undefined, local);
 /** All runs of a conversation: the list may have only some of them. */
-const allRuns = async (r: Talk) =>
-  r.conversation
-    ? runsOf(await recordingsList(undefined, { conversation: r.conversation.body }), partOf(r.runs[0]!))
-    : r.runs;
+async function allRuns(r: Talk): Promise<Recording[]> {
+  if (!r.conversation) return r.runs;
+  const [newest] = r.runs;
+  const rows = await recordingsList(undefined, { conversation: r.conversation.body }, false, newest!.id);
+  // One that was changed meanwhile is the server's now, under another id.
+  const it = rows.find((p) => p.id === newest!.id) ?? rows.find((p) => p.name === newest!.name);
+  return it ? runsOf(rows, partOf(it)) : r.runs;
+}
 /** One page of a recording's lines, as `GET /v1/recordings/{id}` returns it: the newest, or what came before one. */
 const recordingPage = (id: string, before?: number) => call<Lines>("plugin:recordings|recording_page", { id, before });
 /** What was written after a page, or the newest page. */
@@ -141,28 +179,40 @@ const newerPage = (id: string, after?: number) => call<Lines>("plugin:recordings
 
 /** What the server last said of the plan: recordings on this computer can be read without it. */
 const PLAN = "locksmith.recordings.plan";
-/** The same, of this run of the app. */
-let plan: boolean | undefined;
+/** The same, of this user and workspace. */
+const PLAN_NOW = "plan";
+const PLANNED = "locksmith-recordings-plan";
+/** Reads again when the plan is another than the one that was known. */
+function usePlan(again: () => void) {
+  useEffect(() => {
+    window.addEventListener(PLANNED, again);
+    return () => window.removeEventListener(PLANNED, again);
+  }, [again]);
+}
 
 /** Whether the plan keeps recordings on the server. Without that they stay on this computer. */
 async function entitled(): Promise<boolean> {
   type Ent = components["schemas"]["EntitlementsResponse"];
+  const memory = remembered();
+  const now = (has: boolean) => {
+    const had = memory.get(PLAN_NOW);
+    memory.set(PLAN_NOW, has);
+    if (had !== undefined && had !== has && memory === remembered()) window.dispatchEvent(new Event(PLANNED));
+    return has;
+  };
   try {
     const has = (unwrap(await api.GET("/v1/entitlements")) as Ent).features.includes(FEATURE);
     localStorage.setItem(PLAN, has ? "server" : "computer");
-    return (plan = has);
+    return now(has);
   } catch (e) {
     const last = localStorage.getItem(PLAN);
     if (!last) throw e;
-    return (plan = last === "server");
+    return now(last === "server");
   }
 }
 
-/** What the list of recordings changes with: the server's when it took more of one, and this computer's when more was
- * written. `sends`: whether this computer sends them, when that is known. */
-const newsOf = (sends?: boolean | null): Topic[] => [
-  localStorage.getItem(PLAN) === "computer" || sends === false ? "recordings" : "recordings_sent",
-];
+/** What the list of recordings changes with: more was written on this computer. */
+const NEWS: Topic[] = ["recordings"];
 
 /** Locksmith kept the secret from the agent, so nothing is wrong. */
 const stopped = (words: string) => words.startsWith("Blocked");
@@ -269,9 +319,6 @@ function span(took: number): string {
   return [h && `${h}h`, m && `${m}m`, s % 60 && `${s % 60}s`].filter(Boolean).join(" ");
 }
 
-const clock = (ms: number) =>
-  new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
-
 const Fact = ({
   icon: Icon,
   tone,
@@ -289,8 +336,13 @@ const Fact = ({
   </span>
 );
 
-/** One moment: a line, and everything behind it on a click. */
-function MomentItem({ m, short }: { m: Moment; short: (path: string) => string }) {
+interface OfMoment {
+  m: Moment;
+  short: (path: string) => string;
+}
+/** One moment: a line, and everything behind it on a click. Only what changed is drawn again. */
+const MomentItem = memo(Line, (a, b) => a.short === b.short && (a.m === b.m || sameMoment(a.m, b.m)));
+function Line({ m, short }: OfMoment) {
   const [open, setOpen] = useState(false);
   const took = m.until === undefined || m.kind === "agent" ? 0 : m.until - m.t;
   const facts = [
@@ -361,8 +413,8 @@ function MomentItem({ m, short }: { m: Moment; short: (path: string) => string }
             {facts}
           </div>
         )}
-        <CollapsibleContent>
-          {open && (
+        <CollapsibleContent forceMount>
+          <Unfolds open={open}>
             <ol
               className="m-0 mt-2 grid list-none gap-3 rounded-lg border border-border bg-card p-3"
               aria-label={m.title}
@@ -371,7 +423,7 @@ function MomentItem({ m, short }: { m: Moment; short: (path: string) => string }
                 <StepRow key={s.id} step={s} short={short} />
               ))}
             </ol>
-          )}
+          </Unfolds>
         </CollapsibleContent>
       </TimelineItem>
     </Collapsible>
@@ -481,6 +533,30 @@ function Actions({ deeds, programs }: { deeds: Deed[]; programs: string[] }) {
   );
 }
 
+interface Opened {
+  runs: Recording[];
+  read: Read;
+}
+/** Recordings that show at once when they are opened again. Each can be many megabytes. */
+const OPENED = 4;
+function openedBefore(): Map<string, Opened> {
+  const memory = remembered();
+  const all = (memory.get("opened") as Map<string, Opened> | undefined) ?? new Map<string, Opened>();
+  memory.set("opened", all);
+  return all;
+}
+/** More lines than this since then are read faster from the end back, as for one that was never opened. */
+const MISSED = 5000;
+function stillGood(had: Opened | undefined, listed: Talk): Opened | undefined {
+  const lines = (runs: Recording[]) => new Map(runs.map((r) => [partOf(r), r.lines]));
+  const were = lines(had?.runs ?? []);
+  const missed = listed.runs.some((r) => r.lines - (were.get(partOf(r)) ?? r.lines) > MISSED);
+  // It was read on this computer, and is the server's now, or the other way around: it was changed here, or is gone here.
+  const ids = new Map(had?.runs.map((r) => [r.name, r.id]));
+  const elsewhere = listed.runs.some((r) => (ids.get(r.name) ?? r.id) !== r.id);
+  return missed || elsewhere ? undefined : had;
+}
+
 /** `looking` is what is searched for in it: only that is shown, until the user asks for everything. */
 function Detail({
   recording: listed,
@@ -491,7 +567,8 @@ function Detail({
   looking?: Looking;
   go: (page: string) => void;
 }) {
-  const [got, setGot] = useState<{ runs: Recording[]; read: Read }>();
+  const [memory] = useState(() => openedBefore());
+  const [got, setGot] = useState(() => stillGood(memory.get(listed.key), listed));
   /** The same, for what goes on while it is drawn. */
   const latest = useRef(got);
   const [loading, setLoading] = useState(false);
@@ -502,22 +579,38 @@ function Detail({
   /** What the list says of it now; another conversation is another `Detail`. */
   const now = useRef(listed);
   now.current = listed;
-  const show = useCallback((next: NonNullable<typeof got>) => {
-    latest.current = next;
-    setGot(next);
-  }, []);
+  const show = useCallback(
+    (next: NonNullable<typeof got>) => {
+      latest.current = next;
+      const { key } = now.current;
+      memory.delete(key);
+      memory.set(key, next);
+      if (memory.size > OPENED) memory.delete(memory.keys().next().value!);
+      setGot(next);
+    },
+    [memory],
+  );
   /** Older actions and new ones are read one after the other, so that neither forgets the other's. */
   const turn = useRef(Promise.resolve());
   const load = useCallback(
-    (on: () => boolean = () => here.current) => {
+    (on: () => boolean = () => here.current, anew = false) => {
       setLoading(true);
       setFailed("");
       turn.current = turn.current.then(async () => {
         if (!on()) return;
         try {
-          const had = latest.current;
+          const had = anew ? undefined : latest.current;
+          // Its newest page does not wait for the list of its runs.
+          const newest = now.current.runs[0]!.id;
+          let first = had ? undefined : recordingPage(newest);
+          first?.catch(() => {}); // Whoever waits for it hears of it.
           const runs = had?.runs ?? (await allRuns(now.current));
-          await readOn(had?.read ?? [], runs, recordingPage, (read) => {
+          const page = (id: string, before?: number) => {
+            const early = id === newest && before === undefined ? first : undefined;
+            first = undefined;
+            return early ?? recordingPage(id, before);
+          };
+          await readOn(had?.read ?? [], runs, page, (read) => {
             if (on()) show({ runs, read });
             return on();
           });
@@ -533,7 +626,7 @@ function Detail({
   useEffect(() => {
     let on = true;
     here.current = true;
-    load(() => on);
+    if (!latest.current) load(() => on);
     return () => {
       on = false;
       here.current = false;
@@ -543,11 +636,13 @@ function Detail({
   useEffect(() => {
     turn.current = turn.current.then(async () => {
       if (!latest.current || !here.current) return;
+      // The user was elsewhere for long: what is shown stays until its newest page is there.
+      if (!stillGood(latest.current, listed)) return load(undefined, true);
       // One that cannot be read now is tried with the next news.
       const next = await readNew(latest.current, listed.runs, newerPage).catch(() => undefined);
       if (next && here.current) show(next);
     });
-  }, [listed, show]);
+  }, [listed, show, load]);
   const recording = useMemo(() => conversationsOf(got?.runs ?? listed.runs)[0]!, [got, listed]);
   const { story, steps } = useMemo(() => toldOf(got?.read ?? [], got?.runs ?? []), [got]);
   const older = !!got && isMore(got.read, got.runs);
@@ -579,12 +674,14 @@ function Detail({
   const folder = useMemo(() => folderOf(steps), [steps]);
   const files = useMemo(() => filesChanged(steps, folder, story.sources.length > 0), [steps, folder, story]);
 
+  const short = useCallback((text: string) => home(folder ? text.replaceAll(folder, "") : text), [folder]);
+  const drawn = moments.slice(0, most);
+
   if (!got) return <Side className="flex-1 pr-1">{failed ? <Failed error={failed} /> : <Loader />}</Side>;
   const more = () => {
     setMost(most + MOMENTS);
     if (moments.length <= most + MOMENTS && older) load();
   };
-  const short = (text: string) => home(folder ? text.replaceAll(folder, "") : text);
   const everything = (
     <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => setEvery(key)}>
       Show everything
@@ -592,67 +689,69 @@ function Detail({
   );
   return (
     <Side className="flex-1 pr-1">
-      {recording.changed_at && (
-        <Alert variant="destructive" className="mb-4">
-          <AlertDescription>
-            This recording was changed on the computer after it was written. The server keeps the lines that arrived
-            before then.
-          </AlertDescription>
-        </Alert>
-      )}
-      {recording.cut_at && (
-        <Alert className="mb-4">
-          <AlertDescription>
-            The recorder was stopped while the agent worked. What it did after that is not here.
-          </AlertDescription>
-        </Alert>
-      )}
-      {moments.length > 0 && (
-        <p
-          className="m-0 mb-4 flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground"
-          aria-label="Summary"
-          role="group"
-        >
-          {story.since && <span>Since {clock(story.since * 1000)}</span>}
-          <Fact icon={Terminal}>{plural(steps.filter((s) => s.kind === "run").length, "command")}</Fact>
-          {files > 0 && <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>}
-          {figures.places > 0 && <Fact icon={Globe}>{plural(figures.places, "site")} reached</Fact>}
-        </p>
-      )}
-      <Secrets
-        all={secrets}
-        began={Date.parse(recording.began_at)}
-        home={home}
-        go={go}
-        older={older ? () => void (loading || load()) : undefined}
-      />
-      {moments.length || only ? (
-        <>
-          <div className="mb-3 flex items-center gap-1.5 text-sm text-muted-foreground">
-            <h3 className="m-0 mr-1.5 text-sm font-semibold text-foreground">All activity</h3>
-            {only && <>Only what matches {everything}</>}
-          </div>
-          {!none ? (
-            <Timeline newestFirst aria-label="What the agent did">
-              {moments.slice(0, most).map((m) => (
-                <MomentItem key={m.id} m={m} short={short} />
-              ))}
-            </Timeline>
-          ) : (
-            <p className="m-0 text-sm" role="status">
-              {loading ? "Looking through older actions…" : "Nothing in the timeline matches."}
-            </p>
-          )}
-        </>
-      ) : (
-        <EmptyState size="compact" title="Nothing to show">
-          {older
-            ? "The newest part of this recording holds no actions the agent took."
-            : "This recording holds no actions the agent took."}
-        </EmptyState>
-      )}
-      {failed && <Failed error={failed} />}
-      {(moments.length > most || older) && <Older loading={loading} left={older} onClick={more} />}
+      <Appears>
+        {recording.changed_at && (
+          <Alert variant="destructive" className="mb-4">
+            <AlertDescription>
+              This recording was changed on the computer after it was written. The server keeps the lines that arrived
+              before then.
+            </AlertDescription>
+          </Alert>
+        )}
+        {recording.cut_at && (
+          <Alert className="mb-4">
+            <AlertDescription>
+              The recorder was stopped while the agent worked. What it did after that is not here.
+            </AlertDescription>
+          </Alert>
+        )}
+        {moments.length > 0 && (
+          <p
+            className="m-0 mb-4 flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground"
+            aria-label="Summary"
+            role="group"
+          >
+            {story.since && <span>Since {clock(story.since * 1000)}</span>}
+            <Fact icon={Terminal}>{plural(steps.filter((s) => s.kind === "run").length, "command")}</Fact>
+            {files > 0 && <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>}
+            {figures.places > 0 && <Fact icon={Globe}>{plural(figures.places, "site")} reached</Fact>}
+          </p>
+        )}
+        <Secrets
+          all={secrets}
+          began={Date.parse(recording.began_at)}
+          home={home}
+          go={go}
+          older={older ? () => void (loading || load()) : undefined}
+        />
+        {moments.length || only ? (
+          <>
+            <div className="mb-3 flex items-center gap-1.5 text-sm text-muted-foreground">
+              <h3 className="m-0 mr-1.5 text-sm font-semibold text-foreground">All activity</h3>
+              {only && <>Only what matches {everything}</>}
+            </div>
+            {!none ? (
+              <Timeline key={only ? key : ""} newestFirst aria-label="What the agent did">
+                {drawn.map((m) => (
+                  <MomentItem key={m.id} m={m} short={short} />
+                ))}
+              </Timeline>
+            ) : (
+              <p className="m-0 text-sm" role="status">
+                {loading ? "Looking through older actions…" : "Nothing in the timeline matches."}
+              </p>
+            )}
+          </>
+        ) : (
+          <EmptyState size="compact" title="Nothing to show">
+            {older
+              ? "The newest part of this recording holds no actions the agent took."
+              : "This recording holds no actions the agent took."}
+          </EmptyState>
+        )}
+        {failed && <Failed error={failed} />}
+        {(moments.length > most || older) && <Older loading={loading} left={older} onClick={more} />}
+      </Appears>
     </Side>
   );
 }
@@ -673,7 +772,7 @@ function dayOf(ms: number, now = new Date()): string {
   const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
-  return at.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  return date(ms);
 }
 
 /** When its newest run began: where it is in the list goes by that. */
@@ -743,6 +842,11 @@ const Card = ({ r, strip, selected, onClick }: { r: Talk; strip: boolean; select
     />
   );
 };
+
+/** A row of the list. */
+const Row = ({ r, children }: { r: Talk; children: ReactNode }) => (
+  <li title={[r.folder || r.agent, clock(beganOf(r))].join(", ")}>{children}</li>
+);
 
 /** The agent whose recordings were asked for on another page, until this page opens. */
 let wanted = "";
@@ -832,19 +936,28 @@ function askedIn({ words, picks }: Query): Record<string, string | undefined> | 
   };
 }
 
-const merged = (had: Recording[], more: Recording[]) => [
-  ...had,
-  ...more.filter((r) => !had.some((h) => partOf(h) === partOf(r))),
-];
+/** Both, without what is in the first already. One that was changed on this computer is the server's since, under another
+ * id: its row from before says nothing of that. */
+const merged = (had: Recording[], more: Recording[]) => {
+  const known = new Set(had.map(partOf));
+  const file = (r: Recording) => partOf({ ...r, id: r.name });
+  const changed = new Set(had.filter((r) => r.changed_at).map(file));
+  return [...had, ...more.filter((r) => !known.has(partOf(r)) && !changed.has(file(r)))];
+};
 
 /** The newest recordings that match, and the older ones that were asked for since. */
-function useRecordings(query: Query, sends?: boolean | null) {
+function useRecordings(query: Query) {
   const key = JSON.stringify(query);
   const {
     data: got,
     error,
     again,
-  } = useRead(async (local) => ({ key, rows: await recordingsList(undefined, askedIn(query), local) }), newsOf(sends));
+  } = useRead(
+    async (local) => ({ key, rows: await recordingsList(undefined, askedIn(query), local) }),
+    NEWS,
+    askedIn(query) ? undefined : "recordings",
+  );
+  usePlan(again);
   const [older, setOlder] = useState<{ key: string; rows: Recording[]; end: boolean }>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState("");
@@ -881,7 +994,7 @@ function useRecordings(query: Query, sends?: boolean | null) {
     setLoading(true);
     setFailed("");
     try {
-      const rows = await recordingsList(data!.at(-1)!.id, askedIn(query));
+      const rows = await recordingsList(data!.at(-1)!, askedIn(query));
       setOlder((had) => ({ key, rows: merged(had?.key === key ? had.rows : data!, rows), end: rows.length < LISTED }));
       setKnown((had) => merged(had, rows));
     } catch (e) {
@@ -937,10 +1050,12 @@ function useFill() {
 
 /**
  * One side: it scrolls on its own, and its end does not move the other. New things come in at its top, so what the user
- * reads further down stays where it is. Not every webview does that by itself.
+ * reads further down stays where it is. Not every webview does that by itself. `news` names the list of recordings in it,
+ * for its new ones to slide in, as the timeline's do by themselves.
  */
-function Side({ className, children }: { className: string; children: ReactNode }) {
+function Side({ className, children, news }: { className: string; children: ReactNode; news?: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  useArrivals(ref, { on: news !== undefined, entries: ":scope > section > ul > li", of: news });
   const held = useRef<{ item: Element; at: number }>(undefined);
   const from = (item: Element) => item.getBoundingClientRect().top - ref.current!.getBoundingClientRect().top;
   const hold = () => {
@@ -965,6 +1080,9 @@ function Side({ className, children }: { className: string; children: ReactNode 
   );
 }
 
+const FADED = { opacity: 0 };
+const SHOWN = { opacity: 1, transition: { duration: 0.18 } };
+
 export function Page({ go }: { go: (page: string) => void }) {
   const [picks, setPicks] = useState<FilterValue>((): FilterValue => (wanted ? { agent: [wanted] } : {}));
   const [typed, setTyped] = useState("");
@@ -976,20 +1094,10 @@ export function Page({ go }: { go: (page: string) => void }) {
     const timer = setTimeout(() => setWords(typed.trim()), TYPING);
     return () => clearTimeout(timer);
   }, [typed]);
-  const plan = useRead(entitled, []);
+  const plan = useRead(entitled, [], PLAN_NOW);
   const here = useHere();
   const query = useMemo(() => ({ words, picks }), [words, picks]);
-  const {
-    data: all,
-    known,
-    error,
-    again,
-    fresh,
-    more,
-    loading,
-    failed,
-    loadMore,
-  } = useRecordings(query, here.data?.sends);
+  const { data: all, known, error, again, fresh, more, loading, failed, loadMore } = useRecordings(query);
   // The server tells which have to do with secrets, not what became of them.
   const data = useMemo(
     () =>
@@ -1015,6 +1123,10 @@ export function Page({ go }: { go: (page: string) => void }) {
   useEffect(() => {
     if (open) see(open);
   }, [open]);
+
+  // The list after a wait fades in. One that was remembered is there.
+  const waited = useRef(!data);
+  const cards = data?.slice(0, most) ?? [];
 
   const free = plan.data === false;
   if (!data) return error ? <Failed error={error} /> : <Loader />;
@@ -1069,7 +1181,7 @@ export function Page({ go }: { go: (page: string) => void }) {
     const agents = Object.keys(picks).join() === "agent" && !words ? picks.agent!.join(" or ") : "";
     return (
       // The same element as below: the filters stay open when the last recording goes.
-      <div ref={fill} className="flex flex-col">
+      <motion.div ref={fill} className="flex flex-col" initial={waited.current && FADED} animate={SHOWN}>
         {error && <Failed error={error} />}
         <ThisComputer here={here} free={free} onChange={again} />
         {bar}
@@ -1086,16 +1198,16 @@ export function Page({ go }: { go: (page: string) => void }) {
             Remove a filter, or search for something else.
           </EmptyState>
         )}
-      </div>
+      </motion.div>
     );
   }
   const days = new Map<string, Talk[]>();
-  for (const r of data.slice(0, most)) {
+  for (const r of cards) {
     const day = dayOf(beganOf(r));
     days.set(day, [...(days.get(day) ?? []), r]);
   }
   return (
-    <div ref={fill} className="flex flex-col">
+    <motion.div ref={fill} className="flex flex-col" initial={waited.current && FADED} animate={SHOWN}>
       {error && <Failed error={error} />}
       <ThisComputer here={here} free={free} onChange={again} />
       {bar}
@@ -1110,15 +1222,15 @@ export function Page({ go }: { go: (page: string) => void }) {
         className="grid min-h-60 flex-1 grid-rows-[minmax(0,1fr)] gap-3"
         style={{ gridTemplateColumns: `minmax(0, ${split.width}px) auto minmax(320px, 1fr)` }}
       >
-        <Side className="@container grid content-start gap-4 pr-1">
+        <Side className="@container grid content-start gap-4 pr-1" news={JSON.stringify(query)}>
           {[...days].map(([day, some]) => (
             <section key={day}>
               <h2 className="m-0 mb-1 text-xs font-medium text-muted-foreground">{day}</h2>
               <ul className="flex flex-col gap-0.5" aria-label={`Recordings of ${day}`}>
                 {some.map((r) => (
-                  <li key={r.key} title={[r.folder || r.agent, clock(beganOf(r))].join(", ")}>
+                  <Row key={r.key} r={r}>
                     <Card r={r} strip={split.strip} selected={r.key === open.key} onClick={() => setPicked(r.key)} />
-                  </li>
+                  </Row>
                 ))}
               </ul>
             </section>
@@ -1141,7 +1253,7 @@ export function Page({ go }: { go: (page: string) => void }) {
           <Detail key={open.key} recording={open} looking={lookingIn(open, { did: didOf(picks.did), words })} go={go} />
         </section>
       </div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -1150,7 +1262,8 @@ export function Page({ go }: { go: (page: string) => void }) {
  * written, or in which an agent read secrets or tried to (nothing when none).
  */
 export function useCount(): number | undefined {
-  const { data } = useRead(newestRecordings, newsOf());
+  const { data, again } = useRead(newestRecordings, NEWS);
+  usePlan(again);
   const had = seenIn(useSyncExternalStore(onSeen, seen));
   return (data && conversationsOf(data).filter((r) => wrong(r) && !had.includes(wrong(r))).length) || undefined;
 }
@@ -1161,7 +1274,7 @@ export function Banner({ page }: { page: string }) {
 }
 
 function Asks({ page }: { page: string }) {
-  const plan = useRead(entitled, []);
+  const plan = useRead(entitled, [], PLAN_NOW);
   const here = useHere();
   // It stays while the user moves between pages, so it looks again on each.
   const { again } = here;

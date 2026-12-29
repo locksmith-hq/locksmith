@@ -1,12 +1,13 @@
-//! Agent Audit's recordings of this computer. On Free, and until this computer is connected, they stay here, and [`local`]
-//! reads them from the recorder. On Team and Enterprise a server keeps them. The window may not ask the API for those paths
-//! (`src/api.rs` allows none of them), so this part asks for them with the signed-in user's session (`crate::api::send`)
-//! and hands the JSON to the page. A server that keeps none is never asked.
+//! Agent Audit's recordings of this computer. What is on it is read from the recorder ([`local`]), on every plan. On Team
+//! and Enterprise a server keeps them too, and is asked for what is no longer here ([`both`]). The window may not ask the
+//! API for those paths (`src/api.rs` allows none of them), so this part asks for them with the signed-in user's session
+//! (`crate::api::send`) and hands the JSON to the page. A server that keeps none is never asked.
 //!
 //! It only reads, and shows no secret value: the recorder removed secrets before each line was written, and the server
 //! never returns one. [`follow`] tells the window that there is news. Recording this computer itself is in [`here`], and
 //! keeping secret files from agents in [`guard`]; other computers are in the console.
 
+mod both;
 mod follow;
 mod guard;
 mod here;
@@ -20,9 +21,9 @@ use crate::error::{Kind, Result, err};
 use crate::session::Session;
 use serde::Deserialize;
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use tauri::plugin::{Builder, TauriPlugin};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Emitter, Runtime, State};
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("recordings")
@@ -79,28 +80,41 @@ impl Looking {
     }
 }
 
-/// `GET /v1/recordings?computer=…`: the recordings of this computer, newest first. The server limits the count;
-/// `before` is the last one of the answer before. The app is about the computer it runs on whatever the user's role: an
-/// owner or admin sees everyone's in the console. `looking` is what the user searches for; the server checks it.
+/// The last row of an answer.
+#[derive(Deserialize)]
+struct Last {
+    id: String,
+    /// Its file.
+    name: String,
+}
+
+/// The recordings of this computer, newest first: those that are on it, and those that only the server still has
+/// ([`both`], `GET /v1/recordings?computer=…`). One answer has a limited count; `before` is the last one of the answer
+/// before. The app is about the computer it runs on whatever the user's role: an owner or admin sees everyone's in the
+/// console. `looking` is what the user searches for; the server checks it.
 ///
-/// `free`: the workspace's plan keeps no recordings, so these are the ones on this computer, and the server is not asked. So
-/// they are while this computer is not connected. Once it is, the ones from before then come after the server's.
+/// `free`: the workspace's plan keeps no recordings, so the server is not asked. Nor is it while this computer is not
+/// connected. `local`: only the recorder here had news. `opened`: the row whose
+/// conversation is asked for.
 #[tauri::command]
 async fn recordings_list<R: Runtime>(
     app: AppHandle<R>,
     session: State<'_, Arc<Session>>,
-    before: Option<String>,
+    before: Option<Last>,
     looking: Option<Looking>,
+    opened: Option<String>,
     free: bool,
+    local: bool,
 ) -> Result<Value> {
     follow::start(&app);
     let looking = looking.unwrap_or_default();
     let this = here::this_one(&app, &session)?;
     let session = session.inner().clone();
     crate::blocking(move || {
-        let here = |computer: &str, before: Option<&str>, until: Option<&str>, most: usize| {
-            local::list(computer, before, until, most, &looking)
+        let here = |computer: &str, before: Option<&str>| {
+            local::list(computer, before, local::LISTED, &looking)
         };
+        let (before, before_name) = before.map(|b| (b.id, b.name)).unzip();
         let before = before.as_deref();
         // It records again, but for this computer only.
         let apart = |off: bool| off && local::sends() == Some(false);
@@ -109,32 +123,60 @@ async fn recordings_list<R: Runtime>(
             // One that sends to somewhere else has its recordings there.
             let ours = free || local::sends() == Some(false);
             return Ok(Value::Array(if ours {
-                here("here", before, None, local::LISTED)?
+                here("here", before)?
             } else {
                 vec![]
             }));
         };
-        let until = this.since.as_deref();
-        if before.is_some_and(local::is_here) {
-            return Ok(Value::Array(here(&this.id, before, until, local::LISTED)?));
-        }
-        let mut path = format!("/v1/recordings?computer={}", public_id(&this.id)?);
-        if let Some(before) = before {
-            path.push_str("&before=");
-            path.push_str(public_id(before)?);
-        }
-        path.push_str(&looking.query());
-        let mut all = request(&session, &path)?;
-        if let (Some(all), Some(until)) = (all.as_array_mut(), until)
-            && all.len() < local::LISTED
-        {
-            // The server's are shown also when these cannot be read.
-            let more = here(&this.id, None, Some(until), local::LISTED - all.len());
-            all.extend(more.unwrap_or_default());
-        }
-        Ok(all)
+        let query = looking.query();
+        let path = format!("/v1/recordings?computer={}{query}", public_id(&this.id)?);
+        let server: both::Server = Arc::new(move |before| {
+            let before = before.map(public_id).transpose()?;
+            let before = before.map_or(String::new(), |b| format!("&before={b}"));
+            match request(&session, &format!("{path}{before}"))? {
+                Value::Array(rows) => Ok(rows),
+                _ => Err(err(Kind::Unavailable, "Agent Audit could not be read.")),
+            }
+        });
+        let wanted = both::Wanted {
+            key: match looking.conversation {
+                Some(_) => this.id.clone(),
+                None => format!("{}{query}", this.id),
+            },
+            before,
+            before_name: before_name.as_deref(),
+            // Without the time nothing is known to be from before.
+            only_until: this.off.then(|| this.since.as_deref().unwrap_or_default()),
+            local,
+            conversation: looking.conversation.as_deref(),
+            opened: opened.as_deref(),
+        };
+        let names = local::names().unwrap_or_default();
+        let news = move || {
+            let _ = app.emit("live", [follow::WRITTEN]);
+        };
+        let all = both::list(
+            &said(),
+            &wanted,
+            |b| here(&this.id, b),
+            names,
+            &server,
+            news,
+        )?;
+        Ok(Value::Array(all))
     })
     .await
+}
+
+/// What the server said of its recordings, for the user who is signed in.
+static SAID: Mutex<Option<Arc<both::Memory>>> = Mutex::new(None);
+fn said() -> Arc<both::Memory> {
+    let mut now = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    now.get_or_insert_default().clone()
+}
+/// Another user may sign in. An answer that is still on its way goes nowhere then.
+pub fn forget() {
+    *SAID.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// What agents did with secrets on this computer, for the app's Home. On every plan it comes from the recorder here, which

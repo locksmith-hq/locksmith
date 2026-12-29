@@ -1,6 +1,7 @@
 // Behaviour the demos alone do not prove: the states a component moves through after a click.
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { createRef } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
@@ -77,4 +78,50 @@ test("a Timeline says Newest first above its entries only when it is asked to", 
   const order = queryByText("Newest first");
   expect(order?.nextElementSibling).toBe(getByRole("list"));
   expect(order?.querySelector(".lucide-arrow-up")).not.toBeNull();
+});
+
+describe("what is added on top of a Timeline with newestFirst", () => {
+  const log = (...keys: string[]) => (
+    <Timeline newestFirst items={keys.map((key) => ({ key, title: `Entry ${key}` }))} />
+  );
+  const entry = (key: string) => screen.getByText(`Entry ${key}`).closest("li")!;
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(40);
+  });
+
+  test("slides in from behind what is above it, and the others stay as they are", async () => {
+    const { rerender } = render(log("b", "a"));
+    expect(entry("b").hasAttribute("style")).toBe(false);
+    rerender(log("d", "c", "b", "a"));
+    // Before anything is painted, so nothing below it jumps.
+    for (const key of ["d", "c"]) expect(entry(key).style.marginTop).toBe("-40px");
+    expect(entry("b").hasAttribute("style")).toBe(false);
+    await waitFor(() => expect(entry("d").style.marginTop).toBe(""));
+    expect(entry("d").style.opacity).toBe("");
+  });
+
+  test("older entries, another list and a scrolled one do not move", () => {
+    const { rerender } = render(log("b", "a"));
+    const stays = (key: string) => expect(entry(key).style.marginTop).toBe("");
+    rerender(log("b", "a", "z"));
+    stays("z");
+    rerender(log("y", "x"));
+    stays("y");
+    rerender(log("1", "2", "3", "4", "5", "6", "y", "x"));
+    stays("1");
+    vi.stubGlobal("scrollY", 300);
+    rerender(log("0", "1", "2", "3", "4", "5", "6", "y", "x"));
+    stays("0");
+  });
+
+  test("a plan does not move, and the caller's ref is the list", () => {
+    const ref = createRef<HTMLOListElement>();
+    const plan = (...keys: string[]) => (
+      <Timeline ref={ref} items={keys.map((key) => ({ key, title: `Entry ${key}` }))} />
+    );
+    const { rerender } = render(plan("a"));
+    rerender(plan("b", "a"));
+    expect(entry("b").style.marginTop).toBe("");
+    expect(ref.current?.tagName).toBe("OL");
+  });
 });

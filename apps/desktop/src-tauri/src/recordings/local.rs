@@ -1,4 +1,4 @@
-//! The recordings that stay on this computer: all of them on Free. The recorder hands out this user's own over a socket
+//! The recordings that are on this computer, on every plan. The recorder hands out this user's own over a socket
 //! (`agent-audit/crates/locksmith-agent-audit/src/local.rs`), and here they become what the server would answer, so the page
 //! draws both alike. Nothing of them goes to the server, and nothing is written down: what was read is kept in memory.
 
@@ -20,6 +20,8 @@ pub const SOCKET: &str = if cfg!(target_os = "macos") {
     "/run/locksmith-agent-audit/recordings.sock"
 };
 const PATIENCE: Duration = Duration::from_secs(15);
+/// Recordings read at the same time. The recorder answers eight.
+const READERS: usize = 4;
 const END: &str = ".jsonl";
 /// As the server: what one answer lists, what one page holds, and how much of a search is told.
 pub const LISTED: usize = 200;
@@ -173,26 +175,17 @@ pub fn sends() -> Option<bool> {
     }
 }
 
-/// The newest recordings that match, up to `most`. `before`: only older ones than this one. `until`: only the ones that
-/// began before then, as their names say it. `computer`: what the server calls this one.
+/// The newest recordings that match, up to `most`. `before`: only older ones than this one. `computer`: what the server
+/// calls this one.
 pub fn list(
     computer: &str,
     before: Option<&str>,
-    until: Option<&str>,
     most: usize,
     looking: &Looking,
 ) -> Result<Vec<Value>> {
     let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
     let all = all.get_or_insert_default();
-    list_at(
-        Path::new(SOCKET),
-        all,
-        computer,
-        before,
-        until,
-        most,
-        looking,
-    )
+    list_at(Path::new(SOCKET), all, computer, before, most, looking)
 }
 
 fn list_at(
@@ -200,7 +193,6 @@ fn list_at(
     all: &mut All,
     computer: &str,
     before: Option<&str>,
-    until: Option<&str>,
     most: usize,
     looking: &Looking,
 ) -> Result<Vec<Value>> {
@@ -220,7 +212,7 @@ fn list_at(
             break;
         }
         let id = id.as_str();
-        if before.is_some_and(|b| id >= b) || until.is_some_and(|u| id >= u) {
+        if before.is_some_and(|b| id >= b) {
             continue;
         }
         let known = &all[id];
@@ -238,6 +230,14 @@ fn list_at(
         }
     }
     Ok(out)
+}
+
+/// The files of all recordings here, also of those that a search does not find.
+pub fn names() -> Result<HashSet<String>> {
+    let Some(answer) = ask(Path::new(SOCKET), "list")? else {
+        return Ok(HashSet::new());
+    };
+    Ok(files_of(answer)?.into_iter().map(|f| f.name).collect())
 }
 
 /// What every recording says of its agent and of secrets, the newest first. None when nothing records here.
@@ -274,41 +274,81 @@ fn files_at(at: &Path, all: &mut All) -> Result<Option<Vec<File>>> {
     let Some(answer) = ask(at, "list")? else {
         return Ok(None);
     };
-    let mut files: Vec<File> = vec![];
-    for line in answer.lines().skip(1) {
-        let line = line.map_err(|_| unread())?;
-        files.push(serde_json::from_str(&line).map_err(|_| unread())?);
-    }
-    files.retain(|f| f.name.ends_with(END) && good_id(f.id()).is_ok());
+    let mut files = files_of(answer)?;
     files.sort_by(|a, b| b.name.cmp(&a.name));
     // The recorder deleted the old ones.
     all.retain(|id, _| files.iter().any(|f| f.id() == id));
     Ok(Some(files))
 }
 
+fn files_of(answer: BufReader<UnixStream>) -> Result<Vec<File>> {
+    let mut files: Vec<File> = vec![];
+    for line in answer.lines().skip(1) {
+        let line = line.map_err(|_| unread())?;
+        files.push(serde_json::from_str(&line).map_err(|_| unread())?);
+    }
+    files.retain(|f| f.name.ends_with(END) && good_id(f.id()).is_ok());
+    Ok(files)
+}
+
 /// Reads what was added to these recordings, and gives the ids of those that are still there.
 fn read_at(at: &Path, all: &mut All, files: Vec<File>) -> Result<Vec<String>> {
-    let mut ids = vec![];
+    let mut ids: Vec<String> = files.iter().map(|f| f.id().to_owned()).collect();
+    let mut grown = vec![];
     for f in files {
         let known = all.entry(f.id().to_owned()).or_default();
         if f.size < known.read {
             *known = Known::default();
         }
         if f.size > known.read {
-            let Some(mut lines) = ask(at, &format!("read {} {} {}", f.name, known.read, f.size))?
-            else {
-                continue;
-            };
-            let mut head = String::new();
-            lines.read_line(&mut head).map_err(|_| unread())?;
-            if !head.starts_with("ok ") {
-                continue;
-            }
-            known.follow(lines).map_err(|_| unread())?;
+            grown.push((f, std::mem::take(known)));
         }
-        ids.push(f.id().to_owned());
     }
-    Ok(ids)
+    // The first time that is a month of recordings. Later it is one of them.
+    let threads = grown.len().min(READERS);
+    let left = Mutex::new(grown.into_iter());
+    let next = || left.lock().unwrap_or_else(PoisonError::into_inner).next();
+    let work = || {
+        let mut done = vec![];
+        while let Some((f, mut known)) = next() {
+            let there = read_on(at, &f, &mut known);
+            done.push((f, known, there));
+        }
+        done
+    };
+    let done = std::thread::scope(|s| {
+        let others: Vec<_> = (1..threads).map(|_| s.spawn(work)).collect();
+        let mut done = work();
+        for o in others {
+            done.extend(o.join().unwrap_or_default());
+        }
+        done
+    });
+    let mut failed = None;
+    for (f, known, there) in done {
+        // What was read stays known, whatever became of the rest.
+        all.insert(f.id().to_owned(), known);
+        match there {
+            Ok(true) => {}
+            Ok(false) => ids.retain(|id| id != f.id()),
+            Err(e) => failed = Some(e),
+        }
+    }
+    failed.map_or(Ok(ids), Err)
+}
+
+/// Reads what was added to one recording. False when it is no longer there.
+fn read_on(at: &Path, f: &File, known: &mut Known) -> Result<bool> {
+    let Some(mut lines) = ask(at, &format!("read {} {} {}", f.name, known.read, f.size))? else {
+        return Ok(false);
+    };
+    let mut head = String::new();
+    lines.read_line(&mut head).map_err(|_| unread())?;
+    if !head.starts_with("ok ") {
+        return Ok(false);
+    }
+    known.follow(lines).map_err(|_| unread())?;
+    Ok(true)
 }
 
 /// One page of a recording's lines from its end back. `before` is a place in the file: the `next` of the page before.
@@ -837,7 +877,7 @@ mod tests {
 
         fn list(&self, all: &mut All, looking: Value) -> Vec<Value> {
             let looking = serde_json::from_value(looking).unwrap();
-            list_at(&self.at(), all, "rcc_1", None, None, LISTED, &looking).unwrap()
+            list_at(&self.at(), all, "rcc_1", None, LISTED, &looking).unwrap()
         }
     }
 
@@ -1060,7 +1100,7 @@ mod tests {
         );
         for bad in [json!({ "did": "nothing" }), json!({ "q": "x".repeat(201) })] {
             let bad = serde_json::from_value(bad).unwrap();
-            let e = list_at(&f.at(), &mut All::new(), "rcc_1", None, None, 9, &bad).unwrap_err();
+            let e = list_at(&f.at(), &mut All::new(), "rcc_1", None, 9, &bad).unwrap_err();
             assert_eq!(e.kind, Kind::BadRequest);
         }
     }
@@ -1093,23 +1133,13 @@ mod tests {
     fn the_list_goes_on_after_the_last_one_and_stops_where_it_is_told() {
         let f = two("older");
         let none = Looking::default();
-        let get = |before, until, most| {
-            let list = list_at(
-                &f.at(),
-                &mut All::new(),
-                "rcc_1",
-                before,
-                until,
-                most,
-                &none,
-            )
-            .unwrap();
+        let get = |before, most| {
+            let list = list_at(&f.at(), &mut All::new(), "rcc_1", before, most, &none).unwrap();
             ids(&list).join(" ")
         };
-        assert_eq!(get(None, None, 1), B);
-        assert_eq!(get(Some(B), None, 9), A);
-        assert_eq!(get(Some(A), None, 9), "");
-        assert_eq!(get(None, Some("2026-12-24T000000"), 9), A);
+        assert_eq!(get(None, 1), B);
+        assert_eq!(get(Some(B), 9), A);
+        assert_eq!(get(Some(A), 9), "");
     }
 
     #[test]
@@ -1188,15 +1218,7 @@ mod tests {
     #[test]
     fn without_a_recorder_there_is_no_recording_and_no_id_becomes_a_question() {
         let none = Path::new("/no/such/socket");
-        let list = list_at(
-            none,
-            &mut All::new(),
-            "rcc_1",
-            None,
-            None,
-            9,
-            &Looking::default(),
-        );
+        let list = list_at(none, &mut All::new(), "rcc_1", None, 9, &Looking::default());
         assert!(list.unwrap().is_empty());
         assert_eq!(
             page_at(none, A, None, 9).unwrap_err().kind,

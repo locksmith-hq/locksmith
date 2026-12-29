@@ -49,21 +49,23 @@ where the panel appears.
 ## Recordings
 
 `src/pages/recordings` shows what the agents of this computer did, as Agent Audit (`agent-audit/`) recorded it, on every
-plan. The window asks the Rust part `src-tauri/src/recordings`, and the plan decides where that part reads:
+plan. The window asks the Rust part `src-tauri/src/recordings`. **A recording that is on this computer is read here, on
+every plan**, and only one that is not is read at the server:
 
-- **Free**: from the recorder on this computer, over a socket that hands each user only their own
-  (`agent-audit/crates/locksmith-agent-audit/src/local.rs`). Nothing leaves the computer. `recordings/local.rs` answers
-  as the server would, search and filters included, and takes the names from a recording with
-  `agent-audit/crates/agent-audit-core/src/names.rs`.
-- **Plans whose server keeps recordings** (`security_watch`): from the server, only those of this computer. After an upgrade
-  the page offers Connect. What was recorded before stays here and is listed after the server's.
+- `recordings/local.rs` reads from the recorder, over a socket that hands each user only their own
+  (`agent-audit/crates/locksmith-agent-audit/src/local.rs`). It answers as the server would, search and filters included,
+  and takes the names from a recording with `agent-audit/crates/agent-audit-core/src/names.rs`. On Free that is all, and
+  nothing leaves the computer.
+- `recordings/both.rs`, on plans whose server keeps recordings (`security_watch`), adds those that only the server still has:
+  the recorder keeps them for a month. What is here shows at once. The server is asked for its list beside that, at most
+  once a minute and never because an agent did something. One that was changed on the computer after it was written is read
+  at the server, which has the lines as they were. After an upgrade the page offers Connect.
 
 Without the server the page goes by the plan it last heard of.
 
 **It is live, without a timer.** `recordings/follow.rs` keeps a connection to the recorder, which says that something was
-written (what was blocked is written too) or that the server took some of it, never what. The part passes that on as the
-`live` topics `recordings` and `recordings_sent`, at most once a second and only while a window can be seen. The list is read
-again, and an open recording gets only the lines after those it has (`readNew`). What the user looks at does not move.
+written (what was blocked is written too), never what. The part passes that on as the `live` topic `recordings`, at most
+twice a second and only while a window can be seen. The list is read again, and an open recording gets only the lines after those it has (`readNew`). What the user looks at does not move.
 A recorder from before `follow` says no: then the page reads again when the window comes to the front.
 
 **The timeline** has the newest on top, so a recording is read from its end back. "Load more" goes on to older actions, and

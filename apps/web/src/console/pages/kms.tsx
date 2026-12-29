@@ -812,7 +812,7 @@ function KeyDetail({ name, say }: { name: string; say: (n: string) => void }) {
           <Card variant="panel" className="panel block">
             <h2>Versions</h2>
             <p className="text-muted-foreground">{VERSION_WORDS[info.usage].intro}.</p>
-            <Timeline>
+            <Timeline newestFirst aria-label="Versions">
               {k.versions.map((x, i) => (
                 <TimelineItem
                   key={x.n}

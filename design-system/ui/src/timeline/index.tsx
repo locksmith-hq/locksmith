@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Check } from "lucide-react";
+import { ArrowUp, Check } from "lucide-react";
 import { cn } from "cn";
 import { AgentLogo } from "../agent-logo";
 import { Badge } from "../badge";
@@ -16,17 +16,30 @@ export interface TimelineProps extends Omit<ComponentProps<"ol">, "children"> {
    * @default false
    */
   reveal?: boolean;
+  /**
+   * The rail runs on above the entries into an arrow up, "Newest first": new ones come in at the top. For a log, whose `items` or
+   * `children` you pass in that order; not for a plan, nor under a `TimelineSubject`, whose own rail is there.
+   * @default false
+   */
+  newestFirst?: boolean;
 }
 
 // What happened, or what is planned, on a rail of lamps: each entry is a key-tag node on the rail, its title and
 // time, and a detail line under them. Tones colour the lamp as the Pill does, violet marks what an agent did, and a
 // plan's states fill the rail in the brand colour up to the entry in progress. Put a TimelineSubject right before it
 // to hang the rail from the session, project or secret the entries belong to.
-export function Timeline({ items, reveal = false, className, children, ...props }: TimelineProps) {
+export function Timeline({ items, reveal = false, newestFirst = false, className, children, ...props }: TimelineProps) {
   return (
-    <ol data-slot="timeline" data-reveal={reveal || undefined} className={cn("ls-timeline", className)} {...props}>
-      {children ?? (items || []).map(({ key, ...it }, i) => <TimelineItem key={key ?? i} {...it} />)}
-    </ol>
+    <>
+      {newestFirst ? (
+        <p data-slot="timeline-order" className="ls-timeline-order">
+          <ArrowUp aria-hidden="true" /> Newest first
+        </p>
+      ) : null}
+      <ol data-slot="timeline" data-reveal={reveal || undefined} className={cn("ls-timeline", className)} {...props}>
+        {children ?? (items || []).map(({ key, ...it }, i) => <TimelineItem key={key ?? i} {...it} />)}
+      </ol>
+    </>
   );
 }
 

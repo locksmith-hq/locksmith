@@ -6,6 +6,7 @@ mod common;
 use axum::http::StatusCode;
 use common::people::{Reply, World};
 use ls_control_plane::auth::ServiceToken;
+use ls_control_plane::db::sql;
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -215,6 +216,37 @@ async fn revoking_a_conversation_refuses_every_token_it_used_and_a_new_token_sta
         [row(Some("c-1"), "revoked", 3), row(Some("c-1"), "live", 1)]
     );
     assert_eq!(d.refused_tokens().await, sorted(vec![first, second]));
+}
+
+#[tokio::test]
+async fn a_recording_finds_every_session_of_its_conversation_however_old() {
+    let d = Desk::new().await;
+    let (first, second, other) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    d.call(first, json!({ "conversation": "c-1" })).await;
+    d.revoke("c-1").await;
+    d.call(second, json!({ "conversation": "c-1" })).await;
+    d.call(other, json!({ "conversation": "c-2" })).await;
+    d.call(Uuid::now_v7(), json!({})).await;
+    sql::query(
+        "UPDATE agent_sessions SET started_at = started_at - interval '9 days', \
+         last_seen_at = last_seen_at - interval '9 days'",
+    )
+    .execute(&mut d.w.pg.admin().await)
+    .await
+    .unwrap();
+    assert_eq!(d.sessions().await, []);
+
+    let ask = async |who: &str, conversation: &str| {
+        let uri = format!("/v1/agent-sessions?conversation={conversation}");
+        let r = d.w.as_(who).org(d.org).get(&uri).await;
+        let items = r.expect(StatusCode::OK).body["items"].clone();
+        let items = items.as_array().unwrap().clone();
+        assert!(items.iter().all(|s| s["conversation"] == conversation));
+        items.len()
+    };
+    assert_eq!(ask("alice", "c-1").await, 2);
+    assert_eq!(ask("alice", "c-2").await, 1);
+    assert_eq!(ask("alice", "c-3").await, 0);
 }
 
 #[tokio::test]

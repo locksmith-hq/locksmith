@@ -6,6 +6,7 @@ import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { RelayPath } from "@locksmith-hq/ui/relay-path";
 import { StepList, StepListItem } from "@locksmith-hq/ui/step-list";
+import { Timeline } from "@locksmith-hq/ui/timeline";
 
 afterEach(() => {
   cleanup();
@@ -66,4 +67,14 @@ test("ClampedText offers Show more only when the text is cut, and opens in place
 test("ClampedText shows no button when the text fits", () => {
   const { queryByRole } = render(<ClampedText>Short</ClampedText>);
   expect(queryByRole("button")).toBeNull();
+});
+
+test("a Timeline says Newest first above its entries only when it is asked to", () => {
+  const items = [{ title: "Key rotated" }];
+  const { getByRole, queryByText, rerender } = render(<Timeline items={items} />);
+  expect(queryByText("Newest first")).toBeNull();
+  rerender(<Timeline items={items} newestFirst />);
+  const order = queryByText("Newest first");
+  expect(order?.nextElementSibling).toBe(getByRole("list"));
+  expect(order?.querySelector(".lucide-arrow-up")).not.toBeNull();
 });

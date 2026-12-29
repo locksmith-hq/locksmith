@@ -1,10 +1,12 @@
 import { useState } from "react";
+import { Ban, CircleCheck, CircleMinus, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
 import { paginate, unwrap, type components } from "@locksmith/sdk";
 import { agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Button } from "@locksmith-hq/ui/button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
+import { KindIcon } from "@locksmith-hq/ui/kind-icon";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { SessionCard } from "@locksmith-hq/ui/session-card";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
@@ -63,6 +65,35 @@ const Failed = ({ error }: { error: string }) => (
   </Alert>
 );
 
+const KIND_OF: Record<string, string> = { relay: "http", git: "git", aws: "aws", gcp: "aws", db: "db", mcp: "mcp" };
+function Icon({ area }: { area: string }) {
+  if (area === "ssh") return <Terminal />;
+  if (area === "agent") return <Ban />;
+  return <KindIcon kind={KIND_OF[area]} />;
+}
+
+const ENDED = { done: CircleCheck, neutral: CircleMinus, waiting: Clock, failed: CircleX };
+const TONES = { warning: "text-(--warning-text)", danger: "text-(--destructive-text)" };
+
+/** How the action ended and the secret it used. */
+function Detail({ action: { result, secret, end, tone } }: { action: Action }) {
+  const Result = ENDED[end];
+  return (
+    <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <span className={`inline-flex items-center gap-1.5 ${tone ? TONES[tone] : ""}`}>
+        <Result aria-hidden className={`size-3.5 shrink-0 ${end === "done" ? "text-(--live-text)" : ""}`} />
+        {result}
+      </span>
+      {secret && (
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <KeyRound aria-hidden className="size-3.5 shrink-0" />
+          <span className="font-medium wrap-anywhere text-foreground">{secret}</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 function Actions({ id }: { id: string }) {
   const { data, error } = useRead(() => actions(id), ["sessions"]);
   if (!data) return error ? <Failed error={error} /> : <Loader />;
@@ -71,14 +102,16 @@ function Actions({ id }: { id: string }) {
       {error && <Failed error={error} />}
       {data.length ? (
         <Timeline
+          newestFirst
           aria-label="Actions"
           items={data.map((a) => ({
             key: a.id,
+            icon: <Icon area={a.area} />,
             title: a.title,
             when: <TimeStamp at={Date.parse(a.at)} />,
             dateTime: a.at,
             tone: a.tone,
-            children: a.secret ? `${a.result}, with ${a.secret}` : a.result,
+            children: <Detail action={a} />,
           }))}
         />
       ) : (

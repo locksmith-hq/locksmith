@@ -1199,9 +1199,8 @@ export function Console() {
   useLive("sessions", readSessions, onSessions);
   useEffect(() => {
     if (!onSessions) return;
-    const t = setInterval(() => pollingAllowed() && readSessions(), 15_000);
+    const t = setInterval(() => pollingAllowed() && changed("sessions"), 15_000);
     return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- readSessions only sets state
   }, [onSessions]);
   // A session that ends because its agent went quiet for 15 minutes changes nothing on the server, so no message says so: read again once
   // the next one is due to end. The browser's clock may be ahead, so not sooner than in 15 seconds.

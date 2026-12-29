@@ -16,10 +16,10 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::extract::{ApiJson, ApiPath};
+use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::members::{Standing, above, may_act_on};
 use super::responses::{ReadErrors, WriteErrors};
 use super::utc;
@@ -105,7 +105,27 @@ pub struct AgentSessionList {
     pub items: Vec<AgentSession>,
 }
 
-/// The org's sessions seen in the last day, most recently seen first. A member sees only the
+/// Which sessions to list.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SessionFilter {
+    /// The agent's own id of a conversation, as in its recordings: only its sessions, however long ago they ended. There
+    /// is more than one when the agent went on after one was revoked.
+    #[serde(default)]
+    pub conversation: Option<String>,
+}
+
+/// Which sessions a read is for.
+enum Wanted {
+    /// Those seen in the last day.
+    Recent,
+    /// The one with this public id.
+    One(String),
+    /// Those of this conversation.
+    Conversation(String),
+}
+
+/// The org's sessions seen in the last day, most recently seen first, or all of one conversation. A member sees only the
 /// sessions of their own agents (the agents they connected or registered); owners and admins see
 /// every session.
 #[utoipa::path(
@@ -114,6 +134,7 @@ pub struct AgentSessionList {
     operation_id = "list_agent_sessions",
     tag = "agents",
     summary = "List agent sessions",
+    params(SessionFilter),
     responses(
         (status = 200, description = "OK", body = AgentSessionList),
         ReadErrors,
@@ -123,8 +144,12 @@ pub struct AgentSessionList {
 pub async fn sessions(
     State(state): State<AppState>,
     org: OrgBinding,
+    ApiQuery(filter): ApiQuery<SessionFilter>,
 ) -> Result<Json<AgentSessionList>, ApiError> {
-    let items = read_sessions(&state, org, None).await?;
+    let wanted = filter
+        .conversation
+        .map_or(Wanted::Recent, Wanted::Conversation);
+    let items = read_sessions(&state, org, wanted).await?;
     Ok(Json(AgentSessionList { items }))
 }
 
@@ -152,7 +177,7 @@ pub async fn session(
     if !PublicKind::Session.is(&session_id) {
         return Err(ApiError::not_found());
     }
-    read_sessions(&state, org, Some(session_id))
+    read_sessions(&state, org, Wanted::One(session_id))
         .await?
         .into_iter()
         .next()
@@ -160,13 +185,18 @@ pub async fn session(
         .ok_or_else(ApiError::not_found)
 }
 
-/// The sessions the caller may see: the last day's, or the one named (at any age).
+/// The sessions the caller may see. One that is named, itself or by its conversation, is read at any age.
 async fn read_sessions(
     state: &AppState,
     org: OrgBinding,
-    one: Option<String>,
+    wanted: Wanted,
 ) -> Result<Vec<AgentSession>, ApiError> {
     let network = org.has(Permission::AgentsView);
+    let (one, conversation) = match wanted {
+        Wanted::Recent => (None, None),
+        Wanted::One(id) => (Some(id), None),
+        Wanted::Conversation(id) => (None, Some(id)),
+    };
     state
         .db()
         .with_org(org, move |c| {
@@ -194,8 +224,9 @@ async fn read_sessions(
                     " AS blocked \
                      FROM agent_sessions s \
                      JOIN agents a ON a.org_id = s.org_id AND a.id = s.agent_id \
-                     WHERE ($4::text IS NULL AND s.last_seen_at > now() - make_interval(secs => $1) \
-                            OR s.public_id = $4) \
+                     WHERE ($4::text IS NULL AND $5::text IS NULL \
+                              AND s.last_seen_at > now() - make_interval(secs => $1) \
+                            OR s.public_id = $4 OR s.conversation = $5) \
                        AND ($3::text[] IS NULL OR 'agent:' || s.agent_id = ANY($3)) \
                        AND ($4::text IS NOT NULL OR NOT ",
                     // The list leaves out a removed member's agents (the gateway refuses them), so
@@ -207,6 +238,7 @@ async fn read_sessions(
                 .bind(MAX_LISTED)
                 .bind(own)
                 .bind(one)
+                .bind(conversation)
                 .fetch_all(c)
                 .await?;
                 rows.iter()

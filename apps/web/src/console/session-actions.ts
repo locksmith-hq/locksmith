@@ -8,7 +8,6 @@ import { callReason } from "./pages/mcp-access-data";
 /** One gateway event of a session, with its attributes untagged. */
 export interface Action {
   id: string;
-  seq: number;
   /** Unix seconds. */
   at: number;
   /** The ledger code, e.g. `relay.outcome`. */
@@ -35,9 +34,7 @@ export interface Action {
   attemptId?: string;
   /** A short-lived credential's expiry, Unix seconds. */
   expiresAt?: number;
-  /** The event's chain digest, for the ledger entry. */
-  digest: string;
-  /** The attributes as stored (tagged), for the ledger entry. */
+  /** The attributes as stored (tagged). */
   attrs: Record<string, unknown>;
 }
 
@@ -65,11 +62,9 @@ export function toAction(e: AuditEvent): Action {
   const attrs = (e.attrs ?? {}) as Record<string, unknown>;
   const a: Action = {
     id: e.id,
-    seq: e.seq,
     at: Math.floor(Date.parse(e.at) / 1000),
     kind: e.kind,
     outcome: e.outcome,
-    digest: e.digest,
     attrs,
   };
   if (e.target?.startsWith("secret:")) a.secret = e.target;
@@ -227,13 +222,24 @@ export function resultOf(a: Action): string {
   return `${shownCode(a.outcome)}${status}${why}`;
 }
 
-/** The lamp of the action on the timeline. */
-export const toneOf = (a: Action): "live" | "warning" | "danger" | undefined =>
-  a.outcome === "ok"
-    ? undefined
-    : a.outcome === "pending" || (a.kind === "mcp.upstream_call" && a.decision === "hold")
-      ? "warning"
-      : "danger";
+/**
+ * How it ended, for the icon. The ledger's `ok` says that Locksmith let it through: the service can still have answered
+ * with an error, a database session can have been cut, and the user can have declined.
+ */
+export function endOf(a: Action): "done" | "neutral" | "waiting" | "failed" {
+  if (a.outcome === "pending" || (a.kind === "mcp.upstream_call" && a.decision === "hold")) return "waiting";
+  if (a.outcome !== "ok" || (a.status ?? 0) >= 400) return "failed";
+  if (a.kind === "db.session.closed") return a.reason === "error" || a.reason === "revoked" ? "failed" : "neutral";
+  if (a.kind === "mcp.input_answered" && a.action !== "accept") return "neutral";
+  return "done";
+}
+
+/** The lamp of the action on the timeline: red for what Locksmith refused, amber for what it let through and then failed. */
+export function toneOf(a: Action): "warning" | "danger" | undefined {
+  const end = endOf(a);
+  if (end === "waiting") return "warning";
+  return end === "failed" ? (a.outcome === "ok" ? "warning" : "danger") : undefined;
+}
 
 export const kb = (n: number) =>
   n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -279,8 +285,7 @@ export function sampleActions(
   const out: Action[] = [];
   for (let i = 0; i < count; i++) {
     const at = end - i * step;
-    const seq = 9000 - i;
-    const base = { id: `${s.id}_${i}`, seq, at, digest: `sample-${s.id}-${i}`, attrs: {} };
+    const base = { id: `${s.id}_${i}`, at, attrs: {} };
     if (s.kind === "mcp" && i % 3 === 2) {
       out.push({ ...base, kind: "mcp.call", outcome: "ok", tool: i % 2 ? "list_keys" : "start_session" });
       continue;

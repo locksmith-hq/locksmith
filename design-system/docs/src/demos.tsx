@@ -1494,7 +1494,7 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
     </Col>,
   ],
   timeline: [
-    "What happened, or what is planned, on a rail of key-tag nodes. Violet means an agent did it. Hang the rail from a TimelineSubject to show whose activity it is; give the entries a state to show a plan's progress.",
+    "What happened, or what is planned, on a rail of key-tag nodes. Violet means an agent did it. Hang the rail from a TimelineSubject to show whose activity it is; give the entries a state to show a plan's progress. A log says that its newest entry is on top with newestFirst.",
     <Col>
       <Card className="w-full max-w-xl">
         <CardContent>
@@ -1539,6 +1539,8 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
       </div>
       <div className="w-full max-w-xl">
         <Timeline
+          newestFirst
+          aria-label="Activity"
           items={[
             {
               title: "Grant refused",

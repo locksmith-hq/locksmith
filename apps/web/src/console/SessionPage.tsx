@@ -5,12 +5,13 @@
 import { shortWhen } from "./time";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Ban, CircleCheck, CircleMinus, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
+import { cn } from "cn";
 import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
+import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Facts } from "@locksmith-hq/ui/facts";
@@ -21,13 +22,16 @@ import { Timeline } from "@locksmith-hq/ui/timeline";
 import { AgentName, agentTitle } from "./agentName";
 import type { AuditFilter } from "@locksmith/control-plane-client";
 import type { Agent, Session } from "./data";
+import { paid } from "./paid";
 import * as seed from "./data";
 import { Crumbs, Head, SectionHead, ago, warn } from "./kit";
 import { approverOf, isLive, refName, remote } from "./live";
+import { useLive } from "./live-updates";
 import {
   ACTION_RESULTS,
   ACTION_TYPES,
   actionFilterOf,
+  endOf,
   extraOf,
   filterSample,
   foldAttempts,
@@ -56,59 +60,63 @@ const secretRef = (s: Session) => (name: string) => {
 
 const agentHref = (name: string) => `#/access/agents/${encodeURIComponent(name)}`;
 
-/** The ledger entry behind one action, as stored: ids, codes and the chain digest. */
-function LedgerEntry({ a, session }: { a: Action; session: string }) {
-  const [open, setOpen] = useState(false);
+/** The icon of an action, from the area of its ledger code: `git.push` is Git. */
+const KIND_OF: Record<string, string> = { relay: "http", git: "git", aws: "aws", gcp: "aws", db: "db", mcp: "mcp" };
+function iconOf(code: string): ReactNode {
+  const area = code.split(".")[0]!;
+  if (area === "ssh") return <Terminal />;
+  if (area === "agent") return <Ban />;
+  return <KindIcon kind={KIND_OF[area]} />;
+}
+
+/** How an action ended, as an icon before the words. */
+const RESULT_ICON = { done: CircleCheck, neutral: CircleMinus, waiting: Clock, failed: CircleX } as const;
+
+/** What an action came to and used, on one line. */
+function ActionDetail({ a }: { a: Action }) {
+  const tone = toneOf(a);
+  const end = endOf(a);
+  const Result = RESULT_ICON[end];
+  const secret = a.secret ? refName(a.secret) : null;
+  const cut = secret ? secret.lastIndexOf("/") : -1;
+  const { approvedBy } = approverOf(a.attrs);
+  const notes = [approvedBy && `approved by ${refName(approvedBy)}`, ...extraOf(a)].filter(Boolean).join(" · ");
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger asChild>
-        <Button variant="link" size="sm" type="button" className="h-auto p-0 text-xs">
-          {open ? "Hide ledger entry" : `Ledger entry #${a.seq}`}
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <Facts
-          className="mt-2"
-          items={[
-            { label: "Event", value: <span className="mono">{a.kind}</span> },
-            { label: "Outcome", value: <span className="mono">{a.outcome}</span> },
-            { label: "Position", value: `#${a.seq} in the workspace's chain` },
-            { label: "Event id", value: <span className="mono">{a.id}</span> },
-            {
-              label: "Attributes",
-              value: <span className="mono wrap-anywhere">{JSON.stringify(a.attrs)}</span>,
-            },
-            { label: "Digest", value: <span className="mono wrap-anywhere">{a.digest}</span> },
-            {
-              label: "Activity",
-              value: (
-                <a href={`#/access/activity/session/${encodeURIComponent(session)}`}>Open this session in Activity</a>
-              ),
-            },
-          ]}
-        />
-      </CollapsibleContent>
-    </Collapsible>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <span
+        className={cn(
+          "inline-flex items-center gap-1.5",
+          tone === "danger" && "text-(--destructive-text)",
+          tone === "warning" && "text-(--warning-text)",
+        )}
+      >
+        <Result aria-hidden className={cn("size-3.5 shrink-0", end === "done" && "text-(--live-text)")} />
+        {resultOf(a)}
+      </span>
+      {secret && (
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <KeyRound aria-hidden className="size-3.5 shrink-0" />
+          <span className="wrap-anywhere">
+            <span className="font-medium text-foreground">{secret.slice(cut + 1)}</span>
+            {cut > 0 && ` in ${secret.slice(0, cut).replaceAll("/", " / ")}`}
+          </span>
+        </span>
+      )}
+      {notes && <span>{notes}</span>}
+    </div>
   );
 }
 
-/** One timeline item for an action. */
-function item(a: Action, session: string) {
-  const secret = a.secret ? refName(a.secret) : null;
-  const { approvedBy } = approverOf(a.attrs);
-  const detail = [resultOf(a), secret, approvedBy && `approved by ${refName(approvedBy)}`, ...extraOf(a)]
-    .filter(Boolean)
-    .join(" · ");
+/** One timeline item for an action: the icon of what it was, and red or amber when it did not go through. */
+function item(a: Action) {
+  const tone = toneOf(a);
   return {
+    key: a.id,
+    icon: iconOf(a.kind),
     title: titleOf(a),
     when: when(a.at),
-    ...(toneOf(a) ? { tone: toneOf(a) } : {}),
-    children: (
-      <div className="grid gap-1">
-        <span>{detail}</span>
-        <LedgerEntry a={a} session={session} />
-      </div>
-    ),
+    ...(tone && { tone }),
+    children: <ActionDetail a={a} />,
   };
 }
 
@@ -135,6 +143,26 @@ function Actions({ id, load }: { id: string; load: LoadActions }) {
     // `key` is the filter: a new one is a new query.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, key]);
+  // What the agent does while the page is open comes in at the top. Older pages that were loaded stay.
+  useLive(
+    "sessions",
+    () => {
+      const n = asked.current;
+      load(filter, null).then(
+        (page) =>
+          n === asked.current &&
+          setRows((r) => {
+            const fresh = new Set(page.actions.map((a) => a.id));
+            const old = r?.key === key ? r.actions : [];
+            // More than a page is new: what lies between is not known, so the list starts again.
+            if (!old.some((a) => fresh.has(a.id))) return { key, ...page };
+            return { key, actions: [...page.actions, ...old.filter((a) => !fresh.has(a.id))], next: r!.next };
+          }),
+        () => {}, // what is shown stays, and the next change reads again
+      );
+    },
+    isLive(),
+  );
   const older = () => {
     if (!rows?.next) return;
     const at = rows;
@@ -175,7 +203,7 @@ function Actions({ id, load }: { id: string; load: LoadActions }) {
           </EmptyState>
         )
       ) : (
-        <Timeline items={shown.map((a) => item(a, id))} aria-label="What the agent did" />
+        <Timeline newestFirst items={shown.map((a) => item(a))} aria-label="What the agent did" />
       )}
       {rows?.key === key && rows.next && (
         <Button variant="outline" size="sm" type="button" className="mt-4" disabled={busy} onClick={older}>
@@ -207,6 +235,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
     };
   }, [id, live, known?.state]);
   const s = read ?? (read === undefined ? known : undefined);
+  const Recordings = paid.pages["sessions/recordings"];
   const trail: [string, string?][] = [["Sessions", "#/access/sessions"], [s ? s.agent : "Session"]];
 
   if (!s)
@@ -236,6 +265,13 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
   const add = (label: string, value: ReactNode) => {
     if (value !== null && value !== undefined && value !== "") facts.push({ label, value });
   };
+  add(
+    "Session ID",
+    <span className="inline-flex items-center gap-1">
+      <span className="mono wrap-anywhere">{s.id}</span>
+      <CopyButton value={s.id} label="session ID" />
+    </span>,
+  );
   add("Agent", type === "person" ? `${personOf(agent)}'s agent` : "Agent identity");
   add(
     "Use",
@@ -251,6 +287,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
     ) : null,
   );
   add(secretNames.length > 1 ? "Secrets" : "Secret", secretNames.length ? uses : null);
+  add("Recording", Recordings && <Recordings conversation={s.conversation ?? null} />);
   add("Started", `${when(s.started)}, ${ago(s.started)}`);
   add("Last call", ago(s.lastSeen));
   add("Calls", s.calls !== undefined ? s.calls.toLocaleString() : null);
@@ -263,8 +300,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
     );
   add("Address", s.ip && <span className="mono">{s.ip}</span>);
   add("User-Agent", s.userAgent && <span className="mono wrap-anywhere">{s.userAgent}</span>);
-  add("Conversation", s.conversation && <span className="mono wrap-anywhere">{s.conversation}</span>);
-  add("Session", <span className="mono">{s.id}</span>);
+  add("Conversation ID", s.conversation && <span className="mono wrap-anywhere">{s.conversation}</span>);
 
   return (
     <section>
@@ -327,6 +363,9 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
         <div className="min-w-0">
           <SectionHead inset>
             <h2>Actions</h2>
+            <a href={`#/access/activity/session/${encodeURIComponent(s.id)}`} className="ml-auto text-[13px]">
+              Open in Activity
+            </a>
           </SectionHead>
           {live ? (
             <Actions id={s.id} load={(f, cursor) => remote.sessionActions(s.id, f, cursor)} />

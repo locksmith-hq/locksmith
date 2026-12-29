@@ -922,19 +922,69 @@ fn answer(request: AccessRequest, new: bool) -> Response {
     }
 }
 
-/// What an agent asks for: `secret_ids`, or `environment_id` for all of one.
+/// What an agent asks for: secrets of one environment, or all of it. An id is enough by itself; a name needs `project`
+/// and `environment`.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentAccessRequest {
     pub agent_id: Uuid,
-    /// Up to 10 secrets of one environment, by id (`sec_...`).
+    /// Secrets of one environment, by id (`sec_...`). At most 10, with those of `secret_names`.
     #[serde(default)]
     pub secret_ids: Vec<String>,
-    /// Every secret of this environment (`env_...`), when no secret is named.
+    /// Secrets by their names in `project` and `environment`.
+    #[serde(default)]
+    pub secret_names: Vec<String>,
+    /// Every secret of this environment (`env_...`), when no secret is given.
     #[serde(default)]
     pub environment_id: Option<String>,
+    /// The project's name.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// The environment's name.
+    #[serde(default)]
+    pub environment: Option<String>,
     pub minutes: i32,
     pub reason: String,
+}
+
+/// The project and environment with these names. An agent that acts for no user names only projects where it was given
+/// something: nobody's view says what else it may know of.
+async fn place_named(
+    c: &mut PgConnection,
+    agent: Uuid,
+    of_a_user: bool,
+    project: &str,
+    environment: &str,
+) -> Result<Option<(Uuid, Uuid)>, sql::Error> {
+    sql::query_as(
+        "SELECT p.id, e.id FROM projects p JOIN environments e ON e.org_id = p.org_id AND e.project_id = p.id \
+         WHERE p.name = $1 AND e.name = $2 \
+           AND ($3 OR EXISTS (SELECT 1 FROM agent_grants g WHERE g.agent_id = $4 AND g.project_id = p.id \
+                              AND (g.expires_at IS NULL OR g.expires_at > now())))",
+    )
+    .bind(project)
+    .bind(environment)
+    .bind(of_a_user)
+    .bind(agent)
+    .fetch_optional(c)
+    .await
+}
+
+/// How the request `acr_...` of `agent` stands, as the state that a held call has (`agent_approvals`): the gateway asks
+/// about both in one way. `None` when the agent made no such request.
+pub(super) async fn stands(
+    c: &mut PgConnection,
+    agent: Uuid,
+    request: &str,
+) -> Result<Option<AccessRequestState>, sql::Error> {
+    let row = sql::query(
+        "SELECT state, closes_at, ends_at, ended_at FROM access_requests WHERE public_id = $1 AND agent_id = $2",
+    )
+    .bind(request)
+    .bind(agent)
+    .fetch_optional(c)
+    .await?;
+    row.as_ref().map(AccessRequestState::read).transpose()
 }
 
 /// What the agent may be told: nothing here names a user.
@@ -971,10 +1021,19 @@ pub async fn agent_asks(
     org: ServiceOrgBinding,
     ApiJson(input): ApiJson<AgentAccessRequest>,
 ) -> Result<Json<AgentAccessRequested>, ApiError> {
-    if input.secret_ids.is_empty() && input.environment_id.is_none() {
+    let named = input.project.clone().zip(input.environment.clone());
+    if named.is_none()
+        && (!input.secret_names.is_empty()
+            || (input.secret_ids.is_empty() && input.environment_id.is_none()))
+    {
         return Err(ApiError::validation(
-            "give `secret_ids` or `environment_id`",
+            "give the ids of secrets, or the names of a project and its environment",
         ));
+    }
+    if input.secret_ids.len() + input.secret_names.len() > MAX_SECRETS {
+        return Err(ApiError::validation(format!(
+            "one request names at most {MAX_SECRETS} secrets: ask for the environment instead"
+        )));
     }
     let source = state.project_access();
     let org_id = org.org_id;
@@ -998,21 +1057,37 @@ pub async fn agent_asks(
                 let environment = PublicKind::Environment
                     .resolve_opt(c, input.environment_id.as_deref())
                     .await?;
-                let place: Option<(Uuid, Uuid)> = match secrets.first() {
-                    Some(first) => {
-                        sql::query_as("SELECT project_id, environment_id FROM secrets WHERE id = $1")
-                            .bind(first)
-                            .fetch_optional(&mut *c)
-                            .await?
-                    }
-                    None => {
-                        sql::query_as("SELECT project_id, id FROM environments WHERE id = $1")
-                            .bind(environment)
-                            .fetch_optional(&mut *c)
-                            .await?
-                    }
+                let place: Option<(Uuid, Uuid)> = if let Some((project, environment)) = named {
+                    let place = place_named(c, input.agent_id, owner.is_some(), &project, &environment);
+                    place.await?
+                } else if let Some(first) = secrets.first() {
+                    sql::query_as("SELECT project_id, environment_id FROM secrets WHERE id = $1")
+                        .bind(first)
+                        .fetch_optional(&mut *c)
+                        .await?
+                } else {
+                    sql::query_as("SELECT project_id, id FROM environments WHERE id = $1")
+                        .bind(environment)
+                        .fetch_optional(&mut *c)
+                        .await?
                 };
                 let (project_id, environment_id) = place.ok_or_else(ApiError::not_found)?;
+                if !input.secret_names.is_empty() {
+                    let found: Vec<Uuid> = sql::query_scalar(
+                        "SELECT id FROM secrets WHERE environment_id = $1 AND name = ANY($2)",
+                    )
+                    .bind(environment_id)
+                    .bind(&input.secret_names)
+                    .fetch_all(&mut *c)
+                    .await?;
+                    let mut names = input.secret_names;
+                    names.sort_unstable();
+                    names.dedup();
+                    if found.len() != names.len() {
+                        return Err(ApiError::not_found());
+                    }
+                    secrets.extend(found);
+                }
                 let mut me = match owner {
                     Some(user) => Me::user(c, source.clone(), org_id, user).await?,
                     None => None,

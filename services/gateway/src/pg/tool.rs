@@ -340,7 +340,7 @@ fn denied(d: Denied) -> CallToolResult {
         Denied::NoGrant => (
             "no_grant",
             403,
-            "This agent has no access to that database. A user gives it in the Locksmith console.",
+            "This agent has no access to that database. Ask for it with request_access.",
         ),
         Denied::NotPermitted => (
             "denied",

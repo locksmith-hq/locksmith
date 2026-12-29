@@ -795,9 +795,8 @@ pub fn hub_tools() -> Vec<ToolDef> {
     ]
 }
 
-/// Agent tools: the ones this change builds (tasks 3.2 and 3.3). Hub design section 6 also names
-/// start session (arrives with `t8-sessions-and-revoke`) and request access (arrives with
-/// `t4-access-proposals`); they join the registry, on by default, with those changes. The seven
+/// Agent tools: the ones this change builds (tasks 3.2 and 3.3), and `request_access`. Hub design section 6 also names
+/// start session (arrives with `t8-sessions-and-revoke`); it joins the registry, on by default, with that change. The seven
 /// tools of `locksmith-mcp` are the Local MCP column and stay there.
 pub fn agent_tools() -> Vec<ToolDef> {
     vec![
@@ -888,20 +887,58 @@ pub fn agent_tools() -> Vec<ToolDef> {
         schemas(
             tool(
                 "check_approval",
-                "Whether a person has decided a call of yours that waits for approval. It can wait \
-                 for the answer.",
+                "Whether a person has decided a call of yours that waits for approval, or your request for \
+                 access. It can wait for the answer.",
                 true,
             ),
             obj(
                 &["approval_id"],
                 json!({"approval_id": {"type": "string", "minLength": 1, "maxLength": 64,
-                                       "description": "The approval_id that approval_required gave (apv_...)."},
+                                       "description": "The approval_id that approval_required gave (apv_...), or the \
+                                                       request_id that request_access gave (acr_...)."},
                        "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 50,
                                         "description": "How long to wait for an answer. Omit to answer at once."}}),
             ),
             obj(
                 &["status", "next_step"],
                 json!({"status": {"type": "string", "enum": ["waiting", "approved", "denied", "expired"]},
+                       "next_step": {"type": "string"}}),
+            ),
+        ),
+        schemas(
+            tool(
+                "request_access",
+                "Ask for keys this agent cannot use yet, or for a whole environment, for a while. Your user hears it \
+                 first; a person decides, and the access is this agent's alone and ends by itself. Ask only for what \
+                 the task needs.",
+                true,
+            ),
+            obj(
+                &["reason"],
+                json!({"key_names": {"type": "array", "minItems": 1, "maxItems": 10,
+                                "items": {"type": "string", "minLength": 1, "maxLength": 255},
+                                "description": "The keys, by name (with project and environment) or by id (sec_...). \
+                                                Leave out for every key of the environment."},
+                       "project": {"type": "string", "minLength": 1, "maxLength": 255},
+                       "environment": {"type": "string", "minLength": 1, "maxLength": 255},
+                       "minutes": {"type": "integer", "minimum": 5, "maximum": 43_200,
+                                   "description": "For how long: 60 when left out, at most 1440 in production."},
+                       "reason": {"type": "string", "minLength": 1, "maxLength": 500,
+                                  "description": "Why, for the person who decides: the task, in one or two sentences."}}),
+            ),
+            obj(
+                &[
+                    "request_id",
+                    "status",
+                    "waiting_for",
+                    "closes_at",
+                    "next_step",
+                ],
+                json!({"request_id": {"type": "string"},
+                       "status": {"type": "string", "enum": ["waiting"]},
+                       "waiting_for": {"type": "string", "enum": ["your user", "an approver"]},
+                       "approval_url": {"type": ["string", "null"]},
+                       "closes_at": time(),
                        "next_step": {"type": "string"}}),
             ),
         ),
@@ -1200,7 +1237,8 @@ mod tests {
                 "explain_block",
                 "list_my_keys",
                 "query_database",
-                "relay_http_request"
+                "relay_http_request",
+                "request_access"
             ]
         );
         assert_eq!(off, [SHORT_LIVED_TOOL]);

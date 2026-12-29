@@ -641,6 +641,43 @@ async fn aws_duration_floor_is_400_and_cap_is_clamped() {
 }
 
 #[tokio::test]
+async fn aws_credentials_never_outlast_the_access() {
+    let ends_in = |minutes| Grant {
+        expires_at: Some(OffsetDateTime::now_utc() + time::Duration::minutes(minutes)),
+        ..grant(VEND, "delegate", Some(s3_scope()))
+    };
+    let start = |sts: &MockServer, grant| {
+        Harness::start(
+            vec![binding(VEND, "r", true)],
+            vec![grant],
+            Some(format!("{}/", sts.uri())),
+            MemoryAudit::default(),
+        )
+    };
+    let sts = mock_sts(sts_ok(MOCK_SECRET)).await;
+    let h = start(&sts, ends_in(20));
+    let (status, body) = h.post(json!({"duration_secs": 1800})).await;
+    assert_eq!(status, StatusCode::OK, "{}", slug(&body));
+    let secs = h.audit.cloud_events()[0].duration_secs.unwrap();
+    assert!((1190..=1200).contains(&secs), "{secs}");
+    assert_eq!(sts_form(&sts).await["DurationSeconds"], secs.to_string());
+
+    // AWS makes none for less than 15 minutes, so there is nothing to give.
+    let sts = mock_sts(sts_ok(MOCK_SECRET)).await;
+    let h = start(&sts, ends_in(14));
+    let (status, body) = h.post(json!({})).await;
+    assert_eq!(
+        (status, slug(&body).as_str()),
+        (StatusCode::FORBIDDEN, "access_ends_soon")
+    );
+    assert_eq!(
+        h.audit.cloud_events()[0].kind,
+        CloudEventKind::Denied(Outcome::Denied)
+    );
+    assert_eq!(sts_calls(&sts).await, 0);
+}
+
+#[tokio::test]
 async fn aws_refusing_the_stored_key_is_a_fixed_slug() {
     // STS answers with an error that echoes request details and the base key id.
     let reply = ResponseTemplate::new(403).set_body_string(format!(

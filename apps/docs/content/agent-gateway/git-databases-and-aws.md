@@ -104,7 +104,9 @@ smith relay --secret-id AWS_DEPLOY https://my-bucket.s3.eu-west-1.amazonaws.com/
 ### Credentials that are handed out
 
 Credentials from the gateway need a grant that allows delegation and a binding that allows issuing them. The
-credentials are visible to the process that receives them for their lifetime, so keep it short.
+credentials are visible to the process that receives them for their lifetime, so keep it short. They never last longer
+than the agent's access: near its end they are shorter than asked, and in its last 15 minutes AWS credentials are refused,
+because AWS makes none that short.
 
 ### AWS with no stored access key
 
@@ -177,7 +179,8 @@ exists.
 
 - The token can do everything the service account can. Give the account only the roles the agent needs.
 - The command and the agent that runs it can read the token. It ends after 15 minutes, or up to an hour with
-  `--duration-secs`, and is renewed while the command runs. It works until it ends, even after you remove the access.
+  `--duration-secs`, never past the end of the agent's access, and is renewed while the command runs. It works until it
+  ends, even if you remove the access sooner.
 - With more than one cloud role, name one: `--secret-id GCP_REPORTS`.
 - `smith gcp run` works on macOS and Linux.
 

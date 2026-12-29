@@ -82,7 +82,8 @@ async fn a_switch_flipped_in_the_org_settings_applies_to_the_next_list_and_call(
             "check_approval",
             "explain_block",
             "query_database",
-            "relay_http_request"
+            "relay_http_request",
+            "request_access"
         ]
     );
     // Off by the org: hidden and refused by name.
@@ -98,7 +99,8 @@ async fn a_switch_flipped_in_the_org_settings_applies_to_the_next_list_and_call(
             "issue_short_lived_credential",
             "list_my_keys",
             "query_database",
-            "relay_http_request"
+            "relay_http_request",
+            "request_access"
         ]
     );
     let ok = call_tool(&h, &sid, "list_my_keys", json!({})).await;

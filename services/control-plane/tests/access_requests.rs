@@ -531,6 +531,78 @@ async fn a_whole_environment_is_not_had_while_one_of_its_secrets_is_restricted()
 }
 
 #[tokio::test]
+async fn an_agent_asks_by_name_and_hears_how_its_request_stands() {
+    let s = shop().await;
+    let ask = |project: &str, names: Value| json!({ "project": project, "environment": "live", "secret_names": names, "minutes": 60, "reason": "run it" });
+    let stands = async |agent: Uuid, request: &str| {
+        s.w.anonymous()
+            .header("authorization", &format!("Bearer {TOKEN}"))
+            .header("x-locksmith-org", &s.org.to_string())
+            .post(
+                "/internal/v1/gateway/relay-approvals/status",
+                json!({ "agent_id": agent, "approval_id": request }),
+            )
+            .await
+    };
+    let r = s
+        .agent_asks(s.laptop, ask("orders", json!(["PROD_KEY"])))
+        .await
+        .expect(StatusCode::OK);
+    let asked = r.body["request_id"].as_str().unwrap().to_owned();
+    let request = s.w.internal_id(&asked).await;
+    let r = s.get("dana", request).await.expect(StatusCode::OK);
+    assert_eq!(r.body["items"][0]["name"], "PROD_KEY");
+    // A wrong project, environment or secret is one answer, and so is a name with nowhere to look for it.
+    for (project, names) in [
+        ("payments", json!(["PROD_KEY"])),
+        ("orders", json!(["DEV_KEY"])),
+        ("orders", json!(["PROD_KEY", "NOPE"])),
+    ] {
+        s.agent_asks(s.laptop, ask(project, names))
+            .await
+            .expect(StatusCode::NOT_FOUND);
+    }
+    s.agent_asks(
+        s.laptop,
+        json!({ "secret_names": ["PROD_KEY"], "minutes": 60, "reason": "x" }),
+    )
+    .await
+    .expect(StatusCode::BAD_REQUEST);
+
+    let state = async || {
+        let r = stands(s.laptop, &asked).await;
+        r.expect(StatusCode::OK).body["state"].clone()
+    };
+    assert_eq!(state().await, "waiting");
+    s.act("dana", request, "send", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(state().await, "waiting");
+    s.approve("pat", request).await.expect(StatusCode::OK);
+    assert_eq!(state().await, "approved");
+    s.act("pat", request, "end", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(state().await, "expired");
+    // Another agent of the same user hears nothing of it.
+    stands(s.other, &asked).await.expect(StatusCode::NOT_FOUND);
+
+    // An agent that acts for no user names a project only once it was given something there.
+    s.agent_asks(s.robot, ask("orders", json!(["PROD_KEY"])))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    s.w.exec(
+        "INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode) \
+         SELECT org_id, $1, project_id, environment_id, id, 'relay' FROM secrets WHERE id = $2",
+        &[s.robot, s.dev_key],
+    )
+    .await;
+    s.agent_asks(s.robot, ask("orders", json!(["PROD_KEY"])))
+        .await
+        .expect(StatusCode::OK);
+}
+
+#[tokio::test]
 async fn what_the_asker_does_not_see_is_the_same_as_what_is_not_there() {
     let s = shop().await;
     let missing = Uuid::now_v7();

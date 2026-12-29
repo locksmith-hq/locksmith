@@ -27,6 +27,20 @@ no.
 - Nobody approves their own request, owners included.
 - If you use two-factor authentication, approving production asks you for a code.
 
+## When an agent asks
+
+An agent that meets a secret it may not use asks for it with the `request_access` tool, with its reason and a length.
+You hear it first, in your inbox and by email, because it is your agent:
+
+- If you have the access yourself, you approve it under **Approvals**.
+- If you do not, you send the request on, and the admins answer it. Until you send it, nobody else is asked.
+
+The access is that agent's alone. You and your other agents get nothing from it, and the agent can only use the secret,
+never change it. An agent that works for no user asks the admins directly.
+
+The agent is told to go on with other work, and checks with `check_approval` until someone decides. A yes, a no or no
+answer in a day is all it hears: never who decided.
+
 ## When it ends
 
 The access ends at its time, with no one having to remember it. Whoever asked, whoever approved, and the admins can end

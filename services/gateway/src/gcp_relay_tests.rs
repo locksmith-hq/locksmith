@@ -345,6 +345,16 @@ async fn a_token_lasts_fifteen_minutes_unless_asked_and_never_longer_than_the_gr
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert_eq!(h.audit.cloud_events()[0].duration_secs, Some(secs));
     }
+    // Nor than what is left of the access.
+    let ends = Grant {
+        expires_at: Some(OffsetDateTime::now_utc() + time::Duration::minutes(5)),
+        ..everything()
+    };
+    let h = harness(handing_out(), ends, Some(access(&google)));
+    let (status, answer) = ask(&h, json!({"duration_secs": 3600})).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let secs = h.audit.cloud_events()[0].duration_secs.unwrap();
+    assert!((290..=300).contains(&secs), "{secs}");
 }
 
 #[tokio::test]

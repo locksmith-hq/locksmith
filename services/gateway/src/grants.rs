@@ -151,6 +151,11 @@ pub fn delegate_grant(grants: &[Grant], secret_id: Uuid, now: OffsetDateTime) ->
         .find(|g| g.secret_id == secret_id && g.mode == MODE_DELEGATE && g.active_at(now))
 }
 
+/// The seconds left of access that ends at `expires_at`; `None` when it has no end.
+pub fn seconds_left(expires_at: Option<OffsetDateTime>, now: OffsetDateTime) -> Option<u32> {
+    expires_at.map(|e| u32::try_from((e - now).whole_seconds().max(0)).unwrap_or(u32::MAX))
+}
+
 /// Why the limits on a grant refused a call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LimitRefusal {

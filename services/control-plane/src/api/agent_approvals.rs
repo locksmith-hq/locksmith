@@ -32,6 +32,7 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::access_requests::{self, AccessRequestState as Asked};
 use super::agent_reach::{admin_scope_limit_applies, environment_limit_applies};
 use super::agent_sessions::{Said, session_of};
 use super::extract::{ApiJson, ApiPath, ApiQuery};
@@ -800,7 +801,7 @@ pub async fn release_relay_pass(
 #[serde(deny_unknown_fields)]
 pub struct RelayApprovalQuestion {
     pub agent_id: Uuid,
-    /// The approval `waiting` or `denied` named (`apv_...`).
+    /// The approval `waiting` or `denied` named (`apv_...`), or the agent's request for access (`acr_...`).
     pub approval_id: String,
 }
 
@@ -810,7 +811,7 @@ pub struct RelayApprovalQuestion {
 pub enum RelayApprovalState {
     /// Nobody has decided yet.
     Waiting,
-    /// The same call goes through now.
+    /// The same call goes through now, or the access works.
     Approved,
     Denied,
     /// It lets nothing through: nobody answered in time, or its pass was used or has ended.
@@ -844,6 +845,25 @@ pub async fn relay_approval_status(
     org: ServiceOrgBinding,
     ApiJson(input): ApiJson<RelayApprovalQuestion>,
 ) -> Result<Json<RelayApprovalStatus>, ApiError> {
+    if input.approval_id.starts_with("acr_") {
+        let stands = state
+            .db()
+            .with_org(org.org_id, move |c| {
+                Box::pin(async move {
+                    access_requests::stands(c, input.agent_id, &input.approval_id)
+                        .await
+                        .map_err(ApiError::from)
+                })
+            })
+            .await?;
+        let state = match stands.ok_or_else(ApiError::not_found)? {
+            Asked::Draft | Asked::Open => RelayApprovalState::Waiting,
+            Asked::Active => RelayApprovalState::Approved,
+            Asked::Denied => RelayApprovalState::Denied,
+            Asked::Ended | Asked::Withdrawn | Asked::Expired => RelayApprovalState::Expired,
+        };
+        return Ok(Json(RelayApprovalStatus { state }));
+    }
     let found: Option<(String, bool)> = state
         .db()
         .with_org(org.org_id, move |c| {

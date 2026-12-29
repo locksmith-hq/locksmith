@@ -237,6 +237,8 @@ admins get an alert; the recorder calls once a day also when no agent works.
 - macOS and Windows hand their events over late when the computer is busy. The recorder then waits to put them in order: on
   macOS until `eslogger`, which tells of everything in order, is as far, and on Windows up to 15 minutes. A small Intel Mac with
   six agents at once was minutes behind, and `eslogger` held 0.2 to 1.2 GB of memory meanwhile.
+- macOS: a file is told when it is opened to write and when it is closed after a change, not at each write between. What a program
+  writes into a file it keeps open for long is told with the call that opened it. macOS drops events when too many come at once.
 - macOS: Apple does not promise that the output of `eslogger` stays the same. Lines that are not understood are counted
   as missing.
 - A file is read by the recorder a moment after the agent (on macOS and Windows some seconds, on a busy one longer), so one

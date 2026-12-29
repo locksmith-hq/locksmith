@@ -583,6 +583,15 @@ function request(args: string[]): string | undefined {
   );
 }
 
+/** By time. How the recording began comes first: one that goes on from another can be told of what was done before it. */
+function inOrder(all: Row[]): Row[] {
+  const rows = [...all].sort((a, b) => a.t - b.t);
+  const at = rows.findIndex((r) => r.do === "recording");
+  if (at < 1) return rows;
+  const [began] = rows.splice(at, 1);
+  return [{ ...began!, t: Math.min(began!.t, rows.find((r) => r.t > 0)?.t ?? Infinity) }, ...rows];
+}
+
 /** The last of them for which this holds. */
 function newest(deeds: Deed[], is: (d: Deed) => boolean): Deed | undefined {
   for (let i = deeds.length - 1; i >= 0; i--) if (is(deeds[i]!)) return deeds[i];
@@ -594,7 +603,7 @@ function newest(deeds: Deed[], is: (d: Deed) => boolean): Deed | undefined {
  * recording's beginning and that moment are not there, and only what happened from then on is told.
  */
 export function tell(all: Row[], unread = 0, since = 0): Story {
-  const rows = [...all].sort((a, b) => a.t - b.t);
+  const rows = inOrder(all);
   const story: Story = {
     agent: "",
     platform: "",

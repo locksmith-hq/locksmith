@@ -1373,12 +1373,17 @@ impl Sink {
                 picked_up.map_or_else(BTreeMap::new, |o| std::mem::take(&mut o.picked_up));
             self.finish(root, 1);
             self.begin(root, &agent, t);
-            // Or what these programs do next would look like the agent's own.
+            // Or what these programs do next would look like the agent's own. What they did since `handled` is still to come.
+            let since = if self.handled == 0 {
+                t
+            } else {
+                t.min(self.handled)
+            };
             for (pid, act) in picked_up {
                 self.put(
                     root,
                     Row {
-                        t,
+                        t: since,
                         pid,
                         ppid: 0,
                         linked: true,
@@ -2952,6 +2957,8 @@ mod tests {
             let path = format!("/{i}/{}", "a".repeat(100));
             s.row(5, did(3, 5, Act::Create { path }));
         }
+        // The system is behind: what happened since is still to come.
+        s.handled = 4;
         s.flush().unwrap();
         assert_eq!(s.done.len(), 1);
         let args = vec!["x".into(), "correct-horse-battery".into()];
@@ -2967,7 +2974,10 @@ mod tests {
         let picked_up = rows
             .iter()
             .filter(|r| r.linked && matches!(r.act, Act::PickedUp { .. }));
-        assert_eq!(picked_up.map(|r| r.pid).collect::<Vec<_>>(), [20, 21]);
+        assert_eq!(
+            picked_up.map(|r| (r.t, r.pid)).collect::<Vec<_>>(),
+            [(4, 20), (4, 21)]
+        );
         assert_eq!(load(&s.done[0].0).unwrap().check, Check::Whole);
     }
 

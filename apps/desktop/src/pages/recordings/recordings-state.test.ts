@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { activityOf, isIdle, secretsOf, stateOf } from "./recordings-state";
+import { activityOf, isAmong, isIdle, secretsOf, stateOf } from "./recordings-state";
 
 const clean = {
   ended: true,
@@ -85,4 +85,11 @@ test("a secret that was only refused to an installed program shows too, and such
   expect(secretsOf(refused)[0]!.title).toBe("1 denied to job.sh, which the agent installed");
   expect(isIdle(refused)).toBe(false);
   expect(isIdle({ ...refused, secret_others: [] })).toBe(true);
+  expect(isAmong(refused, ["Denied by system"])).toBe(true);
+  expect(isAmong(refused, ["Read"])).toBe(false);
+
+  const blocked = { ...refused, secret_others: [{ by: "job.sh", reads: [], tries: [], blocks: ["/p/.env"] }] };
+  expect(secretsOf(blocked)).toMatchObject([{ kind: "others", label: "Blocked for job.sh", names: 1 }]);
+  expect(isIdle(blocked)).toBe(false);
+  expect(isAmong(blocked, ["Blocked"])).toBe(true);
 });

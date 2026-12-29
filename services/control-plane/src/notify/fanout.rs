@@ -1121,13 +1121,16 @@ pub(super) async fn payload(
         let what: Option<String> = match id_attr(attrs, "request_id") {
             Some(request) => {
                 sql::query_scalar(
-                    "SELECT CASE count(i.*) WHEN 0 THEN 'all of ' || e.name \
-                       WHEN 1 THEN e.name || ' / ' || min(i.secret_name) \
+                    "SELECT CASE WHEN r.server_name IS NOT NULL THEN r.server_name || CASE r.risk_max \
+                         WHEN 'read' THEN ' (queries)' WHEN 'write' THEN ' (queries and mutations)' \
+                         ELSE ' (every tool)' END \
+                       WHEN count(i.*) = 0 THEN 'all of ' || e.name \
+                       WHEN count(i.*) = 1 THEN e.name || ' / ' || min(i.secret_name) \
                        ELSE count(i.*) || ' secrets in ' || e.name END \
                      FROM access_requests r \
-                     JOIN environments e ON e.org_id = r.org_id AND e.id = r.environment_id \
+                     LEFT JOIN environments e ON e.org_id = r.org_id AND e.id = r.environment_id \
                      LEFT JOIN access_request_items i ON i.org_id = r.org_id AND i.request_id = r.id \
-                     WHERE r.org_id = $1 AND r.id = $2 GROUP BY e.name",
+                     WHERE r.org_id = $1 AND r.id = $2 GROUP BY e.name, r.server_name, r.risk_max",
                 )
                 .bind(org_id)
                 .bind(request)

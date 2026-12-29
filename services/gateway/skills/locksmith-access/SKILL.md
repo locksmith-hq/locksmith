@@ -31,9 +31,17 @@ secret or tool (a copy of the secret, another server, a different agent).
 If you do not have the `request_access` tool, tell your user the secret's name, the host you need it for and why. A
 project admin, a workspace owner or an admin can give it.
 
-## A tool of an MCP server
+## An MCP server
 
-A tool you cannot see on a server is hidden from you. For a refusal, call `explain_block` with its code or message. Tell
+Call `request_access` with `mcp_server` (its name), `tools` and a `reason`, in place of keys. Ask for `queries` unless the
+task changes something: `queries_and_mutations` adds tools that change things, `everything` adds tools that delete. The
+answer is the same whether or not your workspace has such a server, so take the name from the task or from your user.
+Then tell your user and wait as for a secret. After a yes, `check_approval` says where the server is on this gateway.
+
+## One tool of an MCP server you already use
+
+A tool you cannot see on a server is hidden from you. If the server has tools of that kind that you do not see, ask for
+the server again with the next level of `tools`. For a refusal, call `explain_block` with its code or message. Tell
 your user the server and the tool's name, and what you want to do with it. Access rules for a server's tools are under
 Smith MCP in the Locksmith console. Try again only once your user says access was given.
 

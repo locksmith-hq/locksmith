@@ -3796,6 +3796,17 @@ mod tests {
             };
             Box::pin(async move { stands })
         }
+
+        /// One request opened a server, and any other keys.
+        fn opened_server<'a>(
+            &'a self,
+            _agent_id: Uuid,
+            request_id: &'a str,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>>
+        {
+            let opened = (request_id == "acr_mcpserver12345").then(|| "linear".to_owned());
+            Box::pin(async move { opened })
+        }
     }
 
     /// Review of V6: a one-call pass is given back when the call fails before it is sent, and used once it is.

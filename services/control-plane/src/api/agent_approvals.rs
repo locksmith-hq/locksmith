@@ -821,6 +821,9 @@ pub enum RelayApprovalState {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct RelayApprovalStatus {
     pub state: RelayApprovalState,
+    /// The slug of the MCP server that an approved request for access opened, while the access lasts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_server: Option<String>,
 }
 
 #[utoipa::path(
@@ -856,13 +859,17 @@ pub async fn relay_approval_status(
                 })
             })
             .await?;
-        let state = match stands.ok_or_else(ApiError::not_found)? {
+        let (asked, server) = stands.ok_or_else(ApiError::not_found)?;
+        let state = match asked {
             Asked::Draft | Asked::Open => RelayApprovalState::Waiting,
             Asked::Active => RelayApprovalState::Approved,
             Asked::Denied => RelayApprovalState::Denied,
             Asked::Ended | Asked::Withdrawn | Asked::Expired => RelayApprovalState::Expired,
         };
-        return Ok(Json(RelayApprovalStatus { state }));
+        return Ok(Json(RelayApprovalStatus {
+            state,
+            mcp_server: server.filter(|_| asked == Asked::Active),
+        }));
     }
     let found: Option<(String, bool)> = state
         .db()
@@ -889,7 +896,10 @@ pub async fn relay_approval_status(
         (ApprovalState::Denied, _) => RelayApprovalState::Denied,
         _ => RelayApprovalState::Expired,
     };
-    Ok(Json(RelayApprovalStatus { state }))
+    Ok(Json(RelayApprovalStatus {
+        state,
+        mcp_server: None,
+    }))
 }
 
 /// Ends the bound org's approvals nobody answered in time, each with `agent.approval_decided` (`expired`), so the

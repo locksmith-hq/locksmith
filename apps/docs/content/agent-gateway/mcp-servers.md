@@ -182,12 +182,15 @@ For one agent and one tool:
    project, then agents people connected or agent identities, then every agent.
 5. Within that level, a rule that names the tool beats a rule by kind, which beats an all-tools rule. With the same
    kind of rule, needs approval beats allow.
-6. An allowed tool that [changed since its review](#when-a-tool-changes) needs approval, unless the server's settings
+6. A tool that no rule covers and the default hides is open to an agent whose
+   [access request](../secrets/access-requests.md) was approved, up to the kind of tools it asked for.
+7. An allowed tool that [changed since its review](#when-a-tool-changes) needs approval, unless the server's settings
    keep it running.
 
 A rule by kind never covers an unreviewed tool: "Queries only" means reviewed queries. A rule a project's admin wrote
 stays within the server's project ceiling as it is now. If a tool is re-reviewed above the ceiling, or an admin lowers the ceiling, the rule stops covering that tool. Its denies always hold. For an agent a person
-connected, a rule on the agent itself can only narrow what its person gets, never widen it.
+connected, a rule on the agent itself can only narrow what its person gets, never widen it. The one exception is an
+approved access request, which opens tools for that agent alone and always ends.
 
 ## Approve held calls
 
@@ -260,7 +263,7 @@ Locksmith's own skills come from the Agent Gateway MCP (`/mcp`), never from Smit
 | Owners and admins | Everything: connect, edit and delete servers, review tools, write any rule. |
 | The server's stewards (a group set on the server; Enterprise plan) | Turn it on or off, review its tools and write its rules. |
 | A project's admins | Rules for their own project, up to the most the server lets a project have (set in its **Settings**: none, or reviewed tools up to read, write or destructive). A deny is always allowed. |
-| A member | Needs approval or deny rules on an agent they connected, and removing such a rule they added. |
+| A member | Needs approval or deny rules on an agent they connected, and removing such a rule they added. Anyone can [ask for access](../secrets/access-requests.md) to a server, for themselves or through their agent, on every plan. |
 
 ## Who sees what
 

@@ -311,6 +311,22 @@ async fn check_approval(
     };
     use crate::approvals::Status;
     let access = crate::access_requests::is_request_id(&a.approval_id);
+    // An MCP server is no key of list_my_keys: the agent hears where it is.
+    let server = match (status, relay.approvals()) {
+        (Some(Status::Approved), Some(source)) if access => {
+            source.opened_server(agent.agent_id, &a.approval_id).await
+        }
+        _ => None,
+    };
+    if let Some(name) = server {
+        return Ok(CallToolResult::structured(json!({
+            "status": Status::Approved.as_str(),
+            "next_step": format!(
+                "The MCP server is open to you now, until the access ends, at /mcp/upstream/{name} on this gateway's \
+                 address. If you are connected to it, list its tools again; if not, tell your user to add it there."
+            ),
+        })));
+    }
     Ok(match status {
         None => tool_error("approval_unavailable", 502),
         Some(Status::Unknown) => tool_error_message(

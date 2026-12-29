@@ -57,6 +57,7 @@ fn rule(n: u128, subject: Subject, tools: Tools, effect: Effect) -> Rule {
         guardrail: effect == Effect::Deny,
         expires_at: None,
         cap: None,
+        requested: false,
     }
 }
 
@@ -553,6 +554,69 @@ fn a_specific_allow_carves_a_tool_out_of_a_broad_exception_deny() {
             rule: Some(id(101))
         }
     );
+}
+
+fn asked_for(subject: Subject, up_to: Risk) -> Rule {
+    Rule {
+        requested: true,
+        ..rule(9, subject, Tools::UpTo(up_to), Effect::Allow)
+    }
+}
+
+#[test]
+fn an_access_request_opens_tools_for_one_agent_up_to_what_was_asked() {
+    let agent = Subject::Agent(id(AGENT));
+    let asked = [asked_for(agent, Risk::Write)];
+    for caller in [user_agent(), agent_identity()] {
+        let gets = |t: &Tool| dw(&caller, &Defaults::default(), &asked, t);
+        let yes = Decision::Allow {
+            rule: Some(id(109)),
+        };
+        assert_eq!(gets(&tool("read", Risk::Read)), yes);
+        assert_eq!(gets(&tool("send", Risk::Write)), yes);
+        for shut in [
+            tool("delete", Risk::Destructive),
+            tool("new", Risk::Unreviewed),
+        ] {
+            assert!(matches!(gets(&shut), Decision::Hide { .. }), "{shut:?}");
+        }
+        assert!(reachable(&caller, true, &asked, now()));
+        let mut limited = caller.clone();
+        limited.no_servers = true;
+        assert!(!reachable(&limited, true, &asked, now()));
+        // Another agent of the same user has nothing.
+        let mut other = caller.clone();
+        other.agent = id(77);
+        assert!(!reachable(&other, true, &asked, now()));
+    }
+}
+
+#[test]
+fn an_access_request_beats_no_deny_and_no_approval() {
+    let agent = Subject::Agent(id(AGENT));
+    let send = tool("send", Risk::Write);
+    let with = |other: Rule| {
+        let rules = [asked_for(agent, Risk::Destructive), other];
+        dw(&user_agent(), &Defaults::default(), &rules, &send)
+    };
+    let everyone = |effect| rule(1, Subject::Everyone, Tools::All, effect);
+    let plain_deny = |subject| Rule {
+        guardrail: false,
+        ..rule(1, subject, Tools::All, Effect::Deny)
+    };
+    let shut = Decision::Hide {
+        reason: HideReason::Denied,
+        rule: Some(id(101)),
+    };
+    assert_eq!(with(everyone(Effect::Deny)), shut);
+    assert_eq!(with(plain_deny(Subject::Everyone)), shut);
+    // What its user holds back from the agent stays held back.
+    assert_eq!(with(plain_deny(agent)), shut);
+    let waits = Decision::Approve {
+        rule: Some(id(101)),
+    };
+    assert_eq!(with(everyone(Effect::Approve)), waits);
+    assert_eq!(with(rule(1, agent, Tools::All, Effect::Approve)), waits);
 }
 
 #[test]

@@ -260,7 +260,7 @@ export interface paths {
         put?: never;
         /**
          * An agent asks for access (gateway only)
-         * @description Goes to the agent's own user first; an agent with no user asks whoever may give the access. Asking again for what already waits answers the same request. `404` for what the agent's user does not see, the same as for what does not exist.
+         * @description Goes to the agent's own user first; an agent with no user asks whoever may give the access. Asking again for what already waits answers the same request. `404` for what the agent's user does not see, the same as for what does not exist. For an MCP server the answer is always the same, whether or not the workspace has it.
          */
         post: operations["agent_access_request"];
         delete?: never;
@@ -1069,13 +1069,13 @@ export interface paths {
         };
         /**
          * List requests for access
-         * @description Newest first: the caller's own, their agents', those they answered, and, for a project's admins and the workspace's owners and admins, those in the projects where they may give access. An agent's request that its user has not sent on is shown to that user alone.
+         * @description Newest first: the caller's own, their agents', those they answered, and, for a project's admins, an MCP server's stewards and the workspace's owners and admins, those they may answer. An agent's request that its user has not sent on is shown to that user alone.
          */
         get: operations["list_access_requests"];
         put?: never;
         /**
-         * Ask for access to secrets, or to a whole environment, for a while
-         * @description For the caller, and so for the agents that follow them. The project's admins and the workspace's owners and admins are told, and any of them may answer. Asking again for what already waits answers the same request (`200`). `404` for a secret or environment the caller does not see, `409` when they have the access already or were denied it in the last hour, `429` with 20 requests waiting.
+         * Ask for access to secrets, a whole environment or an MCP server, for a while
+         * @description For the caller, and so for the agents that follow them. The project's admins (for an MCP server its stewards) and the workspace's owners and admins are told, and any of them may answer. A request for an MCP server that would open no more tools is refused (`409`). Asking again for what already waits answers the same request (`200`). `404` for a secret or environment the caller does not see, `409` when they have the access already or were denied it in the last hour, `429` with 20 requests waiting.
          */
         post: operations["create_access_request"];
         delete?: never;
@@ -1112,7 +1112,7 @@ export interface paths {
         put?: never;
         /**
          * Approve or deny a request for access
-         * @description By a project's admin or a workspace owner or admin, and never by the user it is for; an agent's own user approves it when they have the access themselves. The access starts at once, is for exactly what was asked, and ends after `minutes`, or the time asked for. Approving access to production takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). `409` when it was answered already.
+         * @description By a project's admin (for an MCP server one of its stewards) or a workspace owner or admin, and never by the user it is for; an agent's own user approves it when they have the access themselves. The access starts at once, is for exactly what was asked, and ends after `minutes`, or the time asked for. Approving access to production, or to an MCP server's `destructive` tools, takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). `409` when it was answered already.
          */
         post: operations["decide_access_request"];
         delete?: never;
@@ -1132,7 +1132,7 @@ export interface paths {
         put?: never;
         /**
          * End the access a request gave, before its time
-         * @description By the user who has it or whose agent has it, whoever approved it, and those who may give access in the project; an agent's also by whoever may stop agents. The gateway follows within 10 seconds. `409` when it is over already.
+         * @description By the user who has it or whose agent has it, whoever approved it, and those who may answer a request like it; an agent's also by whoever may stop agents. The gateway follows within 10 seconds. `409` when it is over already.
          */
         post: operations["end_access_request"];
         delete?: never;
@@ -1172,7 +1172,7 @@ export interface paths {
         put?: never;
         /**
          * Send your agent's request to whoever may give the access
-         * @description For the user whose agent asked, when they do not have the access themselves. The access, if approved, is that agent's alone. `409` when they have it: they approve it themselves.
+         * @description For the user whose agent asked, when they do not have the access themselves. The access, if approved, is that agent's alone. `409` when they have it (they approve it themselves), and when a yes would give nothing.
          */
         post: operations["send_access_request"];
         delete?: never;
@@ -5811,7 +5811,7 @@ export interface components {
             /** @description The agent that asked. The access is this agent's alone. */
             agent_id?: string | null;
             agent_name?: string | null;
-            /** @description Why whoever approved it was allowed to: `own_agent`, `project_admin` or `owner`. */
+            /** @description Why whoever approved it was allowed to: `own_agent`, `project_admin`, `steward` (of the MCP server) or `owner`. */
             basis?: string | null;
             /** @description Whether the caller may approve it now. */
             can_approve: boolean;
@@ -5849,12 +5849,12 @@ export interface components {
              * @description When the access ends by itself.
              */
             ends_at?: string | null;
-            environment_id: string;
-            environment_name: string;
+            environment_id?: string | null;
+            environment_name?: string | null;
             /** @description The request this one asks more time for. */
             extends_id?: string | null;
             id: string;
-            /** @description The secrets asked for; none for every secret of the environment, new ones included. */
+            /** @description The secrets asked for; none for every secret of the environment, new ones included, or for an MCP server. */
             items: components["schemas"]["RequestedSecret"][];
             /**
              * Format: int32
@@ -5866,14 +5866,18 @@ export interface components {
              * @description How long it is asked for.
              */
             minutes: number;
+            /** @description Approving it takes a fresh two-factor code and gives a day at most: production, or tools that delete. */
+            needs_code: boolean;
             /** @description What they wrote with the answer. */
             note: string;
             /** @description The environment is production now. */
             production: boolean;
-            project_id: string;
-            project_name: string;
+            /** @description Where the secrets are; unset for an MCP server. */
+            project_id?: string | null;
+            project_name?: string | null;
             /** @description Why, in the words of the user or agent that asked. */
             reason: string;
+            server?: components["schemas"]["RequestedServer"] | null;
             state: components["schemas"]["AccessRequestState"];
             /** @description The user it is for (public id), or whose agent asked. Unset for an agent that belongs to no user. */
             user_id?: string | null;
@@ -6035,8 +6039,8 @@ export interface components {
             revoked_jtis: string[];
         };
         /**
-         * @description What an agent asks for: secrets of one environment, or all of it. An id is enough by itself; a name needs `project`
-         *     and `environment`.
+         * @description What an agent asks for: secrets of one environment, or all of it, where an id is enough by itself and a name needs
+         *     `project` and `environment`; or an MCP server by its name, with `risk_max`.
          */
         AgentAccessRequest: {
             /** Format: uuid */
@@ -6045,11 +6049,14 @@ export interface components {
             environment?: string | null;
             /** @description Every secret of this environment (`env_...`), when no secret is given. */
             environment_id?: string | null;
+            /** @description An MCP server, by its name or its slug. The answer is the same when the workspace has none like it. */
+            mcp_server?: string | null;
             /** Format: int32 */
             minutes: number;
             /** @description The project's name. */
             project?: string | null;
             reason: string;
+            risk_max?: components["schemas"]["RuleRisk"] | null;
             /** @description Secrets of one environment, by id (`sec_...`). At most 10, with those of `secret_names`. */
             secret_ids?: string[];
             /** @description Secrets by their names in `project` and `environment`. */
@@ -8956,6 +8963,11 @@ export interface components {
             guardrail: boolean;
             id: string;
             reason: string | null;
+            /**
+             * @description The access request that gave it. Such a rule is read last: it opens what no other rule and no default decided,
+             *     for its agent or user alone.
+             */
+            request_id: string | null;
             risk_max: components["schemas"]["RuleRisk"] | null;
             server_id: string;
             /** @description The person, group, project or agent; `null` for the kinds that name none. */
@@ -9392,21 +9404,24 @@ export interface components {
             /** @description The member to give it to (a member of the workspace), by user public id. */
             user_id: string;
         };
-        /** @description What a user asks for. */
+        /** @description What a user asks for: secrets (`project_id` and `environment_id`) or an MCP server (`server_id` and `risk_max`). */
         NewAccessRequest: {
             /** @description Also write new versions (default: use them, and let your agents use them). */
             can_change?: boolean;
-            environment_id: string;
+            environment_id?: string | null;
             /**
              * Format: int32
-             * @description How long, in minutes: 5 to 1440 in production, to 43200 (30 days) elsewhere.
+             * @description How long, in minutes: 5 to 1440 in production and for `destructive`, to 43200 (30 days) elsewhere.
              */
             minutes: number;
-            project_id: string;
+            project_id?: string | null;
             /** @description Why, for whoever answers. */
             reason: string;
+            risk_max?: components["schemas"]["RuleRisk"] | null;
             /** @description Up to 10 secrets of the environment. Omit for all of it, new secrets included. */
             secret_ids?: string[];
+            /** @description An MCP server, for your agents. */
+            server_id?: string | null;
         };
         NewAgent: {
             /**
@@ -10472,7 +10487,7 @@ export interface components {
                 /** @description The agent that asked. The access is this agent's alone. */
                 agent_id?: string | null;
                 agent_name?: string | null;
-                /** @description Why whoever approved it was allowed to: `own_agent`, `project_admin` or `owner`. */
+                /** @description Why whoever approved it was allowed to: `own_agent`, `project_admin`, `steward` (of the MCP server) or `owner`. */
                 basis?: string | null;
                 /** @description Whether the caller may approve it now. */
                 can_approve: boolean;
@@ -10510,12 +10525,12 @@ export interface components {
                  * @description When the access ends by itself.
                  */
                 ends_at?: string | null;
-                environment_id: string;
-                environment_name: string;
+                environment_id?: string | null;
+                environment_name?: string | null;
                 /** @description The request this one asks more time for. */
                 extends_id?: string | null;
                 id: string;
-                /** @description The secrets asked for; none for every secret of the environment, new ones included. */
+                /** @description The secrets asked for; none for every secret of the environment, new ones included, or for an MCP server. */
                 items: components["schemas"]["RequestedSecret"][];
                 /**
                  * Format: int32
@@ -10527,14 +10542,18 @@ export interface components {
                  * @description How long it is asked for.
                  */
                 minutes: number;
+                /** @description Approving it takes a fresh two-factor code and gives a day at most: production, or tools that delete. */
+                needs_code: boolean;
                 /** @description What they wrote with the answer. */
                 note: string;
                 /** @description The environment is production now. */
                 production: boolean;
-                project_id: string;
-                project_name: string;
+                /** @description Where the secrets are; unset for an MCP server. */
+                project_id?: string | null;
+                project_name?: string | null;
                 /** @description Why, in the words of the user or agent that asked. */
                 reason: string;
+                server?: components["schemas"]["RequestedServer"] | null;
                 state: components["schemas"]["AccessRequestState"];
                 /** @description The user it is for (public id), or whose agent asked. Unset for an agent that belongs to no user. */
                 user_id?: string | null;
@@ -11490,6 +11509,8 @@ export interface components {
          */
         RelayApprovalState: "waiting" | "approved" | "denied" | "expired";
         RelayApprovalStatus: {
+            /** @description The slug of the MCP server that an approved request for access opened, while the access lasts. */
+            mcp_server?: string | null;
             state: components["schemas"]["RelayApprovalState"];
         };
         /**
@@ -11598,6 +11619,29 @@ export interface components {
             id: string;
             /** @description Its name when it was asked for. */
             name: string;
+        };
+        /** @description The MCP server asked for. */
+        RequestedServer: {
+            /** @description The catalog entry, whose logo the console knows; unset for a custom server. */
+            catalog_key?: string | null;
+            /** @description A custom server's uploaded logo. */
+            icon?: string | null;
+            /** @description Unset when the workspace has no server like the one the agent named: there is nothing to approve. */
+            id?: string | null;
+            /** @description Its name now, or what the agent called it. */
+            name: string;
+            /**
+             * Format: int32
+             * @description How many tools a yes opens beyond what everyone like them has. Only while the request waits.
+             */
+            opens?: number | null;
+            /** @description The tools asked for: every reviewed one up to this risk. */
+            risk_max: components["schemas"]["RuleRisk"];
+            /**
+             * Format: int32
+             * @description How many tools stay closed after a yes. Only while the request waits.
+             */
+            stays_closed?: number | null;
         };
         /**
          * @description An environment's active X-Wing seal key, with its private half still KMS-wrapped. Never the

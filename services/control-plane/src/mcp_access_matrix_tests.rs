@@ -86,6 +86,7 @@ fn r(n: u128, subject: Subject, tools: Tools, effect: Effect) -> Rule {
         guardrail: effect == Effect::Deny,
         expires_at: None,
         cap: None,
+        requested: false,
     }
 }
 
@@ -983,6 +984,65 @@ fn invariants_hold_over_generated_rule_sets() {
                 // Expired rules are as good as gone.
                 let live: Vec<Rule> = rules.iter().filter(|r| r.live(now())).cloned().collect();
                 assert_eq!(decide(&caller, true, &live, &t, now()), before, "{}", ctx());
+
+                // An access request's rule opens what nothing decided and touches nothing else. The agent's own
+                // narrowing still holds, and only the agent or user it is for has it.
+                for subject in [
+                    Subject::Agent(id(A)),
+                    Subject::User(id(X)),
+                    Subject::Agent(id(OTHER_A)),
+                ] {
+                    for up_to in [Risk::Read, Risk::Write, Risk::Destructive] {
+                        let asked = Rule {
+                            requested: true,
+                            ..r(70, subject, Tools::UpTo(up_to), ALLOW)
+                        };
+                        let mut with = rules.clone();
+                        with.push(asked);
+                        let after = decide(&caller, true, &with, &t, now());
+                        let undecided = matches!(
+                            before,
+                            Decision::Hide {
+                                reason: HideReason::NoRule,
+                                ..
+                            }
+                        );
+                        let own_deny = caller.person.is_some()
+                            && rules.iter().any(|r| {
+                                r.live(now())
+                                    && r.effect == DENY
+                                    && r.subject == Subject::Agent(id(A))
+                                    && r.covers(&t)
+                            });
+                        let theirs = subject.matches(&caller);
+                        let covered = t.risk != Risk::Unreviewed && t.risk <= up_to;
+                        if undecided && theirs && covered && !own_deny {
+                            assert!(!matches!(after, Decision::Hide { .. }), "{}", ctx());
+                            assert!(
+                                !t.changed || !matches!(after, Decision::Allow { .. }),
+                                "{}",
+                                ctx()
+                            );
+                            assert!(reachable(&caller, true, &with, now()), "{}", ctx());
+                        } else {
+                            assert_eq!(
+                                matches!(after, Decision::Hide { .. }),
+                                matches!(before, Decision::Hide { .. }),
+                                "{}",
+                                ctx()
+                            );
+                            if !undecided {
+                                assert_eq!(after, before, "{}", ctx());
+                            }
+                        }
+                        assert_eq!(
+                            reachable(&caller, true, &with, now()),
+                            reach || theirs,
+                            "{}",
+                            ctx()
+                        );
+                    }
+                }
 
                 // The order of the rules never changes what kind of answer it is.
                 let mut reversed = rules.clone();

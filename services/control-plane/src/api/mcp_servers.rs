@@ -56,6 +56,9 @@ use crate::project_access::{Access, ProjectAccessSource};
 pub const MAX_SERVERS: i64 = 100;
 /// Most rules one server may have.
 pub const MAX_RULES: i64 = 500;
+/// Most rules of access requests read beside them. They only open, and are read after every other rule, so one past
+/// this is access that somebody misses and never a deny.
+const MAX_REQUESTED: i64 = 2000;
 /// Most tools the gateway may report for one server in one call, and keep.
 pub const MAX_TOOLS: usize = 500;
 /// Most tool names one rule may list.
@@ -941,7 +944,7 @@ async fn reaches_caller(
     })
 }
 
-fn not_for_yourself() -> ApiError {
+pub(super) fn not_for_yourself() -> ApiError {
     ApiError::new(
         Kind::PolicyDenied,
         "This would give tools to you or your own agents. Ask a workspace owner or admin.",
@@ -2412,6 +2415,20 @@ pub enum RuleRisk {
 }
 
 impl RuleRisk {
+    /// As the tables store it.
+    pub(super) fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "read" => Self::Read,
+            "write" => Self::Write,
+            "destructive" => Self::Destructive,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn as_str(self) -> &'static str {
+        self.risk().as_str()
+    }
+
     fn risk(self) -> Risk {
         match self {
             Self::Read => Risk::Read,
@@ -2466,6 +2483,10 @@ pub struct McpRule {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: OffsetDateTime,
+    /// The access request that gave it. Such a rule is read last: it opens what no other rule and no default decided,
+    /// for its agent or user alone.
+    #[schema(required = true)]
+    pub request_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -2583,7 +2604,7 @@ fn stored_tool(r: &PgRow) -> Result<mcp_access::StoredTool, ApiError> {
 macro_rules! rule_columns {
     () => {
         "id, server_id, subject_kind, user_id, group_id, project_id, agent_id, tools, risk_max, tool_names, \
-         effect, guardrail, expires_at, reason, capped, created_by, created_at"
+         effect, guardrail, expires_at, reason, capped, created_by, created_at, request_id"
     };
 }
 
@@ -2636,6 +2657,7 @@ fn rule_from_row(r: &PgRow) -> Result<McpRule, ApiError> {
             .filter(|s| !s.is_empty()),
         created_by: r.try_get("created_by")?,
         created_at: utc(r, "created_at")?,
+        request_id: r.try_get("request_id")?,
     })
 }
 
@@ -2685,6 +2707,7 @@ fn eval_of(rule: &McpRule, cap: Option<Risk>) -> Result<mcp_access::Rule, ApiErr
         guardrail: rule.guardrail,
         expires_at: rule.expires_at,
         cap,
+        requested: rule.request_id.is_some(),
     })
 }
 
@@ -2952,11 +2975,12 @@ pub async fn add_rule(
         return Err(guardrail_power());
     }
     let capped = may_write_rule(c, access, org, &server, &input).await?;
-    let count: i64 =
-        sql::query_scalar("SELECT count(*) FROM mcp_access_rules WHERE server_id = $1")
-            .bind(server_id)
-            .fetch_one(&mut *c)
-            .await?;
+    let count: i64 = sql::query_scalar(
+        "SELECT count(*) FROM mcp_access_rules WHERE server_id = $1 AND request_id IS NULL",
+    )
+    .bind(server_id)
+    .fetch_one(&mut *c)
+    .await?;
     if count >= MAX_RULES {
         return Err(ApiError::conflict(format!(
             "a server has at most {MAX_RULES} rules"
@@ -3051,10 +3075,11 @@ pub async fn rules(
                             (SELECT group_id FROM group_members WHERE user_id = $4))) \
                      OR (subject_kind = 'agent' AND agent_id IN \
                          (SELECT agent_id FROM agent_profiles WHERE connected_by = $4))) \
-                     ORDER BY created_at, id LIMIT $2"
+                       AND (request_id IS NULL OR expires_at > now()) \
+                     ORDER BY request_id IS NOT NULL, created_at, id LIMIT $2"
                 ))
                 .bind(server_id)
-                .bind(MAX_RULES)
+                .bind(MAX_RULES + MAX_REQUESTED)
                 .bind(all)
                 .bind(org.user)
                 .fetch_all(c)
@@ -3348,6 +3373,199 @@ async fn callers_of(
     Ok(out)
 }
 
+/// The user as the caller of any agent of theirs that nothing was decided for in particular.
+async fn as_user(c: &mut PgConnection, user: Uuid) -> Result<mcp_access::Caller, ApiError> {
+    let groups: Vec<Uuid> =
+        sql::query_scalar("SELECT group_id FROM group_members WHERE user_id = $1")
+            .bind(user)
+            .fetch_all(&mut *c)
+            .await?;
+    // As `callers_of` puts an agent in projects: its user's, and those of its own whole-project grants.
+    let projects: Vec<Uuid> = sql::query_scalar(
+        "SELECT project_id FROM project_members WHERE user_id = $1 OR group_id = ANY($2) \
+         UNION SELECT g.project_id FROM agent_grants g JOIN agent_profiles p ON p.agent_id = g.agent_id \
+         WHERE p.connected_by = $1 AND g.secret_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())",
+    )
+    .bind(user)
+    .bind(&groups)
+    .fetch_all(&mut *c)
+    .await?;
+    Ok(mcp_access::Caller {
+        // No agent of theirs in particular: a rule on one agent only narrows what its user has.
+        agent: Uuid::nil(),
+        person: Some(user),
+        groups: groups.into_iter().collect(),
+        projects: projects.into_iter().collect(),
+        manager: false,
+        no_servers: false,
+    })
+}
+
+/// What a yes to an access request would do on a server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct WouldOpen {
+    /// Tools it opens beyond what the server's other rules and its defaults give.
+    pub opens: i32,
+    /// Tools that stay closed.
+    pub closed: i32,
+    /// Whether any of them is closed to the agent now, other requests counted.
+    pub new: bool,
+    /// Whether the agent sees the server now.
+    pub reached: bool,
+}
+
+/// Whom a request for a server is for: one agent, or any agent of a user.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum AskedFor {
+    Agent(Uuid),
+    User(Uuid),
+}
+
+impl AskedFor {
+    fn subject(self) -> Subject {
+        match self {
+            Self::Agent(a) => Subject::Agent(a),
+            Self::User(u) => Subject::User(u),
+        }
+    }
+}
+
+/// What a rule for `who`, up to `risk`, would open on the server. Nothing for an agent that is gone.
+pub(super) async fn would_open(
+    c: &mut PgConnection,
+    source: &Arc<dyn ProjectAccessSource>,
+    org_id: Uuid,
+    server: &McpServer,
+    who: AskedFor,
+    risk: RuleRisk,
+) -> Result<WouldOpen, ApiError> {
+    let caller = match who {
+        AskedFor::Agent(agent) => callers_of(c, source, org_id, &[agent])
+            .await?
+            .remove(&agent),
+        AskedFor::User(user) => Some(as_user(c, user).await?),
+    };
+    let Some(caller) = caller else {
+        return Ok(WouldOpen::default());
+    };
+    let now = OffsetDateTime::now_utc();
+    let current = eval_rules(c, server).await?;
+    let mut with: Vec<mcp_access::Rule> =
+        current.iter().filter(|r| !r.requested).cloned().collect();
+    let lasting = with.clone();
+    with.push(mcp_access::Rule {
+        id: Uuid::nil(),
+        subject: who.subject(),
+        tools: Tools::UpTo(risk.risk()),
+        effect: mcp_access::Effect::Allow,
+        guardrail: false,
+        expires_at: None,
+        cap: None,
+        requested: true,
+    });
+    let enabled = server_on(server) && !caller.no_servers;
+    let changes = server.when_tool_changes.eval()?;
+    let approvals = approvals_on(c, org_id).await?;
+    let rows = sql::query(concat!(
+        "SELECT ",
+        stored_tool_columns!(),
+        " FROM mcp_server_tools WHERE server_id = $1 ORDER BY name LIMIT $2"
+    ))
+    .bind(server.id)
+    .bind(MAX_TOOLS as i64)
+    .fetch_all(&mut *c)
+    .await?;
+    let shut = |rules: &[mcp_access::Rule], tool: &mcp_access::StoredTool| {
+        let decides = mcp_access::ServerAccess {
+            enabled,
+            defaults: &server.default_access,
+            rules,
+            changes: &changes,
+            approvals,
+        };
+        matches!(
+            decides.verdict(&caller, tool, now).decision,
+            mcp_access::Decision::Hide { .. }
+        )
+    };
+    let mut out = WouldOpen {
+        reached: mcp_access::reachable_with(
+            &caller,
+            enabled,
+            &server.default_access,
+            &current,
+            now,
+        ),
+        ..WouldOpen::default()
+    };
+    for r in &rows {
+        let tool = stored_tool(r)?;
+        if shut(&with, &tool) {
+            out.closed += 1;
+        } else if shut(&lasting, &tool) {
+            out.opens += 1;
+            out.new |= shut(&current, &tool);
+        }
+    }
+    Ok(out)
+}
+
+/// The server an agent names: by its slug, else by its name.
+pub(super) async fn server_named(
+    c: &mut PgConnection,
+    name: &str,
+) -> Result<Option<Uuid>, ApiError> {
+    Ok(sql::query_scalar(
+        "SELECT id FROM mcp_servers WHERE slug = lower($1) OR lower(display_name) = lower($1) \
+         ORDER BY slug = lower($1) DESC, id LIMIT 1",
+    )
+    .bind(name)
+    .fetch_optional(c)
+    .await?)
+}
+
+/// Writes the rule that a yes to an access request gives.
+pub(super) async fn give_requested(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    server_id: Uuid,
+    who: AskedFor,
+    risk: RuleRisk,
+    (request_id, ends): (Uuid, OffsetDateTime),
+) -> Result<(), ApiError> {
+    let (kind, user, agent) = match who {
+        AskedFor::User(u) => (SubjectKind::User, Some(u), None),
+        AskedFor::Agent(a) => (SubjectKind::Agent, None, Some(a)),
+    };
+    let rule: Uuid = sql::query_scalar(
+        "INSERT INTO mcp_access_rules (org_id, server_id, subject_kind, user_id, agent_id, tools, risk_max, effect, \
+           expires_at, created_by, request_id) \
+         VALUES ($1, $2, $3, $4, $5, 'risk', $6, 'allow', $7, $8, $9) RETURNING id",
+    )
+    .bind(org.org_id)
+    .bind(server_id)
+    .bind(kind.as_str())
+    .bind(user)
+    .bind(agent)
+    .bind(risk.risk().as_str())
+    .bind(ends)
+    .bind(org.user)
+    .bind(request_id)
+    .fetch_one(&mut *c)
+    .await?;
+    let event = audit::mcp_rule_changed(
+        kind::MCP_RULE_ADDED,
+        org.actor(),
+        org.org_id,
+        server_id,
+        rule,
+        subject_text(kind)?,
+        effect_text(RuleEffect::Allow)?,
+    );
+    audit::append(c, org.org_id, &audit::by_request(event, request_id)).await?;
+    Ok(())
+}
+
 async fn eval_rules(
     c: &mut PgConnection,
     server: &McpServer,
@@ -3355,10 +3573,11 @@ async fn eval_rules(
     let rows = sql::query(concat!(
         "SELECT ",
         rule_columns!(),
-        " FROM mcp_access_rules WHERE server_id = $1 LIMIT $2"
+        " FROM mcp_access_rules WHERE server_id = $1 AND (request_id IS NULL OR expires_at > now()) \
+         ORDER BY request_id IS NOT NULL LIMIT $2"
     ))
     .bind(server.id)
-    .bind(MAX_RULES)
+    .bind(MAX_RULES + MAX_REQUESTED)
     .fetch_all(c)
     .await?;
     rows.iter()
@@ -3380,30 +3599,19 @@ pub(super) async fn open_to_me(
     if servers.is_empty() || workspace_power(org) > Power::Member {
         return Ok(all());
     }
-    let groups: BTreeSet<Uuid> = my_groups(c, org).await?.into_iter().collect();
-    // As `callers_of` puts an agent in projects: its user's, and those of its own whole-project grants.
-    let projects: Vec<Uuid> = sql::query_scalar(
-        "SELECT project_id FROM project_members WHERE user_id = $1 OR group_id = ANY($2) \
-         UNION SELECT g.project_id FROM agent_grants g JOIN agent_profiles p ON p.agent_id = g.agent_id \
-         WHERE p.connected_by = $1 AND g.secret_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())",
-    )
-    .bind(me)
-    .bind(groups.iter().copied().collect::<Vec<_>>())
-    .fetch_all(&mut *c)
-    .await?;
-    let caller = mcp_access::Caller {
-        // No agent of theirs in particular: a rule on one agent only narrows what its user has.
-        agent: Uuid::nil(),
-        person: Some(me),
-        groups,
-        projects: projects.into_iter().collect(),
-        manager: false,
-        no_servers: false,
-    };
+    let caller = as_user(c, me).await?;
+    // An access request for one agent of theirs: that agent signs in there with its user's account.
+    let my_agents: BTreeSet<Uuid> =
+        sql::query_scalar("SELECT agent_id FROM agent_profiles WHERE connected_by = $1")
+            .bind(me)
+            .fetch_all(&mut *c)
+            .await?
+            .into_iter()
+            .collect();
     let rows = sql::query(concat!(
         "SELECT ",
         rule_columns!(),
-        " FROM mcp_access_rules WHERE server_id = ANY($1)"
+        " FROM mcp_access_rules WHERE server_id = ANY($1) AND (request_id IS NULL OR expires_at > now())"
     ))
     .bind(servers.iter().map(|s| s.id).collect::<Vec<_>>())
     .fetch_all(c)
@@ -3412,7 +3620,11 @@ pub(super) async fn open_to_me(
     for r in &rows {
         let server_id: Uuid = r.try_get("server_id")?;
         if let Some(s) = servers.iter().find(|s| s.id == server_id) {
-            let rule = eval_rule(r, s.project_grant_max)?;
+            let mut rule = eval_rule(r, s.project_grant_max)?;
+            if matches!(rule.subject, Subject::Agent(a) if rule.requested && my_agents.contains(&a))
+            {
+                rule.subject = Subject::User(me);
+            }
             rules.entry(server_id).or_default().push(rule);
         }
     }
@@ -3643,6 +3855,7 @@ pub async fn preview(
                         reason: None,
                         created_by: org.user,
                         created_at: OffsetDateTime::now_utc(),
+                        request_id: None,
                     };
                     after_rules.push(eval_of(&trial, None)?);
                 }
@@ -4439,9 +4652,10 @@ async fn everything(c: &mut PgConnection, org_id: Uuid) -> Result<Everything, Ap
     let rows = sql::query(concat!(
         "SELECT ",
         rule_columns!(),
-        " FROM mcp_access_rules ORDER BY server_id, created_at, id LIMIT $1"
+        " FROM mcp_access_rules WHERE request_id IS NULL OR expires_at > now() \
+         ORDER BY request_id IS NOT NULL, server_id, created_at, id LIMIT $1"
     ))
-    .bind(MAX_SERVERS * MAX_RULES)
+    .bind(MAX_SERVERS * MAX_RULES + MAX_REQUESTED)
     .fetch_all(&mut *c)
     .await?;
     for r in &rows {
@@ -4950,12 +5164,13 @@ pub async fn rules_across(
                         sql::query(concat!(
                             "SELECT ",
                             rule_columns!(),
-                            " FROM mcp_access_rules WHERE user_id = $1 \
+                            " FROM mcp_access_rules WHERE (user_id = $1 \
                                OR group_id IN (SELECT group_id FROM group_members WHERE user_id = $1) \
                                OR agent_id IN (SELECT a.id FROM agents a \
                                  LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-                                 WHERE a.created_by = $1 OR p.connected_by = $1) \
-                             ORDER BY created_at, id LIMIT $2"
+                                 WHERE a.created_by = $1 OR p.connected_by = $1)) \
+                               AND (request_id IS NULL OR expires_at > now()) \
+                             ORDER BY request_id IS NOT NULL, created_at, id LIMIT $2"
                         ))
                         .bind(me)
                         .bind(MAX_RULES)

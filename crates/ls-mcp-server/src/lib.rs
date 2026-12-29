@@ -918,8 +918,8 @@ pub fn agent_tools() -> Vec<ToolDef> {
         schemas(
             tool(
                 "request_access",
-                "Ask for keys this agent cannot use yet, or for a whole environment, for a while. Your user hears it \
-                 first; a person decides, and the access is this agent's alone and ends by itself. Ask only for what \
+                "Ask for keys this agent cannot use yet, for a whole environment, or for an MCP server's tools, for a \
+                 while. Your user hears it first; a person decides, and the access is this agent's alone and ends by itself. Ask only for what \
                  the task needs.",
                 true,
             ),
@@ -931,8 +931,13 @@ pub fn agent_tools() -> Vec<ToolDef> {
                                                 Leave out for every key of the environment."},
                        "project": {"type": "string", "minLength": 1, "maxLength": 255},
                        "environment": {"type": "string", "minLength": 1, "maxLength": 255},
+                       "mcp_server": {"type": "string", "minLength": 1, "maxLength": 100,
+                                      "description": "An MCP server by its name, in place of keys."},
+                       "tools": {"type": "string", "enum": ["queries", "queries_and_mutations", "everything"],
+                                 "description": "With mcp_server: which of its tools. queries when left out; everything \
+                                                 includes tools that delete."},
                        "minutes": {"type": "integer", "minimum": 5, "maximum": 43_200,
-                                   "description": "For how long: 60 when left out, at most 1440 in production."},
+                                   "description": "For how long: 60 when left out, at most 1440 in production and for everything."},
                        "reason": {"type": "string", "minLength": 1, "maxLength": 500,
                                   "description": "Why, for the person who decides: the task, in one or two sentences."}}),
             ),

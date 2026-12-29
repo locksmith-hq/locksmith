@@ -22,7 +22,7 @@ const PAGE_WORDS: Record<string, string[]> = {
   "#/api-keys": ["api key", "developer", "script", "terraform", "token"],
   "#/activity": ["audit", "log", "events", "history"],
   "#/notifications": ["alerts", "inbox"],
-  "#/approvals": ["ask for access", "access request", "approve", "deny"],
+  "#/approvals": ["ask for access", "access request", "approve", "deny", "request mcp server"],
   "#/account": ["profile", "my account", "password", "avatar", "picture"],
 };
 

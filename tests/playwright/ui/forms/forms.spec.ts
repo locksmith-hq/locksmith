@@ -191,6 +191,10 @@ const FORMS: Form[] = [
       // Nothing chosen: the step says so.
       await next(form);
       await measure();
+      // An MCP server has other fields.
+      await form.getByRole("radio", { name: /^An MCP server/ }).click();
+      await measure();
+      await form.getByRole("radio", { name: /^Secrets/ }).click();
       await form.getByRole("radio", { name: /^The whole environment/ }).click();
       await next(form);
       await measure();

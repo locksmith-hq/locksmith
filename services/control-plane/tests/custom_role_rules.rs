@@ -8,10 +8,12 @@ use std::sync::Arc;
 use axum::http::{Method, StatusCode};
 use common::mcp::*;
 use common::people::{Reply, World};
+use ls_control_plane::auth::ServiceToken;
 use ls_control_plane::authz::Permission;
 use ls_control_plane::authz::roles::RoleSource;
 use ls_control_plane::db::sql::{self, PgConnection};
 use ls_control_plane::project_access::AccessFuture;
+use secrecy::SecretString;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -47,7 +49,8 @@ async fn give(w: &World, org: Uuid, user: Uuid, permissions: &[Permission]) {
 /// Olga's workspace, with mia a member who holds `permissions`.
 async fn start(permissions: &[Permission]) -> (World, Org, Uuid) {
     let w = World::start_with(|s| {
-        s.with_project_access(Arc::new(RowAccess))
+        s.with_service_token(ServiceToken::new(SecretString::from(TOKEN)))
+            .with_project_access(Arc::new(RowAccess))
             .with_mcp_check(Arc::new(FakeCheck::default()))
             .with_role_source(Arc::new(BitRoles))
     })
@@ -444,6 +447,54 @@ async fn mcp_rules_never_give_tools_to_who_writes_them() {
     for (kind, id) in [("agent_identities", None), ("agent", Some(ci))] {
         refused(&add_rule(&w, "mia", x.id, server, on(kind, id, "allow")).await);
     }
+}
+
+/// Answering an access request is no way around that: mia says yes for other agents, and never for one she registered.
+#[tokio::test]
+async fn mcp_rules_answer_no_request_of_an_agent_they_registered() {
+    let (w, x, mia) = start(&[Permission::McpRules]).await;
+    let server = connect(&w, x.id, open_server("mail")).await;
+    let hers = agent(&w, x.id, "mias-robot", None).await;
+    let set_by = "UPDATE agents SET created_by = $2 WHERE id = $1";
+    w.exec(set_by, &[hers, mia]).await;
+    let robot = agent(&w, x.id, "robot", None).await;
+    decisions(&w, x.id, server, robot, json!([seen("purge", 'a')])).await;
+    review(&w, x.id, server, "purge", "destructive").await;
+
+    let mut asked = Vec::new();
+    for who in [hers, robot] {
+        let r = gateway(&w, x.id)
+            .post(
+                "/internal/v1/gateway/access-requests",
+                json!({ "agent_id": who, "mcp_server": "mail", "risk_max": "destructive", "minutes": 60,
+                        "reason": "clean up" }),
+            )
+            .await
+            .expect(StatusCode::OK);
+        let id = r.body["request_id"].as_str().unwrap().to_owned();
+        asked.push(format!("/v1/access-requests/{}", w.internal_id(&id).await));
+    }
+    let can = async |who: &str, request: &str| {
+        let r = as_in(&w, who, x.id).get(request).await;
+        let body = r.expect(StatusCode::OK).body;
+        (body["can_approve"] == true, body["can_deny"] == true)
+    };
+    assert_eq!(can("mia", &asked[0]).await, (false, true));
+    assert_eq!(can("mia", &asked[1]).await, (true, true));
+    assert_eq!(can("olga", &asked[0]).await, (true, true));
+    let yes = json!({ "decision": "approve" });
+    let answer = format!("{}/decision", asked[0]);
+    let r = as_in(&w, "mia", x.id).post(&answer, yes.clone()).await;
+    refused(&r);
+    assert!(r.text.contains("your own agents"), "{}", r.text);
+    // Whoever manages every agent identity stands behind all of them.
+    let both = [Permission::McpRules, Permission::AgentsManage];
+    give(&w, x.id, mia, &both).await;
+    assert_eq!(can("mia", &asked[1]).await, (false, true));
+    give(&w, x.id, mia, &[Permission::McpRules]).await;
+    let answer = format!("{}/decision", asked[1]);
+    let r = as_in(&w, "mia", x.id).post(&answer, yes).await;
+    assert_eq!(r.expect(StatusCode::OK).body["state"], "active");
 }
 
 #[tokio::test]

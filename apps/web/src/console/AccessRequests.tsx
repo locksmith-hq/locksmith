@@ -1,5 +1,5 @@
-// Approvals: requests for access, by users and by agents. Someone asks for secrets of one environment, or for all of it,
-// with a reason and a length; whoever may give the access approves or denies it, and it ends by itself. An agent's
+// Approvals: requests for access, by users and by agents. Someone asks for secrets of one environment, for all of it, or
+// for an MCP server, with a reason and a length; whoever may give the access approves or denies it, and it ends by itself. An agent's
 // request waits for its own user first, who approves it when they have the access, or sends it on. The list filters and
 // pages; a row opens its details in the side panel; asking and answering are centred modals (AGENTS.md, UI rules). Times
 // show in the viewer's own time zone. Calls that an agent's limits hold are on Agents > Approvals (Approvals.tsx).
@@ -18,13 +18,14 @@ import { Textarea } from "@locksmith-hq/ui/textarea";
 import { Search, User } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Dropdown, Option } from "../Dropdown";
-import { AskForAccess, lasting, LengthPicker, longestIn, Reason } from "./AskForAccess";
+import { AskForAccess, lasting, LengthPicker, levelLabel, longestIn, Reason } from "./AskForAccess";
 import type { Project, Secret } from "./data";
-import { Head, ago, warn } from "./kit";
+import { Head, ago, plural, warn } from "./kit";
 import { accessRequests, send } from "./live";
 import { useLive } from "./live-updates";
 import { Modal, ModalBody, ModalClose, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from "./Modal";
 import { usePaging } from "./pages/kms-parts";
+import { ServerLogo } from "./pages/mcp-logo";
 import { withFreshCode } from "./stepUp";
 import { localDateTime } from "./time";
 
@@ -54,6 +55,7 @@ type Whose = "all" | "approval" | "me";
 const BASIS: Record<string, string> = {
   own_agent: "for their own agent",
   project_admin: "as an admin of the project",
+  steward: "as a steward of the server",
   owner: "as an owner or admin of the workspace",
 };
 
@@ -63,8 +65,9 @@ const asker = (r: Pick<AccessRequest, "agent_name" | "user_name">) => r.agent_na
 /** "your", for the viewer's own access; else "Dana's". */
 const whoseAccess = (r: AccessRequest) => (r.can_extend && !r.agent_id ? "your" : `${asker(r)}'s`);
 
-/** "DATABASE_URL", "STRIPE_KEY and 2 more", "Every secret". */
-export function whatLine({ items }: Pick<AccessRequest, "items">): string {
+/** "DATABASE_URL", "STRIPE_KEY and 2 more", "Every secret", and for an MCP server "Queries only". */
+export function whatLine({ items, server }: Pick<AccessRequest, "items" | "server">): string {
+  if (server) return levelLabel(server.risk_max);
   const [first, ...rest] = items;
   if (!first) return "Every secret";
   return rest.length === 0
@@ -73,8 +76,18 @@ export function whatLine({ items }: Pick<AccessRequest, "items">): string {
       ? `${first.name} and ${rest[0]!.name}`
       : `${first.name} and ${rest.length} more`;
 }
-const whereLine = (r: Pick<AccessRequest, "project_name" | "environment_name">) =>
-  `${r.project_name} / ${r.environment_name}`;
+const whereLine = (r: Pick<AccessRequest, "project_name" | "environment_name" | "server">) =>
+  r.server ? r.server.name : `${r.project_name} / ${r.environment_name}`;
+
+/** Why there is nothing to approve about the MCP server an agent asked for, if so. */
+const nothingToGive = ({ server }: Pick<AccessRequest, "server">): string | null =>
+  !server
+    ? null
+    : server.id
+      ? server.opens === 0
+        ? "It would open no more tools: they are open already, or a rule keeps them closed, or nobody reviewed them yet"
+        : null
+      : `This workspace has no MCP server called ${server.name}`;
 
 /** Rows that match a search of who asked, what for, where and why. */
 export function matching(rows: readonly AccessRequest[], q: string): AccessRequest[] {
@@ -95,13 +108,18 @@ const mark = (r: AccessRequest): ReactNode =>
 
 /** What the viewer does next, or who does. */
 function nextLine(r: AccessRequest): string | null {
+  const nothing = r.state === "draft" || r.state === "open" ? nothingToGive(r) : null;
+  if (nothing) return nothing;
   if (r.state === "draft")
     return r.can_send
       ? "You don't have this access, so send it to someone who can approve it"
       : r.can_approve
         ? "Your agent waits for you"
         : "Its user has not sent it yet";
-  if (r.state === "open" && !r.can_approve) return "Waits for an admin of the project or the workspace";
+  if (r.state === "open" && !r.can_approve)
+    return r.server
+      ? "Waits for a steward of the server or an admin of the workspace"
+      : "Waits for an admin of the project or the workspace";
   if (r.state === "active" && r.ends_at) return `Until ${localDateTime(r.ends_at)}`;
   return null;
 }
@@ -122,8 +140,8 @@ export function AccessRequests({
   say: (s: string) => void;
   /** The request a link names (`#/approvals/<id>`): opened once it is read. */
   focus?: string;
-  /** The form is open (`#/approvals/ask`), with this secret chosen when the address names one. */
-  ask?: { secret?: string };
+  /** The form is open (`#/approvals/ask`), with the secret or the MCP server chosen that the address names. */
+  ask?: { secret?: string; server?: string };
   /** What the viewer can see, to ask for. */
   projects: Project[];
   secrets: Secret[];
@@ -214,7 +232,7 @@ export function AccessRequests({
               </InputGroupAddon>
               <InputGroupInput
                 aria-label="Search requests"
-                placeholder="User, agent, secret or reason"
+                placeholder="User, agent, secret, server or reason"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
               />
@@ -249,9 +267,9 @@ export function AccessRequests({
           kind={q ? "no-results" : "first-use"}
           title={q ? "No request matches" : whose === "approval" ? "Nothing waits for your answer" : "No requests here"}
         >
-          Ask for a secret or an environment you need for a while. Someone who can give it answers, and the access ends
-          by itself. Your agents can ask too, and you hear it first. Calls that an agent's limits hold are on{" "}
-          <a href="#/access/approvals">the agents' own page</a>.
+          Ask for a secret, an environment or an MCP server you need for a while. Someone who can give it answers, and
+          the access ends by itself. Your agents can ask too, and you hear it first. Calls that an agent's limits hold
+          are on <a href="#/access/approvals">the agents' own page</a>.
         </EmptyState>
       ) : (
         <ul className="m-0 grid list-none gap-2 p-0" aria-label="Requests for access">
@@ -267,9 +285,11 @@ export function AccessRequests({
                     {asker(r)}
                     <StateBadge r={r} />
                     {r.production && <Badge variant="outline">Production</Badge>}
+                    {r.server && <Badge variant="outline">MCP server</Badge>}
                   </span>
                   <span className="truncate text-[13px]">
-                    <span className={r.items.length ? "font-mono" : undefined}>{whatLine(r)}</span> in {whereLine(r)}
+                    <span className={r.items.length ? "font-mono" : undefined}>{whatLine(r)}</span>{" "}
+                    {r.server ? "on" : "in"} {whereLine(r)}
                   </span>
                   <span className="truncate text-[13px] text-muted-foreground">
                     {r.state === "active" ? "" : `For ${lasting(r.minutes)}, asked ${agoOf(r.created_at)}. `}
@@ -305,7 +325,7 @@ export function AccessRequests({
                   <StateBadge r={open} />
                 </SheetTitle>
                 <SheetDescription>
-                  {whatLine(open)} in {whereLine(open)}
+                  {whatLine(open)} {open.server ? "on" : "in"} {whereLine(open)}
                 </SheetDescription>
               </SheetHeader>
               <div className="grid gap-4 p-4">
@@ -399,6 +419,7 @@ export function AccessRequests({
           projects={projects}
           secrets={secrets}
           secret={ask?.secret}
+          server={ask?.server}
           onClose={closeForm}
           onAsked={(r) => {
             closeForm();
@@ -451,30 +472,57 @@ function SendButton({ onSend }: { onSend: () => Promise<void> }) {
   );
 }
 
+const secretFacts = (r: AccessRequest): [string, ReactNode][] => [
+  [
+    "Where",
+    <>
+      {whereLine(r)} {r.production && <Badge variant="outline">Production</Badge>}
+    </>,
+  ],
+  [
+    "What",
+    r.items.length ? (
+      <ul className="m-0 grid list-none gap-0.5 p-0 font-mono" aria-label="Secrets asked for">
+        {r.items.map((s) => (
+          <li key={s.id}>{s.name}</li>
+        ))}
+      </ul>
+    ) : (
+      "Every secret of the environment, new ones included"
+    ),
+  ],
+  ["Can", r.can_change ? "Use them and save new versions" : r.agent_id ? "Use them, this agent only" : "Use them"],
+];
+
+/** The MCP server, the tools asked for, and while it waits how many a yes opens. */
+const serverFacts = (s: NonNullable<AccessRequest["server"]>): [string, ReactNode][] => [
+  [
+    "Where",
+    <span className="flex items-center gap-2">
+      {s.id && <ServerLogo catalogKey={s.catalog_key} icon={s.icon} name={s.name} size={16} />}
+      {s.name}
+    </span>,
+  ],
+  [
+    "Can",
+    <>
+      {levelLabel(s.risk_max)}
+      {(!s.id || s.opens === 0) && <span className="block text-muted-foreground">{nothingToGive({ server: s })}.</span>}
+      {typeof s.opens === "number" && s.opens > 0 && (
+        <span className="block text-muted-foreground">
+          Opens {plural(s.opens, "tool")}; {s.stays_closed ? `${s.stays_closed} stay closed` : "none stay closed"}
+        </span>
+      )}
+    </>,
+  ],
+];
+
 /** What is asked for, by whom and why; `full` adds what became of it. */
 function Facts({ r, full = false }: { r: AccessRequest; full?: boolean }) {
   const rows: [string, ReactNode][] = [
     ...(r.agent_id ? [["Agent", r.agent_name] as [string, ReactNode]] : []),
     ["User", r.user_name ?? "None: this agent works for no user"],
-    [
-      "Where",
-      <>
-        {whereLine(r)} {r.production && <Badge variant="outline">Production</Badge>}
-      </>,
-    ],
-    [
-      "What",
-      r.items.length ? (
-        <ul className="m-0 grid list-none gap-0.5 p-0 font-mono" aria-label="Secrets asked for">
-          {r.items.map((s) => (
-            <li key={s.id}>{s.name}</li>
-          ))}
-        </ul>
-      ) : (
-        "Every secret of the environment, new ones included"
-      ),
-    ],
-    ["Can", r.can_change ? "Use them and save new versions" : r.agent_id ? "Use them, this agent only" : "Use them"],
+    ...(r.server ? serverFacts(r.server) : secretFacts(r)),
     ["Why", <span className="whitespace-pre-wrap">{r.reason}</span>],
     ["Asks for", lasting(r.minutes)],
     ...(full
@@ -531,7 +579,7 @@ function Answer({
     setError(null);
     const why = note.trim() ? { note: note.trim() } : {};
     try {
-      // Production asks a user with two-factor authentication on for a code first.
+      // Production, and tools that delete, ask a user with two-factor authentication on for a code first.
       const now = await withFreshCode(() =>
         send((c) =>
           c.answerAccessRequest(
@@ -653,7 +701,7 @@ function MoreTime({
             <Label htmlFor="more-length" required>
               For how long, from the approval
             </Label>
-            <LengthPicker id="more-length" longest={longestIn(r.production)} value={minutes} onChange={setMinutes} />
+            <LengthPicker id="more-length" longest={longestIn(r.needs_code)} value={minutes} onChange={setMinutes} />
           </div>
           <Reason value={reason} onChange={setReason} />
           {error && (

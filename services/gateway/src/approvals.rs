@@ -157,6 +157,16 @@ pub trait ApprovalSource: Send + Sync {
         let _ = (agent_id, approval_id);
         Box::pin(async { None })
     }
+
+    /// The MCP server that this approved request for access opened to the agent, by its name in the server's address.
+    fn opened_server<'a>(
+        &'a self,
+        agent_id: Uuid,
+        request_id: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>> {
+        let _ = (agent_id, request_id);
+        Box::pin(async { None })
+    }
 }
 
 /// How an approval stands for the agent that asked.
@@ -906,43 +916,66 @@ impl ApprovalSource for ControlPlane {
         agent_id: Uuid,
         approval_id: &'a str,
     ) -> Pin<Box<dyn Future<Output = Option<Status>> + Send + 'a>> {
-        Box::pin(async move {
-            let body = serde_json::to_vec(&serde_json::json!({
-                "agent_id": agent_id,
-                "approval_id": approval_id,
-            }))
-            .ok()?;
-            let asked = self.internal_post_json(STATUS_PATH, body, MAX_RESPONSE);
-            let (status, resp) = match tokio::time::timeout(TIMEOUT, asked).await {
-                Ok(Ok(answer)) => answer,
-                Ok(Err(e)) => {
-                    tracing::warn!(error = ?e, "an approval's state could not be read");
-                    return None;
-                }
-                Err(_) => {
-                    tracing::warn!("reading an approval's state timed out");
-                    return None;
-                }
-            };
-            #[derive(Deserialize)]
-            struct Stands {
-                state: String,
+        Box::pin(async move { Some(self.stands(agent_id, approval_id).await?.0) })
+    }
+
+    fn opened_server<'a>(
+        &'a self,
+        agent_id: Uuid,
+        request_id: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>> {
+        Box::pin(async move { self.stands(agent_id, request_id).await?.1 })
+    }
+}
+
+impl ControlPlane {
+    /// How an approval or a request for access of the agent stands, and the MCP server that the request opened.
+    async fn stands(&self, agent_id: Uuid, id: &str) -> Option<(Status, Option<String>)> {
+        #[derive(Deserialize)]
+        struct Stands {
+            state: String,
+            mcp_server: Option<String>,
+        }
+        let body = serde_json::to_vec(&serde_json::json!({
+            "agent_id": agent_id,
+            "approval_id": id,
+        }))
+        .ok()?;
+        let asked = self.internal_post_json(STATUS_PATH, body, MAX_RESPONSE);
+        let (status, resp) = match tokio::time::timeout(TIMEOUT, asked).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(e)) => {
+                tracing::warn!(error = ?e, "an approval's state could not be read");
+                return None;
             }
-            match status {
-                200 => match serde_json::from_slice::<Stands>(&resp).ok()?.state.as_str() {
-                    "waiting" => Some(Status::Waiting),
-                    "approved" => Some(Status::Approved),
-                    "denied" => Some(Status::Denied),
-                    "expired" => Some(Status::Expired),
-                    _ => None,
-                },
-                404 => Some(Status::Unknown),
-                _ => {
-                    tracing::warn!(status, "reading an approval's state was refused");
-                    None
-                }
+            Err(_) => {
+                tracing::warn!("reading an approval's state timed out");
+                return None;
             }
-        })
+        };
+        match status {
+            200 => {
+                let stands: Stands = serde_json::from_slice(&resp).ok()?;
+                let status = match stands.state.as_str() {
+                    "waiting" => Status::Waiting,
+                    "approved" => Status::Approved,
+                    "denied" => Status::Denied,
+                    "expired" => Status::Expired,
+                    _ => return None,
+                };
+                // It goes into an address the agent is told, so only what an address holds.
+                let slug = |s: &String| {
+                    (1..=32).contains(&s.len())
+                        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                };
+                Some((status, stands.mcp_server.filter(slug)))
+            }
+            404 => Some((Status::Unknown, None)),
+            _ => {
+                tracing::warn!(status, "reading an approval's state was refused");
+                None
+            }
+        }
     }
 }
 
@@ -1199,6 +1232,39 @@ mod tests {
             let cp = ControlPlane::new(base, Uuid::from_u128(1), "t".to_owned().into()).unwrap();
             let got = cp.status(agent, "apv_abcdefghij1234").await;
             assert_eq!(got, want, "{code} {body}");
+        }
+    }
+
+    /// The server's name goes into an address, so anything else is as good as none.
+    #[tokio::test]
+    async fn the_control_plane_says_which_server_a_request_opened() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let long = "a".repeat(33);
+        for (body, want) in [
+            (serde_json::json!({"state": "approved"}), None),
+            (
+                serde_json::json!({"state": "approved", "mcp_server": "linear-2"}),
+                Some("linear-2"),
+            ),
+            (
+                serde_json::json!({"state": "approved", "mcp_server": "../x"}),
+                None,
+            ),
+            (
+                serde_json::json!({"state": "approved", "mcp_server": long}),
+                None,
+            ),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+                .mount(&server)
+                .await;
+            let base = format!("{}/", server.uri()).parse().unwrap();
+            let cp = ControlPlane::new(base, Uuid::from_u128(1), "t".to_owned().into()).unwrap();
+            let opened = cp.opened_server(Uuid::nil(), "acr_abcdefghij1234").await;
+            assert_eq!(opened.as_deref(), want, "{body}");
         }
     }
 

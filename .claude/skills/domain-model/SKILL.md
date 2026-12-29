@@ -31,7 +31,7 @@ covers the secret, and a **binding** allows that secret at that address. A grant
 | Agent | `agents` | `user` (belongs to a user), `agent_identity` (belongs to none) or `platform` | `owner_user_id` is set exactly when the kind is `user`. The name is unique in the workspace |
 | Grant | `agent_grants` | What an agent may use. Mode `relay` or `delegate` (a delegate grant names one secret and a `scope`) | With no `secret_id` it covers the environment, with no `environment_id` the project, later secrets included |
 | Users' access | `access_grants`, `project_members` | The same idea for users and groups | Names one user or one group, never both |
-| Access request | `access_requests` | An ask for up to ten secrets of one environment, or all of it, with a reason and an end | A yes writes grants that carry its `request_id`; an agent's asks its own user first (`draft`) |
+| Access request | `access_requests` | An ask for up to ten secrets of one environment, for all of it, or for an MCP server's tools up to a risk, with a reason and an end | A yes writes grants (for a server one access rule, read last) that carry its `request_id`; an agent's asks its own user first (`draft`) |
 | Binding | `gateway_binding_defs` | Kind `http`, `git`, `aws`, `gcp`, `ssh` or `pg`, with a `spec` naming the secret | `http` ones: `https` origins only |
 | MCP server | `mcp_servers` | An outside server agents reach through the gateway | A tool nobody has reviewed is hidden by default |
 | Hold | `workspace_holds` | Stops `changes`, `agents` or `relay` | Never stops sign-in, reading, unlock or export |

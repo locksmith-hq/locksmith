@@ -985,6 +985,25 @@ async fn a_user_signs_in_only_to_a_server_an_admin_gave_them_access_to() {
     problem(&start("mia").await, StatusCode::FORBIDDEN, "policy-denied");
     assert_eq!(names(&s.accounts("mia", server).await).len(), 1);
 
+    // Access that one agent of hers asked for: she signs in for it, and nobody else does.
+    let hers = agent(&s.w, s.org.id, "hers", Some(mia)).await;
+    s.w.exec(
+        "INSERT INTO mcp_access_rules (org_id, server_id, subject_kind, agent_id, tools, risk_max, effect, \
+           expires_at, request_id) \
+         SELECT org_id, id, 'agent', $2, 'risk', 'read', 'allow', now() + interval '1 hour', uuidv7() \
+           FROM mcp_servers WHERE id = $1",
+        &[server, hers],
+    )
+    .await;
+    assert_eq!(standing("mia").await, "connected");
+    assert_eq!(standing("sam").await, "no_access");
+    s.w.exec(
+        "DELETE FROM mcp_access_rules WHERE server_id = $1",
+        &[server],
+    )
+    .await;
+    assert_eq!(standing("mia").await, "no_access");
+
     // A steward of the server manages it, so needs no rule.
     let group = group_of(&s.w, s.org.id, "design", &[mia]).await;
     sql::query("UPDATE mcp_servers SET steward_group_id = $2 WHERE id = $1")

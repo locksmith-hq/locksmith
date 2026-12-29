@@ -96,9 +96,9 @@ export const FEATURES = {
   mcpRequests: {
     plan: "Enterprise",
     key: "mcp_approvals",
-    title: "MCP access requests",
+    title: "MCP server requests and approvals",
     about:
-      "Members ask for an MCP server or for access to one, and a server's stewards or an admin answer. Owners and admins write rules in every plan.",
+      "Members ask for an MCP server to be connected, and tool calls can wait for a yes from the server's stewards or an admin. Asking for access to a connected server works in every plan.",
   },
   dynamic: {
     plan: "Enterprise",

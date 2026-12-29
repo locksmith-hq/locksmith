@@ -27,7 +27,7 @@ beforeEach(() => {
   for (const f of [...Object.values(api), warned]) f.mockReset();
 });
 
-const [dana, agents, mine] = sampleRequests() as [AccessRequest, AccessRequest, AccessRequest];
+const [dana, agents, mine, github] = sampleRequests() as [AccessRequest, AccessRequest, AccessRequest, AccessRequest];
 const say = vi.fn();
 const show = (rows: AccessRequest[], over: Partial<Parameters<typeof AccessRequests>[0]> = {}) => {
   const load = vi.fn(async () => rows);
@@ -83,6 +83,61 @@ test("an approver gives the access for less time than was asked, and the row say
   });
   expect(screen.getByText("Has access")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+});
+
+test("an approver sees how many of a server's tools a yes opens", async () => {
+  show([github]);
+  const row = await screen.findByRole("listitem");
+  expect(row).toHaveTextContent("Queries and mutations on GitHub");
+  expect(within(row).getByText("MCP server")).toBeVisible();
+  press("Approve", row);
+  const window = screen.getByRole("dialog", { name: "Give release-notes access?" });
+  expect(window).toHaveTextContent("Opens 2 tools; 2 stay closed");
+  api.answerAccessRequest.mockResolvedValue({ ...github, state: "active", basis: "steward", can_approve: false });
+  press("Approve", window);
+  await waitFor(() => expect(say).toHaveBeenCalledWith("release-notes has access"));
+  expect(api.answerAccessRequest).toHaveBeenCalledWith(github.id, { decision: "approve", minutes: 480 });
+});
+
+test("a server that is not there, or would open nothing, is said so and only denied", async () => {
+  const server = github.server!;
+  const no = { can_approve: false, can_deny: true };
+  show([
+    { ...github, ...no, id: "gone", server: { ...server, id: null, name: "Payroll", opens: null } },
+    { ...github, ...no, id: "shut", server: { ...server, opens: 0, stays_closed: 4 } },
+  ]);
+  const [gone, shut] = await screen.findAllByRole("listitem");
+  expect(gone).toHaveTextContent("This workspace has no MCP server called Payroll");
+  expect(shut).toHaveTextContent("It would open no more tools");
+  for (const row of [gone!, shut!]) expect(within(row).queryByRole("button", { name: "Approve" })).toBeNull();
+  press("Deny", gone);
+  expect(screen.getByRole("dialog")).toHaveTextContent("This workspace has no MCP server called Payroll.");
+});
+
+test("a user asks for an MCP server, and tools that delete are given for a day at most", async () => {
+  show([], { ask: { server: "srv-github" } });
+  const form = await screen.findByRole("form", { name: "Ask for access" });
+  expect(await within(form).findByRole("combobox", { name: "Server" })).toHaveTextContent("GitHub");
+  expect(within(form).getByRole("radio", { name: /Queries only/ })).toBeChecked();
+  expect(within(form).queryByLabelText("Search secrets")).toBeNull();
+  press("Next");
+  await choose("For how long", "3 days");
+  press("Back");
+  fireEvent.click(within(form).getByRole("radio", { name: /including deletes/ }));
+  press("Next");
+  expect(screen.getByRole("combobox", { name: "For how long" })).toHaveTextContent("1 day");
+  expect(screen.getByText("Tools that delete are given for a day at most.")).toBeVisible();
+  expect(screen.queryByRole("radio", { name: /Use and change/ })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Why"), { target: { value: "clean up" } });
+  api.askForAccess.mockResolvedValue({ ...github, id: "acr_new", can_approve: false });
+  press("Ask");
+  await waitFor(() => expect(say).toHaveBeenCalledWith("Asked for access"));
+  expect(api.askForAccess).toHaveBeenCalledWith({
+    server_id: "srv-github",
+    risk_max: "destructive",
+    minutes: 1440,
+    reason: "clean up",
+  });
 });
 
 test("a refused answer stays in its window with the reason", async () => {

@@ -398,7 +398,7 @@ export const secrets: Secret[] = [
 
 export const sessions: Session[] = [
   {
-    id: "tok_8f2a1c04",
+    id: "se_8f2a1c04Kd3xQm",
     agent: "claude-laptop",
     project: "acme-api",
     env: "production",
@@ -413,7 +413,7 @@ export const sessions: Session[] = [
     lastSeen: NOW - 40,
   },
   {
-    id: "tok_51d9e7b2",
+    id: "se_51d9e7b2Rw7nTz",
     agent: "ci-deploy",
     project: "acme-api",
     env: "production",
@@ -427,7 +427,7 @@ export const sessions: Session[] = [
     lastSeen: NOW - 3 * m,
   },
   {
-    id: "tok_c03e44a1",
+    id: "se_c03e44a1Vb9hLp",
     agent: "codex-billing",
     project: "billing",
     env: "production",
@@ -442,7 +442,7 @@ export const sessions: Session[] = [
     lastSeen: NOW - 6 * m,
   },
   {
-    id: "tok_77ab9d10",
+    id: "se_77ab9d10Yc5sGf",
     agent: "review-bot",
     project: "acme-api",
     env: "production",
@@ -453,7 +453,7 @@ export const sessions: Session[] = [
     endedAt: NOW - 5 * h,
   },
   {
-    id: "tok_1b22f0c9",
+    id: "se_1b22f0c9Jt4uNe",
     agent: "codex-billing",
     project: "billing",
     env: "staging",
@@ -479,7 +479,7 @@ const e = (i: number, ago: number, label: string, target: string, actor: string,
 export const events: Event[] = [
   e(0, 40, "Secret used", "acme-api/production/OPENAI_API_KEY → api.openai.com", "claude-laptop"),
   e(1, 2 * m, "Secret used", "acme-api/production/STRIPE_SECRET_KEY → api.stripe.com", "claude-laptop"),
-  e(2, 2 * m + 20, "Session started", "tok_8f2a1c04", "claude-laptop"),
+  e(2, 2 * m + 20, "Session started", "se_8f2a1c04Kd3xQm", "claude-laptop"),
   e(3, 3 * m, "Secret used", "acme-api/production/GITHUB_DEPLOY_TOKEN → api.github.com", "ci-deploy"),
   e(4, 4 * m, "Blocked", "acme-api/production/SENTRY_AUTH_TOKEN, no grant", "ci-deploy", "denied"),
   e(5, 6 * m, "Secret used", "billing/production/STRIPE_SECRET_KEY → api.stripe.com", "codex-billing"),
@@ -492,7 +492,7 @@ export const events: Event[] = [
     "redaction_failed",
   ),
   e(7, 31 * m, "Access granted", "acme-api/production/STRIPE_SECRET_KEY to claude-laptop, 6h", "tomer"),
-  e(8, 44 * m, "Session revoked", "tok_1b22f0c9", "dana"),
+  e(8, 44 * m, "Session revoked", "se_1b22f0c9Jt4uNe", "dana"),
   e(
     9,
     45 * m,

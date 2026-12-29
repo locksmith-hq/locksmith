@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { ArrowRight, Search } from "lucide-react";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
+import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Facts } from "@locksmith-hq/ui/facts";
@@ -372,6 +373,13 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
     if (value !== null && value !== undefined && value !== "") items.push({ label, value });
   };
   add(
+    "Session ID",
+    <span className="inline-flex items-center gap-1">
+      <span className="mono wrap-anywhere">{s.id}</span>
+      <CopyButton value={s.id} label="session ID" />
+    </span>,
+  );
+  add(
     "Agent",
     r.type === "person"
       ? p?.person?.email
@@ -407,8 +415,7 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
           .join(" · ")
       : null,
   );
-  add("Conversation", s.conversation && <span className="mono wrap-anywhere">{s.conversation}</span>);
-  add("Session", <span className="mono">{s.id}</span>);
+  add("Conversation ID", s.conversation && <span className="mono wrap-anywhere">{s.conversation}</span>);
 
   return (
     <Card variant="panel" className="min-w-0 p-5" aria-label={`Session of ${s.agent}`}>

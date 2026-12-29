@@ -11,6 +11,7 @@ import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
+import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Facts } from "@locksmith-hq/ui/facts";
@@ -264,6 +265,13 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
   const add = (label: string, value: ReactNode) => {
     if (value !== null && value !== undefined && value !== "") facts.push({ label, value });
   };
+  add(
+    "Session ID",
+    <span className="inline-flex items-center gap-1">
+      <span className="mono wrap-anywhere">{s.id}</span>
+      <CopyButton value={s.id} label="session ID" />
+    </span>,
+  );
   add("Agent", type === "person" ? `${personOf(agent)}'s agent` : "Agent identity");
   add(
     "Use",
@@ -292,8 +300,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
     );
   add("Address", s.ip && <span className="mono">{s.ip}</span>);
   add("User-Agent", s.userAgent && <span className="mono wrap-anywhere">{s.userAgent}</span>);
-  add("Conversation", s.conversation && <span className="mono wrap-anywhere">{s.conversation}</span>);
-  add("Session", <span className="mono">{s.id}</span>);
+  add("Conversation ID", s.conversation && <span className="mono wrap-anywhere">{s.conversation}</span>);
 
   return (
     <section>

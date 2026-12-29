@@ -21,10 +21,11 @@ afterEach(() => {
 });
 
 test("a live session says whose agent it is, what it uses and its conversation, and can be revoked", async () => {
-  const { user, revoke } = open("tok_8f2a1c04");
+  const { user, revoke } = open("se_8f2a1c04Kd3xQm");
   expect(about().getByText("tomer@acme.example's agent")).toBeInTheDocument();
   expect(about().getByText("OPENAI_API_KEY, STRIPE_SECRET_KEY in acme-api / production")).toBeInTheDocument();
   expect(about().getByText("0d6f2a4e-91c7-4b1e-8a35-5f2c7be0a914")).toBeInTheDocument();
+  expect(about().getByText("se_8f2a1c04Kd3xQm")).toBeInTheDocument();
   expect(about().getByText("214")).toBeInTheDocument();
   expect(about().getByText("203.0.113.24")).toBeInTheDocument();
 
@@ -32,24 +33,24 @@ test("a live session says whose agent it is, what it uses and its conversation, 
   const ask = await screen.findByRole("alertdialog", { name: "Revoke this session?" });
   expect(revoke).not.toHaveBeenCalled();
   await user.click(within(ask).getByRole("button", { name: "Revoke session" }));
-  expect(revoke).toHaveBeenCalledWith(["tok_8f2a1c04"]);
+  expect(revoke).toHaveBeenCalledWith(["se_8f2a1c04Kd3xQm"]);
 });
 
 test("a build with recordings shows those of the session's conversation", () => {
   const asked = vi.fn((_: { conversation: string | null }) => <a href="#/recorded">Recorded</a>);
   paid.pages["sessions/recordings"] = asked;
-  open("tok_8f2a1c04");
+  open("se_8f2a1c04Kd3xQm");
   expect(about().getByRole("link", { name: "Recorded" })).toBeInTheDocument();
   expect(asked.mock.lastCall![0]).toEqual({ conversation: "0d6f2a4e-91c7-4b1e-8a35-5f2c7be0a914" });
 });
 
 test("a build without recordings does not speak of them", () => {
-  open("tok_8f2a1c04");
+  open("se_8f2a1c04Kd3xQm");
   expect(about().queryByText("Recording")).toBeNull();
 });
 
 test("a session that ended cannot be revoked again and says how it ended", () => {
-  open("tok_1b22f0c9");
+  open("se_1b22f0c9Jt4uNe");
   expect(screen.queryByRole("button", { name: "Revoke session" })).toBeNull();
   expect(about().getByText("Ended")).toBeInTheDocument();
   expect(about().getAllByText(/^Revoked/).length).toBeGreaterThan(0);

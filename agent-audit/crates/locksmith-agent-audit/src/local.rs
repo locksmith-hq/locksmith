@@ -9,6 +9,7 @@
 //! - `sends`: `ok yes` or `ok no`, whether this computer also sends its recordings to a server
 //! - `follow`: `ok`, and the connection stays: a line `written` each time something was added to a recording of this account,
 //!   and `sent` each time the server took some of one. It says that there is news, never what: who follows asks again.
+//!   Only of what this program records: `run` is a program of its own, whose recordings `list` has without such news.
 //!
 //! Anything else, and a recording of somebody else, is answered `no`.
 use crate::{Fail, safe, send};
@@ -75,6 +76,22 @@ fn follow(who: String, mut c: UnixStream) -> std::io::Result<bool> {
     c.write_all(b"ok\n")?;
     all.push((who, c));
     Ok(true)
+}
+
+/// What an account hears from now on, for a test of what tells it. Its name must be of that test only.
+#[cfg(test)]
+pub fn hears(who: &str) -> impl FnMut() -> String + use<> {
+    let (mut c, kept) = UnixStream::pair().unwrap();
+    assert!(follow(who.into(), kept).unwrap());
+    c.set_nonblocking(true).unwrap();
+    let mut ok = [0; 3];
+    c.read_exact(&mut ok).unwrap();
+    move || {
+        let mut heard = vec![];
+        // Ends with an error, because nobody hung up.
+        let _ = c.read_to_end(&mut heard);
+        String::from_utf8(heard).unwrap()
+    }
 }
 
 /// Answers beside the recording for as long as this program runs. It records on when this cannot be.
@@ -232,11 +249,11 @@ fn peer(c: &UnixStream) -> std::io::Result<u32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use agent_audit_core::store::Writer;
 
-    fn recording(folder: &Path, name: &str, user: &str) -> String {
+    pub fn recording(folder: &Path, name: &str, user: &str) -> String {
         let path = folder.join(name);
         let mut w = Writer::create(&path).unwrap();
         w.put(Row {
@@ -353,12 +370,17 @@ mod tests {
         listen(&at, d.path().into()).unwrap();
         let mut c = following(&at);
         // Everybody else's first: had it been told, it would come before the rest.
-        tell("somebody-else", WRITTEN);
-        tell("", WRITTEN);
-        tell_of(d.path(), theirs, SENT);
-        tell_of(d.path(), "2026-none.jsonl", SENT);
+        tell("somebody-else", "theirs\n");
+        tell("", "theirs\n");
+        tell_of(d.path(), theirs, "theirs\n");
+        tell_of(d.path(), "2026-none.jsonl", "theirs\n");
         tell_of(d.path(), mine, SENT);
-        assert_eq!(next(&mut c), SENT);
+        // Another test's recorder may write at the same time as the same account.
+        let mut first = next(&mut c);
+        while first == WRITTEN {
+            first = next(&mut c);
+        }
+        assert_eq!(first, SENT);
 
         // The recorder itself: what it writes is told once it is in the file, and so is the end.
         let mut s = crate::record::Sink::new(d.path().into(), crate::record::Keep::default());
@@ -367,7 +389,6 @@ mod tests {
         // Nothing new.
         s.flush().unwrap();
         tell(&me, "x\n");
-        // Another test's recorder may write at the same time as the same account.
         let mut heard = vec![];
         while heard.last().is_none_or(|l| l != "x\n") {
             heard.push(next(&mut c));

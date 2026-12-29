@@ -41,7 +41,7 @@ While it records, each user can read their own recordings, and nobody else's, fr
 `/run/locksmith-agent-audit/recordings.sock` on Linux, `/var/run/locksmith-agent-audit.sock` on macOS. The system says who
 asks. An app can read them there. An agent runs as the user, so it can read them too, but not change them.
 An app that asks to `follow` hears when something was added to one of them, and when the server took it: that there is news,
-never what. So it needs no timer.
+never what. So it needs no timer. What `run` records comes without such news, because `run` is a program of its own.
 
 When the server says that the plan has no recordings, nothing more is sent, and what is recorded until it has them again never
 is: the recorder then only asks, without a line of a recording.

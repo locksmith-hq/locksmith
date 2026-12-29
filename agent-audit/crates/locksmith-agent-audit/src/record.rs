@@ -379,8 +379,8 @@ pub struct Sink {
     leaving: Vec<(u32, u64)>,
     /// Finished files and the last link of each.
     pub done: Vec<(PathBuf, String)>,
-    /// Finished, but the disk has no room for their last rows yet.
-    ending: Vec<(PathBuf, String, Writer<Private>)>,
+    /// Finished, but the disk has no room for their last rows yet. Last is the account it is of.
+    ending: Vec<(PathBuf, String, Writer<Private>, String)>,
     /// The disk was full at the last flush.
     full: bool,
     failed: Option<std::io::Error>,
@@ -1305,7 +1305,9 @@ impl Sink {
         self.shared.ended(root, self.handled);
         if let Some(mut o) = self.open.remove(&root) {
             match o.out.finish(still_running) {
-                Ok(last) if o.out.full() => self.ending.push((o.path, last, o.out)),
+                Ok(last) if o.out.full() => {
+                    self.ending.push((o.path, last, o.out, o.user.clone()));
+                }
                 Ok(last) => self.done.push((o.path, last)),
                 Err(e) => self.failed = Some(e),
             }
@@ -1377,12 +1379,14 @@ impl Sink {
     /// The files that can be finished now that there is room, and a word when the disk is full or no longer is.
     fn room(&mut self) -> std::io::Result<()> {
         let mut wait = vec![];
-        for (path, last, mut out) in std::mem::take(&mut self.ending) {
+        for (path, last, mut out, user) in std::mem::take(&mut self.ending) {
             out.flush()?;
             if out.full() {
-                wait.push((path, last, out));
+                wait.push((path, last, out, user));
             } else {
                 self.done.push((path, last));
+                #[cfg(unix)]
+                crate::local::tell(&user, crate::local::WRITTEN);
             }
         }
         self.ending = wait;
@@ -1822,6 +1826,22 @@ mod tests {
             linked: false,
             act,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn who_follows_hears_the_end_that_waited_for_room() {
+        let d = folder();
+        let mut heard = crate::local::hears("only-waited");
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        let path = d.path().join("2026-12-25T100000-x-1.jsonl");
+        let mut out = Writer::create(&path).unwrap();
+        let last = out.finish(0).unwrap();
+        s.ending.push((path, last, out, "only-waited".into()));
+        s.flush().unwrap();
+        assert_eq!(heard(), crate::local::WRITTEN);
+        s.flush().unwrap();
+        assert_eq!(heard(), "");
     }
 
     #[test]

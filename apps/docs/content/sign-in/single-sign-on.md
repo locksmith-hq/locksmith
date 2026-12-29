@@ -113,8 +113,15 @@ Their projects, access and agents stay as they were.
 ## SCIM provisioning
 
 With **SCIM provisioning**, under **Administration > Settings > Authentication**, your directory creates and removes
-users and groups. Give your directory the full SCIM address, which starts with your `LOCKSMITH_URL` (for example
-`https://locksmith.example.com/scim/v2`), and the token the console shows once.
+users and groups. Give your directory the SCIM address and the token that this page shows. The token is shown once.
+
+- **Address:** on your own server it starts with your `LOCKSMITH_URL`, for example
+  `https://locksmith.example.com/scim/v2`. In Locksmith's cloud it is a separate address, not the console's.
+- **Email:** each user needs a work email at one of your verified domains. The `userName` can be any unique name. A user
+  whose `userName` is their email needs no separate `emails` value.
+- **Manager, title and department:** Locksmith reads these when your directory sends them. The manager can be the
+  manager's SCIM id, `userName` or email, and can arrive after the user who reports to them. None of the three gives
+  access.
 
 ## When it does not work
 

@@ -158,6 +158,7 @@ service_accounts.manage (Reserved)
 mcp.rules (Grantable)
   route update_mcp_tool_setting
   field McpServer: header, secret_id, secret_version, template
+  check api/access_requests.rs 1
   check api/mcp.rs 1
   check api/mcp_servers.rs 5
 
@@ -168,6 +169,7 @@ mcp.servers (Reserved)
   route probe_mcp_server
   route set_mcp_server_icon
   route start_mcp_server_oauth_flow
+  check api/access_requests.rs 3
   check api/mcp_oauth.rs 1
   check api/mcp_probe.rs 1
   check api/mcp_servers.rs 6

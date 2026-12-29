@@ -275,7 +275,7 @@ export function AccountsTab({
       ) : items.length === 0 ? (
         <Empty icon="token">
           {noAccess
-            ? `No access rule lets your agents use ${server.display_name}. Ask a workspace admin.`
+            ? `No access rule lets your agents use ${server.display_name}. Ask for access first.`
             : `No account yet. Your agents use ${server.display_name} with the account you sign in to.`}
         </Empty>
       ) : (

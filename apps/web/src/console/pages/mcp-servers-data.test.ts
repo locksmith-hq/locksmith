@@ -50,6 +50,7 @@ const rule = (p: Partial<McpRule>): McpRule => ({
   reason: null,
   created_by: null,
   created_at: "2026-12-01T00:00:00Z",
+  request_id: null,
   ...p,
   guardrail: p.guardrail ?? p.effect === "deny",
 });

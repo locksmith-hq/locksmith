@@ -81,6 +81,7 @@ const rule: McpRule = {
   reason: "Reading is fine",
   created_by: null,
   created_at: "2026-12-01T00:00:00Z",
+  request_id: null,
 };
 
 const fake = {
@@ -282,6 +283,30 @@ test("a member sees the servers but no way to connect or switch them", async () 
   expect(screen.queryByText(/to review/)).toBeNull();
   expect(screen.queryByRole("button", { name: /Add server/ })).toBeNull();
   expect(screen.getByRole("switch", { name: "GitHub on" })).toBeDisabled();
+});
+
+test("a member asks for access from the server's page, and whoever sets its rules does not", async () => {
+  members[0]!.role = "Member";
+  const { unmount } = render(<McpServers sub="s1/tools" say={vi.fn()} />);
+  expect(await screen.findByRole("link", { name: "Ask for access" })).toHaveAttribute(
+    "href",
+    "#/approvals/ask/server/s1",
+  );
+  unmount();
+  members[0]!.role = role;
+  render(<McpServers sub="s1/tools" say={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: "Check now" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Ask for access" })).toBeNull();
+});
+
+test("an exception that an access request gave links to the request", async () => {
+  fake.listMcpRules.mockResolvedValue([
+    { ...rule, reason: null, expires_at: "2099-01-01T00:00:00Z", request_id: "q1" },
+  ]);
+  render(<McpServers sub="s1/rules" say={vi.fn()} />);
+  expect(await screen.findByRole("link", { name: "Access request" })).toHaveAttribute("href", "#/approvals/q1");
+  expect(screen.queryByText("No reason given")).toBeNull();
+  fake.listMcpRules.mockResolvedValue([rule]);
 });
 
 test("the tools tab puts changed tools first, shows the old text next to the new and one operation", async () => {

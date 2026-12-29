@@ -18,6 +18,9 @@
 //!    tool's reviewed risk. A tool nobody reviewed is hidden by default. Defaults are a layer of their own, never
 //!    rules: changing a default never changes what an exception decides, only the tools and agents no exception
 //!    covers.
+//! 5. A tool that nothing above opened, only because no exception covers it and the default hides it, is opened by an
+//!    approved access request ([`Rule::requested`]) for this agent or its person, up to the risk that was asked for.
+//!    Such a rule is read last, so it beats no deny and no `approve`, and the agent's own narrowing still holds.
 //!
 //! A risk rule never covers a tool nobody reviewed. A tool that changed since anyone reviewed it (its description, a
 //! schema that can refuse old calls, the server's hints) is `approve` at best for the callers the server's
@@ -25,7 +28,8 @@
 //! waits for a person until someone reviews it again, so access given for what the tool did before never lets it run
 //! unseen. A rule a project admin wrote is held to the server's current project ceiling every time it is read, so
 //! re-reviewing a tool upward or a lowered ceiling takes back what the rule gave. On a user agent, a rule on the agent itself can only make the
-//! answer stricter than what its person would get: it narrows, never widens.
+//! answer stricter than what its person would get: it narrows, never widens. The one rule that opens something for a
+//! single user agent is an access request's.
 
 use std::collections::BTreeSet;
 
@@ -168,6 +172,8 @@ pub struct Rule {
     /// only reviewed tools at or below it; `Some(Risk::Unreviewed)` (a ceiling of none) leaves it only its denies.
     /// `None` for every other rule.
     pub cap: Option<Risk>,
+    /// Written by a yes to an access request: read last, and only for what nothing else decides (step 5).
+    pub requested: bool,
 }
 
 impl Rule {
@@ -668,6 +674,8 @@ pub fn decide_with(
         .iter()
         .filter(|r| r.live(now) && r.subject.matches(caller) && r.covers(tool))
         .collect();
+    let (requested, covering): (Vec<&Rule>, Vec<&Rule>) =
+        covering.into_iter().partition(|r| r.requested);
     if let Some(guard) = covering.iter().find(|r| r.is_guardrail()) {
         return from_rule(guard, tool);
     }
@@ -686,6 +694,13 @@ pub fn decide_with(
             || from_default(defaults.of(caller), tool),
             |r| from_rule(r, tool),
         );
+    let base = match base {
+        Decision::Hide {
+            reason: HideReason::NoRule,
+            ..
+        } => best(requested.into_iter(), tool).map_or(base, |r| from_rule(r, tool)),
+        _ => base,
+    };
     if !user_agent {
         return base;
     }
@@ -718,8 +733,8 @@ pub fn denied_all(caller: &Caller, rules: &[Rule], now: OffsetDateTime) -> bool 
     })
 }
 
-/// Whether the agent may reach the server at all: it is on, and some live allow or approve rule is for this agent or
-/// the default for its kind opens a risk. Limits that deny the agent MCP servers close them all. A server the agent cannot reach answers 404, so its existence does not
+/// Whether the agent may reach the server at all: it is on, and some live allow or approve rule is for this agent, an
+/// access request gave it something, or the default for its kind opens a risk. Limits that deny the agent MCP servers close them all. A server the agent cannot reach answers 404, so its existence does not
 /// leak.
 pub fn reachable_with(
     caller: &Caller,
@@ -736,7 +751,8 @@ pub fn reachable_with(
                     && r.effect != Effect::Deny
                     && r.cap != Some(Risk::Unreviewed)
                     && r.subject.matches(caller)
-                    && !(caller.person.is_some() && matches!(r.subject, Subject::Agent(_)))
+                    && (r.requested
+                        || !(caller.person.is_some() && matches!(r.subject, Subject::Agent(_))))
             }))
 }
 

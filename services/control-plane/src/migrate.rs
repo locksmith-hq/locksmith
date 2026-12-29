@@ -982,6 +982,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "access_requests",
         include_str!("../migrations/0198_access_requests.sql"),
     ),
+    (
+        199,
+        "mcp_access_requests",
+        include_str!("../migrations/0199_mcp_access_requests.sql"),
+    ),
 ];
 
 /// The newest migration this binary carries.

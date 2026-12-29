@@ -35,6 +35,7 @@ const rule: McpRule = {
   reason: null,
   created_by: null,
   created_at: "2026-12-01T00:00:00Z",
+  request_id: null,
 };
 const access: AgentMcpAccess = {
   agent_id: "a1",

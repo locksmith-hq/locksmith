@@ -42,6 +42,11 @@ pub struct Ask {
     pub project: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
+    /// An MCP server by its name, with the risk its tools may have, in place of keys.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_server: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub risk_max: Option<&'static str>,
     pub minutes: u32,
     pub reason: String,
 }
@@ -127,6 +132,26 @@ impl ControlPlane {
     }
 }
 
+/// Which tools of an MCP server, in the words Smith MCP uses.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ServerTools {
+    #[default]
+    Queries,
+    QueriesAndMutations,
+    Everything,
+}
+
+impl ServerTools {
+    fn risk(self) -> &'static str {
+        match self {
+            Self::Queries => "read",
+            Self::QueriesAndMutations => "write",
+            Self::Everything => "destructive",
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Args {
@@ -134,6 +159,8 @@ struct Args {
     key_names: Vec<String>,
     project: Option<String>,
     environment: Option<String>,
+    mcp_server: Option<String>,
+    tools: Option<ServerTools>,
     minutes: Option<u32>,
     reason: String,
 }
@@ -147,6 +174,7 @@ fn read(agent_id: Uuid, a: Args) -> Option<Ask> {
             .into_iter()
             .flatten()
             .all(|n| text(n, 255))
+        && a.mcp_server.as_ref().is_none_or(|n| text(n, 100))
         && text(&a.reason, MAX_REASON);
     let (secret_ids, secret_names): (Vec<_>, Vec<_>) =
         a.key_names.into_iter().partition(|k| k.starts_with("sec_"));
@@ -156,6 +184,11 @@ fn read(agent_id: Uuid, a: Args) -> Option<Ask> {
         secret_names,
         project: a.project,
         environment: a.environment,
+        risk_max: a
+            .mcp_server
+            .is_some()
+            .then(|| a.tools.unwrap_or_default().risk()),
+        mcp_server: a.mcp_server,
         minutes: a.minutes.unwrap_or(DEFAULT_MINUTES),
         reason: a.reason,
     })
@@ -167,9 +200,20 @@ pub(crate) async fn request_access(
     agent: &AgentIdentity,
     args: Option<JsonObject>,
 ) -> Result<CallToolResult, McpError> {
-    let ask = read(agent.agent_id, parse(args)?)
+    let args: Args = parse(args)?;
+    let of_keys =
+        !args.key_names.is_empty() || args.project.is_some() || args.environment.is_some();
+    if args.mcp_server.is_some() && of_keys || args.mcp_server.is_none() && args.tools.is_some() {
+        return Ok(tool_error_message(
+            "bad_request",
+            400,
+            "Ask for keys, or for one mcp_server with its tools, not for both at once.",
+        ));
+    }
+    let ask = read(agent.agent_id, args)
         .ok_or_else(|| McpError::invalid_params("invalid arguments", None))?;
-    let by_name = !ask.secret_names.is_empty() || ask.secret_ids.is_empty();
+    let by_name =
+        ask.mcp_server.is_none() && (!ask.secret_names.is_empty() || ask.secret_ids.is_empty());
     if by_name && (ask.project.is_none() || ask.environment.is_none()) {
         return Ok(tool_error_message(
             "bad_request",
@@ -253,6 +297,21 @@ mod tests {
         ] {
             assert!(args(bad.clone()).is_none(), "{bad}");
         }
+        for (tools, risk) in [
+            (json!(null), "read"),
+            (json!("queries"), "read"),
+            (json!("queries_and_mutations"), "write"),
+            (json!("everything"), "destructive"),
+        ] {
+            let a = args(json!({"mcp_server": "linear", "tools": tools, "reason": "x"})).unwrap();
+            assert_eq!(
+                serde_json::to_value(&a).unwrap(),
+                json!({
+                    "agent_id": Uuid::nil(), "mcp_server": "linear", "risk_max": risk, "minutes": 60, "reason": "x"
+                })
+            );
+        }
+        assert!(args(json!({"mcp_server": " ", "reason": "x"})).is_none());
         assert!(is_request_id("acr_abcdefghij1234"));
         assert!(!is_request_id("apv_abcdefghij1234"));
         assert!(!is_request_id("acr_abcdefghij/234"));
@@ -269,6 +328,8 @@ mod tests {
             secret_names: vec!["STRIPE_KEY".into()],
             project: Some("orders".into()),
             environment: Some("live".into()),
+            mcp_server: None,
+            risk_max: None,
             minutes: 60,
             reason: "refunds".into(),
         };

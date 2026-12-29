@@ -573,14 +573,30 @@ async fn mcp_check_approval_says_how_a_held_call_stands_and_what_to_do_next() {
 async fn mcp_check_approval_says_what_to_do_about_a_request_for_access() {
     use crate::approvals::Held;
     const ID: &str = "acr_abcdefghij1234";
+    const SERVER: &str = "acr_mcpserver12345";
     for (answer, status, next) in [
         (Held::Waiting(Some(ID.into())), "waiting", "Go on with work"),
         (Held::Pass(Some(ID.into())), "approved", "list_my_keys"),
         (Held::Denied(Some(ID.into())), "denied", "Do not ask again"),
+        // An MCP server: the agent hears where it is.
+        (
+            Held::Pass(Some(SERVER.into())),
+            "approved",
+            "/mcp/upstream/linear on this gateway",
+        ),
+        (
+            Held::Denied(Some(SERVER.into())),
+            "denied",
+            "Do not ask again",
+        ),
     ] {
+        let id = match &answer {
+            Held::Waiting(id) | Held::Pass(id) | Held::Denied(id) => id.clone().unwrap(),
+            Held::Busy => unreachable!(),
+        };
         let h = harness(answering(answer)).await;
         let sid = session(&h).await;
-        let msg = call_tool(&h, &sid, "check_approval", json!({"approval_id": ID})).await;
+        let msg = call_tool(&h, &sid, "check_approval", json!({"approval_id": id})).await;
         let out = structured(&msg);
         assert_eq!(out["status"], status, "{msg}");
         assert!(out["next_step"].as_str().unwrap().contains(next), "{msg}");
@@ -626,6 +642,17 @@ async fn mcp_request_access_says_who_hears_it_and_how_to_go_on() {
         let by_id = json!({"key_names": ["sec_abcdefghij1234"], "reason": "x"});
         let msg = call_tool(&h, &sid, "request_access", by_id).await;
         assert_eq!(structured(&msg)["status"], "waiting");
+        // An MCP server needs no place, and goes alone.
+        let server =
+            json!({"mcp_server": "Linear", "tools": "queries_and_mutations", "reason": "x"});
+        let msg = call_tool(&h, &sid, "request_access", server.clone()).await;
+        assert_eq!(structured(&msg)["status"], "waiting", "{msg}");
+        let mut with_a_key = server;
+        with_a_key["key_names"] = json!(["K"]);
+        for both in [with_a_key, json!({"tools": "queries", "reason": "x"})] {
+            let msg = call_tool(&h, &sid, "request_access", both).await;
+            assert_eq!(structured(&msg)["error"]["code"], "bad_request", "{msg}");
+        }
         let msg = call_tool(&h, &sid, "request_access", json!({"key_names": ["K"]})).await;
         assert!(msg["error"].is_object(), "{msg}");
     }

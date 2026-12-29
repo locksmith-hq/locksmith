@@ -111,7 +111,7 @@ groups:
             datasourceUid: loki
             model:
               refId: A
-              expr: 'sum by (deployment_environment_name) (count_over_time({service_name=~".+"} | critical_flow="audit.checkpoint" | (detected_level=~"critical|fatal" or critical="true") [30m]))'
+              expr: 'sum by (deployment_environment_name) (count_over_time({service_name=~".+"} | critical_flow="audit.checkpoint" | (detected_level=~"critical|fatal" or critical="true") | error_type!~"upstream_.*" [30m]))'
               instant: true
               range: false
               queryType: instant
@@ -143,7 +143,7 @@ groups:
           runbook: 'docs/runbooks/audit.checkpoint.md'
         annotations:
           summary: '[P1] audit.checkpoint failed 3 times or more in 30m'
-          description: 'Sign audit checkpoints failed at least 3 times over 30m, whatever share of the runs that is. The failure events in Loki hold each error: {service_name=~".+"} | critical_flow="audit.checkpoint".'
+          description: 'Sign audit checkpoints failed at least 3 times over 30m, whatever share of the runs that is, without counting targets that were down. The failure events in Loki hold each error: {service_name=~".+"} | critical_flow="audit.checkpoint".'
           runbook_url: 'https://github.com/locksmith-hq/locksmith/blob/main/docs/runbooks/audit.checkpoint.md'
         isPaused: false
       - uid: lsflow-auth-sign-in
@@ -203,7 +203,7 @@ groups:
             datasourceUid: loki
             model:
               refId: A
-              expr: 'sum by (deployment_environment_name) (count_over_time({service_name=~".+"} | critical_flow="auth.sign_in" | (detected_level=~"critical|fatal" or critical="true") [30m]))'
+              expr: 'sum by (deployment_environment_name) (count_over_time({service_name=~".+"} | critical_flow="auth.sign_in" | (detected_level=~"critical|fatal" or critical="true") | error_type!~"upstream_.*" [30m]))'
               instant: true
               range: false
               queryType: instant
@@ -235,7 +235,7 @@ groups:
           runbook: 'docs/runbooks/auth.sign_in.md'
         annotations:
           summary: '[P1] auth.sign_in failed 5 times or more in 30m'
-          description: 'Sign in failed at least 5 times over 30m, whatever share of the runs that is. The failure events in Loki hold each error: {service_name=~".+"} | critical_flow="auth.sign_in".'
+          description: 'Sign in failed at least 5 times over 30m, whatever share of the runs that is, without counting targets that were down. The failure events in Loki hold each error: {service_name=~".+"} | critical_flow="auth.sign_in".'
           runbook_url: 'https://github.com/locksmith-hq/locksmith/blob/main/docs/runbooks/auth.sign_in.md'
         isPaused: false
       - uid: lsflow-gateway-relay
@@ -295,7 +295,7 @@ groups:
             datasourceUid: loki
             model:
               refId: A
-              expr: 'sum by (deployment_environment_name) (count_over_time({service_name=~".+"} | critical_flow="gateway.relay" | (detected_level=~"critical|fatal" or critical="true") [30m]))'
+              expr: 'sum by (deployment_environment_name) (count_over_time({service_name=~".+"} | critical_flow="gateway.relay" | (detected_level=~"critical|fatal" or critical="true") | error_type!~"upstream_.*" [30m]))'
               instant: true
               range: false
               queryType: instant
@@ -327,7 +327,7 @@ groups:
           runbook: 'docs/runbooks/gateway.relay.md'
         annotations:
           summary: '[P1] gateway.relay failed 5 times or more in 30m'
-          description: 'Relay an agent request failed at least 5 times over 30m, whatever share of the runs that is. The failure events in Loki hold each error: {service_name=~".+"} | critical_flow="gateway.relay".'
+          description: 'Relay an agent request failed at least 5 times over 30m, whatever share of the runs that is, without counting targets that were down. The failure events in Loki hold each error: {service_name=~".+"} | critical_flow="gateway.relay".'
           runbook_url: 'https://github.com/locksmith-hq/locksmith/blob/main/docs/runbooks/gateway.relay.md'
         isPaused: false
       - uid: lsflow-kms-operation
@@ -433,7 +433,7 @@ groups:
             datasourceUid: loki
             model:
               refId: A
-              expr: 'sum by (deployment_environment_name) (count_over_time({service_name=~".+"} | critical_flow="mcp.tool_call" | (detected_level=~"critical|fatal" or critical="true") [30m]))'
+              expr: 'sum by (deployment_environment_name) (count_over_time({service_name=~".+"} | critical_flow="mcp.tool_call" | (detected_level=~"critical|fatal" or critical="true") | error_type!~"upstream_.*" [30m]))'
               instant: true
               range: false
               queryType: instant
@@ -465,7 +465,7 @@ groups:
           runbook: 'docs/runbooks/mcp.tool_call.md'
         annotations:
           summary: '[P2] mcp.tool_call failed 5 times or more in 30m'
-          description: 'Call an MCP tool failed at least 5 times over 30m, whatever share of the runs that is. The failure events in Loki hold each error: {service_name=~".+"} | critical_flow="mcp.tool_call".'
+          description: 'Call an MCP tool failed at least 5 times over 30m, whatever share of the runs that is, without counting targets that were down. The failure events in Loki hold each error: {service_name=~".+"} | critical_flow="mcp.tool_call".'
           runbook_url: 'https://github.com/locksmith-hq/locksmith/blob/main/docs/runbooks/mcp.tool_call.md'
         isPaused: false
       - uid: lsflow-secret-read

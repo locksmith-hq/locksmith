@@ -8,7 +8,9 @@
 //! - [`Trigger::Ratio`]: a PromQL rule on the share of `failure` and `abandoned` runs in the
 //!   window, and next to it a Loki rule (uid ending in `-count`) on a fixed number of failure
 //!   events, which fires while there are too few runs for a share to mean anything. They are two
-//!   rules because one expression over both would be empty whenever either side has no data.
+//!   rules because one expression over both would be empty whenever either side has no data. The
+//!   count leaves out a target that failed (`error.type` starting with `upstream_`): one agent that
+//!   keeps calling a host that is down is not Locksmith failing, and the share still sees it.
 //! - [`Trigger::Absent`]: a PromQL rule that fires when the flow had no `ok` run in the window
 //!   while the service reported any flow run at all (so an idle or stopped install stays quiet).
 //! - [`Trigger::SentryIssue`]: no Grafana rule; Sentry alerts on the console's issue.
@@ -66,8 +68,17 @@ pub fn count_rule_uid(flow: &CriticalFlow) -> String {
 
 /// The LogQL query counting a flow's failure events over `window_secs`.
 pub fn loki_failures(flow: &CriticalFlow, window_secs: u64) -> String {
+    count_events(flow, window_secs, "")
+}
+
+/// [`loki_failures`] without the ones of a target outside Locksmith.
+pub fn loki_own_failures(flow: &CriticalFlow, window_secs: u64) -> String {
+    count_events(flow, window_secs, " | error_type!~\"upstream_.*\"")
+}
+
+fn count_events(flow: &CriticalFlow, window_secs: u64, filter: &str) -> String {
     format!(
-        "sum by ({ENV_LABEL}) (count_over_time({{service_name=~\".+\"}} | critical_flow=\"{id}\" | (detected_level=~\"critical|fatal\" or critical=\"true\") [{w}]))",
+        "sum by ({ENV_LABEL}) (count_over_time({{service_name=~\".+\"}} | critical_flow=\"{id}\" | (detected_level=~\"critical|fatal\" or critical=\"true\"){filter} [{w}]))",
         id = flow.id,
         w = duration(window_secs)
     )
@@ -210,7 +221,7 @@ fn rule(out: &mut String, f: &CriticalFlow, ds: Datasources) -> bool {
                 Rule {
                     uid: count_rule_uid(f),
                     datasource: ds.loki,
-                    expr: loki_failures(f, window_secs),
+                    expr: loki_own_failures(f, window_secs),
                     range: window_secs,
                     // The rule fires above its threshold.
                     threshold: f64::from(count) - 1.0,
@@ -221,7 +232,7 @@ fn rule(out: &mut String, f: &CriticalFlow, ds: Datasources) -> bool {
                         duration(window_secs)
                     ),
                     description: format!(
-                        "{} failed at least {count} times over {}, whatever share of the runs that is. The failure events in Loki hold each error: {{service_name=~\".+\"}} | critical_flow=\"{}\".",
+                        "{} failed at least {count} times over {}, whatever share of the runs that is, without counting targets that were down. The failure events in Loki hold each error: {{service_name=~\".+\"}} | critical_flow=\"{}\".",
                         f.name,
                         duration(window_secs),
                         f.id
@@ -376,7 +387,10 @@ mod tests {
             count.contains(r#"critical_flow="gateway.relay""#),
             "{count}"
         );
-        assert!(count.contains("[30m]))'"), "{count}");
+        assert!(
+            count.contains(r#" | error_type!~"upstream_.*" [30m]))'"#),
+            "{count}"
+        );
         assert!(count.contains("from: 1800"), "{count}");
         // Above 4 is 5 or more.
         assert!(

@@ -100,7 +100,8 @@ pub enum Trigger {
     /// When the share of failed runs (`failure` and `abandoned`) over `window_secs` is above
     /// `above` (0 to 1), or when `or_at_least` failures were reported, whatever their share. Two
     /// rules: PromQL on [`COUNTER`] for the share, Loki on the failure events for the count.
-    /// Refused and cancelled runs count as runs, not failures.
+    /// Refused and cancelled runs count as runs, not failures. The count leaves out failures whose
+    /// `error.type` starts with `upstream_`: a target outside Locksmith that is down.
     ///
     /// The count is what catches a fault while there is little traffic. A counter that appears
     /// with its first failure has no earlier sample to increase from, so a short-lived process

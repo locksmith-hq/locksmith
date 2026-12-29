@@ -80,8 +80,9 @@ register!(AUDIT_APPEND);
 
 /// The scheduled pass that signs audit checkpoints. Passes with nothing due are not counted, so
 /// the ratio is over passes that signed or tried to: one org that keeps failing raises it at
-/// once, a single failed pass followed by a good one does not. A pass that keeps failing sends an
-/// event every 10 minutes, so three in half an hour is a fault that lasts or comes back.
+/// once, a single failed pass followed by a good one does not. A process whose passes keep failing
+/// sends an event every 10 minutes, so three in half an hour are one process failing for that long,
+/// or several failing together.
 pub static AUDIT_CHECKPOINT: CriticalFlow = CriticalFlow {
     id: "audit.checkpoint",
     name: "Sign audit checkpoints",

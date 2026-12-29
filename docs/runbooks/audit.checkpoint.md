@@ -4,7 +4,7 @@ Priority **P1**. Alerts on: more than 50% of passes failed over 15 minutes, or a
 
 ## What it is
 
-The scheduled pass that signs each org's audit checkpoint (`CheckpointJob` in `services/control-plane/src/checkpoint.rs`). A pass succeeds when it finishes and every due org was signed. A pass with nothing due is not counted, so idle passes never hide a failing one. A pass that keeps failing (it runs every 5 seconds) sends one critical event every 10 minutes and logs a warning on the passes in between; each of them still counts as a failure.
+The scheduled pass that signs each org's audit checkpoint (`CheckpointJob` in `services/control-plane/src/checkpoint.rs`). A pass succeeds when it finishes and every due org was signed. A pass with nothing due is not counted, so idle passes never hide a failing one. A pass that keeps failing (it runs every 5 seconds) sends one critical event every 10 minutes from each process and logs a warning on the passes in between; each of them still counts as a failure.
 
 **Impact when it fails:** New audit events are not anchored by a signed checkpoint, so tampering would go unnoticed until one is signed.
 

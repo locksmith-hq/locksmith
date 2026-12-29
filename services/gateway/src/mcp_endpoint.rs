@@ -525,10 +525,24 @@ fn end_flow(flow: ls_flows::FlowGuard, result: &Result<rmcp::model::CallToolResu
         Ok(r) if r.is_error != Some(true) => flow.ok(),
         Ok(r) => match ls_mcp_server::error_status(r) {
             Some(status) if status >= 500 => {
-                flow.fail_with("tool_error", &format_args!("tool answered {status}"));
+                flow.fail_with(
+                    failure_type(ls_mcp_server::error_code(r).as_deref()),
+                    &format_args!("tool answered {status}"),
+                );
             }
             _ => flow.refused("tool_error"),
         },
+    }
+}
+
+/// The `error.type` of a failed tool call: the relay's own word when the target failed, since the fixed number of
+/// failures that alerts leaves those out (`ls_flows::rules`), else `tool_error`.
+fn failure_type(code: Option<&str>) -> &'static str {
+    match code {
+        Some("upstream_unreachable") => "upstream_unreachable",
+        Some("upstream_timeout") => "upstream_timeout",
+        Some("upstream_error") => "upstream_error",
+        _ => "tool_error",
     }
 }
 
@@ -808,6 +822,16 @@ mod tests {
     const AGENT: Uuid = Uuid::from_u128(0x0197c1f0_0000_7000_8000_0000000000b2);
     const HOST: &str = "gateway.test";
     const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}"#;
+
+    /// A target that is down keeps its own word, which the alert on a number of failures leaves out.
+    #[test]
+    fn a_failed_target_is_told_from_our_own_failure() {
+        for own in ["upstream_unreachable", "upstream_timeout", "upstream_error"] {
+            assert_eq!(failure_type(Some(own)), own);
+        }
+        assert_eq!(failure_type(Some("grants_unavailable")), "tool_error");
+        assert_eq!(failure_type(None), "tool_error");
+    }
 
     fn signer() -> AgentTokenSigner {
         AgentTokenSigner::from_seed(Zeroizing::new([5; 32])).unwrap()

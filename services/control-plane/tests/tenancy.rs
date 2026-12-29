@@ -396,6 +396,32 @@ async fn app_role_is_not_superuser_not_bypassrls_and_owns_nothing() {
     db.close().await;
 }
 
+/// Migration 0200: a company's directory may name a group with up to 256 characters.
+#[tokio::test]
+async fn a_group_name_takes_256_characters_and_no_more() {
+    let pg = Pg::migrated().await;
+    let mut admin = pg.admin().await;
+    for (name, fits) in [
+        ("é".repeat(256), true),
+        ("a".repeat(257), false),
+        ("  ".into(), false),
+    ] {
+        let mut tx = admin.begin().await.unwrap();
+        let org: Uuid = sql::query_scalar("INSERT INTO orgs (name) VALUES ('Acme') RETURNING id")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        let made = sql::query("INSERT INTO groups (org_id, name) VALUES ($1, $2)")
+            .bind(org)
+            .bind(&name)
+            .execute(&mut *tx)
+            .await;
+        assert_eq!(made.is_ok(), fits, "{} characters", name.chars().count());
+        tx.rollback().await.unwrap();
+    }
+    admin.close().await.unwrap();
+}
+
 /// Scenarios: cross-org read and cross-org list return nothing; cross-org writes touch nothing.
 #[tokio::test]
 async fn cross_org_read_and_list_return_nothing() {

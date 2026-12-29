@@ -1172,7 +1172,7 @@ export interface paths {
         put?: never;
         /**
          * Send your agent's request to whoever may give the access
-         * @description For the user whose agent asked, when they do not have the access themselves. The access, if approved, is that agent's alone. `409` when they have it: they approve it themselves.
+         * @description For the user whose agent asked, when they do not have the access themselves. The access, if approved, is that agent's alone. `409` when they have it (they approve it themselves), and when a yes would give nothing.
          */
         post: operations["send_access_request"];
         delete?: never;

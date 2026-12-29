@@ -248,11 +248,13 @@ async fn an_agents_request_opens_tools_for_that_agent_alone_until_it_ends() {
     )
     .await;
     assert_eq!(s.tools(s.laptop).await, None);
-    let rules = as_in(&s.w, "olga", s.org)
-        .get(&rules_uri(s.mail))
-        .await
-        .body;
-    assert_eq!(rules["items"], json!([]));
+    for (who, uri) in [
+        ("olga", rules_uri(s.mail)),
+        ("dana", "/v1/mcp-rules?mine=true".to_owned()),
+    ] {
+        let rules = as_in(&s.w, who, s.org).get(&uri).await.body;
+        assert_eq!(rules["items"], json!([]), "{uri}");
+    }
 }
 
 #[tokio::test]
@@ -273,6 +275,29 @@ async fn an_agent_cannot_tell_a_server_it_does_not_reach_from_none() {
     // The same words again are the same request, whether or not it is there.
     let again = s.agent_asks(s.laptop, "Payroll", "read").await;
     assert_eq!(again.body["request_id"], json!(unknown));
+    // One server under its two names is two requests, as two names of nothing are.
+    s.w.exec(
+        "UPDATE mcp_servers SET display_name = 'Team Mail' WHERE id = $1",
+        &[s.mail],
+    )
+    .await;
+    let mail = s.asked_by(s.laptop, "read").await;
+    let r = s.agent_asks(s.laptop, "team mail", "read").await;
+    let other = r.expect(StatusCode::OK).body["request_id"].clone();
+    let other = s.w.internal_id(other.as_str().unwrap()).await;
+    assert_ne!(other, mail);
+    // Its user sees the server either way.
+    let r = s.get("dana", other).await.expect(StatusCode::OK).body;
+    assert_eq!(r["server"]["id"], json!(s.mail));
+    assert_eq!(r["server"]["name"], "Team Mail");
+    // A no to one name does not answer for the other.
+    s.act("dana", other, "decision", json!({ "decision": "deny" }))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(s.asked_by(s.laptop, "read").await, mail);
+    s.agent_asks(s.laptop, "Team Mail", "read")
+        .await
+        .expect(StatusCode::CONFLICT);
     // An agent with no user as well.
     let there = shape(s.agent_asks(s.robot, "mail", "read").await);
     assert_eq!(shape(s.agent_asks(s.robot, "payroll", "read").await), there);
@@ -286,9 +311,11 @@ async fn an_agent_cannot_tell_a_server_it_does_not_reach_from_none() {
         (&r["can_send"], &r["can_approve"], &r["can_deny"]),
         (&json!(false), &json!(false), &json!(true))
     );
-    s.act("dana", request, "send", json!({}))
-        .await
-        .expect(StatusCode::CONFLICT);
+    let r = s.act("dana", request, "send", json!({})).await;
+    assert!(
+        detail(&r.expect(StatusCode::CONFLICT)).contains("no MCP server with that name"),
+        "not that Dana has the access"
+    );
     let r = s
         .act("dana", request, "decision", json!({ "decision": "deny" }))
         .await;

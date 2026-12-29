@@ -944,7 +944,7 @@ async fn reaches_caller(
     })
 }
 
-fn not_for_yourself() -> ApiError {
+pub(super) fn not_for_yourself() -> ApiError {
     ApiError::new(
         Kind::PolicyDenied,
         "This would give tools to you or your own agents. Ask a workspace owner or admin.",
@@ -3611,7 +3611,7 @@ pub(super) async fn open_to_me(
     let rows = sql::query(concat!(
         "SELECT ",
         rule_columns!(),
-        " FROM mcp_access_rules WHERE server_id = ANY($1)"
+        " FROM mcp_access_rules WHERE server_id = ANY($1) AND (request_id IS NULL OR expires_at > now())"
     ))
     .bind(servers.iter().map(|s| s.id).collect::<Vec<_>>())
     .fetch_all(c)
@@ -5164,12 +5164,13 @@ pub async fn rules_across(
                         sql::query(concat!(
                             "SELECT ",
                             rule_columns!(),
-                            " FROM mcp_access_rules WHERE user_id = $1 \
+                            " FROM mcp_access_rules WHERE (user_id = $1 \
                                OR group_id IN (SELECT group_id FROM group_members WHERE user_id = $1) \
                                OR agent_id IN (SELECT a.id FROM agents a \
                                  LEFT JOIN agent_profiles p ON p.org_id = a.org_id AND p.agent_id = a.id \
-                                 WHERE a.created_by = $1 OR p.connected_by = $1) \
-                             ORDER BY created_at, id LIMIT $2"
+                                 WHERE a.created_by = $1 OR p.connected_by = $1)) \
+                               AND (request_id IS NULL OR expires_at > now()) \
+                             ORDER BY request_id IS NOT NULL, created_at, id LIMIT $2"
                         ))
                         .bind(me)
                         .bind(MAX_RULES)

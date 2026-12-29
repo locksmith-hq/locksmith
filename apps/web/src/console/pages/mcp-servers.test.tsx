@@ -714,7 +714,7 @@ test("on a plan without requests the inbox says which plan has them, instead of 
         <McpRequests say={vi.fn()} />
       </PlanContext.Provider>,
     );
-    expect(screen.getByText("MCP access requests")).toBeTruthy();
+    expect(screen.getByText("MCP server requests and approvals")).toBeTruthy();
     expect(screen.queryByText("Paid inbox")).toBeNull();
   } finally {
     done();

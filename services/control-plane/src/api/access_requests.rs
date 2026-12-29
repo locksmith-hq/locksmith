@@ -34,6 +34,7 @@ use super::extract::{ApiJson, ApiPath, ApiQuery};
 use super::mcp_servers::{self, AskedFor, RuleRisk};
 use super::responses::{CreateErrors, InternalWriteErrors, ListErrors, ReadErrors, WriteErrors};
 use super::{Page, PageParams, Paged, created, utc};
+use crate::agent_rights;
 use crate::app::AppState;
 use crate::audit::{self, AccessGrantFacts, AccessRequestFacts};
 use crate::auth::{HumanSession, OrgBinding, ServiceOrgBinding};
@@ -513,6 +514,26 @@ impl Me {
                 .await?)
     }
 
+    /// Whether a yes would open an MCP server to an agent the caller stands behind, which `mcp.rules` alone does not
+    /// allow: as when they add a rule by hand. An agent of their own as a user is `mine`, and never comes here.
+    async fn gives_to_own(
+        &self,
+        c: &mut PgConnection,
+        r: &AccessRequest,
+    ) -> Result<bool, ApiError> {
+        let (Some(server), Some(agent)) = (r.server.as_ref().and_then(|s| s.id), r.agent_id) else {
+            return Ok(false);
+        };
+        if self.opens_for_own(server) {
+            return Ok(false);
+        }
+        let people = agent_rights::agent_people(c, agent).await?;
+        Ok(people.is_none_or(|p| {
+            self.caller.user.is_some_and(|me| p.includes(me))
+                || (p.person.is_none() && self.caller.has(Permission::AgentsManage))
+        }))
+    }
+
     /// Fills in what a yes would open on the MCP server, while the request waits, and answers whether that is anything.
     async fn count_tools(
         &self,
@@ -553,7 +574,8 @@ impl Me {
         let open = r.state == AccessRequestState::Open;
         let draft = r.state == AccessRequestState::Draft;
         let active = r.state == AccessRequestState::Active;
-        r.can_approve = gives && (has || (manager && open));
+        let to_own = manager && open && self.gives_to_own(c, r).await?;
+        r.can_approve = gives && (has || (manager && open && !to_own));
         r.can_deny = (own_agent && draft) || (manager && open);
         r.can_send = gives && own_agent && draft && !has;
         r.can_withdraw = mine && r.state.waits();
@@ -695,7 +717,10 @@ struct Checked {
     secrets: Vec<Uuid>,
     names: Vec<String>,
     server_id: Option<Uuid>,
+    /// The server's name, or what the agent called it.
     server_name: Option<String>,
+    /// Whether an agent asked by that name.
+    by_name: bool,
     risk: Option<RuleRisk>,
     /// Whether the agent's user has it. The user's own answer is then all it takes.
     user_has: bool,
@@ -742,7 +767,8 @@ async fn open(
         }
     };
 
-    // The same request, by the same user or agent.
+    // The same request, by the same user or agent. For a server an agent names, the same name: two names of one server
+    // that were one request would tell the agent that it is there.
     macro_rules! same {
         ($more:literal) => {
             concat!(
@@ -751,8 +777,8 @@ async fn open(
                    AND r.can_change = $4 \
                    AND $5::uuid[] = ARRAY(SELECT i.secret_id FROM access_request_items i \
                          WHERE i.org_id = r.org_id AND i.request_id = r.id ORDER BY i.secret_id) \
-                   AND r.server_id IS NOT DISTINCT FROM $6 \
-                   AND lower(r.server_name) IS NOT DISTINCT FROM lower($7) \
+                   AND CASE WHEN $10 THEN lower(r.server_name) = lower($7) \
+                            ELSE r.server_id IS NOT DISTINCT FROM $6 END \
                    AND r.risk_max IS NOT DISTINCT FROM $8 AND ",
                 $more,
                 " ORDER BY r.id DESC LIMIT 1"
@@ -773,6 +799,7 @@ async fn open(
             .bind(&it.server_name)
             .bind(it.risk.map(RuleRisk::as_str))
             .bind(DENIED_FOR)
+            .bind(it.by_name)
             .fetch_optional(&mut *c)
             .await?;
         match found {
@@ -978,8 +1005,12 @@ async fn check_server(
     extends: Option<Uuid>,
 ) -> Result<Checked, ApiError> {
     check_minutes(minutes, longest(needs_code(false, Some(risk))))?;
-    let id = match &named {
-        Named::Id(id) => Some(*id),
+    let mut it = Checked {
+        risk: Some(risk),
+        ..Checked::default()
+    };
+    let id = match named {
+        Named::Id(id) => Some(id),
         Named::Name(name) => {
             let fits = !name.trim().is_empty()
                 && name.chars().count() <= 100
@@ -989,17 +1020,14 @@ async fn check_server(
                     "`mcp_server` is the server's name, 1 to 100 characters",
                 ));
             }
-            mcp_servers::server_named(c, name.trim()).await?
+            let name = name.trim().to_owned();
+            let id = mcp_servers::server_named(c, &name).await?;
+            it.server_name = Some(name);
+            it.by_name = true;
+            id
         }
-    };
-    let mut it = Checked {
-        risk: Some(risk),
-        ..Checked::default()
     };
     let Some(id) = id else {
-        if let Named::Name(name) = named {
-            it.server_name = Some(name.trim().to_owned());
-        }
         return Ok(it);
     };
     let server = mcp_servers::load_server(c, id, false).await?;
@@ -1030,7 +1058,7 @@ async fn check_server(
         }
     }
     it.server_id = Some(id);
-    it.server_name = Some(server.display_name);
+    it.server_name.get_or_insert(server.display_name);
     Ok(it)
 }
 
@@ -1657,7 +1685,7 @@ fn answered() -> ApiError {
     operation_id = "send_access_request",
     tag = "access requests",
     summary = "Send your agent's request to whoever may give the access",
-    description = "For the user whose agent asked, when they do not have the access themselves. The access, if approved, is that agent's alone. `409` when they have it: they approve it themselves.",
+    description = "For the user whose agent asked, when they do not have the access themselves. The access, if approved, is that agent's alone. `409` when they have it (they approve it themselves), and when a yes would give nothing.",
     params(("request_id" = Uuid, Path, description = "Request id")),
     responses(
         (status = 200, description = "Sent", body = AccessRequest),
@@ -1682,9 +1710,11 @@ pub async fn send(
                     return Err(answered());
                 }
                 if !r.can_send {
-                    return Err(ApiError::conflict(
-                        "You have this access yourself, so you can approve it for your agent.",
-                    ));
+                    return Err(nothing_to_give(&r).unwrap_or_else(|| {
+                        ApiError::conflict(
+                            "You have this access yourself, so you can approve it for your agent.",
+                        )
+                    }));
                 }
                 sql::query(
                     "UPDATE access_requests SET state = 'open', sent_at = now(), closes_at = now() + $2::interval \
@@ -1810,19 +1840,28 @@ pub async fn decide(
     Ok(Json(request))
 }
 
+/// Why nobody can say yes to it now, when that is so: there is no such MCP server, or nothing to open on it.
+fn nothing_to_give(r: &AccessRequest) -> Option<ApiError> {
+    let server = r.server.as_ref()?;
+    if server.id.is_none() {
+        return Some(ApiError::conflict(
+            "This workspace has no MCP server with that name, so there is nothing to give access to.",
+        ));
+    }
+    (server.opens == Some(0)).then(|| {
+        ApiError::conflict(
+            "A yes would open no more tools: they are open already, or a rule keeps them closed, or nobody has \
+             reviewed them yet.",
+        )
+    })
+}
+
 fn may_not_approve(me: &Me, r: &AccessRequest) -> ApiError {
-    if let Some(server) = &r.server {
-        if server.id.is_none() {
-            return ApiError::conflict(
-                "This workspace has no MCP server with that name, so there is nothing to give access to.",
-            );
-        }
-        if server.opens == Some(0) {
-            return ApiError::conflict(
-                "A yes would open no more tools: they are open already, or a rule keeps them closed, or nobody has \
-                 reviewed them yet.",
-            );
-        }
+    if let Some(why) = nothing_to_give(r) {
+        return why;
+    }
+    if r.can_deny && r.server.is_some() && me.caller.user != r.user_key {
+        return mcp_servers::not_for_yourself();
     }
     if me.caller.user.is_none() || me.caller.user != r.user_key {
         return ApiError::forbidden();

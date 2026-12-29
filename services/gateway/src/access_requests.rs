@@ -105,7 +105,10 @@ impl ControlPlane {
                     closes_at: kept.closes_at,
                 })
             }
-            404 => Some(Asked::NotFound),
+            // The API says so in words. A bare 404 is an API of an older version, which has no such path.
+            404 if serde_json::from_slice::<Problem>(&resp).is_ok_and(|p| p.detail.is_some()) => {
+                Some(Asked::NotFound)
+            }
             400 | 409 | 422 | 429 => Some(Asked::Refused {
                 status,
                 why: serde_json::from_slice::<Problem>(&resp)
@@ -292,6 +295,8 @@ mod tests {
                 None,
             ),
             (404, json!({"detail": "no"}), Some(Asked::NotFound)),
+            // An API of an older version, without the path.
+            (404, json!({"title": "Not found"}), None),
             (
                 409,
                 json!({"detail": "This agent has this access already."}),

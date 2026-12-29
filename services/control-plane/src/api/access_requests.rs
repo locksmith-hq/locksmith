@@ -1120,7 +1120,15 @@ pub async fn agent_asks(
                 })
             })
         })
-        .await?;
+        .await
+        .map_err(|e: ApiError| match e.kind {
+            // In words: the gateway tells this answer from that of an API that has no such path.
+            Problem::NotFound => ApiError::new(
+                Problem::NotFound,
+                "Nothing like that is there for this agent to ask for.",
+            ),
+            _ => e,
+        })?;
     tracing::info!(agent_id = %input.agent_id, "access request opened by an agent");
     Ok(Json(asked))
 }

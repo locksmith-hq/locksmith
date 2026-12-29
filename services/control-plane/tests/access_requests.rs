@@ -620,7 +620,9 @@ async fn what_the_asker_does_not_see_is_the_same_as_what_is_not_there() {
     let agent = s.w.pg.make(s.org).await.user_agent("noras", noras).await;
     for key in [s.dev_key, missing] {
         let ask = json!({ "secret_ids": [key], "minutes": 60, "reason": "x" });
-        s.agent_asks(agent, ask).await.expect(StatusCode::NOT_FOUND);
+        let r = s.agent_asks(agent, ask).await.expect(StatusCode::NOT_FOUND);
+        // In words, which an API without this path does not give.
+        assert!(detail(&r).starts_with("Nothing like that"));
     }
 }
 

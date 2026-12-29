@@ -114,6 +114,7 @@ agents.manage (Grantable)
   route delete_workload_identity
   route set_agent_sign_in
   check agent_rights.rs 5
+  check api/access_requests.rs 1
   check api/agent_sign_in.rs 1
   check api/mcp_servers.rs 2
   check api/workload_identities.rs 2

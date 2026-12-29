@@ -123,6 +123,17 @@ afterEach(async () => {
   clearMocks();
 });
 
+test.each(PAGES.filter((p) => p.id !== "settings").map((p) => p.name))(
+  "%s covers only its own part of the window while it loads",
+  async (name) => {
+    mockApp((command) => (command === "session" ? session : new Promise(() => {})));
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name }));
+    expect(screen.getByRole("heading", { level: 1, name })).toBeVisible();
+    expect(document.querySelector(".ls-loader-fill")).toBeNull();
+  },
+);
+
 test("signs in to Locksmith Cloud with one click, and opens the first workspace by itself", async () => {
   session = OUT;
   render(<App />);

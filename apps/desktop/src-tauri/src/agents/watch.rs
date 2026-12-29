@@ -123,6 +123,10 @@ impl Watch {
         let kept = self.data.join("bin");
         if !self.compared || !programs::there(&kept) {
             self.compared = programs::keep(self.shipped.as_deref()?, &kept);
+            // So that the hooks know when the app is removed.
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = ls_agents::leave::stays(&kept, &exe);
+            }
         }
         let [smith, mcp] = programs::paths(&kept);
         Programs::new(&smith, &mcp).ok()

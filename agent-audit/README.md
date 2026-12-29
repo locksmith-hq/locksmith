@@ -31,7 +31,7 @@ The always-on recorder is a service of the system (systemd, launchd, the service
 again by itself, within seconds, when somebody kills it.
 
 An app can ship this program and turn it on with one question for the administrator's password: `setup URL --token-from
-FILE` connects and installs, `install --disconnect` installs without a server. `update` replaces the installed program and keeps its settings. On macOS `status` also says
+FILE` connects and installs, `install --disconnect` installs without a server. `update` replaces the installed program and keeps its settings. One that the desktop app installed on macOS leaves 2 minutes after that app was removed, unless an agent removed it or nobody recorded who did. On macOS `status` also says
 when Full Disk Access is missing (`"state": "needs_access"`); launchd starts it again every few seconds, so recording
 begins by itself once it is allowed. There the program is inside a small app,
 `/Library/PrivilegedHelperTools/Locksmith.app`, so that System Settings shows Locksmith and its icon; `update` moves a

@@ -463,6 +463,8 @@ fn install_with(place: &crate::place::Place, options: &[String]) -> Result<(), F
         let _ = call(l);
     }
     put_here(&std::env::current_exe()?)?;
+    #[cfg(target_os = "macos")]
+    crate::leave::came_with(&std::env::current_exe()?);
     let sends = crate::send::Server::read(&place.recordings()).is_some();
     std::fs::write(
         &p.file,
@@ -548,6 +550,8 @@ pub fn update(more: &dyn Beside) -> Result<(), Fail> {
         let _ = call(l);
     }
     put_here(&std::env::current_exe()?)?;
+    #[cfg(target_os = "macos")]
+    crate::leave::came_with(&std::env::current_exe()?);
     let was = std::fs::read_to_string(&p.file)?;
     let now = with_runtime(&moved(&was, &program(HERE)));
     if now != was {

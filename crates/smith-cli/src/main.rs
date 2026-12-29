@@ -130,6 +130,14 @@ enum Cmd {
     },
     /// Agent hook entry point: `smith hook <agent> <event>` reads the hook JSON on stdin.
     Hook { agent: String, event: String },
+    /// Takes what the desktop app set up out of this user's account. Run by what removes the app.
+    #[cfg(unix)]
+    #[command(hide = true)]
+    AppRemoved {
+        /// Asks the user first.
+        #[arg(long)]
+        ask: bool,
+    },
     /// Scan files for vault secrets and well-known key formats (names only, never values).
     Scan(scan_cmd::ScanArgs),
     /// Route Git for private hosts through Locksmith, so agents never hold a Git token.
@@ -349,7 +357,17 @@ fn run(cli: Cli) -> Result<ExitCode, Fail> {
         Some(Cmd::Mcp {
             cmd: McpCmd::Bridge { name },
         }) => mcp_bridge::run(&name),
-        Some(Cmd::Hook { agent, event }) => hook_cmd::run(&agent, &event),
+        Some(Cmd::Hook { agent, event }) => {
+            let done = hook_cmd::run(&agent, &event);
+            #[cfg(target_os = "macos")]
+            hook_cmd::ask_when_app_is_gone();
+            done
+        }
+        #[cfg(unix)]
+        Some(Cmd::AppRemoved { ask }) => {
+            hook_cmd::app_removed(ask);
+            Ok(ExitCode::Ok)
+        }
         Some(Cmd::Scan(a)) => scan_cmd::run(&ro, a),
         Some(Cmd::Git { cmd }) => git_cmd::run(cli.json, cmd),
         Some(Cmd::Gh(a)) => git_cmd::gh(a),

@@ -316,8 +316,10 @@
 /* Timeline: a rail of key-tag nodes. Each entry sets the colours of its node (--node-*) and of the rail below it
    (--rail); tones and agents tint the node, a plan's states fill the rail up to the entry in progress. */
 .ls-timeline { --tl-node: 24px; margin: 0; padding: 0; list-style: none; }
-.ls-timeline-order { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; font-size: var(--font-size-sm); line-height: 20px; color: var(--muted-foreground); }
-.ls-timeline-order svg { flex: none; width: 14px; height: 14px; }
+/* Newest first: the rail goes on above the first node and ends in the arrow: it starts where the arrow's shaft stops. */
+.ls-timeline-order { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; column-gap: 14px; margin: 0; padding-bottom: 18px; font-size: var(--font-size-sm); line-height: 20px; color: var(--muted-foreground); }
+.ls-timeline-order svg { justify-self: center; width: 20px; height: 20px; stroke-width: 2.4; color: var(--input); }
+.ls-timeline-order::after { content: ""; position: absolute; left: 11px; top: 16px; bottom: 4px; width: 2px; border-radius: 0 0 1px 1px; background: var(--input); }
 .ls-timeline-item { --lamp: var(--muted-foreground); --node-bg: var(--card); --node-border: var(--input); --node-fg: var(--muted-foreground); --rail: var(--input); position: relative; display: grid; grid-template-columns: var(--tl-node) minmax(0, 1fr); column-gap: 14px; padding-bottom: 22px; font-size: var(--font-size-sm); }
 .ls-timeline-item:last-child { padding-bottom: 0; }
 .ls-timeline-item:not(:last-child)::after { content: ""; position: absolute; left: calc(var(--tl-node) / 2 - 1px); top: calc(var(--tl-node) + 4px); bottom: 4px; width: 2px; border-radius: 1px; background: var(--rail); }

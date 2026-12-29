@@ -17,8 +17,8 @@ export interface TimelineProps extends Omit<ComponentProps<"ol">, "children"> {
    */
   reveal?: boolean;
   /**
-   * Says "Newest first" above the entries, with an arrow up: new ones come in at the top. For a log, whose `items` or
-   * `children` you pass in that order; not for a plan, nor under a `TimelineSubject`, whose rail it would cut.
+   * The rail runs on above the entries into an arrow up, "Newest first": new ones come in at the top. For a log, whose `items` or
+   * `children` you pass in that order; not for a plan, nor under a `TimelineSubject`, whose own rail is there.
    * @default false
    */
   newestFirst?: boolean;

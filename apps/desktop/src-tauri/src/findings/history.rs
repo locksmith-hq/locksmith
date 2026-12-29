@@ -109,12 +109,12 @@ impl History {
                 changed = true;
                 // It is back, so it is not resolved.
                 let back = |e: &Entry| e.path == path && e.resolved.is_some() && e.is == is;
-                let had = self.kept.value.iter().find(|e| back(e)).map(|e| e.page);
-                self.kept.value.retain(|e| !back(e));
-                let page = had.unwrap_or_else(|| {
+                let page = if let Some(i) = self.kept.value.iter().position(back) {
+                    self.kept.value.remove(i).page
+                } else {
                     self.last_page += 1;
                     self.last_page
-                });
+                };
                 self.kept.value.push(Entry {
                     page,
                     path: path.to_owned(),

@@ -884,6 +884,24 @@ fn a_finding_keeps_its_page_when_it_is_resolved_and_when_it_is_back() {
     let mut back = open(&s);
     back.sort_unstable();
     assert_eq!((back, gone(&s)), (vec![first, second], vec![]));
+    // Two of one name that go together come back as the two they were, one after the other too.
+    let both = format!("KEY={one}\nKEY={two}\n");
+    for (text, left) in [
+        ("", 0),
+        (both.as_str(), 2),
+        ("", 0),
+        (&format!("KEY={one}\n"), 1),
+        (&both, 2),
+    ] {
+        wait();
+        home.write(file, text);
+        s.round(&home.0);
+        assert_eq!((open(&s).len(), gone(&s).len()), (left, 2 - left));
+        let mut all = [open(&s), gone(&s)].concat();
+        all.sort_unstable();
+        assert_eq!(all, [first, second]);
+    }
+    let second = open(&s)[1];
     // Another key in its place has its page and not its number, so what was asked for the old one is not done to it.
     let id = s.findings[1].id;
     wait();

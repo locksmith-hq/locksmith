@@ -59,6 +59,7 @@ let recordings: Array<typeof complete & { secret_others?: Others[]; calls?: numb
 /** Each recording's body, split into the pages the server would send; the default is one page. */
 let bodies: Record<string, string[]>;
 let listFails: boolean;
+let olderFails: boolean;
 let here: Here | null;
 /** How the files an agent was blocked from are now, by path. */
 let states: Record<string, FileState>;
@@ -85,6 +86,7 @@ beforeEach(() => {
   recordings = [complete, changed];
   bodies = {};
   listFails = false;
+  olderFails = false;
   here = null;
   states = {};
   findings = undefined;
@@ -104,6 +106,7 @@ beforeEach(() => {
       if (listFails) throw new Error("the recorder is unreachable");
       const { before: last, looking } = args as { before?: { id: string }; looking?: Record<string, string> };
       const before = last?.id;
+      if (before && olderFails) throw new Error("the recorder is unreachable");
       free.push((args as { free: boolean }).free);
       news.push((args as { local: boolean }).local);
       if (before) asked.push(before);
@@ -1044,9 +1047,27 @@ test("another page leads to one recording, also when it is far down the list", a
   expect(await screen.findByRole("heading", { level: 2, name: "p230" })).toBeVisible();
   expect(asked).toEqual(["rec_199"]);
   unmount();
+  olderFails = true;
+  const again = render(<Page go={() => {}} item="rec_230" />);
+  expect(await screen.findByText("That recording could not be loaded.")).toBeVisible();
+  olderFails = false;
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "p230" })).toBeVisible();
+  again.unmount();
   render(<Page go={() => {}} item="rec_gone" />);
   expect(await screen.findByText("That recording is no longer on this computer.")).toBeVisible();
   expect(screen.getByRole("heading", { level: 2, name: "p0" })).toBeVisible();
+});
+
+test("a recording that began since the last visit is opened too", async () => {
+  recordings = [complete];
+  const { unmount } = render(<Page go={() => {}} />);
+  await cards();
+  unmount();
+  recordings = [{ ...complete, id: "rec_new", folder: "/home/dana/new" }, complete];
+  render(<Page go={() => {}} item="rec_new" />);
+  expect(await screen.findByRole("heading", { level: 2, name: "new" })).toBeVisible();
+  expect(screen.queryByText("That recording is no longer on this computer.")).toBeNull();
 });
 
 test("a recording without secrets has no such section", async () => {

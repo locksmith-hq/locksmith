@@ -1,14 +1,13 @@
 import { useEffect, useId, useState } from "react";
 import { KeyRound } from "lucide-react";
-import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Input } from "@locksmith-hq/ui/input";
-import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@locksmith-hq/ui/item";
+import { Item, ItemContent, ItemMedia, ItemTitle } from "@locksmith-hq/ui/item";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@locksmith-hq/ui/select";
 import { useRead } from "../../lib/read";
-import { asksIn, readEnvironments, readReach, type Environment, type Reach, type Use } from "./reads";
+import { readEnvironments, readNames, type Environment, type Secret } from "./reads";
 
 export const useCount = (): number | undefined => undefined;
 
@@ -18,20 +17,15 @@ const Failed = ({ error }: { error: string }) => (
   </Alert>
 );
 
-const said = (uses: Use[], environmentAsks: boolean) =>
-  uses.length
-    ? uses.map((u) => (u.asks || environmentAsks ? `${u.agent} (asks first for some calls)` : u.agent)).join(", ")
-    : "None of your agents";
-
 const ALL = "all";
 
-function List(p: { environments: Environment[]; one: boolean; reach: Reach; search: string }) {
-  const { environments, one, reach, search } = p;
+function List(p: { environments: Environment[]; one: boolean; all: Secret[]; search: string }) {
+  const { environments, one, all, search } = p;
   const wanted = search.trim().toUpperCase();
   const groups = environments
     .map((e) => ({
       environment: e,
-      secrets: reach.secrets
+      secrets: all
         .filter((s) => s.environment_id === e.id && s.name.toUpperCase().includes(wanted))
         .sort((a, b) => a.name.localeCompare(b.name)),
     }))
@@ -56,13 +50,7 @@ function List(p: { environments: Environment[]; one: boolean; reach: Reach; sear
               </ItemMedia>
               <ItemContent>
                 <ItemTitle className="font-mono">{s.name}</ItemTitle>
-                <ItemDescription>{said(reach.uses.get(s.id) ?? [], asksIn(environment))}</ItemDescription>
               </ItemContent>
-              <span className="flex gap-1" aria-hidden>
-                {(reach.uses.get(s.id) ?? []).slice(0, 4).map((u) => (
-                  <AgentLogo key={u.agent} name={u.agent} />
-                ))}
-              </span>
             </Item>
           </li>
         ))}
@@ -95,7 +83,7 @@ function Pick(p: {
 
 export function Page() {
   const id = useId();
-  const { data, error } = useRead(readReach, ["access"]);
+  const { data, error } = useRead(readNames, ["access"]);
   const [picked, setPicked] = useState("");
   const [environment, setEnvironment] = useState(ALL);
   const [search, setSearch] = useState("");
@@ -145,13 +133,13 @@ export function Page() {
             />
           </div>
           {environments ? (
-            <List environments={only ? [only] : environments} one={!!only} reach={data} search={search} />
+            <List environments={only ? [only] : environments} one={!!only} all={data.secrets} search={search} />
           ) : (
             !inside.error && <Loader />
           )}
         </>
       ) : (
-        <EmptyState title="No secrets yet">The secrets your agents may use show here, by name.</EmptyState>
+        <EmptyState title="No secrets yet">The secrets of this workspace show here, by name.</EmptyState>
       )}
     </>
   );

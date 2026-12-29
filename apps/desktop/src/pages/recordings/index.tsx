@@ -952,6 +952,7 @@ function useRecordings(query: Query) {
     askedIn(query) ? undefined : "recordings",
   );
   usePlan(again);
+  const remembered = useRef(got);
   const [older, setOlder] = useState<{ key: string; rows: Recording[]; end: boolean }>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState("");
@@ -1003,6 +1004,8 @@ function useRecordings(query: Query) {
     again,
     /** Whether what is shown answers what is asked now. */
     fresh: got?.key === key,
+    /** Whether it was read on this visit, not only remembered from the last one. */
+    current: got !== remembered.current,
     // A full answer can have more behind it.
     more: !!got && !mine?.end && (!!mine || got.rows.length >= LISTED),
     loading,
@@ -1092,7 +1095,7 @@ export function Page({ go, item }: { go: (page: string) => void; item?: string }
   const plan = useRead(entitled, [], PLAN_NOW);
   const here = useHere();
   const query = useMemo(() => ({ words, picks }), [words, picks]);
-  const { data: all, known, error, again, fresh, more, loading, failed, loadMore } = useRecordings(query);
+  const { data: all, known, error, again, fresh, current, more, loading, failed, loadMore } = useRecordings(query);
   // The server tells which have to do with secrets, not what became of them.
   const found = useMemo(
     () => all && conversationsOf(all).filter((r) => !picks.secrets?.length || isAmong(r, picks.secrets)),
@@ -1118,7 +1121,7 @@ export function Page({ go, item }: { go: (page: string) => void; item?: string }
   if (fresh) first.current.key = open?.key;
   // It may be on an older page of the list, so those are read until it is there.
   const [goal, setGoal] = useState(item);
-  const [missing, setMissing] = useState(false);
+  const [lost, setLost] = useState<"gone" | "failed">();
   useEffect(() => {
     if (!goal || !data) return;
     const at = data.findIndex((r) => r.runs.some((p) => p.id === goal || p.conversation?.body === goal));
@@ -1126,15 +1129,18 @@ export function Page({ go, item }: { go: (page: string) => void; item?: string }
       setPicked(data[at]!.key);
       setMost((n) => Math.max(n, at + 1));
       setGoal(undefined);
-    } else if (error || failed) setGoal(undefined);
-    else if (fresh && !loading) {
+    } else if (failed) {
+      setLost("failed");
+      setGoal(undefined);
+    } else if (error) setGoal(undefined);
+    else if (fresh && current && !loading) {
       if (more) void loadMore();
       else {
-        setMissing(true);
+        setLost("gone");
         setGoal(undefined);
       }
     }
-  }, [goal, data, error, failed, fresh, loading, more, loadMore]);
+  }, [goal, data, error, failed, fresh, current, loading, more, loadMore]);
   useEffect(() => {
     if (open && !goal) see(open);
   }, [open, goal]);
@@ -1226,9 +1232,25 @@ export function Page({ go, item }: { go: (page: string) => void; item?: string }
       {error && <Failed error={error} />}
       <ThisComputer here={here} free={free} onChange={again} />
       {bar}
-      {missing && !picked && (
+      {lost && !picked && (
         <Alert className="mb-4">
-          <AlertDescription>That recording is no longer on this computer.</AlertDescription>
+          <AlertDescription>
+            {lost === "gone" ? "That recording is no longer on this computer." : "That recording could not be loaded."}
+            {lost === "failed" && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setLost(undefined);
+                  setGoal(item);
+                  void loadMore();
+                }}
+              >
+                Try again
+              </Button>
+            )}
+          </AlertDescription>
         </Alert>
       )}
       {searching && (

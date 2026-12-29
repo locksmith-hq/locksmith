@@ -216,7 +216,7 @@ pub fn for_each_person(program: &Path) {
 }
 
 #[cfg(target_os = "macos")]
-fn people() -> Vec<(u32, u32, PathBuf)> {
+pub fn people() -> Vec<(u32, u32, PathBuf)> {
     use std::os::unix::fs::MetadataExt;
     let homes = std::fs::read_dir("/Users").into_iter().flatten().flatten();
     homes

@@ -12,6 +12,7 @@
       "deb": {
         "section": "utils",
         "postInstallScript": "src/recordings/after-install.sh",
+        "preRemoveScript": "src/recordings/before-remove.sh",
         "depends": ["pkexec | policykit-1"],
         "files": {
           "/usr/share/polkit-1/actions/dev.locksmith.desktop.policy": "src/presence/dev.locksmith.desktop.policy",
@@ -20,6 +21,7 @@
       },
       "rpm": {
         "postInstallScript": "src/recordings/after-install.sh",
+        "preRemoveScript": "src/recordings/before-remove.sh",
         "depends": ["/usr/bin/pkexec"],
         "files": {
           "/usr/share/polkit-1/actions/dev.locksmith.desktop.policy": "src/presence/dev.locksmith.desktop.policy",

@@ -157,7 +157,12 @@ export function AccessRequests({
   }, [read]);
   useLive("approvals", () => {
     read().then(
-      (r) => current.current === read && setRows(r),
+      (r) => {
+        if (current.current !== read) return;
+        // A first try that failed is over: its message goes with it.
+        setError(null);
+        setRows(r);
+      },
       () => {},
     );
   });
@@ -169,7 +174,8 @@ export function AccessRequests({
     if (!id) return;
     send((r) => r.getAccessRequest(id)).then(
       (r) => r && (r.can_approve ? setDoing({ what: "approve", r }) : setOpen(r)),
-      () => warn("That request isn't in this workspace, or isn't yours to see."),
+      (e: Error & { status?: number }) =>
+        warn(e.status === 404 ? "That request isn't in this workspace, or isn't yours to see." : e.message),
     );
   }, []);
 
@@ -636,7 +642,7 @@ function MoreTime({
   return (
     <Modal onClose={onClose} unsaved={reason.trim() !== ""} label="Ask for more time">
       <form className="contents" onSubmit={go} aria-label="Ask for more time">
-        <ModalHeader>
+        <ModalHeader icon={mark(r)} iconTone="plain">
           <ModalTitle>Ask for more time</ModalTitle>
           <ModalDescription>
             Someone approves it, as before. What you have now ends when it was going to.

@@ -155,9 +155,14 @@ test("a link opens the request it names: to answer, to read, or to say it is not
   const second = show([], { focus: mine.id });
   expect(await screen.findByRole("button", { name: "End access now" })).toBeVisible();
   second.unmount();
-  api.getAccessRequest.mockRejectedValueOnce(new Error("404"));
-  show([], { focus: "acr_other" });
-  await waitFor(() => expect(warned).toHaveBeenCalledWith(expect.stringMatching(/isn't in this workspace/)));
+  api.getAccessRequest.mockRejectedValueOnce(Object.assign(new Error("Resource not found"), { status: 404 }));
+  const third = show([], { focus: "acr_other" });
+  await waitFor(() => expect(warned).toHaveBeenLastCalledWith(expect.stringMatching(/isn't in this workspace/)));
+  third.unmount();
+  // Any other failure says what it is, so nobody takes the request for gone.
+  api.getAccessRequest.mockRejectedValueOnce(new Error("The server could not be reached."));
+  show([], { focus: dana.id });
+  await waitFor(() => expect(warned).toHaveBeenLastCalledWith("The server could not be reached."));
 });
 
 test("the list filters by whose it is and by state, and follows changes", async () => {
@@ -176,9 +181,14 @@ test("the list filters by whose it is and by state, and follows changes", async 
   await waitFor(() => expect(load.mock.calls.length).toBe(calls + 1));
 });
 
-test("a list that cannot be read says why", async () => {
-  show([], { load: async () => Promise.reject(new Error("The server is busy.")) });
+test("a list that cannot be read says why, until it can", async () => {
+  const load = vi.fn(async () => [dana]);
+  load.mockRejectedValueOnce(new Error("The server is busy."));
+  show([], { load });
   expect(await screen.findByRole("alert")).toHaveTextContent("The server is busy.");
+  act(() => refreshNow());
+  expect(await screen.findByRole("listitem")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("asking: chosen secrets, a length production allows, and a reason", async () => {

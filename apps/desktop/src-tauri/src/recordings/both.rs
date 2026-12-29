@@ -21,14 +21,48 @@ const MOST_KEPT: usize = 20;
 /// One page of the server's list, the newest or the one before a recording.
 pub type Server = Arc<dyn Fn(Option<&str>) -> Result<Vec<Value>> + Send + Sync>;
 
-/// What the server said of one list.
-#[derive(Default)]
+/// What the server said of one list: its newest rows, without a gap.
+#[derive(Clone, Default)]
 struct Said {
     rows: Option<Vec<Value>>,
-    /// Whether `rows` go on to what is not on this computer, or to the end.
-    deep: bool,
+    /// Whether there is nothing after `rows`.
+    end: bool,
+    /// When it was asked for its newest last, and whether it did not answer.
     asked: Option<Instant>,
+    failed: bool,
     busy: bool,
+}
+
+impl Said {
+    fn rows(&self) -> &[Value] {
+        self.rows.as_deref().unwrap_or_default()
+    }
+
+    /// Whether it says which of `mine` were changed. Without that, a changed one would be shown as if nothing happened to
+    /// it.
+    fn reaches(&self, mine: &[Value]) -> bool {
+        let Some(rows) = &self.rows else { return false };
+        let last = rows.last().map_or("", |r| text(r, "name"));
+        // The last recording may have more rows than there was room for.
+        let known = |m: &Value| text(m, "name") > last || rows.iter().any(|t| same(t, m));
+        self.end || mine.iter().all(known)
+    }
+
+    /// The same, and what comes after them when they are the last ones here.
+    fn covers(&self, mine: &[Value], names: &HashSet<String>) -> bool {
+        let gone = |r: &&Value| !names.contains(text(r, "name"));
+        self.reaches(mine)
+            && (self.end || full(mine) || self.rows().iter().filter(gone).count() >= LISTED)
+    }
+
+    /// Asks for the next page.
+    fn go_on(&mut self, server: &Server) -> Result<()> {
+        let rows = self.rows.get_or_insert_default();
+        let page = server(rows.last().map(|r| text(r, "id")))?;
+        self.end = !full(&page);
+        rows.extend(page);
+        Ok(())
+    }
 }
 
 /// What the server said, until another user signs in.
@@ -39,24 +73,41 @@ impl Memory {
     fn all(&self) -> MutexGuard<'_, HashMap<String, Said>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Changes what is known of one list. The others make room for a new one.
+    fn of<T>(&self, key: &str, change: impl FnOnce(&mut Said) -> T) -> T {
+        let mut all = self.all();
+        if all.len() >= MOST_KEPT && !all.contains_key(key) {
+            all.retain(|_, s| s.busy);
+        }
+        change(all.entry(key.to_owned()).or_default())
+    }
 }
 
 pub struct Wanted<'a> {
     /// Names the list: the computer and what is searched for.
     pub key: String,
     pub before: Option<&'a str>,
+    /// The file of `before`: one that was changed here is listed as the server's, and what comes after it is here still.
+    pub before_name: Option<&'a str>,
     /// Set for a computer that is no longer connected to this workspace: what was recorded here since then is not of it,
     /// so only what is older than this, and what the server has too.
     pub only_until: Option<&'a str>,
     /// Only the recorder had news.
     pub local: bool,
     /// Only the runs of this conversation, for one who opens it. `key` names the whole list then: what the server said of
-    /// that is enough, and it is asked only when nothing of the conversation is here.
+    /// that is used when it says enough of these runs.
     pub conversation: Option<&'a str>,
+    /// The row that is opened. It is always in the answer when somebody still has it.
+    pub opened: Option<&'a str>,
 }
 
 fn text<'a>(row: &'a Value, field: &str) -> &'a str {
     row[field].as_str().unwrap_or_default()
+}
+/// Whether both are what one recording has of one conversation.
+fn same(a: &Value, b: &Value) -> bool {
+    text(a, "name") == text(b, "name") && a["conversation"]["body"] == b["conversation"]["body"]
 }
 fn changed(row: &Value) -> bool {
     !row["changed_at"].is_null()
@@ -75,73 +126,116 @@ pub fn list(
     server: &Server,
     news: impl FnOnce() + Send + 'static,
 ) -> Result<Vec<Value>> {
-    // One that was changed here is listed as the server's, and what comes after it is here all the same.
-    let named = w.before.filter(|b| !local::is_here(b)).and_then(|b| {
-        let all = memory.all();
-        let rows = all.get(&w.key)?.rows.as_ref()?;
-        let row = rows.iter().find(|r| text(r, "id") == b)?;
-        let name = text(row, "name");
-        names.contains(name).then(|| id_of(name).to_owned())
-    });
-    let before = named.as_deref().or(w.before);
+    let named = w.before_name.filter(|n| names.contains(*n)).map(id_of);
+    let before = named.or(w.before);
     if let Some(before) = before.filter(|b| !local::is_here(b)) {
         return older(before, &names, server);
     }
-    let mut mine = match here(before) {
-        Ok(rows) => rows,
-        Err(e) if before.is_some() => return Err(e),
+    let mine = |theirs: &[Value]| match allowed(w, before, &here, theirs) {
         // The server's are shown also when these cannot be read.
-        Err(_) => vec![],
+        Err(_) if before.is_none() => Ok(vec![]),
+        rows => rows,
     };
-    let deep = !full(&mine);
-    let said = memory.all().get(&w.key).and_then(|s| {
-        let good = s.deep || !deep;
-        s.rows.clone().filter(|_| good)
+    let known = memory.all().get(&w.key).cloned().unwrap_or_default();
+    let rows = mine(known.rows())?;
+    if let Some(talk) = w.conversation {
+        return runs(w, talk, known, rows, mine, &names, server);
+    }
+    // There is something to show meanwhile.
+    if before.is_none() && (known.rows.is_some() || !rows.is_empty()) {
+        later(memory, w, rows.clone(), names.clone(), server, news);
+        return Ok(joined(rows, known.rows(), &names));
+    }
+    let (rows, said) = asked(known.clone(), rows, mine, &names, server)?;
+    memory.of(&w.key, |s| {
+        if known.rows.is_none() {
+            s.asked = Some(Instant::now());
+        }
+        s.failed = false;
+        (s.rows, s.end) = (said.rows.clone(), said.end);
     });
-    let allowed = |r: &Value, theirs: &[Value]| {
-        let name = text(r, "name");
-        w.only_until.is_none_or(|until| text(r, "id") < until)
-            || theirs.iter().any(|t| text(t, "name") == name)
+    Ok(joined(rows, said.rows(), &names))
+}
+
+/// All runs of one conversation.
+fn runs(
+    w: &Wanted,
+    talk: &str,
+    mut known: Said,
+    mut rows: Vec<Value>,
+    mine: impl Fn(&[Value]) -> Result<Vec<Value>>,
+    names: &HashSet<String>,
+    server: &Server,
+) -> Result<Vec<Value>> {
+    let enough = match known.rows {
+        // The list has not heard of the server either.
+        None => w.only_until.is_none(),
+        Some(_) => known.reaches(&rows),
     };
-    let of = |r: &Value| {
-        w.conversation
-            .is_none_or(|c| r["conversation"]["body"] == c)
+    if let Some(all) = &mut known.rows {
+        all.retain(|r| r["conversation"]["body"] == talk);
+    }
+    let there = |rows: &[Value]| {
+        let mut all = rows.iter().chain(known.rows());
+        w.opened.is_none_or(|id| all.any(|r| text(r, "id") == id))
     };
-    let said = match said {
-        None if w.conversation.is_some() && !mine.is_empty() && w.only_until.is_none() => {
-            Some(vec![])
+    let found = there(&rows) && !(rows.is_empty() && known.rows().is_empty());
+    if !(enough && found) {
+        match asked(Said::default(), rows.clone(), mine, names, server) {
+            Ok((all, said)) => (rows, known) = (all, said),
+            // What is known of it can be read without the server.
+            Err(_) if found => {}
+            Err(e) => return Err(e),
         }
-        said => said,
+    }
+    Ok(joined(rows, known.rows(), names))
+}
+
+/// Asks the server on until it says enough of what is here.
+fn asked(
+    mut said: Said,
+    mut rows: Vec<Value>,
+    mine: impl Fn(&[Value]) -> Result<Vec<Value>>,
+    names: &HashSet<String>,
+    server: &Server,
+) -> Result<(Vec<Value>, Said)> {
+    while !said.covers(&rows, names) {
+        said.go_on(server)?;
+        rows = mine(said.rows())?;
+    }
+    Ok((rows, said))
+}
+
+/// One answer of this computer's rows, without those that are not of this workspace.
+fn allowed(
+    w: &Wanted,
+    before: Option<&str>,
+    here: impl Fn(Option<&str>) -> Result<Vec<Value>>,
+    theirs: &[Value],
+) -> Result<Vec<Value>> {
+    let mut rows = here(before)?;
+    let Some(until) = w.only_until else {
+        return Ok(rows);
     };
-    let said = said.map(|rows| rows.into_iter().filter(&of).collect::<Vec<_>>());
-    let nothing = !mine
-        .iter()
-        .any(|r| allowed(r, said.as_deref().unwrap_or_default()));
-    let theirs = match said {
-        Some(rows) if w.conversation.is_some() && !(nothing && rows.is_empty()) => rows,
-        _ if w.conversation.is_some() => ask(server, &names, deep)?,
-        Some(rows) => {
-            later(memory, w, deep, names.clone(), server, news);
-            rows
+    let mut out = vec![];
+    loop {
+        let more = full(&rows);
+        let last = rows.last().map(|r| text(r, "id").to_owned());
+        out.extend(rows.into_iter().filter(|r| {
+            text(r, "id") < until || theirs.iter().any(|t| text(t, "name") == text(r, "name"))
+        }));
+        if !more || full(&out) {
+            return Ok(out);
         }
-        // There is something to show meanwhile.
-        None if before.is_none() && !nothing => {
-            later(memory, w, deep, names.clone(), server, news);
-            vec![]
-        }
-        None => {
-            let rows = ask(server, &names, deep)?;
-            keep(memory, &w.key, rows.clone(), deep);
-            rows
-        }
-    };
-    mine.retain(|r| allowed(r, &theirs));
+        rows = here(last.as_deref())?;
+    }
+}
+
+/// This computer's rows with what the server knows of them, and after the last of them those that only it has.
+fn joined(mut mine: Vec<Value>, theirs: &[Value], names: &HashSet<String>) -> Vec<Value> {
+    let last = !full(&mine);
     for row in &mut mine {
-        let same = |t: &&Value| {
-            text(t, "name") == text(row, "name")
-                && t["conversation"]["body"] == row["conversation"]["body"]
-        };
-        let Some(their) = theirs.iter().find(same) else {
+        let Some(their) = theirs.iter().find(|t| same(t, row)) else {
             continue;
         };
         if changed(their) {
@@ -150,10 +244,10 @@ pub fn list(
             row["cut_at"] = their["cut_at"].clone();
         }
     }
-    if deep {
-        mine.extend(only_there(theirs, &names));
+    if last {
+        mine.extend(only_there(theirs.to_vec(), names));
     }
-    Ok(mine)
+    mine
 }
 
 fn id_of(name: &str) -> &str {
@@ -183,72 +277,49 @@ fn older(before: &str, names: &HashSet<String>, server: &Server) -> Result<Vec<V
     }
 }
 
-/// The server's newest rows. `deep`: until there is a full answer of what is not here, or nothing more.
-fn ask(server: &Server, names: &HashSet<String>, deep: bool) -> Result<Vec<Value>> {
-    let mut rows = server(None)?;
-    let mut more = full(&rows);
-    let away = |rows: &[Value]| {
-        let there = rows.iter().filter(|r| !names.contains(text(r, "name")));
-        there.count()
-    };
-    while deep && more && away(&rows) < LISTED {
-        let last = rows.last().map(|r| text(r, "id").to_owned());
-        let page = server(last.as_deref())?;
-        more = full(&page);
-        rows.extend(page);
-    }
-    Ok(rows)
-}
-
-/// Whether it is another answer than the one before.
-fn keep(memory: &Memory, key: &str, rows: Vec<Value>, deep: bool) -> bool {
-    let mut all = memory.all();
-    if all.len() >= MOST_KEPT && !all.contains_key(key) {
-        all.retain(|_, s| s.busy);
-    }
-    let said = all.entry(key.to_owned()).or_default();
-    let other = said.rows.as_ref() != Some(&rows) || said.deep != deep;
-    *said = Said {
-        rows: Some(rows),
-        deep,
-        asked: Some(Instant::now()),
-        busy: false,
-    };
-    other
-}
-
-/// Asks the server beside what is shown already, unless it was asked a moment ago.
+/// Asks the server beside what is shown already: `mine`. Not again within a moment, unless it did not say enough of these.
 fn later(
     memory: &Arc<Memory>,
     w: &Wanted,
-    deep: bool,
+    mine: Vec<Value>,
     names: HashSet<String>,
     server: &Server,
     news: impl FnOnce() + Send + 'static,
 ) {
-    {
-        let mut all = memory.all();
-        let said = all.entry(w.key.clone()).or_default();
-        let known = said.rows.is_some();
+    let wait = memory.of(&w.key, |said| {
         let fresh = said.asked.is_some_and(|t| t.elapsed() < FRESH);
-        if said.busy || fresh || (w.local && known) || w.before.is_some() {
-            return;
+        let enough = said.covers(&mine, &names) && (fresh || w.local);
+        if said.busy || enough || (said.failed && fresh) {
+            return true;
         }
         said.busy = true;
         said.asked = Some(Instant::now());
+        false
+    });
+    if wait {
+        return;
     }
     let (memory, key, server) = (memory.clone(), w.key.clone(), server.clone());
-    std::thread::spawn(move || match ask(&server, &names, deep) {
-        Ok(rows) => {
-            if keep(&memory, &key, rows, deep) {
-                news();
-            }
-        }
-        // What is here is shown. The next visit tries again.
-        Err(_) => {
-            if let Some(said) = memory.all().get_mut(&key) {
-                said.busy = false;
-            }
+    std::thread::spawn(move || {
+        let now = asked(
+            Said::default(),
+            mine.clone(),
+            |_| Ok(mine.clone()),
+            &names,
+            &server,
+        );
+        let other = memory.of(&key, |said| {
+            said.busy = false;
+            said.failed = now.is_err();
+            // What is here is shown. The next visit tries again.
+            let Ok((_, now)) = now else { return false };
+            // More was known when the user went further back. Its end is asked for again then.
+            let other = said.rows.is_none() || !said.rows().starts_with(now.rows());
+            (said.rows, said.end) = (now.rows, now.end);
+            other
+        });
+        if other {
+            news();
         }
     });
 }
@@ -302,12 +373,20 @@ mod tests {
         /// The list now, and what tells when the server had something else to say.
         fn list(&self, before: Option<&str>, local: bool) -> (Result<Vec<Value>>, Receiver<()>) {
             let (tell, news) = channel();
+            // The window names the file too.
+            let all = self.memory.all().get("rcc_1").cloned();
+            let row = all.and_then(|s| {
+                let of = |r: &&Value| before.is_some_and(|b| text(r, "id") == b);
+                s.rows().iter().find(of).cloned()
+            });
             let w = Wanted {
                 key: "rcc_1".into(),
                 before,
+                before_name: row.as_ref().map(|r| text(r, "name")),
                 only_until: self.until,
                 local,
                 conversation: None,
+                opened: None,
             };
             let here = |before: Option<&str>| {
                 let older = |r: &&Value| before.is_none_or(|b| text(r, "id") < b);
@@ -436,9 +515,11 @@ mod tests {
             let w = Wanted {
                 key: "rcc_1".into(),
                 before: None,
+                before_name: None,
                 only_until: None,
                 local: false,
                 conversation: Some(talk),
+                opened: None,
             };
             let of = |r: &&Value| r["conversation"]["body"] == talk;
             let here = |_: Option<&str>| Ok(both.here.iter().filter(of).cloned().collect());
@@ -465,5 +546,109 @@ mod tests {
         both.until = Some("2026-2");
         both.list(None, false).1.recv_timeout(SOON).unwrap();
         assert_eq!(ids(&both.list(None, true).0.unwrap()), ["2026-2", "2026-1"]);
+    }
+
+    /// `count` recordings, newest first: the server's rows of them, and this computer's.
+    fn many(count: usize) -> (Vec<Value>, Vec<Value>) {
+        let name = |i: usize| format!("2026-{i:04}");
+        let all = || (0..count).rev();
+        let theirs = all().map(|i| row(&format!("rec_{i:04}"), &name(i)));
+        (
+            theirs.collect(),
+            all().map(|i| row(&name(i), &name(i))).collect(),
+        )
+    }
+    fn change(rows: &mut [Value], id: &str) {
+        let row = rows.iter_mut().find(|r| text(r, "id") == id).unwrap();
+        row["changed_at"] = "2026-12-26T11:00:00Z".into();
+    }
+    impl Both {
+        fn runs(&self, talk: &str, opened: &str) -> Result<Vec<Value>> {
+            let w = Wanted {
+                key: "rcc_1".into(),
+                before: None,
+                before_name: None,
+                only_until: None,
+                local: false,
+                conversation: Some(talk),
+                opened: Some(opened),
+            };
+            let of = |r: &&Value| r["conversation"]["body"] == talk;
+            let here = |_: Option<&str>| Ok(self.here.iter().filter(of).cloned().collect());
+            let names = self.here.iter().map(|r| text(r, "name").to_owned());
+            list(&self.memory, &w, here, names.collect(), &self.server, || {})
+        }
+    }
+
+    #[test]
+    fn a_changed_one_among_many_opens_at_the_server() {
+        let (mut theirs, mut here) = many(LISTED + 50);
+        for rows in [&mut theirs, &mut here] {
+            let last = rows.len() - 100;
+            rows[last]["conversation"] = json!({ "body": "a", "count": 1 });
+        }
+        change(&mut theirs, "rec_0099");
+        let both = Both::new(here, Ok(theirs));
+        both.list(None, false).1.recv_timeout(SOON).unwrap();
+        let all = both.list(None, true).0.unwrap();
+        assert!(ids(&all).contains(&"rec_0099"));
+        // Also for one who opened it before the list heard that it was changed.
+        for opened in ["rec_0099", "2026-0099"] {
+            assert_eq!(ids(&both.runs("a", opened).unwrap()), ["rec_0099"]);
+        }
+        assert_eq!(both.times(), 1);
+    }
+
+    #[test]
+    fn what_is_opened_is_in_the_answer_when_only_the_server_has_it() {
+        let said = |mut r: Value| {
+            r["conversation"] = json!({ "body": "a", "count": 1 });
+            r
+        };
+        let (theirs, here) = many(2);
+        let theirs = vec![said(theirs[0].clone()), said(theirs[1].clone())];
+        let both = Both::new(vec![said(here[0].clone())], Ok(theirs));
+        // Nothing is known of the server yet.
+        assert_eq!(ids(&both.runs("a", "2026-0001").unwrap()), ["2026-0001"]);
+        assert_eq!(both.times(), 0);
+        let all = both.runs("a", "rec_0000").unwrap();
+        assert_eq!(ids(&all), ["2026-0001", "rec_0000"]);
+    }
+
+    #[test]
+    fn a_changed_one_further_back_is_never_shown_as_untouched() {
+        let (mut theirs, here) = many(3 * LISTED);
+        change(&mut theirs, "rec_0250");
+        // The last of its page: the next page goes on after it all the same.
+        change(&mut theirs, "rec_0200");
+        let both = Both::new(here, Ok(theirs));
+        both.list(None, false).1.recv_timeout(SOON).unwrap();
+        let second = both.list(Some("2026-0400"), false).0.unwrap();
+        assert_eq!(second.len(), LISTED);
+        assert!(ids(&second).contains(&"rec_0250"));
+        assert_eq!(ids(&second).last(), Some(&"rec_0200"));
+        assert_eq!(both.times(), 2);
+        let third = both.list(Some("rec_0200"), false).0.unwrap();
+        assert_eq!(ids(&third)[0], "2026-0199");
+        assert_eq!(third.len(), LISTED);
+    }
+
+    #[test]
+    fn a_computer_that_left_long_ago_still_shows_what_is_from_before() {
+        let (theirs, here) = many(LISTED + 60);
+        let mut both = Both::new(here, Ok(theirs[LISTED + 10..].to_vec()));
+        both.until = Some("2026-0050");
+        both.list(None, false).1.recv_timeout(SOON).unwrap();
+        let all = both.list(None, true).0.unwrap();
+        assert_eq!((all.len(), ids(&all)[0]), (50, "2026-0049"));
+    }
+
+    #[test]
+    fn only_so_many_searches_are_remembered() {
+        let memory = Memory::default();
+        for i in 0..3 * MOST_KEPT {
+            memory.of(&i.to_string(), |_| ());
+        }
+        assert!(memory.all().len() <= MOST_KEPT);
     }
 }

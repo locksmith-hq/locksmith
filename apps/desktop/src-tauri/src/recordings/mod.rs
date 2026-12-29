@@ -80,19 +80,29 @@ impl Looking {
     }
 }
 
+/// The last row of an answer.
+#[derive(Deserialize)]
+struct Last {
+    id: String,
+    /// Its file.
+    name: String,
+}
+
 /// The recordings of this computer, newest first: those that are on it, and those that only the server still has
 /// ([`both`], `GET /v1/recordings?computer=…`). One answer has a limited count; `before` is the last one of the answer
 /// before. The app is about the computer it runs on whatever the user's role: an owner or admin sees everyone's in the
 /// console. `looking` is what the user searches for; the server checks it.
 ///
 /// `free`: the workspace's plan keeps no recordings, so the server is not asked. Nor is it while this computer is not
-/// connected. `local`: only the recorder here had news.
+/// connected. `local`: only the recorder here had news. `opened`: the row whose
+/// conversation is asked for.
 #[tauri::command]
 async fn recordings_list<R: Runtime>(
     app: AppHandle<R>,
     session: State<'_, Arc<Session>>,
-    before: Option<String>,
+    before: Option<Last>,
     looking: Option<Looking>,
+    opened: Option<String>,
     free: bool,
     local: bool,
 ) -> Result<Value> {
@@ -104,6 +114,7 @@ async fn recordings_list<R: Runtime>(
         let here = |computer: &str, before: Option<&str>| {
             local::list(computer, before, local::LISTED, &looking)
         };
+        let (before, before_name) = before.map(|b| (b.id, b.name)).unzip();
         let before = before.as_deref();
         // It records again, but for this computer only.
         let apart = |off: bool| off && local::sends() == Some(false);
@@ -133,10 +144,12 @@ async fn recordings_list<R: Runtime>(
                 None => format!("{}{query}", this.id),
             },
             before,
+            before_name: before_name.as_deref(),
             // Without the time nothing is known to be from before.
             only_until: this.off.then(|| this.since.as_deref().unwrap_or_default()),
             local,
             conversation: looking.conversation.as_deref(),
+            opened: opened.as_deref(),
         };
         let names = local::names().unwrap_or_default();
         let news = move || {

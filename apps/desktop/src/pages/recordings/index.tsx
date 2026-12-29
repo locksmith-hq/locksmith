@@ -135,15 +135,27 @@ interface Recording extends Part {
 }
 type Talk = Conversation<Recording>;
 
-const recordingsList = async (before?: string, looking?: Record<string, string | undefined>, local = false) => {
+/** `before` is the last one of the answer before, and `opened` the one whose conversation is asked for. */
+const recordingsList = async (
+  before?: Recording,
+  looking?: Record<string, string | undefined>,
+  local = false,
+  opened?: string,
+) => {
   const plan = remembered().get(PLAN_NOW) as boolean | undefined;
   // What is known shows at once. Whoever shows the list also asks for the plan, and hears when it changed (`onPlan`).
   const free = !(plan ?? (await entitled()));
   // The page and the number beside its name hear the same news at the same moment.
-  const key = JSON.stringify([before, looking, free, local]);
+  const key = JSON.stringify([before?.id, looking, free, local, opened]);
   const same = asked.get(key);
   if (same) return same;
-  const answer = call<Recording[]>("plugin:recordings|recordings_list", { before, looking, free, local });
+  const answer = call<Recording[]>("plugin:recordings|recordings_list", {
+    before: before && { id: before.id, name: before.name },
+    looking,
+    opened,
+    free,
+    local,
+  });
   asked.set(key, answer);
   setTimeout(() => asked.delete(key));
   return answer;
@@ -152,10 +164,14 @@ const recordingsList = async (before?: string, looking?: Record<string, string |
 const asked = new Map<string, Promise<Recording[]>>();
 const newestRecordings = (local = false) => recordingsList(undefined, undefined, local);
 /** All runs of a conversation: the list may have only some of them. */
-const allRuns = async (r: Talk) =>
-  r.conversation
-    ? runsOf(await recordingsList(undefined, { conversation: r.conversation.body }), partOf(r.runs[0]!))
-    : r.runs;
+async function allRuns(r: Talk): Promise<Recording[]> {
+  if (!r.conversation) return r.runs;
+  const [newest] = r.runs;
+  const rows = await recordingsList(undefined, { conversation: r.conversation.body }, false, newest!.id);
+  // One that was changed meanwhile is the server's now, under another id.
+  const it = rows.find((p) => p.id === newest!.id) ?? rows.find((p) => p.name === newest!.name);
+  return it ? runsOf(rows, partOf(it)) : r.runs;
+}
 /** One page of a recording's lines, as `GET /v1/recordings/{id}` returns it: the newest, or what came before one. */
 const recordingPage = (id: string, before?: number) => call<Lines>("plugin:recordings|recording_page", { id, before });
 /** What was written after a page, or the newest page. */
@@ -920,10 +936,14 @@ function askedIn({ words, picks }: Query): Record<string, string | undefined> | 
   };
 }
 
-const merged = (had: Recording[], more: Recording[]) => [
-  ...had,
-  ...more.filter((r) => !had.some((h) => partOf(h) === partOf(r))),
-];
+/** Both, without what is in the first already. One that was changed on this computer is the server's since, under another
+ * id: its row from before says nothing of that. */
+const merged = (had: Recording[], more: Recording[]) => {
+  const known = new Set(had.map(partOf));
+  const file = (r: Recording) => partOf({ ...r, id: r.name });
+  const changed = new Set(had.filter((r) => r.changed_at).map(file));
+  return [...had, ...more.filter((r) => !known.has(partOf(r)) && !changed.has(file(r)))];
+};
 
 /** The newest recordings that match, and the older ones that were asked for since. */
 function useRecordings(query: Query) {
@@ -974,7 +994,7 @@ function useRecordings(query: Query) {
     setLoading(true);
     setFailed("");
     try {
-      const rows = await recordingsList(data!.at(-1)!.id, askedIn(query));
+      const rows = await recordingsList(data!.at(-1)!, askedIn(query));
       setOlder((had) => ({ key, rows: merged(had?.key === key ? had.rows : data!, rows), end: rows.length < LISTED }));
       setKnown((had) => merged(had, rows));
     } catch (e) {

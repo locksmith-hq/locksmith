@@ -96,7 +96,8 @@ beforeEach(() => {
   mockApp((command: string, args?: unknown) => {
     if (command === "plugin:recordings|recordings_list") {
       if (listFails) throw new Error("the recorder is unreachable");
-      const { before, looking } = args as { before?: string; looking?: Record<string, string> };
+      const { before: last, looking } = args as { before?: { id: string }; looking?: Record<string, string> };
+      const before = last?.id;
       free.push((args as { free: boolean }).free);
       news.push((args as { local: boolean }).local);
       if (before) asked.push(before);
@@ -649,6 +650,29 @@ test("one that was changed here while it was open is read again at the server", 
   await tell("live", ["recordings"]);
   expect(await screen.findByRole("button", { name: "Ran original" })).toBeInTheDocument();
   expect(screen.getByText(/was changed on the computer/)).toBeInTheDocument();
+});
+
+test("one that was found changed while it opens shows what the server has", async () => {
+  const mine = { ...running, name: "2026-1.jsonl", conversation: { body: "talk", count: 1 } };
+  recordings = [{ ...mine, id: "2026-1" }];
+  found = [{ ...mine, id: "rec_1", changed_at: "2026-12-26T11:00:00Z" }];
+  bodies = { "2026-1": [step(1, "altered")], rec_1: [step(1, "original")] };
+  render(<Page go={() => {}} />);
+  expect(await screen.findByRole("button", { name: "Ran original" })).toBeInTheDocument();
+  expect(screen.getByText(/was changed on the computer/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Ran altered" })).not.toBeInTheDocument();
+});
+
+test("one that was found changed after older ones were loaded is listed once", async () => {
+  recordings = Array.from({ length: 205 }, (_, i) => ({ ...complete, id: `2026-${i}`, name: `2026-${i}.jsonl` }));
+  render(<Page go={() => {}} />);
+  await cards();
+  for (let i = 0; i < 6; i++) await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+  await waitFor(async () => expect(await cards()).toHaveLength(205));
+  recordings = recordings.map((r, i) => (i === 3 ? { ...r, id: "rec_3", changed_at: "2026-12-26T11:00:00Z" } : r));
+  await tell("live", ["recordings"]);
+  await waitFor(async () => expect((await cards())[3]).toHaveTextContent("Tampered"));
+  expect(await cards()).toHaveLength(205);
 });
 
 test("a failure loading older actions is shown, and what was loaded stays", async () => {

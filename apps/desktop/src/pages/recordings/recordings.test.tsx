@@ -208,6 +208,10 @@ test("each recording has the project's name, its agent, when it began and how lo
   expect(items[1]).toHaveTextContent("Tampered");
   expect(items[2]).toHaveTextContent("Interrupted");
   expect(items[3]).toHaveTextContent("Running");
+  // The ring turns in the chip, and only while the agent runs.
+  const turning = (i: number) => items[i]!.querySelector("[data-slot=badge] [data-slot=spinner]");
+  expect(turning(3)).toBeInTheDocument();
+  expect(turning(4)).toBeNull();
   // Only what runs turns.
   expect(items.map((i) => i.querySelectorAll('[data-slot="spinner"]').length)).toEqual(
     items.map((_, n) => (n === 3 ? 1 : 0)),

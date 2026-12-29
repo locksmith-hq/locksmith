@@ -2,6 +2,7 @@
 import { createRef } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { Badge } from "@locksmith-hq/ui/badge";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
 import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { CopyButton } from "@locksmith-hq/ui/copy-button";
@@ -23,6 +24,15 @@ test("CopyButton says it failed when the clipboard refuses, and shows no tick", 
   expect(button.hasAttribute("data-fail")).toBe(true);
   expect(button.classList.contains("ls-done")).toBe(false);
   expect(getByRole("status").textContent).not.toBe("");
+});
+
+test("a busy Badge turns a ring beside its label, which alone is read out", () => {
+  const { getByText, queryByRole, rerender } = render(<Badge busy>Running</Badge>);
+  const badge = getByText("Running");
+  expect(badge.querySelector("[data-slot=spinner]")?.getAttribute("aria-hidden")).toBe("true");
+  expect(queryByRole("status")).toBeNull();
+  rerender(<Badge>Running</Badge>);
+  expect(badge.querySelector("[data-slot=spinner]")).toBeNull();
 });
 
 test("an indeterminate Checkbox draws a minus instead of a tick", () => {

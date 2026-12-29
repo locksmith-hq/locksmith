@@ -26,7 +26,6 @@ import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { SessionCard } from "@locksmith-hq/ui/session-card";
-import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Timeline, TimelineItem, useArrivals } from "@locksmith-hq/ui/timeline";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import {
@@ -222,24 +221,11 @@ const Status = ({ r }: { r: Recording }) => {
   const state = stateOf(r);
   if (state === "complete") return null;
   return (
-    <span className="inline-flex flex-none items-center gap-1.5">
-      {state === "recording" && <Turning />}
-      <Badge variant={STATUS[state].variant}>{STATUS[state].label}</Badge>
-    </span>
+    <Badge variant={STATUS[state].variant} busy={state === "recording"}>
+      {STATUS[state].label}
+    </Badge>
   );
 };
-
-/** Beside "Running", which says it in words. */
-const Turning = () => (
-  <Spinner
-    variant="ring"
-    size="sm"
-    className="text-(--brand-text)"
-    role="presentation"
-    aria-label={undefined}
-    aria-hidden="true"
-  />
-);
 
 /** Up to two lines of a text of any length. What is cut shows in full in a tooltip. */
 function Cut({ children, className = "line-clamp-2 wrap-anywhere" }: { children: string; className?: string }) {
@@ -828,9 +814,8 @@ const Card = ({ r, strip, selected, onClick }: { r: Talk; strip: boolean; select
                 </span>
               );
             })}
-            {state === "recording" && <Turning />}
             {state !== "complete" && (
-              <Badge variant={STATUS[state].variant} title={STATUS[state].label}>
+              <Badge variant={STATUS[state].variant} busy={state === "recording"} title={STATUS[state].label}>
                 {SHORT[state] ?? STATUS[state].label}
               </Badge>
             )}

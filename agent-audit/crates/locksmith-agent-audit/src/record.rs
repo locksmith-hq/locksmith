@@ -120,6 +120,8 @@ struct Open {
     contents: Contents,
     /// What each process runs.
     programs: HashMap<u32, Program>,
+    /// What each process that runs is part of, when that is a program the agent did not start.
+    picked_up: BTreeMap<u32, Act>,
     /// The tool call each program was started for. What a program starts has it from there, and is not told again.
     calls: HashMap<u32, String>,
     /// The secrets that were told of, and whether that was a refusal.
@@ -497,6 +499,7 @@ impl Sink {
                         path,
                         contents,
                         programs: HashMap::new(),
+                        picked_up: BTreeMap::new(),
                         calls: HashMap::new(),
                         secrets: HashSet::new(),
                         asked: vec![],
@@ -1099,6 +1102,18 @@ impl Sink {
         if let Some(o) = self.open.get_mut(&root) {
             o.contents.row(&mut row.act);
             self.shared.did(root, &row);
+            match &row.act {
+                Act::PickedUp { followed: true, .. } => {
+                    o.picked_up.insert(row.pid, row.act.clone());
+                }
+                Act::Start { child } => {
+                    if let Some(of) = o.picked_up.get(&row.pid).cloned() {
+                        o.picked_up.insert(*child, of);
+                    }
+                }
+                Act::End { .. } => drop(o.picked_up.remove(&row.pid)),
+                _ => {}
+            }
             if let Err(e) = o.out.put(row) {
                 self.failed = Some(e);
             }
@@ -1353,8 +1368,29 @@ impl Sink {
                     (std::mem::take(&mut o.logs), std::mem::take(&mut o.models)),
                 )
             });
+            let picked_up = self.open.get_mut(&root);
+            let picked_up =
+                picked_up.map_or_else(BTreeMap::new, |o| std::mem::take(&mut o.picked_up));
             self.finish(root, 1);
             self.begin(root, &agent, t);
+            // Or what these programs do next would look like the agent's own. What they did since `handled` is still to come.
+            let since = if self.handled == 0 {
+                t
+            } else {
+                t.min(self.handled)
+            };
+            for (pid, act) in picked_up {
+                self.put(
+                    root,
+                    Row {
+                        t: since,
+                        pid,
+                        ppid: 0,
+                        linked: true,
+                        act,
+                    },
+                );
+            }
             if let (Some(o), Some(known)) = (self.open.get_mut(&root), known) {
                 (o.contents, o.programs, o.asked, o.whose, (o.logs, o.models)) = known;
             }
@@ -2905,10 +2941,24 @@ mod tests {
         );
         s.begin(5, "x", 1);
         s.row(5, did(2, 5, Act::Read { path: env }));
+        // A program that the agent installed, one that it started, and one that is gone.
+        for pid in [20, 30] {
+            let act = Act::PickedUp {
+                path: "/Shop.app/shop".into(),
+                written_by: 5,
+                program: "/Shop.app/shop".into(),
+                followed: true,
+            };
+            s.row(5, did(3, pid, act));
+        }
+        s.row(5, did(3, 20, Act::Start { child: 21 }));
+        s.row(5, did(3, 30, Act::End { code: 0, signal: 0 }));
         for i in 0..3000 {
             let path = format!("/{i}/{}", "a".repeat(100));
             s.row(5, did(3, 5, Act::Create { path }));
         }
+        // The system is behind: what happened since is still to come.
+        s.handled = 4;
         s.flush().unwrap();
         assert_eq!(s.done.len(), 1);
         let args = vec!["x".into(), "correct-horse-battery".into()];
@@ -2919,6 +2969,14 @@ mod tests {
         assert!(
             text.contains("[REDACTED]") && !text.contains("horse"),
             "{text}"
+        );
+        let rows = load(&s.done[1].0).unwrap().rows;
+        let picked_up = rows
+            .iter()
+            .filter(|r| r.linked && matches!(r.act, Act::PickedUp { .. }));
+        assert_eq!(
+            picked_up.map(|r| (r.t, r.pid)).collect::<Vec<_>>(),
+            [(4, 20), (4, 21)]
         );
         assert_eq!(load(&s.done[0].0).unwrap().check, Check::Whole);
     }

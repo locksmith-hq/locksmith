@@ -94,7 +94,7 @@ import {
   type Looking,
 } from "./recordings-search";
 import { filesChanged, folderOf, type Effect, type Step } from "./recordings-steps";
-import { SECRETS, STATUS, isIdle, secretsOf, stateOf, type State } from "./recordings-state";
+import { SECRETS, STATUS, isAmong, isIdle, secretsOf, stateOf, type State } from "./recordings-state";
 import { MARK, Secrets, TONE, happenedIn } from "./secrets";
 import { Split, useSplit } from "./split";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
@@ -1094,15 +1094,7 @@ export function Page({ go }: { go: (page: string) => void }) {
   const { data: all, known, error, again, fresh, more, loading, failed, loadMore } = useRecordings(query);
   // The server tells which have to do with secrets, not what became of them.
   const found = useMemo(
-    () =>
-      all &&
-      conversationsOf(all).filter(
-        (r) =>
-          !picks.secrets?.length ||
-          secretsOf(r).some(
-            (x) => x.kind !== "unknown" && picks.secrets!.includes(SECRETS[x.kind === "others" ? "read" : x.kind]),
-          ),
-      ),
+    () => all && conversationsOf(all).filter((r) => !picks.secrets?.length || isAmong(r, picks.secrets)),
     [all, picks.secrets],
   );
   const [most, setMost] = useState(CARDS);

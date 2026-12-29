@@ -878,3 +878,15 @@ test("what is written later goes on where the end was", () => {
   expect(all.rows.map((r) => r.t)).toEqual([2, 3, 4]);
   expect(all).toMatchObject({ next: 3, end: 12, unread: 1 });
 });
+
+test("a recording that goes on from another knows whose the actions are that came late from before it", () => {
+  const at = (t: number, r: Row): Row => ({ ...r, t });
+  const s = tell([
+    at(9e9, agent()),
+    at(5e9, row(7, "picked_up", { path: "/Shop.app/shop", written_by: 1, program: "/Shop.app/shop", followed: true })),
+    at(6e9, row(7, "secret_read", { path: "/p/.env", program: "shop" })),
+  ]);
+  expect(s.from).toBe(5);
+  expect(s.commands).toHaveLength(2);
+  expect(s.commands[1]).toMatchObject({ through: "/Shop.app/shop", deeds: [{ what: "/p/.env" }] });
+});

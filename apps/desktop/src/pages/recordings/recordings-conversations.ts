@@ -4,6 +4,7 @@
 // not say is shown as one of its own. No React in here.
 import {
   because,
+  newStoryOf,
   storyOf,
   withNewer,
   withOlder,
@@ -134,8 +135,9 @@ export function conversationsOf<P extends Part>(parts: P[]): Conversation<P>[] {
 
 /** What of a run was done in one conversation: what its tool calls did, which say of which conversation they are, and the
  * rest by the conversation the agent worked on at that moment. */
-function within(s: Story, part: Pick<Part, "conversation" | "began_at" | "last_at">): Story {
-  if (!part.conversation || part.conversation.count < 2) return s;
+function within(l: Loaded, part: Pick<Part, "conversation" | "began_at" | "last_at">): Story {
+  if (!part.conversation || part.conversation.count < 2) return storyOf(l);
+  const s = newStoryOf(l);
   const id = part.conversation.body;
   const known = new Set(s.conversations.map((c) => c.id));
   // Which one it was before the first line that says so is only known when nothing is missing in between.
@@ -247,7 +249,7 @@ export async function readNew<P extends Part>(
 /** The steps of all that is loaded, the oldest first, and one story of it for the figures. `worked`: how many seconds the
  * runs took, without the time between them. */
 export function toldOf(had: Read, runs: Part[]): { story: Story; steps: Step[]; worked: number } {
-  const all = had.map((l, i) => within(storyOf(l), runs[i]!)).reverse();
+  const all = had.map((l, i) => within(l, runs[i]!)).reverse();
   const [first, last] = [all[0], all.at(-1)];
   if (!first || !last) return { story: storyOf({ rows: [], start: [], unread: 0, next: null }), steps: [], worked: 0 };
   const worked = all.reduce((n, s) => n + s.to - s.from, 0);

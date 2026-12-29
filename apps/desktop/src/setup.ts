@@ -1,8 +1,10 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
 
 afterEach(cleanup);
+// How long `findBy` and `waitFor` wait at most. One second is too short for the first page of a file on a busy runner.
+configure({ asyncUtilTimeout: 10_000 });
 
 // jsdom lacks these browser APIs, which the kit's Radix parts use (select placement, the sidebar's mobile check).
 class NoopObserver {

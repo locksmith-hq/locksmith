@@ -72,6 +72,8 @@ export const SECRETS: Record<Secret, string> = {
 /** What the Secrets column shows. What did no harm is not red. */
 export interface SecretBadge {
   kind: Secret | "others" | "unknown";
+  /** What came of the secrets of `others`. */
+  of?: Secret[];
   label: string;
   /** Everything it stands for, in full. */
   title: string;
@@ -81,6 +83,12 @@ export interface SecretBadge {
   className?: string;
 }
 
+/** Whether one of these, named as a filter names them, came of a secret. */
+export const isAmong = (r: Of, picked: string[]) =>
+  secretsOf(r).some(({ kind, of = [] }) =>
+    (kind === "others" ? of : kind === "unknown" ? [] : [kind]).some((k) => picked.includes(SECRETS[k])),
+  );
+
 /** A file by its name, with the folder where that is what tells it: `.env`, `.aws/credentials`. */
 export const nameOf = (path: string) => {
   const [folder = "", name = path] = path.split(/[\\/]/).filter(Boolean).slice(-2);
@@ -88,6 +96,13 @@ export const nameOf = (path: string) => {
   return folder.startsWith(".") ? `${folder}/${name}` : name;
 };
 const first = (names: string[]) => names[0] + (names.length > 1 ? ` +${names.length - 1}` : "");
+
+/** What becomes of a secret that a program the agent installed is after, the worst first. */
+const OTHERS = [
+  ["reads", "read", "Read by"],
+  ["tries", "denied", "Denied to"],
+  ["blocks", "blocked", "Blocked for"],
+] as const satisfies [keyof Others, Secret, string][];
 
 /** What happened with which secrets, the worst first. A recording that cannot be trusted never looks clean. */
 export function secretsOf(r: Of): SecretBadge[] {
@@ -110,18 +125,30 @@ export function secretsOf(r: Of): SecretBadge[] {
     "Denied by the system",
   );
   add(r.secret_blocks.map(nameOf), { kind: "blocked", variant: "default" }, "Blocked", "Blocked by Locksmith");
-  const others = (r.secret_others ?? []).filter((o) => o.reads.length);
-  if (others.length)
+  // The worst that came of the secrets of programs the agent installed, and who they were.
+  const others = r.secret_others ?? [];
+  const did = OTHERS.filter(([key]) => others.some((o) => o[key].length));
+  if (did.length) {
+    const [key, , verb] = did[0]!;
+    const those = did.flatMap(([k]) => others.flatMap((o) => o[k]));
     all.push({
       kind: "others",
-      label: plain(`Read by ${first(others.map((o) => o.by))}`),
+      of: did.map(([, kind]) => kind),
+      label: plain(`${verb} ${first(others.filter((o) => o[key].length).map((o) => o.by))}`),
       title: others
-        .map((o) => plain(`${o.reads.length.toLocaleString()} read by ${o.by}, which the agent installed`))
+        .flatMap((o) =>
+          did
+            .filter(([k]) => o[k].length)
+            .map(([k, , v]) =>
+              plain(`${o[k].length.toLocaleString()} ${v.toLowerCase()} ${o.by}, which the agent installed`),
+            ),
+        )
         .join("\n"),
-      names: new Set(others.flatMap((o) => o.reads)).size,
+      names: new Set(those).size,
       variant: "outline",
       className: "text-(--warning-text)",
     });
+  }
   if (!all.length && (r.changed_at || r.cut_at))
     all.push({
       kind: "unknown",

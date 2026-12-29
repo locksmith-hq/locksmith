@@ -136,6 +136,8 @@ const KIND_LABEL: Record<string, string> = {
   "member.custom_role_changed": "Custom role of a member changed",
   "member.permission_refused": "Change refused: no permission",
   "member.removed": "Member removed",
+  "member.manager_changed": "Manager of a user changed",
+  "member.managers_synced": "Managers updated by directory sync",
   "member.agents_blocked": "Member's agents blocked",
   "member.agents_unblocked": "Member's agents unblocked",
   "member.left": "Member left",
@@ -358,7 +360,7 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
   ["Certificates", ["certificate_authority.*", "certificate.*"], "workspace"],
   [
     "Users and invites",
-    ["member.invited", "member.role_changed", "member.removed", "member.left", "invite.*"],
+    ["member.invited", "member.role_changed", "member.manager_changed", "member.removed", "member.left", "invite.*"],
     "workspace",
   ],
   [
@@ -366,7 +368,11 @@ const EVENT_GROUPS: [label: string, kinds: string[], area: AuditCategory][] = [
     ["group.*", "project_role.*", "role.*", "member.custom_role_changed", "member.permission_refused"],
     "workspace",
   ],
-  ["Single sign-on and directory sync", ["sso.*", "scim.*", "org.member_joined_by_sso"], "workspace"],
+  [
+    "Single sign-on and directory sync",
+    ["sso.*", "scim.*", "org.member_joined_by_sso", "member.managers_synced"],
+    "workspace",
+  ],
   ["Security watch", ["decoy.*", "honey.*", "security.*"], "workspace"],
   ["Licence", ["licence.*"], "workspace"],
   [

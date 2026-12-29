@@ -28,8 +28,33 @@ const rows = Array.from({ length: 25 }, (_, i) => {
     conversation: { body: `c${i}`, count: 25 },
     began_at: iso(ago + 6),
     last_at: iso(ago),
+    calls: 4,
+    ...(i === 24 && {
+      secret_reads: ["/Users/dana/shop/services/api/.env", "/Users/dana/shop/.env"],
+      secret_others: [
+        {
+          by: "Shop",
+          reads: ["app", "app-latest", "app-main"].map((p) => `/Users/dana/work/${p}/services/api/.env`),
+          tries: [],
+          blocks: [],
+        },
+      ],
+    }),
   };
 });
+// Agents that were only opened.
+for (const i of [1, 2, 3])
+  rows.push({
+    ...base,
+    ...rows[0]!,
+    id: `rec_idle${i}`,
+    conversation: { body: `idle${i}`, count: 1 },
+    ended: true,
+    files: 0,
+    calls: 0,
+    began_at: iso(i * 60),
+    last_at: iso(i * 60 - 0.05),
+  });
 const long =
   "cd /private/tmp/scratch; date; gh api repos/acme/shop/check-runs/1625/annotations --jq '.[].message' | cut -c1-200; " +
   "aws logs filter-log-events --region us-east-1 --log-group-name /aws/lambda/shop-api --output text | tail -3; ".repeat(

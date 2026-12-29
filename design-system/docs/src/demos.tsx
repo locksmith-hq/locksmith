@@ -1647,13 +1647,14 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
     />,
   ],
   badge: [
-    "A key tag on a user or an action. Violet means an agent did it. Use it for a label that is a fact, not a state: for a state use Pill, for a permission ScopeChip, for a value someone picked Chip.",
+    "A key tag on a user or an action. Violet means an agent did it. Use it for a label that is a fact, not a state: for a state use Pill, for a permission ScopeChip, for a value someone picked Chip. With `busy` a ring turns in place of the hole while something goes on.",
     <Row>
       <Badge>Production</Badge>
       <Badge variant="secondary">Owner</Badge>
       <Badge variant="outline">Imported</Badge>
       <Badge variant="destructive">Cannot be undone</Badge>
       <Badge data-by="agent">by agent</Badge>
+      <Badge busy>Running</Badge>
     </Row>,
   ],
   chip: [

@@ -62,6 +62,9 @@ const rank = (e: Effect) =>
     : ORDER.indexOf(e.kind) + (e.verb === SECRETS.blocked ? 0.5 : e.verb === BRIEF ? 0.7 : 0);
 const SECRETS = { read: "Read secrets from", refused: "Tried to read secrets from", blocked: "Blocked from reading" };
 
+/** What the user's own profile loads into every shell. It is among the secrets of the recording, not in each title. */
+const STARTUP = "Its shell started with secrets from";
+
 /** Files that were there only while the step ran. */
 export const BRIEF = "Made and deleted";
 
@@ -102,7 +105,8 @@ export function effectsOf(deeds: Deed[], except = ""): Effect[] {
   for (const [verb, name] of filesOf(deeds)) add("file", verb, name);
   for (const d of deeds) {
     if (d.secretsOf) add("secret", `Sent a secret from ${d.secretsOf.join(" and ")} to`, host(d.what));
-    if (d.secret) add("secret", SECRETS[d.secret], file(d));
+    if (d.startup) add("read", STARTUP, file(d));
+    else if (d.secret) add("secret", SECRETS[d.secret], file(d));
     else if (d.kind === "file") continue;
     else if (d.kind === "read") {
       if (!QUIET.test(d.what)) add(d.kind, d.verb, d.what);

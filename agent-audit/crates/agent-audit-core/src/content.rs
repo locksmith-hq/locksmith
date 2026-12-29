@@ -3,6 +3,7 @@
 //! sent held a secret from a file that was read. They are never written.
 use crate::clean::{Cleaner, GONE, each_text, wipe};
 use crate::model;
+use crate::names::here;
 use crate::row::Act;
 use crate::secret::its_own;
 use aho_corasick::AhoCorasick;
@@ -273,11 +274,14 @@ fn says_nothing(line: &str) -> bool {
 /// were never sent.
 fn is_secret(key: &str, v: &str) -> bool {
     let k = key.to_ascii_lowercase();
-    let named = [
-        "key", "secret", "token", "pass", "pwd", "cred", "auth", "private", "cookie", "session",
-    ]
-    .iter()
-    .any(|n| k.contains(n));
+    let has = |names: &[&str]| names.iter().any(|n| k.contains(n));
+    // `sso_session = work` and `credsStore: desktop` name a thing. Looking for such a word everywhere would take it out of
+    // every path and command that has it.
+    let word = v.len() < 20
+        && v.bytes()
+            .all(|b| b.is_ascii_lowercase() || b"-_".contains(&b));
+    let named = has(&["key", "secret", "token", "pass", "pwd", "private", "cookie"])
+        || !word && has(&["cred", "auth", "session"]);
     let kind = |f: fn(&char) -> bool| v.chars().any(|c| f(&c));
     let random = v.len() >= 16
         && kind(char::is_ascii_digit)
@@ -675,7 +679,7 @@ impl Contents {
         let mut holds: Vec<String> = found
             .iter()
             .map(|i| self.secrets[*i].from.clone())
-            .filter(|from| of == "sent" && !its_own(from, name))
+            .filter(|from| of == "sent" && !here(name) && !its_own(from, name))
             .collect();
         holds.sort();
         holds.dedup();
@@ -948,10 +952,27 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_that_stays_on_this_computer_is_not_told_as_sent() {
+        let mut c = Contents::default();
+        c.file("read", "/p/.env", b"PASSWORD=hunter2hunter2", 23);
+        for (to, holds) in [
+            ("127.0.0.1:4566", 0),
+            ("localhost:3000", 0),
+            ("a.test:80 (192.0.2.1)", 1),
+        ] {
+            let (text, from) = parts(Some(c.wire("sent", to, b"p=hunter2hunter2", 9)));
+            assert_eq!(from.len(), holds, "{to}");
+            assert!(!text.contains("hunter2"));
+        }
+    }
+
+    #[test]
     fn only_what_is_secret_is_looked_for() {
         for (k, v) in [
             ("DATABASE_URL=", "postgres://me:hunter2hunter2@db/x"),
             ("\"apiKey\":", "abcdefgh"),
+            ("password =", "correct-horse"),
+            ("session=", "a8f5f167"),
             ("x=", "a8f5f167f44f4964e6c998dee827110c"),
         ] {
             assert!(is_secret(k, v), "{v}");
@@ -960,6 +981,8 @@ mod tests {
             ("url=", "https://api.example.com/v1"),
             ("key_file=", "/home/me/.ssh/id_ed25519"),
             ("user=", "someone"),
+            ("sso_session =", "locksmith"),
+            ("\"credsStore\":", "desktop"),
             ("Host ", "*.example.com"),
         ] {
             assert!(!is_secret(k, v), "{v}");

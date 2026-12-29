@@ -26,13 +26,13 @@ import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { SessionCard } from "@locksmith-hq/ui/session-card";
-import { Spinner } from "@locksmith-hq/ui/spinner";
 import { Timeline, TimelineItem, useArrivals } from "@locksmith-hq/ui/timeline";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import {
   Bot,
   Box,
   ChevronRight,
+  AppWindow,
   CircleAlert,
   Clock,
   FilePen,
@@ -94,7 +94,7 @@ import {
   type Looking,
 } from "./recordings-search";
 import { filesChanged, folderOf, type Effect, type Step } from "./recordings-steps";
-import { SECRETS, STATUS, secretsOf, stateOf, type State } from "./recordings-state";
+import { SECRETS, STATUS, isIdle, secretsOf, stateOf, type State } from "./recordings-state";
 import { MARK, Secrets, TONE, happenedIn } from "./secrets";
 import { Split, useSplit } from "./split";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
@@ -130,6 +130,8 @@ interface Recording extends Part {
   computer: string;
   /** The folder the agent was started in; empty when the recorder did not say. */
   folder: string;
+  /** How many files it changed. */
+  files: number;
   /** Whether its last line arrived; false while the agent still runs or the recorder was stopped. */
   ended: boolean;
 }
@@ -222,24 +224,11 @@ const Status = ({ r }: { r: Recording }) => {
   const state = stateOf(r);
   if (state === "complete") return null;
   return (
-    <span className="inline-flex flex-none items-center gap-1.5">
-      {state === "recording" && <Turning />}
-      <Badge variant={STATUS[state].variant}>{STATUS[state].label}</Badge>
-    </span>
+    <Badge variant={STATUS[state].variant} busy={state === "recording"}>
+      {STATUS[state].label}
+    </Badge>
   );
 };
-
-/** Beside "Running", which says it in words. */
-const Turning = () => (
-  <Spinner
-    variant="ring"
-    size="sm"
-    className="text-(--brand-text)"
-    role="presentation"
-    aria-label={undefined}
-    aria-hidden="true"
-  />
-);
 
 /** Up to two lines of a text of any length. What is cut shows in full in a tooltip. */
 function Cut({ children, className = "line-clamp-2 wrap-anywhere" }: { children: string; className?: string }) {
@@ -668,7 +657,7 @@ function Detail({
   }, [only, none, older, got, loading, failed, load]);
   const secrets = useMemo(() => {
     const { secret_sent_to: sent, secret_reads: read, secret_tries: denied, secret_blocks: blocked } = recording;
-    return happenedIn({ sent, read, denied, blocked }, steps);
+    return happenedIn({ sent, read, denied, blocked }, steps, recording.secret_others);
   }, [recording, steps]);
   const figures = useMemo(() => count(story), [story]);
   const folder = useMemo(() => folderOf(steps), [steps]);
@@ -714,6 +703,11 @@ function Detail({
             {story.since && <span>Since {clock(story.since * 1000)}</span>}
             <Fact icon={Terminal}>{plural(steps.filter((s) => s.kind === "run").length, "command")}</Fact>
             {files > 0 && <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>}
+            {story.lost > 0 && (
+              <Fact icon={CircleAlert} tone="warning">
+                Some actions may be missing: this computer was too busy to record everything
+              </Fact>
+            )}
             {figures.places > 0 && <Fact icon={Globe}>{plural(figures.places, "site")} reached</Fact>}
           </p>
         )}
@@ -775,14 +769,14 @@ function dayOf(ms: number, now = new Date()): string {
   return date(ms);
 }
 
-/** When its newest run began: where it is in the list goes by that. */
-const beganOf = (r: Talk) => Date.parse(r.runs[0]!.began_at);
+/** When it was started last: where it is in the list goes by that. */
+const beganOf = (r: Talk) => r.started;
 
 /** What needs a word in a narrow list. */
 const SHORT: Partial<Record<State, string>> = { stopped: "Interrupted" };
 /** One line for what it was and one for who did it. What it did is on the right, once it is open. `strip`: only its icon. */
 const Card = ({ r, strip, selected, onClick }: { r: Talk; strip: boolean; selected: boolean; onClick: () => void }) => {
-  const project = r.folder ? nameOf(r.folder) : "";
+  const project = projectOf(r);
   const took = span(r.worked / 1000);
   const state = stateOf(r);
   const match = r.matches?.[0];
@@ -815,11 +809,11 @@ const Card = ({ r, strip, selected, onClick }: { r: Talk; strip: boolean; select
           <span className="text-xs text-muted-foreground @max-[235px]:sr-only">{clock(beganOf(r))}</span>
           <span className="flex items-center gap-2 font-sans text-xs">
             {secretsOf(r).map(({ kind, label, title, names }) => {
-              const Mark = kind === "unknown" ? KeyRound : MARK[kind];
+              const Mark = kind === "unknown" ? KeyRound : kind === "others" ? AppWindow : MARK[kind];
               return (
                 <span
                   key={kind}
-                  className={`inline-flex items-center gap-1 ${kind === "unknown" ? "text-(--warning-text)" : TONE[kind]}`}
+                  className={`inline-flex items-center gap-1 ${kind === "unknown" || kind === "others" ? "text-(--warning-text)" : TONE[kind]}`}
                   title={title}
                 >
                   <Mark className="size-3.5" aria-hidden="true" />
@@ -828,9 +822,8 @@ const Card = ({ r, strip, selected, onClick }: { r: Talk; strip: boolean; select
                 </span>
               );
             })}
-            {state === "recording" && <Turning />}
             {state !== "complete" && (
-              <Badge variant={STATUS[state].variant} title={STATUS[state].label}>
+              <Badge variant={STATUS[state].variant} busy={state === "recording"} title={STATUS[state].label}>
                 {SHORT[state] ?? STATUS[state].label}
               </Badge>
             )}
@@ -883,11 +876,12 @@ export function OfAgent({ agent, go }: { agent: { name: string; since?: number |
 
 const SEEN = "locksmith.recordings.seen";
 const SAW = "locksmith-recordings-seen";
+const othersOf = (r: Talk) => (r.secret_others ?? []).reduce((n, o) => n + o.reads.length + o.tries.length, 0);
 /** What a user must look at in a recording, or "" when that is nothing. What was blocked did no harm. More of it makes a
  * recording new again. */
 const wrong = (r: Talk) =>
-  r.changed_at || r.secret_reads.length || r.secret_tries.length
-    ? `${r.key} ${r.changed_at ? 1 : 0} ${r.secret_reads.length} ${r.secret_tries.length}`
+  r.changed_at || r.secret_reads.length || r.secret_tries.length || othersOf(r)
+    ? `${r.key} ${r.changed_at ? 1 : 0} ${r.secret_reads.length} ${r.secret_tries.length}${othersOf(r) ? ` ${othersOf(r)}` : ""}`
     : "";
 const seen = () => localStorage.getItem(SEEN) ?? "[]";
 /** Whatever is stored there, never an error. */
@@ -1099,18 +1093,27 @@ export function Page({ go }: { go: (page: string) => void }) {
   const query = useMemo(() => ({ words, picks }), [words, picks]);
   const { data: all, known, error, again, fresh, more, loading, failed, loadMore } = useRecordings(query);
   // The server tells which have to do with secrets, not what became of them.
-  const data = useMemo(
+  const found = useMemo(
     () =>
       all &&
       conversationsOf(all).filter(
         (r) =>
           !picks.secrets?.length ||
-          secretsOf(r).some((x) => x.kind !== "unknown" && picks.secrets!.includes(SECRETS[x.kind])),
+          secretsOf(r).some(
+            (x) => x.kind !== "unknown" && picks.secrets!.includes(SECRETS[x.kind === "others" ? "read" : x.kind]),
+          ),
       ),
     [all, picks.secrets],
   );
   const [most, setMost] = useState(CARDS);
   useEffect(() => setMost(CARDS), [query]);
+  // An agent that was only opened has nothing to tell. A search still finds it.
+  const [idle, setIdle] = useState(false);
+  const idles = useMemo(() => (askedIn(query) ? [] : (found ?? []).filter(isIdle)), [found, query]);
+  const data = useMemo(
+    () => (idle || idles.length === found?.length ? found : found?.filter((r) => !idles.includes(r))),
+    [found, idle, idles],
+  );
   const split = useSplit();
   const fill = useFill();
   const [picked, setPicked] = useState<string>();
@@ -1236,14 +1239,25 @@ export function Page({ go }: { go: (page: string) => void }) {
             </section>
           ))}
           {older}
+          {idles.length > 0 && data !== found && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto justify-start p-0 text-xs whitespace-normal"
+              onClick={() => setIdle(true)}
+            >
+              Show {idles.length} in which nothing was done
+            </Button>
+          )}
         </Side>
         <Split {...split} />
         <section className="flex min-h-0 min-w-0 flex-col pl-1" aria-label={`${open.agent} on ${open.computer}`}>
           <div className="mb-3 flex min-h-9 items-center gap-3">
             <div className="min-w-0 flex-1">
-              <h2 className="m-0 truncate text-lg font-semibold">{open.folder ? nameOf(open.folder) : open.agent}</h2>
+              <h2 className="m-0 truncate text-lg font-semibold">{projectOf(open) || open.agent}</h2>
               <p className="m-0 truncate text-sm text-muted-foreground">
-                {open.folder ? `${open.agent} in ${home(open.folder)} on ` : "on "}
+                {projectOf(open) ? `${open.agent} in ${home(open.folder)} on ` : "on "}
                 {open.computer}
               </p>
             </div>

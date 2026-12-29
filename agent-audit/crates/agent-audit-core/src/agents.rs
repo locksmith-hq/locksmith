@@ -152,6 +152,23 @@ pub fn is_interpreter(program: &str) -> bool {
     )
 }
 
+/// Whether what follows this option is the program itself: `perl -ne '…'`, `python -c '…'`.
+fn is_code(interpreter: &str, option: &str) -> bool {
+    let Some(short) = option.strip_prefix('-') else {
+        return false;
+    };
+    let letters = !short.starts_with('-') && short.bytes().all(|b| b.is_ascii_alphanumeric());
+    let ends = |c: &[char]| letters && short.ends_with(c);
+    match interpreter.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.') {
+        "perl" => ends(&['e', 'E']),
+        "ruby" | "osascript" => ends(&['e']),
+        "node" | "bun" | "tsx" => ends(&['e', 'p']) || matches!(option, "--eval" | "--print"),
+        "php" => ends(&['r']),
+        "python" | "sh" | "bash" | "dash" | "zsh" | "ksh" | "fish" => ends(&['c']),
+        _ => false,
+    }
+}
+
 /// How many arguments [`runs`] looks at, the program's own name left out.
 pub const SCRIPT_AMONG: usize = 4;
 
@@ -164,6 +181,20 @@ pub fn runs(program: &str, args: &[String], file: &str) -> bool {
     }
     if !is_interpreter(program) && !args.first().is_some_and(|a| is_interpreter(a)) {
         return false;
+    }
+    // The program is in the arguments: what follows it is what that works on.
+    let program = match args.first() {
+        Some(a) if is_interpreter(a) => a,
+        _ => program,
+    };
+    if let Some(at) = args
+        .iter()
+        .skip(1)
+        .take(SCRIPT_AMONG)
+        .position(|a| is_code(name(program), a))
+    {
+        let shell = name(program).ends_with("sh");
+        return shell && args.get(at + 2).is_some_and(|a| name(a) == name(file));
     }
     let mut option = false;
     for a in args.iter().skip(1).take(SCRIPT_AMONG) {
@@ -195,6 +226,9 @@ mod tests {
             "bash job.sh",
             "python3.12 -u ./job.sh",
             "node --require x.js ../w/job.sh",
+            "sh -c ./job.sh",
+            "bash -e job.sh",
+            "perl -w job.sh",
         ] {
             assert!(runs(line, "/w/job.sh"), "{line}");
         }
@@ -204,6 +238,11 @@ mod tests {
             "vim job.sh",
             "zsh",
             "sh -c ls",
+            "sh -c ls job.sh",
+            "perl -ne print /w/job.sh",
+            "/usr/bin/perl5.34 -0777 -ne print /w/job.sh",
+            "python3 -c pass job.sh",
+            "node -e 1 job.sh",
             "node server.js",
         ] {
             assert!(!runs(line, "/w/job.sh"), "{line}");

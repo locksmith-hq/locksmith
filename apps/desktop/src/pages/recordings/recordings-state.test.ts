@@ -57,3 +57,18 @@ test("the list says what came of a recording", () => {
   expect(activityOf({ files: 1200, sites: 2 }, true)).toBe("1,200 files, 2 sites");
   expect(activityOf({ files: 0, sites: 0 })).toBe("No changes");
 });
+
+test("what installed programs read is told apart, and one that read nothing is left out", () => {
+  const no = { tries: [], blocks: [] };
+  const [badge, ...rest] = secretsOf({
+    ...clean,
+    secret_others: [
+      { by: "Shop", reads: ["/a/.env", "/b/.env"], ...no },
+      { by: "job.sh", reads: ["/a/.env"], ...no },
+      { by: "Quiet", reads: [], ...no },
+    ],
+  });
+  expect(rest).toEqual([]);
+  expect(badge).toMatchObject({ kind: "others", label: "Read by Shop +1", names: 2 });
+  expect(badge!.title).toBe("2 read by Shop, which the agent installed\n1 read by job.sh, which the agent installed");
+});

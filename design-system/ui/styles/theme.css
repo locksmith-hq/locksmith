@@ -161,6 +161,8 @@
 [data-slot="badge"][data-variant="outline"] { background: transparent; box-shadow: inset 0 0 0 1px var(--input); }
 [data-slot="badge"][data-variant="ghost"] { background: transparent; }
 [data-slot="badge"][data-variant="link"] { padding: 0; background: none; color: var(--brand-text); clip-path: none; -webkit-mask: none; mask: none; }
+/* What goes on turns where the hole is. */
+[data-slot="badge"][data-busy] { padding-left: 7px; -webkit-mask: none; mask: none; }
 /* The clip and the punched hole would cut a focus ring off: a focused badge (a link through asChild) drops them. */
 [data-slot="badge"]:focus-visible { outline: 2px solid var(--state-focus); outline-offset: 2px; clip-path: none; -webkit-mask: none; mask: none; border-radius: 3px; }
 

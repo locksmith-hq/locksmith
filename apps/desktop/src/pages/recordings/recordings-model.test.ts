@@ -40,6 +40,37 @@ const recording = (over: object = {}) => ({
 });
 const filesOf = (s: Story) => filesChanged(stepsOf(s), "", false);
 
+test("secrets that every shell loads as it starts are no title of what ran in it", () => {
+  const shell = (pid: number, text: string, path = "/h/jira.env", program = "zsh") => [
+    row(1, "start", { child: pid }),
+    row(pid, "args", { args: ["zsh", "-c", text] }),
+    row(pid, "secret_read", { path, program }),
+    row(pid, "end", { code: 0 }),
+  ];
+  const began = agent();
+  const secretIn = (rows: Row[]) =>
+    stepsOf(tell([began, ...rows]))
+      .filter((s) => s.effects.some((e) => e.kind === "secret"))
+      .map((s) => s.what);
+  const three = [...shell(2, "git status"), ...shell(3, "ls"), ...shell(4, "npm test")];
+  expect(secretIn(three)).toEqual([]);
+  // Two may be chance.
+  expect(secretIn(three.slice(0, 8))).toHaveLength(2);
+  // One that names the file asked for it, and so did a program that is no shell.
+  expect(secretIn([...three, ...shell(5, "source /h/jira.env")])).toHaveLength(1);
+  expect(secretIn([...three, ...shell(6, "cat /h/j*", "/h/jira.env", "cat")])).toHaveLength(1);
+});
+
+test("a hook of ours is known where its name was taken for a secret", () => {
+  const s = tell([
+    agent(),
+    row(1, "start", { child: 2 }),
+    row(2, "args", { args: ["/x/[REDACTED]-agent-audit", "hook", "claude-code"] }),
+    row(2, "call", { agent: "Codex", session: "s", id: "a", tool: "Bash", asks: ["ls"] }),
+  ]);
+  expect(s.commands.filter((c) => c.agent)).toHaveLength(1);
+});
+
 test("a line that is not one of a recording is counted, and an unknown kind is passed over", () => {
   const { rows: got, unread } = parse('{"t":1,"pid":1,"do":"later"}\nnot json\n{"t":"1"}\n\nnull');
   expect(got).toHaveLength(1);

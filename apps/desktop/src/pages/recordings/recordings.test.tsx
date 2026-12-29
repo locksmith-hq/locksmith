@@ -4,6 +4,8 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "../../app-mock";
 import { OfAgent, Page, recorded, useCount } from ".";
+import { clock } from "../../lib/clock";
+import type { Others } from "./recordings-state";
 import { isMore, readNew, readOn as goOn, type Part } from "./recordings-conversations";
 import { withOlder } from "./recordings-model";
 import type { Here } from "./this-computer";
@@ -34,6 +36,7 @@ const complete = {
   computer: "dev-laptop",
   folder: "/home/dana/invoices",
   lines: 5,
+  files: 1,
   ended: true,
   changed_at: null as string | null,
   cut_at: null as string | null,
@@ -51,7 +54,7 @@ const cut = { ...complete, id: "rec_3", cut_at: "2026-12-26T11:30:00Z" };
 const running = { ...complete, id: "rec_4", ended: false };
 
 let features: string[];
-let recordings: Array<typeof complete>;
+let recordings: Array<typeof complete & { secret_others?: Others[]; calls?: number }>;
 /** Each recording's body, split into the pages the server would send; the default is one page. */
 let bodies: Record<string, string[]>;
 let listFails: boolean;
@@ -208,6 +211,10 @@ test("each recording has the project's name, its agent, when it began and how lo
   expect(items[1]).toHaveTextContent("Tampered");
   expect(items[2]).toHaveTextContent("Interrupted");
   expect(items[3]).toHaveTextContent("Running");
+  // The ring turns in the chip, and only while the agent runs.
+  const turning = (i: number) => items[i]!.querySelector("[data-slot=badge] [data-slot=spinner]");
+  expect(turning(3)).toBeInTheDocument();
+  expect(turning(4)).toBeNull();
   // Only what runs turns.
   expect(items.map((i) => i.querySelectorAll('[data-slot="spinner"]').length)).toEqual(
     items.map((_, n) => (n === 3 ? 1 : 0)),
@@ -844,8 +851,8 @@ test("an opened recording starts with its secrets, the worst first, and each ope
   await userEvent.click(kinds[2]!);
   const list = within(within(box).getByRole("list", { name: "Blocked" }));
   const line = (name: RegExp) => list.getByRole("button", { name });
-  expect(line(/^\.env/)).toHaveTextContent(/^\.env8 timesStill exposed/);
-  expect(line(/^key\.pem/)).toHaveTextContent(/^key\.pemMoved to workspace/);
+  expect(line(/^\.env/)).toHaveTextContent(/^\.env~\/invoices8 timesStill exposed/);
+  expect(line(/^key\.pem/)).toHaveTextContent(/^key\.pem~\/invoicesMoved to workspace/);
   expect(list.queryByRole("button", { name: /^c\.key/ })).not.toBeInTheDocument();
   await userEvent.click(line(/^Show 2 more$/));
   expect(line(/^c\.key/)).toBeInTheDocument();
@@ -868,6 +875,125 @@ test("an opened recording starts with its secrets, the worst first, and each ope
   expect(box).toHaveTextContent("The recording does not say which command it was.");
   await userEvent.click(line(/^Show fewer$/));
   expect(list.queryByRole("button", { name: /^c\.key/ })).not.toBeInTheDocument();
+});
+
+test("what an app read that the agent installed has a line of its own, and files of one name say where they are", async () => {
+  const app = "/Applications/Shop.app/Contents/MacOS/shop-desktop";
+  const files = ["/home/dana/work/clients/acme/services/api/.env", "/home/dana/site/.env"];
+  recordings = [
+    {
+      ...complete,
+      id: "rec_o",
+      secret_reads: ["/home/dana/invoices/.env"],
+      secret_others: [{ by: "Shop", reads: files, tries: [], blocks: [] }],
+    },
+  ];
+  const s = 1e9;
+  const read = { do: "secret_read", linked: true, program: "shop-desktop" };
+  bodies = {
+    rec_o: [
+      jsonl([
+        { t: s, pid: 1, do: "recording", agent: "Codex", platform: "macos", version: "0" },
+        { t: 2 * s, pid: 1, do: "start", child: 5 },
+        { t: 2 * s, pid: 5, do: "args", args: ["cat", ".env"] },
+        { t: 2 * s, pid: 5, do: "secret_read", path: "/home/dana/invoices/.env", program: "cat" },
+        { t: 3 * s, pid: 9, do: "picked_up", linked: true, path: app, written_by: 5, program: app, followed: true },
+        ...files.map((path) => ({ t: 4 * s, pid: 9, ...read, path })),
+      ]),
+    ],
+  };
+  render(<Page go={() => {}} />);
+  const row = (await cards())[0]!;
+  expect(row).toHaveTextContent("Read .env");
+  expect(row).toHaveTextContent("Read by Shop");
+  const box = await screen.findByRole("region", { name: "Secrets" });
+  const kinds = within(box).getAllByRole("button");
+  expect(kinds.map((l) => l.textContent)).toEqual([
+    "1 secret read.env",
+    "2 secrets read by Shopwhich the agent installed",
+  ]);
+  await userEvent.click(kinds[1]!);
+  const list = within(within(box).getByRole("list", { name: "Read by Shop" }));
+  expect(list.getAllByRole("button").map((b) => b.textContent)).toEqual([".env…/acme/services/api", ".env~/site"]);
+});
+
+test("a secret that went to a program of this computer is not told as one that was sent", async () => {
+  recordings = [{ ...complete, id: "rec_n" }];
+  const s = 1e9;
+  const sent = (t: number, name: string) => ({
+    t: t * s,
+    pid: 5,
+    do: "content",
+    of: "sent",
+    name,
+    bytes: 9,
+    text: `to ${t}`,
+    holds: ["/p/.env"],
+  });
+  bodies = {
+    rec_n: [
+      jsonl([
+        { t: s, pid: 1, do: "recording", agent: "Codex", platform: "macos", version: "0" },
+        { t: 2 * s, pid: 1, do: "start", child: 5 },
+        { t: 2 * s, pid: 5, do: "args", args: ["cargo", "test"] },
+        sent(3, "127.0.0.1:4566"),
+        sent(4, "db.test:80 (::1)"),
+        sent(6, "localhost:3000"),
+        // The name is what the program says. The address is not this computer's.
+        sent(5, "127.0.0.1:80 (192.0.2.1)"),
+      ]),
+    ],
+  };
+  render(<Page go={() => {}} />);
+  const box = await screen.findByRole("region", { name: "Secrets" });
+  expect(within(box).getAllByRole("button")).toHaveLength(1);
+  expect(box).toHaveTextContent("1 secret sent out.env to 127.0.0.1:80");
+  const timeline = screen.getByRole("list", { name: "What the agent did" });
+  await userEvent.click(within(timeline).getAllByRole("button")[0]!);
+  await userEvent.click(within(timeline).getByRole("button", { name: "Show every action" }));
+  expect(timeline).toHaveTextContent("Sent to 127.0.0.1:4566, 9 bytes");
+  expect(timeline).not.toHaveTextContent("127.0.0.1:4566, 9 bytes, with a secret");
+});
+
+test("an agent that was only opened is not in the list until it is asked for", async () => {
+  const opened = { ...complete, files: 0, calls: 0, last_at: "2026-12-26T10:00:04Z" };
+  recordings = [
+    { ...opened, id: "rec_a" },
+    { ...complete, id: "rec_b", calls: 3 },
+    // Each of these did something, or nobody counted.
+    { ...opened, id: "rec_c", files: 2 },
+    { ...opened, id: "rec_d", secret_reads: ["/p/.env"] },
+    { ...opened, id: "rec_e", calls: undefined },
+  ];
+  render(<Page go={() => {}} />);
+  expect(await cards()).toHaveLength(4);
+  await userEvent.click(screen.getByRole("button", { name: "Show 1 in which nothing was done" }));
+  expect(await cards()).toHaveLength(5);
+});
+
+test("a recording that went on in a new file has the time of its start, and a folder that waits for work is no project", async () => {
+  const talk = { conversation: { body: "one", count: 1 }, folder: "/private/tmp/claude/spare-1a2b" };
+  recordings = [
+    { ...complete, ...talk, id: "rec_b", began_at: "2026-12-26T12:59:58Z", last_at: "2026-12-26T13:30:00Z" },
+    { ...complete, id: "rec_m", began_at: "2026-12-26T11:00:00Z", last_at: "2026-12-26T11:10:00Z" },
+    { ...complete, ...talk, id: "rec_a", began_at: "2026-12-26T10:00:00Z", last_at: "2026-12-26T13:00:00Z" },
+  ];
+  render(<Page go={() => {}} />);
+  const items = await cards();
+  expect(items).toHaveLength(2);
+  expect(items[1]).toHaveTextContent("Codex");
+  expect(items[1]).toHaveTextContent("3h 30m");
+  expect(items[1]).not.toHaveTextContent("spare");
+  expect(items[1]).toHaveTextContent(clock(Date.parse("2026-12-26T10:00:00Z")));
+});
+
+test("that some of it may be missing is said on top", async () => {
+  recordings = [{ ...complete, id: "rec_g" }];
+  bodies = { rec_g: [`${step(1, "one")}\n` + jsonl([{ t: 2e9, pid: 1, do: "gap", lost: 1200 }])] };
+  render(<Page go={() => {}} />);
+  expect(await screen.findByRole("group", { name: "Summary" })).toHaveTextContent(
+    "Some actions may be missing: this computer was too busy to record everything",
+  );
 });
 
 test("a recording without secrets has no such section", async () => {

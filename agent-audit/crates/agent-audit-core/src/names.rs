@@ -67,7 +67,8 @@ fn names(row: &Value) -> Vec<(&'static str, String)> {
         }
         "content" if text("of") == "sent" => {
             let holds = row["holds"].as_array().is_some_and(|h| !h.is_empty());
-            if holds {
+            // What a program sends to another one here has not left the computer.
+            if holds && !here(text("name")) {
                 vec![(SENT, site(text("name")))]
             } else {
                 vec![]
@@ -91,6 +92,22 @@ fn names(row: &Value) -> Vec<(&'static str, String)> {
         "answer" if row["ok"] == Value::Bool(false) => vec![(FAILED, String::new())],
         _ => vec![],
     }
+}
+
+/// Whether the other side is this computer. Its address says so: the name beside that is the program's own word.
+pub fn here(name: &str) -> bool {
+    let address = name
+        .rsplit_once(" (")
+        .map_or(name, |(_, a)| a.trim_end_matches(')'));
+    if address == "::1" || address.starts_with("[::1]") {
+        return true;
+    }
+    let ip = address.split(':').next().unwrap_or_default();
+    if ip.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    ip.parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// `api.example.com (192.0.2.1:443)` and `api.example.com:443` are one site.
@@ -194,6 +211,33 @@ mod tests {
             of(json!({ "do": "content", "of": "sent", "name": "a.test", "text": "hello" }))
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_secret_sent_to_this_computer_has_not_left_it() {
+        let sent = |name: &str| {
+            !of(json!({ "do": "content", "of": "sent", "name": name, "holds": ["/p/.env"] }))
+                .is_empty()
+        };
+        for near in [
+            "127.0.0.1:4566",
+            "localhost:3000",
+            "localhost:80 (127.0.0.1)",
+            "a.test (127.0.0.2:443)",
+            "[::1]:80",
+            "a.test:80 (::1)",
+        ] {
+            assert!(!sent(near), "{near}");
+        }
+        // The address is what counts, whatever the program calls the other side.
+        for far in [
+            "localhost:80 (192.0.2.1)",
+            "127.0.0.1:80 (192.0.2.1)",
+            "127.0.0.1.evil.test:443",
+            "[2001:db8::1]:443",
+        ] {
+            assert!(sent(far), "{far}");
+        }
     }
 
     #[test]

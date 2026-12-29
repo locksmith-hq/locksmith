@@ -5,6 +5,15 @@ import { plain } from "./recordings-model";
 
 export type State = "changed" | "stopped" | "complete" | "recording" | "cut";
 
+/** What a program did with secrets that the agent installed and did not start: an app that was opened later, a script that a
+ * schedule runs. */
+export interface Others {
+  by: string;
+  reads: string[];
+  tries: string[];
+  blocks: string[];
+}
+
 /** What a state is read from. */
 interface Of {
   ended: boolean;
@@ -16,6 +25,7 @@ interface Of {
   secret_tries: string[];
   secret_blocks: string[];
   secret_sent_to: string[];
+  secret_others?: Others[];
 }
 
 /** What came of it, in a few words, or in fewer for a column. The number of events says nothing: one build makes thousands. */
@@ -38,6 +48,10 @@ export function stateOf(r: Of, now = Date.now() / 1000): State {
   return now * 1000 - Date.parse(r.last_at) < QUIET ? "recording" : "cut";
 }
 
+/** A short start and nothing else: no question, no tool, no file, no secret. */
+export const isIdle = (r: Of & { calls?: number; files: number; worked: number }) =>
+  r.calls === 0 && r.files === 0 && r.worked < 60_000 && stateOf(r) !== "recording" && secretsOf(r).length === 0;
+
 export const STATUS: Record<State, { label: string; variant: "default" | "destructive" | "secondary" | "outline" }> = {
   changed: { label: "Tampered", variant: "destructive" },
   stopped: { label: "Recording interrupted", variant: "destructive" },
@@ -57,7 +71,7 @@ export const SECRETS: Record<Secret, string> = {
 
 /** What the Secrets column shows. What did no harm is not red. */
 export interface SecretBadge {
-  kind: Secret | "unknown";
+  kind: Secret | "others" | "unknown";
   label: string;
   /** Everything it stands for, in full. */
   title: string;
@@ -96,6 +110,18 @@ export function secretsOf(r: Of): SecretBadge[] {
     "Denied by the system",
   );
   add(r.secret_blocks.map(nameOf), { kind: "blocked", variant: "default" }, "Blocked", "Blocked by Locksmith");
+  const others = (r.secret_others ?? []).filter((o) => o.reads.length);
+  if (others.length)
+    all.push({
+      kind: "others",
+      label: plain(`Read by ${first(others.map((o) => o.by))}`),
+      title: others
+        .map((o) => plain(`${o.reads.length.toLocaleString()} read by ${o.by}, which the agent installed`))
+        .join("\n"),
+      names: new Set(others.flatMap((o) => o.reads)).size,
+      variant: "outline",
+      className: "text-(--warning-text)",
+    });
   if (!all.length && (r.changed_at || r.cut_at))
     all.push({
       kind: "unknown",

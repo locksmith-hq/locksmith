@@ -27,6 +27,7 @@ use super::{created, utc};
 use crate::app::AppState;
 use crate::audit::{self, AccessGrantFacts};
 use crate::auth::OrgBinding;
+use crate::authz::Permission;
 use crate::db::sql::{self, PgConnection, Row};
 use crate::policy;
 use crate::problem::ApiError;
@@ -49,6 +50,11 @@ pub struct AccessGrant {
     pub(crate) user_key: Option<Uuid>,
     /// The group it was given to (Team; unset for a member).
     pub group_id: Option<Uuid>,
+    /// The one agent of the member it was given to: their other agents, and the member, get nothing from it. Unset
+    /// when it is the member's own.
+    pub agent_id: Option<Uuid>,
+    /// Given by a yes to an access request, so it always ends and is removed, not changed.
+    pub from_request: bool,
     /// Also writes new versions; otherwise they see it and their agents use it.
     pub can_write: bool,
     /// When it ends by itself; unset until removed.
@@ -142,7 +148,8 @@ pub struct Restriction {
     pub restricted: bool,
 }
 
-const COLS: &str = "id, project_id, environment_id, secret_id, user_id, group_id, can_write, \
+const COLS: &str = "id, project_id, environment_id, secret_id, user_id, group_id, agent_id, \
+                    request_id IS NOT NULL AS from_request, can_write, \
                     expires_at, (expires_at IS NULL OR expires_at > now()) AS active, reason, \
                     created_by, created_at, \
                     (SELECT u.public_id FROM users u WHERE u.id = user_id) AS user_public_id, \
@@ -158,6 +165,8 @@ fn from_row(r: &sql::PgRow, can_manage: bool) -> sql::Result<AccessGrant> {
         user_id: r.try_get("user_public_id")?,
         user_key: r.try_get("user_id")?,
         group_id: r.try_get("group_id")?,
+        agent_id: r.try_get("agent_id")?,
+        from_request: r.try_get("from_request")?,
         can_write: r.try_get("can_write")?,
         expires_at: expires.map(|t| t.to_offset(time::UtcOffset::UTC)),
         active: r.try_get("active")?,
@@ -495,13 +504,19 @@ pub async fn change(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let project_id: Uuid =
-                    sql::query_scalar("SELECT project_id FROM access_grants WHERE id = $1")
-                        .bind(grant_id)
-                        .fetch_optional(&mut *c)
-                        .await?
-                        .ok_or_else(ApiError::not_found)?;
+                let (project_id, from_request): (Uuid, bool) = sql::query_as(
+                    "SELECT project_id, request_id IS NOT NULL FROM access_grants WHERE id = $1",
+                )
+                .bind(grant_id)
+                .fetch_optional(&mut *c)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
                 require_manager(c, &access, project_id).await?;
+                if from_request {
+                    return Err(ApiError::conflict(
+                        "this access came from a request: remove it, or give the access yourself",
+                    ));
+                }
                 let row = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
                     "UPDATE access_grants SET \
                        expires_at = CASE WHEN $2 THEN $3 ELSE expires_at END, \
@@ -551,42 +566,50 @@ pub async fn remove(
     state
         .db()
         .with_org(org, move |c| {
-            Box::pin(async move {
-                let row = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
-                    "SELECT {COLS} FROM access_grants WHERE id = $1"
-                )))
-                .bind(grant_id)
-                .fetch_optional(&mut *c)
-                .await?
-                .ok_or_else(ApiError::not_found)?;
-                let grant = from_row(&row, false)?;
-                let scope = access.scope(c).await?;
-                let caller = access.caller();
-                let manages = policy::manages_production(&caller, &scope, grant.project_id);
-                let own = caller.user.is_some()
-                    && (grant.user_key == caller.user || grant.created_by_key == caller.user);
-                if !manages && !own {
-                    // A grant the caller may not see does not exist for them.
-                    let groups = my_groups(c, caller.user).await?;
-                    if grant.group_id.is_some_and(|g| groups.contains(&g)) {
-                        return Err(policy::grant_managers_only());
-                    }
-                    return Err(ApiError::not_found());
-                }
-                sql::query("DELETE FROM access_grants WHERE id = $1")
-                    .bind(grant_id)
-                    .execute(&mut *c)
-                    .await?;
-                audit::append(
-                    c,
-                    org.org_id,
-                    &audit::access_grant_removed(org.actor(), &facts(&grant)),
-                )
-                .await?;
-                Ok(StatusCode::NO_CONTENT)
-            })
+            Box::pin(async move { remove_as(c, &org, &access, org.actor(), grant_id).await })
         })
-        .await
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Remove a grant for those who may (see [`remove`]), as `actor`. One to a single agent is also removed by whoever may
+/// stop any agent.
+pub(crate) async fn remove_as(
+    c: &mut PgConnection,
+    org: &OrgBinding,
+    access: &Access,
+    actor: ls_audit::Actor,
+    grant_id: Uuid,
+) -> Result<(), ApiError> {
+    let row = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
+        "SELECT {COLS} FROM access_grants WHERE id = $1"
+    )))
+    .bind(grant_id)
+    .fetch_optional(&mut *c)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    let grant = from_row(&row, false)?;
+    let scope = access.scope(c).await?;
+    let caller = access.caller();
+    let manages = policy::manages_production(&caller, &scope, grant.project_id);
+    let own = caller.user.is_some()
+        && (grant.user_key == caller.user || grant.created_by_key == caller.user);
+    let stops = grant.agent_id.is_some() && org.has(Permission::AgentsStop);
+    if !manages && !own && !stops {
+        // A grant the caller may not see does not exist for them.
+        let groups = my_groups(c, caller.user).await?;
+        if grant.group_id.is_some_and(|g| groups.contains(&g)) {
+            return Err(policy::grant_managers_only());
+        }
+        return Err(ApiError::not_found());
+    }
+    sql::query("DELETE FROM access_grants WHERE id = $1")
+        .bind(grant_id)
+        .execute(&mut *c)
+        .await?;
+    let event = audit::access_grant_removed(actor, &facts(&grant));
+    audit::append(c, org.org_id, &audit::for_one_agent(event, grant.agent_id)).await?;
+    Ok(())
 }
 
 #[utoipa::path(

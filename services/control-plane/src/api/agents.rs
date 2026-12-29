@@ -979,9 +979,16 @@ async fn grants_of(
         let usable: std::collections::BTreeSet<Uuid> = reach.iter().copied().collect();
         grants.retain(|g| usable.contains(&g.secret_id));
         if follows {
+            // As in `agent_reach`: one that came from a request takes nothing away when it ends.
+            let over: Vec<Uuid> = sql::query_scalar(
+                "SELECT id FROM agent_grants WHERE agent_id = $1 AND request_id IS NOT NULL AND expires_at <= now()",
+            )
+            .bind(agent_id)
+            .fetch_all(&mut *c)
+            .await?;
             let relayed: std::collections::BTreeSet<Uuid> = grants
                 .iter()
-                .filter(|g| g.mode == GrantMode::Relay)
+                .filter(|g| g.mode == GrantMode::Relay && !over.contains(&g.id))
                 .map(|g| g.secret_id)
                 .collect();
             let more: Vec<Uuid> = reach.into_iter().filter(|s| !relayed.contains(s)).collect();
@@ -1010,6 +1017,18 @@ async fn grants_of(
                     }),
             );
         }
+        // And the keys this agent alone was given, whatever its person may use.
+        let given = sql::query(
+            "SELECT g.id, g.agent_id, g.secret_id, s.name AS secret_name, 'relay' AS mode, NULL::text AS scope, \
+               g.expires_at, g.created_at, NULL::text AS limits \
+             FROM access_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
+             WHERE g.agent_id = $1 AND ($2::uuid[] IS NULL OR s.project_id = ANY($2)) ORDER BY g.id",
+        )
+        .bind(agent_id)
+        .bind(visible)
+        .fetch_all(&mut *c)
+        .await?;
+        grants.extend(all(&given, grant_from_row)?);
     }
     grants.sort_by_key(|g| g.id);
     Ok(grants)
@@ -1192,17 +1211,31 @@ pub async fn revoke_grant_as(
         .db()
         .with_org(org, move |c| {
             Box::pin(async move {
-                let own: Option<(Uuid, String)> = sql::query_as(
-                    "SELECT secret_id, mode FROM agent_grants \
+                let own: Option<(Uuid, String, bool)> = sql::query_as(
+                    "SELECT secret_id, mode, request_id IS NOT NULL FROM agent_grants \
                      WHERE id = $1 AND agent_id = $2 AND secret_id IS NOT NULL",
                 )
                 .bind(grant_id)
                 .bind(agent_id)
                 .fetch_optional(&mut *c)
                 .await?;
+                // A key this agent alone was given, whatever its person may use: nothing of its other access changes.
+                if own.is_none() {
+                    let alone: Option<i32> = sql::query_scalar(
+                        "SELECT 1 FROM access_grants WHERE id = $1 AND agent_id = $2",
+                    )
+                    .bind(grant_id)
+                    .bind(agent_id)
+                    .fetch_optional(&mut *c)
+                    .await?;
+                    if alone.is_some() {
+                        super::access_grants::remove_as(c, &org, &access, actor, grant_id).await?;
+                        return Ok(StatusCode::NO_CONTENT);
+                    }
+                }
                 // Not a grant of its own: a key a user's agent that follows its person gets from that person (DM-3).
                 let secret_id = match &own {
-                    Some((s, _)) => *s,
+                    Some((s, _, _)) => *s,
                     None => policy::person_reach(c, source.clone(), org.org_id, agent_id)
                         .await?
                         .filter(|(_, follows)| *follows)
@@ -1225,7 +1258,7 @@ pub async fn revoke_grant_as(
                         return Err(org.refused(Permission::AgentsStop, ApiError::forbidden()));
                     }
                 }
-                let status = if own.is_some() {
+                let status = if let Some((_, mode, asked)) = &own {
                     let n = sql::query("DELETE FROM agent_grants WHERE id = $1 AND agent_id = $2")
                         .bind(grant_id)
                         .bind(agent_id)
@@ -1234,22 +1267,24 @@ pub async fn revoke_grant_as(
                         .rows_affected();
                     let status = deleted_or_404(n)?;
                     // A person's agent that loses one grant keeps the ones it has from now on, instead of following
-                    // its person (and getting this one back): every other key its person may use becomes its own.
-                    let relay = own.as_ref().is_some_and(|(_, mode)| mode == "relay");
-                    policy::narrow_to_own_grants(
-                        c,
-                        source,
-                        org.org_id,
-                        agent_id,
-                        relay.then_some(secret_id),
-                    )
-                    .await?;
-                    sql::query(
-                        "UPDATE agent_profiles SET follows_person = false WHERE agent_id = $1",
-                    )
-                    .bind(agent_id)
-                    .execute(&mut *c)
-                    .await?;
+                    // its person (and getting this one back): every other key its person may use becomes its own. One
+                    // that came from a request only added to that, so it goes alone.
+                    if !asked {
+                        policy::narrow_to_own_grants(
+                            c,
+                            source,
+                            org.org_id,
+                            agent_id,
+                            (mode == "relay").then_some(secret_id),
+                        )
+                        .await?;
+                        sql::query(
+                            "UPDATE agent_profiles SET follows_person = false WHERE agent_id = $1",
+                        )
+                        .bind(agent_id)
+                        .execute(&mut *c)
+                        .await?;
+                    }
                     status
                 } else {
                     // It keeps every other key its person may use, as grants of its own from now on.

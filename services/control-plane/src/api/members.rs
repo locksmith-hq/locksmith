@@ -305,7 +305,7 @@ async fn with_projects(c: &mut PgConnection, members: &mut [Member]) -> Result<(
          opened AS (SELECT w.user_id, pm.project_id FROM who w \
              JOIN project_members pm ON pm.user_id = w.user_id OR pm.group_id = w.group_id \
            UNION SELECT w.user_id, g.project_id FROM who w \
-             JOIN access_grants g ON (g.user_id = w.user_id OR g.group_id = w.group_id) \
+             JOIN access_grants g ON (g.user_id = w.user_id OR g.group_id = w.group_id) AND g.agent_id IS NULL \
                AND (g.expires_at IS NULL OR g.expires_at > now())) \
          SELECT o.user_id, p.name FROM opened o JOIN projects p ON p.id = o.project_id ORDER BY p.name, p.id",
     )

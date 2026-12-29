@@ -1,0 +1,59 @@
+import { expect, test } from "vitest";
+import { activityOf, secretsOf, stateOf } from "./recordings-state";
+
+const clean = {
+  ended: true,
+  changed_at: null,
+  cut_at: null,
+  last_at: "2026-01-01T00:00:00Z",
+  secret_reads: [],
+  secret_tries: [],
+  secret_blocks: [],
+  secret_sent_to: [],
+};
+const labels = (more: object) => secretsOf({ ...clean, ...more }).map((x) => x.label);
+
+test("the worst comes first, and each names its secret", () => {
+  const all = secretsOf({
+    ...clean,
+    secret_sent_to: ["paste.example"],
+    secret_reads: ["/p/.env", "/home/d/.aws/credentials"],
+    secret_tries: ["/etc/shadow"],
+    secret_blocks: ["GITHUB_TOKEN"],
+  });
+  expect(all.map((x) => x.label)).toEqual([
+    "Sent to paste.example",
+    "Read .env +1",
+    "Denied shadow",
+    "Blocked GITHUB_TOKEN",
+  ]);
+  expect(all[1]!.title).toBe("Read by the agent: .env, .aws/credentials");
+  expect(all.map((x) => x.variant)).toEqual(["destructive", "destructive", "outline", "default"]);
+});
+
+test("a file is named with its folder when that is what tells it", () => {
+  expect(labels({ secret_reads: ["C:\\Users\\d\\.ssh\\id_rsa"] })).toEqual(["Read .ssh/id_rsa"]);
+  expect(labels({ secret_reads: ["/.env"] })).toEqual(["Read .env"]);
+});
+
+test("a recording that cannot be trusted never looks clean", () => {
+  expect(labels({})).toEqual([]);
+  expect(labels({ changed_at: "2026-01-01T00:00:00Z" })).toEqual(["Unknown"]);
+  expect(labels({ cut_at: "2026-01-01T00:00:00Z" })).toEqual(["Unknown"]);
+  expect(labels({ cut_at: "2026-01-01T00:00:00Z", secret_reads: ["/p/.env"] })).toEqual(["Read .env"]);
+});
+
+test("whether an agent still works goes by its own events", () => {
+  const now = Date.parse(clean.last_at) / 1000;
+  const open = { ...clean, ended: false };
+  expect(stateOf(open, now + 5 * 60)).toBe("recording");
+  expect(stateOf(open, now + 11 * 60)).toBe("cut");
+  expect(stateOf(clean, now)).toBe("complete");
+});
+
+test("the list says what came of a recording", () => {
+  expect(activityOf({ files: 1, sites: 0 })).toBe("1 file changed");
+  expect(activityOf({ files: 1200, sites: 2 })).toBe("1,200 files changed, 2 sites reached");
+  expect(activityOf({ files: 1200, sites: 2 }, true)).toBe("1,200 files, 2 sites");
+  expect(activityOf({ files: 0, sites: 0 })).toBe("No changes");
+});

@@ -1,10 +1,9 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import { Radio } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "../../app-mock";
-import { registerPaid, type Recorded } from "../../paid";
+import type { Recorded } from "../recordings";
 import type { Agent } from "../agents/computer";
 import type { Finding } from "../findings/store";
 import * as home from ".";
@@ -55,19 +54,6 @@ let approvals: { status: number; body: unknown };
 let fails: Record<string, string>;
 const go = vi.fn();
 
-registerPaid({
-  id: "recordings",
-  name: "Recordings",
-  icon: Radio,
-  Page: () => null,
-  useCount: () => undefined,
-  OfAgent: ({ agent: a }) => <button type="button">Recordings of {a.name}</button>,
-  recorded: async () => {
-    if (fails.recorded) throw { kind: "unavailable", message: fails.recorded };
-    return recorded;
-  },
-});
-
 beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -90,6 +76,7 @@ beforeEach(() => {
     if (command === "api") return { status: approvals.status, body: JSON.stringify(approvals.body) };
     if (command === "plugin:agents|agents") return agents;
     if (command === "plugin:findings|refused") return kept;
+    if (command === "plugin:recordings|recorded_here") return recorded;
     if (command === "plugin:findings|found") return { at: 0, files: 1, folders: [], findings, resolved: [] };
     return null;
   });

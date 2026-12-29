@@ -67,9 +67,9 @@ web:
   - '!.github/workflows/{ci-platforms,adversarial}.yml'
 
 # The desktop app's Rust side: its own crate and the crates it is built on (path dependencies of
-# apps/desktop/src-tauri/Cargo.toml and theirs). Its window is a web package, so `web` covers that.
+# apps/desktop/src-tauri/Cargo.toml and theirs), and the file of Agent Audit that src/recordings includes. Its window is a web package, so `web` covers that.
 desktop:
-  - '{apps/desktop/src-tauri/**,packages/service-catalog/**,crates/{ls-agents,ls-connector,ls-core,ls-crypto,ls-envelope,ls-hooks,ls-http,ls-platform,ls-redact,ls-secret-files}/**,rust-toolchain.toml,justfile,scripts/{apt-install,desktop-package}.sh,.github/workflows/ci.yml}'
+  - '{apps/desktop/src-tauri/**,agent-audit/crates/agent-audit-core/src/names.rs,packages/service-catalog/**,crates/{ls-agents,ls-connector,ls-core,ls-crypto,ls-envelope,ls-hooks,ls-http,ls-platform,ls-redact,ls-secret-files}/**,rust-toolchain.toml,justfile,scripts/{apt-install,desktop-package}.sh,.github/workflows/ci.yml}'
 
 # Agent Audit, a Cargo workspace of its own, and the crates it is built on (path dependencies of agent-audit/Cargo.toml).
 # agent-audit-machines.yml, which runs it on whole computers, lists the same folders.
@@ -105,4 +105,4 @@ image:
 
 # The macOS job (15 minutes): crates with platform-specific code, the desktop app, the toolchain and the test profile.
 platform:
-  - '{apps/desktop/**,scripts/desktop-package.sh,crates/{locksmith-audit,locksmith-mcp,locksmithd,ls-agents,ls-broker,ls-core,ls-diag,ls-ipc,ls-platform,ls-redact,ls-update,ls-vault,smith-cli}/**,services/{gateway,server}/**,Cargo.lock,rust-toolchain*,.config/nextest.toml,.github/workflows/ci-platforms.yml}'
+  - '{apps/desktop/**,agent-audit/crates/agent-audit-core/src/names.rs,scripts/desktop-package.sh,crates/{locksmith-audit,locksmith-mcp,locksmithd,ls-agents,ls-broker,ls-core,ls-diag,ls-ipc,ls-platform,ls-redact,ls-update,ls-vault,smith-cli}/**,services/{gateway,server}/**,Cargo.lock,rust-toolchain*,.config/nextest.toml,.github/workflows/ci-platforms.yml}'

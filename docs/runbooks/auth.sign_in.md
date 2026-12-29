@@ -1,6 +1,6 @@
 # auth.sign_in: Sign in
 
-Priority **P1**. Alerts on: more than 20% of sign-ins failed over 10 minutes.
+Priority **P1**. Alerts on: more than 20% of sign-ins failed over 10 minutes, or at least 5 failures in 30 minutes, whatever the share.
 
 ## What it is
 

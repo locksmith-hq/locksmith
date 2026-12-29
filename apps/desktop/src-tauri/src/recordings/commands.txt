@@ -1,0 +1,10 @@
+# The commands of the recordings part, one per line; build.rs lets the window call them.
+recordings_list
+recording_page
+recorded_here
+recorder_here
+recorder_here_on
+recorder_here_off
+recorder_here_update
+recorder_here_allow
+recorder_here_block

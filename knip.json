@@ -121,6 +121,10 @@
     }
   },
   "ignoreIssues": {
+    "apps/desktop/src/pages/recordings/recordings-{conversations,model}.ts": [
+      "exports",
+      "types"
+    ],
     "apps/keycloak-theme/src/kc.gen.tsx": [
       "exports"
     ],

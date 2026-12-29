@@ -1,0 +1,870 @@
+// What a recording of an agent says (recordings.tsx): its lines, as the recorder on the computer wrote them, turned
+// into the commands the agent ran and what each one did. The kinds of line are those of
+// `agent-audit/crates/agent-audit-core/src/row.rs`; a kind this file does not know is left out, never an error.
+
+/** One line of a recording. */
+export interface Row {
+  /** Nanoseconds since 1970, UTC. */
+  t: number;
+  pid: number;
+  do: string;
+  [key: string]: unknown;
+}
+
+type Kind = "file" | "read" | "network" | "process";
+
+/** One thing a command did, in words. */
+export interface Deed {
+  /** In seconds. */
+  t: number;
+  kind: Kind;
+  verb: string;
+  what: string;
+  /** What the file or the connection held, its secrets already taken out on the computer. */
+  text?: string;
+  bytes?: number;
+  /** The files whose secrets were in it: a secret left the computer. */
+  secretsOf?: string[];
+  /** The file holds secrets, and the command read it, was refused, or was stopped by Locksmith. */
+  secret?: "read" | "refused" | "blocked";
+  times: number;
+  /** A file the agent keeps for itself, which no tool call asked for. */
+  own?: boolean;
+}
+
+/** A command, from its start to its end, with what it did itself. */
+export interface Command {
+  id: number;
+  pid: number;
+  t: number;
+  /** When it ended, or its tool call did, once that is known. */
+  until?: number;
+  text: string;
+  /** What really ran, when that is not the words the tool was asked with. */
+  ran?: string;
+  /** The command that started it. */
+  parent?: Command;
+  /** The agent itself, not something it ran. */
+  agent?: boolean;
+  /** A program of the agent's package that only starts it. */
+  starter?: boolean;
+  /** How the agent was started, with its request when that was given there. */
+  startedAs?: string;
+  /** It was not started by the agent: it opened this file, which the agent wrote. */
+  through?: string;
+  /** The tool the agent called for it, when its hooks said so. */
+  tool?: string;
+  /** The agent did it in its own process: reading or editing a file, mostly. */
+  inside?: boolean;
+  /** The agent's own housekeeping: no tool call asked for it. */
+  upkeep?: boolean;
+  /** It ran while one tool call did, whose words do not name it: it may be that call's, or the agent's own. */
+  meanwhile?: boolean;
+  /** The id of the tool call it was started for, when the agent puts that in its environment. */
+  forCall?: string;
+  /** How it failed; a command that ended well has none. */
+  failed?: string;
+  /** The conversation of the tool call it belongs to, by the agent's own id. */
+  conversation?: string;
+  deeds: Deed[];
+  /** Files of the system and of installed packages it read. */
+  routine: number;
+}
+
+export interface Story {
+  agent: string;
+  platform: string;
+  /** In seconds. */
+  from: number;
+  to: number;
+  /** What the agent was asked to do, when that was given as it was started. */
+  asked?: string;
+  /** Whether the recording has its last line. */
+  ended: boolean;
+  /** Programs that were still running then: more than none means that recording stopped before they did. */
+  running: number;
+  commands: Command[];
+  /** Whether anything said which tools the agent called. Without that nobody can say what is housekeeping. */
+  hooked: boolean;
+  /** Where the tool calls come from. */
+  sources: Source[];
+  /** Which conversation the agent worked on from when on, by the agent's own id. In seconds. */
+  conversations: { t: number; id: string }[];
+  /** Actions that were too fast to be written down. */
+  lost: number;
+  /** Lines that could not be read. */
+  unread: number;
+  /** What came before this moment is not loaded, so the story leaves it out. In seconds. */
+  since?: number;
+}
+
+/** The lines of a page. A line that is not one of a recording is counted, not hidden. */
+export function parse(text: string): { rows: Row[]; unread: number } {
+  const rows: Row[] = [];
+  let unread = 0;
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    try {
+      const r = JSON.parse(line) as Row;
+      if (r && typeof r.do === "string" && typeof r.t === "number" && typeof r.pid === "number") rows.push(r);
+      else unread++;
+    } catch {
+      unread++;
+    }
+  }
+  return { rows, unread };
+}
+
+/** A page of a recording, read from its end back: the newest first, then what `next` comes before. */
+export interface Lines {
+  body: string;
+  next: number | null;
+  /** How the recording began: with the newest page of one that has more. */
+  start?: { body: string };
+  /** Where what is written after it begins. */
+  end?: number;
+}
+
+/** What is loaded of a recording: its end, and as much before that as was asked for. */
+export interface Loaded {
+  rows: Row[];
+  /** The first lines, which name the agent and its process, while they are not part of `rows`. */
+  start: Row[];
+  unread: number;
+  next: number | null;
+  /** Where what is written after it begins. */
+  end?: number;
+}
+
+/** What is loaded, with an older page put before it. */
+export function withOlder(had: Loaded | undefined, page: Lines): Loaded {
+  const got = parse(page.body);
+  return {
+    rows: had ? [...got.rows, ...had.rows] : got.rows,
+    start: had?.start ?? parse(page.start?.body ?? "").rows,
+    unread: (had?.unread ?? 0) + got.unread,
+    next: page.next,
+    end: had ? had.end : page.end,
+  };
+}
+
+/** What is loaded, with what was written since put after it. */
+export function withNewer(had: Loaded, page: Lines): Loaded {
+  const got = parse(page.body);
+  return { ...had, rows: [...had.rows, ...got.rows], unread: had.unread + got.unread, end: page.end };
+}
+
+/** The story of what is loaded. */
+export const storyOf = (l: Loaded): Story =>
+  l.next === null
+    ? tell(l.rows, l.unread)
+    : tell([...l.start, ...l.rows], l.unread, (l.rows.find((r) => r.t > 0)?.t ?? Infinity) / 1e9);
+
+/** A program whose beginning is not loaded, so nobody knows its name yet. */
+export const EARLIER = "a program that started earlier";
+
+const SYSTEM =
+  /^(\/(usr|lib|lib64|bin|sbin|proc|sys|dev|run|nix\/store|snap|system|library|opt\/homebrew|private\/var\/db)\/|\/etc\/(ld\.so|ssl\/|alternatives\/|nsswitch\.conf|host\.conf|gai\.conf|locale|localtime)|c:\/(windows|program files|program files \(x86\))\/)/;
+const PACKAGES =
+  /\/(node_modules|site-packages|dist-packages|__pycache__|\.cache|\.npm|\.cargo\/registry|\.rustup|library\/caches|\.git\/objects|appdata\/local\/microsoft|\.nvm\/versions|\.pyenv\/versions)\//;
+
+/** Among those, the ones that hold secrets: a program that reads them says a lot. */
+const SECRET =
+  /^\/run\/secrets\/|^\/proc\/[^/]+\/environ$|^\/etc\/ssl\/private\/|\/\.cache\/(.*\/)?(token|credentials)[^/]*$/;
+
+/** Files every program reads by the hundred, which say nothing about the agent (`routine` of the recorder). */
+export function routine(path: string): boolean {
+  const p = path.replaceAll("\\", "/").toLowerCase();
+  return !SECRET.test(p) && (SYSTEM.test(p) || PACKAGES.test(p));
+}
+
+/** The agent chose these words: characters that turn the reading direction or hide text are shown, not obeyed. */
+export const plain = (s: string) =>
+  s.replace(
+    // oxlint-disable-next-line no-control-regex -- these are the characters it is about
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu,
+    "\ufffd",
+  );
+
+const str = (v: unknown) => (typeof v === "string" ? plain(v) : "");
+const num = (v: unknown) => (typeof v === "number" ? v : 0);
+const list = (v: unknown) => (Array.isArray(v) ? v.map(str) : []);
+const place = (r: Row) => (r.host ? `${str(r.host)} (${str(r.to)})` : str(r.to));
+
+/** Programs of the same computer talking to each other, its own name server included, and connections to nowhere. */
+const near = (r: Row) => /^(unix:|address family |127\.0\.0\.\d+:53$)/.test(str(r.to));
+
+type Said = Omit<Deed, "t" | "times">;
+
+/** It is about secrets, so a reader must see it whatever else is left out. */
+const telling = (d: Deed) => !!d.secretsOf || !!d.secret;
+
+/** What a line says, for the lines that are about a file, the network or another program. */
+function say(r: Row): Said | undefined {
+  const path = str(r.path);
+  const file = (verb: string, what = path): Said => ({ kind: "file", verb, what });
+  const net = (verb: string, what: string): Said => ({ kind: "network", verb, what });
+  switch (r.do) {
+    case "read":
+      return { kind: "read", verb: "Read", what: path };
+    case "create":
+      return file("Created");
+    case "open_write":
+    case "saved":
+      return { ...file("Wrote"), ...(typeof r.size === "number" && { bytes: r.size }) };
+    case "delete":
+      return file("Deleted");
+    case "rename":
+      return file("Renamed", `${str(r.from)} to ${path}`);
+    case "mkdir":
+      return file("Created folder");
+    case "rmdir":
+      return file("Deleted folder");
+    case "link":
+    case "symlink":
+      return file("Linked");
+    case "mknod":
+      return file("Created device");
+    case "change":
+      return file("Changed", `${path} (${list(r.what).join(", ")})`);
+    case "connect":
+      return near(r) ? undefined : net("Connected to", place(r));
+    case "send":
+      return near(r) ? undefined : net("Sent to", place(r));
+    case "listen":
+      return near(r) ? undefined : net("Listened on", str(r.to));
+    case "lookup":
+      return net("Looked up", str(r.name));
+    case "signal":
+      if (num(r.target) === r.pid) return undefined;
+      return { kind: "process", verb: "Signaled", what: `process ${num(r.target)} (signal ${num(r.signal)})` };
+    default:
+      return undefined;
+  }
+}
+
+const HELD: Record<string, [Kind, string]> = {
+  read: ["read", "Read"],
+  saved: ["file", "Wrote"],
+  sent: ["network", "Sent to"],
+  received: ["network", "Received from"],
+};
+
+/** Where a tool call was told: by the agent's hook, in the file it keeps of its session, or in what went to its model. */
+export type Source = "hook" | "log" | "model";
+const source = (r: Row): Source => (r.source === "log" || r.source === "model" ? r.source : "hook");
+
+/** Where to take the calls of each agent from: a call that two of them tell of must not be two (`sources` of the
+ * recorder's story.rs). The one that knows most, and what went to a model only when there is nothing else. */
+function sources(rows: Row[]): Map<string, Source> {
+  const many = new Map<string, Map<Source, number>>();
+  for (const r of rows) {
+    if (r.do !== "call") continue;
+    const of = many.get(str(r.agent)) ?? new Map<Source, number>();
+    many.set(str(r.agent), of.set(source(r), (of.get(source(r)) ?? 0) + 1));
+  }
+  const best = (of: Map<Source, number>) => {
+    const [hook, log] = [of.get("hook") ?? 0, of.get("log") ?? 0];
+    return hook + log === 0 ? "model" : hook >= log ? "hook" : "log";
+  };
+  return new Map([...many].map(([agent, of]) => [agent, best(of)]));
+}
+
+/** A tool call, as the agent told of it. */
+interface Call {
+  id: string;
+  session: string;
+  tool: string;
+  asks: string[];
+  /** When the agent started the hook that told of it. Not every agent waits until its hook has written that down. */
+  t: number;
+  until: number;
+  /** It did not work, as the agent said. */
+  bad?: boolean;
+  /** The program that called the hook: the agent. Some are started by another program of their package. */
+  by?: Command;
+  /** What stands for it on the page. */
+  command?: Command;
+}
+
+/** Folders where agents keep their settings, logs and sessions. */
+const AGENTS_OWN =
+  /\/\.(claude|codex|gemini|cursor|cline|copilot|kiro|windsurf|devin)(\.json|\/|$)|\/(\.config|\.local\/(share|state)|\.cache)\/(opencode|cline|cursor|github-copilot|locksmith)\/|^\/proc\/\d+\/|\/locksmith\/calls\/|^\/tmp\/claude-(\d+(\/|$)|\w+-cwd$)|^\/run\/user\/\d+\/cc-socks(\/|$)/i;
+
+/** What the shells of agents read and set up around every command. */
+const SHELLS_OWN =
+  /^\/proc\/\d+\/coredump_filter( |$)|\/\.claude\/(shell-snapshots|rm-guard)\/|^\/tmp\/claude-\w+-cwd$/;
+
+/** What Claude Code's guard writes while it checks a command: its own view of the project's Git, mostly. */
+const GUARDS_OWN = /\/\.claude\/rm-guard\/\w+\/(git-view\.\w+(\/|$)|words$)/;
+
+const HOOK = /locksmith-agent-audit(\.exe)?"? hook /;
+/** The other hook of ours, which asks whether the agent may do something. */
+const SMITH = /(^|[\s/\\])smith(\.exe)?"? hook [\w-]+ \w+$/;
+/** Some agents only take a script as their hook, which then calls ours. */
+const SHELL = /^(\/\S+\/)?(ba|da|z)?sh( |$)/;
+
+/** Devices, and what macOS and npm keep for the programs that run: written by all of them, and nothing the agent made. The
+ * server leaves the same out of what a recording is found by (`changed` in recording_finds.rs). */
+const SYSTEMS_OWN =
+  /^(\/dev\/|\/proc\/|\/private\/var\/(folders|db)\/|\/var\/folders\/|\/System\/|(\/Users\/[^/]+)?\/Library\/Caches\/)|[\\/](\.npm|npm-cache)[\\/]_(logs|cacache)([\\/]|$)/;
+
+/** Programs whose code 1 is an answer: nothing was found, the files differ. */
+const answersNo = (text: string) =>
+  /^(\S*\/)?(e|f|z|p)?(grep|rg|diff|cmp|test|\[|which)(\s|$)|^(\S*\/)?git\b.*\s(--quiet|--exit-code|check-ignore|grep)\b/.test(
+    text,
+  );
+
+/** What a shell was really asked to run: agents put the command inside a longer one that sets the shell up. */
+function inner(text: string): string {
+  const asked = /(?:^|\s)eval '((?:[^']|'\\''|'"'"')+)'\s*(?:\\?<\s*\/dev\/null|&&|$)/.exec(text)?.[1];
+  if (asked && text.includes("shell-snapshots")) return asked.replaceAll(/'\\''|'"'"'/g, "'");
+  return /^(?:\/\S+\/)?(?:ba|z|da)?sh (?:-l?c|-c -l) ([^]+)$/.exec(text)?.[1] ?? text;
+}
+
+/** The words of a call that can be found again in what happened: of what it left out, the hook puts the name in brackets. */
+const wordsOf = (c: Call) => c.asks.map((a) => a.trim()).filter((a) => a.length > 1 && !/^\([\w-]+\)$/.test(a));
+
+/** What the hook puts behind words it cut off. */
+const CUT = /… \(\d+ more bytes\)$/;
+/** A shell takes the quotes away before a program sees them. */
+const bare = (s: string) =>
+  s
+    .replaceAll(/["'\\]/g, "")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+
+/** A command as a person writes it: `git status` for `C:\Program Files\Git\bin\git.exe status`, and `npm test` for the
+ * program of Node that npm is (`as_written` of the recorder's story.rs). */
+function written(text: string): string {
+  const all = text.replaceAll("\\", "/").replaceAll('"', "");
+  const [, name, rest] = (/^[a-z]:\/(?:.*?\/)?([^/]*?)\.exe(.*)$/is.exec(all) ??
+    /^(?:\S*\/)?([^\s/]+)( .*)$/s.exec(all) ??
+    []) as string[];
+  if (name === undefined || rest === undefined) return text;
+  const npm = name === "node" && /\/(npm|npx)-cli\.js(.*)$/s.exec(rest);
+  return npm ? `${npm[1]}${npm[2]}` : `${name}${rest}`;
+}
+
+/** Whether a command has these words, as whole words: "ls" is not in "tools.js". `curl.exe` is `curl`. */
+const says = (text: string, words: string) =>
+  has(text, words) || has(written(text), words.replace(/^(\S+)\.exe(?=\s|$)/i, "$1"));
+function has(text: string, words: string): boolean {
+  const [all, some] = [bare(text), bare(words.replace(CUT, ""))];
+  if (!some) return false;
+  const letter = (c: string | undefined) => !!c && /[\w-]/.test(c);
+  for (let at = all.indexOf(some); at >= 0; at = all.indexOf(some, at + 1)) {
+    const before = letter(some[0]) && letter(all[at - 1]);
+    const after = !CUT.test(words) && letter(some.at(-1)) && letter(all[at + some.length]);
+    if (!before && !after) return true;
+  }
+  return false;
+}
+
+/** Whether a command is these words and nothing else. */
+const is = (text: string, words: string) => bare(text) === bare(words);
+
+/** Whether a call named what the agent then did itself: that very file or address, and not one that only begins or ends
+ * with the same letters. */
+function names(d: Deed, words: string): boolean {
+  const [what, all] = [d.what, words.replace(/^(Add File|Update File|Delete File|Move to): /, "")].map((s) =>
+    s.replaceAll("\\", "/").replace(/^\.\//, ""),
+  ) as [string, string];
+  if (what === all || what.endsWith(`/${all}`) || what.endsWith(` ${all}`)) return true;
+  // A file under a longer name for a moment, a change with what changed behind it, or a page of the site.
+  return what.startsWith(all) && (/[/]$/.test(all) || /^[ ./:(]/.test(what.slice(all.length)));
+}
+
+/** Puts what happened under the tool calls that asked for it (`Story::above` of the recorder). */
+function under(story: Story, calls: Call[], hooks: Set<Command>) {
+  if (calls.length === 0) return;
+  story.hooked = true;
+  // Agents give no answer for a call they refuse: it ended when the next one began.
+  calls.forEach((c, i) => {
+    const next = calls.slice(i + 1).find((x) => x.session === c.session);
+    if (c.until === Infinity && next && next.until < Infinity) c.until = next.t;
+  });
+  const callers = new Set(calls.flatMap((c) => c.by ?? []));
+  for (const c of story.commands) {
+    if (c.agent && callers.size > 0 && !callers.has(c))
+      Object.assign(c, { agent: undefined, upkeep: true, starter: true });
+    else if (!c.agent && callers.has(c)) Object.assign(c, { agent: true, startedAs: c.text, text: story.agent });
+  }
+  // Before the first call that is loaded, the one that asked for a command may be missing.
+  const known = story.since ? (calls.find((c) => c.t >= story.since!)?.t ?? Infinity) : 0;
+  const running = (t: number) => calls.filter((c) => c.t <= t && t <= c.until);
+  const boss = (c: Command | undefined): Command | undefined => (!c || c.agent ? c : boss(c.parent));
+  /** The call that fits best, and none when two do as well: which of them it was cannot be known. */
+  const only = (all: Call[], fits: (c: Call) => number): Call | "none" | undefined => {
+    const best = Math.max(0, ...all.map(fits));
+    let some = best > 0 ? all.filter((c) => fits(c) === best) : [];
+    if (some.length === 0) return undefined;
+    // Whether one without an answer still ran is not known. One with an answer did.
+    if (some.some((c) => c.until < Infinity)) some = some.filter((c) => c.until < Infinity);
+    else some = some.filter((c) => c.t === Math.max(...some.map((x) => x.t)));
+    return some.length === 1 ? some[0] : "none";
+  };
+  const byId = (c: Command) => calls.find((x) => x.id === c.forCall && (!x.by || x.by === c.parent));
+  // The recorder's own hook is no part of a call. What else the script of a hook starts is told: somebody may have
+  // changed that script.
+  const ours = (c: Command) =>
+    HOOK.test(c.text) || SMITH.test(c.text) || hooks.has(c) || (hooks.has(c.parent!) && c.text === "cat");
+  const told = new Map<Command, Call | undefined>();
+  const callOf = (c: Command): Call | undefined => {
+    if (c.agent) return undefined;
+    if (told.has(c)) return told.get(c);
+    told.set(c, undefined);
+    const now = running(c.t).filter((x) => !x.by || x.by === boss(c));
+    // What a command starts is that command's, whatever else runs at that moment.
+    let call = c.parent && callOf(c.parent);
+    // What the agent itself started says which call it is for. A program further down could make that up.
+    if (!call && c.parent?.agent && c.forCall) call = byId(c);
+    // `npm test -- --watch` has the words of `npm test` too: the call with the most words is meant.
+    const fits = (x: Call) => Math.max(0, ...wordsOf(x).map((w) => (says(c.text, w) ? bare(w).length : 0)));
+    if (!call) {
+      const best = only(now, fits);
+      if (best === "none") return undefined;
+      call = best;
+    }
+    if (!call && (c.parent?.agent || hooks.has(c.parent!)) && now.length === 1 && !ours(c)) {
+      call = now[0];
+      c.meanwhile = true;
+    }
+    told.set(c, call);
+    if (call) c.conversation = call.session;
+    return call;
+  };
+  const gone = new Set<Command>();
+  // The work of these calls was found by its words, so what else ran at that moment is the agent's own.
+  const found = new Set(
+    story.commands.flatMap((c) => {
+      const call = callOf(c);
+      return call && wordsOf(call).some((w) => says(c.text, w)) ? [call] : [];
+    }),
+  );
+  for (const c of story.commands) {
+    if (c.agent) continue;
+    for (const d of c.deeds)
+      if (
+        SHELLS_OWN.test(d.what) &&
+        (d.kind === "read" || GUARDS_OWN.test(d.what) || /^\/(proc|tmp)\//.test(d.what)) &&
+        !telling(d)
+      )
+        d.own = true;
+  }
+  for (const c of story.commands) {
+    const call = callOf(c);
+    if (c.agent) continue;
+    // Claude Code asks its guard for deleting before every command.
+    const guard = /\/\.claude\/rm-guard\/\S+\/rm -f$/.test(c.text) && c.deeds.every((d) => d.own);
+    const beside =
+      call &&
+      found.has(call) &&
+      (c.parent?.agent || c.parent?.upkeep) &&
+      !(c.forCall && byId(c) === call) &&
+      !wordsOf(call).some((w) => says(c.text, w));
+    if (!call && c.t < known) continue;
+    if (!call && hooks.has(c.parent!) && !ours(c)) {
+      c.meanwhile = true;
+      continue;
+    }
+    if (!call || guard || beside) {
+      c.upkeep = true;
+      for (const d of c.deeds) if (d.kind !== "network" && !telling(d) && AGENTS_OWN.test(d.what)) d.own = true;
+      continue;
+    }
+    const asked = wordsOf(call)[0];
+    if (!call.command) {
+      // One that only ran at that moment is shown beside the call, not as what was asked.
+      if (asked && !says(c.text, asked) && byId(c) !== call) continue;
+      call.command = c;
+      c.tool = call.tool;
+      if (call.until < Infinity) c.until = call.until;
+      if (asked && !is(c.text, asked)) c.ran = c.text;
+      // Words that were cut off say less than the command itself.
+      if (asked && !CUT.test(asked)) c.text = asked;
+      else delete c.ran;
+    } else if (asked && says(c.text, asked) && (is(c.text, asked) || /snapshot/i.test(c.text))) {
+      // The shell and the one program it ran are one thing to a reader.
+      const into = call.command;
+      for (const d of c.deeds) into.deeds.push(d);
+      into.routine += c.routine;
+      if (c.failed) into.failed = c.failed;
+      for (const x of story.commands) if (x.parent === c) x.parent = into;
+      gone.add(c);
+    }
+  }
+  // What the agent did in its own process for a tool: reading and editing files, mostly.
+  const agents = story.commands.filter((c) => c.agent);
+  const added: Command[] = [];
+  for (const call of calls) {
+    if (call.command) continue;
+    const words = wordsOf(call);
+    call.command = {
+      id: story.commands.length + added.length,
+      pid: (call.by ?? agents[0])?.pid ?? 0,
+      t: call.t,
+      ...(call.until < Infinity && { until: call.until }),
+      text: words[0] ?? "",
+      tool: call.tool,
+      inside: true,
+      ...(call.bad && { failed: "Failed" }),
+      conversation: call.session,
+      parent: call.by ?? agents[0],
+      deeds: [],
+      routine: 0,
+    };
+    added.push(call.command);
+  }
+  for (const c of story.commands) {
+    const call = told.get(c)?.command;
+    if (call?.inside && c.parent?.agent) c.parent = call;
+  }
+  for (const agent of agents)
+    agent.deeds = agent.deeds.filter((d) => {
+      const best = only(
+        running(d.t).filter((c) => !c.by || c.by === agent),
+        (c) => Math.max(0, ...wordsOf(c).map((w) => (names(d, w) ? w.length : 0))),
+      );
+      const call = best === "none" ? undefined : best;
+      call?.command?.deeds.push(d);
+      if (!call && d.kind !== "network" && !telling(d) && AGENTS_OWN.test(d.what)) d.own = true;
+      return !call;
+    });
+  story.commands = [...story.commands.filter((c) => !gone.has(c)), ...added].sort((a, b) => a.t - b.t);
+}
+
+/** What an agent was asked, from the words it was started with: the first sentence that belongs to no other option. */
+function request(args: string[]): string | undefined {
+  return args.find(
+    (a, i) =>
+      i > 0 &&
+      /\s/.test(a.trim()) &&
+      !/^[-{[]/.test(a) &&
+      (!args[i - 1]!.startsWith("-") ||
+        /^(-p|--print|--prompt|--message|-m|-i|-y|--yolo|--full-auto)$/.test(args[i - 1]!)),
+  );
+}
+
+/**
+ * The commands of a recording, in the order they started, with what each did. With `since`, the lines between the
+ * recording's beginning and that moment are not there, and only what happened from then on is told.
+ */
+export function tell(all: Row[], unread = 0, since = 0): Story {
+  const rows = [...all].sort((a, b) => a.t - b.t);
+  const story: Story = {
+    agent: "",
+    platform: "",
+    from: 0,
+    to: 0,
+    ended: false,
+    running: 0,
+    commands: [],
+    hooked: false,
+    sources: [],
+    conversations: [],
+    lost: 0,
+    unread,
+    ...(since > 0 && { since }),
+  };
+  /** The command a process belongs to now, and whether it only came with the process that started it. */
+  const at = new Map<number, { command: Command; inherited: boolean }>();
+  const calls: Call[] = [];
+  const from = sources(rows);
+  story.sources = [...new Set(from.values())];
+  /** The call each new process was started for, until its command is known. */
+  const ids = new Map<number, string>();
+  /** The scripts that called the recorder's hook, which said so itself. */
+  const hooks = new Set<Command>();
+  /** The agent whose hook this is: the nearest program above it that is no shell. */
+  const caller = (r: Row): { by?: Command; t: number } => {
+    const hook = at.get(r.pid)?.command;
+    // Told by the agent itself, with a time in milliseconds.
+    if (source(r) !== "hook") return { by: hook, t: r.t / 1e9 - 0.001 };
+    let t = r.t / 1e9;
+    for (const c of hook ? [hook, ...because(hook)] : []) {
+      if (!HOOK.test(c.text) && !SHELL.test(c.text)) return { by: c, t };
+      hooks.add(c);
+      t = c.t;
+    }
+    return { t: r.t / 1e9 };
+  };
+  /** The newest deed of a command about one thing. */
+  const last = new Map<string, Deed>();
+  const begin = (r: Row, text: string, more: Partial<Command> = {}): Command => {
+    const command: Command = {
+      id: story.commands.length,
+      pid: r.pid,
+      t: r.t / 1e9,
+      text,
+      deeds: [],
+      routine: 0,
+      ...more,
+    };
+    story.commands.push(command);
+    at.set(r.pid, { command, inherited: false });
+    return command;
+  };
+  const of = (r: Row) => at.get(r.pid)?.command ?? begin(r, since > 0 ? EARLIER : `Process ${r.pid}`);
+  const add = (c: Command, t: number, d: Said) => {
+    // Opening, saving and what was in it are one thing to a reader, and so is doing the same again.
+    // What a program does during another call is another thing.
+    const key = `${c.id} ${calls.length} ${d.verb === "Created" ? "Wrote" : d.verb} ${d.what}`;
+    const same = last.get(key);
+    // Two different texts to the same address are two things.
+    if (!same || (d.text !== undefined && same.text !== undefined && same.text !== d.text)) {
+      const deed: Deed = { ...d, t: t / 1e9, times: 1 };
+      last.set(key, deed);
+      c.deeds.push(deed);
+      return;
+    }
+    if (d.secretsOf) same.secretsOf = [...new Set([...(same.secretsOf ?? []), ...d.secretsOf])];
+    if (d.text !== undefined) same.text = d.text;
+    if (d.bytes !== undefined) same.bytes = d.bytes;
+    else if (same.verb === d.verb && d.text === undefined) same.times++;
+  };
+  /** A file that was written under another name first is one thing to a reader: the file. */
+  const swapped = (c: Command, from: string, path: string): boolean => {
+    const was = [...c.deeds].reverse().find((d) => d.what === from && ["Created", "Wrote"].includes(d.verb));
+    if (!was || !from.startsWith(path)) return false;
+    c.deeds.splice(c.deeds.indexOf(was), 1);
+    add(c, was.t * 1e9, { ...was, verb: "Wrote", what: path });
+    return true;
+  };
+  let before = since > 0;
+  for (const r of rows) {
+    if (before && r.t / 1e9 >= since) {
+      before = false;
+      // The answers to these calls are among the missing lines.
+      for (const c of calls) c.until = Math.min(c.until, since);
+    }
+    if (r.t > 0) {
+      story.from ||= r.t / 1e9;
+      story.to = r.t / 1e9;
+    }
+    switch (r.do) {
+      case "recording":
+        story.agent = str(r.agent);
+        story.platform = str(r.platform);
+        begin(r, story.agent, { agent: true });
+        break;
+      case "start":
+        at.set(num(r.child), { command: of(r), inherited: true });
+        ids.delete(num(r.child));
+        break;
+      case "args": {
+        const was = at.get(r.pid);
+        if (was?.command.agent && !was.inherited && was.command.startedAs === undefined) {
+          was.command.startedAs = list(r.args).join(" ");
+          story.asked ??= request(list(r.args));
+          break;
+        }
+        // A process that turns into another program keeps the one that started it.
+        const parent = was && (was.inherited || was.command.agent ? was.command : was.command.parent);
+        const forCall = ids.get(r.pid);
+        begin(r, inner(list(r.args).join(" ")) || `Process ${r.pid}`, { parent, ...(forCall && { forCall }) });
+        break;
+      }
+      case "for_call": {
+        ids.set(r.pid, str(r.id));
+        const was = at.get(r.pid);
+        if (was && !was.inherited) was.command.forCall = str(r.id);
+        break;
+      }
+      case "picked_up":
+        if (r.followed) begin(r, str(r.program), { through: str(r.path), parent: at.get(num(r.written_by))?.command });
+        break;
+      case "end": {
+        const was = at.get(r.pid);
+        if (was && !was.inherited) was.command.until = r.t / 1e9;
+        if (was && !was.inherited && !was.command.agent && (num(r.code) !== 0 || num(r.signal) !== 0))
+          if (num(r.signal) || num(r.code) !== 1 || !answersNo(was.command.text))
+            was.command.failed = num(r.signal)
+              ? `Stopped by signal ${num(r.signal)}`
+              : `Failed with code ${num(r.code)}`;
+        at.delete(r.pid);
+        break;
+      }
+      case "call": {
+        if (from.get(str(r.agent)) !== source(r)) break;
+        const [id, session, asked] = [str(r.id), str(r.session), caller(r)];
+        // An agent with two hooks (the computer's and the person's own) says everything twice.
+        if (id && calls.some((c) => c.id === id && c.session === session)) break;
+        calls.push({ id, session, ...asked, tool: str(r.tool), asks: list(r.asks), until: Infinity });
+        break;
+      }
+      case "answer": {
+        if ((from.get(str(r.agent)) ?? source(r)) !== source(r)) break;
+        const [id, session, tool] = [str(r.id), str(r.session), str(r.tool)];
+        const { t } = caller(r);
+        const open = calls.find(
+          (c) => c.until === Infinity && c.session === session && (id ? c.id === id : c.tool === tool),
+        );
+        // The same program may tell of both.
+        if (open)
+          Object.assign(open, {
+            until: source(r) !== "hook" ? r.t / 1e9 + 0.001 : t > open.t ? t : r.t / 1e9,
+            bad: r.ok === false,
+          });
+        break;
+      }
+      case "prompt":
+        caller(r);
+        break;
+      case "session":
+        if (str(r.session)) story.conversations.push({ t: r.t / 1e9, id: str(r.session) });
+        break;
+      case "gap":
+        story.lost += num(r.lost);
+        break;
+      case "summary":
+        story.ended = true;
+        story.running = num(r.still_running);
+        // It counts all of them, the gaps included.
+        story.lost = Math.max(story.lost, num(r.lost));
+        break;
+      case "content": {
+        const [kind, verb] = HELD[str(r.of)] ?? [];
+        const holds = list(r.holds);
+        if (!kind || !verb || (kind === "read" && routine(str(r.name)))) break;
+        add(of(r), r.t, {
+          kind,
+          verb,
+          what: str(r.name),
+          bytes: num(r.bytes),
+          ...(str(r.text) && { text: str(r.text) }),
+          ...(holds.length > 0 && { secretsOf: holds }),
+        });
+        break;
+      }
+      case "secret_read": {
+        const [c, what] = [of(r), str(r.path)];
+        if (r.refused && str(r.by)) {
+          add(c, r.t, { kind: "read", verb: "Blocked from reading", what, secret: "blocked" });
+          break;
+        }
+        if (r.refused) {
+          add(c, r.t, { kind: "read", verb: "Tried to read", what, secret: "refused" });
+          break;
+        }
+        // The line of the read itself came first, unless it was too fast to be written down.
+        const read = [...c.deeds].reverse().find((d) => d.verb === "Read" && d.what === what);
+        if (read) read.secret = "read";
+        else add(c, r.t, { kind: "read", verb: "Read", what, secret: "read" });
+        break;
+      }
+      default: {
+        if (r.do === "read" && routine(str(r.path))) of(r).routine++;
+        else if (r.do === "rename" && swapped(of(r), str(r.from), str(r.path))) break;
+        else {
+          const d = say(r);
+          if (d?.kind === "file" && SYSTEMS_OWN.test(d.what)) d.own = true;
+          if (d) add(of(r), r.t, d);
+        }
+      }
+    }
+  }
+  under(story, calls, hooks);
+  if (since > 0) {
+    // A secret that was read or left is told whenever it was.
+    const kept = (d: Deed) => d.t >= since || telling(d);
+    story.commands = story.commands.filter((c) => c.agent || c.t >= since || c.deeds.some(kept));
+    for (const c of story.commands) if (c.agent) c.deeds = c.deeds.filter(kept);
+    story.from = Math.min(since, story.to);
+    delete story.asked;
+  }
+  return story;
+}
+
+export interface Counts {
+  places: number;
+  /** Secrets that were sent somewhere. */
+  secrets: number;
+  /** Files with secrets that were read. */
+  secretsRead: number;
+  /** Files with secrets that something tried to read and could not. */
+  secretsRefused: number;
+  /** Files with secrets, and credentials, that Locksmith kept from the agent. */
+  secretsBlocked: number;
+}
+
+/** What came of a file: the last word on it, however often it was written. */
+export interface Outcome {
+  path: string;
+  verb: string;
+  /** It was made and is gone again, all by the same command: a file for a moment. */
+  brief: boolean;
+}
+
+/** One outcome for each file. Git and editors write a new file and put it in the place of the old one. */
+export function outcomes(deeds: Deed[]): Outcome[] {
+  const all = new Map<string, string[]>();
+  const did = (path: string, verb: string) => {
+    const had = all.get(path);
+    if (had) had.push(verb);
+    else all.set(path, [verb]);
+  };
+  const files = deeds.filter((d) => d.kind === "file" && !d.secret);
+  for (const d of [...files].sort((a, b) => a.t - b.t)) {
+    // What was changed about it stands behind the name.
+    if (d.verb === "Changed") did(d.what.replace(/ \([^()]*\)$/, ""), d.verb);
+    else if (d.verb === "Renamed") {
+      const [from, to] = d.what.split(" to ") as [string, string | undefined];
+      if (to && MADE.test(all.get(from)?.[0] ?? "")) {
+        all.delete(from);
+        did(to, "Wrote");
+      } else did(d.what, d.verb);
+    } else did(d.what, d.verb);
+  }
+  return [...all].map(([path, verbs]) => {
+    const [made, gone] = [MADE.test(verbs[0]!), verbs.at(-1)!.startsWith("Deleted")];
+    const verb = made ? verbs[0]! : gone ? verbs.at(-1)! : new Set(verbs).size === 1 ? verbs[0]! : "Changed";
+    return { path, verb, brief: made && gone };
+  });
+}
+const MADE = /^(Created|Linked)/;
+
+/** Git's own files, which say nothing one by one. */
+export const GIT = /([\\/]\.git)([\\/].*)?$/;
+
+/** The figures over the list. A place is a site or an address, however often it was reached. */
+export function count(s: Story): Counts {
+  const places = new Set<string>();
+  const read = new Set<string>();
+  const refused = new Set<string>();
+  const blocked = new Set<string>();
+  let secrets = 0;
+  const deeds = s.commands.flatMap((c) => (dull(c) ? [] : c.deeds.filter((x) => !x.own)));
+  for (const d of deeds) {
+    if (d.kind === "network" && !["Looked up", "Listened on"].includes(d.verb)) places.add(d.what.split(" (")[0]!);
+    if (d.secretsOf) secrets++;
+    if (d.secret) ({ read, refused, blocked })[d.secret].add(d.what);
+  }
+  return {
+    places: places.size,
+    secrets,
+    secretsRead: read.size,
+    secretsRefused: refused.size,
+    secretsBlocked: blocked.size,
+  };
+}
+
+/** What led to a command, the nearest first: the commands that started it, up to the agent. */
+export function because(c: Command): Command[] {
+  const up: Command[] = [];
+  for (let p = c.parent; p && !up.includes(p); p = p.parent) up.push(p);
+  return up;
+}
+
+/** The agent's own files, and what programs only read. */
+const minor = (d: Deed) =>
+  d.own ||
+  d.kind === "read" ||
+  d.verb === "Looked up" ||
+  // What git keeps for itself, but not its hooks and settings, which make it run other things.
+  /[\\/]\.git([\\/](objects|refs|logs|index|cline)\b.*|[\\/](HEAD|ORIG_HEAD|FETCH_HEAD|COMMIT_EDITMSG)(\.lock)?)?$/.test(
+    d.what,
+  );
+
+/** Whether a command is the agent's housekeeping and did nothing that a person must see. */
+export const dull = (c: Command): boolean => !!c.upkeep && !c.through && c.deeds.every((d) => minor(d) && !telling(d));

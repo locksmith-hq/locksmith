@@ -1,10 +1,8 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import { Bot } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "../../app-mock";
-import { registerPaid } from "../../paid";
 import { AgentRow, type Agent } from "./computer";
 import * as page from ".";
 
@@ -98,23 +96,11 @@ test("a list that cannot be read says why", async () => {
   expect(screen.queryByText("Looking for agents")).toBeNull();
 });
 
-test("a paid page adds its button to each agent, except where no page can be opened", async () => {
-  registerPaid({
-    id: "extra",
-    name: "Extra",
-    icon: Bot,
-    Page: () => null,
-    useCount: () => undefined,
-    OfAgent: ({ agent: a, go: to }) => (
-      <button type="button" onClick={() => to("extra")}>
-        More of {a.name}
-      </button>
-    ),
-  });
+test("each agent leads to its recordings, except where no page can be opened", async () => {
   agents = [agent("codex", "Codex")];
   render(<page.Page go={go} />);
-  await userEvent.click(await screen.findByRole("button", { name: "More of Codex" }));
-  expect(go).toHaveBeenCalledWith("extra");
+  await userEvent.click(await screen.findByRole("button", { name: "Recordings of Codex" }));
+  expect(go).toHaveBeenCalledWith("recordings");
   cleanup();
   render(<AgentRow agent={agents[0]!} />);
   expect(screen.getByText("Codex")).toBeVisible();

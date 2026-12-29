@@ -1,6 +1,6 @@
 # gateway.relay: Relay an agent request
 
-Priority **P1**. Alerts on: more than 5% of relays failed over 5 minutes.
+Priority **P1**. Alerts on: more than 5% of relays failed over 5 minutes, or at least 5 failures in 30 minutes, whatever the share.
 
 ## What it is
 

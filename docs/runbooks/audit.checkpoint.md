@@ -1,6 +1,6 @@
 # audit.checkpoint: Sign audit checkpoints
 
-Priority **P1**. Alerts on: more than 50% of passes failed over 15 minutes.
+Priority **P1**. Alerts on: more than 50% of passes failed over 15 minutes, or at least 3 failure events in 30 minutes, whatever the share.
 
 ## What it is
 

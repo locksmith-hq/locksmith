@@ -1,6 +1,6 @@
 # mcp.tool_call: Call an MCP tool
 
-Priority **P2**. Alerts on: more than 10% of tool calls failed over 10 minutes.
+Priority **P2**. Alerts on: more than 10% of tool calls failed over 10 minutes, or at least 5 failures in 30 minutes, whatever the share.
 
 ## What it is
 

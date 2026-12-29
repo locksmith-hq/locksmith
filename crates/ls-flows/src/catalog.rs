@@ -13,7 +13,7 @@
 //! `call_sites` test checks it. A flow that runs only in the browser is a
 //! [`Trigger::SentryIssue`].
 
-use crate::{CriticalFlow, Priority, Trigger, register};
+use crate::{CriticalFlow, Failures, Priority, Trigger, register};
 
 const MIN: u64 = 60;
 
@@ -49,7 +49,9 @@ pub static SECRET_EXPORT: CriticalFlow = CriticalFlow {
 };
 register!(SECRET_EXPORT);
 
-/// An agent's request through the gateway relay.
+/// An agent's request through the gateway relay. The count, like the ones of the other shares
+/// below, fits an install with little traffic; a busy one reaches it with a share too small to
+/// matter, so raise it (never the share) when that happens.
 pub static GATEWAY_RELAY: CriticalFlow = CriticalFlow {
     id: "gateway.relay",
     name: "Relay an agent request",
@@ -57,6 +59,10 @@ pub static GATEWAY_RELAY: CriticalFlow = CriticalFlow {
     trigger: Trigger::Ratio {
         above: 0.05,
         window_secs: 5 * MIN,
+        or_at_least: Failures {
+            count: 5,
+            window_secs: 30 * MIN,
+        },
     },
     runbook: "docs/runbooks/gateway.relay.md",
 };
@@ -74,7 +80,8 @@ register!(AUDIT_APPEND);
 
 /// The scheduled pass that signs audit checkpoints. Passes with nothing due are not counted, so
 /// the ratio is over passes that signed or tried to: one org that keeps failing raises it at
-/// once, a single failed pass followed by a good one does not.
+/// once, a single failed pass followed by a good one does not. A pass that keeps failing sends an
+/// event every 10 minutes, so three in half an hour is a fault that lasts or comes back.
 pub static AUDIT_CHECKPOINT: CriticalFlow = CriticalFlow {
     id: "audit.checkpoint",
     name: "Sign audit checkpoints",
@@ -82,6 +89,10 @@ pub static AUDIT_CHECKPOINT: CriticalFlow = CriticalFlow {
     trigger: Trigger::Ratio {
         above: 0.5,
         window_secs: 15 * MIN,
+        or_at_least: Failures {
+            count: 3,
+            window_secs: 30 * MIN,
+        },
     },
     runbook: "docs/runbooks/audit.checkpoint.md",
 };
@@ -91,6 +102,9 @@ register!(AUDIT_CHECKPOINT);
 /// the person's token with the issuer and records the sign-in in the audit ledger.
 /// With cookie sign-in, also the callback (`GET /v1/auth/callback`) that exchanges the issuer's
 /// code and starts the session.
+///
+/// While a database that pauses when idle starts, the console asks again for up to 90 seconds: a
+/// slow start is at most a few failures in one minute, so the count is above that.
 pub static AUTH_SIGN_IN: CriticalFlow = CriticalFlow {
     id: "auth.sign_in",
     name: "Sign in",
@@ -98,6 +112,10 @@ pub static AUTH_SIGN_IN: CriticalFlow = CriticalFlow {
     trigger: Trigger::Ratio {
         above: 0.20,
         window_secs: 10 * MIN,
+        or_at_least: Failures {
+            count: 5,
+            window_secs: 30 * MIN,
+        },
     },
     runbook: "docs/runbooks/auth.sign_in.md",
 };
@@ -121,6 +139,10 @@ pub static MCP_TOOL_CALL: CriticalFlow = CriticalFlow {
     trigger: Trigger::Ratio {
         above: 0.10,
         window_secs: 10 * MIN,
+        or_at_least: Failures {
+            count: 5,
+            window_secs: 30 * MIN,
+        },
     },
     runbook: "docs/runbooks/mcp.tool_call.md",
 };

@@ -58,17 +58,68 @@ fn deadline() -> Duration {
         .map_or(DEADLINE, |ms| Duration::from_millis(ms).min(DEADLINE))
 }
 
-/// Once the desktop app is gone, its hooks leave with it. The agent has its answer already. `now`: whoever removes the app
-/// says so, and nothing is waited for.
-pub fn leave(now: bool) {
+/// What the desktop app set up, once whoever removes it says so. `ask`: only a hook found that the app is gone, so the user
+/// says whether it goes.
+#[cfg(unix)]
+pub fn app_removed(ask: bool) {
+    use ls_agents::leave;
     let exe = std::env::current_exe().ok();
     let Some(bin) = exe.as_deref().and_then(std::path::Path::parent) else {
         return;
     };
-    if (now || ls_agents::leave::gone(bin))
-        && let Some(home) = ls_agents::computer::Home::of_user()
+    if ask {
+        match user_says_remove() {
+            Some(true) if leave::gone(bin) => {}
+            Some(false) => return leave::keep(bin),
+            _ => return,
+        }
+    }
+    if let Some(home) = ls_agents::computer::Home::of_user() {
+        leave::leave(&home, bin);
+    }
+}
+
+/// A window of the system, which no agent answers. None without an answer.
+#[cfg(unix)]
+fn user_says_remove() -> Option<bool> {
+    const ASK: &str = r#"display dialog "The Locksmith app was removed. Its hooks still keep secret files from your coding agents. Remove them too?" with title "Locksmith" buttons {"Keep", "Remove"} default button "Remove" with icon caution giving up after 3600"#;
+    let said = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", ASK])
+        .output()
+        .ok()?;
+    let said = String::from_utf8_lossy(&said.stdout).into_owned();
+    match said.trim() {
+        s if s.starts_with("button returned:Remove") => Some(true),
+        s if s.starts_with("button returned:Keep") => Some(false),
+        _ => None,
+    }
+}
+
+/// After the agent has its answer: asks the user when the app of this hook was dragged to the Trash. With the recorder,
+/// that knows whether an agent did it and says `app-removed` itself.
+#[cfg(target_os = "macos")]
+pub fn ask_when_app_is_gone() {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const RECORDER: &str = "/Library/PrivilegedHelperTools/Locksmith.app";
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(bin) = exe.parent() else {
+        return;
+    };
+    if !std::path::Path::new(RECORDER).exists()
+        && ls_agents::leave::gone(bin)
+        && ls_agents::leave::asks(bin)
     {
-        ls_agents::leave::leave(&home, bin);
+        // It waits for the user, and the agent does not wait for it.
+        let _ = Command::new(&exe)
+            .args(["app-removed", "--ask"])
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
     }
 }
 

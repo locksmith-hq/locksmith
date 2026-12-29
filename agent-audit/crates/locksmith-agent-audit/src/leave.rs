@@ -2,12 +2,14 @@
 //! is told by the system when that happens, waits a moment, as a new version takes the place of the old one, and then takes
 //! itself off this computer. The recordings stay, as after `uninstall`.
 //!
-//! The app can be removed without a password, by agents too. So it does not leave when an agent of the recording took the
-//! app away: that is recorded like the rest, and only an administrator turns the recorder off then.
+//! The app can be removed without a password, by agents too. So it leaves only when it recorded the whole time and no agent
+//! of the recording took the app away: only an administrator turns it off otherwise. What it knows is in files, for the
+//! recorder that starts after this one. One that may not record has nothing to lose, and leaves whoever it was.
 //!
 //! On Linux the package does this as it is removed. A recorder that no app brought never leaves by itself.
 use agent_audit_core::Act;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The app a recorder came with: `X.app/Contents/Helpers/Locksmith.app/Contents/MacOS/program`, or beside the app's own
 /// program. None on a disk image, which goes away by itself.
@@ -45,8 +47,87 @@ fn still(was: &Path, now: Option<PathBuf>) -> Option<PathBuf> {
     now.filter(|p| p.exists() && !trash(p))
 }
 
+/// What the recorder knows about its app, in a folder only an administrator can write in.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct Known(PathBuf);
+
+#[derive(Debug, PartialEq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+enum Then {
+    /// The app is there.
+    Watch(PathBuf),
+    /// It is gone, and no agent did that. The recorder leaves after this long.
+    Leave(Duration),
+    /// An agent took it away, or nobody knows who did.
+    Stay,
+}
+
+/// A new version takes the place of the old one: the app is away for a moment then.
+const WAIT: Duration = Duration::from_secs(120);
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl Known {
+    const APP: &str = "app";
+    /// Made when it was first known that the app is gone and that no agent did it.
+    const MISSED: &str = "app-missed";
+    const BY_AGENT: &str = "app-by-agent";
+
+    fn app(&self) -> Option<PathBuf> {
+        let app = std::fs::read_to_string(self.0.join(Self::APP)).ok()?;
+        Some(app.into())
+    }
+
+    fn set(&self, app: Option<&Path>) -> std::io::Result<()> {
+        self.forget();
+        match app.and_then(Path::to_str) {
+            Some(app) => std::fs::create_dir_all(&self.0)
+                .and_then(|()| std::fs::write(self.0.join(Self::APP), app)),
+            None => match std::fs::remove_file(self.0.join(Self::APP)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        }
+    }
+
+    /// The app is there again, so who took it away does not matter any more.
+    fn forget(&self) {
+        for name in [Self::MISSED, Self::BY_AGENT] {
+            let _ = std::fs::remove_file(self.0.join(name));
+        }
+    }
+
+    fn mark(&self, name: &str) {
+        let file = self.0.join(name);
+        if !file.exists()
+            && let Err(e) = std::fs::write(file, "")
+        {
+            eprintln!("The recorder will not leave with the app: {e}");
+        }
+    }
+
+    fn by_agent(&self) -> bool {
+        self.0.join(Self::BY_AGENT).exists()
+    }
+
+    /// What to do now. None when no app brought this recorder.
+    fn then(&self) -> Option<Then> {
+        let app = self.app()?;
+        if app.exists() {
+            self.forget();
+            return Some(Then::Watch(app));
+        }
+        let missed = std::fs::metadata(self.0.join(Self::MISSED)).and_then(|m| m.modified());
+        Some(match missed {
+            Ok(since) if !self.by_agent() => {
+                Then::Leave(WAIT.saturating_sub(since.elapsed().unwrap_or_default()))
+            }
+            _ => Then::Stay,
+        })
+    }
+}
+
 #[cfg(target_os = "macos")]
-pub use mac::{agent_did, came_with, start};
+pub use mac::{agent_did, came_with, cannot_record, handled, start};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -56,33 +137,27 @@ mod mac {
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Mutex, PoisonError};
-    use std::time::Duration;
+    use std::time::SystemTime;
 
-    /// Where the app is. In a folder only an administrator can write in.
-    const FILE: &str = "/Library/Application Support/Locksmith/app";
+    const FOLDER: &str = "/Library/Application Support/Locksmith";
     /// Where the app keeps its programs, in each person's home. `smith` takes out what the app set up there.
     const SMITH: &str = "Library/Application Support/dev.locksmith.desktop/bin/smith";
-    const WAIT: Duration = Duration::from_secs(120);
 
-    /// The app, and whether an agent took it away.
-    static APP: Mutex<Option<(PathBuf, bool)>> = Mutex::new(None);
+    static APP: Mutex<Option<PathBuf>> = Mutex::new(None);
+    /// Everything that agents did before this moment was seen, in nanoseconds since 1970.
+    static HANDLED: AtomicU64 = AtomicU64::new(0);
+
+    fn known() -> Known {
+        Known(FOLDER.into())
+    }
 
     /// Remembers the app this recorder is installed from, or that there is none.
     pub fn came_with(program: &Path) {
         // By its real name, as the system tells what agents do.
         let program = program.canonicalize().unwrap_or_else(|_| program.into());
-        let done = match app_around(&program).and_then(Path::to_str) {
-            Some(app) => Path::new(FILE)
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(FILE, app)),
-            None => match std::fs::remove_file(FILE) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            },
-        };
-        if let Err(e) = done {
+        if let Err(e) = known().set(app_around(&program)) {
             eprintln!("The recorder will not leave with the app: {e}");
         }
     }
@@ -92,68 +167,89 @@ mod mac {
         if !matches!(act, Act::Rename { .. } | Act::Rmdir { .. }) {
             return;
         }
-        if let Some((app, by_agent)) = &mut *APP.lock().unwrap_or_else(PoisonError::into_inner)
-            && takes(act, app)
-        {
-            *by_agent = true;
+        let app = APP.lock().unwrap_or_else(PoisonError::into_inner);
+        if app.as_ref().is_some_and(|app| takes(act, app)) {
+            known().mark(Known::BY_AGENT);
         }
     }
 
-    fn set(app: Option<&Path>) {
-        *APP.lock().unwrap_or_else(PoisonError::into_inner) = app.map(|a| (a.into(), false));
+    pub fn handled(t: u64) {
+        HANDLED.store(t, Ordering::Release);
+    }
+
+    fn watch(app: &Path) {
+        *APP.lock().unwrap_or_else(PoisonError::into_inner) = Some(app.into());
     }
 
     pub fn start() {
-        let Ok(app) = std::fs::read_to_string(FILE).map(PathBuf::from) else {
-            return;
-        };
-        set(Some(&app));
-        std::thread::spawn(move || {
-            if follow(app) {
-                go();
+        std::thread::spawn(|| {
+            loop {
+                match known().then() {
+                    None => return,
+                    Some(Then::Watch(app)) => {
+                        if !follow(&app) {
+                            return;
+                        }
+                    }
+                    Some(Then::Leave(wait)) if wait.is_zero() => return go(),
+                    Some(Then::Leave(wait)) => std::thread::sleep(wait),
+                    Some(Then::Stay) => {
+                        eprintln!(
+                            "The Locksmith app is gone, and maybe an agent did it. This recorder stays."
+                        );
+                        return;
+                    }
+                }
             }
         });
     }
 
-    /// Returns when the app is gone: true when the recorder leaves too.
-    fn follow(mut app: PathBuf) -> bool {
-        loop {
-            let open = File::options()
-                .read(true)
-                .custom_flags(libc::O_EVTONLY)
-                .open(&app);
-            let now = match &open {
-                Ok(f) => {
-                    if let Err(e) = moved(f) {
-                        eprintln!("The recorder will not leave with the app: {e}");
-                        return false;
-                    }
-                    true
-                }
-                Err(_) => false,
-            };
-            std::thread::sleep(WAIT);
-            let now = open.as_ref().ok().filter(|_| now).and_then(path_of);
-            if let Some(there) = still(&app, now) {
-                if there != app {
-                    let _ = std::fs::write(FILE, there.as_os_str().as_encoded_bytes());
-                    app = there;
-                }
-                set(Some(&app));
-                continue;
+    /// The recorder may not record, so it starts again and again: an app that is missing was removed.
+    pub fn cannot_record() {
+        let known = known();
+        if known.app().is_some_and(|app| !app.exists()) {
+            let _ = std::fs::remove_file(known.0.join(Known::BY_AGENT));
+            known.mark(Known::MISSED);
+            if known.then() == Some(Then::Leave(Duration::ZERO)) {
+                go();
             }
-            let by_agent = APP
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_ref()
-                .is_some_and(|a| a.1);
-            if by_agent {
-                eprintln!("An agent removed the Locksmith app. This recorder stays.");
-                let _ = std::fs::remove_file(FILE);
-                set(None);
-            }
-            return !by_agent;
         }
+    }
+
+    /// Returns when the app was moved or removed and that is written down. False when it cannot be known.
+    fn follow(app: &Path) -> bool {
+        watch(app);
+        let open = File::options()
+            .read(true)
+            .custom_flags(libc::O_EVTONLY)
+            .open(app);
+        let open = match open.and_then(|f| moved(&f).map(|()| f)) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("The recorder will not leave with the app: {e}");
+                return false;
+            }
+        };
+        // What the agents did comes later than this, on a busy Mac by minutes.
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        let now = now.map_or(u64::MAX, |d| d.as_nanos() as u64);
+        while HANDLED.load(Ordering::Acquire) <= now {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        let known = known();
+        match still(app, path_of(&open)) {
+            // A new version is in its place.
+            Some(there) if there == app => {}
+            _ if known.by_agent() => {}
+            Some(there) => {
+                if let Err(e) = known.set(Some(&there)) {
+                    eprintln!("The recorder will not leave with the app: {e}");
+                    return false;
+                }
+            }
+            None => known.mark(Known::MISSED),
+        }
+        true
     }
 
     /// Waits until the folder is renamed or deleted.
@@ -210,7 +306,7 @@ mod mac {
                 let _ = c.status();
             }
         }
-        let _ = std::fs::remove_file(FILE);
+        let _ = known().set(None);
         let gone = std::env::current_exe().and_then(|me| {
             let mut c = Command::new(me);
             c.args(["uninstall", "--disconnect"]).stdin(Stdio::null());
@@ -287,5 +383,52 @@ mod tests {
         assert_eq!(still(&at("was"), Some(at(".Trash/app"))), None);
         assert_eq!(still(&at("was"), Some(at("deleted"))), None);
         assert_eq!(still(&at("was"), None), None);
+    }
+
+    #[test]
+    fn the_recorder_leaves_only_when_it_is_known_that_no_agent_took_the_app_away() {
+        let d = tempfile::tempdir().unwrap();
+        let known = Known(d.path().join("known"));
+        assert_eq!(known.then(), None, "no app brought it");
+        let app = d.path().join("Locksmith.app");
+        std::fs::create_dir(&app).unwrap();
+        known.set(Some(&app)).unwrap();
+        assert_eq!(known.then(), Some(Then::Watch(app.clone())));
+
+        std::fs::remove_dir(&app).unwrap();
+        assert_eq!(
+            known.then(),
+            Some(Then::Stay),
+            "gone while nothing recorded"
+        );
+
+        known.mark(Known::MISSED);
+        let Some(Then::Leave(wait)) = known.then() else {
+            panic!("it stays");
+        };
+        assert!(wait > WAIT / 2 && wait <= WAIT);
+        // A recorder that starts again does not wait from the beginning.
+        let since = std::time::SystemTime::now() - 2 * WAIT;
+        let missed = std::fs::File::options()
+            .write(true)
+            .open(known.0.join(Known::MISSED));
+        missed.unwrap().set_modified(since).unwrap();
+        known.mark(Known::MISSED);
+        assert_eq!(known.then(), Some(Then::Leave(Duration::ZERO)));
+
+        known.mark(Known::BY_AGENT);
+        assert_eq!(known.then(), Some(Then::Stay));
+
+        std::fs::create_dir(&app).unwrap();
+        assert_eq!(known.then(), Some(Then::Watch(app.clone())));
+        std::fs::remove_dir(&app).unwrap();
+        assert_eq!(
+            known.then(),
+            Some(Then::Stay),
+            "the next time is judged anew"
+        );
+        known.set(None).unwrap();
+        known.set(None).unwrap();
+        assert_eq!(known.then(), None);
     }
 }

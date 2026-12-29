@@ -13,6 +13,7 @@ mod agents;
 #[cfg(unix)]
 pub mod computer;
 pub mod find;
+#[cfg(unix)]
 pub mod leave;
 mod repo;
 mod servers;

@@ -1,6 +1,7 @@
 //! What the app leaves behind when it is removed: the hooks and MCP servers in the agents' settings, the programs those
-//! call, and the login item. An app that is dragged to the Trash is asked nothing, so the hook looks whether its app is
-//! still there ([`gone`]) and takes all of it out when it is not ([`leave`]).
+//! call, and the login item. [`leave`] takes all of it out: the packages for Linux and the recorder on macOS run it. On a Mac
+//! without the recorder nothing sees the app go to the Trash, so the hook looks whether it is still there ([`gone`]). It does
+//! not know who removed it, and an agent may not end what keeps secrets from it, so the user is asked first ([`asks`]).
 //!
 //! The app says where it is in a file beside the programs it keeps ([`stays`]). Programs without that file, such as the
 //! ones `install.sh` puts somewhere, have no app and never leave by themselves.
@@ -17,11 +18,16 @@ const APP: &str = "app";
 const MISSED: &str = "app-missed";
 /// A new version takes the place of the old one: the app is away for a moment then.
 const WAIT: Duration = Duration::from_secs(120);
+/// Made when the user was asked. Without an answer they are asked again after [`DAY`].
+const ASKED: &str = "app-asked";
+const DAY: Duration = Duration::from_secs(86_400);
 const PROGRAMS: [&str; 2] = ["smith", "locksmith-mcp"];
 
 /// Said by the app each time it starts: `bin` is its folder of kept programs, `exe` the program it runs from.
 pub fn stays(bin: &Path, exe: &Path) -> std::io::Result<()> {
-    let _ = std::fs::remove_file(bin.join(MISSED));
+    for name in [MISSED, ASKED] {
+        let _ = std::fs::remove_file(bin.join(name));
+    }
     let file = bin.join(APP);
     match place_of(exe) {
         Some(app) => std::fs::write(file, app),
@@ -71,6 +77,23 @@ fn gone_for(bin: &Path, wait: Duration) -> bool {
     }
 }
 
+/// Whether the user is to be asked now. Only one of the hooks that run at the same time hears yes.
+pub fn asks(bin: &Path) -> bool {
+    let asked = bin.join(ASKED);
+    let old = std::fs::metadata(&asked)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().is_ok_and(|d| d >= DAY));
+    if old {
+        let _ = std::fs::remove_file(&asked);
+    }
+    std::fs::File::create_new(asked).is_ok()
+}
+
+/// The user wants to keep it. The app is asked about again only after it was there once more.
+pub fn keep(bin: &Path) {
+    let _ = std::fs::remove_file(bin.join(APP));
+}
+
 /// Takes everything of the app out of this user's account and ends its programs. The user's own settings, the choices made
 /// in the app and what others wrote stay. Does nothing in a folder that no app keeps its programs in.
 pub fn leave(home: &Home, bin: &Path) {
@@ -96,7 +119,7 @@ pub fn leave(home: &Home, bin: &Path) {
             let _ = files::delete(&file);
         }
     }
-    for name in PROGRAMS.into_iter().chain([APP, MISSED]) {
+    for name in PROGRAMS.into_iter().chain([APP, MISSED, ASKED]) {
         let _ = std::fs::remove_file(bin.join(name));
     }
     let _ = std::fs::remove_dir(bin);
@@ -181,6 +204,26 @@ mod tests {
             !f.bin().join(MISSED).exists(),
             "the next time counts from its own start"
         );
+    }
+
+    #[test]
+    fn the_user_is_asked_once_a_day_until_they_answer() {
+        let f = Folder::new("asks");
+        f.starts();
+        assert!(asks(&f.bin()));
+        assert!(!asks(&f.bin()), "another hook at the same time");
+        let asked = std::fs::File::options()
+            .write(true)
+            .open(f.bin().join(ASKED));
+        asked
+            .unwrap()
+            .set_modified(SystemTime::now() - 2 * DAY)
+            .unwrap();
+        assert!(asks(&f.bin()));
+        std::fs::remove_dir_all(f.app()).unwrap();
+        assert!(gone_for(&f.bin(), Duration::ZERO) || gone_for(&f.bin(), Duration::ZERO));
+        keep(&f.bin());
+        assert!(!gone_for(&f.bin(), Duration::ZERO), "they said no");
     }
 
     #[test]

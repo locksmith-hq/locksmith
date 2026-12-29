@@ -1798,7 +1798,11 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
         crate::service::say(None);
         eprintln!("Recording every agent that starts.")
     })
-    .inspect_err(|e| crate::service::say(Some(&e.to_string())))?;
+    .inspect_err(|e| {
+        crate::service::say(Some(&e.to_string()));
+        #[cfg(target_os = "macos")]
+        crate::leave::cannot_record();
+    })?;
     sink.close()?;
     only.says("")?;
     sending.finish();

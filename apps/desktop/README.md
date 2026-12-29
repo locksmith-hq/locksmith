@@ -92,9 +92,11 @@ sandbox settings and login item it set up. The recordings on this computer stay.
   enrollment key is an administrator's and stays.
 - On macOS an app that goes to the Trash runs nothing. The recorder hears of it from the system and leaves 2 minutes later,
   because a new version also takes the old one away for a moment (`agent-audit/crates/locksmith-agent-audit/src/leave.rs`).
-  It stays when an agent it records took the app away: agents need no password for that, and must not end their recording so.
-- Without a recorder the hooks see at the next tool call that the app is gone, and take themselves out
-  (`crates/ls-agents/src/leave.rs`).
+  It stays when an agent it records took the app away, or when the app went while nothing recorded: agents need no password
+  for that, and must not end their recording so. An agent that makes another program do it, such as Finder, is not told
+  apart from the user.
+- On a Mac without the recorder the hooks see at the next tool call that the app is gone. They go on blocking and ask the user
+  in a window of the system whether they go too (`crates/ls-agents/src/leave.rs`).
 
 `recordings/guard.rs` turns the blocking of secret files on and off, where the recorder can do it.
 

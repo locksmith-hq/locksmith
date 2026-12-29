@@ -287,6 +287,8 @@ pub fn record(
             piece(p, &f, sink);
         }
         sink.handled = until.min(now());
+        #[cfg(target_os = "macos")]
+        crate::leave::handled(sink.handled);
         if until > looked && now() > looked + 5_000_000_000 {
             // All is told from before the last look.
             let waits: HashSet<u32> = waiting.values().map(Told::pid).collect();

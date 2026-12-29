@@ -626,11 +626,11 @@ fn the_desktop_app_is_told_which_agent_was_kept_from_what() {
     assert_eq!(lines[0]["agent"], "claude-code");
 }
 
-/// The desktop app keeps a copy of `smith` for the hooks. Once the app is removed, the next hook still answers, and then
-/// takes out what the app had set up.
+/// The desktop app keeps a copy of `smith` for the hooks. An agent can move the app away, so a hook that misses it goes on
+/// blocking. Whoever removes the app, or the user, says that all of it goes.
 #[cfg(unix)]
 #[test]
-fn hooks_of_a_removed_app_leave_after_their_answer() {
+fn hooks_go_on_without_their_app_until_it_is_said_that_it_was_removed() {
     let h = Home::new();
     let w = work(&h);
     let bin = h.0.join("app-data/bin");
@@ -665,15 +665,23 @@ fn hooks_of_a_removed_app_leave_after_their_answer() {
     };
 
     assert_eq!(ask(), "deny");
-    assert!(smith.exists(), "a new version of the app may be on its way");
+    std::fs::write(bin.join("app-missed"), "").unwrap();
     let missed = std::fs::File::options()
         .write(true)
         .open(bin.join("app-missed"))
         .unwrap();
     let before = std::time::SystemTime::now() - std::time::Duration::from_secs(300);
     missed.set_modified(before).unwrap();
-
     assert_eq!(ask(), "deny");
+    assert_eq!(ask(), "deny", "nobody said that the app was removed");
+
+    let done = Command::new(&smith)
+        .arg("app-removed")
+        .env("HOME", &h.0)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .status();
+    assert!(done.unwrap().success());
     assert!(!smith.exists());
     let left: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     assert_eq!(left, json!({"model": "mine"}));

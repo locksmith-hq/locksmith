@@ -29,7 +29,7 @@ Not critical: an expected refusal (bad input, no permission, not found), a failu
 | Trigger | Fires when | Suits |
 | --- | --- | --- |
 | `Trigger::EveryFailure` | Any single failure (Loki rule on the failure event) | Flows that should never fail: secret read, audit append |
-| `Trigger::Ratio { above, window_secs }` | Failed share of runs over the window (PromQL on the counter) | Flows with expected noise: relay, sign-in, MCP tool calls, the audit checkpoint pass |
+| `Trigger::Ratio { above, window_secs, or_at_least }` | Failed share of runs over the window (PromQL on the counter), or a fixed number of failures in its own window (Loki rule on the failure events, so it also works with little traffic; an `error.type` starting with `upstream_`, a target that is down, is not counted) | Flows with expected noise: relay, sign-in, MCP tool calls, the audit checkpoint pass |
 | `Trigger::Absent { window_secs }` | No `ok` run in the window while the service reports any flow | Webhooks and jobs that must run at least once a window |
 | `Trigger::SentryIssue` | Sentry alerts on the console's issue; no Grafana rule | Browser-only flows: `console.secret_reveal`, `secret.unlock`, `secret.export` |
 

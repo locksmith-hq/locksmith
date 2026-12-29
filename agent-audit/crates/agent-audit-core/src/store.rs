@@ -280,6 +280,11 @@ impl<W: Write> Writer<W> {
         self.bytes + self.waiting.len() as u64
     }
 
+    /// How much of it is in the file.
+    pub fn written(&self) -> u64 {
+        self.bytes
+    }
+
     /// Whether rows wait for room on the disk.
     pub fn full(&self) -> bool {
         self.full

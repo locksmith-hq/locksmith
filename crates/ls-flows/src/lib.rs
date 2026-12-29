@@ -98,15 +98,32 @@ pub enum Trigger {
     /// On any single failure: a Loki rule on the critical failure event.
     EveryFailure,
     /// When the share of failed runs (`failure` and `abandoned`) over `window_secs` is above
-    /// `above` (0 to 1): a PromQL rule on [`COUNTER`]. Refused and cancelled runs count as runs,
-    /// not failures.
-    Ratio { above: f64, window_secs: u64 },
+    /// `above` (0 to 1), or when `or_at_least` failures were reported, whatever their share. Two
+    /// rules: PromQL on [`COUNTER`] for the share, Loki on the failure events for the count.
+    /// Refused and cancelled runs count as runs, not failures. The count leaves out failures whose
+    /// `error.type` starts with `upstream_`: a target outside Locksmith that is down.
+    ///
+    /// The count is what catches a fault while there is little traffic. A counter that appears
+    /// with its first failure has no earlier sample to increase from, so a short-lived process
+    /// that fails and stops adds nothing to the share.
+    Ratio {
+        above: f64,
+        window_secs: u64,
+        or_at_least: Failures,
+    },
     /// When no run succeeded within `window_secs` while the service reported any flow at all: a
     /// PromQL rule on [`COUNTER`]. For scheduled jobs and webhooks.
     Absent { window_secs: u64 },
     /// A browser flow: the console reports it to Sentry, which alerts on the issue. The
     /// generator writes no Grafana rule for it, only its entry in the TypeScript list.
     SentryIssue,
+}
+
+/// A number of failures within a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Failures {
+    pub count: u32,
+    pub window_secs: u64,
 }
 
 /// A critical flow. Declare one as a `static` and register it with [`register!`].
@@ -185,15 +202,26 @@ pub fn validate<'a>(flows: impl IntoIterator<Item = &'a CriticalFlow>) -> Result
             ));
         }
         match f.trigger {
-            Trigger::Ratio { above, window_secs } => {
+            Trigger::Ratio {
+                above,
+                window_secs,
+                or_at_least,
+            } => {
                 if !(above > 0.0 && above < 1.0) {
                     problems.push(format!(
                         "flow {}: ratio {above} is not between 0 and 1",
                         f.id
                     ));
                 }
-                if window_secs == 0 {
+                if window_secs == 0 || or_at_least.window_secs == 0 {
                     problems.push(format!("flow {}: window is zero", f.id));
+                }
+                // One failure is `EveryFailure`.
+                if or_at_least.count < 2 {
+                    problems.push(format!(
+                        "flow {}: a count of {} failures is less than 2",
+                        f.id, or_at_least.count
+                    ));
                 }
             }
             Trigger::Absent { window_secs: 0 } => {
@@ -442,11 +470,15 @@ mod tests {
             trigger: Trigger::Ratio {
                 above: 1.5,
                 window_secs: 0,
+                or_at_least: Failures {
+                    count: 1,
+                    window_secs: 60,
+                },
             },
             runbook: "docs/runbooks/other.md",
         };
         let problems = validate([&BAD]).unwrap_err();
-        assert_eq!(problems.len(), 5, "{problems:?}");
+        assert_eq!(problems.len(), 6, "{problems:?}");
     }
 
     #[test]

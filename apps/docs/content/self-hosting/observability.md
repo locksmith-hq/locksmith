@@ -48,7 +48,7 @@ The repository holds Grafana files that alert on them, in
 
 | File | What it is |
 |---|---|
-| `rules/critical-flows.yaml` | Grafana alert rules, one per critical flow, each with a priority (P1 or P2), a failure threshold and a runbook link |
+| `rules/critical-flows.yaml` | Grafana alert rules, one or two per critical flow (a flow with a failure share also alerts on a number of failures), each with a priority (P1 or P2), a failure threshold and a runbook link |
 | `dashboards/critical-flows.json` | The Critical flows dashboard: alerts, runs by flow and outcome, failure share and the failure events |
 | `dashboards/provisioning.yaml` | A Grafana dashboard provider that loads the dashboard from a folder |
 

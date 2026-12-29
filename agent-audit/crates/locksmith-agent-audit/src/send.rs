@@ -624,6 +624,11 @@ impl Sender {
                     Took::Held => continue,
                 }
                 far.served = Some(Instant::now());
+                // One that is refused as too long, or as changed, is taken no further.
+                #[cfg(unix)]
+                if far.lines > before {
+                    crate::local::tell_of(&self.folder, name, crate::local::SENT);
+                }
                 sent += far.lines - before;
                 more.push((name, file));
             }
@@ -1152,6 +1157,21 @@ mod tests {
         round(&mut s, &mut f).unwrap();
         assert!(s.far[NAME].over && no_more(NAME));
         assert_eq!((&*f.kept[NAME], &*f.kept[other]), ("a\n", "c\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn who_follows_hears_what_the_server_took_and_not_what_it_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let mut heard = crate::local::hears("only-sent");
+        let text = crate::local::tests::recording(d.path(), NAME, "only-sent");
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        round(&mut s, &mut f).unwrap();
+        assert_eq!(heard(), crate::local::SENT);
+        std::fs::write(d.path().join(NAME), format!("{text}\0\0b\n")).unwrap();
+        round(&mut s, &mut f).unwrap();
+        assert!(s.far[NAME].over);
+        assert_eq!(heard(), "");
     }
 
     #[test]

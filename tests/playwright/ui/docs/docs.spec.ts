@@ -82,7 +82,12 @@ test("a code block copies its code", async ({ page, context }) => {
 test("code tabs switch, and the choice is kept for the next page", async ({ page }) => {
   await page.goto("/get-started/install-the-cli/");
   const tabs = page.getByRole("tablist", { name: "Show this code for" });
-  await tabs.getByRole("tab", { name: "Linux (Arm)" }).click();
+  const arm = tabs.getByRole("tab", { name: "Linux (Arm)" });
+  // The page is there before its script runs, and a click before that does nothing.
+  await expect(async () => {
+    await arm.click();
+    await expect(arm).toHaveAttribute("aria-selected", "true", { timeout: 500 });
+  }).toPass();
   await expect(page.getByRole("tabpanel")).toContainText("$b-aarch64-unknown-linux-gnu");
   await page.reload();
   await expect(page.getByRole("tab", { name: "Linux (Arm)" })).toHaveAttribute("aria-selected", "true");

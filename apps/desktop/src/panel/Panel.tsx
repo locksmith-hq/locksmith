@@ -7,7 +7,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Loader } from "@locksmith-hq/ui/loader";
 import { unwrap } from "@locksmith/sdk";
 import { api, call, messageOf, on, session as readSession, type Session } from "../lib/bridge";
-import { useRead } from "../lib/read";
+import { fromRecorder, useRead, type Topic } from "../lib/read";
 import { AgentRow, Group, isRunning, useAgents } from "../pages/agents/computer";
 import { read as readApprovals } from "../pages/approvals";
 import { Answer } from "../pages/approvals/Answer";
@@ -72,7 +72,10 @@ function SignedIn({ session }: { session: Session }) {
   const names = useRead(workspaces, []).data;
   const [offline, setOffline] = useState(false);
   useEffect(() => {
-    const stops = [on("offline", () => setOffline(true)), on("live", () => setOffline(false))];
+    const stops = [
+      on("offline", () => setOffline(true)),
+      on<Topic[]>("live", (topics) => fromRecorder(topics) || setOffline(false)),
+    ];
     return () => stops.forEach((stop) => stop());
   }, []);
   const active = agents.data?.filter(isRunning) ?? [];

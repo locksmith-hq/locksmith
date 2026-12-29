@@ -2,14 +2,12 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import { Search } from "lucide-react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "./app-mock";
 import { App } from "./App";
 import { api, type Session } from "./lib/bridge";
 import { useRead } from "./lib/read";
-import { registerPaid } from "./paid";
-import { pages } from "./shell/pages";
+import { PAGES } from "./shell/pages";
 
 const OUT: Session = { signed_in: false, server: null, workspace: null };
 const IN: Session = { signed_in: true, server: "https://locksmith.example.com", workspace: "org_a" };
@@ -28,6 +26,8 @@ let plan: string | null;
 let billed: boolean;
 let computer: string;
 let agents: object[] | null;
+/** The recorder on this computer. */
+let recorder: object | null;
 /** A command that answers with an error, by name. */
 let refuse: Record<string, string>;
 let calls: [string, unknown][];
@@ -51,6 +51,7 @@ beforeEach(() => {
   billed = true;
   computer = "Dana's MacBook Pro";
   agents = null;
+  recorder = null;
   refuse = {};
   waits = false;
   managed = null;
@@ -99,12 +100,17 @@ beforeEach(() => {
     if (command === "plugin:settings|managed_server") return managed;
     if (command === "plugin:settings|computer_name") return computer;
     if (command === "plugin:agents|agents") return agents;
+    if (command === "plugin:recordings|recorder_here") return recorder;
+    if (command === "plugin:recordings|recordings_list") return [];
     if (command === "plugin:settings|has_billing") return billed;
     if (command === "api" && a.path!.startsWith("/v1/orgs"))
       return { status: orgs.status, body: JSON.stringify(orgs.body) };
     if (command === "api" && a.path === "/v1/entitlements")
       return plan
-        ? { status: 200, body: JSON.stringify({ plan: { id: plan.toLowerCase(), name: plan }, limits: {}, usage: {} }) }
+        ? {
+            status: 200,
+            body: JSON.stringify({ features: [], plan: { id: plan.toLowerCase(), name: plan }, limits: {}, usage: {} }),
+          }
         : { status: 503, body: "{}" };
     if (command === "api") return { status: 200, body: JSON.stringify({ items: [] }) };
     if (command.startsWith("plugin:")) return null;
@@ -236,9 +242,9 @@ test("every page opens from the sidebar under its own name", async () => {
     within(nav)
       .getAllByRole("button")
       .map((b) => b.textContent),
-  ).toEqual(["Home", "Approvals", "Sessions", "Agents", "Secrets", "Findings"]);
+  ).toEqual(["Home", "Approvals", "Sessions", "Agents", "Secrets", "Findings", "Recordings"]);
   // Settings opens from the user menu, not a sidebar button, so the click-through skips it.
-  for (const { name } of pages().filter((p) => p.id !== "settings")) {
+  for (const { name } of PAGES.filter((p) => p.id !== "settings")) {
     await userEvent.click(screen.getByRole("button", { name }));
     expect(screen.getByRole("heading", { level: 1, name })).toBeVisible();
     expect(screen.getByRole("button", { name })).toHaveAttribute("aria-current", "page");
@@ -605,43 +611,35 @@ test("a user whose workspaces cannot be read, or who has none, can sign out", as
   expect(await screen.findByRole("region", { name: "Sign in" })).toBeVisible();
 });
 
-test("a paid page's banner is on top of every page, knows which one is open, and leads to its own", async () => {
-  registerPaid({
-    id: "extra",
-    name: "Extra",
-    icon: Search,
-    Page: () => <p>The extra page</p>,
-    useCount: () => undefined,
-    Banner: ({ page, go }) => (
-      <button type="button" onClick={() => go("extra")}>
-        Finish it from {page}
-      </button>
-    ),
-  });
+test("what stops recording stands on top of every page but its own", async () => {
+  plan = "Team";
+  recorder = { state: "not_running", current: true, id: null, sends: false, blocks: null };
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Finish it from home" }));
-  expect(await screen.findByText("The extra page")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Finish it from extra" })).toBeInTheDocument();
+  expect(await screen.findByText("Agent Audit stopped recording this computer.")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Agents" }));
+  expect(screen.getByText("Agent Audit stopped recording this computer.")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Recordings" }));
+  await waitFor(() => expect(screen.queryByText("Agent Audit stopped recording this computer.")).toBeNull());
 });
 
 test("a page that breaks says so, and the window and the other pages go on", async () => {
   let broken = true;
-  const Page = () => {
+  const page = PAGES.find((p) => p.id === "sessions")!;
+  vi.spyOn(page, "Page").mockImplementation(() => {
     if (broken) throw new Error("no");
     return <p>All is well.</p>;
-  };
-  registerPaid({ id: "breaks", name: "Breaks", icon: Search, Page, useCount: () => undefined });
-  const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  vi.spyOn(console, "error").mockImplementation(() => {});
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Breaks" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Sessions" }));
   expect(screen.getByText("This page could not be shown")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Home" }));
   expect(screen.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   expect(screen.queryByText("This page could not be shown")).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Breaks" }));
+  await userEvent.click(screen.getByRole("button", { name: "Sessions" }));
   broken = false;
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(screen.getByText("All is well.")).toBeVisible();
-  quiet.mockRestore();
+  vi.restoreAllMocks();
 });

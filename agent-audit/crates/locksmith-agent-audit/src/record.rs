@@ -146,6 +146,11 @@ struct Open {
     told: HashMap<u32, u64>,
     /// What the hooks told the recording of this agent that was broken off, until their file was read once.
     broken: Option<Vec<Row>>,
+    /// Whose it is, by name, and how much of it was written when the app was last told.
+    #[cfg_attr(windows, allow(dead_code))]
+    user: String,
+    #[cfg_attr(windows, allow(dead_code))]
+    heard_of: u64,
 }
 
 /// A file that an agent may keep its session in.
@@ -374,8 +379,8 @@ pub struct Sink {
     leaving: Vec<(u32, u64)>,
     /// Finished files and the last link of each.
     pub done: Vec<(PathBuf, String)>,
-    /// Finished, but the disk has no room for their last rows yet.
-    ending: Vec<(PathBuf, String, Writer<Private>)>,
+    /// Finished, but the disk has no room for their last rows yet. Last is the account it is of.
+    ending: Vec<(PathBuf, String, Writer<Private>, String)>,
     /// The disk was full at the last flush.
     full: bool,
     failed: Option<std::io::Error>,
@@ -483,6 +488,8 @@ impl Sink {
         match Writer::create(&path) {
             Ok(w) => {
                 let contents = Contents::default();
+                // The same account whose rights files are read with: it is who may see the recording.
+                let user = user_of(whose.as_ref());
                 self.open.insert(
                     root,
                     Open {
@@ -504,6 +511,8 @@ impl Sink {
                         heard: HashSet::new(),
                         told: HashMap::new(),
                         broken: None,
+                        user: user.clone(),
+                        heard_of: 0,
                     },
                 );
                 let act = Act::Recording {
@@ -511,8 +520,7 @@ impl Sink {
                     platform: std::env::consts::OS.into(),
                     version: env!("CARGO_PKG_VERSION").into(),
                     folder,
-                    // The same account whose rights files are read with: it is who may see the recording.
-                    user: user_of(whose.as_ref()),
+                    user,
                 };
                 self.row(
                     root,
@@ -1297,10 +1305,14 @@ impl Sink {
         self.shared.ended(root, self.handled);
         if let Some(mut o) = self.open.remove(&root) {
             match o.out.finish(still_running) {
-                Ok(last) if o.out.full() => self.ending.push((o.path, last, o.out)),
+                Ok(last) if o.out.full() => {
+                    self.ending.push((o.path, last, o.out, o.user.clone()));
+                }
                 Ok(last) => self.done.push((o.path, last)),
                 Err(e) => self.failed = Some(e),
             }
+            #[cfg(unix)]
+            crate::local::tell(&o.user, crate::local::WRITTEN);
         }
     }
 
@@ -1367,12 +1379,14 @@ impl Sink {
     /// The files that can be finished now that there is room, and a word when the disk is full or no longer is.
     fn room(&mut self) -> std::io::Result<()> {
         let mut wait = vec![];
-        for (path, last, mut out) in std::mem::take(&mut self.ending) {
+        for (path, last, mut out, user) in std::mem::take(&mut self.ending) {
             out.flush()?;
             if out.full() {
-                wait.push((path, last, out));
+                wait.push((path, last, out, user));
             } else {
                 self.done.push((path, last));
+                #[cfg(unix)]
+                crate::local::tell(&user, crate::local::WRITTEN);
             }
         }
         self.ending = wait;
@@ -1432,6 +1446,12 @@ impl Sink {
         self.tidy(now())?;
         for o in self.open.values_mut() {
             o.out.flush()?;
+            // What the guard refused is in here too: its rows go in the recording like any other.
+            #[cfg(unix)]
+            if o.out.written() > o.heard_of {
+                o.heard_of = o.out.written();
+                crate::local::tell(&o.user, crate::local::WRITTEN);
+            }
         }
         self.room()?;
         self.again();
@@ -1806,6 +1826,22 @@ mod tests {
             linked: false,
             act,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn who_follows_hears_the_end_that_waited_for_room() {
+        let d = folder();
+        let mut heard = crate::local::hears("only-waited");
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        let path = d.path().join("2026-12-25T100000-x-1.jsonl");
+        let mut out = Writer::create(&path).unwrap();
+        let last = out.finish(0).unwrap();
+        s.ending.push((path, last, out, "only-waited".into()));
+        s.flush().unwrap();
+        assert_eq!(heard(), crate::local::WRITTEN);
+        s.flush().unwrap();
+        assert_eq!(heard(), "");
     }
 
     #[test]

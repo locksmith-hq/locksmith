@@ -1,0 +1,262 @@
+//! What the lines of a recording can be found by: the names of the sites its agent reached, the files it changed, the
+//! commands it ran and the files with secrets it read. The desktop app searches the recordings
+//! on the computer with it (`apps/desktop/src-tauri/src/recordings`), and includes only this file, so it uses nothing of
+//! the rest. A server that keeps recordings can find the same.
+//!
+//! The kinds are those of the app's `recordings-model.ts`, so that what a search finds can be seen in the recording.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+pub const SITE: &str = "site";
+pub const FILE: &str = "file";
+pub const COMMAND: &str = "command";
+/// A file with secrets that was read, or refused.
+pub const SECRET: &str = "secret";
+/// A site that a secret was sent to.
+pub const SENT: &str = "sent";
+/// Something failed. It has no name.
+pub const FAILED: &str = "failed";
+pub const KINDS: [&str; 6] = [SITE, FILE, COMMAND, SECRET, SENT, FAILED];
+
+/// The longest name, in characters. A longer one is found by its beginning.
+const MOST_CHARS: usize = 500;
+/// How often each name came, by kind.
+pub type Found = BTreeMap<(&'static str, String), i64>;
+
+/// What these lines can be found by.
+pub fn found(lines: &str) -> Found {
+    let mut all = Found::new();
+    for line in lines.lines() {
+        // The lines were checked as they arrived.
+        let Ok(row) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        for (kind, name) in names(&row) {
+            let name: String = name
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MOST_CHARS)
+                .collect();
+            if kind == FAILED || !name.is_empty() {
+                *all.entry((kind, name)).or_default() += 1;
+            }
+        }
+    }
+    all
+}
+
+fn names(row: &Value) -> Vec<(&'static str, String)> {
+    let text = |key: &str| row[key].as_str().unwrap_or("");
+    let file = |path: &str| match changed(path) {
+        Some(p) => vec![(FILE, p)],
+        None => vec![],
+    };
+    match text("do") {
+        "connect" | "send" => {
+            let (host, to) = (text("host"), text("to"));
+            // Programs of the same computer talking to each other, its own name server included.
+            let near = to.starts_with("unix:")
+                || to.starts_with("address family ")
+                || (to.starts_with("127.0.0.") && to.ends_with(":53"));
+            if near {
+                return vec![];
+            }
+            vec![(SITE, site(if host.is_empty() { to } else { host }))]
+        }
+        "content" if text("of") == "sent" => {
+            let holds = row["holds"].as_array().is_some_and(|h| !h.is_empty());
+            if holds {
+                vec![(SENT, site(text("name")))]
+            } else {
+                vec![]
+            }
+        }
+        // Writing and saving are one thing, so `saved` does not count again.
+        "create" | "open_write" | "delete" | "mkdir" | "rmdir" | "link" | "symlink" | "mknod"
+        | "change" => file(text("path")),
+        "rename" => [file(text("from")), file(text("path"))].concat(),
+        "secret_read" => vec![(SECRET, text("path").to_owned())],
+        "args" => {
+            let args: Vec<&str> = row["args"]
+                .as_array()
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            vec![(COMMAND, command(&args))]
+        }
+        "end" if row["code"].as_i64() != Some(0) || row["signal"].as_u64().unwrap_or(0) != 0 => {
+            vec![(FAILED, String::new())]
+        }
+        "answer" if row["ok"] == Value::Bool(false) => vec![(FAILED, String::new())],
+        _ => vec![],
+    }
+}
+
+/// `api.example.com (192.0.2.1:443)` and `api.example.com:443` are one site.
+fn site(name: &str) -> String {
+    let host = name.split(" (").next().unwrap_or(name);
+    host.strip_suffix(":443").unwrap_or(host).to_owned()
+}
+
+/// The file as a reader knows it, or `None` for one that the system or the agent keeps for itself.
+fn changed(path: &str) -> Option<String> {
+    const FOLDERS: [&str; 9] = [
+        "claude", "codex", "gemini", "cursor", "cline", "copilot", "kiro", "windsurf", "devin",
+    ];
+    // Devices, and what macOS keeps for the programs that run.
+    const SYSTEM: [&str; 8] = [
+        "/dev/",
+        "/proc/",
+        "/tmp/claude-",
+        "/private/var/folders/",
+        "/private/var/db/",
+        "/var/folders/",
+        "/System/",
+        "/Library/Caches/",
+    ];
+    let own = SYSTEM.iter().any(|p| path.starts_with(p))
+        || path
+            .strip_prefix("/Users/")
+            .and_then(|p| p.split_once('/'))
+            .is_some_and(|(_, p)| p.starts_with("Library/Caches/"))
+        || FOLDERS
+            .iter()
+            .any(|f| path.contains(&format!("/.{f}/")) || path.ends_with(&format!("/.{f}.json")))
+        || path.contains("/locksmith/calls/")
+        // What npm keeps for itself.
+        || path.contains("/.npm/_");
+    if own {
+        return None;
+    }
+    // Git's own files say nothing one by one.
+    Some(match path.find("/.git/") {
+        Some(at) => path[..at + "/.git".len()].to_owned(),
+        None => path.to_owned(),
+    })
+}
+
+/// The command as it was asked for: agents put it inside a longer one that sets their shell up.
+fn command(args: &[&str]) -> String {
+    let shell = args.first().is_some_and(|a| {
+        matches!(
+            a.rsplit('/').next().unwrap_or(a),
+            "sh" | "bash" | "zsh" | "dash"
+        )
+    });
+    let script = args
+        .iter()
+        .position(|a| matches!(*a, "-c" | "-lc"))
+        .filter(|_| shell)
+        .map(|at| &args[at + 1..]);
+    let words = match script {
+        Some(["-l", rest @ ..]) => rest,
+        Some(rest) if !rest.is_empty() => rest,
+        _ => args,
+    };
+    let text = words.join(" ");
+    if !text.contains("shell-snapshots") {
+        return text;
+    }
+    let Some((_, asked)) = text.split_once("eval '") else {
+        return text;
+    };
+    let asked = asked.replace("'\\''", "\u{1}").replace("'\"'\"'", "\u{1}");
+    asked
+        .split('\'')
+        .next()
+        .unwrap_or_default()
+        .replace('\u{1}', "'")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn of(row: Value) -> Vec<(&'static str, String)> {
+        found(&row.to_string()).into_keys().collect()
+    }
+
+    #[test]
+    fn a_site_goes_by_its_name_and_the_computer_itself_is_none() {
+        let site = |to: &str, host: &str| of(json!({ "do": "connect", "to": to, "host": host }));
+        assert_eq!(
+            site("192.0.2.1:443", "a.test"),
+            [(SITE, "a.test".to_owned())]
+        );
+        assert_eq!(site("192.0.2.1:443", ""), [(SITE, "192.0.2.1".to_owned())]);
+        assert!(site("unix:/run/x", "").is_empty());
+        assert!(site("127.0.0.53:53", "").is_empty());
+        let sent = json!({ "do": "content", "of": "sent", "name": "a.test (192.0.2.1:443)", "text": "hello", "holds": ["/p/.env"] });
+        assert_eq!(of(sent), [(SENT, "a.test".to_owned())]);
+        assert!(
+            of(json!({ "do": "content", "of": "sent", "name": "a.test", "text": "hello" }))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_changed_file_is_one_the_user_knows() {
+        let wrote = |path: &str| of(json!({ "do": "open_write", "path": path }));
+        assert_eq!(wrote("/p/a.ts"), [(FILE, "/p/a.ts".to_owned())]);
+        assert_eq!(
+            wrote("/p/.git/objects/ab/cd"),
+            [(FILE, "/p/.git".to_owned())]
+        );
+        for own in [
+            "/dev/null",
+            "/Library/Caches/com.apple.aned/x",
+            "/Users/a/Library/Caches/x/y",
+            "/private/var/folders/zz/T/x",
+            "/home/a/.claude/todos/1",
+            "/home/a/.claude.json",
+            "/home/a/.npm/_logs/1-debug-0.log",
+        ] {
+            assert!(wrote(own).is_empty(), "{own}");
+        }
+        assert_eq!(
+            of(json!({ "do": "rename", "from": "/p/a", "path": "/p/b" })),
+            [(FILE, "/p/a".to_owned()), (FILE, "/p/b".to_owned())]
+        );
+        assert!(of(json!({ "do": "read", "path": "/p/a.ts" })).is_empty());
+    }
+
+    #[test]
+    fn a_command_is_what_was_asked_for() {
+        assert_eq!(command(&["npm", "test"]), "npm test");
+        assert_eq!(command(&["/bin/bash", "-lc", "ls | wc"]), "ls | wc");
+        assert_eq!(command(&["zsh", "-c", "-l", "ls"]), "ls");
+        assert_eq!(
+            command(&[
+                "/bin/zsh",
+                "-c",
+                "source /h/.claude/shell-snapshots/s.sh && eval 'echo '\"'\"'hi'\"'\"' there' \\< /dev/null && pwd"
+            ]),
+            "echo 'hi' there"
+        );
+        assert_eq!(command(&["sh", "-c"]), "sh -c");
+        assert_eq!(command(&["cc", "-c", "a.c"]), "cc -c a.c");
+    }
+
+    #[test]
+    fn a_failure_is_one_however_it_ended() {
+        for row in [
+            json!({ "do": "end", "code": 1, "signal": 0 }),
+            json!({ "do": "end", "code": 0, "signal": 9 }),
+            json!({ "do": "answer", "ok": false }),
+        ] {
+            assert_eq!(of(row), [(FAILED, String::new())]);
+        }
+        assert!(of(json!({ "do": "end", "code": 0 })).is_empty());
+        assert!(of(json!({ "do": "answer", "ok": null })).is_empty());
+    }
+
+    #[test]
+    fn the_same_name_is_counted_and_a_long_one_cut() {
+        let line = json!({ "do": "delete", "path": format!("/{}", "ü".repeat(600)) }).to_string();
+        let all = found(&format!("{line}\nbroken\n{line}\n"));
+        let ((_, name), times) = all.first_key_value().unwrap();
+        assert_eq!((name.chars().count(), *times, all.len()), (500, 2, 1));
+    }
+}

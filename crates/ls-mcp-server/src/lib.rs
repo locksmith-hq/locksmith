@@ -90,6 +90,16 @@ pub fn error_status(result: &CallToolResult) -> Option<u64> {
         .and_then(Value::as_u64)
 }
 
+/// The code a failed tool call carries at `/error/code`.
+/// `None` for a successful result or when no code is present.
+pub fn error_code(result: &CallToolResult) -> Option<String> {
+    error_body(result)
+        .as_ref()
+        .and_then(|v| v.pointer("/error/code"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
 /// Words that, as the last word of a schema property name, mark a field that could hold a secret
 /// value or key material. Names are split into words first (`apiKey`, `api-key`, `API_KEY` and
 /// `api.key` all become `api key`), so the check does not depend on spelling style. A name whose
@@ -1320,5 +1330,6 @@ mod tests {
         assert!(serde_json::from_str::<Value>(text).is_err(), "{text}");
         assert_eq!(error_body(&r).unwrap()["error"]["code"], "denied");
         assert_eq!(error_status(&r), Some(403));
+        assert_eq!(error_code(&r).as_deref(), Some("denied"));
     }
 }

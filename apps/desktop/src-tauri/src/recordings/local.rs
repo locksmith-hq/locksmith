@@ -1,0 +1,1220 @@
+//! The recordings that stay on this computer: all of them on Free. The recorder hands out this user's own over a socket
+//! (`agent-audit/crates/locksmith-agent-audit/src/local.rs`), and here they become what the server would answer, so the page
+//! draws both alike. Nothing of them goes to the server, and nothing is written down: what was read is kept in memory.
+
+use super::Looking;
+use super::names::{FAILED, FILE, Found, KINDS, SENT, SITE, found};
+use crate::error::{Kind, Result, err};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+pub const SOCKET: &str = if cfg!(target_os = "macos") {
+    "/var/run/locksmith-agent-audit.sock"
+} else {
+    "/run/locksmith-agent-audit/recordings.sock"
+};
+const PATIENCE: Duration = Duration::from_secs(15);
+const END: &str = ".jsonl";
+/// As the server: what one answer lists, what one page holds, and how much of a search is told.
+pub const LISTED: usize = 200;
+const PAGE: u64 = 2_500_000;
+const BEGINNING: u64 = 64 << 10;
+const MOST_MATCHES: usize = 3;
+const MOST_WORDS: usize = 200;
+const MOST_SECRETS: usize = 50;
+const MOST_SENT: usize = 20;
+const MOST_NAMES: usize = 10_000;
+/// Conversations of one recording. What comes after so many stays with the last.
+const MOST_CONVERSATIONS: usize = 200;
+const MOST_DEEDS: usize = 2_000;
+/// One secret within this many nanoseconds is one entry: an agent opens a file again and again, and sends what it read with
+/// every question. Every time zone's day begins at a multiple of it.
+const QUARTER: u64 = 15 * 60 * 1_000_000_000;
+
+/// What one recording has of one conversation, in the server's words. `changed_at` and `cut_at` are never set: only a copy that is somewhere else can prove that a file was changed.
+#[derive(Serialize, Debug)]
+struct Recording<'a> {
+    id: &'a str,
+    name: String,
+    agent: &'a str,
+    folder: &'a str,
+    computer: &'static str,
+    computer_id: &'a str,
+    conversation: Option<Conversation<'a>>,
+    account: &'a str,
+    secret_reads: &'a [String],
+    secret_tries: &'a [String],
+    secret_blocks: &'a [String],
+    secret_sent_to: Vec<&'a str>,
+    lines: u64,
+    ended: bool,
+    changed_at: Option<()>,
+    cut_at: Option<()>,
+    began_at: String,
+    last_at: String,
+    files: usize,
+    sites: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    matches: Vec<Match<'a>>,
+}
+
+#[derive(Serialize, Debug)]
+struct Conversation<'a> {
+    body: &'a str,
+    count: usize,
+}
+
+#[derive(Serialize, Debug)]
+struct Match<'a> {
+    kind: &'static str,
+    body: &'a str,
+    times: i64,
+}
+
+/// What an agent did with a secret, or tried to, for the app's Home (`Recorded` in `src/pages/recordings`). What the
+/// system refused is none of them: Locksmith did not block it, and nothing was read.
+#[derive(Serialize, Debug, Clone)]
+struct Deed {
+    outcome: &'static str,
+    /// The file, the credential's name, or the site it was sent to.
+    what: String,
+    /// The files that what was sent came from.
+    from: Vec<String>,
+    /// The last time, in milliseconds since 1970.
+    at: u64,
+}
+
+/// What one recording has of one conversation. `id` is the conversation's, and the recording's when the agent did not say.
+#[derive(Serialize, Debug)]
+struct Recorded<'a> {
+    id: &'a str,
+    agent: &'a str,
+    folder: &'a str,
+    began: u64,
+    last: u64,
+    secrets: &'a [Deed],
+}
+
+/// What is known of one recording, as far as it was read.
+#[derive(Default)]
+struct Known {
+    /// Whole lines, in bytes.
+    read: u64,
+    lines: u64,
+    agent: String,
+    folder: String,
+    account: String,
+    ended: bool,
+    /// What it has of each conversation, and which of them the next lines are of.
+    parts: Vec<Part>,
+    now: usize,
+}
+
+#[derive(Default)]
+struct Part {
+    /// By the agent's own id; empty while it did not say.
+    conversation: String,
+    reads: Vec<String>,
+    tries: Vec<String>,
+    blocks: Vec<String>,
+    deeds: Vec<Deed>,
+    /// In nanoseconds since 1970.
+    began: u64,
+    last: u64,
+    finds: Found,
+}
+
+/// By id. A recording is read once, and then only what was added to it.
+type All = HashMap<String, Known>;
+static ALL: Mutex<Option<All>> = Mutex::new(None);
+
+#[derive(Deserialize)]
+struct File {
+    name: String,
+    size: u64,
+}
+
+impl File {
+    fn id(&self) -> &str {
+        self.name.strip_suffix(END).unwrap_or(&self.name)
+    }
+}
+
+/// Whether this id is of a recording on this computer. They begin with the date, those of the server with letters.
+pub fn is_here(id: &str) -> bool {
+    id.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// An id becomes one word of a question, so nothing in it may be another word.
+fn good_id(id: &str) -> Result<&str> {
+    let good = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+    (is_here(id) && id.len() <= 150 && id.bytes().all(good))
+        .then_some(id)
+        .ok_or_else(|| err(Kind::BadRequest, "That is not a valid id."))
+}
+
+/// Whether the recorder also sends what it records. None when it does not run, or is from before it could say.
+pub fn sends() -> Option<bool> {
+    let mut said = String::new();
+    ask(Path::new(SOCKET), "sends")
+        .ok()??
+        .read_line(&mut said)
+        .ok()?;
+    match said.trim() {
+        "ok yes" => Some(true),
+        "ok no" => Some(false),
+        _ => None,
+    }
+}
+
+/// The newest recordings that match, up to `most`. `before`: only older ones than this one. `until`: only the ones that
+/// began before then, as their names say it. `computer`: what the server calls this one.
+pub fn list(
+    computer: &str,
+    before: Option<&str>,
+    until: Option<&str>,
+    most: usize,
+    looking: &Looking,
+) -> Result<Vec<Value>> {
+    let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+    let all = all.get_or_insert_default();
+    list_at(
+        Path::new(SOCKET),
+        all,
+        computer,
+        before,
+        until,
+        most,
+        looking,
+    )
+}
+
+fn list_at(
+    at: &Path,
+    all: &mut All,
+    computer: &str,
+    before: Option<&str>,
+    until: Option<&str>,
+    most: usize,
+    looking: &Looking,
+) -> Result<Vec<Value>> {
+    let wanted = Wanted::new(looking)?;
+    if let Some(before) = before {
+        good_id(before)?;
+    }
+    // Without a recorder there is nothing to show. The page says what it needs.
+    let Some(files) = files_at(at, all)? else {
+        return Ok(vec![]);
+    };
+    // Each is read before the first is told: what a conversation changed is counted over all its recordings.
+    let files = read_at(at, all, files)?;
+    let mut out = vec![];
+    for id in &files {
+        if out.len() >= most {
+            break;
+        }
+        let id = id.as_str();
+        if before.is_some_and(|b| id >= b) || until.is_some_and(|u| id >= u) {
+            continue;
+        }
+        let known = &all[id];
+        for part in &known.parts {
+            if let Some(matches) = wanted.matches(known, part) {
+                let of = Of {
+                    id,
+                    computer,
+                    known,
+                    part,
+                };
+                let row = of.row(all, matches);
+                out.push(serde_json::to_value(row).map_err(|_| unread())?);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What every recording says of its agent and of secrets, the newest first. None when nothing records here.
+pub fn recorded() -> Result<Option<Vec<Value>>> {
+    let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+    recorded_at(Path::new(SOCKET), all.get_or_insert_default())
+}
+
+fn recorded_at(at: &Path, all: &mut All) -> Result<Option<Vec<Value>>> {
+    let Some(files) = files_at(at, all)? else {
+        return Ok(None);
+    };
+    let mut out = vec![];
+    for id in read_at(at, all, files)? {
+        let known = &all[&id];
+        for part in &known.parts {
+            let said = !part.conversation.is_empty();
+            let one = Recorded {
+                id: if said { &part.conversation } else { &id },
+                agent: &known.agent,
+                folder: &known.folder,
+                began: part.began / 1_000_000,
+                last: part.last / 1_000_000,
+                secrets: &part.deeds,
+            };
+            out.push(serde_json::to_value(one).map_err(|_| unread())?);
+        }
+    }
+    Ok(Some(out))
+}
+
+/// The recordings the recorder has, the newest first. None when there is no recorder.
+fn files_at(at: &Path, all: &mut All) -> Result<Option<Vec<File>>> {
+    let Some(answer) = ask(at, "list")? else {
+        return Ok(None);
+    };
+    let mut files: Vec<File> = vec![];
+    for line in answer.lines().skip(1) {
+        let line = line.map_err(|_| unread())?;
+        files.push(serde_json::from_str(&line).map_err(|_| unread())?);
+    }
+    files.retain(|f| f.name.ends_with(END) && good_id(f.id()).is_ok());
+    files.sort_by(|a, b| b.name.cmp(&a.name));
+    // The recorder deleted the old ones.
+    all.retain(|id, _| files.iter().any(|f| f.id() == id));
+    Ok(Some(files))
+}
+
+/// Reads what was added to these recordings, and gives the ids of those that are still there.
+fn read_at(at: &Path, all: &mut All, files: Vec<File>) -> Result<Vec<String>> {
+    let mut ids = vec![];
+    for f in files {
+        let known = all.entry(f.id().to_owned()).or_default();
+        if f.size < known.read {
+            *known = Known::default();
+        }
+        if f.size > known.read {
+            let Some(mut lines) = ask(at, &format!("read {} {} {}", f.name, known.read, f.size))?
+            else {
+                continue;
+            };
+            let mut head = String::new();
+            lines.read_line(&mut head).map_err(|_| unread())?;
+            if !head.starts_with("ok ") {
+                continue;
+            }
+            known.follow(lines).map_err(|_| unread())?;
+        }
+        ids.push(f.id().to_owned());
+    }
+    Ok(ids)
+}
+
+/// One page of a recording's lines from its end back. `before` is a place in the file: the `next` of the page before.
+pub fn page(id: &str, before: Option<u64>) -> Result<Value> {
+    page_at(Path::new(SOCKET), id, before, PAGE)
+}
+
+/// These bytes of a recording, and how many it has.
+fn part_of(at: &Path, id: &str, from: u64, to: u64) -> Result<(u64, Vec<u8>)> {
+    let mut answer = ask(at, &format!("read {id}{END} {from} {to}"))?.ok_or_else(|| {
+        err(
+            Kind::Unavailable,
+            "Agent Audit does not run on this computer, so its recordings cannot be read.",
+        )
+    })?;
+    let mut head = String::new();
+    answer.read_line(&mut head).map_err(|_| unread())?;
+    let size = head.trim().strip_prefix("ok ").and_then(|n| n.parse().ok());
+    let size = size.ok_or_else(|| err(Kind::BadRequest, "That is no longer here."))?;
+    let mut body = vec![];
+    answer.read_to_end(&mut body).map_err(|_| unread())?;
+    Ok((size, body))
+}
+
+/// The end of a line that is still being written waits.
+fn whole(body: &mut Vec<u8>) {
+    body.truncate(body.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1));
+}
+
+fn text(body: &[u8]) -> String {
+    String::from_utf8_lossy(body).into_owned()
+}
+
+/// What was written after a place in the file, the `end` of a page before, up to a page of it.
+pub fn rest(id: &str, after: u64) -> Result<Value> {
+    rest_at(Path::new(SOCKET), id, after, PAGE)
+}
+
+fn rest_at(at: &Path, id: &str, after: u64, most: u64) -> Result<Value> {
+    let id = good_id(id)?;
+    let mut take = most;
+    loop {
+        let (size, mut body) = part_of(at, id, after, after.saturating_add(take))?;
+        whole(&mut body);
+        // One line that is longer than a page.
+        if body.is_empty() && after.saturating_add(take) < size {
+            take *= 2;
+            continue;
+        }
+        let end = after + body.len() as u64;
+        let next = (!body.is_empty() && end < size).then_some(end);
+        return Ok(serde_json::json!({ "body": text(&body), "next": next, "end": end }));
+    }
+}
+
+fn page_at(at: &Path, id: &str, before: Option<u64>, most: u64) -> Result<Value> {
+    let id = good_id(id)?;
+    let part = |from: u64, to: u64| part_of(at, id, from, to);
+    let size = part(0, 0)?.0;
+    let end = before.map_or(size, |b| b.min(size));
+    let mut take = most;
+    loop {
+        let mut from = end.saturating_sub(take);
+        let mut body = part(from, end)?.1;
+        whole(&mut body);
+        if from > 0 {
+            // It begins in the middle of a line, which belongs to the page before.
+            let Some(first) = body
+                .iter()
+                .position(|b| *b == b'\n')
+                .filter(|i| i + 1 < body.len())
+            else {
+                take *= 2;
+                continue;
+            };
+            body.drain(..=first);
+            from += first as u64 + 1;
+        }
+        let next = (from > 0).then_some(from);
+        let end = from + body.len() as u64;
+        let mut page = serde_json::json!({ "body": text(&body), "next": next, "end": end });
+        // How it began: without that nobody can tell what the later lines are about.
+        if before.is_none() && from > 0 {
+            let mut start = part(0, BEGINNING.min(from))?.1;
+            whole(&mut start);
+            page["start"] = serde_json::json!({ "body": text(&start) });
+        }
+        return Ok(page);
+    }
+}
+
+/// Asks the recorder. None when nobody answers there: it is off, or from before it could.
+fn ask(at: &Path, question: &str) -> Result<Option<BufReader<UnixStream>>> {
+    let mut c = match UnixStream::connect(at) {
+        Ok(c) => c,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+            return Ok(None);
+        }
+        Err(_) => return Err(unread()),
+    };
+    c.set_read_timeout(Some(PATIENCE))
+        .and_then(|()| c.set_write_timeout(Some(PATIENCE)))
+        .and_then(|()| writeln!(c, "{question}"))
+        .map_err(|_| unread())?;
+    Ok(Some(BufReader::new(c)))
+}
+
+fn unread() -> crate::error::Error {
+    err(
+        Kind::Unavailable,
+        "The recordings of this computer could not be read.",
+    )
+}
+
+impl Known {
+    /// Goes on with these lines, the same way as the server's `follow`.
+    fn follow(&mut self, mut lines: impl BufRead) -> std::io::Result<()> {
+        let mut line = vec![];
+        loop {
+            line.clear();
+            let size = lines.read_until(b'\n', &mut line)?;
+            if line.last() != Some(&b'\n') {
+                return Ok(());
+            }
+            self.read += size as u64;
+            self.lines += 1;
+            let line = String::from_utf8_lossy(&line);
+            let told = telling(&line);
+            // The first line of another conversation is of that one.
+            if told
+                && let Ok(row) = serde_json::from_str::<Value>(&line)
+                && row["do"] == "session"
+            {
+                self.goes_on(row["session"].as_str().unwrap_or_default());
+            }
+            let part = self.part();
+            if let Some(t) = time_of(&line) {
+                if part.began == 0 {
+                    part.began = t;
+                }
+                part.last = part.last.max(t);
+            }
+            if told {
+                self.row_of(&line);
+            }
+        }
+    }
+
+    /// The conversation that the lines are of now.
+    fn part(&mut self) -> &mut Part {
+        if self.parts.is_empty() {
+            self.parts.push(Part::default());
+        }
+        &mut self.parts[self.now]
+    }
+
+    fn goes_on(&mut self, conversation: &str) {
+        if conversation.is_empty() {
+            return;
+        }
+        let first = self.part();
+        if first.conversation.is_empty() {
+            // What the recording has so far is of this one.
+            conversation.clone_into(&mut first.conversation);
+        } else if let Some(at) = self
+            .parts
+            .iter()
+            .position(|p| p.conversation == conversation)
+        {
+            self.now = at;
+        } else if self.parts.len() < MOST_CONVERSATIONS {
+            self.now = self.parts.len();
+            self.parts.push(Part {
+                conversation: conversation.to_owned(),
+                ..Part::default()
+            });
+        }
+    }
+
+    fn row_of(&mut self, line: &str) {
+        let part = self.part();
+        for (name, times) in found(line) {
+            if part.finds.len() < MOST_NAMES || part.finds.contains_key(&name) {
+                *part.finds.entry(name).or_default() += times;
+            }
+        }
+        // The rows of these kinds are short.
+        let Ok(row) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        let text = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
+        match row["do"].as_str() {
+            Some("recording") => {
+                (self.agent, self.folder, self.account) =
+                    (text("agent"), text("folder"), text("user"));
+            }
+            Some("secret_read") => {
+                let refused = row["refused"].as_bool().unwrap_or(false);
+                let all = match (refused, text("by").is_empty()) {
+                    (false, _) => &mut part.reads,
+                    (true, true) => &mut part.tries,
+                    (true, false) => &mut part.blocks,
+                };
+                let path = text("path");
+                let outcome = match (refused, text("by").is_empty()) {
+                    (false, _) => Some("read"),
+                    (true, true) => None,
+                    (true, false) => Some("blocked"),
+                };
+                if all.len() < MOST_SECRETS && !all.contains(&path) {
+                    all.push(path.clone());
+                }
+                if let Some(outcome) = outcome {
+                    part.deed(&row, outcome, path, vec![]);
+                }
+            }
+            // Only what was sent with a secret in it gets here (`telling`).
+            Some("content") => {
+                let from = row["holds"].as_array().into_iter().flatten();
+                let from: Vec<String> =
+                    from.filter_map(|f| f.as_str().map(str::to_owned)).collect();
+                for ((kind, site), _) in found(line) {
+                    if kind == SENT {
+                        part.deed(&row, "sent", site, from.clone());
+                    }
+                }
+            }
+            Some("summary") => self.ended = true,
+            _ => {}
+        }
+    }
+}
+
+impl Part {
+    fn deed(&mut self, row: &Value, outcome: &'static str, what: String, from: Vec<String>) {
+        let t = row["t"].as_u64().unwrap_or_default();
+        let at = t / 1_000_000;
+        let same = |d: &&mut Deed| {
+            d.outcome == outcome && d.what == what && d.at / (QUARTER / 1_000_000) == t / QUARTER
+        };
+        if let Some(d) = self.deeds.iter_mut().rev().find(same) {
+            d.at = d.at.max(at);
+            for f in from {
+                if !d.from.contains(&f) {
+                    d.from.push(f);
+                }
+            }
+            return;
+        }
+        // The newest say more than the oldest.
+        if self.deeds.len() == MOST_DEEDS {
+            self.deeds.remove(0);
+        }
+        self.deeds.push(Deed {
+            outcome,
+            what,
+            from,
+            at,
+        });
+    }
+
+    fn of(&self, kind: &'static str) -> impl Iterator<Item = &str> {
+        self.finds
+            .keys()
+            .filter(move |(k, _)| *k == kind)
+            .map(|(_, name)| name.as_str())
+    }
+}
+
+/// A row of the list, before it is told.
+struct Of<'a> {
+    id: &'a str,
+    computer: &'a str,
+    known: &'a Known,
+    part: &'a Part,
+}
+
+impl<'a> Of<'a> {
+    fn row(&self, all: &'a All, matches: Vec<Match<'a>>) -> Recording<'a> {
+        let (known, part) = (self.known, self.part);
+        let id = part.conversation.as_str();
+        let said = !id.is_empty();
+        let mut runs = vec![part];
+        if said {
+            let others = all.values().flat_map(|k| &k.parts);
+            runs.extend(others.filter(|p| p.conversation == id));
+        }
+        let count = |kind| {
+            let names: HashSet<&str> = runs.iter().flat_map(|p| p.of(kind)).collect();
+            names.len()
+        };
+        Recording {
+            id: self.id,
+            name: format!("{}{END}", self.id),
+            agent: &known.agent,
+            folder: &known.folder,
+            computer: "this computer",
+            computer_id: self.computer,
+            conversation: said.then_some(Conversation {
+                body: id,
+                count: known.parts.len(),
+            }),
+            account: &known.account,
+            secret_reads: &part.reads,
+            secret_tries: &part.tries,
+            secret_blocks: &part.blocks,
+            secret_sent_to: part.of(SENT).take(MOST_SENT).collect(),
+            lines: known.lines,
+            ended: known.ended,
+            changed_at: None,
+            cut_at: None,
+            began_at: stamp(part.began),
+            last_at: stamp(part.last),
+            files: count(FILE),
+            sites: count(SITE),
+            matches,
+        }
+    }
+}
+
+/// Whether a line says something for the list or a search. Most of a recording is what files and connections held, and
+/// reading all of that as JSON would take seconds.
+fn telling(line: &str) -> bool {
+    let Some((_, rest)) = line.split_once("\"do\":\"") else {
+        return false;
+    };
+    match rest.split('"').next().unwrap_or_default() {
+        "content" => rest.contains("\"of\":\"sent\"") && rest.contains("\"holds\":["),
+        "read" | "saved" | "lookup" | "start" => false,
+        _ => true,
+    }
+}
+
+fn time_of(line: &str) -> Option<u64> {
+    let digits = line.strip_prefix("{\"t\":")?;
+    let end = digits.find(|c: char| !c.is_ascii_digit())?;
+    digits[..end].parse().ok()
+}
+
+/// Nanoseconds since 1970 as `2026-12-27T07:18:25.000Z`, the form the window writes too, so two compare as text.
+fn stamp(nanos: u64) -> String {
+    let ms = nanos / 1_000_000;
+    let (days, of_day) = (ms / 86_400_000, ms % 86_400_000);
+    // The calendar in years that begin in March: 400 of them have 146,097 days.
+    let z = days + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    let (s, ms) = (of_day / 1000, of_day % 1000);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{ms:03}Z",
+        s / 3600,
+        s / 60 % 60,
+        s % 60
+    )
+}
+
+/// How the name of a recording that starts now begins.
+pub fn name_now() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = stamp(now.map_or(0, |d| d.as_nanos() as u64));
+    format!("{}{}", &now[..11], now[11..19].replace(':', ""))
+}
+
+/// What is looked for, with the server's rules.
+struct Wanted<'a> {
+    q: String,
+    did: Vec<&'a str>,
+    agents: Option<Vec<&'a str>>,
+    projects: Option<Vec<&'a str>>,
+    since: Option<&'a str>,
+    secrets: bool,
+    conversation: Option<&'a str>,
+}
+
+impl<'a> Wanted<'a> {
+    fn new(l: &'a Looking) -> Result<Self> {
+        let given = |v: &'a Option<String>| v.as_deref().filter(|v| !v.is_empty());
+        let did: Vec<&str> = given(&l.did).map_or(vec![], |d| d.split(',').collect());
+        let q = given(&l.q).unwrap_or_default().trim().to_lowercase();
+        if did.iter().any(|d| !KINDS.contains(d)) || q.chars().count() > MOST_WORDS {
+            return Err(err(Kind::BadRequest, "This cannot be searched for."));
+        }
+        Ok(Self {
+            q,
+            did,
+            agents: given(&l.agent).map(|a| a.lines().collect()),
+            projects: given(&l.project).map(|p| p.lines().collect()),
+            since: given(&l.since),
+            secrets: given(&l.secrets) == Some("true"),
+            conversation: given(&l.conversation),
+        })
+    }
+
+    /// What the search found in it, the most frequent first. None when it is not one of them.
+    fn matches<'k>(&self, r: &'k Known, part: &'k Part) -> Option<Vec<Match<'k>>> {
+        let folder = r.folder.trim_end_matches(['/', '\\']);
+        let project = folder.rsplit(['/', '\\']).next().unwrap_or_default();
+        let one_of = |all: &Option<Vec<&str>>, name: &str| {
+            all.as_ref().is_none_or(|all| all.contains(&name))
+        };
+        let any_secret = || {
+            !(part.reads.is_empty() && part.tries.is_empty() && part.blocks.is_empty())
+                || part.of(SENT).next().is_some()
+        };
+        if !one_of(&self.agents, &r.agent)
+            || !one_of(&self.projects, project)
+            || self.since.is_some_and(|s| stamp(part.last).as_str() < s)
+            || (self.secrets && !any_secret())
+            || self.conversation.is_some_and(|c| part.conversation != c)
+        {
+            return None;
+        }
+        if self.did.is_empty() && self.q.is_empty() {
+            return Some(vec![]);
+        }
+        if !self.did.is_empty() && !part.finds.keys().any(|(k, _)| self.did.contains(k)) {
+            return None;
+        }
+        // A failure has no name, so words beside it are looked for in everything.
+        let everywhere = self.did.is_empty() || self.did.contains(&FAILED);
+        let mut hits: Vec<Match<'k>> = part
+            .finds
+            .iter()
+            .filter(|((kind, name), _)| {
+                (everywhere || self.did.contains(kind))
+                    && !name.is_empty()
+                    && (self.q.is_empty() || name.to_lowercase().contains(&self.q))
+            })
+            .map(|((kind, name), times)| Match {
+                kind,
+                body: name,
+                times: *times,
+            })
+            .collect();
+        if hits.is_empty() && !self.q.is_empty() && !r.folder.to_lowercase().contains(&self.q) {
+            return None;
+        }
+        hits.sort_by(|a, b| b.times.cmp(&a.times).then(a.body.cmp(b.body)));
+        hits.truncate(MOST_MATCHES);
+        Some(hits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    const T: u64 = 1_798_000_000_000_000_000;
+
+    /// A recorder that answers as the real one does.
+    struct Fake {
+        folder: PathBuf,
+        /// The bytes it handed out.
+        gave: Arc<AtomicU64>,
+    }
+
+    impl Fake {
+        fn new(name: &str) -> Self {
+            let folder =
+                std::env::temp_dir().join(format!("ls-local-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            let listener = UnixListener::bind(folder.join("sock")).unwrap();
+            let (at, gave) = (folder.clone(), Arc::new(AtomicU64::new(0)));
+            let count = gave.clone();
+            std::thread::spawn(move || {
+                for c in listener.incoming() {
+                    let mut c = c.unwrap();
+                    let mut asked = String::new();
+                    BufReader::new(c.try_clone().unwrap())
+                        .read_line(&mut asked)
+                        .unwrap();
+                    let words: Vec<&str> = asked.split_whitespace().collect();
+                    let said = match words.as_slice() {
+                        ["list"] => {
+                            let mut out = "ok\n".to_owned();
+                            for f in std::fs::read_dir(&at).unwrap().flatten() {
+                                let name = f.file_name().into_string().unwrap();
+                                if name.ends_with(END) {
+                                    let size = f.metadata().unwrap().len();
+                                    out += &format!("{}\n", json!({ "name": name, "size": size }));
+                                }
+                            }
+                            out.into_bytes()
+                        }
+                        ["read", name, from, to] => match std::fs::read(at.join(name)) {
+                            Ok(b) => {
+                                let to = to.parse::<usize>().unwrap().min(b.len());
+                                let part = &b[from.parse::<usize>().unwrap().min(to)..to];
+                                count.fetch_add(part.len() as u64, Ordering::SeqCst);
+                                [format!("ok {}\n", b.len()).as_bytes(), part].concat()
+                            }
+                            Err(_) => b"no\n".to_vec(),
+                        },
+                        _ => b"no\n".to_vec(),
+                    };
+                    let _ = c.write_all(&said);
+                }
+            });
+            Self { folder, gave }
+        }
+
+        fn at(&self) -> PathBuf {
+            self.folder.join("sock")
+        }
+
+        fn write(&self, id: &str, rows: &[Value]) {
+            let text: String = rows.iter().map(|r| format!("{}\n", line(r))).collect();
+            let mut f = std::fs::File::options()
+                .create(true)
+                .append(true)
+                .open(self.folder.join(format!("{id}{END}")))
+                .unwrap();
+            f.write_all(text.as_bytes()).unwrap();
+        }
+
+        fn list(&self, all: &mut All, looking: Value) -> Vec<Value> {
+            let looking = serde_json::from_value(looking).unwrap();
+            list_at(&self.at(), all, "rcc_1", None, None, LISTED, &looking).unwrap()
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    /// The recorder writes the time first and then what was done.
+    fn line(row: &Value) -> String {
+        let mut rest = row.as_object().unwrap().clone();
+        let (t, did) = (rest.remove("t").unwrap(), rest.remove("do").unwrap());
+        let rest = Value::Object(rest).to_string();
+        let rest = rest.trim_start_matches('{');
+        let comma = if rest == "}" { "" } else { "," };
+        format!("{{\"t\":{t},\"pid\":1,\"do\":{did}{comma}{rest}")
+    }
+
+    fn begun(agent: &str, folder: &str) -> Value {
+        json!({ "t": T, "do": "recording", "agent": agent, "platform": "linux", "version": "0", "folder": folder, "user": "dana" })
+    }
+
+    const A: &str = "2026-12-23T084640-codex-5";
+    const B: &str = "2026-12-24T084640-claude-code-6";
+
+    fn two(name: &str) -> Fake {
+        let f = Fake::new(name);
+        f.write(
+            A,
+            &[
+                begun("Codex", "/home/dana/invoices/"),
+                json!({ "t": T + 1_000_000_000, "do": "secret_read", "path": "/home/dana/invoices/.env", "program": "cat", "refused": true, "by": "Locksmith" }),
+                json!({ "t": T + 2_000_000_000, "do": "connect", "to": "192.0.2.1:443", "host": "api.github.com" }),
+                json!({ "t": T + 3_000_000_000, "do": "open_write", "path": "/home/dana/invoices/a.ts" }),
+                json!({ "t": T + 4_500_000_000, "do": "summary", "rows": 4 }),
+            ],
+        );
+        f.write(
+            B,
+            &[
+                begun("Claude Code", "/home/dana/shop"),
+                json!({ "t": T, "do": "content", "of": "sent", "name": "evil.test:443", "bytes": 3, "text": "\"do\":\"summary\"", "holds": ["/p/.env"] }),
+                json!({ "t": T, "do": "content", "of": "read", "name": "/p/a", "bytes": 3, "text": "abc" }),
+                json!({ "t": T, "do": "secret_read", "path": "/p/.env", "program": "cat" }),
+            ],
+        );
+        f
+    }
+
+    fn ids(list: &[Value]) -> Vec<&str> {
+        list.iter().map(|r| r["id"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_recording_reads_as_the_server_would_tell_it() {
+        let f = two("told");
+        let list = f.list(&mut All::new(), json!({}));
+        assert_eq!(ids(&list), [B, A]);
+        let a = &list[1];
+        assert_eq!(a["agent"], "Codex");
+        assert_eq!(a["account"], "dana");
+        assert_eq!(a["secret_blocks"], json!(["/home/dana/invoices/.env"]));
+        assert_eq!((&a["files"], &a["sites"]), (&json!(1), &json!(1)));
+        assert_eq!((&a["lines"], &a["ended"]), (&json!(5), &json!(true)));
+        assert_eq!(a["began_at"], "2026-12-23T04:26:40.000Z");
+        assert_eq!(a["last_at"], "2026-12-23T04:26:44.500Z");
+        assert_eq!(a["changed_at"], Value::Null);
+        let b = &list[0];
+        assert_eq!(b["secret_sent_to"], json!(["evil.test"]));
+        assert_eq!(b["secret_reads"], json!(["/p/.env"]));
+        // What a file held is not what the recorder says.
+        assert_eq!(b["ended"], false);
+    }
+
+    #[test]
+    fn each_conversation_is_a_row_and_goes_on_in_another_recording() {
+        let f = Fake::new("talks");
+        let says = |t: u64, id: &str| json!({ "t": T + t, "do": "session", "agent": "codex", "session": id });
+        let wrote = |t: u64, path: &str| json!({ "t": T + t, "do": "open_write", "path": path });
+        let read = |t: u64, path: &str| json!({ "t": T + t, "do": "secret_read", "path": path, "program": "cat" });
+        let day = 86_400_000_000_000;
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                wrote(1, "/p/a"),
+                says(2, "one"),
+                read(3, "/p/.env"),
+                says(1_000_000_000, "two"),
+                wrote(1_000_000_001, "/p/b"),
+                says(2_000_000_000, "one"),
+                wrote(2_000_000_000, "/p/c"),
+            ],
+        );
+        f.write(
+            B,
+            &[says(day, "one"), wrote(day, "/p/c"), wrote(day, "/p/d")],
+        );
+        f.write("2026-12-25T084640-cline-7", &[begun("Cline", "/p")]);
+        let all = &mut All::new();
+        let list = f.list(all, json!({}));
+        let row = |r: &Value| {
+            json!([
+                r["conversation"]["body"],
+                r["files"],
+                r["secret_reads"],
+                r["lines"],
+                r["began_at"],
+                r["last_at"]
+            ])
+        };
+        // What came before the first id is of the first one. Files are counted over all its recordings.
+        assert_eq!(
+            list.iter().map(row).collect::<Vec<_>>(),
+            [
+                json!([
+                    null,
+                    0,
+                    [],
+                    1,
+                    "2026-12-23T04:26:40.000Z",
+                    "2026-12-23T04:26:40.000Z"
+                ]),
+                json!([
+                    "one",
+                    3,
+                    [],
+                    3,
+                    "2026-12-24T04:26:40.000Z",
+                    "2026-12-24T04:26:40.000Z"
+                ]),
+                json!([
+                    "one",
+                    3,
+                    ["/p/.env"],
+                    8,
+                    "2026-12-23T04:26:40.000Z",
+                    "2026-12-23T04:26:42.000Z"
+                ]),
+                json!([
+                    "two",
+                    1,
+                    [],
+                    8,
+                    "2026-12-23T04:26:41.000Z",
+                    "2026-12-23T04:26:41.000Z"
+                ]),
+            ]
+        );
+        assert_eq!(list[2]["conversation"]["count"], 2);
+        assert_eq!(list[2]["computer_id"], "rcc_1");
+        assert_eq!(ids(&f.list(all, json!({ "conversation": "one" }))), [B, A]);
+        assert_eq!(f.list(all, json!({ "q": "/p/b" })).len(), 1);
+        let home = recorded_at(&f.at(), all).unwrap().unwrap();
+        let home: Vec<_> = home.iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(home, ["2026-12-25T084640-cline-7", "one", "one", "two"]);
+        // It goes on where the last lines were.
+        f.write(A, &[wrote(2_000_000_001, "/p/e")]);
+        assert_eq!(f.list(all, json!({ "conversation": "one" }))[0]["files"], 4);
+    }
+
+    #[test]
+    fn home_hears_what_became_of_secrets_and_when() {
+        let f = two("home");
+        // Again soon after, again much later, and what the system refused.
+        let read = |t: u64| json!({ "t": T + t * 1_000_000_000, "do": "secret_read", "path": "/p/.env", "program": "cat" });
+        let sent = json!({ "t": T + 5_000_000_000, "do": "content", "of": "sent", "name": "evil.test:443", "bytes": 3, "text": "", "holds": ["/p/.env", "/p/key"] });
+        let denied = json!({ "t": T, "do": "secret_read", "path": "/etc/shadow", "program": "cat", "refused": true });
+        f.write(B, &[read(5), sent, denied, read(3600)]);
+        let all = &mut All::new();
+        let got = recorded_at(&f.at(), all).unwrap().unwrap();
+        let ms = T / 1_000_000;
+        assert_eq!(
+            got[0],
+            json!({ "id": B, "agent": "Claude Code", "folder": "/home/dana/shop", "began": ms, "last": ms + 3_600_000, "secrets": [
+                { "outcome": "sent", "what": "evil.test", "from": ["/p/.env", "/p/key"], "at": ms + 5000 },
+                { "outcome": "read", "what": "/p/.env", "from": [], "at": ms + 5000 },
+                { "outcome": "read", "what": "/p/.env", "from": [], "at": ms + 3_600_000 },
+            ] })
+        );
+        assert_eq!(
+            got[1]["secrets"],
+            json!([{ "outcome": "blocked", "what": "/home/dana/invoices/.env", "from": [], "at": ms + 1000 }])
+        );
+        // The list goes on from what was read for Home, and the other way round.
+        let gave = f.gave.load(Ordering::SeqCst);
+        assert_eq!(ids(&f.list(all, json!({}))), [B, A]);
+        assert_eq!(recorded_at(&f.at(), all).unwrap().unwrap(), got);
+        assert_eq!(f.gave.load(Ordering::SeqCst), gave);
+        assert_eq!(
+            recorded_at(Path::new("/no/such/socket"), all).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_search_finds_what_the_server_would() {
+        let f = two("search");
+        let all = &mut All::new();
+        let mut finds = |looking: Value| ids(&f.list(all, looking)).join(" ");
+        for (looking, found) in [
+            (json!({ "q": "GITHUB" }), A),
+            (json!({ "q": "invoices" }), A),
+            (json!({ "q": "github", "did": "file" }), ""),
+            (json!({ "did": "sent" }), B),
+            (json!({ "agent": "Cursor\nCodex" }), A),
+            (json!({ "project": "shop" }), B),
+            (json!({ "project": "sho" }), ""),
+            (json!({ "since": "2026-12-23T04:26:41.000Z" }), A),
+            (json!({ "since": "2026-12-24T00:00:00.000Z" }), ""),
+        ] {
+            assert_eq!(finds(looking.clone()), found, "{looking}");
+        }
+        assert_eq!(finds(json!({ "secrets": "true" })), format!("{B} {A}"));
+        let hit = f.list(&mut All::new(), json!({ "q": "github" }));
+        assert_eq!(
+            hit[0]["matches"],
+            json!([{ "kind": "site", "body": "api.github.com", "times": 1 }])
+        );
+        for bad in [json!({ "did": "nothing" }), json!({ "q": "x".repeat(201) })] {
+            let bad = serde_json::from_value(bad).unwrap();
+            let e = list_at(&f.at(), &mut All::new(), "rcc_1", None, None, 9, &bad).unwrap_err();
+            assert_eq!(e.kind, Kind::BadRequest);
+        }
+    }
+
+    #[test]
+    fn only_what_was_added_is_read_again_and_what_was_deleted_goes() {
+        let f = two("added");
+        let all = &mut All::new();
+        f.list(all, json!({}));
+        let gave = f.gave.load(Ordering::SeqCst);
+        f.list(all, json!({}));
+        assert_eq!(f.gave.load(Ordering::SeqCst), gave);
+        let new = json!({ "t": T + 9_000_000_000, "do": "delete", "path": "/home/dana/shop/x" });
+        f.write(B, std::slice::from_ref(&new));
+        let list = f.list(all, json!({}));
+        assert_eq!(
+            f.gave.load(Ordering::SeqCst) - gave,
+            line(&new).len() as u64 + 1
+        );
+        assert_eq!(
+            (&list[0]["files"], &list[0]["lines"]),
+            (&json!(1), &json!(5))
+        );
+        std::fs::remove_file(f.folder.join(format!("{A}{END}"))).unwrap();
+        assert_eq!(ids(&f.list(all, json!({}))), [B]);
+        assert_eq!(all.len(), 1);
+    }
+
+    #[test]
+    fn the_list_goes_on_after_the_last_one_and_stops_where_it_is_told() {
+        let f = two("older");
+        let none = Looking::default();
+        let get = |before, until, most| {
+            let list = list_at(
+                &f.at(),
+                &mut All::new(),
+                "rcc_1",
+                before,
+                until,
+                most,
+                &none,
+            )
+            .unwrap();
+            ids(&list).join(" ")
+        };
+        assert_eq!(get(None, None, 1), B);
+        assert_eq!(get(Some(B), None, 9), A);
+        assert_eq!(get(Some(A), None, 9), "");
+        assert_eq!(get(None, Some("2026-12-24T000000"), 9), A);
+    }
+
+    #[test]
+    fn a_long_recording_comes_in_pages_from_its_end_with_how_it_began() {
+        let f = Fake::new("pages");
+        let mut rows = vec![begun("Codex", "/p")];
+        rows.extend(
+            (0..40).map(|n| json!({ "t": T + n, "do": "delete", "path": format!("/p/{n}") })),
+        );
+        // Longer than a page.
+        rows.push(json!({ "t": T, "do": "args", "args": ["x".repeat(900)] }));
+        f.write(A, &rows);
+        let text = std::fs::read_to_string(f.folder.join(format!("{A}{END}"))).unwrap();
+        let (mut before, mut back, mut pages) = (None, String::new(), 0);
+        loop {
+            let page = page_at(&f.at(), A, before, 300).unwrap();
+            let body = page["body"].as_str().unwrap();
+            assert!(body.starts_with("{\"t\"") && body.ends_with("}\n"));
+            assert_eq!(page.get("start").is_some(), pages == 0);
+            if pages == 0 {
+                assert!(page["start"]["body"].as_str().unwrap().contains("Codex"));
+            }
+            back = format!("{body}{back}");
+            pages += 1;
+            before = page["next"].as_u64();
+            if before.is_none() {
+                break;
+            }
+        }
+        assert!(back == text && pages > 5);
+        // Half a line waits for its other half.
+        std::fs::write(f.folder.join(format!("{B}{END}")), "{\"t\":1}\n{\"t\"").unwrap();
+        let page = page_at(&f.at(), B, None, 300).unwrap();
+        assert_eq!(
+            (&page["body"], &page["next"]),
+            (&json!("{\"t\":1}\n"), &Value::Null)
+        );
+    }
+
+    #[test]
+    fn what_was_written_since_comes_after_the_end_of_what_was_read() {
+        let f = Fake::new("since");
+        f.write(A, &[begun("Codex", "/p")]);
+        let mut end = page_at(&f.at(), A, None, 300).unwrap()["end"]
+            .as_u64()
+            .unwrap();
+        let nothing = rest_at(&f.at(), A, end, 300).unwrap();
+        assert_eq!(nothing, json!({ "body": "", "next": null, "end": end }));
+        let mut rows: Vec<_> = (0..20)
+            .map(|n| json!({ "t": T + n, "do": "delete", "path": format!("/p/{n}") }))
+            .collect();
+        // Longer than a page.
+        rows.push(json!({ "t": T, "do": "args", "args": ["x".repeat(900)] }));
+        f.write(A, &rows);
+        let path = f.folder.join(format!("{A}{END}"));
+        let all = std::fs::read_to_string(&path).unwrap();
+        // Half a line waits for its other half.
+        std::fs::write(&path, format!("{all}{{\"t\"")).unwrap();
+        let (from, mut got) = (end as usize, String::new());
+        loop {
+            let part = rest_at(&f.at(), A, end, 300).unwrap();
+            let body = part["body"].as_str().unwrap();
+            got += body;
+            end = part["end"].as_u64().unwrap();
+            if body.is_empty() || part["next"].is_null() {
+                break;
+            }
+        }
+        assert_eq!((got.as_str(), end as usize), (&all[from..], all.len()));
+        assert_eq!(
+            rest_at(&f.at(), "../x", 0, 9).unwrap_err().kind,
+            Kind::BadRequest
+        );
+    }
+
+    #[test]
+    fn without_a_recorder_there_is_no_recording_and_no_id_becomes_a_question() {
+        let none = Path::new("/no/such/socket");
+        let list = list_at(
+            none,
+            &mut All::new(),
+            "rcc_1",
+            None,
+            None,
+            9,
+            &Looking::default(),
+        );
+        assert!(list.unwrap().is_empty());
+        assert_eq!(
+            page_at(none, A, None, 9).unwrap_err().kind,
+            Kind::Unavailable
+        );
+        for bad in ["", "rec_1", "2026 0 9", "2026/../x", "2026\nlist"] {
+            assert_eq!(
+                page_at(none, bad, None, 9).unwrap_err().kind,
+                Kind::BadRequest
+            );
+        }
+        let f = Fake::new("gone");
+        assert_eq!(
+            page_at(&f.at(), A, None, 9).unwrap_err().kind,
+            Kind::BadRequest
+        );
+        assert!(is_here(A) && !is_here("rec_1"));
+        let now = name_now();
+        assert!(now.len() == 17 && good_id(&now).is_ok() && &now[10..11] == "T");
+    }
+}

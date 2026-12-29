@@ -16,7 +16,8 @@ import {
 } from "@locksmith-hq/ui/sidebar";
 import { Wordmark } from "@locksmith-hq/ui/wordmark";
 import { on, type Session } from "../lib/bridge";
-import { isPage, pages, type PageEntry, type PageId } from "./pages";
+import { fromRecorder, type Topic } from "../lib/read";
+import { isPage, PAGES, type PageEntry, type PageId } from "./pages";
 import { Computer } from "./Computer";
 import { PageError } from "./PageError";
 import { UserMenu } from "./UserMenu";
@@ -48,20 +49,18 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
   useEffect(() => {
     const stops = [
       on("offline", () => setOffline(true)),
-      on("live", () => setOffline(false)),
+      on<Topic[]>("live", (topics) => fromRecorder(topics) || setOffline(false)),
       // The menu bar opens a page.
       on<string>("open-page", (page) => isPage(page) && go(page)),
     ];
     return () => stops.forEach((stop) => stop());
   }, []);
 
-  // The open pages, any a paid build added, then Settings. Settings is reached from the user menu, not the sidebar body.
-  const all = pages();
-  // `all` always has Home and Settings, so the fallback is never undefined.
-  const page = (all.find((p) => p.id === id) ?? all[0])!;
+  // `PAGES` always has Home and Settings, so the fallback is never undefined.
+  const page = (PAGES.find((p) => p.id === id) ?? PAGES[0])!;
   return (
     <div className="flex h-svh flex-col">
-      {all.map((p) => p.Banner && <p.Banner key={`${p.id} ${session.workspace}`} page={page.id} go={go} />)}
+      {PAGES.map((p) => p.Banner && <p.Banner key={`${p.id} ${session.workspace}`} page={page.id} go={go} />)}
       <SidebarProvider className="min-h-0 flex-1">
         <Sidebar collapsible="none" className="h-full border-r">
           <SidebarHeader>
@@ -73,11 +72,10 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
               <SidebarGroup>
                 <SidebarGroupContent>
                   <SidebarMenu>
-                    {all
-                      .filter((p) => p.id !== "settings")
-                      .map((p) => (
-                        <NavItem key={p.id} page={p} open={p.id === id} go={go} />
-                      ))}
+                    {/* Settings is reached from the user menu. */}
+                    {PAGES.filter((p) => p.id !== "settings").map((p) => (
+                      <NavItem key={p.id} page={p} open={p.id === id} go={go} />
+                    ))}
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>

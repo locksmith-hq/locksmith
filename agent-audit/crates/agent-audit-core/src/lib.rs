@@ -21,6 +21,7 @@ pub mod linux;
 pub mod logs;
 pub mod macos;
 pub mod model;
+pub mod names;
 pub mod row;
 pub mod secret;
 pub mod shared;

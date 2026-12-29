@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Ban, CircleCheck, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
+import { ArrowUp, Ban, CircleCheck, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
 import { paginate, unwrap, type components } from "@locksmith/sdk";
 import { agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
@@ -103,6 +103,11 @@ function Actions({ id }: { id: string }) {
   return (
     <>
       {error && <Failed error={error} />}
+      {data.length > 0 && (
+        <p className="m-0 mb-3 flex items-center gap-1.5 text-sm text-muted-foreground">
+          <ArrowUp className="size-3.5" aria-hidden /> Newest first
+        </p>
+      )}
       {data.length ? (
         <Timeline
           aria-label="Actions"

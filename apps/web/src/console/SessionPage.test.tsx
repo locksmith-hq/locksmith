@@ -1,8 +1,9 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import * as seed from "./data";
 import * as live from "./live";
+import { changed } from "./live-updates";
 import { SessionPage } from "./SessionPage";
 import type { Action } from "./session-actions";
 
@@ -133,4 +134,25 @@ test("each action shows how it ended and which secret it used, and a refused one
   expect(lines[1]).toHaveTextContent("SSH login to db.example.com:22");
   expect(lines[1]).toHaveTextContent("Denied (403): No grant");
   expect(lines[2]).toHaveTextContent("Sent, no answer recorded");
+});
+
+test("what the agent does while the page is open comes in at the top, and older actions stay", async () => {
+  vi.spyOn(live, "isLive").mockReturnValue(true);
+  vi.spyOn(live.remote, "session").mockResolvedValue({ ...seed.sessions[0]!, id: "ses_3" });
+  const read = vi
+    .spyOn(live.remote, "sessionActions")
+    .mockResolvedValueOnce({ actions: [action(2, { host: "two.example" })], next: "older" })
+    .mockResolvedValueOnce({ actions: [action(1, { host: "one.example" })], next: null });
+  const { user } = open("ses_3", []);
+  await user.click(await screen.findByRole("button", { name: "Load older" }));
+  await screen.findByText(/one\.example/);
+  const hosts = () => screen.getAllByText(/\.example$/).map((e) => e.textContent!.split(" ").at(-1));
+  read.mockResolvedValueOnce({
+    actions: [action(3, { host: "three.example" }), action(2, { host: "two.example" })],
+    next: "older",
+  });
+  changed("sessions");
+  await waitFor(() => expect(hosts()).toEqual(["three.example", "two.example", "one.example"]), { timeout: 3000 });
+  expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
+  expect(screen.getByText("Newest first")).toBeInTheDocument();
 });

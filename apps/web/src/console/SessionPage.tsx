@@ -5,7 +5,7 @@
 import { shortWhen } from "./time";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ArrowRight, Ban, CircleCheck, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
+import { ArrowRight, ArrowUp, Ban, CircleCheck, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
 import { cn } from "cn";
 import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -24,6 +24,7 @@ import type { Agent, Session } from "./data";
 import * as seed from "./data";
 import { Crumbs, Head, SectionHead, ago, warn } from "./kit";
 import { approverOf, isLive, refName, remote } from "./live";
+import { useLive } from "./live-updates";
 import {
   ACTION_RESULTS,
   ACTION_TYPES,
@@ -138,6 +139,26 @@ function Actions({ id, load }: { id: string; load: LoadActions }) {
     // `key` is the filter: a new one is a new query.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, key]);
+  // What the agent does while the page is open comes in at the top. Older pages that were loaded stay.
+  useLive(
+    "sessions",
+    () => {
+      const n = asked.current;
+      load(filter, null).then(
+        (page) =>
+          n === asked.current &&
+          setRows((r) => {
+            const fresh = new Set(page.actions.map((a) => a.id));
+            const old = r?.key === key ? r.actions : [];
+            // More than a page is new: what lies between is not known, so the list starts again.
+            if (!old.some((a) => fresh.has(a.id))) return { key, ...page };
+            return { key, actions: [...page.actions, ...old.filter((a) => !fresh.has(a.id))], next: r!.next };
+          }),
+        () => {}, // what is shown stays, and the next change reads again
+      );
+    },
+    isLive(),
+  );
   const older = () => {
     if (!rows?.next) return;
     const at = rows;
@@ -330,6 +351,9 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
         <div className="min-w-0">
           <SectionHead inset>
             <h2>Actions</h2>
+            <span className="inline-flex items-center gap-1 text-[13px] text-muted-foreground">
+              <ArrowUp className="size-3.5" aria-hidden /> Newest first
+            </span>
             <a href={`#/access/activity/session/${encodeURIComponent(s.id)}`} className="ml-auto text-[13px]">
               Open in Activity
             </a>

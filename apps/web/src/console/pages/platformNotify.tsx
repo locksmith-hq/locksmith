@@ -191,7 +191,15 @@ function Inbox({ say, unread }: { say: PageProps["say"]; unread: number }) {
     );
   };
 
-  const row = (x: Notice, many?: { count: number; unread: number; more: ReactNode; readAll: () => void }) => {
+  const row = (
+    x: Notice,
+    many?: {
+      count: number;
+      unread: number;
+      more: ReactNode;
+      readAll: () => void;
+    },
+  ) => {
     const meta = META[x.id] ?? FALLBACK;
     return (
       <li
@@ -442,7 +450,13 @@ function Rules({ unread }: { unread: number }) {
   const toggle = (ev: string, ch: ChannelId) =>
     setRules((r) => {
       const cur = r[ev] ?? { on: [], who: "Owners and admins" as Who };
-      return { ...r, [ev]: { ...cur, on: cur.on.includes(ch) ? cur.on.filter((x) => x !== ch) : [...cur.on, ch] } };
+      return {
+        ...r,
+        [ev]: {
+          ...cur,
+          on: cur.on.includes(ch) ? cur.on.filter((x) => x !== ch) : [...cur.on, ch],
+        },
+      };
     });
   const setWho = (ev: string, who: Who) => setRules((r) => ({ ...r, [ev]: { on: r[ev]?.on ?? [], who } }));
   return (
@@ -560,14 +574,24 @@ function RuleRows({
 /* ---------- Rules, connected to the API ---------- */
 
 /** What each kind is, in the words of the rules page, grouped by product as in the sample matrix. */
-const KINDS: { kind: NotifyKind; product: string; label: string; about: string }[] = [
+const KINDS: {
+  kind: NotifyKind;
+  product: string;
+  label: string;
+  about: string;
+}[] = [
   {
     kind: "agents.paused",
     product: "Agent Gateway",
     label: "All agents paused",
     about: "Someone stopped every agent at once.",
   },
-  { kind: "agents.resumed", product: "Agent Gateway", label: "Agents resumed", about: "The agents may work again." },
+  {
+    kind: "agents.resumed",
+    product: "Agent Gateway",
+    label: "Agents resumed",
+    about: "The agents may work again.",
+  },
   {
     kind: "session.revoked",
     product: "Agent Gateway",
@@ -634,6 +658,24 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     product: "Agent Gateway",
     label: "MCP server connected again",
     about: "A disconnected MCP server answers again. Owners and admins are told in the inbox.",
+  },
+  {
+    kind: "access_request.opened",
+    product: "Agent Gateway",
+    label: "Agent asks for access",
+    about: "An agent asked for access it does not have. Its user is told, and approves it or sends it on.",
+  },
+  {
+    kind: "access_request.sent",
+    product: "Secret Management",
+    label: "Access request to answer",
+    about: "A user or an agent asked for access. The project's admins and the workspace's owners and admins are told.",
+  },
+  {
+    kind: "access_request.decided",
+    product: "Secret Management",
+    label: "Access request answered",
+    about: "A request was approved, denied or closed. Whoever asked, or whose agent did, is told.",
   },
   {
     kind: "secret.change_requested",
@@ -703,7 +745,12 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
     label: "Certificate expires soon",
     about: "A certificate or an authority comes close to its end date.",
   },
-  { kind: "honey.triggered", product: "Security", label: "Decoy used", about: "Someone used a decoy secret." },
+  {
+    kind: "honey.triggered",
+    product: "Security",
+    label: "Decoy used",
+    about: "Someone used a decoy secret.",
+  },
   {
     kind: "agent.quarantined",
     product: "Security",
@@ -723,7 +770,10 @@ const KINDS: { kind: NotifyKind; product: string; label: string; about: string }
  * to owners are in every plan; email to other people, Slack and webhooks are the Team plan's channels.
  */
 function LiveRules({ unread, say }: { unread: number; say: PageProps["say"] }) {
-  const [state, setState] = useState<{ rules: NotificationRule[]; channels: NotificationChannels } | null>(null);
+  const [state, setState] = useState<{
+    rules: NotificationRule[];
+    channels: NotificationChannels;
+  } | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     remote.notificationSettings().then(setState, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));

@@ -1,0 +1,38 @@
+---
+description: Ask for a secret or an environment you need for a while. Someone who can give it answers, and it ends by itself.
+nav: Access requests
+---
+
+# Access requests
+
+When you need a secret you cannot use, ask for it in the console instead of having the value sent to you. Someone who
+may give the access answers, and it ends by itself. You see the secrets of the projects you are in, and you ask for
+those.
+
+## Ask
+
+1. Open **Approvals** and choose **Ask for access**, or pick **Ask for access** in the menu of a secret's row.
+2. Pick the project and the environment, then up to 10 secrets, or the whole environment.
+3. Choose what you need: to use them, or also to save new versions. Then for how long, and why.
+
+Production is given for a day at most, any other environment for 30 days. A request that nobody answers closes after a
+week, and you can take yours back until then.
+
+## Answer
+
+The project's admins and the workspace's owners and admins get every request in their inbox and by email. They approve
+it under **Approvals**, for the time asked for or less, or deny it. The same request can be made again an hour after a
+no.
+
+- Nobody approves their own request, owners included.
+- If you use two-factor authentication, approving production asks you for a code.
+
+## When it ends
+
+The access ends at its time, with no one having to remember it. Whoever asked, whoever approved, and the admins can end
+it sooner under **Approvals**, and it stops within 10 seconds. An SSH session that is already open stays open.
+
+To keep the access longer, choose **Ask for more time**. It is a new request, and someone answers it too.
+
+The audit log records who asked, who answered and as what, and when the access ended. It does not hold the reason you
+wrote, which stays with the request.

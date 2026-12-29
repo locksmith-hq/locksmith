@@ -22,14 +22,34 @@ const PAGE_WORDS: Record<string, string[]> = {
   "#/api-keys": ["api key", "developer", "script", "terraform", "token"],
   "#/activity": ["audit", "log", "events", "history"],
   "#/notifications": ["alerts", "inbox"],
+  "#/approvals": ["ask for access", "access request", "approve", "deny"],
   "#/account": ["profile", "my account", "password", "avatar", "picture"],
 };
 
 /** Settings found by name, with the Settings tab that holds each. */
-const SETTINGS: { tab: string; title: string; keywords: string[]; href?: string; deletes?: true }[] = [
-  { tab: "general", title: "Workspace name and icon", keywords: ["rename", "logo", "region", "organization"] },
-  { tab: "general", title: "Delete workspace", keywords: ["delete", "close", "remove organization"], deletes: true },
-  { tab: "sign-in", title: "Sign-in methods", keywords: ["authentication", "login", "password", "google", "github"] },
+const SETTINGS: {
+  tab: string;
+  title: string;
+  keywords: string[];
+  href?: string;
+  deletes?: true;
+}[] = [
+  {
+    tab: "general",
+    title: "Workspace name and icon",
+    keywords: ["rename", "logo", "region", "organization"],
+  },
+  {
+    tab: "general",
+    title: "Delete workspace",
+    keywords: ["delete", "close", "remove organization"],
+    deletes: true,
+  },
+  {
+    tab: "sign-in",
+    title: "Sign-in methods",
+    keywords: ["authentication", "login", "password", "google", "github"],
+  },
   {
     tab: "sign-in",
     title: "Require two-factor authentication (2FA)",
@@ -63,9 +83,21 @@ const SETTINGS: { tab: string; title: string; keywords: string[]; href?: string;
 
 /** Settings that sit on a page of their own rather than on a Settings tab, by that page's address. */
 const ON_PAGES: { href: string; title: string; keywords: string[] }[] = [
-  { href: "#/activity", title: "Audit file export", keywords: ["audit", "export", "ledger", "download"] },
-  { href: "#/activity", title: "Audit streaming", keywords: ["siem", "stream", "audit", "webhook"] },
-  { href: "#/projects", title: "Deleted projects", keywords: ["restore", "recover", "undelete", "deleted"] },
+  {
+    href: "#/activity",
+    title: "Audit file export",
+    keywords: ["audit", "export", "ledger", "download"],
+  },
+  {
+    href: "#/activity",
+    title: "Audit streaming",
+    keywords: ["siem", "stream", "audit", "webhook"],
+  },
+  {
+    href: "#/projects",
+    title: "Deleted projects",
+    keywords: ["restore", "recover", "undelete", "deleted"],
+  },
   {
     href: "#/access/settings",
     title: "Agent sign-in length",
@@ -77,7 +109,13 @@ const ON_PAGES: { href: string; title: string; keywords: string[] }[] = [
 export function searchEntries(nav: Nav, o: { planned: boolean; canDelete?: boolean }): Entry[] {
   const out: Entry[] = [];
   const page = (title: string, where: string, href: string, extra: string[] = []) =>
-    out.push({ title, where, href, group: "Pages", keywords: [...(PAGE_WORDS[href] ?? []), ...extra] });
+    out.push({
+      title,
+      where,
+      href,
+      group: "Pages",
+      keywords: [...(PAGE_WORDS[href] ?? []), ...extra],
+    });
   for (const t of nav.top) page(t.label, "", t.href);
   for (const product of [...nav.products, nav.workspace, ...(o.planned ? nav.planned : [])])
     for (const pg of product.pages) {
@@ -115,7 +153,13 @@ export function searchEntries(nav: Nav, o: { planned: boolean; canDelete?: boole
   for (const s of settings ? ON_PAGES : []) {
     const at = where.get(s.href);
     if (at !== undefined)
-      out.push({ title: s.title, where: at, href: s.href, group: "Settings", keywords: s.keywords });
+      out.push({
+        title: s.title,
+        where: at,
+        href: s.href,
+        group: "Settings",
+        keywords: s.keywords,
+      });
   }
   return out;
 }

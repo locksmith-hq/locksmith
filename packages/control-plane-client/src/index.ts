@@ -19,6 +19,10 @@ export type Limits = components["schemas"]["AgentLimits"];
 export type LimitRule = components["schemas"]["LimitRule"];
 /** One agent call that waits, or waited, for a person's yes. */
 export type AgentApproval = components["schemas"]["AgentApproval"];
+/** A user's or an agent's ask for access, and what became of it. */
+export type AccessRequest = components["schemas"]["AccessRequest"];
+export type NewAccessRequest = components["schemas"]["NewAccessRequest"];
+export type AccessAnswer = components["schemas"]["AccessAnswer"];
 export type AgentGrant = components["schemas"]["AgentGrant"];
 export type NewAgent = components["schemas"]["NewAgent"];
 export type NewAgentGrant = components["schemas"]["NewAgentGrant"];
@@ -833,6 +837,29 @@ export interface Client {
   ): Promise<AgentApproval>;
   /** Refuses a held call. */
   denyAgentApproval(approvalId: string, note?: string): Promise<AgentApproval>;
+  /**
+   * Requests for access the caller may see, newest first, every page (at most `max`): their own and their agents'
+   * (`me`), those that wait for their answer (`approval`), or both and the rest they may see.
+   */
+  listAccessRequests(filter?: {
+    for?: "me" | "approval";
+    /** Only those that wait for an answer, or only those that do not any more. */
+    waiting?: boolean;
+    max?: number;
+  }): Promise<AccessRequest[]>;
+  getAccessRequest(requestId: string): Promise<AccessRequest>;
+  /** Asks for access for the caller. Asking again for what already waits answers the same request. */
+  askForAccess(request: NewAccessRequest): Promise<AccessRequest>;
+  /** Sends an agent's request on, for its user, to those who may answer it. */
+  sendAccessRequest(requestId: string): Promise<AccessRequest>;
+  /** Approves a request, for the time asked for or less, or denies it. */
+  answerAccessRequest(requestId: string, answer: AccessAnswer): Promise<AccessRequest>;
+  /** Takes a request back before it is answered. */
+  withdrawAccessRequest(requestId: string): Promise<AccessRequest>;
+  /** Asks for more time for access that a request gave: a new request, which somebody answers. */
+  askForMoreTime(requestId: string, more: { minutes: number; reason: string }): Promise<AccessRequest>;
+  /** Ends the access a request gave now. */
+  endRequestedAccess(requestId: string): Promise<AccessRequest>;
   /** Revoke every live session; returns how many. Agents keep their grants. */
   revokeAllAgentSessions(): Promise<number>;
   /** Whether every agent of the org is paused. */
@@ -1096,7 +1123,11 @@ export function createClient(
       const token = getToken?.();
       if (token) headers.authorization = `Bearer ${token}`;
       if (orgId) headers["x-locksmith-org"] = orgId;
-      const res = await globalThis.fetch(`${baseUrl}/v1/live/stream`, { headers, signal, cache: "no-store" });
+      const res = await globalThis.fetch(`${baseUrl}/v1/live/stream`, {
+        headers,
+        signal,
+        cache: "no-store",
+      });
       if (cookie && res.status === 401) cookie.onUnauthorized?.();
       return res;
     },
@@ -1192,7 +1223,11 @@ export function createClient(
         }),
       ),
     getEnvironmentComparison: (project_id) =>
-      run(c.GET("/v1/projects/{project_id}/comparison", { params: { path: { project_id } } })),
+      run(
+        c.GET("/v1/projects/{project_id}/comparison", {
+          params: { path: { project_id } },
+        }),
+      ),
     updateEnvironmentComparison: (project_id, environment_id, body) =>
       run(
         c.PATCH("/v1/projects/{project_id}/environments/{environment_id}/comparison", {
@@ -1203,7 +1238,10 @@ export function createClient(
     deleteEnvironment: (project_id, environment_id) =>
       run(
         c.DELETE("/v1/projects/{project_id}/environments/{environment_id}", {
-          params: { path: { project_id, environment_id }, query: { delete_secrets: true } },
+          params: {
+            path: { project_id, environment_id },
+            query: { delete_secrets: true },
+          },
         }),
       ),
     projectRoles: () => run(c.GET("/v1/orgs/current/project-roles")),
@@ -1239,7 +1277,13 @@ export function createClient(
         }),
       ),
     listAccessGrants: (filter) =>
-      all((cursor) => run(c.GET("/v1/access-grants", { params: { query: { ...filter, ...q(cursor) } } }))),
+      all((cursor) =>
+        run(
+          c.GET("/v1/access-grants", {
+            params: { query: { ...filter, ...q(cursor) } },
+          }),
+        ),
+      ),
     giveAccessGrant: (body) => run(c.POST("/v1/access-grants", { body })),
     changeAccessGrant: (grant_id, body) =>
       run(
@@ -1287,10 +1331,20 @@ export function createClient(
     },
     openShare: (lookup) => run(c.POST("/v1/shares/open", { body: { lookup } })),
     listKubernetesClusters: async (project_id) =>
-      (await run(c.GET("/v1/kubernetes-clusters", { params: { query: { project_id } } }))).items,
+      (
+        await run(
+          c.GET("/v1/kubernetes-clusters", {
+            params: { query: { project_id } },
+          }),
+        )
+      ).items,
     createKubernetesCluster: (body) => run(c.POST("/v1/kubernetes-clusters", { body })),
     removeKubernetesCluster: async (cluster_id) => {
-      await run(c.DELETE("/v1/kubernetes-clusters/{cluster_id}", { params: { path: { cluster_id } } }));
+      await run(
+        c.DELETE("/v1/kubernetes-clusters/{cluster_id}", {
+          params: { path: { cluster_id } },
+        }),
+      );
     },
     listServiceAccounts: () => all((cursor) => run(c.GET("/v1/service-accounts", { params: { query: q(cursor) } }))),
     createServiceAccount: (name) => run(c.POST("/v1/service-accounts", { body: { name } })),
@@ -1310,17 +1364,26 @@ export function createClient(
       );
     },
     deleteServiceAccount: async (service_account_id) => {
-      await run(c.DELETE("/v1/service-accounts/{service_account_id}", { params: { path: { service_account_id } } }));
+      await run(
+        c.DELETE("/v1/service-accounts/{service_account_id}", {
+          params: { path: { service_account_id } },
+        }),
+      );
     },
     listServiceAccountTrusts: async (service_account_id) =>
       (
         await run(
-          c.GET("/v1/service-accounts/{service_account_id}/trusts", { params: { path: { service_account_id } } }),
+          c.GET("/v1/service-accounts/{service_account_id}/trusts", {
+            params: { path: { service_account_id } },
+          }),
         )
       ).items,
     createServiceAccountTrust: (service_account_id, body) =>
       run(
-        c.POST("/v1/service-accounts/{service_account_id}/trusts", { params: { path: { service_account_id } }, body }),
+        c.POST("/v1/service-accounts/{service_account_id}/trusts", {
+          params: { path: { service_account_id } },
+          body,
+        }),
       ),
     deleteServiceAccountTrust: async (service_account_id, trust_id) => {
       await run(
@@ -1332,12 +1395,17 @@ export function createClient(
     listServiceAccountGrants: async (service_account_id) =>
       (
         await run(
-          c.GET("/v1/service-accounts/{service_account_id}/grants", { params: { path: { service_account_id } } }),
+          c.GET("/v1/service-accounts/{service_account_id}/grants", {
+            params: { path: { service_account_id } },
+          }),
         )
       ).items,
     giveServiceAccountGrant: (service_account_id, body) =>
       run(
-        c.POST("/v1/service-accounts/{service_account_id}/grants", { params: { path: { service_account_id } }, body }),
+        c.POST("/v1/service-accounts/{service_account_id}/grants", {
+          params: { path: { service_account_id } },
+          body,
+        }),
       ),
     removeServiceAccountGrant: async (service_account_id, grant_id) => {
       await run(
@@ -1358,7 +1426,11 @@ export function createClient(
     listWorkspaceConnections: async () => (await run(c.GET("/v1/connections"))).items,
     getWorkspaceSealKey: () => run(c.GET("/v1/integrations/seal-key")),
     getProjectIntegrationSealKey: (project_id) =>
-      run(c.GET("/v1/projects/{project_id}/integration-seal-key", { params: { path: { project_id } } })),
+      run(
+        c.GET("/v1/projects/{project_id}/integration-seal-key", {
+          params: { path: { project_id } },
+        }),
+      ),
     createWorkspaceIntegrationCredential: async (body) =>
       (await run(c.POST("/v1/integrations/credentials", { body }))).credential_ref,
     startWorkspaceOAuthFlow: (provider) => run(c.POST("/v1/integrations/oauth-flows", { body: { provider } })),
@@ -1374,7 +1446,10 @@ export function createClient(
       (
         await run(
           c.GET("/v1/connections/{connection_id}/options/{field}", {
-            params: { path: { connection_id, field }, query: repository ? { repository } : {} },
+            params: {
+              path: { connection_id, field },
+              query: repository ? { repository } : {},
+            },
           }),
         )
       ).items,
@@ -1409,7 +1484,11 @@ export function createClient(
     getGcpServiceAccount: () => run(c.GET("/v1/integrations/gcp-service-account")),
     getGithubApp: () => run(c.GET("/v1/integrations/github-app")),
     startGithubAppSetup: (organization) =>
-      run(c.POST("/v1/integrations/github-app/setups", { body: organization ? { organization } : {} })),
+      run(
+        c.POST("/v1/integrations/github-app/setups", {
+          body: organization ? { organization } : {},
+        }),
+      ),
     createIntegrationCredential: async (project_id, body) =>
       (
         await run(
@@ -1439,13 +1518,21 @@ export function createClient(
     deleteSync: async (sync_id, removeKeys) => {
       await run(
         c.DELETE("/v1/syncs/{sync_id}", {
-          params: { path: { sync_id }, query: removeKeys ? { remove_keys: true } : {} },
+          params: {
+            path: { sync_id },
+            query: removeKeys ? { remove_keys: true } : {},
+          },
         }),
       );
     },
     runSync: (sync_id) => run(c.POST("/v1/syncs/{sync_id}/run", { params: { path: { sync_id } } })),
     importSync: (sync_id, overwrite) =>
-      run(c.POST("/v1/syncs/{sync_id}/import", { params: { path: { sync_id } }, body: { overwrite } })),
+      run(
+        c.POST("/v1/syncs/{sync_id}/import", {
+          params: { path: { sync_id } },
+          body: { overwrite },
+        }),
+      ),
     listKmsKeys: async (project_id) =>
       (
         await run(
@@ -1487,7 +1574,10 @@ export function createClient(
     getKmsPublicKey: (key_id, version) =>
       run(
         c.GET("/v1/kms/keys/{key_id}/public-key", {
-          params: { path: { key_id }, query: version === undefined ? {} : { version } },
+          params: {
+            path: { key_id },
+            query: version === undefined ? {} : { version },
+          },
         }),
       ),
     listKmsKeyVersions: async (key_id) =>
@@ -1601,7 +1691,11 @@ export function createClient(
       run(
         c.POST(
           "/v1/projects/{project_id}/environments/{environment_id}/secrets/{secret_id}/versions/{version}/restore",
-          { params: { path: { project_id, environment_id, secret_id, version } } },
+          {
+            params: {
+              path: { project_id, environment_id, secret_id, version },
+            },
+          },
         ),
       ),
     createSecret: (project_id, environment_id, body) =>
@@ -1671,24 +1765,47 @@ export function createClient(
       );
     },
     testGatewayBinding: (binding_id) =>
-      run(c.POST("/v1/gateway-bindings/{binding_id}/test", { params: { path: { binding_id } } })),
+      run(
+        c.POST("/v1/gateway-bindings/{binding_id}/test", {
+          params: { path: { binding_id } },
+        }),
+      ),
     listMcpClients: () => all((cursor) => run(c.GET("/v1/mcp/clients", { params: { query: q(cursor) } }))),
     listMcpCatalog: async () => (await run(c.GET("/v1/mcp-catalog"))).items,
     listMcpRegistry: (search, cursor) =>
       run(
         c.GET("/v1/mcp-registry", {
-          params: { query: { ...(search ? { search } : {}), ...(cursor ? { cursor } : {}) } },
+          params: {
+            query: {
+              ...(search ? { search } : {}),
+              ...(cursor ? { cursor } : {}),
+            },
+          },
         }),
       ),
     listScanSources: async () => (await run(c.GET("/v1/scan/sources"))).items,
     createScanSource: (name) => run(c.POST("/v1/scan/sources", { body: { name } })),
     deleteScanSource: async (source_id) => {
-      await run(c.DELETE("/v1/scan/sources/{source_id}", { params: { path: { source_id } } }));
+      await run(
+        c.DELETE("/v1/scan/sources/{source_id}", {
+          params: { path: { source_id } },
+        }),
+      );
     },
     listScanFindings: (query) => run(c.GET("/v1/scan/findings", { params: { query } })),
-    getScanFinding: (finding_id) => run(c.GET("/v1/scan/findings/{finding_id}", { params: { path: { finding_id } } })),
+    getScanFinding: (finding_id) =>
+      run(
+        c.GET("/v1/scan/findings/{finding_id}", {
+          params: { path: { finding_id } },
+        }),
+      ),
     decideScanFinding: (finding_id, body) =>
-      run(c.PATCH("/v1/scan/findings/{finding_id}", { params: { path: { finding_id } }, body })),
+      run(
+        c.PATCH("/v1/scan/findings/{finding_id}", {
+          params: { path: { finding_id } },
+          body,
+        }),
+      ),
     getScanSettings: () => run(c.GET("/v1/scan/settings")),
     setScanSettings: (body) => run(c.PUT("/v1/scan/settings", { body })),
     listMcpServers: async () => (await run(c.GET("/v1/mcp-servers"))).items,
@@ -1729,9 +1846,18 @@ export function createClient(
     },
     startMcpSignIn: (body) => run(c.POST("/v1/mcp-servers/oauth-flows", { body })),
     listMcpAccounts: (server_id) =>
-      run(c.GET("/v1/mcp-servers/{server_id}/accounts", { params: { path: { server_id } } })),
+      run(
+        c.GET("/v1/mcp-servers/{server_id}/accounts", {
+          params: { path: { server_id } },
+        }),
+      ),
     startMcpAccountSignIn: (server_id, body) =>
-      run(c.POST("/v1/mcp-servers/{server_id}/accounts/oauth-flows", { params: { path: { server_id } }, body })),
+      run(
+        c.POST("/v1/mcp-servers/{server_id}/accounts/oauth-flows", {
+          params: { path: { server_id } },
+          body,
+        }),
+      ),
     updateMcpAccount: (server_id, account_id, body) =>
       run(
         c.PATCH("/v1/mcp-servers/{server_id}/accounts/{account_id}", {
@@ -1885,7 +2011,12 @@ export function createClient(
         }),
       ),
     setAgentLimits: (agent_id, limits) =>
-      run(c.PUT("/v1/agents/{agent_id}/limits", { params: { path: { agent_id } }, body: { limits } })),
+      run(
+        c.PUT("/v1/agents/{agent_id}/limits", {
+          params: { path: { agent_id } },
+          body: { limits },
+        }),
+      ),
     listAgentApprovals: async (filter = {}) => {
       const out: AgentApproval[] = [];
       const max = filter.max ?? 500;
@@ -1893,7 +2024,13 @@ export function createClient(
       do {
         const page = await run(
           c.GET("/v1/agent-approvals", {
-            params: { query: { ...(filter.state ? { state: filter.state } : {}), limit: 100, cursor } },
+            params: {
+              query: {
+                ...(filter.state ? { state: filter.state } : {}),
+                limit: 100,
+                cursor,
+              },
+            },
           }),
         );
         out.push(...page.items);
@@ -1913,6 +2050,59 @@ export function createClient(
         c.POST("/v1/agent-approvals/{approval_id}/deny", {
           params: { path: { approval_id } },
           body: note ? { note } : {},
+        }),
+      ),
+    listAccessRequests: async ({ max = 500, ...filter } = {}) => {
+      const out: AccessRequest[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await run(
+          c.GET("/v1/access-requests", {
+            params: { query: { ...filter, limit: Math.min(max, 100), cursor } },
+          }),
+        );
+        out.push(...page.items);
+        cursor = page.next ?? undefined;
+      } while (cursor && out.length < max);
+      return out.slice(0, max);
+    },
+    getAccessRequest: (request_id) =>
+      run(
+        c.GET("/v1/access-requests/{request_id}", {
+          params: { path: { request_id } },
+        }),
+      ),
+    askForAccess: (body) => run(c.POST("/v1/access-requests", { body })),
+    sendAccessRequest: (request_id) =>
+      run(
+        c.POST("/v1/access-requests/{request_id}/send", {
+          params: { path: { request_id } },
+        }),
+      ),
+    answerAccessRequest: (request_id, body) =>
+      run(
+        c.POST("/v1/access-requests/{request_id}/decision", {
+          params: { path: { request_id } },
+          body,
+        }),
+      ),
+    withdrawAccessRequest: (request_id) =>
+      run(
+        c.POST("/v1/access-requests/{request_id}/withdraw", {
+          params: { path: { request_id } },
+        }),
+      ),
+    askForMoreTime: (request_id, body) =>
+      run(
+        c.POST("/v1/access-requests/{request_id}/extend", {
+          params: { path: { request_id } },
+          body,
+        }),
+      ),
+    endRequestedAccess: (request_id) =>
+      run(
+        c.POST("/v1/access-requests/{request_id}/end", {
+          params: { path: { request_id } },
         }),
       ),
     revokeAllAgentSessions: async () => (await run(c.POST("/v1/agent-sessions/revoke-all"))).revoked,
@@ -1937,7 +2127,13 @@ export function createClient(
     listDiagnosticLogs: ({ cursor, limit, filter = {} } = {}) =>
       run(
         c.GET("/v1/admin/diagnostics/logs", {
-          params: { query: { ...diagnosticQuery(filter), ...(limit ? { limit } : {}), ...q(cursor ?? null) } },
+          params: {
+            query: {
+              ...diagnosticQuery(filter),
+              ...(limit ? { limit } : {}),
+              ...q(cursor ?? null),
+            },
+          },
         }),
       ),
     exportDiagnosticLogs: async (format, filter = {}) => {
@@ -1948,7 +2144,11 @@ export function createClient(
       const text = await run(Promise.resolve(r));
       const disposition = r.response.headers.get("content-disposition") ?? "";
       const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `locksmith-logs.${format === "csv" ? "csv" : "json"}`;
-      return { name, type: r.response.headers.get("content-type") ?? "text/plain", text: text ?? "" };
+      return {
+        name,
+        type: r.response.headers.get("content-type") ?? "text/plain",
+        text: text ?? "",
+      };
     },
     listNotifications: (opts) =>
       run(

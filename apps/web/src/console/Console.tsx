@@ -232,6 +232,7 @@ const Upgrade = whenShown(() => import("./Upgrade").then((m) => m.Upgrade));
 const SessionPage = whenShown(() => import("./SessionPage").then((m) => m.SessionPage));
 const AgentLimits = whenShown(() => import("./AgentLimits").then((m) => m.AgentLimits), null);
 const Approvals = whenShown(() => import("./Approvals").then((m) => m.Approvals));
+const AccessRequests = whenShown(() => import("./AccessRequests").then((m) => m.AccessRequests));
 const AgentMcpAccessSection = whenShown(() => import("./pages/mcp-access").then((m) => m.AgentMcpAccessSection), null);
 const LiveIntegrations = whenShown(() => import("./pages/integrations").then((m) => m.LiveIntegrations));
 const GiveAccess = whenShown(() => import("./Grants").then((m) => m.GiveAccess), null);
@@ -281,7 +282,11 @@ const LEVEL = {
     word: "Urgent",
     tone: "text-(--destructive-text)",
   },
-  action: { tile: "bg-(--warning-weak) text-(--warning-text)", word: "Needs action", tone: "text-(--warning-text)" },
+  action: {
+    tile: "bg-(--warning-weak) text-(--warning-text)",
+    word: "Needs action",
+    tone: "text-(--warning-text)",
+  },
   info: { tile: "bg-muted text-muted-foreground", word: "", tone: "" },
 } as const;
 
@@ -1027,7 +1032,10 @@ export function Console() {
   const here = current(nav, route);
   // The sidebar menu that is unfolded: the open page's, until its chevron folds it or another one's opens. Going to
   // another product unfolds that one.
-  const [unfolded, setUnfolded] = useState({ at: here?.product?.id, open: here?.product?.id });
+  const [unfolded, setUnfolded] = useState({
+    at: here?.product?.id,
+    open: here?.product?.id,
+  });
   if (unfolded.at !== here?.product?.id) setUnfolded({ at: here?.product?.id, open: here?.product?.id });
   const openMenu = (id: string | undefined) => setUnfolded((m) => ({ ...m, open: id }));
   // A page no project scopes, so the project switcher would change nothing there: Administration, Projects (but a project's
@@ -1117,7 +1125,10 @@ export function Console() {
     setSessions((ss) =>
       ss.map((s) => {
         if (!seed.isOpen(s) || !of(s.agent)) return s;
-        return { ...s, state: held ? "blocked" : s.lastSeen + seed.LIVE_SECS > NOW ? "active" : "ended" };
+        return {
+          ...s,
+          state: held ? "blocked" : s.lastSeen + seed.LIVE_SECS > NOW ? "active" : "ended",
+        };
       }),
     );
   const holdMemberSessions = (email: string, held: boolean) =>
@@ -1687,6 +1698,15 @@ export function Console() {
                         // A page's own address follows its tab: MCP servers opens a server and one of its tabs there.
                         <Soon id="access" tab={tab} sub={route.slice(2).join("/") || undefined} say={say} />
                       )
+                    ) : page === "approvals" ? (
+                      <AccessRequests
+                        key={where}
+                        say={say}
+                        focus={route[1] === "ask" ? undefined : route[1]}
+                        ask={route[1] === "ask" ? { secret: route[2] } : undefined}
+                        projects={visible}
+                        secrets={db.secrets.filter((s) => acl.roleIn(s.project))}
+                      />
                     ) : HubPage ? (
                       <HubPage sub={route[1]} say={say} agents={{ list: agents, block, unblock }} />
                     ) : page === "upgrade" && offersUpgrade() ? (
@@ -1901,7 +1921,13 @@ function MemberOnboarding({
   onHeight: (px: number) => void;
 }) {
   const sso = seed.account.login.kind === "sso";
-  const own = ownWork({ email, agents: db.agents, sessions: db.sessions, events: seed.events, nameOf: refName });
+  const own = ownWork({
+    email,
+    agents: db.agents,
+    sessions: db.sessions,
+    events: seed.events,
+    nameOf: refName,
+  });
   const steps = useMemberSteps({
     workspace: `${workspace}:${track}`,
     write: track === "member",
@@ -1996,7 +2022,17 @@ export function ProjectTab({ db, project, tab, sub }: { db: GrantsDb; project: s
         setSecrets((ss) =>
           ss.some((x) => x.id === s.id)
             ? ss
-            : [{ ...s, project, version: 1, updated: NOW, lastUsed: null, grants: [] }, ...ss],
+            : [
+                {
+                  ...s,
+                  project,
+                  version: 1,
+                  updated: NOW,
+                  lastUsed: null,
+                  grants: [],
+                },
+                ...ss,
+              ],
         ),
       give: setGiving,
     }),
@@ -2171,7 +2207,13 @@ function Integrations({ say }: { say: (note: string) => void }) {
                   )}
                   <RowActions
                     name={c.name}
-                    actions={[{ label: "Remove", run: () => setRemoving(c.id), danger: true }]}
+                    actions={[
+                      {
+                        label: "Remove",
+                        run: () => setRemoving(c.id),
+                        danger: true,
+                      },
+                    ]}
                   />
                 </span>
               </span>
@@ -2215,7 +2257,11 @@ export function Members({
   useEffect(() => onCount?.(users.length), [users.length, onCount]);
   const [inviting, setInviting] = useState(false);
   // A new invite's link, held only while its panel is open. On sample data there is none.
-  const [link, setLink] = useState<{ email: string; url: string; emailed: boolean } | null>(null);
+  const [link, setLink] = useState<{
+    email: string;
+    url: string;
+    emailed: boolean;
+  } | null>(null);
   const noGroups = useLocked("groups");
   const Groups = paid.pages["members/groups"];
   const RolesPage = paid.pages["members/roles"];
@@ -2299,7 +2345,10 @@ export function Members({
           resolve(
             // Sample data makes no link, and says it emails one.
             made
-              ? { url: `${location.origin}${location.pathname}#/invite/${made.token}`, emailed: made.emailed }
+              ? {
+                  url: `${location.origin}${location.pathname}#/invite/${made.token}`,
+                  emailed: made.emailed,
+                }
               : { emailed: true },
           ),
         (message) => reject(new Error(message)),
@@ -2572,7 +2621,9 @@ export function Members({
                             write(
                               (r) => r.blockMemberAgents(u.email, d),
                               (answer) => {
-                                const b = { until: answer ? answer.until : endOf(d) };
+                                const b = {
+                                  until: answer ? answer.until : endOf(d),
+                                };
                                 setUsers((us) => us.map((x) => (x === u ? { ...x, agentsBlock: b } : x)));
                                 onAgentsHeld?.(u.email, true);
                                 toast.success(
@@ -2780,8 +2831,14 @@ function ChangeRole({
         <RoleCompare
           roles={cols}
           can={[
-            ...seed.permissions.map(([, key, what]) => ({ what, roles: cols.map((r) => r.can.includes(key)) })),
-            { what: "Manage owners and delete the workspace", roles: cols.map((r) => r.name === "Owner") },
+            ...seed.permissions.map(([, key, what]) => ({
+              what,
+              roles: cols.map((r) => r.can.includes(key)),
+            })),
+            {
+              what: "Manage owners and delete the workspace",
+              roles: cols.map((r) => r.name === "Owner"),
+            },
           ]}
           current={u.role}
           value={role}
@@ -3084,7 +3141,12 @@ function AllSecrets({ db, acl }: { db: Db; acl: Acl }) {
                             run: () => (location.hash = `#/secrets/${part(s.project)}/secrets/${part(s.env)}`),
                           },
                           ...(canShare(s) && !s.cloudRole
-                            ? [{ label: "Share by link", run: () => setSharing(s) }]
+                            ? [
+                                {
+                                  label: "Share by link",
+                                  run: () => setSharing(s),
+                                },
+                              ]
                             : []),
                         ]}
                       />
@@ -3207,7 +3269,13 @@ function ProjectAccess({ db, id }: { db: Db; id: string }) {
                   <TableCell className="text-right">
                     <RowActions
                       name={`${g.agent} on ${s.name} in ${s.env}`}
-                      actions={[{ label: "Revoke", run: () => setRevoking({ s, g }), danger: true }]}
+                      actions={[
+                        {
+                          label: "Revoke",
+                          run: () => setRevoking({ s, g }),
+                          danger: true,
+                        },
+                      ]}
                     />
                   </TableCell>
                 </TableRow>
@@ -3440,7 +3508,9 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           .catch((err: unknown) =>
             warn(`Created ${id}, but not everyone was added to it: ${(err as Error).message}. See its Members page.`),
           );
-      toast.success(`Created ${id}`, { description: "It starts with the workspace's default environments." });
+      toast.success(`Created ${id}`, {
+        description: "It starts with the workspace's default environments.",
+      });
       onOpenChange(false);
       reset();
       location.hash = `#/secrets/${part(id)}`;
@@ -3749,7 +3819,9 @@ function Project({
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   // What the row's menu asked the open detail to start with; `n` remounts it when the same row is picked again.
-  const [start, setStart] = useState<{ step?: DetailStep; n: number }>({ n: 0 });
+  const [start, setStart] = useState<{ step?: DetailStep; n: number }>({
+    n: 0,
+  });
   // What the name field holds, so the form can say what the secret will be called before it is saved.
   const [typedName, setTypedName] = useState("");
   // A menu's step opens the row once: cleared after it mounts, so a row that a search hides and shows again opens closed
@@ -3895,7 +3967,9 @@ function Project({
       () => {
         db.setSecrets((ss) => ss.filter((x) => x.id !== s.id));
         if (open === s.id) setOpen(null);
-        toast.success(`Deleted ${s.name}`, { description: `It is gone from ${s.env}.` });
+        toast.success(`Deleted ${s.name}`, {
+          description: `It is gone from ${s.env}.`,
+        });
       },
       (e: Error) => {
         if (waitsForApproval(e)) {
@@ -3961,7 +4035,10 @@ function Project({
           setAdding(false);
           return;
         }
-        toast.error(`${name} was not saved`, { id: busy, description: err.message });
+        toast.error(`${name} was not saved`, {
+          id: busy,
+          description: err.message,
+        });
         setSaving(false);
         (form.elements.namedItem("value") as HTMLElement | null)?.focus();
       },
@@ -4123,12 +4200,23 @@ function Project({
           onClose={() => setAddingRole(false)}
           onAdded={(name, newId) => {
             const sid = newId ?? `sec_new_${db.secrets.length}`;
-            const made = { id: sid, project: id, env, name, version: 0, updated: NOW, lastUsed: null, cloudRole: true };
+            const made = {
+              id: sid,
+              project: id,
+              env,
+              name,
+              version: 0,
+              updated: NOW,
+              lastUsed: null,
+              cloudRole: true,
+            };
             db.setSecrets((ss) => [{ ...made, grants: [] }, ...ss]);
             setAddingRole(false);
             setQ("");
             setOpen(sid);
-            toast.success(`Added ${name}`, { description: "Now set up your cloud to trust Locksmith." });
+            toast.success(`Added ${name}`, {
+              description: "Now set up your cloud to trust Locksmith.",
+            });
           }}
         />
       )}
@@ -4140,7 +4228,15 @@ function Project({
           onClose={() => setAddingServer(false)}
           onAdded={(name, newId, waits) => {
             const sid = newId ?? `sec_new_${db.secrets.length}`;
-            const made = { id: sid, project: id, env, name, version: waits ? 0 : 1, updated: NOW, lastUsed: null };
+            const made = {
+              id: sid,
+              project: id,
+              env,
+              name,
+              version: waits ? 0 : 1,
+              updated: NOW,
+              lastUsed: null,
+            };
             db.setSecrets((ss) => [{ ...made, grants: [] }, ...ss]);
             setAddingServer(false);
             setQ("");
@@ -4161,7 +4257,15 @@ function Project({
           onClose={() => setAddingDatabase(false)}
           onAdded={(name, newId, waits) => {
             const sid = newId ?? `sec_new_${db.secrets.length}`;
-            const made = { id: sid, project: id, env, name, version: waits ? 0 : 1, updated: NOW, lastUsed: null };
+            const made = {
+              id: sid,
+              project: id,
+              env,
+              name,
+              version: waits ? 0 : 1,
+              updated: NOW,
+              lastUsed: null,
+            };
             db.setSecrets((ss) => [{ ...made, grants: [] }, ...ss]);
             setAddingDatabase(false);
             setQ("");
@@ -4272,18 +4376,56 @@ function Project({
                       <RowActions
                         name={s.name}
                         actions={[
-                          { label: open === s.id ? "Hide details" : "Details", run: () => show(s.id) },
+                          {
+                            label: open === s.id ? "Hide details" : "Details",
+                            run: () => show(s.id),
+                          },
                           ...(canEdit && !s.cloudRole
-                            ? [{ label: "New version", run: () => show(s.id, "rotate") }]
+                            ? [
+                                {
+                                  label: "New version",
+                                  run: () => show(s.id, "rotate"),
+                                },
+                              ]
                             : []),
                           ...(canRestrict
                             ? [
-                                { label: s.restricted ? "Open to the project" : "Restrict", run: () => restrict(s) },
-                                { label: "Give access", run: () => (location.hash = "#/access/grants/~users") },
-                                ...(s.cloudRole ? [] : [{ label: "Share by link", run: () => setSharing(s) }]),
+                                {
+                                  label: s.restricted ? "Open to the project" : "Restrict",
+                                  run: () => restrict(s),
+                                },
+                                {
+                                  label: "Give access",
+                                  run: () => (location.hash = "#/access/grants/~users"),
+                                },
+                                ...(s.cloudRole
+                                  ? []
+                                  : [
+                                      {
+                                        label: "Share by link",
+                                        run: () => setSharing(s),
+                                      },
+                                    ]),
                               ]
                             : []),
-                          ...(canEdit ? [{ label: "Delete", run: () => setDeleting(s), danger: true }] : []),
+                          // Whoever manages the project has it all already.
+                          ...(canRestrict
+                            ? []
+                            : [
+                                {
+                                  label: "Ask for access",
+                                  run: () => (location.hash = `#/approvals/ask/${part(s.id)}`),
+                                },
+                              ]),
+                          ...(canEdit
+                            ? [
+                                {
+                                  label: "Delete",
+                                  run: () => setDeleting(s),
+                                  danger: true,
+                                },
+                              ]
+                            : []),
                         ]}
                       />
                     </TableCell>
@@ -4397,7 +4539,11 @@ function SecretDetail({
   }, [rotating, s.project, s.env]);
 
   const shown =
-    versions ?? Array.from({ length: s.version }, (_, i) => ({ version: s.version - i, at: i ? null : s.updated }));
+    versions ??
+    Array.from({ length: s.version }, (_, i) => ({
+      version: s.version - i,
+      at: i ? null : s.updated,
+    }));
   const next = s.version + 1;
   const [bindings] = useBindings();
   const database = bindings.find((b) => b.kind === "pg" && b.spec.secret_id === s.id);
@@ -4907,8 +5053,15 @@ function AgentGrants({ db, agent }: { db: Db; agent: string }) {
                             <RowActions
                               name={s.name}
                               actions={[
-                                { label: "Open in Grants", run: () => (location.hash = grantsHref) },
-                                { label: "Revoke access", run: () => setRevoking(s), danger: true },
+                                {
+                                  label: "Open in Grants",
+                                  run: () => (location.hash = grantsHref),
+                                },
+                                {
+                                  label: "Revoke access",
+                                  run: () => setRevoking(s),
+                                  danger: true,
+                                },
                               ]}
                             />
                           </li>
@@ -5071,9 +5224,21 @@ export function Agents({ db }: { db: Db }) {
               onChange={setFilters}
               filters={[
                 { key: "person", label: "User", options: options(personOf) },
-                { key: "type", label: "Agent", options: [AGENT_TYPE.person, AGENT_TYPE.agent_identity] },
-                { key: "client", label: "Client", options: options((a) => a.profile?.product || "Unknown") },
-                { key: "status", label: "Status", options: ["Live", "Blocked", "Idle"] },
+                {
+                  key: "type",
+                  label: "Agent",
+                  options: [AGENT_TYPE.person, AGENT_TYPE.agent_identity],
+                },
+                {
+                  key: "client",
+                  label: "Client",
+                  options: options((a) => a.profile?.product || "Unknown"),
+                },
+                {
+                  key: "status",
+                  label: "Status",
+                  options: ["Live", "Blocked", "Idle"],
+                },
               ]}
             >
               <InputGroup className="h-8 w-64">

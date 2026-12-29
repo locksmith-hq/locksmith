@@ -182,6 +182,27 @@ const FORMS: Form[] = [
       }
     },
   },
+  {
+    file: "AskForAccess.tsx",
+    name: "Ask for access",
+    at: "#/approvals",
+    open: ["Ask for access"],
+    fill: async (form, _page, measure) => {
+      // Nothing chosen: the step says so.
+      await next(form);
+      await measure();
+      await form.getByRole("radio", { name: /^The whole environment/ }).click();
+      await next(form);
+      await measure();
+    },
+  },
+  { file: "AccessRequests.tsx", name: "Approve a request", at: "#/approvals", open: ["Approve"] },
+  {
+    file: "AccessRequests.tsx",
+    name: "Ask for more time",
+    at: "#/approvals",
+    open: [/Has access/, "Ask for more time"],
+  },
   { file: "AgentSignInCard.tsx", name: "Agent sign-in length", at: "#/access/settings", open: ["Change"] },
   { file: "HoldsCard.tsx", name: "Pause activity", at: "#/settings/controls", open: ["Pause activity"] },
   { file: "Console.tsx", name: "Add a secret", at: "#/secrets/acme-api/secrets/production", open: ["Add secret"] },

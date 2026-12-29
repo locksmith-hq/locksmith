@@ -181,4 +181,27 @@ test("reads each kind of event in words, and a call with its answer as one line"
     "Agent refused: Denied",
     "delete_issue: Waits for approval",
   ]);
+  const ends = (...events: never[]) =>
+    actionsOf(events, new Map()).map((a) => [a.result, a.end, a.tone].filter(Boolean).join(", "));
+  expect(
+    ends(
+      e("1", "relay.outcome", "ok", { status: { int: 200 } }),
+      e("2", "relay.outcome", "ok", { status: { int: 500 } }),
+      e("3", "db.session.closed", "ok", { reason: "client_closed" }),
+      e("4", "db.session.closed", "ok", { reason: "revoked" }),
+      e("5", "mcp.input_answered", "ok", { action: "accept" }),
+      e("6", "mcp.input_answered", "ok", { action: "decline" }),
+      e("7", "relay.denied", "denied", { reason: "no_grant" }),
+      e("8", "relay.attempt", "pending"),
+    ),
+  ).toEqual([
+    "Answered 200, done",
+    "Answered 500, failed, warning",
+    "Client closed, neutral",
+    "Revoked, failed, warning",
+    "Answered, done",
+    "Declined, neutral",
+    "Denied: No grant, failed, danger",
+    "No answer yet, waiting, warning",
+  ]);
 });

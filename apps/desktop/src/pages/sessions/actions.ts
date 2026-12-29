@@ -13,6 +13,8 @@ export interface Action {
   result: string;
   /** The name of the secret it used, when the user may see it. */
   secret?: string;
+  end: "done" | "neutral" | "waiting" | "failed";
+  /** Red for what Locksmith refused, amber for what waits, or was let through and then failed. */
   tone?: "warning" | "danger";
 }
 
@@ -54,11 +56,32 @@ function title(e: AuditEvent): string {
 /** A held call: MCP events say `decision: hold`, the others are denied because an approval is required. */
 const held = (e: AuditEvent) => attr(e, "decision") === "hold" || attr(e, "reason") === "approval_required";
 
+/** What the user said to an MCP server's question. */
+const ANSWERS: Record<string, string> = { accept: "Answered", decline: "Declined" };
+
+/**
+ * How it ended, for the icon. The audit log's `ok` says that Locksmith let it through: the service can still have
+ * answered with an error, a database session can have been cut, and the user can have declined.
+ */
+function endOf(e: AuditEvent): Action["end"] {
+  if (e.outcome === "pending" || (e.outcome !== "ok" && held(e))) return "waiting";
+  if (e.outcome !== "ok" || Number(attr(e, "status") ?? 0) >= 400) return "failed";
+  const reason = attr(e, "reason");
+  if (e.kind === "db.session.closed") return reason === "error" || reason === "revoked" ? "failed" : "neutral";
+  if (e.kind === "mcp.input_answered" && attr(e, "action") !== "accept") return "neutral";
+  return "done";
+}
+
 function result(e: AuditEvent): string {
   const status = attr(e, "status");
   if (e.outcome === "pending") return "No answer yet";
-  if (e.outcome === "ok") return status ? `Answered ${status}` : "Allowed";
   const reason = attr(e, "reason");
+  if (e.outcome === "ok") {
+    if (status) return `Answered ${status}`;
+    if (e.kind === "db.session.closed" && reason) return words(reason);
+    if (e.kind === "mcp.input_answered") return ANSWERS[attr(e, "action") ?? ""] ?? "Cancelled";
+    return "Allowed";
+  }
   if (held(e)) return "Waits for approval";
   return `${words(e.outcome)}${status ? ` (${status})` : ""}${reason && reason !== e.outcome ? `: ${words(reason)}` : ""}`;
 }
@@ -70,8 +93,13 @@ export function actionsOf(events: readonly AuditEvent[], secrets: ReadonlyMap<st
     .filter((e) => !answered.has(e.id))
     .map((e) => {
       const secret = e.target?.startsWith("secret:") ? secrets.get(e.target.slice("secret:".length)) : undefined;
-      const waits = e.outcome === "pending" || held(e);
-      const tone = e.outcome === "ok" ? undefined : waits ? ("warning" as const) : ("danger" as const);
+      const end = endOf(e);
+      const tone = {
+        done: undefined,
+        neutral: undefined,
+        waiting: "warning",
+        failed: e.outcome === "ok" ? "warning" : "danger",
+      } as const;
       return {
         id: e.id,
         at: e.at,
@@ -79,7 +107,8 @@ export function actionsOf(events: readonly AuditEvent[], secrets: ReadonlyMap<st
         title: title(e),
         result: result(e),
         ...(secret && { secret }),
-        ...(tone && { tone }),
+        end,
+        ...(tone[end] && { tone: tone[end] }),
       };
     });
 }

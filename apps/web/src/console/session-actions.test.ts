@@ -5,6 +5,7 @@ import {
   extraOf,
   filterSample,
   foldAttempts,
+  endOf,
   resultOf,
   sampleActions,
   titleOf,
@@ -173,4 +174,20 @@ test("sample actions follow the session: its secrets' hosts, newest first, and f
   expect(filterSample(actions, { kind: ["relay.*"] })).toHaveLength(4);
   expect(filterSample(actions, { kind: ["git.*"] })).toHaveLength(0);
   expect(filterSample(actions, { result: ["failed"] })).toHaveLength(0);
+});
+
+test.each([
+  ["relay.outcome", "ok", { status: 200 }, "done", undefined],
+  ["relay.outcome", "ok", { status: 500 }, "failed", "warning"],
+  ["relay.outcome", "ok", { status: 401 }, "failed", "warning"],
+  ["db.session.closed", "ok", { reason: "client_closed" }, "neutral", undefined],
+  ["db.session.closed", "ok", { reason: "error" }, "failed", "warning"],
+  ["db.session.closed", "ok", { reason: "revoked" }, "failed", "warning"],
+  ["mcp.input_answered", "ok", { action: "accept" }, "done", undefined],
+  ["mcp.input_answered", "ok", { action: "decline" }, "neutral", undefined],
+  ["relay.denied", "denied", { reason: "no_grant" }, "failed", "danger"],
+  ["relay.attempt", "pending", {}, "waiting", "warning"],
+])("%s that is %s with %j ends as %s", (kind, outcome, attrs, end, tone) => {
+  const a = toAction(event({ kind, outcome, attrs }));
+  expect([endOf(a), toneOf(a)]).toEqual([end, tone]);
 });

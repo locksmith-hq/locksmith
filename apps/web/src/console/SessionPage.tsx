@@ -5,7 +5,7 @@
 import { shortWhen } from "./time";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ArrowRight, Ban, CircleCheck, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
+import { ArrowRight, Ban, CircleCheck, CircleMinus, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
 import { cn } from "cn";
 import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -29,6 +29,7 @@ import {
   ACTION_RESULTS,
   ACTION_TYPES,
   actionFilterOf,
+  endOf,
   extraOf,
   filterSample,
   foldAttempts,
@@ -67,12 +68,13 @@ function iconOf(code: string): ReactNode {
 }
 
 /** How an action ended, as an icon before the words. */
-const RESULT_ICON = { ok: CircleCheck, wait: Clock, bad: CircleX } as const;
+const RESULT_ICON = { done: CircleCheck, neutral: CircleMinus, waiting: Clock, failed: CircleX } as const;
 
 /** What an action came to and used, on one line. */
 function ActionDetail({ a }: { a: Action }) {
   const tone = toneOf(a);
-  const Result = RESULT_ICON[tone === "danger" ? "bad" : tone === "warning" ? "wait" : "ok"];
+  const end = endOf(a);
+  const Result = RESULT_ICON[end];
   const secret = a.secret ? refName(a.secret) : null;
   const cut = secret ? secret.lastIndexOf("/") : -1;
   const { approvedBy } = approverOf(a.attrs);
@@ -86,7 +88,7 @@ function ActionDetail({ a }: { a: Action }) {
           tone === "warning" && "text-(--warning-text)",
         )}
       >
-        <Result aria-hidden className={cn("size-3.5 shrink-0", !tone && "text-(--live-text)")} />
+        <Result aria-hidden className={cn("size-3.5 shrink-0", end === "done" && "text-(--live-text)")} />
         {resultOf(a)}
       </span>
       {secret && (

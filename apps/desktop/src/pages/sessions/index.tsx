@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Ban, CircleCheck, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
+import { Ban, CircleCheck, CircleMinus, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
 import { paginate, unwrap, type components } from "@locksmith/sdk";
 import { agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
@@ -72,19 +72,16 @@ function Icon({ area }: { area: string }) {
   return <KindIcon kind={KIND_OF[area]} />;
 }
 
-const ENDED = {
-  ok: { Result: CircleCheck, text: "", icon: "text-(--live-text)" },
-  warning: { Result: Clock, text: "text-(--warning-text)", icon: "" },
-  danger: { Result: CircleX, text: "text-(--destructive-text)", icon: "" },
-};
+const ENDED = { done: CircleCheck, neutral: CircleMinus, waiting: Clock, failed: CircleX };
+const TONES = { warning: "text-(--warning-text)", danger: "text-(--destructive-text)" };
 
 /** How the action ended and the secret it used. */
-function Detail({ action: { result, secret, tone } }: { action: Action }) {
-  const { Result, text, icon } = ENDED[tone ?? "ok"];
+function Detail({ action: { result, secret, end, tone } }: { action: Action }) {
+  const Result = ENDED[end];
   return (
     <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
-      <span className={`inline-flex items-center gap-1.5 ${text}`}>
-        <Result aria-hidden className={`size-3.5 shrink-0 ${icon}`} />
+      <span className={`inline-flex items-center gap-1.5 ${tone ? TONES[tone] : ""}`}>
+        <Result aria-hidden className={`size-3.5 shrink-0 ${end === "done" ? "text-(--live-text)" : ""}`} />
         {result}
       </span>
       {secret && (

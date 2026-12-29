@@ -9,6 +9,8 @@
 //! Recording needs administrator rights: without them an agent could stop the recorder or change what it wrote.
 pub mod beside;
 pub mod hook;
+#[cfg(any(test, target_os = "macos"))]
+mod leave;
 #[cfg(unix)]
 mod local;
 pub mod place;

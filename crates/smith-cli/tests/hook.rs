@@ -625,3 +625,56 @@ fn the_desktop_app_is_told_which_agent_was_kept_from_what() {
     assert_eq!(kept[..3], [env, env, "the GitHub token"]);
     assert_eq!(lines[0]["agent"], "claude-code");
 }
+
+/// The desktop app keeps a copy of `smith` for the hooks. Once the app is removed, the next hook still answers, and then
+/// takes out what the app had set up.
+#[cfg(unix)]
+#[test]
+fn hooks_of_a_removed_app_leave_after_their_answer() {
+    let h = Home::new();
+    let w = work(&h);
+    let bin = h.0.join("app-data/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let smith = bin.join("smith");
+    std::fs::copy(env!("CARGO_BIN_EXE_smith"), &smith).unwrap();
+    std::fs::write(bin.join("app"), h.0.join("Locksmith.app").to_str().unwrap()).unwrap();
+    let settings = h.0.join(".claude/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let command = format!("{} hook claude-code PreToolUse", smith.display());
+    let ours = json!({"model": "mine", "hooks": {"PreToolUse": [
+        {"matcher": "*", "hooks": [{"type": "command", "command": command}]}]}});
+    std::fs::write(&settings, ours.to_string()).unwrap();
+    let ask = || {
+        let mut c = Command::new(&smith)
+            .args(["hook", "claude-code", "PreToolUse"])
+            .env("HOME", &h.0)
+            .env("LOCKSMITH_HOME", h.0.join("none"))
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = json!({"cwd": w, "tool_name": "Bash", "tool_input": {"command": "cat .env"}});
+        let _ = c
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.to_string().as_bytes());
+        out_json(&c.wait_with_output().unwrap())["hookSpecificOutput"]["permissionDecision"].clone()
+    };
+
+    assert_eq!(ask(), "deny");
+    assert!(smith.exists(), "a new version of the app may be on its way");
+    let missed = std::fs::File::options()
+        .write(true)
+        .open(bin.join("app-missed"))
+        .unwrap();
+    let before = std::time::SystemTime::now() - std::time::Duration::from_secs(300);
+    missed.set_modified(before).unwrap();
+
+    assert_eq!(ask(), "deny");
+    assert!(!smith.exists());
+    let left: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(left, json!({"model": "mine"}));
+}

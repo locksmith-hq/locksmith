@@ -43,3 +43,34 @@ if ls "$kept" >/dev/null 2>&1; then echo "a user without administrator rights ca
 sudo "$recorder" uninstall
 seen || { echo "uninstall removed the recordings"; exit 1; }
 echo "always on: the agent was recorded, only an administrator can list the recordings, and they stay after uninstall"
+
+# The recorder leaves with the app it came with, but not when an agent took the app away.
+app="$work/Locksmith.app"
+make_app() {
+  mkdir -p "$app/Contents/Helpers/Locksmith.app/Contents/MacOS"
+  cp "$recorder" "$app/Contents/Helpers/Locksmith.app/Contents/MacOS/"
+}
+of_app="$app/Contents/Helpers/Locksmith.app/Contents/MacOS/locksmith-agent-audit"
+sed -i '' 's/echo hi >always-on.txt/mv Locksmith.app away/' "$work/codex.c"
+cc -o "$work/codex" "$work/codex.c"
+make_app
+sudo "$of_app" install
+until_on || { echo "from the app: $(state)"; exit 1; }
+sleep 3
+(cd "$work" && ./codex)
+[ ! -e "$app" ] || { echo "the agent did not move the app"; exit 1; }
+rm -rf "$work/away"
+sleep 135
+[ "$(state)" = on ] || { echo "an agent ended the recorder by removing the app"; exit 1; }
+make_app
+sudo "$of_app" update
+until_on || { echo "after the update: $(state)"; exit 1; }
+sleep 3
+rm -rf "$app"
+sleep 60
+[ "$(state)" = on ] || { echo "it did not wait for a new version of the app"; exit 1; }
+for _ in $(seq 90); do [ "$(state)" = off ] && break; sleep 1; done
+[ "$(state)" = off ] || { echo "the app is gone and the recorder is $(state)"; exit 1; }
+[ ! -e "$installed" ] || { echo "the recorder's program is still there"; exit 1; }
+seen || { echo "the recordings left with the app"; exit 1; }
+echo "the recorder left with its app, stayed when an agent took the app away, and kept the recordings"

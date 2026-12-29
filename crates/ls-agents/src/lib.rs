@@ -7,11 +7,13 @@
 //! - [`find`]: which agents this computer has, and which run now.
 //! - [`computer`]: the hooks and the MCP server in each agent's own settings, for every project, and the agents' own
 //!   sandbox.
+//! - [`leave`]: takes all of it out once the desktop app was removed.
 
 mod agents;
 #[cfg(unix)]
 pub mod computer;
 pub mod find;
+pub mod leave;
 mod repo;
 mod servers;
 

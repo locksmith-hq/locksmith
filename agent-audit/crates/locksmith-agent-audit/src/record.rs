@@ -541,6 +541,8 @@ impl Sink {
     }
 
     pub fn row(&mut self, root: u32, mut row: Row) {
+        #[cfg(target_os = "macos")]
+        crate::leave::agent_did(&row.act);
         if let Some(o) = self.open.get_mut(&root) {
             match &row.act {
                 Act::Start { child } => {
@@ -1788,6 +1790,8 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
     let sending = send::start(folder.clone(), true);
     #[cfg(unix)]
     crate::local::start(folder.clone());
+    #[cfg(target_os = "macos")]
+    crate::leave::start();
     let mut sink = Sink::new(folder, keep);
     sink.on_since = only.on_since;
     platform::record(What::Every, &Agents::new(agents), &mut sink, &mut || {

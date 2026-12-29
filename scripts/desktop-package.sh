@@ -60,6 +60,8 @@ flags=(); [[ $profile == debug ]] && flags=(--debug)
 
 # Updates the installed Agent Audit with the app (src/recordings/after-install.sh).
 after="$app/src/recordings/after-install.sh"
+# Ends all of it before the app is removed.
+before="$app/src/recordings/before-remove.sh"
 # What the app looks for once installed: `has_all <package>`, with "<mode> <path>" lines on stdin.
 has_all() {
   local list want
@@ -74,10 +76,12 @@ has_all() {
 if [[ ",$bundles," == *,deb,* ]]; then
   dpkg-deb -c "$out"/deb/*.deb | awk '{sub(/^\.?\/?/, "/", $6); print $1, $6}' | has_all .deb
   dpkg-deb -I "$out"/deb/*.deb postinst | cmp - "$after"
+  dpkg-deb -I "$out"/deb/*.deb prerm | cmp - "$before"
 fi
 if [[ ",$bundles," == *,rpm,* ]]; then
   rpm -qplv "$out"/rpm/*.rpm | awk '{print $1, $NF}' | has_all .rpm
-  rpm -qp --scripts "$out"/rpm/*.rpm | grep -qxF '  "$new" update || echo "Agent Audit was not updated. Locksmith asks for it when it is opened." >&2'
+  scripts=$(rpm -qp --scripts "$out"/rpm/*.rpm)
+  [[ $scripts == *"$(<"$after")"* && $scripts == *"$(<"$before")"* ]] || { echo "not in the .rpm: its scripts" >&2; exit 1; }
 fi
 if [[ ",$bundles," == *,app,* ]]; then
   for b in locksmith-desktop "${programs[@]}"; do

@@ -58,6 +58,20 @@ fn deadline() -> Duration {
         .map_or(DEADLINE, |ms| Duration::from_millis(ms).min(DEADLINE))
 }
 
+/// Once the desktop app is gone, its hooks leave with it. The agent has its answer already. `now`: whoever removes the app
+/// says so, and nothing is waited for.
+pub fn leave(now: bool) {
+    let exe = std::env::current_exe().ok();
+    let Some(bin) = exe.as_deref().and_then(std::path::Path::parent) else {
+        return;
+    };
+    if (now || ls_agents::leave::gone(bin))
+        && let Some(home) = ls_agents::computer::Home::of_user()
+    {
+        ls_agents::leave::leave(&home, bin);
+    }
+}
+
 pub fn run(agent: &str, event: &str) -> Result<ExitCode, Fail> {
     let Some(fallback) = cannot_decide(agent, event) else {
         return Err(Fail(

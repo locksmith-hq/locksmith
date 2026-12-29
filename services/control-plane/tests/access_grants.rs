@@ -1659,6 +1659,19 @@ async fn access_from_a_request_adds_to_what_lasts_and_takes_nothing_away_when_it
     assert_eq!(t.gateway_sees(agent).await, [t.api_key]);
     t.end_now("agent_grants", own).await;
     assert_eq!(t.gateway_sees(agent).await, [t.api_key]);
+    // The console says the same: the ended one, and the key it has through its user.
+    assert_eq!(t.grants(agent).await, [t.api_key, t.api_key]);
+    // Removed, it goes alone, live or ended.
+    let live = t.agent_from_request(agent, t.api_key, "1 hour").await;
+    for grant in [own, live] {
+        t.w.as_("olga")
+            .org(t.org)
+            .delete(&format!("/v1/agents/{agent}/grants/{grant}"))
+            .await
+            .expect(StatusCode::NO_CONTENT);
+        assert!(t.follows(agent).await);
+        assert_eq!(t.gateway_sees(agent).await, [t.api_key]);
+    }
 
     // An agent identity: one entry for the key while it holds two grants, by the one that lasts.
     let robot = t.agent_identity("robot").await;
@@ -1687,6 +1700,56 @@ async fn access_from_a_request_adds_to_what_lasts_and_takes_nothing_away_when_it
     assert_eq!(by().await, Some(asked));
     t.end_now("agent_grants", asked).await;
     assert_eq!(by().await, None);
+}
+
+#[tokio::test]
+async fn a_request_for_one_key_leaves_the_limits_of_a_lasting_grant_on_its_environment() {
+    let t = Team::new(true).await;
+    let robot = t.agent_identity("robot").await;
+    let given = t
+        .give_many(
+            "olga",
+            json!({
+                "agents": [robot], "targets": [{ "project_id": t.project, "environment_id": t.dev_env }],
+            }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let whole = id(&given.body["scope_grants"][0]);
+    t.w.exec(
+        "UPDATE agent_grants SET limits = '{\"v\": 1, \"rules\": [{\"effect\": \"deny\", \"methods\": [\"DELETE\"]}]}' WHERE id = $1",
+        &[whole],
+    )
+    .await;
+    let limits = async || {
+        let told = t.w.gateway_told(SERVICE_TOKEN, t.org, robot).await;
+        assert_eq!(told.len(), 2, "each key once: {told:?}");
+        let on_key = told.iter().find(|g| g["secret_id"] == json!(t.api_key));
+        on_key.unwrap().clone()
+    };
+    let before = limits().await;
+    assert_eq!(before["grant_id"], json!(whole));
+    t.agent_from_request(robot, t.api_key, "1 hour").await;
+    assert_eq!(limits().await, before);
+}
+
+#[tokio::test]
+async fn access_given_to_one_agent_is_to_use_and_revives_no_other_grant() {
+    let t = Team::new(true).await;
+    let agent = t.connect("bob").await;
+    t.w.exec(
+        "INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, scope) \
+         SELECT org_id, $1, project_id, environment_id, id, 'delegate', '{\"actions\": [\"s3:GetObject\"], \"resources\": [\"*\"]}' \
+         FROM secrets WHERE id = $2",
+        &[agent, t.api_key],
+    )
+    .await;
+    assert_eq!(t.gateway_sees(agent).await, Vec::<Uuid>::new());
+    t.given_by_request(Some(t.api_key), Some(agent), "1 hour")
+        .await;
+    let told = t.w.gateway_told(SERVICE_TOKEN, t.org, agent).await;
+    let modes: Vec<&Value> = told.iter().map(|g| &g["mode"]).collect();
+    assert_eq!(modes, [&json!("relay")]);
 }
 
 #[tokio::test]

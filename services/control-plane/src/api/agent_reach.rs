@@ -127,7 +127,7 @@ macro_rules! admin_scope_limit_applies {
           AND (g.environment_id IS NULL OR g.environment_id = s.environment_id) \
           AND (g.expires_at IS NULL OR g.expires_at > now()) \
           AND (g.includes_restricted OR NOT (s.restricted OR e.restricted)) \
-          AND NOT EXISTS (SELECT 1 FROM agent_grants d WHERE d.agent_id = g.agent_id AND d.mode = 'relay' \
+          AND NOT EXISTS (SELECT 1 FROM agent_grants d WHERE d.agent_id = g.agent_id AND d.mode = 'relay' AND d.request_id IS NULL \
             AND d.secret_id = s.id AND d.limits_by_admin AND (d.expires_at IS NULL OR d.expires_at > now())))"
     };
 }
@@ -238,31 +238,29 @@ pub async fn reached_among(
     )
     .await?;
     // Grants on one key, then grants on a whole environment or project expanded to one per secret there now
-    // (restricted ones only when the giver managed the project; disabled ones never), except a key the agent holds
-    // on its own. Each secret appears once per mode: by the agent's lasting grant while it works, whose limits hold, then
-    // by one that came from a request.
+    // (restricted ones only when the giver managed the project; disabled ones never). Each secret appears once per mode:
+    // by what the agent was given for good, whose limits hold, and then by what came from a request; in each, by a grant
+    // on the key itself and then by one on the whole environment or project.
     macro_rules! held {
         ($among:literal) => {
             concat!(
-        "(SELECT DISTINCT ON (g.secret_id, g.mode) \
-           g.id, g.secret_id, g.mode, g.scope::text AS scope, g.expires_at, g.limits::text AS limits \
+        "SELECT DISTINCT ON (u.secret_id, u.mode) * FROM (SELECT \
+           g.id, g.secret_id, g.mode, g.scope::text AS scope, g.expires_at, g.limits::text AS limits, \
+           g.request_id IS NOT NULL AS asked, false AS whole \
          FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
          WHERE g.agent_id = $1 AND g.id <> ALL($2) AND g.secret_id IS NOT NULL \
            AND (g.expires_at IS NULL OR g.expires_at > now())",
         $among,
-        " ORDER BY g.secret_id, g.mode, (g.request_id IS NOT NULL), g.expires_at DESC, g.id) UNION ALL \
-         (SELECT DISTINCT ON (s.id) g.id, s.id, 'relay', NULL::text, g.expires_at, g.limits::text \
+        " UNION ALL SELECT g.id, s.id, 'relay', NULL, g.expires_at, g.limits::text, g.request_id IS NOT NULL, true \
          FROM agent_grants g \
          JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
            AND (g.environment_id IS NULL OR s.environment_id = g.environment_id) \
          JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
          WHERE g.agent_id = $1 AND g.id <> ALL($2) AND g.secret_id IS NULL AND (g.expires_at IS NULL OR g.expires_at > now()) \
            AND s.disabled_at IS NULL \
-           AND (g.includes_restricted OR NOT (s.restricted OR e.restricted)) \
-           AND NOT EXISTS (SELECT 1 FROM agent_grants d WHERE d.agent_id = g.agent_id AND d.mode = 'relay' \
-             AND d.secret_id = s.id AND d.id <> ALL($2) AND (d.expires_at IS NULL OR d.expires_at > now()))",
+           AND (g.includes_restricted OR NOT (s.restricted OR e.restricted))",
         $among,
-        " ORDER BY s.id, (g.request_id IS NOT NULL), g.expires_at DESC NULLS FIRST)"
+        ") u ORDER BY u.secret_id, u.mode, u.asked, u.whole, u.expires_at DESC NULLS FIRST, u.id"
             )
         };
     }
@@ -321,7 +319,11 @@ pub async fn reached_among(
             if usable.contains(&g.secret_id) {
                 return true;
             }
-            let Some(own) = given.get(&g.secret_id) else {
+            // It was given to use, so an old grant to hand out cloud credentials stays as useless as it was.
+            let Some(own) = given
+                .get(&g.secret_id)
+                .filter(|_| g.mode == GrantMode::Relay)
+            else {
                 return false;
             };
             g.expires_at = Some(

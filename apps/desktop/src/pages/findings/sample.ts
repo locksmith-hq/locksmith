@@ -4,6 +4,7 @@ const mask = "••••••••";
 let findings: Finding[] = [
   {
     id: 1,
+    page: 1,
     file: "~/.aws/credentials",
     lines: [3],
     rule: "aws-secret-access-key",
@@ -18,6 +19,7 @@ let findings: Finding[] = [
   },
   {
     id: 2,
+    page: 2,
     file: "~/.zshrc",
     lines: [61],
     rule: "github-token",
@@ -32,6 +34,7 @@ let findings: Finding[] = [
   },
   {
     id: 3,
+    page: 3,
     file: "~/code/acme-api/.cursor/mcp.json",
     lines: [7],
     rule: "npm-token",
@@ -46,6 +49,7 @@ let findings: Finding[] = [
   },
   {
     id: 4,
+    page: 4,
     file: "~/code/acme-api/.env",
     lines: [4, 9],
     rule: "stripe-live-key",
@@ -62,10 +66,11 @@ let findings: Finding[] = [
     },
     removes: 1,
     since: Date.now() - 1 * 86_400_000,
-    blocked: { agent: "Claude Code", at: Date.now() - 2 * 60_000, times: 3 },
+    blocked: { agent: "Claude Code", at: Date.now() - 19 * 60_000, times: 6 },
   },
   {
     id: 6,
+    page: 6,
     file: "~/code/acme-api/.env.local",
     lines: [16],
     rule: "mongodb-connection-string",
@@ -80,6 +85,7 @@ let findings: Finding[] = [
   },
   {
     id: 7,
+    page: 7,
     file: "~/code/acme-api/.env.local",
     lines: [20],
     rule: "hard-coded-password",
@@ -94,6 +100,7 @@ let findings: Finding[] = [
   },
   {
     id: 8,
+    page: 8,
     file: "~/code/acme-api/.env.local",
     lines: [24],
     rule: "hard-coded-secret",
@@ -108,6 +115,7 @@ let findings: Finding[] = [
   },
   {
     id: 5,
+    page: 5,
     file: "~/code/acme-api/certs/dev.pem",
     lines: [1],
     rule: "private-key",
@@ -124,6 +132,7 @@ let findings: Finding[] = [
 const added = new Set<string>();
 let resolved: Resolved[] = [
   {
+    page: 21,
     file: "~/code/acme-web/.env",
     rule: "openai-project-key",
     name: "OPENAI_API_KEY",
@@ -131,6 +140,7 @@ let resolved: Resolved[] = [
     at: Date.now() - 26 * 3_600_000,
   },
   {
+    page: 22,
     file: "~/code/acme-ml/train.pem",
     rule: "private-key",
     name: null,
@@ -142,7 +152,14 @@ let resolved: Resolved[] = [
 const resolve = (ids: number[], how: Resolved["how"]) => {
   const gone = findings.filter((f) => ids.includes(f.id));
   findings = findings.filter((f) => !ids.includes(f.id));
-  const of = (f: Finding) => ({ file: f.file, rule: f.rule, name: f.change?.name ?? null, how, at: Date.now() });
+  const of = (f: Finding) => ({
+    page: f.page,
+    file: f.file,
+    rule: f.rule,
+    name: f.change?.name ?? null,
+    how,
+    at: Date.now(),
+  });
   resolved = [...gone.map(of), ...resolved];
 };
 const report = (): Report => ({

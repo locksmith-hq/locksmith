@@ -1,10 +1,9 @@
 import { Fragment, useState } from "react";
-import { ChevronDown, ChevronRight, FolderInput, FolderPlus, SquareArrowOutUpRight, Trash2 } from "lucide-react";
+import { ChevronDown, FolderPlus, SquareArrowOutUpRight, Trash2 } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { ActionBar } from "@locksmith-hq/ui/action-bar";
 import { Button } from "@locksmith-hq/ui/button";
 import { Checkbox } from "@locksmith-hq/ui/checkbox";
-import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -20,21 +19,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@locksmith-hq/ui/tabs";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
-import { messageOf } from "../../lib/bridge";
-import { Details, type Action } from "./Details";
+import { messageOf, remembered } from "../../lib/bridge";
+import { intoView, useActions } from "./actions";
 import { kindOf, linesText, list, lookOf } from "./kind";
-import { MoveKey } from "./MoveKey";
 import { Resolved } from "./Resolved";
 import { severityOf, SORTS, sorted, type Sort } from "./severity";
-import { addFolder, openFile, removeKeys, scan, useFindings, type Finding } from "./store";
+import { addFolder, scan, useFindings, type Finding } from "./store";
+
+export { Item } from "./Item";
 
 export const useCount = (): number | undefined => useFindings().report?.findings.length;
-
-const linesOf = ({ lines, removes }: Finding) => {
-  const [first = 0, ...more] = lines;
-  if (more.length) return linesText(lines);
-  return removes && removes > 1 ? `lines ${first} to ${first + removes - 1}` : `line ${first}`;
-};
 
 const canRemove = (f: Finding) => f.removes !== null;
 
@@ -63,62 +57,48 @@ function SortHead(p: { of: Sort["key"]; sort: Sort; onSort: (s: Sort) => void })
   );
 }
 
-// The list may be scrolled when a message appears above it.
-const intoView = (e: HTMLElement | null) => e?.scrollIntoView?.({ block: "center" });
+/** Sorted and on the tab the user left it, when they come back from a finding. */
+const LEFT = "findings";
+interface Left {
+  tab?: string;
+  sort?: Sort;
+}
+const left = () => (remembered().get(LEFT) ?? {}) as Left;
+const leave = (now: Left) => void remembered().set(LEFT, { ...left(), ...now });
 
-export function Page() {
+export function Page({ go }: { go: (page: string) => void }) {
   const { report } = useFindings();
   const count = (n = 0) => <span className="text-xs text-muted-foreground tabular-nums">{n}</span>;
   return (
-    <Tabs defaultValue="open">
+    <Tabs defaultValue={left().tab ?? "open"} onValueChange={(tab) => leave({ tab })}>
       <TabsList variant="line" aria-label="Findings">
         <TabsTrigger value="open">Open {count(report?.findings.length)}</TabsTrigger>
         <TabsTrigger value="resolved">Resolved {count(report?.resolved.length)}</TabsTrigger>
       </TabsList>
       <TabsContent value="open">
-        <Open />
+        <Open go={go} />
       </TabsContent>
       <TabsContent value="resolved">
-        <Resolved rows={report?.resolved ?? []} />
+        <Resolved rows={report?.resolved ?? []} go={go} />
       </TabsContent>
     </Tabs>
   );
 }
 
-function Open() {
+function Open({ go }: { go: (page: string) => void }) {
   const { report, error, scanning } = useFindings();
-  const [moving, setMoving] = useState<Finding>();
-  const [removing, setRemoving] = useState<Finding[]>([]);
+  const { actionsOf, open, remove, failed, setFailed, dialogs } = useActions();
   const [picked, setPicked] = useState(new Set<number>());
-  const [sort, setSort] = useState<Sort>({ key: "severity", turned: false });
-  const [opened, setOpened] = useState(new Set<number>());
-  const [failed, setFailed] = useState<{ id?: number; why: string }>();
-  // What fails is said beside its finding, or above the list when its file changed and was read again.
-  const run = async (id: number, action: (id: number) => Promise<void>) => {
-    setFailed(undefined);
-    try {
-      await action(id);
-    } catch (e) {
-      await scan(false);
-      setFailed({ id, why: messageOf(e) });
-    }
-  };
-  const remove = async (findings: Finding[]) => {
-    setFailed(undefined);
-    try {
-      const kept = await removeKeys(findings.map((f) => f.id));
-      if (kept.length) setFailed({ why: kept.map((k) => (k.file ? `${k.file}: ${k.why}` : k.why)).join("\n") });
-    } catch (e) {
-      setFailed({ why: messageOf(e) });
-    }
+  const [sort, setSort] = useState<Sort>(left().sort ?? { key: "severity", turned: false });
+  const sortBy = (next: Sort) => {
+    leave({ sort: next });
+    setSort(next);
   };
   const toggle = (ids: Set<number>, id: number) =>
     ids.has(id) ? new Set([...ids].filter((i) => i !== id)) : new Set([...ids, id]);
   // A selected key may be gone from its file since.
   const removable = report?.findings.filter(canRemove) ?? [];
   const selected = removable.filter((f) => picked.has(f.id));
-  const files = [...new Set(removing.map((f) => f.file))];
-  const one = removing.length === 1 ? removing[0] : undefined;
   const leftOut = report?.folders.filter((f) => !f.added).map((f) => f.name) ?? [];
   const add = async (name: string, on: boolean) => {
     setFailed(undefined);
@@ -128,11 +108,6 @@ function Open() {
       setFailed({ why: messageOf(e) });
     }
   };
-  const actionsOf = (f: Finding): Action[] => [
-    ...(f.change ? [{ label: "Move to workspace", main: true, icon: FolderInput, run: () => setMoving(f) }] : []),
-    { label: "Open file", icon: SquareArrowOutUpRight, run: () => void run(f.id, openFile) },
-    ...(canRemove(f) ? [{ label: "Remove from file", icon: Trash2, danger: true, run: () => setRemoving([f]) }] : []),
-  ];
   if (!report && !error) return <Loader label="Looking for keys in your files" />;
   return (
     <TooltipProvider delayDuration={300}>
@@ -198,7 +173,7 @@ function Open() {
               {report.findings.length} {report.findings.length === 1 ? "finding" : "findings"}
             </span>
             <ActionBar count={selected.length} noun="findings" onClear={() => setPicked(new Set())}>
-              <Button type="button" variant="destructive" size="sm" onClick={() => setRemoving(selected)}>
+              <Button type="button" variant="destructive" size="sm" onClick={() => remove(selected)}>
                 <Trash2 />
                 Remove from {new Set(selected.map((f) => f.file)).size === 1 ? "file" : "files"}
               </Button>
@@ -215,10 +190,10 @@ function Open() {
                     onCheckedChange={(on) => setPicked(new Set(on === true ? removable.map((f) => f.id) : []))}
                   />
                 </TableHead>
-                <SortHead of="file" sort={sort} onSort={setSort} />
-                <SortHead of="type" sort={sort} onSort={setSort} />
-                <SortHead of="confidence" sort={sort} onSort={setSort} />
-                <SortHead of="severity" sort={sort} onSort={setSort} />
+                <SortHead of="file" sort={sort} onSort={sortBy} />
+                <SortHead of="type" sort={sort} onSort={sortBy} />
+                <SortHead of="confidence" sort={sort} onSort={sortBy} />
+                <SortHead of="severity" sort={sort} onSort={sortBy} />
                 <TableHead className="w-px">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -226,13 +201,17 @@ function Open() {
               {sorted(report.findings, sort).map((f) => {
                 const name = `${f.file}, ${linesText(f.lines)}`;
                 const severity = severityOf(f.rule);
-                const open = opened.has(f.id);
                 const why = failed?.id === f.id ? failed.why : undefined;
                 return (
                   <Fragment key={f.id}>
                     <TableRow
                       data-state={selected.includes(f) ? "selected" : undefined}
-                      className={open || why ? "border-b-0" : undefined}
+                      className={`cursor-pointer ${why ? "border-b-0" : ""}`}
+                      onClick={(e) => {
+                        // Its own buttons do something else, and so does a menu or a window that one of them opened.
+                        const on = e.target as Element;
+                        if (e.currentTarget.contains(on) && !on.closest("button")) go(`findings/${f.page}`);
+                      }}
                     >
                       <TableCell>
                         <Checkbox
@@ -246,14 +225,9 @@ function Open() {
                         <button
                           type="button"
                           aria-label={name}
-                          aria-expanded={open}
-                          aria-controls={open ? `finding-${f.id}` : undefined}
                           className="flex w-full items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-                          onClick={() => setOpened(toggle(opened, f.id))}
+                          onClick={() => go(`findings/${f.page}`)}
                         >
-                          <ChevronRight
-                            className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
-                          />
                           <KindIcon rule={f.rule} />
                           <span className="min-w-0">
                             <span className="block font-mono text-xs font-medium wrap-anywhere">{f.file}</span>
@@ -279,7 +253,7 @@ function Open() {
                                 variant="ghost"
                                 size="icon-sm"
                                 aria-label={`Open ${f.file}`}
-                                onClick={() => void run(f.id, openFile)}
+                                onClick={() => open(f)}
                               >
                                 <SquareArrowOutUpRight />
                               </Button>
@@ -290,20 +264,13 @@ function Open() {
                         </div>
                       </TableCell>
                     </TableRow>
-                    {(open || why) && (
+                    {why && (
                       <TableRow className="hover:bg-transparent!">
                         <TableCell />
                         <TableCell colSpan={5} className="pt-0 pb-4 whitespace-normal">
-                          {why && (
-                            <Alert variant="destructive">
-                              <AlertDescription>{why}</AlertDescription>
-                            </Alert>
-                          )}
-                          {open && (
-                            <div id={`finding-${f.id}`} role="region" aria-label={name} className="pt-1 pl-6.5">
-                              <Details finding={f} actions={actionsOf(f)} />
-                            </div>
-                          )}
+                          <Alert variant="destructive">
+                            <AlertDescription>{why}</AlertDescription>
+                          </Alert>
                         </TableCell>
                       </TableRow>
                     )}
@@ -314,39 +281,7 @@ function Open() {
           </Table>
         </>
       )}
-      <ConfirmDialog
-        open={removing.length > 0}
-        onClose={() => setRemoving([])}
-        onConfirm={() => remove(removing)}
-        title={
-          one
-            ? `Remove the key from ${one.file}?`
-            : `Remove ${removing.length} keys from ${files.length} ${files.length === 1 ? "file" : "files"}?`
-        }
-        confirmLabel={one ? "Remove key" : `Remove ${removing.length} keys`}
-        danger
-      >
-        {one ? (
-          <>
-            {kindOf(one.rule)}, {linesOf(one)}. It is deleted for good and Locksmith keeps no copy, so save it first if
-            you still need it. The rest of the file stays as it is. Programs that read the key from this file stop
-            working.
-          </>
-        ) : (
-          <>
-            They are deleted for good and Locksmith keeps no copy, so save the ones you still need first. The rest of
-            each file stays as it is. Programs that read the keys from these files stop working.
-            <span className="mt-3 block max-h-40 overflow-y-auto font-mono text-xs wrap-anywhere">
-              {files.map((file) => (
-                <span key={file} className="block py-0.5">
-                  {file}, {list.format(new Set(removing.filter((f) => f.file === file).map(linesOf)))}
-                </span>
-              ))}
-            </span>
-          </>
-        )}
-      </ConfirmDialog>
-      {moving?.change && <MoveKey finding={moving} change={moving.change} onClose={() => setMoving(undefined)} />}
+      {dialogs}
     </TooltipProvider>
   );
 }

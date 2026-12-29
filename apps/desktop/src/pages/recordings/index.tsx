@@ -1077,7 +1077,8 @@ function Side({ className, children, news }: { className: string; children: Reac
 const FADED = { opacity: 0 };
 const SHOWN = { opacity: 1, transition: { duration: 0.18 } };
 
-export function Page({ go }: { go: (page: string) => void }) {
+/** `item`: the conversation that another page leads to. */
+export function Page({ go, item }: { go: (page: string) => void; item?: string }) {
   const [picks, setPicks] = useState<FilterValue>((): FilterValue => (wanted ? { agent: [wanted] } : {}));
   const [typed, setTyped] = useState("");
   const [words, setWords] = useState("");
@@ -1115,16 +1116,35 @@ export function Page({ go }: { go: (page: string) => void }) {
   if (first.current.query !== query) first.current = { query };
   const open = data?.find((r) => r.key === picked) ?? data?.find((r) => r.key === first.current.key) ?? data?.[0];
   if (fresh) first.current.key = open?.key;
+  // It may be on an older page of the list, so those are read until it is there.
+  const [goal, setGoal] = useState(item);
+  const [missing, setMissing] = useState(false);
   useEffect(() => {
-    if (open) see(open);
-  }, [open]);
+    if (!goal || !data) return;
+    const at = data.findIndex((r) => r.runs.some((p) => p.id === goal || p.conversation?.body === goal));
+    if (at >= 0) {
+      setPicked(data[at]!.key);
+      setMost((n) => Math.max(n, at + 1));
+      setGoal(undefined);
+    } else if (error || failed) setGoal(undefined);
+    else if (fresh && !loading) {
+      if (more) void loadMore();
+      else {
+        setMissing(true);
+        setGoal(undefined);
+      }
+    }
+  }, [goal, data, error, failed, fresh, loading, more, loadMore]);
+  useEffect(() => {
+    if (open && !goal) see(open);
+  }, [open, goal]);
 
   // The list after a wait fades in. One that was remembered is there.
   const waited = useRef(!data);
   const cards = data?.slice(0, most) ?? [];
 
   const free = plan.data === false;
-  if (!data) return error ? <Failed error={error} /> : <Loader />;
+  if (!data || goal) return error ? <Failed error={error} /> : <Loader />;
   const options = (of: (r: Recording) => string, picked: string[] = []) =>
     [...new Set([...known.map(of), ...picked])].filter(Boolean).sort((a, b) => a.localeCompare(b));
   const bar = (known.length > 0 || searching) && (
@@ -1206,6 +1226,11 @@ export function Page({ go }: { go: (page: string) => void }) {
       {error && <Failed error={error} />}
       <ThisComputer here={here} free={free} onChange={again} />
       {bar}
+      {missing && !picked && (
+        <Alert className="mb-4">
+          <AlertDescription>That recording is no longer on this computer.</AlertDescription>
+        </Alert>
+      )}
       {searching && (
         <p className="m-0 mb-4 text-sm text-muted-foreground" role="status">
           {more

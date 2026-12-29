@@ -1,19 +1,10 @@
-import type { LucideIcon } from "lucide-react";
-import { Button } from "@locksmith-hq/ui/button";
 import { Facts } from "@locksmith-hq/ui/facts";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
-import type { RowAction } from "@locksmith-hq/ui/row-actions";
+import { kindOf, linesText } from "./kind";
 import { severityOf } from "./severity";
 import type { Finding } from "./store";
 
-/** What can be done with a finding: in the menu of its row, and as buttons under its details. */
-export interface Action extends RowAction {
-  icon: LucideIcon;
-  /** The one to do first. */
-  main?: boolean;
-}
-
-const Mono = ({ children }: { children: string }) => <span className="font-mono text-xs">{children}</span>;
+export const Mono = ({ children }: { children: string }) => <span className="font-mono text-xs">{children}</span>;
 
 function adviceOf(f: Finding) {
   if (f.change)
@@ -24,9 +15,11 @@ function adviceOf(f: Finding) {
 }
 
 /** What is known about a finding, and what to do about it. The key itself never reaches the window. */
-export function Details({ finding: f, actions }: { finding: Finding; actions: Action[] }) {
+export function Details({ finding: f }: { finding: Finding }) {
   const severity = severityOf(f.rule);
   const facts = [
+    { label: "File", value: <Mono>{`${f.file}, ${linesText(f.lines)}`}</Mono> },
+    { label: "Type", value: kindOf(f.rule) },
     f.change && { label: "Name", value: <Mono>{f.change.name}</Mono> },
     f.change && {
       label: "In the file",
@@ -58,23 +51,9 @@ export function Details({ finding: f, actions }: { finding: Finding; actions: Ac
     { label: "Rule", value: <Mono>{f.rule}</Mono> },
   ].filter((x) => !!x);
   return (
-    <div className="grid gap-3">
+    <div className="grid gap-4 text-sm">
       <Facts className="[&>dd]:min-w-0 [&>dd]:wrap-anywhere" items={facts} />
       <p>{adviceOf(f)}</p>
-      <div className="flex flex-wrap gap-2">
-        {actions.map(({ label, icon: Icon, run, danger, main }) => (
-          <Button
-            key={label}
-            type="button"
-            size="sm"
-            variant={danger ? "destructive" : main ? "default" : "outline"}
-            onClick={run}
-          >
-            <Icon />
-            {label}
-          </Button>
-        ))}
-      </div>
       {f.ignore && (
         <div className="grid gap-1.5 text-muted-foreground">
           <p>

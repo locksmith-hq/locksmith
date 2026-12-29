@@ -37,6 +37,10 @@ export interface Try {
   where: string;
   /** The last time that day. */
   at: number;
+  /** The files it is about, as the findings name them. */
+  files: string[];
+  /** The conversation it was recorded in. */
+  recording?: string;
 }
 
 export interface Overview {
@@ -127,6 +131,8 @@ export function triesOf({ kept, recorded }: Activity): Try[] {
         secret: sent ? listed([...new Set(s.from.map(nameOf))]) || "a secret" : nameOf(s.what),
         where: sent ? `to ${s.what}` : r.folder && `in ${nameOf(r.folder)}`,
         at: s.at,
+        files: (sent ? s.from : [s.what]).map(short),
+        recording: r.id,
       });
     }
   }
@@ -138,6 +144,7 @@ export function triesOf({ kept, recorded }: Activity): Try[] {
       secret: nameOf(k.what),
       where: "",
       at: k.at,
+      files: [short(k.what)],
     });
   }
   return [...all.values()].sort((a, b) => b.at - a.at);

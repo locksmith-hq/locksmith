@@ -19,7 +19,7 @@ mod workspace;
 
 use crate::error::{Kind, Result, err};
 use crate::session::Session;
-use blocks::{Blocked, Now};
+use blocks::{Blocked, State as FileState};
 use history::{History, How, Is};
 use kept::Kept;
 use ls_envelope::SecretBytes;
@@ -103,6 +103,8 @@ struct Seen {
 
 struct Finding {
     id: u64,
+    /// Its entry in the history. Another key in the same place takes the page over, never the number.
+    page: u64,
     path: PathBuf,
     root: PathBuf,
     /// When the file was last changed.
@@ -133,6 +135,7 @@ struct Folder {
 /// A finding that is none any more.
 #[derive(Serialize, Debug)]
 struct Gone {
+    page: u64,
     file: String,
     rule: String,
     name: Option<String>,
@@ -144,6 +147,8 @@ struct Gone {
 #[derive(Serialize, Debug)]
 struct Shown {
     id: u64,
+    /// Names its page, which stays the same when it is resolved.
+    page: u64,
     file: String,
     /// Every line the key starts on.
     lines: Vec<usize>,
@@ -348,20 +353,20 @@ impl Scan {
         self.seen.insert(file.path.clone(), seen);
         let known = data.is_some() || is_gone(&file.path);
         let keys = data.map_or_else(Vec::new, |d| scan::keys(file, &d));
+        // What cannot be read has no keys.
+        let mut pages = Vec::new();
         if known {
             // The same key under another name is still there.
-            let renamed = keys.iter().filter_map(|k| {
-                let was = before
-                    .iter()
-                    .find(|b| b.path == file.path && b.key.mark == k.mark)?;
-                Some((was.key.is(), k.is())).filter(|(was, is)| was != is)
+            let now = keys.iter().map(|k| {
+                let mut all = before.iter();
+                let was = all.find(|b| b.path == file.path && b.key.mark == k.mark);
+                (was.map(|w| w.page), k.is())
             });
-            self.history.rename(&file.path, renamed.collect());
-            let now = keys.iter().map(Key::is).collect();
-            self.history
-                .update(&file.path, now, how, |rule| scan::is_hidden(file, rule));
+            pages = self.history.update(&file.path, now.collect(), how, |rule| {
+                scan::is_hidden(file, rule)
+            });
         }
-        for (i, key) in keys.into_iter().enumerate() {
+        for (i, (key, page)) in keys.into_iter().zip(pages).enumerate() {
             let same = before
                 .iter()
                 .position(|b| b.path == file.path && b.key.mark == key.mark);
@@ -374,6 +379,7 @@ impl Scan {
             );
             let finding = Finding {
                 id,
+                page,
                 path: file.path.clone(),
                 root: file.root.to_path_buf(),
                 modified,
@@ -413,7 +419,7 @@ impl Scan {
                 .iter()
                 .map(|f| {
                     let blocked = self.refusals.iter().find(|t| t.path == f.path);
-                    let since = self.history.since(&f.path, &f.key.is());
+                    let since = self.history.since(f.page);
                     f.shown(home, since, blocked.map(Refusal::shown))
                 })
                 .collect(),
@@ -422,6 +428,7 @@ impl Scan {
                 .resolved()
                 .into_iter()
                 .map(|(e, r)| Gone {
+                    page: e.page,
                     file: short(&e.path, home),
                     rule: e.is.rule.clone(),
                     name: e.is.name.clone(),
@@ -608,6 +615,7 @@ impl Finding {
     fn shown(&self, home: &Path, since: Option<u64>, blocked: Option<LastBlock>) -> Shown {
         Shown {
             id: self.id,
+            page: self.page,
             file: short(&self.path, home),
             lines: self.key.spots.iter().map(|s| s.line).collect(),
             rule: self.key.rule,
@@ -735,7 +743,7 @@ async fn states(
     app: AppHandle,
     state: State<'_, Arc<Findings>>,
     of: Vec<Blocked>,
-) -> Result<Vec<Option<Now>>> {
+) -> Result<Vec<Option<FileState>>> {
     with(&app, &state, move |scan, home| {
         scan.refresh(home, false);
         Ok(scan.states(&of, home))

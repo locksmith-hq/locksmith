@@ -147,6 +147,29 @@ test("opens on a project with secrets, and shows another", async () => {
   expect(await screen.findByText("No secrets in this project")).toBeVisible();
 });
 
+test("shows one environment of the project, and all of them again in another project", async () => {
+  render(<Page />);
+  await rows("development");
+  const pick = async (what: string, name: string) => {
+    await userEvent.click(screen.getByRole("combobox", { name: what }));
+    await userEvent.click(await screen.findByRole("option", { name }));
+  };
+  const environment = screen.getByRole("combobox", { name: "Environment" });
+  expect(environment).toHaveTextContent("All environments");
+  await pick("Environment", "production");
+  expect(await rows("production")).toEqual(["DATABASE_URLClaude Code (asks first for some calls)"]);
+  expect(screen.queryByRole("region", { name: "development" })).toBeNull();
+  await userEvent.type(screen.getByRole("searchbox"), "github");
+  expect(await screen.findByText("No secret has that name")).toBeVisible();
+  await userEvent.clear(screen.getByRole("searchbox"));
+
+  await pick("Project", "empty");
+  expect(await screen.findByText("No secrets in this project")).toBeVisible();
+  expect(environment).toHaveTextContent("All environments");
+  await pick("Environment", "development");
+  expect(await screen.findByText("No secrets in this environment")).toBeVisible();
+});
+
 test("a workspace without a project says so", async () => {
   answers["/v1/projects"] = { items: [] };
   render(<Page />);

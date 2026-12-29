@@ -30,6 +30,9 @@ pub struct Is {
 /// Times are milliseconds since 1970.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
+    /// Names its page in the window, open or resolved, until the app closes.
+    #[serde(skip)]
+    pub page: u64,
     pub path: PathBuf,
     #[serde(flatten)]
     pub is: Is,
@@ -46,64 +49,85 @@ pub struct Resolved {
 #[derive(Default)]
 pub struct History {
     kept: Kept<Vec<Entry>>,
+    last_page: u64,
     changed: bool,
 }
 
 impl History {
     pub fn at(config_dir: &Path) -> Self {
+        let mut kept: Kept<Vec<Entry>> = Kept::at(config_dir, FILE);
+        let mut last_page = 0;
+        for e in &mut kept.value {
+            last_page += 1;
+            e.page = last_page;
+        }
         Self {
-            kept: Kept::at(config_dir, FILE),
+            kept,
+            last_page,
             changed: false,
         }
     }
 
-    /// The keys that are in `path` now. One that no longer is was resolved, unless the user hid its rule: then it was no
-    /// key.
+    /// The keys that are in `path` now, each with its page when it was there before, and the page of each. One that no longer
+    /// is was resolved, unless the user hid its rule: then it was no key.
     pub fn update(
         &mut self,
         path: &Path,
-        mut now: Vec<Is>,
+        now: Vec<(Option<u64>, Is)>,
         how: How,
         hidden: impl Fn(&str) -> bool,
-    ) {
+    ) -> Vec<u64> {
         let at = millis();
         let mut changed = false;
+        let mut pages: Vec<Option<u64>> = vec![None; now.len()];
+        // The same key first, which may go by another name now.
+        let open = |e: &&mut Entry| e.path == path && e.resolved.is_none();
+        for e in self.kept.value.iter_mut().filter(open) {
+            if let Some(i) = now.iter().position(|(page, _)| *page == Some(e.page)) {
+                pages[i] = Some(e.page);
+                if e.is != now[i].1 {
+                    e.is = now[i].1.clone();
+                    changed = true;
+                }
+            }
+        }
         self.kept.value.retain_mut(|e| {
-            if e.path != path || e.resolved.is_some() {
+            if e.path != path || e.resolved.is_some() || pages.contains(&Some(e.page)) {
                 return true;
             }
-            if let Some(i) = now.iter().position(|n| *n == e.is) {
-                now.swap_remove(i);
+            if let Some(i) = (0..now.len()).find(|&i| pages[i].is_none() && now[i].1 == e.is) {
+                pages[i] = Some(e.page);
                 return true;
             }
             changed = true;
             e.resolved = Some(Resolved { how, at });
             !hidden(&e.is.rule)
         });
-        for is in now {
-            changed = true;
-            // It is back, so it is not resolved.
-            let back = |e: &Entry| e.path == path && e.resolved.is_some() && e.is == is;
-            self.kept.value.retain(|e| !back(e));
-            self.kept.value.push(Entry {
-                path: path.to_owned(),
-                is,
-                since: at,
-                resolved: None,
+        let mut all = Vec::new();
+        for ((_, is), page) in now.into_iter().zip(pages) {
+            let page = page.unwrap_or_else(|| {
+                changed = true;
+                // It is back, so it is not resolved.
+                let back = |e: &Entry| e.path == path && e.resolved.is_some() && e.is == is;
+                let had = self.kept.value.iter().find(|e| back(e)).map(|e| e.page);
+                self.kept.value.retain(|e| !back(e));
+                let page = had.unwrap_or_else(|| {
+                    self.last_page += 1;
+                    self.last_page
+                });
+                self.kept.value.push(Entry {
+                    page,
+                    path: path.to_owned(),
+                    is,
+                    since: at,
+                    resolved: None,
+                });
+                page
             });
+            all.push(page);
         }
         self.changed |= changed;
-    }
-
-    /// Keys of `path` that go by another name now: what each was, and is.
-    pub fn rename(&mut self, path: &Path, mut names: Vec<(Is, Is)>) {
-        let open = |e: &&mut Entry| e.path == path && e.resolved.is_none();
-        for e in self.kept.value.iter_mut().filter(open) {
-            if let Some(i) = names.iter().position(|(was, _)| *was == e.is) {
-                e.is = names.swap_remove(i).1;
-                self.changed = true;
-            }
-        }
+        all
     }
 
     /// Whether a key was ever found in this file.
@@ -140,16 +164,16 @@ impl History {
         }
     }
 
-    pub fn since(&self, path: &Path, is: &Is) -> Option<u64> {
+    pub fn since(&self, page: u64) -> Option<u64> {
         let mut all = self.kept.value.iter();
-        all.find(|e| e.path == path && e.resolved.is_none() && e.is == *is)
-            .map(|e| e.since)
+        all.find(|e| e.page == page).map(|e| e.since)
     }
 
-    /// The last thing that became of a key of this file.
-    pub fn last(&self, path: &Path) -> Option<Resolved> {
-        let of = self.kept.value.iter().filter(|e| e.path == path);
-        of.filter_map(|e| e.resolved).max_by_key(|r| r.at)
+    /// What became of the keys of this file since `at`, the newest first.
+    pub fn resolved_since(&self, path: &Path, at: u64) -> Vec<(&Entry, Resolved)> {
+        let mut all = self.resolved();
+        all.retain(|(e, r)| e.path == path && r.at >= at);
+        all
     }
 
     /// The newest first.

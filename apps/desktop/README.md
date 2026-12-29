@@ -32,7 +32,7 @@ Each page and each Rust part is a folder of its own, so two pieces of work do no
 
 | Folder | What it is |
 |---|---|
-| `src/pages/<page>/` | One page: `index.tsx` exports `Page` and `useCount` (the number beside its name); `sample.ts` has its sample data |
+| `src/pages/<page>/` | One page: `index.tsx` exports `Page` and `useCount` (the number beside its name); `sample.ts` has its sample data. `go("findings/<page>")` and `go("recordings/<id>")` open one thing: in an `Item` the folder exports, or in the page itself, which gets it as `item` |
 | `src/panel/` | The panel under the menu bar icon: a webview of its own, with fewer rights than the window (`capabilities/panel.json`) |
 | `src/shell/` | Sign-in, the workspace and user menus (laid out as in the console), sidebar and the list of pages |
 | `src/lib/` | `bridge.ts`, the only way to Rust and the API; `read.ts`, a read that stays fresh from live updates, never a timer |

@@ -7,6 +7,7 @@ import { mockApp, tell } from "./app-mock";
 import { App } from "./App";
 import { api, type Session } from "./lib/bridge";
 import { useRead } from "./lib/read";
+import { show } from "./pages/findings/store";
 import { PAGES } from "./shell/pages";
 
 const OUT: Session = { signed_in: false, server: null, workspace: null };
@@ -42,6 +43,22 @@ let wantedBy: string | null;
 let keepsOut: string | null;
 let status: { proven: boolean; authenticator: boolean; can_send: boolean } & Record<string, unknown>;
 let stop: (why: unknown) => void;
+
+const KEY = {
+  id: 1,
+  page: 7,
+  file: "~/shop/.env",
+  lines: [1],
+  rule: "npm-token",
+  sure: true,
+  modified: null,
+  ignore: null,
+  repository: null,
+  change: { name: "NPM_TOKEN", edits: [] },
+  removes: 1,
+  since: null,
+  blocked: null,
+};
 
 beforeEach(() => {
   session = IN;
@@ -269,6 +286,23 @@ test("the menu bar opens a page, and one that does not exist changes nothing", a
   expect(screen.getByRole("heading", { level: 1, name: "Approvals" })).toBeVisible();
   await tell("open-page", "nowhere");
   expect(screen.getByRole("heading", { level: 1, name: "Approvals" })).toBeVisible();
+});
+
+test("one finding has a page of its own, and the sidebar and its breadcrumb lead back", async () => {
+  // An earlier test left the list waiting for a scan.
+  act(() => show({ at: 0, files: 1, folders: [], findings: [KEY], resolved: [] }));
+  render(<App />);
+  const user = userEvent.setup();
+  const side = async () => user.click((await screen.findAllByRole("button", { name: /^Findings/ }))[0]!);
+  await side();
+  await user.click(await screen.findByRole("button", { name: "~/shop/.env, line 1" }));
+  expect(screen.getByRole("heading", { level: 1, name: "NPM_TOKEN" })).toBeVisible();
+  expect(screen.queryByRole("heading", { level: 1, name: "Findings" })).toBeNull();
+  await user.click(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("button"));
+  expect(screen.getByRole("heading", { level: 1, name: "Findings" })).toBeVisible();
+  await user.click(await screen.findByRole("button", { name: "~/shop/.env, line 1" }));
+  await side();
+  expect(screen.getByRole("heading", { level: 1, name: "Findings" })).toBeVisible();
 });
 
 test("says when the server cannot be reached, until it can", async () => {

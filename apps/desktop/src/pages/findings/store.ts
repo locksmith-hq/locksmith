@@ -15,6 +15,8 @@ export interface Change {
 
 export interface Finding {
   id: number;
+  /** Names its page (`findings/<page>`), which stays when it is resolved. */
+  page: number;
   file: string;
   /** Every line the key starts on. */
   lines: number[];
@@ -48,6 +50,7 @@ export interface Report {
 
 /** A finding that is none any more. */
 export interface Resolved {
+  page: number;
   file: string;
   rule: string;
   /** The name it had in the file, where that is known. */

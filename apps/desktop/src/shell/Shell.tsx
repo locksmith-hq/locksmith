@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CloudOff } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { PageHeader } from "@locksmith-hq/ui/page-header";
@@ -44,7 +44,21 @@ function NavItem({ page, open, go }: { page: PageEntry; open: boolean; go: (id: 
 
 /** The signed-in window: laid out like the console: the sidebar with the user at its foot, the workspace at the top right. */
 export function Shell({ session, onSession }: { session: Session; onSession: (s: Session) => void }) {
-  const [id, go] = useState<PageId>("home");
+  const [route, setRoute] = useState<PageId>("home");
+  const cut = route.indexOf("/");
+  const [id, item] = cut < 0 ? [route] : [route.slice(0, cut), route.slice(cut + 1)];
+  // Back from one thing, a list is where the user left it.
+  const main = useRef<HTMLElement>(null);
+  const tops = useRef(new Map<PageId, number>());
+  const now = useRef(route);
+  const go = useCallback((next: PageId) => {
+    if (main.current) tops.current.set(now.current, main.current.scrollTop);
+    now.current = next;
+    setRoute(next);
+  }, []);
+  useLayoutEffect(() => {
+    if (main.current) main.current.scrollTop = item === undefined ? (tops.current.get(route) ?? 0) : 0;
+  }, [route, item]);
   const [offline, setOffline] = useState(false);
   useEffect(() => {
     const stops = [
@@ -54,7 +68,7 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
       on<string>("open-page", (page) => isPage(page) && go(page)),
     ];
     return () => stops.forEach((stop) => stop());
-  }, []);
+  }, [go]);
 
   // `PAGES` always has Home and Settings, so the fallback is never undefined.
   const page = (PAGES.find((p) => p.id === id) ?? PAGES[0])!;
@@ -93,16 +107,18 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
             <Computer open={() => go("agents")} />
             <WorkspaceSwitcher session={session} onDone={onSession} />
           </header>
-          <main className="min-h-0 flex-1 overflow-auto px-8 py-7">
+          <main ref={main} className="min-h-0 flex-1 overflow-auto px-8 py-7">
             {offline && (
               <Alert className="mb-5">
                 <CloudOff />
                 <AlertDescription>Locksmith cannot be reached. This window updates when it can.</AlertDescription>
               </Alert>
             )}
-            <PageHeader title={page.name}>{page.Tools && <page.Tools />}</PageHeader>
-            <PageError key={`${page.id} ${session.workspace}`}>
-              <page.Page go={go} />
+            {(item === undefined || !page.Item) && (
+              <PageHeader title={page.name}>{page.Tools && <page.Tools />}</PageHeader>
+            )}
+            <PageError key={`${route} ${session.workspace}`}>
+              {item !== undefined && page.Item ? <page.Item go={go} item={item} /> : <page.Page go={go} item={item} />}
             </PageError>
           </main>
         </div>

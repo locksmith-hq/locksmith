@@ -24,17 +24,17 @@ const rows = Array.from({ length: 25 }, (_, i) => {
   return {
     ...base,
     id: "rec_1",
-    folder: ["/Users/dana/shop", "/Users/dana/invoices", "/Users/dana/site"][i % 3],
+    folder: ["/home/dana/code/acme-api", "/home/dana/invoices", "/home/dana/site"][i % 3],
     conversation: { body: `c${i}`, count: 25 },
     began_at: iso(ago + 6),
     last_at: iso(ago),
     calls: 4,
     ...(i === 24 && {
-      secret_reads: ["/Users/dana/shop/services/api/.env", "/Users/dana/shop/.env"],
+      secret_reads: ["/home/dana/code/acme-api/.env.local", "/home/dana/code/acme-api/.env"],
       secret_others: [
         {
           by: "Shop",
-          reads: ["app", "app-latest", "app-main"].map((p) => `/Users/dana/work/${p}/services/api/.env`),
+          reads: ["app", "app-latest", "app-main"].map((p) => `/home/dana/work/${p}/services/api/.env`),
           tries: [],
           blocks: [],
         },
@@ -69,7 +69,7 @@ const page = (at: number) => {
       agent: "Claude Code",
       platform: "macos",
       version: "0",
-      folder: "/Users/dana/shop",
+      folder: "/home/dana/code/acme-api",
     },
   ] as object[];
   let t = (at - 300000) * 1e6;
@@ -91,7 +91,7 @@ const page = (at: number) => {
                 ? ["git", "push"]
                 : ["npm", "test"],
       },
-      { t, pid: id, do: "open_write", path: `/Users/dana/shop/f${i}.ts` },
+      { t, pid: id, do: "open_write", path: `/home/dana/code/acme-api/f${i}.ts` },
       { t: t + 1e9, pid: id, do: "end", code: 0, signal: 0 },
     );
     if (i % 4 < 2)
@@ -104,7 +104,7 @@ const page = (at: number) => {
           session: "s",
           id: `x${i}`,
           tool: i % 4 ? "Read" : "Bash",
-          asks: [i % 4 ? "/Users/dana/shop/README.md" : long],
+          asks: [i % 4 ? "/home/dana/code/acme-api/README.md" : long],
         },
         { t: t + 3e9, pid: 91, do: "answer", agent: "claude", session: "s", id: `x${i}`, tool: "" },
       );
@@ -116,5 +116,10 @@ export default {
   "plugin:recordings|recordings_list": () => rows,
   "plugin:recordings|recorder_here": () => ({ state: "on", current: true, id: "rcc_1", sends: true, blocks: null }),
   "plugin:recordings|recording_page": () => page(now),
-  "plugin:findings|states": () => [],
+  // The pages of the Findings sample.
+  "plugin:findings|states": ({ of }: { of: { what: string }[] }) =>
+    of.map(({ what }) => {
+      const pages = what.endsWith("acme-api/.env") ? [4] : what.endsWith("acme-api/.env.local") ? [6, 7, 8] : [];
+      return pages.length ? { now: "exposed", pages } : null;
+    }),
 };

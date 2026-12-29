@@ -21,12 +21,14 @@ import * as secrets from "../pages/secrets";
 import * as sessions from "../pages/sessions";
 import * as settings from "../pages/settings";
 
-// One of the pages below.
+// One of the pages below, or one thing on it: `findings/12`.
 export type PageId = string;
 
 /** What a page's folder exports from its `index.tsx`. */
 interface PageModule {
-  Page: ComponentType<{ go: (page: PageId) => void }>;
+  Page: ComponentType<{ go: (page: PageId) => void; item?: string }>;
+  /** The page of one thing, in place of the whole page and its title. Without it `Page` opens the thing itself. */
+  Item?: ComponentType<{ go: (page: PageId) => void; item: string }>;
   /** A hook: how many things wait on this page, shown beside its name. Undefined or 0: nothing. */
   useCount: () => number | undefined;
   /** What stands beside the page's title. */
@@ -48,7 +50,14 @@ export const PAGES: readonly PageEntry[] = [
   { id: "sessions", name: "Sessions", icon: Activity, Page: sessions.Page, useCount: sessions.useCount },
   { id: "agents", name: "Agents", icon: Bot, Page: agents.Page, useCount: agents.useCount },
   { id: "secrets", name: "Secrets", icon: KeyRound, Page: secrets.Page, useCount: secrets.useCount },
-  { id: "findings", name: "Findings", icon: Search, Page: findings.Page, useCount: findings.useCount },
+  {
+    id: "findings",
+    name: "Findings",
+    icon: Search,
+    Page: findings.Page,
+    Item: findings.Item,
+    useCount: findings.useCount,
+  },
   {
     id: "recordings",
     name: "Recordings",

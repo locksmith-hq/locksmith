@@ -31,7 +31,7 @@ use reqwest::header::{CONTENT_TYPE, HeaderValue};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-/// Transit ciphertext prefix (OpenBao kept Vault's).
+/// The prefix OpenBao puts on a transit ciphertext.
 const CT_PREFIX: &str = "vault:v";
 /// Largest response body read. Transit answers are well under 1 KiB.
 const MAX_RESPONSE: usize = 64 * 1024;

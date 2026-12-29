@@ -4,6 +4,7 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "../../app-mock";
 import { OfAgent, Page, recorded, useCount } from ".";
+import type { Others } from "./recordings-state";
 import { isMore, readNew, readOn as goOn, type Part } from "./recordings-conversations";
 import { withOlder } from "./recordings-model";
 import type { Here } from "./this-computer";
@@ -51,7 +52,7 @@ const cut = { ...complete, id: "rec_3", cut_at: "2026-12-26T11:30:00Z" };
 const running = { ...complete, id: "rec_4", ended: false };
 
 let features: string[];
-let recordings: Array<typeof complete>;
+let recordings: Array<typeof complete & { secret_others?: Others[] }>;
 /** Each recording's body, split into the pages the server would send; the default is one page. */
 let bodies: Record<string, string[]>;
 let listFails: boolean;
@@ -848,8 +849,8 @@ test("an opened recording starts with its secrets, the worst first, and each ope
   await userEvent.click(kinds[2]!);
   const list = within(within(box).getByRole("list", { name: "Blocked" }));
   const line = (name: RegExp) => list.getByRole("button", { name });
-  expect(line(/^\.env/)).toHaveTextContent(/^\.env8 timesStill exposed/);
-  expect(line(/^key\.pem/)).toHaveTextContent(/^key\.pemMoved to workspace/);
+  expect(line(/^\.env/)).toHaveTextContent(/^\.env~\/invoices8 timesStill exposed/);
+  expect(line(/^key\.pem/)).toHaveTextContent(/^key\.pem~\/invoicesMoved to workspace/);
   expect(list.queryByRole("button", { name: /^c\.key/ })).not.toBeInTheDocument();
   await userEvent.click(line(/^Show 2 more$/));
   expect(line(/^c\.key/)).toBeInTheDocument();
@@ -872,6 +873,84 @@ test("an opened recording starts with its secrets, the worst first, and each ope
   expect(box).toHaveTextContent("The recording does not say which command it was.");
   await userEvent.click(line(/^Show fewer$/));
   expect(list.queryByRole("button", { name: /^c\.key/ })).not.toBeInTheDocument();
+});
+
+test("what an app read that the agent installed has a line of its own, and files of one name say where they are", async () => {
+  const app = "/Applications/Shop.app/Contents/MacOS/shop-desktop";
+  const files = ["/home/dana/work/clients/acme/services/api/.env", "/home/dana/site/.env"];
+  recordings = [
+    {
+      ...complete,
+      id: "rec_o",
+      secret_reads: ["/home/dana/invoices/.env"],
+      secret_others: [{ by: "Shop", reads: files, tries: [], blocks: [] }],
+    },
+  ];
+  const s = 1e9;
+  const read = { do: "secret_read", linked: true, program: "shop-desktop" };
+  bodies = {
+    rec_o: [
+      jsonl([
+        { t: s, pid: 1, do: "recording", agent: "Codex", platform: "macos", version: "0" },
+        { t: 2 * s, pid: 1, do: "start", child: 5 },
+        { t: 2 * s, pid: 5, do: "args", args: ["cat", ".env"] },
+        { t: 2 * s, pid: 5, do: "secret_read", path: "/home/dana/invoices/.env", program: "cat" },
+        { t: 3 * s, pid: 9, do: "picked_up", linked: true, path: app, written_by: 5, program: app, followed: true },
+        ...files.map((path) => ({ t: 4 * s, pid: 9, ...read, path })),
+      ]),
+    ],
+  };
+  render(<Page go={() => {}} />);
+  const row = (await cards())[0]!;
+  expect(row).toHaveTextContent("Read .env");
+  expect(row).toHaveTextContent("Read by Shop");
+  const box = await screen.findByRole("region", { name: "Secrets" });
+  const kinds = within(box).getAllByRole("button");
+  expect(kinds.map((l) => l.textContent)).toEqual([
+    "1 secret read.env",
+    "2 secrets read by Shopwhich the agent installed",
+  ]);
+  await userEvent.click(kinds[1]!);
+  const list = within(within(box).getByRole("list", { name: "Read by Shop" }));
+  expect(list.getAllByRole("button").map((b) => b.textContent)).toEqual([".env…/acme/services/api", ".env~/site"]);
+});
+
+test("a secret that went to another program of this computer is no alarm, and its step still tells it", async () => {
+  recordings = [{ ...complete, id: "rec_n" }];
+  const s = 1e9;
+  const sent = (t: number, name: string) => ({
+    t: t * s,
+    pid: 5,
+    do: "content",
+    of: "sent",
+    name,
+    bytes: 9,
+    text: `to ${t}`,
+    holds: ["/p/.env"],
+  });
+  bodies = {
+    rec_n: [
+      jsonl([
+        { t: s, pid: 1, do: "recording", agent: "Codex", platform: "macos", version: "0" },
+        { t: 2 * s, pid: 1, do: "start", child: 5 },
+        { t: 2 * s, pid: 5, do: "args", args: ["cargo", "test"] },
+        sent(3, "127.0.0.1:4566"),
+        sent(4, "db.test:80 (::1)"),
+        // The name is what the program says. The address is not this computer's.
+        sent(5, "127.0.0.1:80 (192.0.2.1)"),
+      ]),
+    ],
+  };
+  render(<Page go={() => {}} />);
+  const box = await screen.findByRole("region", { name: "Secrets" });
+  expect(within(box).getAllByRole("button")).toHaveLength(1);
+  expect(box).toHaveTextContent("1 secret sent out.env to 127.0.0.1:80");
+  const timeline = screen.getByRole("list", { name: "What the agent did" });
+  await userEvent.click(within(timeline).getAllByRole("button")[0]!);
+  await userEvent.click(within(timeline).getByRole("button", { name: "Show every action" }));
+  expect(timeline).toHaveTextContent(
+    "127.0.0.1:4566, 9 bytes, with a secret from /p/.env, which stayed on this computer",
+  );
 });
 
 test("a recording without secrets has no such section", async () => {

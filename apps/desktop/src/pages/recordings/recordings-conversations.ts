@@ -12,6 +12,7 @@ import {
   type Loaded,
   type Story,
 } from "./recordings-model";
+import type { Others } from "./recordings-state";
 import { readBack, stepsOf, type Step } from "./recordings-steps";
 import type { Match } from "./recordings-search";
 
@@ -30,6 +31,8 @@ export interface Part {
   secret_tries: string[];
   secret_blocks: string[];
   secret_sent_to: string[];
+  /** What programs did with secrets that the agent installed and did not start. A server does not tell them apart. */
+  secret_others?: Others[];
   matches?: Match[];
 }
 
@@ -61,6 +64,13 @@ export function runsOf<P extends Part>(rows: P[], link: string): P[] {
 }
 
 const both = (a: string[], b: string[]) => [...new Set([...a, ...b])];
+/** Of each program one, with all it did. */
+const joined = (all: Others[]): Others[] =>
+  [...new Set(all.map((o) => o.by))].map((by) => {
+    const of = all.filter((o) => o.by === by);
+    const every = (key: "reads" | "tries" | "blocks") => [...new Set(of.flatMap((o) => o[key]))];
+    return { by, reads: every("reads"), tries: every("tries"), blocks: every("blocks") };
+  });
 const earlier = (a: string, b: string) => (Date.parse(b) < Date.parse(a) ? b : a);
 const later = (a: string, b: string) => (Date.parse(b) > Date.parse(a) ? b : a);
 
@@ -91,6 +101,9 @@ export function conversationsOf<P extends Part>(parts: P[]): Conversation<P>[] {
       secret_tries: both(had.secret_tries, p.secret_tries),
       secret_blocks: both(had.secret_blocks, p.secret_blocks),
       secret_sent_to: both(had.secret_sent_to, p.secret_sent_to),
+      ...((had.secret_others || p.secret_others) && {
+        secret_others: joined([...(had.secret_others ?? []), ...(p.secret_others ?? [])]),
+      }),
       ...(matches.length > 0 && { matches: matches.slice(0, 3) }),
     });
   }

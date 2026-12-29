@@ -25,6 +25,8 @@ export interface Deed {
   bytes?: number;
   /** The files whose secrets were in it: a secret left the computer. */
   secretsOf?: string[];
+  /** Those it came from, when it went to another program of this computer. */
+  passed?: string[];
   /** The file holds secrets, and the command read it, was refused, or was stopped by Locksmith. */
   secret?: "read" | "refused" | "blocked";
   times: number;
@@ -193,6 +195,11 @@ const place = (r: Row) => (r.host ? `${str(r.host)} (${str(r.to)})` : str(r.to))
 
 /** Programs of the same computer talking to each other, its own name server included, and connections to nowhere. */
 const near = (r: Row) => /^(unix:|address family |127\.0\.0\.\d+:53$)/.test(str(r.to));
+
+/** Whether what was sent stayed on this computer. The address says so: the name beside it is the program's own word. As
+ * `here` of the recorder's names.rs. */
+const here = (name: string) =>
+  /^(127\.\d+\.\d+\.\d+(:\d+)?|::1|\[::1\](:\d+)?)$/.test(/ \(([^()]*)\)$/.exec(name)?.[1] ?? name);
 
 type Said = Omit<Deed, "t" | "times">;
 
@@ -619,6 +626,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
       return;
     }
     if (d.secretsOf) same.secretsOf = [...new Set([...(same.secretsOf ?? []), ...d.secretsOf])];
+    if (d.passed) same.passed = [...new Set([...(same.passed ?? []), ...d.passed])];
     if (d.text !== undefined) same.text = d.text;
     if (d.bytes !== undefined) same.bytes = d.bytes;
     else if (same.verb === d.verb && d.text === undefined) same.times++;
@@ -733,7 +741,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
           what: str(r.name),
           bytes: num(r.bytes),
           ...(str(r.text) && { text: str(r.text) }),
-          ...(holds.length > 0 && { secretsOf: holds }),
+          ...(holds.length > 0 && (here(str(r.name)) ? { passed: holds } : { secretsOf: holds })),
         });
         break;
       }
@@ -865,6 +873,16 @@ const minor = (d: Deed) =>
   /[\\/]\.git([\\/](objects|refs|logs|index|cline)\b.*|[\\/](HEAD|ORIG_HEAD|FETCH_HEAD|COMMIT_EDITMSG)(\.lock)?)?$/.test(
     d.what,
   );
+
+/** What a user calls a program: an app by its name, anything else by its file. As `called` of `local.rs`. */
+export const calledBy = (path: string): string =>
+  /([^/]+)\.app(\/|$)/.exec(path)?.[1] ?? path.split(/[\\/]/).at(-1) ?? path;
+
+/** The program that the agent installed and did not start, when this is what it did. */
+export function otherOf(c: Command): string | undefined {
+  const other = [c, ...because(c)].find((x) => x.through);
+  return other && calledBy(other.through!);
+}
 
 /** Whether a command is the agent's housekeeping and did nothing that a person must see. */
 export const dull = (c: Command): boolean => !!c.upkeep && !c.through && c.deeds.every((d) => minor(d) && !telling(d));

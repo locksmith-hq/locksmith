@@ -32,6 +32,7 @@ import {
   Bot,
   Box,
   ChevronRight,
+  AppWindow,
   CircleAlert,
   Clock,
   FilePen,
@@ -482,6 +483,7 @@ function Actions({ deeds, programs }: { deeds: Deed[]; programs: string[] }) {
         d.bytes !== undefined && plural(d.bytes, "byte"),
         d.times > 1 && `${d.times} times`,
         d.secretsOf && `with a secret from ${d.secretsOf.join(" and ")}`,
+        d.passed && `with a secret from ${d.passed.join(" and ")}, which stayed on this computer`,
         d.secret && d.secret !== "blocked" && "holds secrets",
       ]
         .filter(Boolean)
@@ -654,7 +656,7 @@ function Detail({
   }, [only, none, older, got, loading, failed, load]);
   const secrets = useMemo(() => {
     const { secret_sent_to: sent, secret_reads: read, secret_tries: denied, secret_blocks: blocked } = recording;
-    return happenedIn({ sent, read, denied, blocked }, steps);
+    return happenedIn({ sent, read, denied, blocked }, steps, recording.secret_others);
   }, [recording, steps]);
   const figures = useMemo(() => count(story), [story]);
   const folder = useMemo(() => folderOf(steps), [steps]);
@@ -801,11 +803,11 @@ const Card = ({ r, strip, selected, onClick }: { r: Talk; strip: boolean; select
           <span className="text-xs text-muted-foreground @max-[235px]:sr-only">{clock(beganOf(r))}</span>
           <span className="flex items-center gap-2 font-sans text-xs">
             {secretsOf(r).map(({ kind, label, title, names }) => {
-              const Mark = kind === "unknown" ? KeyRound : MARK[kind];
+              const Mark = kind === "unknown" ? KeyRound : kind === "others" ? AppWindow : MARK[kind];
               return (
                 <span
                   key={kind}
-                  className={`inline-flex items-center gap-1 ${kind === "unknown" ? "text-(--warning-text)" : TONE[kind]}`}
+                  className={`inline-flex items-center gap-1 ${kind === "unknown" || kind === "others" ? "text-(--warning-text)" : TONE[kind]}`}
                   title={title}
                 >
                   <Mark className="size-3.5" aria-hidden="true" />
@@ -868,11 +870,12 @@ export function OfAgent({ agent, go }: { agent: { name: string; since?: number |
 
 const SEEN = "locksmith.recordings.seen";
 const SAW = "locksmith-recordings-seen";
+const othersOf = (r: Talk) => (r.secret_others ?? []).reduce((n, o) => n + o.reads.length + o.tries.length, 0);
 /** What a user must look at in a recording, or "" when that is nothing. What was blocked did no harm. More of it makes a
  * recording new again. */
 const wrong = (r: Talk) =>
-  r.changed_at || r.secret_reads.length || r.secret_tries.length
-    ? `${r.key} ${r.changed_at ? 1 : 0} ${r.secret_reads.length} ${r.secret_tries.length}`
+  r.changed_at || r.secret_reads.length || r.secret_tries.length || othersOf(r)
+    ? `${r.key} ${r.changed_at ? 1 : 0} ${r.secret_reads.length} ${r.secret_tries.length}${othersOf(r) ? ` ${othersOf(r)}` : ""}`
     : "";
 const seen = () => localStorage.getItem(SEEN) ?? "[]";
 /** Whatever is stored there, never an error. */
@@ -1090,7 +1093,9 @@ export function Page({ go }: { go: (page: string) => void }) {
       conversationsOf(all).filter(
         (r) =>
           !picks.secrets?.length ||
-          secretsOf(r).some((x) => x.kind !== "unknown" && picks.secrets!.includes(SECRETS[x.kind])),
+          secretsOf(r).some(
+            (x) => x.kind !== "unknown" && picks.secrets!.includes(SECRETS[x.kind === "others" ? "read" : x.kind]),
+          ),
       ),
     [all, picks.secrets],
   );

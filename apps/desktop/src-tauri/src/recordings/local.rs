@@ -29,7 +29,8 @@ const PAGE: u64 = 2_500_000;
 const BEGINNING: u64 = 64 << 10;
 const MOST_MATCHES: usize = 3;
 const MOST_WORDS: usize = 200;
-const MOST_SECRETS: usize = 50;
+/// More than one scan of a computer finds, so that the list and the opened recording say the same number.
+const MOST_SECRETS: usize = 2_000;
 const MOST_SENT: usize = 20;
 const MOST_NAMES: usize = 10_000;
 /// Conversations of one recording. What comes after so many stays with the last.
@@ -54,6 +55,7 @@ struct Recording<'a> {
     secret_tries: &'a [String],
     secret_blocks: &'a [String],
     secret_sent_to: Vec<&'a str>,
+    secret_others: &'a [Others],
     lines: u64,
     ended: bool,
     changed_at: Option<()>,
@@ -64,6 +66,16 @@ struct Recording<'a> {
     sites: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     matches: Vec<Match<'a>>,
+}
+
+/// What a program did with secrets that the agent installed and did not start: an app that was opened after it, or a
+/// script that a schedule runs. It is told apart, never left out, or an agent could hide what it reads that way.
+#[derive(Serialize, Debug, Default)]
+struct Others {
+    by: String,
+    reads: Vec<String>,
+    tries: Vec<String>,
+    blocks: Vec<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -116,6 +128,8 @@ struct Known {
     /// What it has of each conversation, and which of them the next lines are of.
     parts: Vec<Part>,
     now: usize,
+    /// The processes of programs that the agent installed and did not start, by the name of the program.
+    others: HashMap<u64, String>,
 }
 
 #[derive(Default)]
@@ -125,6 +139,7 @@ struct Part {
     reads: Vec<String>,
     tries: Vec<String>,
     blocks: Vec<String>,
+    others: Vec<Others>,
     deeds: Vec<Deed>,
     /// In nanoseconds since 1970.
     began: u64,
@@ -528,6 +543,30 @@ impl Known {
         }
     }
 
+    /// The name of the program, when it is one that the agent did not start.
+    fn other(&mut self, row: &Value) -> Option<String> {
+        if row["linked"] != true {
+            return None;
+        }
+        let pid = row["pid"].as_u64().unwrap_or_default();
+        match row["do"].as_str() {
+            Some("picked_up") => {
+                let name = called(row["path"].as_str().unwrap_or_default());
+                self.others.insert(pid, name);
+            }
+            Some("start") => {
+                if let (Some(name), Some(child)) =
+                    (self.others.get(&pid).cloned(), row["child"].as_u64())
+                {
+                    self.others.insert(child, name);
+                }
+            }
+            _ => {}
+        }
+        let unknown = || row["program"].as_str().unwrap_or("a program").to_owned();
+        Some(self.others.get(&pid).cloned().unwrap_or_else(unknown))
+    }
+
     fn row_of(&mut self, line: &str) {
         let part = self.part();
         for (name, times) in found(line) {
@@ -540,6 +579,8 @@ impl Known {
             return;
         };
         let text = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
+        let other = self.other(&row);
+        let part = self.part();
         match row["do"].as_str() {
             Some("recording") => {
                 (self.agent, self.folder, self.account) =
@@ -547,10 +588,26 @@ impl Known {
             }
             Some("secret_read") => {
                 let refused = row["refused"].as_bool().unwrap_or(false);
+                let agents = other.is_none();
+                let (reads, tries, blocks) = match other {
+                    None => (&mut part.reads, &mut part.tries, &mut part.blocks),
+                    Some(by) => {
+                        let at = part.others.iter().position(|o| o.by == by);
+                        let at = at.unwrap_or_else(|| {
+                            part.others.push(Others {
+                                by,
+                                ..Others::default()
+                            });
+                            part.others.len() - 1
+                        });
+                        let o = &mut part.others[at];
+                        (&mut o.reads, &mut o.tries, &mut o.blocks)
+                    }
+                };
                 let all = match (refused, text("by").is_empty()) {
-                    (false, _) => &mut part.reads,
-                    (true, true) => &mut part.tries,
-                    (true, false) => &mut part.blocks,
+                    (false, _) => reads,
+                    (true, true) => tries,
+                    (true, false) => blocks,
                 };
                 let path = text("path");
                 let outcome = match (refused, text("by").is_empty()) {
@@ -561,7 +618,8 @@ impl Known {
                 if all.len() < MOST_SECRETS && !all.contains(&path) {
                     all.push(path.clone());
                 }
-                if let Some(outcome) = outcome {
+                // Home tells what the agents did.
+                if let Some(outcome) = outcome.filter(|_| agents) {
                     part.deed(&row, outcome, path, vec![]);
                 }
             }
@@ -656,6 +714,7 @@ impl<'a> Of<'a> {
             secret_tries: &part.tries,
             secret_blocks: &part.blocks,
             secret_sent_to: part.of(SENT).take(MOST_SENT).collect(),
+            secret_others: &part.others,
             lines: known.lines,
             ended: known.ended,
             changed_at: None,
@@ -672,14 +731,23 @@ impl<'a> Of<'a> {
 /// Whether a line says something for the list or a search. Most of a recording is what files and connections held, and
 /// reading all of that as JSON would take seconds.
 fn telling(line: &str) -> bool {
-    let Some((_, rest)) = line.split_once("\"do\":\"") else {
+    let Some((head, rest)) = line.split_once("\"do\":\"") else {
         return false;
     };
     match rest.split('"').next().unwrap_or_default() {
         "content" => rest.contains("\"of\":\"sent\"") && rest.contains("\"holds\":["),
-        "read" | "saved" | "lookup" | "start" => false,
+        // Whose process it is matters only for a program that the agent did not start.
+        "start" => head.contains("\"linked\":true"),
+        "read" | "saved" | "lookup" => false,
         _ => true,
     }
+}
+
+/// What a user calls a program: an app by its name, anything else by its file. The window does the same (`calledBy`).
+fn called(path: &str) -> String {
+    let app = path.split('/').find_map(|p| p.strip_suffix(".app"));
+    let file = || path.rsplit('/').next().unwrap_or(path);
+    app.unwrap_or_else(file).to_owned()
 }
 
 fn time_of(line: &str) -> Option<u64> {
@@ -756,6 +824,7 @@ impl<'a> Wanted<'a> {
         };
         let any_secret = || {
             !(part.reads.is_empty() && part.tries.is_empty() && part.blocks.is_empty())
+                || !part.others.is_empty()
                 || part.of(SENT).next().is_some()
         };
         if !one_of(&self.agents, &r.agent)
@@ -951,6 +1020,61 @@ mod tests {
         assert_eq!(b["secret_reads"], json!(["/p/.env"]));
         // What a file held is not what the recorder says.
         assert_eq!(b["ended"], false);
+    }
+
+    #[test]
+    fn what_a_program_the_agent_installed_reads_is_told_apart_from_what_the_agent_reads() {
+        let f = Fake::new("others");
+        let linked = |pid: u64, mut row: Value| {
+            row["linked"] = json!(true);
+            let line = line(&row);
+            line.replacen("\"pid\":1", &format!("\"pid\":{pid},\"linked\":true"), 1)
+        };
+        let read =
+            |path: &str| json!({ "t": T, "do": "secret_read", "path": path, "program": "x" });
+        let app = "/Applications/Shop.app/Contents/MacOS/shop-desktop";
+        let picked = |path: &str| json!({ "t": T, "do": "picked_up", "path": path, "written_by": 1, "program": path, "followed": true });
+        let rows = [
+            line(&begun("Codex", "/p")),
+            line(&read("/p/.env")),
+            linked(7, picked(app)),
+            linked(7, read("/p/.env")),
+            linked(7, json!({ "t": T, "do": "start", "child": 8 })),
+            linked(8, read("/q/.env")),
+            linked(9, picked("/p/job.sh")),
+            linked(
+                9,
+                json!({ "t": T, "do": "secret_read", "path": "/etc/shadow", "program": "cat", "refused": true }),
+            ),
+        ];
+        std::fs::write(
+            f.folder.join(format!("{A}{END}")),
+            rows.map(|r| r + "\n").concat(),
+        )
+        .unwrap();
+        let all = &mut All::new();
+        let list = f.list(all, json!({ "secrets": "true" }));
+        assert_eq!(list[0]["secret_reads"], json!(["/p/.env"]));
+        assert_eq!(
+            list[0]["secret_others"],
+            json!([
+                { "by": "Shop", "reads": ["/p/.env", "/q/.env"], "tries": [], "blocks": [] },
+                { "by": "job.sh", "reads": [], "tries": ["/etc/shadow"], "blocks": [] },
+            ])
+        );
+        let home = recorded_at(&f.at(), all).unwrap().unwrap();
+        assert_eq!(home[0]["secrets"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn every_secret_is_listed_however_many_there_are() {
+        let f = Fake::new("many");
+        let rows: Vec<Value> = (0..600)
+            .map(|i| json!({ "t": T, "do": "secret_read", "path": format!("/p{i}/.env"), "program": "x" }))
+            .collect();
+        f.write(A, &rows);
+        let list = f.list(&mut All::new(), json!({}));
+        assert_eq!(list[0]["secret_reads"].as_array().unwrap().len(), 600);
     }
 
     #[test]

@@ -4,6 +4,7 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "../../app-mock";
 import { OfAgent, Page, recorded, useCount } from ".";
+import { clock } from "../../lib/clock";
 import type { Others } from "./recordings-state";
 import { isMore, readNew, readOn as goOn, type Part } from "./recordings-conversations";
 import { withOlder } from "./recordings-model";
@@ -35,6 +36,7 @@ const complete = {
   computer: "dev-laptop",
   folder: "/home/dana/invoices",
   lines: 5,
+  files: 1,
   ended: true,
   changed_at: null as string | null,
   cut_at: null as string | null,
@@ -52,7 +54,7 @@ const cut = { ...complete, id: "rec_3", cut_at: "2026-12-26T11:30:00Z" };
 const running = { ...complete, id: "rec_4", ended: false };
 
 let features: string[];
-let recordings: Array<typeof complete & { secret_others?: Others[] }>;
+let recordings: Array<typeof complete & { secret_others?: Others[]; calls?: number }>;
 /** Each recording's body, split into the pages the server would send; the default is one page. */
 let bodies: Record<string, string[]>;
 let listFails: boolean;
@@ -915,7 +917,7 @@ test("what an app read that the agent installed has a line of its own, and files
   expect(list.getAllByRole("button").map((b) => b.textContent)).toEqual([".env…/acme/services/api", ".env~/site"]);
 });
 
-test("a secret that went to another program of this computer is no alarm, and its step still tells it", async () => {
+test("a secret that went to a program of this computer is not told as one that was sent", async () => {
   recordings = [{ ...complete, id: "rec_n" }];
   const s = 1e9;
   const sent = (t: number, name: string) => ({
@@ -936,6 +938,7 @@ test("a secret that went to another program of this computer is no alarm, and it
         { t: 2 * s, pid: 5, do: "args", args: ["cargo", "test"] },
         sent(3, "127.0.0.1:4566"),
         sent(4, "db.test:80 (::1)"),
+        sent(6, "localhost:3000"),
         // The name is what the program says. The address is not this computer's.
         sent(5, "127.0.0.1:80 (192.0.2.1)"),
       ]),
@@ -948,8 +951,48 @@ test("a secret that went to another program of this computer is no alarm, and it
   const timeline = screen.getByRole("list", { name: "What the agent did" });
   await userEvent.click(within(timeline).getAllByRole("button")[0]!);
   await userEvent.click(within(timeline).getByRole("button", { name: "Show every action" }));
-  expect(timeline).toHaveTextContent(
-    "127.0.0.1:4566, 9 bytes, with a secret from /p/.env, which stayed on this computer",
+  expect(timeline).toHaveTextContent("Sent to 127.0.0.1:4566, 9 bytes");
+  expect(timeline).not.toHaveTextContent("127.0.0.1:4566, 9 bytes, with a secret");
+});
+
+test("an agent that was only opened is not in the list until it is asked for", async () => {
+  const opened = { ...complete, files: 0, calls: 0, last_at: "2026-12-26T10:00:04Z" };
+  recordings = [
+    { ...opened, id: "rec_a" },
+    { ...complete, id: "rec_b", calls: 3 },
+    // Each of these did something, or nobody counted.
+    { ...opened, id: "rec_c", files: 2 },
+    { ...opened, id: "rec_d", secret_reads: ["/p/.env"] },
+    { ...opened, id: "rec_e", calls: undefined },
+  ];
+  render(<Page go={() => {}} />);
+  expect(await cards()).toHaveLength(4);
+  await userEvent.click(screen.getByRole("button", { name: "Show 1 in which nothing was done" }));
+  expect(await cards()).toHaveLength(5);
+});
+
+test("a recording that went on in a new file has the time of its start, and a folder that waits for work is no project", async () => {
+  const talk = { conversation: { body: "one", count: 1 }, folder: "/private/tmp/claude/spare-1a2b" };
+  recordings = [
+    { ...complete, ...talk, id: "rec_b", began_at: "2026-12-26T12:59:58Z", last_at: "2026-12-26T13:30:00Z" },
+    { ...complete, id: "rec_m", began_at: "2026-12-26T11:00:00Z", last_at: "2026-12-26T11:10:00Z" },
+    { ...complete, ...talk, id: "rec_a", began_at: "2026-12-26T10:00:00Z", last_at: "2026-12-26T13:00:00Z" },
+  ];
+  render(<Page go={() => {}} />);
+  const items = await cards();
+  expect(items).toHaveLength(2);
+  expect(items[1]).toHaveTextContent("Codex");
+  expect(items[1]).toHaveTextContent("3h 30m");
+  expect(items[1]).not.toHaveTextContent("spare");
+  expect(items[1]).toHaveTextContent(clock(Date.parse("2026-12-26T10:00:00Z")));
+});
+
+test("what was not recorded is said on top", async () => {
+  recordings = [{ ...complete, id: "rec_g" }];
+  bodies = { rec_g: [`${step(1, "one")}\n` + jsonl([{ t: 2e9, pid: 1, do: "gap", lost: 1200 }])] };
+  render(<Page go={() => {}} />);
+  expect(await screen.findByRole("group", { name: "Summary" })).toHaveTextContent(
+    "1,200 actions not recorded: they came too fast",
   );
 });
 

@@ -33,6 +33,8 @@ export interface Part {
   secret_sent_to: string[];
   /** What programs did with secrets that the agent installed and did not start. A server does not tell them apart. */
   secret_others?: Others[];
+  /** What the user asked and which tools the agent called, together. A server does not count them. */
+  calls?: number;
   matches?: Match[];
 }
 
@@ -42,12 +44,27 @@ export type Conversation<P extends Part = Part> = P & {
   runs: P[];
   /** How long the runs took, in milliseconds: not the time between them. */
   worked: number;
+  /** When the agent was started last. One that runs for long has several recordings, each going on where one was full. */
+  started: number;
 };
 
 /** What names a row, in a link too. */
 export const partOf = (p: Part) => (p.conversation ? `${p.id}:${p.conversation.body}` : p.id);
 const keyOf = (p: Part) => (p.conversation ? `${p.computer_id}:${p.conversation.body}` : p.id);
-const lengthOf = (p: Part) => Date.parse(p.last_at) - Date.parse(p.began_at);
+/** Two recordings that are not further apart than this are of one run. */
+const GOES_ON = 60_000;
+
+/** From when to when the agent ran, the newest first. */
+function spansOf(runs: Part[]): { from: number; to: number }[] {
+  const all: { from: number; to: number }[] = [];
+  const times = runs.map((p) => ({ from: Date.parse(p.began_at), to: Date.parse(p.last_at) }));
+  for (const t of times.sort((a, b) => b.from - a.from)) {
+    const next = all.at(-1);
+    if (next && next.from - t.to <= GOES_ON) Object.assign(next, { from: t.from, to: Math.max(next.to, t.to) });
+    else all.push(t);
+  }
+  return all;
+}
 
 /** The recording and the conversation that a link names. */
 export function named(link: string): { id: string; conversation?: string } {
@@ -82,7 +99,7 @@ export function conversationsOf<P extends Part>(parts: P[]): Conversation<P>[] {
     const key = keyOf(p);
     const had = all.get(key);
     if (!had) {
-      all.set(key, { ...p, key, runs: [p], worked: lengthOf(p) });
+      all.set(key, { ...p, key, runs: [p], worked: 0, started: 0 });
       continue;
     }
     // Files and sites are counted over all runs already.
@@ -91,8 +108,8 @@ export function conversationsOf<P extends Part>(parts: P[]): Conversation<P>[] {
     );
     Object.assign(had, {
       runs: [...had.runs, p],
-      worked: had.worked + lengthOf(p),
       lines: had.lines + p.lines,
+      ...(had.calls !== undefined && p.calls !== undefined && { calls: had.calls + p.calls }),
       changed_at: had.changed_at ?? p.changed_at,
       cut_at: had.cut_at ?? p.cut_at,
       began_at: earlier(had.began_at, p.began_at),
@@ -107,8 +124,12 @@ export function conversationsOf<P extends Part>(parts: P[]): Conversation<P>[] {
       ...(matches.length > 0 && { matches: matches.slice(0, 3) }),
     });
   }
-  const began = (c: Conversation<P>) => Date.parse(c.runs[0]!.began_at);
-  return [...all.values()].sort((a, b) => began(b) - began(a));
+  for (const c of all.values()) {
+    const spans = spansOf(c.runs);
+    c.worked = spans.reduce((n, s) => n + s.to - s.from, 0);
+    c.started = spans[0]!.from;
+  }
+  return [...all.values()].sort((a, b) => b.started - a.started);
 }
 
 /** What of a run was done in one conversation: what its tool calls did, which say of which conversation they are, and the

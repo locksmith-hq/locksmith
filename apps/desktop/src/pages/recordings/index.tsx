@@ -94,7 +94,7 @@ import {
   type Looking,
 } from "./recordings-search";
 import { filesChanged, folderOf, type Effect, type Step } from "./recordings-steps";
-import { SECRETS, STATUS, secretsOf, stateOf, type State } from "./recordings-state";
+import { SECRETS, STATUS, isIdle, secretsOf, stateOf, type State } from "./recordings-state";
 import { MARK, Secrets, TONE, happenedIn } from "./secrets";
 import { Split, useSplit } from "./split";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
@@ -130,6 +130,8 @@ interface Recording extends Part {
   computer: string;
   /** The folder the agent was started in; empty when the recorder did not say. */
   folder: string;
+  /** How many files it changed. */
+  files: number;
   /** Whether its last line arrived; false while the agent still runs or the recorder was stopped. */
   ended: boolean;
 }
@@ -483,7 +485,6 @@ function Actions({ deeds, programs }: { deeds: Deed[]; programs: string[] }) {
         d.bytes !== undefined && plural(d.bytes, "byte"),
         d.times > 1 && `${d.times} times`,
         d.secretsOf && `with a secret from ${d.secretsOf.join(" and ")}`,
-        d.passed && `with a secret from ${d.passed.join(" and ")}, which stayed on this computer`,
         d.secret && d.secret !== "blocked" && "holds secrets",
       ]
         .filter(Boolean)
@@ -702,6 +703,11 @@ function Detail({
             {story.since && <span>Since {clock(story.since * 1000)}</span>}
             <Fact icon={Terminal}>{plural(steps.filter((s) => s.kind === "run").length, "command")}</Fact>
             {files > 0 && <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>}
+            {story.lost > 0 && (
+              <Fact icon={CircleAlert} tone="warning">
+                {plural(story.lost, "action")} not recorded: they came too fast
+              </Fact>
+            )}
             {figures.places > 0 && <Fact icon={Globe}>{plural(figures.places, "site")} reached</Fact>}
           </p>
         )}
@@ -763,14 +769,14 @@ function dayOf(ms: number, now = new Date()): string {
   return date(ms);
 }
 
-/** When its newest run began: where it is in the list goes by that. */
-const beganOf = (r: Talk) => Date.parse(r.runs[0]!.began_at);
+/** When it was started last: where it is in the list goes by that. */
+const beganOf = (r: Talk) => r.started;
 
 /** What needs a word in a narrow list. */
 const SHORT: Partial<Record<State, string>> = { stopped: "Interrupted" };
 /** One line for what it was and one for who did it. What it did is on the right, once it is open. `strip`: only its icon. */
 const Card = ({ r, strip, selected, onClick }: { r: Talk; strip: boolean; selected: boolean; onClick: () => void }) => {
-  const project = r.folder ? nameOf(r.folder) : "";
+  const project = projectOf(r);
   const took = span(r.worked / 1000);
   const state = stateOf(r);
   const match = r.matches?.[0];
@@ -1087,7 +1093,7 @@ export function Page({ go }: { go: (page: string) => void }) {
   const query = useMemo(() => ({ words, picks }), [words, picks]);
   const { data: all, known, error, again, fresh, more, loading, failed, loadMore } = useRecordings(query);
   // The server tells which have to do with secrets, not what became of them.
-  const data = useMemo(
+  const found = useMemo(
     () =>
       all &&
       conversationsOf(all).filter(
@@ -1101,6 +1107,13 @@ export function Page({ go }: { go: (page: string) => void }) {
   );
   const [most, setMost] = useState(CARDS);
   useEffect(() => setMost(CARDS), [query]);
+  // An agent that was only opened has nothing to tell. A search still finds it.
+  const [idle, setIdle] = useState(false);
+  const idles = useMemo(() => (askedIn(query) ? [] : (found ?? []).filter(isIdle)), [found, query]);
+  const data = useMemo(
+    () => (idle || idles.length === found?.length ? found : found?.filter((r) => !idles.includes(r))),
+    [found, idle, idles],
+  );
   const split = useSplit();
   const fill = useFill();
   const [picked, setPicked] = useState<string>();
@@ -1226,14 +1239,25 @@ export function Page({ go }: { go: (page: string) => void }) {
             </section>
           ))}
           {older}
+          {idles.length > 0 && data !== found && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto justify-start p-0 text-xs whitespace-normal"
+              onClick={() => setIdle(true)}
+            >
+              Show {idles.length} in which nothing was done
+            </Button>
+          )}
         </Side>
         <Split {...split} />
         <section className="flex min-h-0 min-w-0 flex-col pl-1" aria-label={`${open.agent} on ${open.computer}`}>
           <div className="mb-3 flex min-h-9 items-center gap-3">
             <div className="min-w-0 flex-1">
-              <h2 className="m-0 truncate text-lg font-semibold">{open.folder ? nameOf(open.folder) : open.agent}</h2>
+              <h2 className="m-0 truncate text-lg font-semibold">{projectOf(open) || open.agent}</h2>
               <p className="m-0 truncate text-sm text-muted-foreground">
-                {open.folder ? `${open.agent} in ${home(open.folder)} on ` : "on "}
+                {projectOf(open) ? `${open.agent} in ${home(open.folder)} on ` : "on "}
                 {open.computer}
               </p>
             </div>

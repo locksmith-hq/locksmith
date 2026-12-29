@@ -48,6 +48,10 @@ export function stateOf(r: Of, now = Date.now() / 1000): State {
   return now * 1000 - Date.parse(r.last_at) < QUIET ? "recording" : "cut";
 }
 
+/** A short start and nothing else: no question, no tool, no file, no secret. */
+export const isIdle = (r: Of & { calls?: number; files: number; worked: number }) =>
+  r.calls === 0 && r.files === 0 && r.worked < 60_000 && stateOf(r) !== "recording" && secretsOf(r).length === 0;
+
 export const STATUS: Record<State, { label: string; variant: "default" | "destructive" | "secondary" | "outline" }> = {
   changed: { label: "Tampered", variant: "destructive" },
   stopped: { label: "Recording interrupted", variant: "destructive" },

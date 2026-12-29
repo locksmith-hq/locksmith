@@ -37,12 +37,17 @@ interface Found {
 export const didOf = (labels: string[] = []): Did[] =>
   (Object.keys(ACTIONS) as Did[]).filter((k) => labels.includes(ACTIONS[k]));
 
-/** The project of a recording: the last part of the folder its agent was started in. */
-export const projectOf = (r: Pick<Found, "folder">) =>
-  r.folder
+/** Claude Code starts one ahead of time in a folder of its own, which says nothing of the work. */
+const SPARE = /^spare-[\w-]+$/;
+
+/** The project of a recording: the last part of the folder its agent was started in. Empty when that is none. */
+export const projectOf = (r: Pick<Found, "folder">) => {
+  const name = r.folder
     .replace(/[\\/]+$/, "")
     .split(/[\\/]/)
     .at(-1)!;
+  return SPARE.test(name) ? "" : name;
+};
 
 /** "github.com, 2 times" */
 export const timesOf = (n: number) => (n === 1 ? "once" : `${n.toLocaleString("en-US")} times`);

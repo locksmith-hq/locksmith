@@ -95,7 +95,7 @@ fn names(row: &Value) -> Vec<(&'static str, String)> {
 }
 
 /// Whether the other side is this computer. Its address says so: the name beside that is the program's own word.
-fn here(name: &str) -> bool {
+pub fn here(name: &str) -> bool {
     let address = name
         .rsplit_once(" (")
         .map_or(name, |(_, a)| a.trim_end_matches(')'));
@@ -103,6 +103,9 @@ fn here(name: &str) -> bool {
         return true;
     }
     let ip = address.split(':').next().unwrap_or_default();
+    if ip.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
     ip.parse::<std::net::Ipv4Addr>()
         .is_ok_and(|ip| ip.is_loopback())
 }
@@ -218,6 +221,7 @@ mod tests {
         };
         for near in [
             "127.0.0.1:4566",
+            "localhost:3000",
             "localhost:80 (127.0.0.1)",
             "a.test (127.0.0.2:443)",
             "[::1]:80",
@@ -225,9 +229,9 @@ mod tests {
         ] {
             assert!(!sent(near), "{near}");
         }
-        // A name alone proves nothing, and neither does one that looks like an address of this computer.
+        // The address is what counts, whatever the program calls the other side.
         for far in [
-            "localhost",
+            "localhost:80 (192.0.2.1)",
             "127.0.0.1:80 (192.0.2.1)",
             "127.0.0.1.evil.test:443",
             "[2001:db8::1]:443",

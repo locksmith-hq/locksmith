@@ -25,10 +25,12 @@ export interface Deed {
   bytes?: number;
   /** The files whose secrets were in it: a secret left the computer. */
   secretsOf?: string[];
-  /** Those it came from, when it went to another program of this computer. */
-  passed?: string[];
   /** The file holds secrets, and the command read it, was refused, or was stopped by Locksmith. */
   secret?: "read" | "refused" | "blocked";
+  /** A shell read it by itself. */
+  shell?: boolean;
+  /** Shells of the agent read it each time they start, whatever they run. */
+  startup?: boolean;
   times: number;
   /** A file the agent keeps for itself, which no tool call asked for. */
   own?: boolean;
@@ -199,7 +201,7 @@ const near = (r: Row) => /^(unix:|address family |127\.0\.0\.\d+:53$)/.test(str(
 /** Whether what was sent stayed on this computer. The address says so: the name beside it is the program's own word. As
  * `here` of the recorder's names.rs. */
 const here = (name: string) =>
-  /^(127\.\d+\.\d+\.\d+(:\d+)?|::1|\[::1\](:\d+)?)$/.test(/ \(([^()]*)\)$/.exec(name)?.[1] ?? name);
+  /^((localhost|127\.\d+\.\d+\.\d+)(:\d+)?|::1|\[::1\](:\d+)?)$/i.test(/ \(([^()]*)\)$/.exec(name)?.[1] ?? name);
 
 type Said = Omit<Deed, "t" | "times">;
 
@@ -305,7 +307,8 @@ const SHELLS_OWN =
 /** What Claude Code's guard writes while it checks a command: its own view of the project's Git, mostly. */
 const GUARDS_OWN = /\/\.claude\/rm-guard\/\w+\/(git-view\.\w+(\/|$)|words$)/;
 
-const HOOK = /locksmith-agent-audit(\.exe)?"? hook /;
+// Older recorders took the first word for a secret on some computers.
+const HOOK = /(?:locksmith|\[REDACTED\])-agent-audit(\.exe)?"? hook /;
 /** The other hook of ours, which asks whether the agent may do something. */
 const SMITH = /(^|[\s/\\])smith(\.exe)?"? hook [\w-]+ \w+$/;
 /** Some agents only take a script as their hook, which then calls ours. */
@@ -541,6 +544,24 @@ function under(story: Story, calls: Call[], hooks: Set<Command>) {
   story.commands = [...story.commands.filter((c) => !gone.has(c)), ...added].sort((a, b) => a.t - b.t);
 }
 
+/** Commands whose shell read the same file, from which on it is the shell's own and not the command's. */
+const EVERY_TIME = 3;
+/** Marks the secrets that a shell reads as it starts: the user's profile loads them, and no command asked for them. */
+function startups(story: Story): void {
+  const by = new Map<string, Map<Command, Deed[]>>();
+  for (const c of story.commands) {
+    if (c.agent || c.through) continue;
+    for (const d of c.deeds) {
+      const name = d.what.split(/[\\/]/).at(-1)!;
+      if (d.secret !== "read" || !d.shell || [c, ...because(c)].some((x) => !x.agent && x.text.includes(name)))
+        continue;
+      const of = by.get(d.what) ?? new Map<Command, Deed[]>();
+      by.set(d.what, of.set(c, [...(of.get(c) ?? []), d]));
+    }
+  }
+  for (const of of by.values()) if (of.size >= EVERY_TIME) for (const d of [...of.values()].flat()) d.startup = true;
+}
+
 /** What an agent was asked, from the words it was started with: the first sentence that belongs to no other option. */
 function request(args: string[]): string | undefined {
   return args.find(
@@ -626,7 +647,6 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
       return;
     }
     if (d.secretsOf) same.secretsOf = [...new Set([...(same.secretsOf ?? []), ...d.secretsOf])];
-    if (d.passed) same.passed = [...new Set([...(same.passed ?? []), ...d.passed])];
     if (d.text !== undefined) same.text = d.text;
     if (d.bytes !== undefined) same.bytes = d.bytes;
     else if (same.verb === d.verb && d.text === undefined) same.times++;
@@ -741,7 +761,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
           what: str(r.name),
           bytes: num(r.bytes),
           ...(str(r.text) && { text: str(r.text) }),
-          ...(holds.length > 0 && (here(str(r.name)) ? { passed: holds } : { secretsOf: holds })),
+          ...(holds.length > 0 && !here(str(r.name)) && { secretsOf: holds }),
         });
         break;
       }
@@ -757,8 +777,9 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
         }
         // The line of the read itself came first, unless it was too fast to be written down.
         const read = [...c.deeds].reverse().find((d) => d.verb === "Read" && d.what === what);
-        if (read) read.secret = "read";
-        else add(c, r.t, { kind: "read", verb: "Read", what, secret: "read" });
+        const shell = SHELL.test(str(r.program)) && { shell: true };
+        if (read) Object.assign(read, { secret: "read", ...shell });
+        else add(c, r.t, { kind: "read", verb: "Read", what, secret: "read", ...shell });
         break;
       }
       default: {
@@ -773,6 +794,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
     }
   }
   under(story, calls, hooks);
+  startups(story);
   if (since > 0) {
     // A secret that was read or left is told whenever it was.
     const kept = (d: Deed) => d.t >= since || telling(d);

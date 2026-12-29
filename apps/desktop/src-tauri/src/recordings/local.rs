@@ -56,6 +56,7 @@ struct Recording<'a> {
     secret_blocks: &'a [String],
     secret_sent_to: Vec<&'a str>,
     secret_others: &'a [Others],
+    calls: u64,
     lines: u64,
     ended: bool,
     changed_at: Option<()>,
@@ -140,6 +141,8 @@ struct Part {
     tries: Vec<String>,
     blocks: Vec<String>,
     others: Vec<Others>,
+    /// What the user asked and which tools the agent called.
+    calls: u64,
     deeds: Vec<Deed>,
     /// In nanoseconds since 1970.
     began: u64,
@@ -501,7 +504,8 @@ impl Known {
             }
             let part = self.part();
             if let Some(t) = time_of(&line) {
-                if part.began == 0 {
+                // A recording that goes on in a new file begins with what the recorder had not written yet.
+                if part.began == 0 || t < part.began {
                     part.began = t;
                 }
                 part.last = part.last.max(t);
@@ -634,6 +638,7 @@ impl Known {
                     }
                 }
             }
+            Some("call" | "prompt") => part.calls += 1,
             Some("summary") => self.ended = true,
             _ => {}
         }
@@ -715,6 +720,7 @@ impl<'a> Of<'a> {
             secret_blocks: &part.blocks,
             secret_sent_to: part.of(SENT).take(MOST_SENT).collect(),
             secret_others: &part.others,
+            calls: part.calls,
             lines: known.lines,
             ended: known.ended,
             changed_at: None,

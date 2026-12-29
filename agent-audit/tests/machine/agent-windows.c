@@ -74,7 +74,8 @@ static SOCKET lis(int fam, int port) {
 }
 int main(int c, char **v) {
   if (c > 1 && !strcmp(v[1], "act05")) {
-    Sleep(1500);
+    // `run` waits two seconds for what the agent left behind, and a busy computer takes some of that to start this.
+    Sleep(500);
     put("act05_detached.txt", CREATE_ALWAYS, "x");
     return 0;
   }

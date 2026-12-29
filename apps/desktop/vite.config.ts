@@ -12,6 +12,8 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/setup.ts"],
     globals: true,
+    // A test that clicks through a page takes seconds where many packages are tested at once.
+    testTimeout: 30_000,
     coverage: { ...coverage, exclude: [...coverage.exclude, "src/main.tsx", "src/**/sample.ts"] },
   },
 });

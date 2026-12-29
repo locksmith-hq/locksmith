@@ -110,3 +110,31 @@ test("a filter that matches nothing says so, and an unrecorded session explains 
   await user.click((await screen.findAllByRole("checkbox"))[0]!);
   expect(await screen.findByText("No action matches")).toBeInTheDocument();
 });
+
+test("each action shows how it ended and which secret it used, and a refused one stands out", async () => {
+  vi.spyOn(live, "isLive").mockReturnValue(true);
+  vi.spyOn(live.remote, "session").mockResolvedValue({ ...seed.sessions[0]!, id: "ses_2" });
+  const secret = `secret:${seed.secrets[0]!.id}`;
+  const actions = [
+    action(9, { secret }),
+    action(8, {
+      kind: "ssh.login.denied",
+      outcome: "denied",
+      status: 403,
+      reason: "no_grant",
+      host: "db.example.com",
+      port: 22,
+    }),
+    action(7, { kind: "relay.attempt", outcome: "pending" }),
+    action(6, { kind: "agent.refused", outcome: "denied" }),
+    action(5, { kind: "credential.issued" }),
+  ];
+  vi.spyOn(live.remote, "sessionActions").mockResolvedValue({ actions, next: null });
+  open("ses_2", []);
+  const lines = within(await screen.findByRole("list", { name: "What the agent did" })).getAllByRole("listitem");
+  expect(lines.map((l) => l.dataset.tone)).toEqual([undefined, "danger", "warning", "danger", undefined]);
+  expect(within(lines[0]!).getByText(seed.secrets[0]!.name)).toBeInTheDocument();
+  expect(lines[1]).toHaveTextContent("SSH login to db.example.com:22");
+  expect(lines[1]).toHaveTextContent("Denied (403): No grant");
+  expect(lines[2]).toHaveTextContent("Sent, no answer recorded");
+});

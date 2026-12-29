@@ -51,7 +51,7 @@ test("lists the live sessions first and shows what the first one did, with the s
   const lines = within(actions).getAllByRole("listitem");
   expect(lines).toHaveLength(5);
   expect(lines[0]).toHaveTextContent("POST api.stripe.com");
-  expect(lines[0]).toHaveTextContent("Waits for approval, with STRIPE_SECRET_KEY");
+  expect(lines[0]).toHaveTextContent("Waits for approvalSTRIPE_SECRET_KEY");
   expect(lines[4]).toHaveTextContent("AWS credentials in eu-west-1");
   expect(lines[4]).toHaveTextContent("Denied: No grant");
   expect(asked).toContain("GET /v1/audit/events?session=se_1&limit=200");

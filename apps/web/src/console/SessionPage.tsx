@@ -5,7 +5,8 @@
 import { shortWhen } from "./time";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Ban, CircleCheck, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
+import { cn } from "cn";
 import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -56,16 +57,56 @@ const secretRef = (s: Session) => (name: string) => {
 
 const agentHref = (name: string) => `#/access/agents/${encodeURIComponent(name)}`;
 
-/** The ledger entry behind one action, as stored: ids, codes and the chain digest. */
-function LedgerEntry({ a, session }: { a: Action; session: string }) {
+/** The icon of an action, from the area of its ledger code: `git.push` is Git. */
+const KIND_OF: Record<string, string> = { relay: "http", git: "git", aws: "aws", gcp: "aws", db: "db", mcp: "mcp" };
+function iconOf(code: string): ReactNode {
+  const area = code.split(".")[0]!;
+  if (area === "ssh") return <Terminal />;
+  if (area === "agent") return <Ban />;
+  return <KindIcon kind={KIND_OF[area]} />;
+}
+
+/** How an action ended, as an icon before the words. */
+const RESULT_ICON = { ok: CircleCheck, wait: Clock, bad: CircleX } as const;
+
+/** What an action came to and used, on one line, with its ledger entry as stored (ids, codes, the chain digest). */
+function ActionDetail({ a, session }: { a: Action; session: string }) {
   const [open, setOpen] = useState(false);
+  const tone = toneOf(a);
+  const Result = RESULT_ICON[tone === "danger" ? "bad" : tone === "warning" ? "wait" : "ok"];
+  const secret = a.secret ? refName(a.secret) : null;
+  const cut = secret ? secret.lastIndexOf("/") : -1;
+  const { approvedBy } = approverOf(a.attrs);
+  const notes = [approvedBy && `approved by ${refName(approvedBy)}`, ...extraOf(a)].filter(Boolean).join(" · ");
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger asChild>
-        <Button variant="link" size="sm" type="button" className="h-auto p-0 text-xs">
-          {open ? "Hide ledger entry" : `Ledger entry #${a.seq}`}
-        </Button>
-      </CollapsibleTrigger>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span
+          className={cn(
+            "inline-flex items-center gap-1.5",
+            tone === "danger" && "text-(--destructive-text)",
+            tone === "warning" && "text-(--warning-text)",
+          )}
+        >
+          <Result aria-hidden className={cn("size-3.5 shrink-0", !tone && "text-(--live-text)")} />
+          {resultOf(a)}
+        </span>
+        {secret && (
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <KeyRound aria-hidden className="size-3.5 shrink-0" />
+            <span className="wrap-anywhere">
+              <span className="font-medium text-foreground">{secret.slice(cut + 1)}</span>
+              {cut > 0 && ` in ${secret.slice(0, cut).replaceAll("/", " / ")}`}
+            </span>
+          </span>
+        )}
+        {notes && <span>{notes}</span>}
+        <CollapsibleTrigger asChild>
+          <Button variant="link" size="sm" type="button" className="ml-auto h-auto p-0 text-xs">
+            {open ? "Hide ledger entry" : `Ledger entry #${a.seq}`}
+          </Button>
+        </CollapsibleTrigger>
+      </div>
       <CollapsibleContent>
         <Facts
           className="mt-2"
@@ -92,23 +133,16 @@ function LedgerEntry({ a, session }: { a: Action; session: string }) {
   );
 }
 
-/** One timeline item for an action. */
+/** One timeline item for an action: the icon of what it was, and red or amber when it did not go through. */
 function item(a: Action, session: string) {
-  const secret = a.secret ? refName(a.secret) : null;
-  const { approvedBy } = approverOf(a.attrs);
-  const detail = [resultOf(a), secret, approvedBy && `approved by ${refName(approvedBy)}`, ...extraOf(a)]
-    .filter(Boolean)
-    .join(" · ");
+  const tone = toneOf(a);
   return {
+    key: a.id,
+    icon: iconOf(a.kind),
     title: titleOf(a),
     when: when(a.at),
-    ...(toneOf(a) ? { tone: toneOf(a) } : {}),
-    children: (
-      <div className="grid gap-1">
-        <span>{detail}</span>
-        <LedgerEntry a={a} session={session} />
-      </div>
-    ),
+    ...(tone && { tone }),
+    children: <ActionDetail a={a} session={session} />,
   };
 }
 

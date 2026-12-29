@@ -7,6 +7,8 @@ type AuditEvent = components["schemas"]["AuditEvent"];
 export interface Action {
   id: string;
   at: string;
+  /** What it was, from the first word of its code: `git` for `git.push`. */
+  area: string;
   title: string;
   result: string;
   /** The name of the secret it used, when the user may see it. */
@@ -73,6 +75,7 @@ export function actionsOf(events: readonly AuditEvent[], secrets: ReadonlyMap<st
       return {
         id: e.id,
         at: e.at,
+        area: e.kind.split(".")[0]!,
         title: title(e),
         result: result(e),
         ...(secret && { secret }),

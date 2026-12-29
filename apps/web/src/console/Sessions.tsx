@@ -9,7 +9,6 @@ import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Facts } from "@locksmith-hq/ui/facts";
 import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
-import { LeaseTimer } from "@locksmith-hq/ui/lease-timer";
 import { LiveDot } from "@locksmith-hq/ui/live-dot";
 import { SessionCard } from "@locksmith-hq/ui/session-card";
 import { AgentLogo, agentLabel, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
@@ -34,20 +33,8 @@ export const KIND: Record<string, string> = {
   mcp: "Agent MCP",
 };
 
-/** How an agent authenticated for a session, in words. */
-export const CREDENTIAL: Record<string, string> = {
-  secret: "Agent secret",
-  oauth: "OAuth",
-  workload: "Workload identity",
-  platform: "Agent platform",
-  public_key: "Public key",
-};
-
 /** The kinds of use a session made, in words. */
 const kindsOf = (s: Session): string[] => (s.kinds ?? (s.kind ? [s.kind] : [])).map((k) => KIND[k] ?? k);
-
-/** A token lives 15 minutes (`ls_agent_token::DEFAULT_TTL`). */
-const TOKEN_MS = 15 * 60_000;
 
 /** The clock today, the date and clock for another day, in the zone the viewer chose. */
 const clock = (ts: number) => shortWhen(ts);
@@ -112,7 +99,15 @@ function matches(r: Row, q: string, f: FilterValue): boolean {
   const uses = kindsOf(r.s);
   if (f.use?.length && !(uses.length ? uses : ["Sample"]).some((u) => f.use!.includes(u))) return false;
   if (!q) return true;
-  const hay = [r.s.agent, r.s.id, r.product, r.uses, ...r.s.secrets, r.agent?.profile?.person?.email ?? ""]
+  const hay = [
+    r.s.agent,
+    r.s.id,
+    r.s.conversation ?? "",
+    r.product,
+    r.uses,
+    ...r.s.secrets,
+    r.agent?.profile?.person?.email ?? "",
+  ]
     .join(" ")
     .toLowerCase();
   return hay.includes(q.toLowerCase());
@@ -143,27 +138,26 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
 
   const rows = useMemo(() => db.sessions.map((s) => rowOf(s, db.agents, !!project)), [db.sessions, db.agents, project]);
   const empty = rows.length === 0;
-  const live = rows.filter((r) => r.open).sort((a, b) => a.s.expires - b.s.expires);
+  const live = rows.filter((r) => r.open).sort((a, b) => b.s.lastSeen - a.s.lastSeen);
   const held = live.filter((r) => !r.live).length;
   const working = [
     ...new Map(
       live.filter((r) => r.live).map((r) => [r.s.agent, { name: r.s.agent, logo: r.logo ?? undefined }]),
     ).values(),
   ];
-  const latest = live.filter((r) => r.live && r.s.lastSeen).sort((a, b) => b.s.lastSeen! - a.s.lastSeen!)[0];
-  const ended = rows.filter((r) => !r.open).sort((a, b) => (b.s.endedAt ?? b.s.expires) - (a.s.endedAt ?? a.s.expires));
+  const latest = live.find((r) => r.live);
+  const ended = rows.filter((r) => !r.open).sort((a, b) => sessionEnd(b.s) - sessionEnd(a.s));
   const shownLive = live.filter((r) => matches(r, q, filters));
   const shownEnded = ended.filter((r) => matches(r, q, filters));
   const shown = [...shownLive, ...shownEnded];
   const selected = shown.find((r) => r.s.id === picked) ?? shown[0];
 
-  // An agent that signs in again and again has several live sessions: the list shows its newest, and the rest on a click.
+  // An agent with several live conversations: the list shows its latest, and the rest on a click.
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const byAgent = (list: Row[]) => {
     const by = new Map<string, Row[]>();
-    for (const r of [...list].sort((a, b) => b.s.expires - a.s.expires))
-      by.set(r.s.agent, [...(by.get(r.s.agent) ?? []), r]);
-    return [...by.values()].sort((a, b) => a[0]!.s.expires - b[0]!.s.expires) as [Row, ...Row[]][];
+    for (const r of list) by.set(r.s.agent, [...(by.get(r.s.agent) ?? []), r]);
+    return [...by.values()] as [Row, ...Row[]][];
   };
   const options = (f: (r: Row) => string) => [...new Set(rows.map(f))].sort();
   const card = (r: Row) => (
@@ -179,13 +173,13 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
         state={r.live ? "live" : r.s.state === "revoked" ? "revoked" : "expired"}
         aside={
           r.live ? (
-            <span className="inline-flex items-center gap-1.5 text-muted-foreground" title="Token expires in">
-              <LeaseTimer expiresAt={r.s.expires * 1000} total={TOKEN_MS} label={`${r.s.agent} token`} />
+            <span className="text-muted-foreground" title="Last call">
+              {ago(r.s.lastSeen)}
             </span>
           ) : r.s.state === "blocked" ? (
             "Blocked"
           ) : (
-            `${capital(r.s.state)} ${clock(r.s.endedAt ?? r.s.expires)}`
+            `${capital(r.s.state)} ${clock(sessionEnd(r.s))}`
           )
         }
         selected={selected?.s.id === r.s.id}
@@ -275,7 +269,7 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
         <LiveStrip
           className="mb-5"
           agents={working}
-          last={latest && `${latest.s.agent} made a call ${ago(latest.s.lastSeen ?? null)}`}
+          last={latest && `${latest.s.agent} made a call ${ago(latest.s.lastSeen)}`}
           paused={db.paused}
           onPausedChange={(paused) => (paused ? setAsking("pause") : db.resume())}
         />
@@ -362,6 +356,9 @@ export function Sessions({ db: whole }: { db: SessionsDb }) {
   );
 }
 
+/** When a session that is over ended. */
+export const sessionEnd = (s: Session) => s.endedAt ?? s.lastSeen;
+
 /** "revoked" -> "Revoked", for a session state shown as a value. */
 export const capital = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 
@@ -393,16 +390,9 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
   add("Features", p?.mcp?.capabilities.length ? <span className="mono">{p.mcp.capabilities.join(", ")}</span> : null);
   add("Uses", s.project ? `${s.secrets.join(", ")} in ${s.project} / ${s.env}` : r.uses);
   add("Started", `${clock(s.started)}, ${ago(s.started)}`);
-  add("Last call", s.lastSeen ? ago(s.lastSeen) : null);
+  add("Last call", ago(s.lastSeen));
   add("Calls", s.calls !== undefined ? s.calls.toLocaleString() : null);
-  add(
-    r.live ? "Token expires" : r.open ? "Agent" : "Ended",
-    r.live
-      ? clock(s.expires)
-      : s.state === "blocked"
-        ? "Blocked for now"
-        : `${capital(s.state)} ${clock(s.endedAt ?? s.expires)}`,
-  );
+  if (!r.live) add(r.open ? "Blocked" : "Ended", r.open ? "For now" : `${capital(s.state)} ${clock(sessionEnd(s))}`);
   add("Address", s.ip && <span className="mono">{s.ip}</span>);
   add("User-Agent", s.userAgent && <span className="mono wrap-anywhere">{s.userAgent}</span>);
   add(
@@ -417,6 +407,7 @@ function Detail({ r, onRevoke }: { r: Row; onRevoke: () => void }) {
           .join(" · ")
       : null,
   );
+  add("Conversation", s.conversation && <span className="mono wrap-anywhere">{s.conversation}</span>);
   add("Session", <span className="mono">{s.id}</span>);
 
   return (

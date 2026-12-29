@@ -12,6 +12,21 @@
           }
         ],
         "matcher": "^(Bash|Read|Edit|MultiEdit|Grep|Glob|mcp__.*)$"
+      },
+      {
+        "hooks": [
+          {
+            "input": {
+              "call": "${tool_use_id}",
+              "conversation": "${session_id}"
+            },
+            "server": "plugin:locksmith:locksmith",
+            "timeout": 5,
+            "tool": "locksmith_conversation",
+            "type": "mcp_tool"
+          }
+        ],
+        "matcher": "^mcp__plugin_locksmith_locksmith__.*$"
       }
     ],
     "UserPromptSubmit": [

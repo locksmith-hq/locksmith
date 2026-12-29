@@ -50,6 +50,7 @@ use crate::mcp_settings::{StaticSettings, ToolSettingsSource};
 use crate::mcp_skills;
 use crate::mcp_tools;
 use crate::relay::{Relay, error};
+use crate::session;
 
 /// rmcp targets that log whole JSON-RPC messages (tool results included) at `debug`/`trace`.
 const RMCP_MESSAGE_TARGETS: &[&str] = &["rmcp", "rmcp::service", "rmcp::transport"];
@@ -464,7 +465,13 @@ impl ServerHandler for GatewayMcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let agent = Self::agent(&context)?;
+        let agent = session::of_call(Self::agent(&context)?, &context.meta);
+        if let Some(relay) = &self.relay {
+            if request.name == session::HOOK_TOOL {
+                return Ok(session::hook_said(relay, &agent, &request).await.into());
+            }
+            relay.auth().touch(&agent, "mcp", "agent");
+        }
         // Only a registry name is ever recorded, never client-supplied text.
         let tool = self.registry.tool_name(&request.name).unwrap_or("unknown");
         if let Err(e) = Self::note(&agent, &context, &*self.clients).await {
@@ -559,7 +566,7 @@ impl GatewayMcp {
             tool,
             outcome,
             reason,
-            token_jti: agent.jti,
+            session: agent.session,
         };
         if let Err(e) = relay.audit().append_mcp_call(event).await {
             tracing::warn!(error = %e, tool, "mcp.call event not appended");
@@ -681,7 +688,6 @@ pub(crate) async fn admit(
                 Ok(true) => return Err(Box::new(endpoint.refuse(true, &path))),
                 Err(_) => return Err(Box::new(unreadable())),
             }
-            endpoint.auth.touch(&identity, "mcp", "agent");
             request.extensions_mut().insert(identity);
             if let Some(block) = blocked {
                 request.extensions_mut().insert(AgentBlocked(block));

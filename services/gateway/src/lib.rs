@@ -62,6 +62,7 @@ pub mod reseal;
 pub mod scan_match;
 pub mod seal_versions;
 pub mod server;
+pub mod session;
 pub mod share_rewrap;
 pub mod short_lived;
 pub mod short_lived_redis;

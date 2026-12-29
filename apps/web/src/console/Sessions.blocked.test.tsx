@@ -11,7 +11,7 @@ const held: Session = {
   env: "",
   secrets: [],
   started: now - 60,
-  expires: now + 600,
+  lastSeen: now - 30,
   state: "blocked",
 };
 

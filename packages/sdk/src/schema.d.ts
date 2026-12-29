@@ -84,11 +84,31 @@ export interface paths {
         };
         /**
          * Read the org's agent pause flag, revoked token ids and blocked agents (gateway only)
-         * @description The gateway reads this (cached for at most its grant TTL, failing closed when unreadable) and refuses every agent while `agents_paused` is set, every token whose `jti` is listed and every token of a listed blocked agent, before any grant lookup or decrypt. Ids only.
+         * @description The gateway reads this (cached for at most its grant TTL, failing closed when unreadable) and refuses every agent while `agents_paused` is set, every token whose `jti` is listed or that was made before `revoked_before` and every token of a listed blocked agent, before any grant lookup or decrypt. Ids only.
          */
         get: operations["get_internal_agent_access"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/v1/agent-conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say which conversation an agent's next call is of (gateway only)
+         * @description The agent's hook tells the gateway, over the agent's own connection, before the call is made. The call comes with its id alone and is found by it for an hour. Opens the conversation's session when there is none. Nothing for an agent that does not exist in the org. An id with anything but letters, digits and `-_.:` is a `400`.
+         */
+        post: operations["name_agent_conversation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -106,7 +126,7 @@ export interface paths {
         put?: never;
         /**
          * Report the agent sessions the gateway saw (gateway only)
-         * @description Lands each use on the session of its token (found by its current or previous token id; a token with no session gets one) and moves its `last_seen_at` on. The kind and slug are noted in the session's `used` list (at most 16). A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.
+         * @description Lands each use on the session of its conversation, or on one of its token alone when the call did not say its conversation, opens it when there is none, and moves its `last_seen_at` on. The kind and slug are noted in the session's `used` list (at most 16). A revoked session stays revoked. Also counts `calls` and keeps the last `ip` (only an IP address) and `user_agent` on the session and on the agent's profile. A session of an agent that does not exist in the org is skipped. At most 200 items; a kind or slug that is not a lowercase label is a `400`. Never a token.
          */
         post: operations["report_agent_sessions"];
         delete?: never;
@@ -5749,6 +5769,12 @@ export interface components {
              *     blocked them.
              */
             removed_agents: string[];
+            /**
+             * Format: date-time
+             * @description When every session was revoked at once, if that was within the last hour: the gateway refuses every token made
+             *     before it, also one that no call came with yet and that is therefore in no session.
+             */
+            revoked_before?: string | null;
             /** @description Token ids whose sessions were revoked within the last hour; the gateway refuses them. */
             revoked_jtis: string[];
         };
@@ -5974,8 +6000,8 @@ export interface components {
             items: components["schemas"]["AgentScopeGrant"][];
         };
         /**
-         * @description One agent session: one connection, from the sign-in or token that opened it through every refresh. Live, or ended
-         *     in the last day.
+         * @description One agent session: one conversation of the agent, however often it signed in or started again. Live, or ended in the
+         *     last day.
          */
         AgentSession: {
             agent_id: string;
@@ -5991,20 +6017,15 @@ export interface components {
              */
             calls: number;
             /**
-             * @description How the agent proved who it is for this connection: `secret`, `oauth`, `workload`, `platform` or
-             *     `public_key`. `null` for a session the gateway saw before its token was recorded.
+             * @description The agent's own id of the conversation, the same as in its recordings. `null` when the agent did not say it:
+             *     then this is what it did with one token.
              */
-            credential_kind: string | null;
+            conversation: string | null;
             /**
              * Format: date-time
-             * @description When it was revoked, or when its token expired; `null` while live.
+             * @description When it was revoked, or last used when it is not live any more; `null` while live.
              */
             ended_at: string | null;
-            /**
-             * Format: date-time
-             * @description When the session's newest token expires; a refresh moves it on.
-             */
-            expires_at: string;
             /** @description The session's public id (`se_` and 14 characters). */
             id: string;
             /**
@@ -7516,6 +7537,10 @@ export interface components {
         HeldRelay: {
             /** Format: uuid */
             agent_id: string;
+            /** @description The agent's id of the call, when the call said that alone. */
+            call_id?: string | null;
+            /** @description The agent's own id of the conversation, when the call said it. */
+            conversation?: string | null;
             /**
              * @description The agent's idempotency key; the payload's hash and the key's id when it sent none, so the same call made
              *     with another key is another approval.
@@ -9037,6 +9062,23 @@ export interface components {
             /** @description Where the agent uses the token. Absent when this install names no gateway. */
             gateway_url?: string | null;
         };
+        /** @description What an agent's hook says right before a call. */
+        NamedCall: {
+            /**
+             * Format: uuid
+             * @description The verified token's `sub`.
+             */
+            agent_id: string;
+            /** @description The agent's id of the call that comes next. */
+            call_id: string;
+            /** @description The agent's own id of the conversation. */
+            conversation: string;
+            /**
+             * Format: uuid
+             * @description The verified token's `jti`.
+             */
+            token_jti: string;
+        };
         NewAccessGrant: {
             /** @description Also write new versions (default: see it and let their agents use it). */
             can_write?: boolean;
@@ -9141,7 +9183,7 @@ export interface components {
             reason: components["schemas"]["AgentRefusalReason"];
             /**
              * Format: uuid
-             * @description The verified agent token's `jti`, so the event is tagged with the session it belongs to
+             * @description The verified agent token's `jti`, so the event is tagged with the revoked session it is refused for
              *     (`session_id`). Never stored: the ledger gets the session's id only.
              */
             token_jti?: string | null;
@@ -9419,12 +9461,16 @@ export interface components {
              * @description The agent whose verified token made the call (the event's actor).
              */
             agent_id: string;
+            /** @description The agent's id of the call, when the call said that alone. */
+            call_id?: string | null;
+            /** @description The agent's own id of the conversation, when the call said it. */
+            conversation?: string | null;
             outcome: components["schemas"]["McpCallOutcome"];
             reason?: components["schemas"]["McpCallReason"] | null;
             /**
              * Format: uuid
-             * @description The verified agent token's `jti`, so the event is tagged with the session it belongs to
-             *     (`session_id`). Never stored: the ledger gets the session's id only.
+             * @description The verified agent token's `jti`. This and the two below say which session the event is
+             *     tagged with (`session_id`). The ledger gets the session's id only.
              */
             token_jti?: string | null;
             /**
@@ -9511,6 +9557,10 @@ export interface components {
              *     phase `call`.
              */
             attempt_id?: string | null;
+            /** @description The agent's id of the call, when the call said that alone. */
+            call_id?: string | null;
+            /** @description The agent's own id of the conversation, when the call said it. */
+            conversation?: string | null;
             decision: components["schemas"]["McpUpstreamDecision"];
             input?: components["schemas"]["McpInputDetail"] | null;
             outcome: components["schemas"]["McpUpstreamOutcome"];
@@ -9523,8 +9573,8 @@ export interface components {
             rule_id?: string | null;
             /**
              * Format: uuid
-             * @description The verified agent token's `jti`, so the event is tagged with the session it belongs to
-             *     (`session_id`). Never stored: the ledger gets the session's id only.
+             * @description The verified agent token's `jti`. This and the two below say which session the event is
+             *     tagged with (`session_id`). The ledger gets the session's id only.
              */
             token_jti?: string | null;
             /**
@@ -9622,6 +9672,10 @@ export interface components {
              * @description Bytes relayed upstream to client (`db.session.closed` only).
              */
             bytes_out?: number | null;
+            /** @description The agent's id of the call, when the call said that alone. */
+            call_id?: string | null;
+            /** @description The agent's own id of the conversation, when the call said it. */
+            conversation?: string | null;
             /**
              * Format: uuid
              * @description The id of the short-lived credential (`credential.issued` only; never the credential).
@@ -9672,8 +9726,8 @@ export interface components {
             status?: number | null;
             /**
              * Format: uuid
-             * @description The verified agent token's `jti`, so the event is tagged with the session it belongs to
-             *     (`session_id`). Never stored: the ledger gets the session's id only.
+             * @description The verified agent token's `jti`. This and the two below say which session the event is
+             *     tagged with (`session_id`). The ledger gets the session's id only.
              */
             token_jti?: string | null;
             /** Format: int32 */
@@ -11117,11 +11171,15 @@ export interface components {
              * @description The verified token's `sub`.
              */
             agent_id: string;
+            /** @description The agent's id of the call, when the call said that alone. */
+            call_id?: string | null;
             /**
              * Format: int32
              * @description Calls counted since the last report (0 from a gateway that does not count).
              */
             calls?: number;
+            /** @description The agent's own id of the conversation, when the call said it. */
+            conversation?: string | null;
             /** @description The caller's address as the gateway saw it; dropped unless it is an IP address. */
             ip?: string | null;
             /** @description What the session is for: `http`, `git`, `aws`, `pg` or `mcp`. */
@@ -11742,7 +11800,7 @@ export interface components {
             items: components["schemas"]["ReportedSession"][];
         };
         /** @enum {string} */
-        SessionState: "live" | "expired" | "revoked";
+        SessionState: "live" | "ended" | "revoked";
         /** @description One thing a session used. */
         SessionUsed: {
             /** @description `http`, `git`, `aws`, `pg` or `mcp`. */
@@ -12492,6 +12550,94 @@ export interface operations {
             };
             /** @description Not found (including another org's secret) */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    name_agent_conversation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NamedCall"];
+            };
+        };
+        responses: {
+            /** @description Noted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };

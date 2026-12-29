@@ -453,7 +453,7 @@ mod tests {
         for x in wire.told(9, Some(7)) {
             assert!(!x.received || !unfinished(&x.data));
             assert_eq!(x.host, "api.test");
-            all.extend(calls.take(x.t, &x.data));
+            all.extend(calls.take(x.t, x.of, &x.data));
         }
         let names: Vec<_> = all
             .iter()

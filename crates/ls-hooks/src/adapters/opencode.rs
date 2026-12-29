@@ -1,4 +1,4 @@
-//! OpenCode: the generated plugin's `tool.execute.before` hook pipes `{"tool", "args"}` (V1 API,
+//! OpenCode: the generated plugin's `tool.execute.before` hook pipes `{"tool", "sessionID", "args"}` (V1 API,
 //! https://opencode.ai/v1/docs/plugins/) to `smith hook opencode tool.execute.before` and throws
 //! on a non-zero exit. `bash` (`command`), `read`, `edit` and `write` (`filePath`), `grep`
 //! (`pattern`, `path`, `include`) and `apply_patch` (`patchText`, offered to GPT models) are

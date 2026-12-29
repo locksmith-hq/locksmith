@@ -12,7 +12,7 @@ const session = (agent: string, started: number, state: Session["state"] = "acti
   env: "prod",
   secrets: [],
   started,
-  expires: started + 900,
+  lastSeen: started,
   state,
 });
 const secret = (project: string, updated: number, lastUsed: number | null, grants: Secret["grants"] = []): Secret => ({
@@ -37,7 +37,7 @@ const input: DashboardInput = {
   ],
   agents: [{ name: "a", block: null } as Agent, { name: "b", block: { until: null } } as Agent],
   members: [member("Owner", now - h), member("Member", now - 3 * d), member("Member", now - 60)],
-  sessions: [session("a", now - 60), session("a", now - 2 * h, "expired"), session("b", now - 30 * d, "revoked")],
+  sessions: [session("a", now - 60), session("a", now - 2 * h, "ended"), session("b", now - 30 * d, "revoked")],
   secrets: [
     secret("api", now - 2 * d, now - h, [
       { agent: "a", expires: now + 2 * h },

@@ -10,8 +10,9 @@
 import type { ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
 
-/** What was recorded of one run of an agent on this computer. Times are milliseconds since 1970. */
+/** What was recorded of an agent on this computer. Times are milliseconds since 1970. */
 export interface Recorded {
+  /** The conversation, which several can be of. */
   id: string;
   /** The agent's name, as the Agents page has it. */
   agent: string;

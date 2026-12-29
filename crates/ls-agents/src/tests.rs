@@ -130,6 +130,7 @@ fn an_older_claude_code_hook_is_brought_up_to_date() {
     let new = merge_hooks(Agent::ClaudeCode, None).unwrap();
     assert!(new.contains("mcp__") && new.contains("\"onFailure\": \"block\""));
     let mut old: Value = serde_json::from_str(&new).unwrap();
+    old["hooks"]["PreToolUse"].as_array_mut().unwrap().pop();
     for e in ["PreToolUse", "UserPromptSubmit"] {
         old["hooks"][e][0] = (Agent::ClaudeCode.spec().hooks.older.unwrap())(&old["hooks"][e][0]);
     }
@@ -139,9 +140,12 @@ fn an_older_claude_code_hook_is_brought_up_to_date() {
     // One the user changed stays theirs.
     let theirs = old.replace("\"timeout\":10", "\"timeout\":30");
     assert_ne!(theirs, old);
+    let kept: Value =
+        serde_json::from_str(&merge_hooks(Agent::ClaudeCode, Some(&theirs)).unwrap()).unwrap();
+    let theirs: Value = serde_json::from_str(&theirs).unwrap();
     assert_eq!(
-        merge_hooks(Agent::ClaudeCode, Some(&theirs)).unwrap(),
-        theirs
+        kept["hooks"]["PreToolUse"][0],
+        theirs["hooks"]["PreToolUse"][0]
     );
 }
 
@@ -458,6 +462,10 @@ fn check(path: &str, want: String) {
 #[test]
 fn integrations_match_generated() {
     let mut plugin = hooks_json(Agent::ClaudeCode);
+    // Claude Code calls a plugin's own server by the plugin's name and the server's.
+    let names_calls = Agent::ClaudeCode.spec().hooks.names_calls.unwrap();
+    let before_a_tool = plugin["hooks"]["PreToolUse"].as_array_mut().unwrap();
+    before_a_tool.push(names_calls("plugin:locksmith:locksmith"));
     plugin["description"] = "Locksmith guardrails: block secret reads and env dumps".into();
     let pretty = |v: &Value| serde_json::to_string_pretty(v).unwrap() + "\n";
     check("claude-code/hooks/hooks.json", pretty(&plugin));

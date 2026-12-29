@@ -112,7 +112,7 @@ fn held(agent: &AgentIdentity, binding: &GcpBinding, account: &str, duration: u3
     let sha256 = crate::approvals::digest(b"locksmith.gcp-credentials.v1", parts);
     HeldAction {
         agent_id: agent.agent_id,
-        token_jti: agent.jti,
+        session: agent.session,
         secret_id: binding.secret_id,
         rule_sha256: crate::approvals::limit_sha256("cloud", Effect::Approve),
         payload_sha256: sha256.clone(),
@@ -148,7 +148,7 @@ impl Call<'_> {
         CloudEvent {
             kind,
             agent_id: self.agent.agent_id,
-            token_jti: self.agent.jti,
+            session: self.agent.session,
             secret_id: self.binding.secret_id,
             cloud: Cloud::Gcp,
             duration_secs: self.duration,

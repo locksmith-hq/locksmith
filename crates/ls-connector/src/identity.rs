@@ -277,6 +277,7 @@ impl Identities {
             expires_at: now_unix() + answer.expires_in,
             control_plane_url: server,
             gateway_url: parse_endpoint(&gateway)?,
+            conversation: crate::started_in(),
         };
         Ok((state, answer.expires_in))
     }

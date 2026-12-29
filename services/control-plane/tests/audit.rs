@@ -1861,8 +1861,8 @@ async fn gateway_records_agent_mcp_clients_and_reads_the_revoked_ones() {
     assert_eq!(no_token.status, StatusCode::UNAUTHORIZED);
 }
 
-/// T8 tasks 2.1 and 2.2: the gateway reports sessions (one per token, whatever it is used for, opened once, then
-/// heartbeaten; a revoked one is never revived) and reads the org's pause flag and revoked token ids, org-scoped,
+/// T8 tasks 2.1 and 2.2: the gateway reports sessions (one per token while no call says its conversation,
+/// opened once, then heartbeaten; a revoked one is never revived) and reads the org's pause flag and revoked token ids, org-scoped,
 /// service token only, never echoing a token.
 #[tokio::test]
 async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
@@ -1913,7 +1913,7 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
         async move {
             let mut c = pg.admin().await;
             let n: Vec<(Uuid, Vec<String>, bool)> = sqlx_core::query_as::query_as(
-                "SELECT token_jti, used, revoked_at IS NOT NULL FROM agent_sessions \
+                "SELECT own_token, used, revoked_at IS NOT NULL FROM agent_sessions \
                  WHERE org_id = $1 ORDER BY started_at",
             )
             .bind(org)
@@ -1966,7 +1966,7 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(
         r.body,
-        json!({"agents_paused": false, "revoked_jtis": [], "blocked_agents": [], "removed_agents": [], "holds": []})
+        json!({"agents_paused": false, "revoked_jtis": [], "revoked_before": null, "blocked_agents": [], "removed_agents": [], "holds": []})
     );
 
     // A revoked session is listed by its jti and stays revoked across heartbeats; a pause shows.
@@ -2014,7 +2014,7 @@ async fn gateway_reports_agent_sessions_and_reads_pause_and_revoked_tokens() {
     let r = access(b).await;
     assert_eq!(
         r.body,
-        json!({"agents_paused": false, "revoked_jtis": [], "blocked_agents": [], "removed_agents": [], "holds": []})
+        json!({"agents_paused": false, "revoked_jtis": [], "revoked_before": null, "blocked_agents": [], "removed_agents": [], "holds": []})
     );
 }
 
@@ -2134,7 +2134,7 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
 
     // The relay attempt comes before any heartbeat: it opens the session.
     let first = id(&post(EVENTS, with_jti(attempt(agent, secret), jti)).await);
-    // The heartbeat for the same token, kind and slug lands on that row.
+    // The heartbeat for the same token lands on that row.
     let r = post(
         "/internal/v1/agent-sessions",
         json!({"items": [{"agent_id": agent, "token_jti": jti, "kind": "http", "slug": secret, "calls": 1}]}),
@@ -2150,8 +2150,7 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
         }),
     )
     .await);
-    // The same token on the agent MCP endpoint is the same connection, so the same session; another token is
-    // another.
+    // The same token on the agent MCP endpoint is the same session; another token is another.
     let mcp = id(&post(
         "/internal/v1/mcp/agent-calls",
         json!({"agent_id": agent, "tool": "list_my_keys", "outcome": "ok", "token_jti": jti}),
@@ -2160,7 +2159,7 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
     let other = id(&post(EVENTS, with_jti(attempt(agent, secret), other_jti)).await);
     // No jti (an older gateway, or a short-lived credential): nothing is tagged or opened.
     let bare = id(&post(EVENTS, attempt(agent, secret)).await);
-    // A refusal names the token's latest session and opens none.
+    // A refusal before the call was read says nothing about a live session.
     let refused = id(&post(
         "/internal/v1/audit/agent-refusals",
         json!({"agent_id": agent, "reason": "agents_paused", "token_jti": other_jti}),
@@ -2170,7 +2169,7 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
     let sessions: Vec<(Uuid, Uuid, Vec<String>, i64)> = {
         let mut c = f.pg.admin().await;
         sqlx_core::query_as::query_as(
-            "SELECT id, token_jti, used, calls FROM agent_sessions WHERE org_id = $1 \
+            "SELECT id, own_token, used, calls FROM agent_sessions WHERE org_id = $1 \
              ORDER BY started_at, id",
         )
         .bind(a)
@@ -2206,7 +2205,7 @@ async fn gateway_events_are_tagged_with_their_session_and_listed_by_it() {
     assert_eq!(tagged(outcome).await, Some(http));
     assert_eq!(tagged(mcp).await, Some(mcp_session));
     assert_eq!(tagged(other).await, Some(other_session));
-    assert_eq!(tagged(refused).await, Some(other_session));
+    assert_eq!(tagged(refused).await, None);
     assert_eq!(tagged(bare).await, None);
     assert_intact(&f.records(a).await);
 

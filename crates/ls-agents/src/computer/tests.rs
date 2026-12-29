@@ -204,12 +204,13 @@ fn an_old_or_doubled_entry_becomes_one_current_entry() {
     lab.set_up(Agent::ClaudeCode);
     let v = lab.json(".claude/settings.json");
     let groups = v["hooks"]["PreToolUse"].as_array().unwrap();
-    assert_eq!(groups.len(), 2, "{v:#}");
+    assert_eq!(groups.len(), 3, "{v:#}");
     assert_eq!(
         groups[0]["hooks"],
         json!([{"type": "command", "command": "mine"}])
     );
     assert!(groups[1].to_string().contains("Tom"));
+    assert_eq!(groups[2]["hooks"][0]["tool"], "locksmith_conversation");
 }
 
 #[test]

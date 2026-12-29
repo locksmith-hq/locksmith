@@ -109,6 +109,16 @@ fn when(event: &str) -> Option<When> {
     }
 }
 
+/// What agents call the id of a conversation when they call a hook.
+const SESSION: [&str; 6] = [
+    "session_id",
+    "sessionId",
+    "sessionID",
+    "conversation_id",
+    "taskId",
+    "trajectory_id",
+];
+
 /// The rows of one hook call. Input that is not understood gives a row that says so, never an error: a recorder must
 /// not stop an agent.
 pub fn read(agent: &str, event: &str, input: &str) -> Vec<Act> {
@@ -116,17 +126,14 @@ pub fn read(agent: &str, event: &str, input: &str) -> Vec<Act> {
         return vec![];
     };
     let v: Value = serde_json::from_str(input).unwrap_or(Value::Null);
-    let session = text(
-        &v,
-        &[
-            "session_id",
-            "sessionId",
-            "sessionID",
-            "conversation_id",
-            "taskId",
-            "trajectory_id",
-        ],
-    );
+    // Cline gives each agent of a conversation an id of its own (`taskId`), and beside it that of the conversation, which
+    // its session file has too.
+    let root = text(&v["sessionContext"], &["rootSessionId"]);
+    let session = if root.is_empty() {
+        text(&v, &SESSION)
+    } else {
+        root
+    };
     let (agent, id) = (
         agent.to_owned(),
         text(
@@ -423,7 +430,7 @@ mod tests {
             (
                 "cline",
                 "PreToolUse",
-                r#"{"taskId":"s","tool_call":{"id":"1","name":"run_commands","input":{"commands":["make"]}}}"#,
+                r#"{"taskId":"conv_1","sessionContext":{"rootSessionId":"s"},"tool_call":{"id":"1","name":"run_commands","input":{"commands":["make"]}}}"#,
                 "s",
             ),
             (

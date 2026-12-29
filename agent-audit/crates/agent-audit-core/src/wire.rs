@@ -48,6 +48,8 @@ pub struct Told {
     pub root: u32,
     pub pid: u32,
     pub ppid: u32,
+    /// The connection and which of the requests that share it: an answer has those of its question.
+    pub of: (u64, u32),
     pub received: bool,
     pub name: String,
     pub size: u64,
@@ -61,6 +63,7 @@ pub struct Told {
 }
 
 struct Flow {
+    stream: u32,
     p: Piece,
     last: u64,
     sealed: bool,
@@ -282,6 +285,7 @@ impl Wire {
         for part in parts {
             let key = (p.pid, p.conn, p.received, part.stream);
             let f = self.flows.entry(key).or_insert_with(|| Flow {
+                stream: part.stream,
                 p: Piece {
                     size: 0,
                     data: vec![],
@@ -384,6 +388,7 @@ impl Wire {
             root: f.p.root,
             pid,
             ppid: f.p.ppid,
+            of: (f.p.conn, f.stream),
             received: f.p.received,
             size: f.p.size,
             to: f.p.to,

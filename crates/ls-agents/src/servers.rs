@@ -113,10 +113,10 @@ pub fn merge_mcp(a: Agent, existing: Option<&str>) -> Result<String, String> {
     }
     let path = under.map_or(key.to_owned(), |u| format!("{u}.{key}"));
     let servers = object_in(holder, key, &path)?;
-    if servers.contains_key("locksmith") {
+    if servers.contains_key(SERVER) {
         return Ok(existing.map_or_else(String::new, str::to_string));
     }
-    servers.insert("locksmith".into(), shape.entry(MCP_COMMAND, &[]));
+    servers.insert(SERVER.into(), shape.entry(MCP_COMMAND, &[]));
     pretty(&root)
 }
 
@@ -261,6 +261,8 @@ fn credential_like(field: &str) -> bool {
             .any(|s| f == *s || f.ends_with(&format!("-{s}")))
 }
 
+/// The name of our own server in every agent's settings.
+pub(crate) const SERVER: &str = "locksmith";
 /// Server name of the remote Hub MCP entry (the stdio entry is `locksmith`).
 pub const HUB_SERVER: &str = "locksmith-hub";
 /// The Hub's documented pre-registered public OAuth client (PKCE, no secret).

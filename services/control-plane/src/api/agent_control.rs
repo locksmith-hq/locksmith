@@ -44,10 +44,10 @@ const MAX_BLOCK: Duration = Duration::days(366);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum SessionState {
-    /// Unrevoked, and its 15-minute token may still be valid.
+    /// Unrevoked, and used in the last 15 minutes: as long as a token lives.
     Live,
-    /// Its token's lifetime has passed.
-    Expired,
+    /// Not used for longer. It is live again when the agent goes on with the conversation.
+    Ended,
     Revoked,
 }
 
@@ -60,20 +60,20 @@ pub struct SessionUsed {
     pub slug: String,
 }
 
-/// One agent session: one connection, from the sign-in or token that opened it through every refresh. Live, or ended
-/// in the last day.
+/// One agent session: one conversation of the agent, however often it signed in or started again. Live, or ended in the
+/// last day.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AgentSession {
     /// The session's public id (`se_` and 14 characters).
     pub id: String,
     pub agent_id: Uuid,
     pub agent_name: String,
+    /// The agent's own id of the conversation, the same as in its recordings. `null` when the agent did not say it:
+    /// then this is what it did with one token.
+    #[schema(required = true)]
+    pub conversation: Option<String>,
     /// What it used so far, in the order first used: at most 16. The session's actions are its audit events.
     pub used: Vec<SessionUsed>,
-    /// How the agent proved who it is for this connection: `secret`, `oauth`, `workload`, `platform` or
-    /// `public_key`. `null` for a session the gateway saw before its token was recorded.
-    #[schema(required = true)]
-    pub credential_kind: Option<String>,
     pub state: SessionState,
     /// It is live, but its agent (or its person's agents) is blocked for now: the gateway refuses it until the block
     /// ends.
@@ -84,11 +84,7 @@ pub struct AgentSession {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub last_seen_at: OffsetDateTime,
-    /// When the session's newest token expires; a refresh moves it on.
-    #[serde(with = "time::serde::rfc3339")]
-    #[schema(value_type = String, format = DateTime)]
-    pub expires_at: OffsetDateTime,
-    /// When it was revoked, or when its token expired; `null` while live.
+    /// When it was revoked, or last used when it is not live any more; `null` while live.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub ended_at: Option<OffsetDateTime>,
@@ -191,14 +187,13 @@ async fn read_sessions(
                                      'unknown') \
                        ELSE split_part(u, ':', 2) END \
                        FROM unnest(s.used) WITH ORDINALITY AS x(u, n) ORDER BY n) AS used, \
-                     cr.kind AS credential_kind, s.started_at, s.expires_at, \
+                     s.conversation, s.started_at, \
                      s.last_seen_at, s.revoked_at, s.calls, s.ip, s.user_agent, \
-                     s.expires_at > now() AS live, ",
+                     s.last_seen_at > now() - interval '15 minutes' AS live, ",
                     super::agent_reach::agent_blocked!(),
                     " AS blocked \
                      FROM agent_sessions s \
                      JOIN agents a ON a.org_id = s.org_id AND a.id = s.agent_id \
-                     LEFT JOIN agent_credentials cr ON cr.org_id = s.org_id AND cr.id = s.credential_id \
                      WHERE ($4::text IS NULL AND s.last_seen_at > now() - make_interval(secs => $1) \
                             OR s.public_id = $4) \
                        AND ($3::text[] IS NULL OR 'agent:' || s.agent_id = ANY($3)) \
@@ -217,14 +212,14 @@ async fn read_sessions(
                 rows.iter()
                     .map(|r| {
                         let started_at = utc(r, "started_at")?;
-                        let expires_at = utc(r, "expires_at")?;
+                        let last_seen_at = utc(r, "last_seen_at")?;
                         let revoked_at = r
                             .try_get::<Option<OffsetDateTime>, _>("revoked_at")?
                             .map(|t| t.to_offset(time::UtcOffset::UTC));
                         let (state, ended_at) = match revoked_at {
                             Some(at) => (SessionState::Revoked, Some(at)),
                             None if r.try_get("live")? => (SessionState::Live, None),
-                            None => (SessionState::Expired, Some(expires_at)),
+                            None => (SessionState::Ended, Some(last_seen_at)),
                         };
                         let (ip, user_agent) = if network {
                             (r.try_get("ip")?, r.try_get("user_agent")?)
@@ -235,6 +230,7 @@ async fn read_sessions(
                             id: r.try_get("public_id")?,
                             agent_id: r.try_get("agent_id")?,
                             agent_name: r.try_get("agent_name")?,
+                            conversation: r.try_get("conversation")?,
                             used: r
                                 .try_get::<Vec<String>, _>("used")?
                                 .into_iter()
@@ -246,12 +242,10 @@ async fn read_sessions(
                                     }
                                 })
                                 .collect(),
-                            credential_kind: r.try_get("credential_kind")?,
                             state,
                             blocked: state == SessionState::Live && r.try_get("blocked")?,
                             started_at,
-                            last_seen_at: utc(r, "last_seen_at")?,
-                            expires_at,
+                            last_seen_at,
                             ended_at,
                             calls: r.try_get("calls")?,
                             ip,
@@ -265,8 +259,7 @@ async fn read_sessions(
         .await
 }
 
-/// Revokes the session: its tokens (the newest and the one a refresh just replaced) are refused,
-/// live or expired. The agent may sign in again, which starts a new session. A session that is
+/// Revokes the session: every token it was used with is refused, live or ended. The agent may sign in again, which starts a new session. A session that is
 /// already revoked or unknown is a `404`.
 #[utoipa::path(
     post,
@@ -320,8 +313,9 @@ pub struct RevokedSessions {
     pub revoked: i64,
 }
 
-/// Revokes every live session of the org. The agents keep their grants, so a fresh token opens a
-/// new session.
+/// Revokes every live session of the org, and every token made before now: the gateway goes by the time of the event
+/// ([`super::agent_sessions::AgentAccess::revoked_before`]). The agents keep their grants, so a fresh token opens a
+/// new session: to stop them, pause them.
 #[utoipa::path(
     post,
     path = "/v1/agent-sessions/revoke-all",
@@ -345,7 +339,7 @@ pub async fn revoke_all(
             Box::pin(async move {
                 let n = sql::query(
                     "UPDATE agent_sessions SET revoked_at = now(), revoked_by = $1 \
-                     WHERE revoked_at IS NULL AND expires_at > now()",
+                     WHERE revoked_at IS NULL AND last_seen_at > now() - interval '15 minutes'",
                 )
                 .bind(org.user)
                 .execute(&mut *c)

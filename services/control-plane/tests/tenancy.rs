@@ -1364,10 +1364,6 @@ async fn gateway_audit_is_isolated_and_read_only() {
 /// the index is still right. To look rows up by a computed value, store it in a (generated) column and index that.
 const NOT_SEARCHED_BY_THE_APP: &[(&str, &str)] = &[
     (
-        "agent_sessions_earlier_jtis_idx",
-        "the lookup also names the agent, whose own index narrows it",
-    ),
-    (
         "deleted_rows_xact_idx",
         "searched by its leading columns; the row's id only filters within one transaction",
     ),

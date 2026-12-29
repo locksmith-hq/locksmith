@@ -37,7 +37,7 @@ import {
   toneOf,
   type Action,
 } from "./session-actions";
-import { CREDENTIAL, KIND, capital, personOf } from "./Sessions";
+import { KIND, capital, sessionEnd, personOf } from "./Sessions";
 
 export interface SessionPageDb {
   sessions: Session[];
@@ -250,21 +250,20 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
       </span>
     ) : null,
   );
-  add("Authentication", s.credential ? (CREDENTIAL[s.credential] ?? s.credential) : null);
   add(secretNames.length > 1 ? "Secrets" : "Secret", secretNames.length ? uses : null);
   add("Started", `${when(s.started)}, ${ago(s.started)}`);
-  add("Last call", s.lastSeen ? ago(s.lastSeen) : null);
+  add("Last call", ago(s.lastSeen));
   add("Calls", s.calls !== undefined ? s.calls.toLocaleString() : null);
-  add(
-    isLiveSession ? "Token expires" : s.state === "blocked" ? "Agent" : "Ended",
-    isLiveSession
-      ? when(s.expires)
-      : s.state === "blocked"
+  if (!isLiveSession)
+    add(
+      s.state === "blocked" ? "Agent" : "Ended",
+      s.state === "blocked"
         ? "Blocked for now: refused until the block ends"
-        : `${capital(s.state)} ${when(s.endedAt ?? s.expires)}`,
-  );
+        : `${capital(s.state)} ${when(sessionEnd(s))}`,
+    );
   add("Address", s.ip && <span className="mono">{s.ip}</span>);
   add("User-Agent", s.userAgent && <span className="mono wrap-anywhere">{s.userAgent}</span>);
+  add("Conversation", s.conversation && <span className="mono wrap-anywhere">{s.conversation}</span>);
   add("Session", <span className="mono">{s.id}</span>);
 
   return (

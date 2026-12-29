@@ -41,7 +41,7 @@ test("filters picked before the list emptied are still shown when sessions come 
     env: "",
     secrets: [],
     started: now - 60,
-    expires: now + 600,
+    lastSeen: now - 30,
     state: "active",
   };
   const { rerender } = render(<Sessions db={db({ sessions: [one] })} />);
@@ -63,7 +63,7 @@ test("only someone who sees everybody's sessions can filter them by user", () =>
     env: "",
     secrets: [],
     started: now - 60,
-    expires: now + 600,
+    lastSeen: now - 30,
     state: "active",
   };
   const users = (keys: string[]) => {
@@ -80,4 +80,25 @@ test("only someone who sees everybody's sessions can filter them by user", () =>
   } finally {
     setPermissions(null);
   }
+});
+
+test("a session is found by its conversation, and a live one says when it was last used", () => {
+  const now = Math.floor(Date.now() / 1000);
+  const of = (id: string, conversation: string | null): Session => ({
+    id,
+    agent: `bot-${id}`,
+    project: "",
+    env: "",
+    secrets: [],
+    started: now - 600,
+    lastSeen: now - 120,
+    state: "active",
+    conversation,
+  });
+  render(<Sessions db={db({ sessions: [of("s1", "019a7c31-5be2"), of("s2", null)] })} />);
+  expect(screen.getAllByTitle("Last call")[0]).toHaveTextContent(/ago/);
+  fireEvent.change(screen.getByRole("textbox", { name: "Search sessions" }), { target: { value: "7c31-5b" } });
+  expect(screen.getAllByText("bot-s1").length).toBeGreaterThan(0);
+  expect(screen.queryByText("bot-s2")).toBeNull();
+  expect(screen.getByText("019a7c31-5be2")).toBeInTheDocument();
 });

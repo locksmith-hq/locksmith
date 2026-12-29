@@ -17,11 +17,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("a live session says whose agent it is, what it uses and when its token ends, and can be revoked", async () => {
+test("a live session says whose agent it is, what it uses and its conversation, and can be revoked", async () => {
   const { user, revoke } = open("tok_8f2a1c04");
   expect(about().getByText("tomer@acme.example's agent")).toBeInTheDocument();
   expect(about().getByText("OPENAI_API_KEY, STRIPE_SECRET_KEY in acme-api / production")).toBeInTheDocument();
-  expect(about().getByText("Token expires")).toBeInTheDocument();
+  expect(about().getByText("0d6f2a4e-91c7-4b1e-8a35-5f2c7be0a914")).toBeInTheDocument();
   expect(about().getByText("214")).toBeInTheDocument();
   expect(about().getByText("203.0.113.24")).toBeInTheDocument();
 
@@ -70,7 +70,7 @@ test("a call someone approved says who did", async () => {
 
 test("connected, the session and its actions come from the API, page by page, each with its ledger entry", async () => {
   vi.spyOn(live, "isLive").mockReturnValue(true);
-  const session = { ...seed.sessions[0]!, id: "ses_old", state: "expired" as const };
+  const session = { ...seed.sessions[0]!, id: "ses_old", state: "ended" as const };
   vi.spyOn(live.remote, "session").mockResolvedValue(session);
   const read = vi
     .spyOn(live.remote, "sessionActions")

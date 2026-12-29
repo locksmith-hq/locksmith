@@ -82,7 +82,7 @@ const workspace = (): Record<string, Answer> => ({
       state: "live",
       started_at: at,
       last_seen_at: at,
-      expires_at: "2999-01-01T00:00:00Z",
+      conversation: null,
     },
   ]),
   "GET /v1/orgs/current/agent-pause": { paused: false },

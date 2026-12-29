@@ -497,10 +497,10 @@ fn command(json: bool, api: &Api, cmd: ServerCmd) -> Result<ExitCode, Fail> {
                 "id",
                 "agent_id",
                 "agent_name",
+                "conversation",
                 "state",
                 "started_at",
                 "last_seen_at",
-                "expires_at",
                 "ended_at",
                 "calls",
             ];

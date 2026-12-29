@@ -414,7 +414,7 @@ fn git_event(
     RelayEvent {
         kind,
         agent_id: agent.agent_id,
-        token_jti: agent.jti,
+        session: agent.session,
         secret_id: binding.secret_id,
         version: binding.version,
         method: Some(if post {
@@ -511,7 +511,7 @@ impl Call<'_> {
 }
 
 /// Git sends the agent token as the Basic password (the credential helper's answer); accept
-/// that and a plain Bearer header.
+/// that and a plain Bearer header. The helper's user name says the conversation (`conversation=<id>`).
 fn agent_headers(headers: &HeaderMap) -> HeaderMap {
     let mut out = headers.clone();
     let basic = headers
@@ -525,11 +525,20 @@ fn agent_headers(headers: &HeaderMap) -> HeaderMap {
                 .ok()
         })
         .and_then(|raw| String::from_utf8(raw).ok())
-        .and_then(|up| up.split_once(':').map(|(_, pw)| pw.to_owned()));
-    if let Some(token) = basic
+        .and_then(|up| {
+            // A token has no colon.
+            up.rsplit_once(':')
+                .map(|(user, pw)| (user.to_owned(), pw.to_owned()))
+        });
+    if let Some((user, token)) = basic
         && let Ok(v) = HeaderValue::from_str(&format!("Bearer {token}"))
     {
         out.insert(header::AUTHORIZATION, v);
+        if let Some(id) = user.strip_prefix("conversation=")
+            && let Ok(id) = HeaderValue::from_str(id)
+        {
+            out.insert(crate::session::HEADER, id);
+        }
     }
     out
 }
@@ -545,7 +554,7 @@ fn held_push(
     let repo = format!("{}/{}", target.owner, target.repo);
     HeldAction {
         agent_id: agent.agent_id,
-        token_jti: agent.jti,
+        session: agent.session,
         secret_id: binding.secret_id,
         rule_sha256: crate::approvals::limit_sha256("git", says),
         payload_sha256: push.sha256(&binding.origin(), &repo),
@@ -1075,6 +1084,31 @@ services = ["fetch", "push"]
 
     fn id(n: u8) -> Uuid {
         Uuid::parse_str(&format!("0197c1f0-0000-7000-8000-00000000000{n}")).unwrap()
+    }
+
+    /// Git's user name says the conversation, and an id may have a colon where a token has none.
+    #[test]
+    fn the_token_and_the_conversation_are_read_from_gits_sign_in() {
+        let read = |sign_in: &str| {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(sign_in);
+            let mut h = HeaderMap::new();
+            h.insert(
+                header::AUTHORIZATION,
+                HeaderValue::from_str(&format!("Basic {b64}")).unwrap(),
+            );
+            let out = agent_headers(&h);
+            let get = |name: &str| out.get(name).map(|v| v.to_str().unwrap().to_owned());
+            (get("authorization"), get(crate::session::HEADER))
+        };
+        let token = Some("Bearer t.o.k".to_owned());
+        for (sign_in, conversation) in [
+            ("conversation=c-1:t.o.k", Some("c-1")),
+            ("conversation=a:b:t.o.k", Some("a:b")),
+            ("locksmith-agent:t.o.k", None),
+        ] {
+            let said = conversation.map(str::to_owned);
+            assert_eq!(read(sign_in), (token.clone(), said), "{sign_in}");
+        }
     }
 
     #[test]

@@ -37,7 +37,7 @@ vi.mock("@locksmith/seal", () => ({
 
 const at = "2026-11-01T00:00:00Z";
 const in15 = "2026-11-01T00:15:00Z";
-const sessionAt = { agent_id: "a1", agent_name: "ci", started_at: at, last_seen_at: at, expires_at: in15 };
+const sessionAt = { agent_id: "a1", agent_name: "ci", started_at: at, last_seen_at: at, conversation: null };
 const stamp = { created_at: at, updated_at: at };
 
 /** `api` with the lists over the whole workspace, made of its lists per project, environment and agent. */
@@ -164,7 +164,7 @@ test("load replaces the sample rows with the control plane's and drops what it c
         ...sessionAt,
         id: "ss1",
         used: [{ kind: "http", slug: "s1" }],
-        credential_kind: "oauth",
+        conversation: "0d6f2a4e",
         state: "live" as const,
         ended_at: null,
         calls: 3,
@@ -175,7 +175,6 @@ test("load replaces the sample rows with the control plane's and drops what it c
         ...sessionAt,
         id: "ss2",
         used: [{ kind: "mcp", slug: "agent" }],
-        credential_kind: null,
         state: "live" as const,
         ended_at: null,
       },
@@ -183,8 +182,7 @@ test("load replaces the sample rows with the control plane's and drops what it c
         ...sessionAt,
         id: "ss3",
         used: [{ kind: "http", slug: "s1" }],
-        credential_kind: null,
-        state: "expired" as const,
+        state: "ended" as const,
         ended_at: in15,
       },
       {
@@ -194,7 +192,6 @@ test("load replaces the sample rows with the control plane's and drops what it c
           { kind: "mcp", slug: "agent" },
           { kind: "http", slug: "s1" },
         ],
-        credential_kind: null,
         state: "revoked" as const,
         ended_at: at,
       },
@@ -283,8 +280,8 @@ test("load replaces the sample rows with the control plane's and drops what it c
     { seq: 7, label: "relay.denied", outcome: "denied", digest: "abcdef01" },
     { seq: 6, label: "relay.outcome", outcome: "ok" },
   ]);
-  // Sessions (T8, one per connection since agent data model v2 slice V3): one used a secret, so it is placed in its
-  // project and environment; the MCP one names none; one that used both lists both. The API's expiry and state are
+  // Sessions (T8, one per conversation of an agent): one used a secret, so it is placed in its
+  // project and environment; the MCP one names none; one that used both lists both. The API's state is
   // kept; an ended session carries when it ended.
   expect(seed.sessions).toEqual([
     {
@@ -294,18 +291,17 @@ test("load replaces the sample rows with the control plane's and drops what it c
       env: "prod",
       secrets: ["DB_URL"],
       started: 1793491200,
-      expires: 1793491200 + 900,
       state: "active",
       kind: "http",
       kinds: ["http"],
-      credential: "oauth",
+      conversation: "0d6f2a4e",
       calls: 3,
       ip: "203.0.113.7",
       userAgent: "claude-code/2.1.3",
       lastSeen: 1793491200,
     },
     expect.objectContaining({ id: "ss2", project: "", env: "", secrets: ["Agent MCP"], kind: "mcp" }),
-    expect.objectContaining({ id: "ss3", state: "expired", endedAt: 1793491200 + 900 }),
+    expect.objectContaining({ id: "ss3", state: "ended", endedAt: 1793491200 + 900 }),
     expect.objectContaining({
       id: "ss4",
       state: "revoked",

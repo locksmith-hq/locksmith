@@ -156,6 +156,12 @@ A call that more than one of them tells of is counted once. With none of them th
 and still has everything that was done. On macOS and Windows nothing reads encrypted traffic, so an agent there needs hooks or
 a session file.
 
+The same places say which conversation the agent works on, by the agent's own id of it: the hook's `session_id`, the name the
+session file gives itself, or on Linux the header of the request to the model (Codex, Claude Code and OpenCode send one). It is a
+row of the recording (`session`), written when a program of the agent starts to work on it. One conversation is one recording
+on the server, also when it goes on in another run, and a run in which the user starts a new one is two. When nothing said the
+id, the run stays on its own: it is not put together with another by its time or folder.
+
 A tie to a call is never a guess. It is one of these, in this order:
 
 1. **The call's id**, which Codex gives to each program it starts, and OpenCode with our plugin.
@@ -248,6 +254,8 @@ admins get an alert; the recorder calls once a day also when no agent works.
 - Session files were tried of the five agents in `tests/real-agents`. That of Cursor is read after samples of it, without the
   program: it says neither how a call ended nor, to the minute, when it was made. Those of Copilot, Kiro and Windsurf were not tried.
 - An agent that ran before the recorder: what it did before is not there. Its session file and its calls from then on are.
+- Gemini CLI and Cline do not tell their model which conversation it is. Without hooks and without a session file their runs are
+  not put together.
 - A file in the agent's project that looks like a session is not read as one, unless it is in a hidden folder.
 - OpenCode keeps the sessions of all its processes in one database. While two run, a call from there is in a recording only when
   that process is proven to have made it: its hook or its model told of the same id, or it alone did what the call asks.

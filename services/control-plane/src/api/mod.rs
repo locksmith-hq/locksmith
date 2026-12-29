@@ -15,7 +15,7 @@ pub(crate) mod agent_approvals;
 mod agent_control;
 mod agent_profiles;
 pub mod agent_reach;
-mod agent_sessions;
+pub mod agent_sessions;
 pub(crate) mod agent_sign_in;
 pub(crate) mod agents;
 mod announcements;
@@ -519,6 +519,7 @@ fn router_part_4() -> OpenApiRouter<AppState> {
         .routes(routes!(internal::upsert_agent_mcp_client))
         .routes(routes!(internal::revoked_agent_clients))
         .routes(routes!(agent_sessions::report))
+        .routes(routes!(agent_sessions::conversation))
         .routes(routes!(agent_sessions::access))
         .routes(routes!(internal::append_event))
         .routes(routes!(internal::append_agent_refusal))

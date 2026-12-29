@@ -94,6 +94,9 @@ pub enum Act {
         /// may have no file ("the GitHub token").
         #[serde(default, skip_serializing_if = "String::is_empty")]
         by: String,
+        /// The conversation in which that hook refused it, by the agent's own id.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        session: String,
     },
     Create {
         path: String,
@@ -186,6 +189,12 @@ pub enum Act {
         written_by: u32,
         program: String,
         followed: bool,
+    },
+    /// This program of the agent works on this conversation from here on. The id is the agent's own: it is the same when the
+    /// conversation goes on in another run, and a new one begins inside a run when the user asks for that.
+    Session {
+        agent: String,
+        session: String,
     },
     /// The agent asked for a tool.
     Call {

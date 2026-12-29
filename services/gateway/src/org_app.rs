@@ -94,9 +94,12 @@ pub async fn build(bindings: Bindings, shared: &Shared) -> OrgApp {
     // T8: every verified token is refused while the org's agents are paused or its session is
     // revoked. Every request refused while paused is recorded (`agent.refused`).
     let auth = Arc::new(
-        AgentAuth::new(org, shared.jwks.clone(), JwksSettings::default()).with_access(
-            AccessCheck::new(control_plane.clone(), HEARTBEAT).with_refusals(control_plane.clone()),
-        ),
+        AgentAuth::new(org, shared.jwks.clone(), JwksSettings::default())
+            .with_access(
+                AccessCheck::new(control_plane.clone(), HEARTBEAT)
+                    .with_refusals(control_plane.clone()),
+            )
+            .with_conversations(control_plane.clone()),
     );
     auth.refresh().await;
     let cache = Arc::new(DekCache::new(CacheSettings::default()));

@@ -552,7 +552,7 @@ fn a_recorder_is_told_what_was_kept_and_nothing_else() {
     let recordings = h.0.join("recordings");
     let calls = recordings.join("calls");
     let run = |command: &str| {
-        let input = json!({"cwd": w, "tool_name": "Bash", "tool_input": {"command": command}});
+        let input = json!({"session_id": "c-1", "cwd": w, "tool_name": "Bash", "tool_input": {"command": command}});
         let mut c = h.cmd(&["hook", "claude-code", "PreToolUse"]);
         let mut c = c.env("LOCKSMITH_RECORDINGS", &recordings).spawn().unwrap();
         let mut i = c.stdin.take().unwrap();
@@ -581,6 +581,7 @@ fn a_recorder_is_told_what_was_kept_and_nothing_else() {
     assert_eq!(lines[0]["path"], env.to_str().unwrap());
     assert_eq!(lines[1]["path"], "the GitHub token");
     assert_eq!(lines[0]["pid"], pid);
+    assert_eq!(lines[0]["session"], "c-1");
     assert_eq!(lines[0]["do"], "secret_read");
     assert_eq!(lines[0]["refused"], true);
     // It never grows without end.

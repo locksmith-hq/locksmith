@@ -3465,6 +3465,7 @@ dependencies = [
 name = "ls-gateway"
 version = "0.1.1"
 dependencies = [
+ "arrayvec",
  "async-trait",
  "aws-lc-rs",
  "axum",

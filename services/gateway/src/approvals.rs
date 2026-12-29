@@ -33,6 +33,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::decrypt::ControlPlane;
+use crate::session::Session;
 
 /// The longest wait for an answer.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
@@ -79,7 +80,7 @@ const MAX_BODY_READ: usize = 256 * 1024;
 /// A held call, as the relay saw it.
 pub struct HeldCall<'a> {
     pub agent_id: Uuid,
-    pub token_jti: Option<Uuid>,
+    pub session: Session,
     pub secret_id: Uuid,
     pub rule_sha256: &'a str,
     pub method: &'a str,
@@ -92,7 +93,7 @@ pub struct HeldCall<'a> {
 /// Something held that is not an HTTP call: a push, a connection to a database, cloud credentials.
 pub struct HeldAction {
     pub agent_id: Uuid,
-    pub token_jti: Option<Uuid>,
+    pub session: Session,
     pub secret_id: Uuid,
     /// The limit that holds it ([`limit_sha256`]).
     pub rule_sha256: String,
@@ -695,8 +696,8 @@ fn shown_json(raw: &RawValue, depth: usize) -> Option<Shown<'_>> {
 #[derive(Serialize)]
 struct Request<'a, P> {
     agent_id: Uuid,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    token_jti: Option<Uuid>,
+    #[serde(flatten)]
+    session: Session,
     secret_id: Uuid,
     rule_sha256: &'a str,
     payload_sha256: String,
@@ -828,7 +829,7 @@ impl ApprovalSource for ControlPlane {
         Box::pin(async move {
             let body = serde_json::to_vec(&Request {
                 agent_id: action.agent_id,
-                token_jti: action.token_jti,
+                session: action.session,
                 secret_id: action.secret_id,
                 rule_sha256: &action.rule_sha256,
                 payload_sha256: action.payload_sha256,
@@ -844,7 +845,7 @@ impl ApprovalSource for ControlPlane {
         Box::pin(async move {
             let body = serde_json::to_vec(&Request {
                 agent_id: call.agent_id,
-                token_jti: call.token_jti,
+                session: call.session,
                 secret_id: call.secret_id,
                 rule_sha256: call.rule_sha256,
                 payload_sha256: payload_sha256(call.method, call.url, call.headers, call.body),
@@ -1020,7 +1021,7 @@ mod tests {
         let url = url::Url::parse(url).unwrap();
         serde_json::to_value(Preview::of(&HeldCall {
             agent_id: Uuid::nil(),
-            token_jti: None,
+            session: Session::default(),
             secret_id: Uuid::nil(),
             rule_sha256: "",
             method: "DELETE",

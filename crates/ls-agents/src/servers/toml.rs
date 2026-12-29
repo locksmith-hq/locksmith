@@ -1,10 +1,10 @@
 //! The MCP servers of a TOML file, `[mcp_servers.<name>]`.
 
-use super::{GatewayRewrite, HUB_CLIENT_ID, HUB_SERVER, MASK, MCP_COMMAND, bridge_args};
+use super::{GatewayRewrite, HUB_CLIENT_ID, HUB_SERVER, MASK, MCP_COMMAND, SERVER, bridge_args};
 #[cfg(unix)]
 use crate::Agent;
 #[cfg(unix)]
-use crate::computer::{Programs, SERVER, is_ours};
+use crate::computer::{Programs, is_ours};
 
 pub(super) fn has(text: &str, server: &str) -> bool {
     let table = toml::from_str::<toml::Table>(text).ok();

@@ -19,8 +19,8 @@ pub(crate) mod files;
 pub(crate) mod jsonc;
 pub mod sandbox;
 
-use crate::agents::HookFile;
-use crate::servers::{Servers, edit_toml};
+use crate::agents::{HookFile, NAMES_CALLS};
+use crate::servers::{SERVER, Servers, edit_toml};
 use crate::{ALL, Agent};
 use files::{Lock, delete, edit, read, real, with_suffix};
 use jsonc::{input, object_in, parse};
@@ -33,7 +33,6 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-pub(crate) const SERVER: &str = "locksmith";
 const MCP_PROGRAM: &str = "locksmith-mcp";
 const HOOK_PROGRAM: &str = "smith";
 /// The folders the agents keep their settings in.
@@ -270,40 +269,12 @@ fn edit_hooks(a: Agent, old: &str, programs: Option<&Programs>) -> Result<String
     }
     let hooks = object_in(&top, "hooks")?;
     for event in a.events() {
-        let list = hooks
-            .array_value_or_create(event)
-            .ok_or_else(|| format!("`hooks.{event}` is not a list"))?;
-        let ours: Vec<CstNode> = list
-            .elements()
-            .into_iter()
-            .filter(|e| e.to_string().contains(&mark(a)))
-            .collect();
-        match programs {
-            Some(p) => {
-                let want = (a.spec().hooks.entry)(event, &p.hook(a, event));
-                if ours.len() == 1 && ours[0].to_serde_value().as_ref() == Some(&want) {
-                    continue;
-                }
-                // In its place when it can be: Codex knows the user's approvals of the hooks
-                // after ours by their position.
-                if let [CstNode::Container(CstContainerNode::Object(o))] = &ours[..]
-                    && alone(o)
-                {
-                    o.clone().replace_with(input(&want));
-                    continue;
-                }
-                take_out(&list, &mark(a));
-                list.append(input(&want));
-            }
-            None => {
-                take_out(&list, &mark(a));
-                if list.elements().is_empty()
-                    && let Some(prop) = hooks.get(event)
-                {
-                    prop.remove();
-                }
-            }
-        }
+        let command = programs.map(|p| (a.spec().hooks.entry)(event, &p.hook(a, event)));
+        edit_hook(&hooks, event, &mark(a), command)?;
+    }
+    if let Some(names_calls) = a.spec().hooks.names_calls {
+        let want = programs.map(|_| names_calls(SERVER));
+        edit_hook(&hooks, "PreToolUse", NAMES_CALLS, want)?;
     }
     if hooks.properties().is_empty()
         && let Some(prop) = top.get("hooks")
@@ -311,6 +282,45 @@ fn edit_hooks(a: Agent, old: &str, programs: Option<&Programs>) -> Result<String
         prop.remove();
     }
     Ok(root.to_string())
+}
+
+/// Our handler with `mark` in it in an event's list as we want it, or no longer there.
+fn edit_hook(
+    hooks: &CstObject,
+    event: &str,
+    mark: &str,
+    want: Option<Value>,
+) -> Result<(), String> {
+    let list = hooks
+        .array_value_or_create(event)
+        .ok_or_else(|| format!("`hooks.{event}` is not a list"))?;
+    let Some(want) = want else {
+        take_out(&list, mark);
+        if list.elements().is_empty()
+            && let Some(prop) = hooks.get(event)
+        {
+            prop.remove();
+        }
+        return Ok(());
+    };
+    let ours: Vec<CstNode> = list
+        .elements()
+        .into_iter()
+        .filter(|e| e.to_string().contains(mark))
+        .collect();
+    if ours.len() == 1 && ours[0].to_serde_value().as_ref() == Some(&want) {
+        return Ok(());
+    }
+    // In its place when it can be: Codex knows the user's approvals of the hooks after ours by their position.
+    if let [CstNode::Container(CstContainerNode::Object(o))] = &ours[..]
+        && alone(o)
+    {
+        o.clone().replace_with(input(&want));
+        return Ok(());
+    }
+    take_out(&list, mark);
+    list.append(input(&want));
+    Ok(())
 }
 
 /// Whether an entry with our handler holds no other one.

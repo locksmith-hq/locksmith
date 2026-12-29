@@ -436,10 +436,13 @@ const FREE_TEXT: &[&str] = &[
 /// page that adds our app to a company's account, and names both by the provider's ids.
 const PROVIDER_TEXT: &[&str] = &["scope", "example", "install_url"];
 
-/// The keys left as written in the answer to `path`: free text, a provider's own values, and the choices a provider
+/// Keys whose values an agent gives: the id it has for a conversation is a uuid for most of them.
+const AGENT_TEXT: &[&str] = &["conversation"];
+
+/// The keys left as written in the answer to `path`: free text, what a provider or an agent names itself, and the choices a provider
 /// lists for a picker (`/v1/connections/{id}/options/{field}`, whose `value` is the provider's id).
 fn kept(path: &str) -> Vec<&'static str> {
-    let mut keys = [FREE_TEXT, PROVIDER_TEXT].concat();
+    let mut keys = [FREE_TEXT, PROVIDER_TEXT, AGENT_TEXT].concat();
     if path.starts_with("/v1/connections/") && path.contains("/options/") {
         keys.push("value");
     }

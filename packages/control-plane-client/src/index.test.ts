@@ -359,7 +359,7 @@ describe("console client", () => {
       agent_id: "a1",
       agent_name: "bot",
       used: [{ kind: "mcp", slug: "agent" }],
-      credential_kind: "oauth",
+      conversation: "c-1",
       started_at: "t",
       last_seen_at: "t",
     };

@@ -1,5 +1,5 @@
 //! Tells the recorder of agent activity on this computer, where there is one, what the hook kept from an agent. One line
-//! says when, and which file or credential by name: never a command, a value or what a file holds. Without a recorder
+//! says when, in which conversation of the agent, and which file or credential by name: never a command, a value or what a file holds. Without a recorder
 //! nothing is written.
 
 use std::io::Write;
@@ -12,13 +12,13 @@ const MOST_BYTES: u64 = 1 << 20;
 const MOST_CHARS: usize = 1000;
 
 /// Never fails: a note that cannot be written must not change what the agent is answered.
-pub fn note(what: &str) {
+pub fn note(what: &str, conversation: Option<&str>) {
     if let Some(folder) = folder().filter(|f| f.is_dir()) {
-        let _ = add(&folder, what);
+        let _ = add(&folder, what, conversation);
     }
 }
 
-fn add(folder: &Path, what: &str) -> std::io::Result<()> {
+fn add(folder: &Path, what: &str, conversation: Option<&str>) -> std::io::Result<()> {
     let what: String = what
         .chars()
         .filter(|c| !c.is_control())
@@ -36,6 +36,7 @@ fn add(folder: &Path, what: &str) -> std::io::Result<()> {
         "path": what,
         "refused": true,
         "by": "Locksmith",
+        "session": conversation.unwrap_or(""),
     });
     let path = folder.join(FILE);
     let long = path.metadata().is_ok_and(|m| m.len() > MOST_BYTES);

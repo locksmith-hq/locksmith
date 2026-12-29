@@ -68,3 +68,24 @@ class Recorder:
                 return time.sleep(3)  # it looks for the agents that run already
             time.sleep(0.5)
         sys.exit(f"the recorder does not run: {self.show('status')}")
+
+
+class Packets:
+    """What `tcpdump` itself says of the connections on a Mac, to tell what the recorder lost from what it was never given."""
+
+    def __init__(self, recorder, file):
+        self.file, self.admin = file, recorder.admin
+        line = ["/usr/sbin/tcpdump", "-i", "pktap,all", "-k", "NPD", "-tt", "-n", "-l", "-q", "tcp port 443"]
+        with file.open("w") as f:
+            self.here = subprocess.Popen([*self.admin, *line], stdout=f, stderr=subprocess.STDOUT)
+
+    def of(self, name, most=60):
+        return "\n".join([l for l in self.file.read_text(encoding="utf-8", errors="replace").splitlines() if f" {name}:" in l or "dropped" in l][:most])
+
+    def stop(self):
+        # Not through sudo, which hands on no signal of its own process group. It then says how many packets it lost itself.
+        subprocess.run([*self.admin, "pkill", "-INT", "-f", "^/usr/sbin/tcpdump .* -q tcp port 443$"])
+        try:
+            self.here.wait(20)
+        except subprocess.TimeoutExpired:
+            print("tcpdump did not stop")

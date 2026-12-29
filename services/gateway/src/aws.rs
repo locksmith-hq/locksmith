@@ -395,7 +395,7 @@ fn event(
     CloudEvent {
         kind,
         agent_id: agent.agent_id,
-        token_jti: agent.jti,
+        session: agent.session,
         secret_id: binding.secret_id,
         cloud: Cloud::Aws {
             region: binding.region.clone(),
@@ -430,7 +430,7 @@ fn held_credentials(
     }
     HeldAction {
         agent_id: agent.agent_id,
-        token_jti: agent.jti,
+        session: agent.session,
         secret_id: binding.secret_id,
         rule_sha256: crate::approvals::limit_sha256("cloud", Effect::Approve),
         payload_sha256: sha256.clone(),

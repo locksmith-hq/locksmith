@@ -89,6 +89,7 @@ use crate::grants::allows_mcp;
 use crate::mcp_accounts::{Gap, SignIn};
 use crate::mcp_endpoint::{admit, blocked, unauthorized};
 use crate::relay::{Relay, error};
+use crate::session;
 use crate::ttl::{MAX_CACHE_TTL, TtlCell};
 
 use crate::audit::{McpInputDetail, McpUpstreamPhase, McpUpstreamReason};
@@ -938,7 +939,13 @@ impl ServerHandler for UpstreamMcp {
         mut request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let agent = Self::agent(&context)?;
+        let agent = session::of_call(Self::agent(&context)?, &context.meta);
+        if request.name == session::HOOK_TOOL {
+            return Ok(session::hook_said(&self.relay, &agent, &request)
+                .await
+                .into());
+        }
+        self.relay.auth().touch(&agent, "mcp", "agent");
         if let Some(block) = blocked(&context) {
             return Ok(crate::mcp_tools::blocked_result(block).into());
         }

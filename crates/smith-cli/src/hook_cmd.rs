@@ -94,7 +94,7 @@ pub fn run(agent: &str, event: &str) -> Result<ExitCode, Fail> {
         kept: Some(what), ..
     } = &h.decision
     {
-        crate::blocked::note(what);
+        crate::blocked::note(what, ls_hooks::adapters::conversation(&input).as_deref());
         ls_hooks::refused::Log::at(&ls_core::config_dir()).add(agent, what);
     }
     if answer(&h.out).is_some() {

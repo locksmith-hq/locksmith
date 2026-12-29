@@ -5,7 +5,7 @@ use crate::hooks::{AGENTS, asks};
 use crate::row::{Act, Source};
 use crate::sqlite;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 
 /// How a file is read.
@@ -64,14 +64,18 @@ pub enum What {
 /// copy of another one, and the tests of both are after `parser.rs` of AgentSight (MIT, see `THIRD_PARTY.md`).
 pub struct Log {
     agent: String,
+    /// The agent's own id of the conversation, or until that is known a name that only tells this file from others.
     session: String,
+    known: bool,
+    /// The conversations that others were begun from, for a helper of the agent.
+    parents: HashMap<String, String>,
     /// What is older was in another recording.
     since: u64,
     source: Source,
     /// Each call and each answer once: many agents write a call again with its answer.
     said: HashSet<(String, bool)>,
-    /// The tool of a call, for its answer.
-    tools: Vec<(String, String)>,
+    /// The tool and the conversation of a call, for its answer.
+    tools: Vec<(String, String, String)>,
     /// How many calls without an id there were in this file so far: the place of one names it.
     nth: usize,
     /// What is read now may have been there before the recording.
@@ -80,6 +84,22 @@ pub struct Log {
     clock: Option<u64>,
     /// A copy of another session is being read, up to the first turn after this moment.
     copied: Option<u64>,
+}
+
+/// What agents call the id of a conversation.
+pub const NAMES: [&str; 3] = ["sessionId", "session_id", "sessionID"];
+
+/// The conversation that this is of, in the agent's own words.
+pub fn named(v: &Value) -> Option<&str> {
+    let ids = NAMES.iter().filter_map(|n| v.get(*n)?.as_str());
+    ids.map(str::trim).find(|s| is_id(s))
+}
+
+/// Anything can be in a file or in a request.
+pub fn is_id(s: &str) -> bool {
+    (1..=200).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
 }
 
 const MINUTE: u64 = 60_000_000_000;
@@ -385,6 +405,8 @@ impl Log {
             // As its hook would call it.
             agent: hook_name(agent),
             session: session.into(),
+            known: false,
+            parents: HashMap::new(),
             since,
             source,
             said: HashSet::new(),
@@ -396,9 +418,53 @@ impl Log {
         }
     }
 
+    /// What is told from here on is of this conversation.
+    pub fn is_of(&mut self, session: &str) {
+        self.known = true;
+        if self.session != session {
+            session.clone_into(&mut self.session);
+        }
+    }
+
+    /// What is told from here on is of a conversation without a known id.
+    pub fn is_of_nobody(&mut self, name: String) {
+        (self.known, self.session) = (false, name);
+    }
+
+    /// The conversation, by the agent's own id.
+    pub fn session(&self) -> Option<&str> {
+        self.known.then_some(self.session.as_str())
+    }
+
+    /// That of the user, when `session` is of a helper that was begun from it.
+    pub fn main<'a>(&'a self, session: &'a str) -> &'a str {
+        let mut at = session;
+        // A loop in the file ends.
+        for _ in 0..10 {
+            let Some(up) = self.parents.get(at).filter(|p| !p.is_empty()) else {
+                break;
+            };
+            at = up;
+        }
+        at
+    }
+
+    /// The row that says which conversation the agent works on.
+    pub fn says(&self) -> Option<Act> {
+        Some(Act::Session {
+            agent: self.agent.clone(),
+            session: self.session()?.into(),
+        })
+    }
+
     /// The file was there already, so what the first look at it finds without a time may be of before.
     pub fn was_there(&mut self) {
         self.before = true;
+    }
+
+    /// Whether what is read now may be of before.
+    pub fn is_old(&self) -> bool {
+        self.before
     }
 
     /// The first look is over.
@@ -419,7 +485,12 @@ impl Log {
             return false;
         };
         if of(v, "type") == "session_meta" {
-            // Those of the copied sessions come after its own.
+            // Those of the copied sessions come after its own. A helper has the `session_id` of who began it.
+            if !self.known
+                && let Some(id) = named(said).or_else(|| said.get("id")?.as_str())
+            {
+                self.is_of(id);
+            }
             if self.copied.is_none() {
                 let spawned = said.pointer("/source/subagent/thread_spawn");
                 let from = ["parent_thread_id", "forked_from_id"].iter().any(|k| {
@@ -478,7 +549,7 @@ impl Log {
                 t,
                 match f.what {
                     What::Call { tool, asks } => {
-                        self.tools.push((id.clone(), tool.clone()));
+                        self.tools.push((id.clone(), tool.clone(), session.clone()));
                         Act::Call {
                             agent,
                             session,
@@ -493,11 +564,12 @@ impl Log {
                         let Some(i) = self.tools.iter().position(|x| x.0 == id) else {
                             continue;
                         };
+                        let (_, tool, session) = self.tools.swap_remove(i);
                         Act::Answer {
                             agent,
                             session,
                             id,
-                            tool: self.tools.swap_remove(i).1,
+                            tool,
                             ok,
                             bytes,
                             source,
@@ -522,11 +594,24 @@ impl Log {
             "\"session_meta\"",
             "\"task_started\"",
         ];
-        let lines = lines.filter(|l| marks.iter().any(|m| l.contains(m)));
-        let lines = lines.filter_map(|l| serde_json::from_str::<Value>(l).ok());
-        for v in whole.into_iter().chain(lines) {
+        let mut whole = whole;
+        for l in lines.map(Some).chain([None]) {
+            let v = match l {
+                Some(l) => {
+                    let id = !self.known && NAMES.iter().any(|n| l.contains(n));
+                    if !id && !marks.iter().any(|m| l.contains(m)) {
+                        continue;
+                    }
+                    serde_json::from_str::<Value>(l).ok()
+                }
+                None => whole.take(),
+            };
+            let Some(v) = v else { continue };
             if self.copy(&v) {
                 continue;
+            }
+            if let Some(id) = named(&v) {
+                self.is_of(id);
             }
             self.clock = clock(&v).or(self.clock);
             let mut found = vec![];
@@ -539,13 +624,13 @@ impl Log {
     /// The newest rows of the table where `OpenCode` keeps the parts of a session.
     pub fn database<D: Read + Seek, W: Read + Seek>(
         &mut self,
-        db: D,
-        wal: Option<W>,
+        mut db: D,
+        mut wal: Option<W>,
         now: u64,
     ) -> Vec<(u64, Act)> {
         let mut found: Vec<(Option<String>, Vec<Found>)> = vec![];
         let since = i64::try_from(self.since / 1_000_000).unwrap_or(i64::MAX);
-        let read = sqlite::newest(db, wal, "part", |row| {
+        let read = sqlite::newest(&mut db, wal.as_mut(), "part", |row| {
             let made = row.iter().find_map(|v| match v {
                 sqlite::Value::Int(n) if *n > 1_000_000_000_000 => Some(*n),
                 _ => None,
@@ -580,11 +665,25 @@ impl Log {
         if read.is_none() {
             return vec![];
         }
+        let new = |s: &&String| !self.parents.contains_key(*s);
+        if found.iter().filter_map(|f| f.0.as_ref()).any(|s| new(&s)) {
+            // It says no by itself what a row's columns are: its id comes first, and that of its parent is of the same kind.
+            sqlite::newest(db, wal, "session", |row| {
+                let mut ids = row.iter().filter_map(|v| match v {
+                    sqlite::Value::Text(s) if s.starts_with("ses_") => Some(s.clone()),
+                    _ => None,
+                });
+                if let Some(id) = ids.next() {
+                    self.parents.insert(id, ids.next().unwrap_or_default());
+                }
+                true
+            });
+        }
         let mut out = vec![];
         // They came from the newest back.
         for (session, one) in found.into_iter().rev() {
             if let Some(session) = session {
-                self.session = session;
+                self.is_of(&session);
             }
             out.append(&mut self.tell(one, now));
         }
@@ -624,6 +723,13 @@ mod tests {
             bytes,
             source: Source::Log,
         }
+    }
+
+    fn of(id: &str, mut act: Act) -> Act {
+        if let Act::Call { session, .. } | Act::Answer { session, .. } = &mut act {
+            *session = id.into();
+        }
+        act
     }
 
     const MS: u64 = 1_000_000;
@@ -933,7 +1039,10 @@ mod tests {
         let line = r#"{"id":"a1","timestamp":1798449741380,"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"},{"type":"tool_use","id":"tool-1","name":"Read","input":{"path":"/w/README.md"}}],"sessionId":"cb","cwd":"/w"}"#;
         assert_eq!(
             told(line),
-            [(T + 380 * MS, call("tool-1", "Read", &["/w/README.md"]))]
+            [(
+                T + 380 * MS,
+                of("cb", call("tool-1", "Read", &["/w/README.md"]))
+            )]
         );
 
         let ok = |s: &str| went(&Value::String(s.into()));
@@ -966,5 +1075,98 @@ mod tests {
     fn a_text_that_goes_very_deep_does_no_harm() {
         let deep = "[".repeat(100) + "1" + &"]".repeat(100);
         assert_eq!(told(&deep), []);
+    }
+
+    #[test]
+    fn a_file_says_which_conversation_it_is_of() {
+        let meta = |more: &str| {
+            format!(
+                r#"{{"type":"session_meta","payload":{{"timestamp":"2026-12-28T09:22:21Z",{more}}}}}"#
+            )
+        };
+        for (lines, id) in [
+            // Claude Code, on a line that holds no call, and Gemini CLI.
+            (
+                r#"{"type":"user","sessionId":"a","message":{}}"#.into(),
+                Some("a"),
+            ),
+            // Cline.
+            (
+                "{\n \"sessionId\": \"b_1\",\n \"messages\": []\n}".into(),
+                Some("b_1"),
+            ),
+            // Codex: before it had conversations of several threads, a helper, and one made from a copy.
+            (meta(r#""id":"c""#), Some("c")),
+            (
+                meta(r#""session_id":"c","id":"d","parent_thread_id":"c""#),
+                Some("c"),
+            ),
+            (
+                meta(r#""id":"d","forked_from_id":"c""#) + "\n" + &meta(r#""id":"c""#),
+                Some("d"),
+            ),
+            // Nothing that is no id.
+            (r#"{"sessionId":"two words"}"#.into(), None),
+            (r#"{"sessionId":""}"#.into(), None),
+            (r#"{"role":"user","content":"\"sessionId\""}"#.into(), None),
+        ] {
+            let mut log = Log::new("x", "name", T, Source::Log);
+            log.json(&lines, T);
+            assert_eq!(log.session(), id, "{lines}");
+        }
+    }
+
+    #[test]
+    fn the_answer_to_a_call_is_of_the_conversation_of_the_call() {
+        let mut log = Log::new("x", "name", T, Source::Model);
+        let found = |id: &str, what| Found {
+            t: None,
+            id: id.into(),
+            what,
+        };
+        let ask = || What::Call {
+            tool: "B".into(),
+            asks: vec![],
+        };
+        log.is_of("a");
+        log.tell(vec![found("1", ask())], T);
+        log.is_of("b");
+        let end = What::Answer { ok: None, bytes: 0 };
+        let all = log.tell(vec![found("1", end), found("2", ask())], T);
+        assert_eq!(
+            all.into_iter().map(|a| a.1).collect::<Vec<_>>(),
+            [
+                Act::Answer {
+                    agent: "x".into(),
+                    session: "a".into(),
+                    id: "1".into(),
+                    tool: "B".into(),
+                    ok: None,
+                    bytes: 0,
+                    source: Source::Model
+                },
+                Act::Call {
+                    agent: "x".into(),
+                    session: "b".into(),
+                    id: "2".into(),
+                    tool: "B".into(),
+                    asks: vec![],
+                    source: Source::Model
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_helper_works_on_the_conversation_it_was_begun_from() {
+        let mut log = Log::new("x", "name", T, Source::Log);
+        for (id, up) in [("c", "b"), ("b", "a"), ("a", ""), ("l", "m"), ("m", "l")] {
+            log.parents.insert(id.into(), up.into());
+        }
+        assert_eq!(
+            [log.main("c"), log.main("a"), log.main("z")],
+            ["a", "a", "z"]
+        );
+        log.main("l");
     }
 }

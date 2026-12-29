@@ -207,6 +207,14 @@ fn git_uses_the_gateway_and_asks_smith_for_the_password() {
     let (code, out, _) = smith(&["git", "gateway-credential", "get"], ask);
     assert_eq!(code, 0);
     assert_eq!(out, format!("username=locksmith-agent\npassword={TOKEN}\n"));
+    // Run by an agent, it says which conversation Git is used in.
+    let mut asked = home.cmd(&["git", "gateway-credential", "get"]);
+    asked.env("CLAUDE_CODE_SESSION_ID", "c-1");
+    let (_, out, _) = run(asked, ask);
+    assert_eq!(
+        out,
+        format!("username=conversation=c-1\npassword={TOKEN}\n")
+    );
     let (code, out, _) = smith(&["git", "gateway-credential", "store"], ask);
     assert_eq!((code, out.as_str()), (0, ""));
 

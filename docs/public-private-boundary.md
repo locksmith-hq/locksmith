@@ -25,8 +25,9 @@ Examples in code and docs use AWS's documented fake IDs (`123456789012`, `111122
   `apps/web/src/console/paid.ts`, and the kit's plan badge and upgrade notice. The names of paid features and
   the plan each needs may appear here; their code, prices and limits may not.
 - Agent Audit's recorder and the code that sends a recording to a Locksmith server (`agent-audit/`, owner decision 2026-12-28).
-  The server part and the pages that show recordings are a paid feature and stay private, and nothing here may name how the
-  hosted service runs.
+  So are the pages of the desktop app that show them (`apps/desktop/src/pages/recordings`, owner decision 2026-12-29). The
+  server part and the console's pages are a paid feature and stay private, and nothing here may name how the hosted service
+  runs.
 - Design docs and decisions that describe behaviour, not identifiers.
 
 ## How the checks enforce it

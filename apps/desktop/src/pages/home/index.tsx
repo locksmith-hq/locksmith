@@ -14,21 +14,12 @@ import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { api } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import type { PageId } from "../../shell/pages";
-import { isRunning, isWaiting, OfAgent, StatusBadge, useAgents, type Agent } from "../agents/computer";
+import { isRunning, isWaiting, StatusBadge, useAgents, type Agent } from "../agents/computer";
 import { kindOf, lookOf } from "../findings/kind";
 import { severityOf } from "../findings/severity";
 import { useFindings, type Finding } from "../findings/store";
-import {
-  changeOf,
-  overviewOf,
-  RANGES,
-  recorder,
-  setRange,
-  useActivity,
-  useRange,
-  type Overview,
-  type Range,
-} from "./overview";
+import { OfAgent } from "../recordings";
+import { changeOf, overviewOf, RANGES, setRange, useActivity, useRange, type Overview, type Range } from "./overview";
 import { ByDay } from "./ByDay";
 import { LOOK, SecretFlow } from "./SecretFlow";
 import "./home.css";
@@ -196,9 +187,8 @@ const nothing = (audited: boolean, during: string) =>
   audited ? `No agent tried to read or send a secret ${during}.` : `Nothing was blocked ${during}.`;
 
 function Latest({ tries, none, go }: Pick<Overview, "tries"> & { none: string; go: (page: PageId) => void }) {
-  const page = recorder();
   return (
-    <Panel title="Latest attempts" tools={page && <More onClick={() => go(page.id)}>{page.name}</More>}>
+    <Panel title="Latest attempts" tools={<More onClick={() => go("recordings")}>Recordings</More>}>
       <ul className="divide-y">
         {tries.slice(0, SHOWN).map((l) => {
           const { icon: Icon, text, weak, label } = LOOK[l.outcome];
@@ -278,7 +268,6 @@ export function Page({ go }: { go: (page: PageId) => void }) {
   const critical = report?.findings.filter((f) => severityOf(f.rule).name === "Critical").length;
   const lastSent = tries.find((t) => t.outcome === "sent");
   const none = nothing(audited, during);
-  const page = recorder();
   const blockedBy = sums?.agents.filter((a) => a.blocked).length;
   const blockedNote =
     sums &&
@@ -379,8 +368,8 @@ export function Page({ go }: { go: (page: PageId) => void }) {
           ) : !tries.length ? (
             <div className="grid h-[252px] place-content-center justify-items-center gap-3 text-center text-sm text-muted-foreground">
               {none}
-              {!audited && page && (
-                <Button type="button" variant="outline" size="sm" onClick={() => go(page.id)}>
+              {!audited && (
+                <Button type="button" variant="outline" size="sm" onClick={() => go("recordings")}>
                   Record agents
                 </Button>
               )}

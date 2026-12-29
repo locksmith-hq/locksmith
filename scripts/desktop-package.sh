@@ -6,8 +6,8 @@
 # (apps/desktop/src-tauri/src/agents/programs.rs). There is no AppImage: it cannot install the polkit files that approving
 # on Linux needs (src/presence). On macOS the app is signed ad hoc; APPLE_SIGNING_IDENTITY names a real certificate.
 #
-# `--program` puts one more program beside the app, already built for this computer. A private build ships what its own
-# parts run that way (the paid-page seam, apps/desktop/README.md). `--helper` puts a signed app in Contents/Helpers of
+# `--program` puts one more program beside the app, already built for this computer. Agent Audit's recorder goes
+# in that way (Recordings, apps/desktop/README.md). `--helper` puts a signed app in Contents/Helpers of
 # Locksmith.app, for a program that macOS should show with a name and an icon.
 set -euo pipefail
 from=$PWD # a relative --program is from here
@@ -58,6 +58,8 @@ flags=(); [[ $profile == debug ]] && flags=(--debug)
 (cd apps/desktop && npm exec -- tauri build ${flags[@]+"${flags[@]}"} --bundles "$bundles" --config src-tauri/tauri.bundle.conf.json \
   --config "{\"bundle\":{\"externalBin\":[${list%,}],\"macOS\":{\"files\":{${files%,}}}}}")
 
+# Updates the installed Agent Audit with the app (src/recordings/after-install.sh).
+after="$app/src/recordings/after-install.sh"
 # What the app looks for once installed: `has_all <package>`, with "<mode> <path>" lines on stdin.
 has_all() {
   local list want
@@ -71,9 +73,11 @@ has_all() {
 }
 if [[ ",$bundles," == *,deb,* ]]; then
   dpkg-deb -c "$out"/deb/*.deb | awk '{sub(/^\.?\/?/, "/", $6); print $1, $6}' | has_all .deb
+  dpkg-deb -I "$out"/deb/*.deb postinst | cmp - "$after"
 fi
 if [[ ",$bundles," == *,rpm,* ]]; then
   rpm -qplv "$out"/rpm/*.rpm | awk '{print $1, $NF}' | has_all .rpm
+  rpm -qp --scripts "$out"/rpm/*.rpm | grep -qxF '  "$new" update || echo "Agent Audit was not updated. Locksmith asks for it when it is opened." >&2'
 fi
 if [[ ",$bundles," == *,app,* ]]; then
   for b in locksmith-desktop "${programs[@]}"; do

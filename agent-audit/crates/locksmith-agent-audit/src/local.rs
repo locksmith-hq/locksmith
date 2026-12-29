@@ -384,7 +384,9 @@ pub mod tests {
 
         // The recorder itself: what it writes is told once it is in the file, and so is the end.
         let mut s = crate::record::Sink::new(d.path().into(), crate::record::Keep::default());
-        s.begin(5, "Codex", 1_800_000_000_000_000_000);
+        // A program of this account: the recording is of who runs it.
+        let pid = std::process::id();
+        s.begin(pid, "Codex", 1_800_000_000_000_000_000);
         s.flush().unwrap();
         // Nothing new.
         s.flush().unwrap();
@@ -394,7 +396,7 @@ pub mod tests {
             heard.push(next(&mut c));
         }
         assert!(heard.len() > 1 && heard[0] == WRITTEN, "{heard:?}");
-        s.end(5, 0);
+        s.end(pid, 0);
         assert_eq!(next(&mut c), WRITTEN);
 
         // One that never reads does not stop the recorder.

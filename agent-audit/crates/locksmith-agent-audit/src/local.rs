@@ -7,17 +7,20 @@
 //! - `list`: `ok`, then a line for each recording: `{"name":…,"size":…}`
 //! - `read NAME FROM TO`: `ok SIZE`, then those bytes of it
 //! - `sends`: `ok yes` or `ok no`, whether this computer also sends its recordings to a server
+//! - `follow`: `ok`, and the connection stays: a line `written` each time something was added to a recording of this account,
+//!   and `sent` each time the server took some of one. It says that there is news, never what: who follows asks again.
+//!   Only of what this program records: `run` is a program of its own, whose recordings `list` has without such news.
 //!
 //! Anything else, and a recording of somebody else, is answered `no`.
 use crate::{Fail, safe, send};
 use agent_audit_core::{Act, Row};
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// In a folder only an administrator can write in, so no other program can answer there.
@@ -30,6 +33,66 @@ const SOCKET: &str = if cfg!(target_os = "macos") {
 const MOST: usize = 8;
 /// How long one who asks may take.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// Who can follow at one time: one account, and all of them.
+const FOLLOW: usize = 8;
+const FOLLOW_ALL: usize = 64;
+
+/// What is told to who follows.
+pub const WRITTEN: &str = "written\n";
+pub const SENT: &str = "sent\n";
+
+/// The connections of those who follow, by account. They have no thread: the one that has news writes it.
+static FOLLOWERS: Mutex<Vec<(String, UnixStream)>> = Mutex::new(vec![]);
+
+/// Tells those who follow this account's recordings. It never waits: who did not read the last news yet has some already.
+pub fn tell(user: &str, news: &str) {
+    let mut all = FOLLOWERS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain_mut(|(who, c)| who != user || user.is_empty() || !gone(c.write(news.as_bytes())));
+}
+
+/// The same about a recording that is only known by its name.
+pub fn tell_of(folder: &Path, name: &str, news: &str) {
+    let nobody = FOLLOWERS.lock().map_or(true, |all| all.is_empty());
+    if !nobody && let Some((user, _)) = whose(folder, name) {
+        tell(&user, news);
+    }
+}
+
+/// Whether the other side hung up.
+fn gone(done: std::io::Result<usize>) -> bool {
+    done.map_or_else(|e| e.kind() != ErrorKind::WouldBlock, |n| n == 0)
+}
+
+/// Keeps this connection for [`tell`]. False when too many are kept.
+fn follow(who: String, mut c: UnixStream) -> std::io::Result<bool> {
+    c.set_nonblocking(true)?;
+    let mut all = FOLLOWERS.lock().unwrap_or_else(PoisonError::into_inner);
+    // Those that hung up while there was no news.
+    all.retain_mut(|(_, c)| !gone(c.read(&mut [0; 64])));
+    if all.len() >= FOLLOW_ALL || all.iter().filter(|f| f.0 == who).count() >= FOLLOW {
+        return Ok(false);
+    }
+    // Under the lock, so that no news comes before it.
+    c.write_all(b"ok\n")?;
+    all.push((who, c));
+    Ok(true)
+}
+
+/// What an account hears from now on, for a test of what tells it. Its name must be of that test only.
+#[cfg(test)]
+pub fn hears(who: &str) -> impl FnMut() -> String + use<> {
+    let (mut c, kept) = UnixStream::pair().unwrap();
+    assert!(follow(who.into(), kept).unwrap());
+    c.set_nonblocking(true).unwrap();
+    let mut ok = [0; 3];
+    c.read_exact(&mut ok).unwrap();
+    move || {
+        let mut heard = vec![];
+        // Ends with an error, because nobody hung up.
+        let _ = c.read_to_end(&mut heard);
+        String::from_utf8(heard).unwrap()
+    }
+}
 
 /// Answers beside the recording for as long as this program runs. It records on when this cannot be.
 pub fn start(folder: PathBuf) {
@@ -114,6 +177,11 @@ fn answer(mut c: UnixStream, folder: &Path) -> Result<(), Fail> {
             let sends = send::Server::read(folder).is_some();
             writeln!(c, "ok {}", if sends { "yes" } else { "no" })?;
         }
+        ["follow"] => {
+            if !follow(who, c.try_clone()?)? {
+                c.write_all(b"no\n")?;
+            }
+        }
         _ => c.write_all(b"no\n")?,
     }
     Ok(())
@@ -121,6 +189,13 @@ fn answer(mut c: UnixStream, folder: &Path) -> Result<(), Fail> {
 
 /// This recording, when it is one of what agents did as `who`.
 fn of(who: &str, folder: &Path, name: &str) -> Option<std::fs::File> {
+    whose(folder, name)
+        .filter(|(user, _)| user == who)
+        .map(|(_, file)| file)
+}
+
+/// The account a recording is of, as its first row says, and the recording. None when it does not say.
+fn whose(folder: &Path, name: &str) -> Option<(String, std::fs::File)> {
     if !send::good_name(name) || !name.ends_with(".jsonl") {
         return None;
     }
@@ -131,8 +206,10 @@ fn of(who: &str, folder: &Path, name: &str) -> Option<std::fs::File> {
         .read_until(b'\n', &mut first)
         .ok()?;
     let row: Row = serde_json::from_slice(&first).ok()?;
-    matches!(row.act, Act::Recording { user, .. } if user == who && !user.is_empty())
-        .then_some(file)
+    match row.act {
+        Act::Recording { user, .. } if !user.is_empty() => Some((user, file)),
+        _ => None,
+    }
 }
 
 /// The account of the program on the other side, as the system knows it.
@@ -172,11 +249,11 @@ fn peer(c: &UnixStream) -> std::io::Result<u32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use agent_audit_core::store::Writer;
 
-    fn recording(folder: &Path, name: &str, user: &str) -> String {
+    pub fn recording(folder: &Path, name: &str, user: &str) -> String {
         let path = folder.join(name);
         let mut w = Writer::create(&path).unwrap();
         w.put(Row {
@@ -259,6 +336,81 @@ mod tests {
         assert_eq!(ask(&at, "sends"), "ok no\n");
         std::fs::write(folder.join("server.conf"), "# https://a.test 2026\n").unwrap();
         assert_eq!(ask(&at, "sends"), "ok yes\n");
+    }
+
+    /// One who follows, after the `ok`.
+    fn following(at: &Path) -> BufReader<UnixStream> {
+        let mut c = UnixStream::connect(at).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        writeln!(c, "follow").unwrap();
+        let mut c = BufReader::new(c);
+        assert_eq!(next(&mut c), "ok\n");
+        c
+    }
+
+    fn next(c: &mut BufReader<UnixStream>) -> String {
+        let mut line = String::new();
+        c.read_line(&mut line).unwrap();
+        line
+    }
+
+    /// One test, because all of them share the list of who follows.
+    #[test]
+    fn who_follows_hears_of_news_in_its_own_recordings_and_of_nobody_elses() {
+        let d = tempfile::tempdir().unwrap();
+        // SAFETY: only reads a number.
+        let me = crate::platform::name_of(unsafe { libc::geteuid() });
+        let (mine, theirs) = (
+            "2026-12-27T100000-codex-1.jsonl",
+            "2026-12-27T100001-codex-2.jsonl",
+        );
+        recording(d.path(), mine, &me);
+        recording(d.path(), theirs, "somebody-else");
+        let at = d.path().join("r.sock");
+        listen(&at, d.path().into()).unwrap();
+        let mut c = following(&at);
+        // Everybody else's first: had it been told, it would come before the rest.
+        tell("somebody-else", "theirs\n");
+        tell("", "theirs\n");
+        tell_of(d.path(), theirs, "theirs\n");
+        tell_of(d.path(), "2026-none.jsonl", "theirs\n");
+        tell_of(d.path(), mine, SENT);
+        // Another test's recorder may write at the same time as the same account.
+        let mut first = next(&mut c);
+        while first == WRITTEN {
+            first = next(&mut c);
+        }
+        assert_eq!(first, SENT);
+
+        // The recorder itself: what it writes is told once it is in the file, and so is the end.
+        let mut s = crate::record::Sink::new(d.path().into(), crate::record::Keep::default());
+        s.begin(5, "Codex", 1_800_000_000_000_000_000);
+        s.flush().unwrap();
+        // Nothing new.
+        s.flush().unwrap();
+        tell(&me, "x\n");
+        let mut heard = vec![];
+        while heard.last().is_none_or(|l| l != "x\n") {
+            heard.push(next(&mut c));
+        }
+        assert!(heard.len() > 1 && heard[0] == WRITTEN, "{heard:?}");
+        s.end(5, 0);
+        assert_eq!(next(&mut c), WRITTEN);
+
+        // One that never reads does not stop the recorder.
+        let lazy = following(&at);
+        for _ in 0..200_000 {
+            tell(&me, SENT);
+        }
+        drop((lazy, c));
+
+        // The places of those that hung up are free again, and there are only so many.
+        let all: Vec<_> = (0..FOLLOW).map(|_| following(&at)).collect();
+        assert_eq!(ask(&at, "follow"), "no\n");
+        // Following takes none of the places of the other questions.
+        assert!(ask(&at, "list").starts_with("ok\n"));
+        drop(all);
+        following(&at);
     }
 
     #[test]

@@ -83,6 +83,9 @@ class Packets:
         return "\n".join([l for l in self.file.read_text(encoding="utf-8", errors="replace").splitlines() if f" {name}:" in l or "dropped" in l][:most])
 
     def stop(self):
-        # Through sudo, which hands the signal on. It then says how many packets it lost itself.
-        subprocess.run([*self.admin, "kill", "-INT", str(self.here.pid)])
-        self.here.wait()
+        # Not through sudo, which hands on no signal of its own process group. It then says how many packets it lost itself.
+        subprocess.run([*self.admin, "pkill", "-INT", "-f", "^/usr/sbin/tcpdump .* -q tcp port 443$"])
+        try:
+            self.here.wait(20)
+        except subprocess.TimeoutExpired:
+            print("tcpdump did not stop")

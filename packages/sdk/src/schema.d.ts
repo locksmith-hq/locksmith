@@ -17488,7 +17488,13 @@ export interface operations {
     };
     list_agent_sessions: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The agent's own id of a conversation, as in its recordings: only its sessions, however long ago they ended. There
+                 *     is more than one when the agent went on after one was revoked.
+                 */
+                conversation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

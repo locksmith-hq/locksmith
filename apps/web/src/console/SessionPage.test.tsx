@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import * as seed from "./data";
 import * as live from "./live";
 import { changed } from "./live-updates";
+import { paid } from "./paid";
 import { SessionPage } from "./SessionPage";
 import type { Action } from "./session-actions";
 
@@ -16,6 +17,7 @@ const about = () => within(screen.getByLabelText("About this session"));
 
 afterEach(() => {
   vi.restoreAllMocks();
+  delete paid.pages["sessions/recordings"];
 });
 
 test("a live session says whose agent it is, what it uses and its conversation, and can be revoked", async () => {
@@ -31,6 +33,19 @@ test("a live session says whose agent it is, what it uses and its conversation, 
   expect(revoke).not.toHaveBeenCalled();
   await user.click(within(ask).getByRole("button", { name: "Revoke session" }));
   expect(revoke).toHaveBeenCalledWith(["tok_8f2a1c04"]);
+});
+
+test("a build with recordings shows those of the session's conversation", () => {
+  const asked = vi.fn((_: { conversation: string | null }) => <a href="#/recorded">Recorded</a>);
+  paid.pages["sessions/recordings"] = asked;
+  open("tok_8f2a1c04");
+  expect(about().getByRole("link", { name: "Recorded" })).toBeInTheDocument();
+  expect(asked.mock.lastCall![0]).toEqual({ conversation: "0d6f2a4e-91c7-4b1e-8a35-5f2c7be0a914" });
+});
+
+test("a build without recordings does not speak of them", () => {
+  open("tok_8f2a1c04");
+  expect(about().queryByText("Recording")).toBeNull();
 });
 
 test("a session that ended cannot be revoked again and says how it ended", () => {

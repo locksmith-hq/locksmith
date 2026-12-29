@@ -25618,6 +25618,17 @@
     "/v1/agent-sessions": {
       "get": {
         "operationId": "list_agent_sessions",
+        "parameters": [
+          {
+            "description": "The agent's own id of a conversation, as in its recordings: only its sessions, however long ago they ended. There\nis more than one when the agent went on after one was revoked.",
+            "in": "query",
+            "name": "conversation",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {

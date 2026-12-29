@@ -21,6 +21,7 @@ import { Timeline } from "@locksmith-hq/ui/timeline";
 import { AgentName, agentTitle } from "./agentName";
 import type { AuditFilter } from "@locksmith/control-plane-client";
 import type { Agent, Session } from "./data";
+import { paid } from "./paid";
 import * as seed from "./data";
 import { Crumbs, Head, SectionHead, ago, warn } from "./kit";
 import { approverOf, isLive, refName, remote } from "./live";
@@ -233,6 +234,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
     };
   }, [id, live, known?.state]);
   const s = read ?? (read === undefined ? known : undefined);
+  const Recordings = paid.pages["sessions/recordings"];
   const trail: [string, string?][] = [["Sessions", "#/access/sessions"], [s ? s.agent : "Session"]];
 
   if (!s)
@@ -277,6 +279,7 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
     ) : null,
   );
   add(secretNames.length > 1 ? "Secrets" : "Secret", secretNames.length ? uses : null);
+  add("Recording", Recordings && <Recordings conversation={s.conversation ?? null} />);
   add("Started", `${when(s.started)}, ${ago(s.started)}`);
   add("Last call", ago(s.lastSeen));
   add("Calls", s.calls !== undefined ? s.calls.toLocaleString() : null);

@@ -351,8 +351,8 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
         <div className="min-w-0">
           <SectionHead inset>
             <h2>Actions</h2>
-            <span className="inline-flex items-center gap-1 text-[13px] text-muted-foreground">
-              <ArrowUp className="size-3.5" aria-hidden /> Newest first
+            <span className="inline-flex items-baseline gap-1 text-[13px] text-muted-foreground">
+              <ArrowUp className="size-3.5 self-center" aria-hidden /> Newest first
             </span>
             <a href={`#/access/activity/session/${encodeURIComponent(s.id)}`} className="ml-auto text-[13px]">
               Open in Activity

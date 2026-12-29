@@ -9,6 +9,8 @@ import { AppWindow, ChevronRight, KeyRound, Send, ShieldCheck, type LucideIcon }
 import { call, on } from "../../lib/bridge";
 import { clock } from "../../lib/clock";
 import { useRead } from "../../lib/read";
+import { kindOf } from "../findings/kind";
+import { useFindings } from "../findings/store";
 import { Unfolds } from "./moving";
 import { names, plural } from "./recordings-moments";
 import { otherOf, type Deed } from "./recordings-model";
@@ -16,7 +18,13 @@ import { SECRETS, nameOf, type Others, type Secret } from "./recordings-state";
 import { host, type Step } from "./recordings-steps";
 
 /** How a file is now, as `findings|states` says it (`src-tauri/src/findings/blocks.rs`). */
-export type Now = "exposed" | "moved" | "removed" | "clean" | "missing" | "not_scanned";
+type Now = "exposed" | "moved" | "removed" | "clean" | "missing" | "not_scanned";
+
+/** How a file is, and the pages of its findings. */
+export interface FileState {
+  now: Now;
+  pages: number[];
+}
 
 const NOW: Record<Now, string> = {
   exposed: "Still exposed",
@@ -109,7 +117,7 @@ const isFile = (what: string) => what.startsWith("/");
 /** Lines drawn before a button, of one kind and of one secret. */
 const ROWS = 5;
 const TRIES = 3;
-type Known = { h: Happened; now?: Now };
+type Known = { h: Happened; now?: Now; pages: number[] };
 interface Shared {
   home: (path: string) => string;
   go: (page: string) => void;
@@ -140,14 +148,14 @@ export function Secrets({
   // Without it the list is still right about what happened.
   const key = JSON.stringify(of);
   const { data, again } = useRead(
-    async () => ({ key, now: of.length ? await call<(Now | null)[]>("plugin:findings|states", { of }) : [] }),
+    async () => ({ key, now: of.length ? await call<(FileState | null)[]>("plugin:findings|states", { of }) : [] }),
     [],
   );
   useEffect(again, [key, again]);
   useEffect(() => on("findings", again), [again]);
   const known = useMemo(() => {
     const now = data?.key === key ? data.now : undefined;
-    return all.map((h, i): Known => ({ h, now: now?.[i] ?? undefined }));
+    return all.map((h, i): Known => ({ h, now: now?.[i]?.now, pages: now?.[i]?.pages ?? [] }));
   }, [all, data, key]);
   if (!all.length) return null;
   return (
@@ -207,8 +215,8 @@ function Kind({ kind, by, rows, ...shared }: { kind: Secret; by?: string; rows: 
             className="m-0 mt-0.5 mb-2 ml-2 grid list-none grid-cols-1 border-l border-border p-0 pl-3"
             aria-label={by ? `${SECRETS[kind]} by ${by}` : SECRETS[kind]}
           >
-            {some.map(({ h, now }) => (
-              <Row key={h.what} h={h} now={now} alone={rows.length === 1} {...shared} />
+            {some.map(({ h, now, pages }) => (
+              <Row key={h.what} h={h} now={now} pages={pages} alone={rows.length === 1} {...shared} />
             ))}
             {(some.length < rows.length || most) && (
               <li className="px-2 py-1">
@@ -231,9 +239,54 @@ function Kind({ kind, by, rows, ...shared }: { kind: Secret; by?: string; rows: 
   );
 }
 
+/** A file has few keys. More than these are looked up in the list. */
+const LINKS = 6;
+
+/** Leads to the finding of each key in the file. */
+function Findings({ pages, go }: { pages: number[]; go: (page: string) => void }) {
+  const { report } = useFindings();
+  const nameFor = (page: number) => {
+    const open = report?.findings.find((x) => x.page === page);
+    if (open) return open.change?.name ?? kindOf(open.rule);
+    const gone = report?.resolved.find((x) => x.page === page);
+    return gone && (gone.name ?? kindOf(gone.rule));
+  };
+  if (pages.length === 1)
+    return (
+      <Button type="button" variant="outline" size="sm" onClick={() => go(`findings/${pages[0]}`)}>
+        Open finding
+      </Button>
+    );
+  const named = pages.slice(0, LINKS).map((page) => ({ page, name: nameFor(page) }));
+  return (
+    <>
+      {named.map(
+        ({ page, name }) =>
+          name && (
+            <Button
+              key={page}
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={`Open finding ${name}`}
+              onClick={() => go(`findings/${page}`)}
+            >
+              {name}
+            </Button>
+          ),
+      )}
+      {(pages.length > LINKS || named.some((n) => !n.name)) && (
+        <Button type="button" variant="outline" size="sm" onClick={() => go("findings")}>
+          Open findings
+        </Button>
+      )}
+    </>
+  );
+}
+
 /** One secret and what was done with it. The only one of its kind is open with it. When it happened is inside, beside each
  * command: it is known only for what is loaded, so some lines would have a time and others none. */
-function Row({ h, now, alone, home, go, older }: Known & { alone: boolean } & Shared) {
+function Row({ h, now, pages, alone, home, go, older }: Known & { alone: boolean } & Shared) {
   const [open, setOpen] = useState(alone);
   const [every, setEvery] = useState(false);
   const { kind, what, from, tries } = h;
@@ -316,11 +369,7 @@ function Row({ h, now, alone, home, go, older }: Known & { alone: boolean } & Sh
                     Load older actions
                   </Button>
                 )}
-                {now === "exposed" && (
-                  <Button type="button" variant="outline" size="sm" onClick={() => go("findings")}>
-                    Open findings
-                  </Button>
-                )}
+                {pages.length > 0 && <Findings pages={pages} go={go} />}
               </div>
             </div>
           </Unfolds>

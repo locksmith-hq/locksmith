@@ -10,22 +10,23 @@ const quiet = location.search.includes("quiet");
 let id = 0;
 type Did = Recorded["secrets"][number];
 const run = (agent: string, folder: string, from: number, secrets: Did[]): Recorded => ({
-  id: String(++id),
+  // One of the conversations of the Recordings sample.
+  id: `c${Math.max(0, 24 - 3 * id++)}`,
   agent,
   folder: folder && `/home/dana/code/${folder}`,
   began: from - 3_600_000,
   last: from,
-  secrets: quiet ? [] : secrets,
+  secrets: quiet ? [] : secrets.map((s) => ({ ...s, what: s.what.replace("$", `/home/dana/code/${folder}`) })),
 });
 const files = (outcome: "blocked" | "read", at: number, names: string[]): Did[] =>
-  names.map((n, i) => ({ outcome, what: `/home/dana/code/${n}`, from: [], at: at - i * 1000 }));
+  names.map((n, i) => ({ outcome, what: `$/${n}`, from: [], at: at - i * 1000 }));
 const sent = (what: string, from: string, at: number): Did => ({ outcome: "sent", what, from: [from], at });
 
 const ENVS = [".env", ".env.local", ".env.test", "certs/dev.pem", ".npmrc", "id_ed25519"];
 const recorded: Recorded[] = [
   run("Codex", "billing", ago(6), [
     sent("hooks.example.net", "/home/dana/code/billing/.env", ago(6)),
-    ...files("read", ago(7), ["billing/.env", "billing/.env.test"]),
+    ...files("read", ago(7), [".env", ".env.test"]),
   ]),
   run("Claude Code", "acme-api", ago(19), files("blocked", ago(19), [".env.local", ".env", ".npmrc"])),
   run("Cursor", "acme-web", ago(64), files("blocked", ago(64), [".aws/credentials"])),

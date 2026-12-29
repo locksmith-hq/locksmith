@@ -856,6 +856,65 @@ fn a_key_that_gets_another_name_is_not_resolved() {
 }
 
 #[test]
+fn a_finding_keeps_its_page_when_it_is_resolved_and_when_it_is_back() {
+    let home = Home::new();
+    let (one, two) = (stripe(), stripe().replace('a', "b"));
+    let file = "shop/.env";
+    home.write(file, &format!("KEY={one}\nKEY={two}\n"));
+    let mut s = started(&home);
+    let open = |s: &Scan| -> Vec<u64> {
+        let all = s.report(&home.0).findings.into_iter();
+        all.map(|f| f.page).collect()
+    };
+    let gone = |s: &Scan| -> Vec<u64> {
+        let all = s.report(&home.0).resolved.into_iter();
+        all.map(|r| r.page).collect()
+    };
+    let [first, second] = open(&s)[..] else {
+        panic!("two keys of one name are two findings")
+    };
+    assert_ne!(first, second);
+    // The one that stays is not taken for the one that went, though they are called the same.
+    let id = s.findings[0].id;
+    assert!(s.remove_keys(&[id], &home.0).is_empty());
+    assert_eq!((open(&s), gone(&s)), (vec![second], vec![first]));
+    wait();
+    home.write(file, &format!("KEY={one}\nKEY={two}\n"));
+    s.round(&home.0);
+    let mut back = open(&s);
+    back.sort_unstable();
+    assert_eq!((back, gone(&s)), (vec![first, second], vec![]));
+    // Two of one name that go together come back as the two they were, one after the other too.
+    let both = format!("KEY={one}\nKEY={two}\n");
+    for (text, left) in [
+        ("", 0),
+        (both.as_str(), 2),
+        ("", 0),
+        (&format!("KEY={one}\n"), 1),
+        (&both, 2),
+    ] {
+        wait();
+        home.write(file, text);
+        s.round(&home.0);
+        assert_eq!((open(&s).len(), gone(&s).len()), (left, 2 - left));
+        let mut all = [open(&s), gone(&s)].concat();
+        all.sort_unstable();
+        assert_eq!(all, [first, second]);
+    }
+    let second = open(&s)[1];
+    // Another key in its place has its page and not its number, so what was asked for the old one is not done to it.
+    let id = s.findings[1].id;
+    wait();
+    home.write(file, &format!("KEY={one}\nKEY={}\n", two.replace('b', "c")));
+    s.round(&home.0);
+    assert_eq!(open(&s)[1], second);
+    assert_ne!(s.findings[1].id, id);
+    // The app started again names what it kept.
+    let s = started(&home);
+    assert!(open(&s).iter().all(|p| *p > 0) && open(&s)[0] != open(&s)[1]);
+}
+
+#[test]
 fn a_resolved_finding_leaves_the_list_after_a_month() {
     let home = Home::new();
     let old = millis(SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60)).unwrap();
@@ -881,7 +940,12 @@ fn a_block_says_how_its_file_is_now() {
     let log = Log::at(&home.0.join("config"));
     let now = |s: &Scan, what: &str, at: u64| {
         let what = home.path(what).into();
-        s.states(&[Blocked { what, at }], &home.0)[0]
+        let mut all = s.states(&[Blocked { what, at }], &home.0);
+        let state = all.remove(0)?;
+        // Each state that is about a key leads to its page.
+        let keys = matches!(state.now, Now::Exposed | Now::Moved | Now::Removed);
+        assert_eq!(state.pages.len(), usize::from(keys));
+        Some(state.now)
     };
     wait();
     // Resolved before an agent tried: the block is not about that key.

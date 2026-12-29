@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import type { FileState } from "./secrets";
 import userEvent from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -58,9 +59,11 @@ let recordings: Array<typeof complete & { secret_others?: Others[]; calls?: numb
 /** Each recording's body, split into the pages the server would send; the default is one page. */
 let bodies: Record<string, string[]>;
 let listFails: boolean;
+let olderFails: boolean;
 let here: Here | null;
 /** How the files an agent was blocked from are now, by path. */
-let states: Record<string, string>;
+let states: Record<string, FileState>;
+let findings: object | undefined;
 /** Whether each list was asked of this computer only. */
 let free: boolean[];
 /** Whether each was asked because of the recorder's news only. */
@@ -83,8 +86,10 @@ beforeEach(() => {
   recordings = [complete, changed];
   bodies = {};
   listFails = false;
+  olderFails = false;
   here = null;
   states = {};
+  findings = undefined;
   free = [];
   news = [];
   offline = false;
@@ -101,6 +106,7 @@ beforeEach(() => {
       if (listFails) throw new Error("the recorder is unreachable");
       const { before: last, looking } = args as { before?: { id: string }; looking?: Record<string, string> };
       const before = last?.id;
+      if (before && olderFails) throw new Error("the recorder is unreachable");
       free.push((args as { free: boolean }).free);
       news.push((args as { local: boolean }).local);
       if (before) asked.push(before);
@@ -113,6 +119,7 @@ beforeEach(() => {
       return recordings.slice(from, from + 200);
     }
     if (command === "plugin:recordings|recorder_here") return here;
+    if (command === "plugin:findings|found") return findings;
     if (command === "plugin:findings|states")
       return (args as { of: { what: string }[] }).of.map((f) => states[f.what] ?? null);
     if (command === "plugin:recordings|recording_page") {
@@ -803,7 +810,20 @@ test("an opened recording starts with its secrets, the worst first, and each ope
       secret_reads: [`${p}/.npmrc`],
     },
   ];
-  states = { [`${p}/key.pem`]: "moved", [`${p}/.env`]: "exposed", [`${p}/.npmrc`]: "not_scanned" };
+  states = {
+    [`${p}/key.pem`]: { now: "moved", pages: [4] },
+    [`${p}/.env`]: { now: "exposed", pages: [1, 2, 3] },
+    [`${p}/.npmrc`]: { now: "not_scanned", pages: [] },
+  };
+  const key = { file: "~/invoices/.env", lines: [1], since: null };
+  findings = {
+    folders: [],
+    findings: [
+      { ...key, id: 1, page: 1, rule: "stripe-live-key", change: { name: "STRIPE_KEY", edits: [] } },
+      { ...key, id: 2, page: 2, rule: "private-key", change: null },
+    ],
+    resolved: [{ page: 3, rule: "npm-token", name: "NPM_TOKEN" }],
+  };
   const s = 1e9;
   const no = { do: "secret_read", refused: true, by: "Locksmith" };
   const run = (at: number, args: string[], ...rows: object[]) => [
@@ -865,8 +885,14 @@ test("an opened recording starts with its secrets, the worst first, and each ope
   expect(did.getAllByText("2 times")).toHaveLength(3);
   await userEvent.click(line(/^Show 1 more command$/));
   expect(did.getByText("grep KEY_4 ~/invoices/.env")).toBeInTheDocument();
-  await userEvent.click(line(/^Open findings$/));
-  expect(go).toHaveBeenCalledWith("findings");
+  // Each key of the file leads to its finding, and one whose name is not known to the list.
+  for (const name of ["STRIPE_KEY", "Private key", "NPM_TOKEN"])
+    await userEvent.click(line(new RegExp(`^Open finding ${name}$`)));
+  expect(go.mock.calls).toEqual([["findings/1"], ["findings/2"], ["findings/3"]]);
+  await userEvent.click(line(/^key\.pem/));
+  await userEvent.click(line(/^Open finding$/));
+  expect(go).toHaveBeenLastCalledWith("findings/4");
+  await userEvent.click(line(/^key\.pem/));
   await userEvent.click(line(/^\.env/));
 
   await userEvent.click(line(/^the GitHub token/i));
@@ -994,6 +1020,54 @@ test("that some of it may be missing is said on top", async () => {
   expect(await screen.findByRole("group", { name: "Summary" })).toHaveTextContent(
     "Some actions may be missing: this computer was too busy to record everything",
   );
+});
+
+test("a key that the list does not have leads to the list", async () => {
+  const go = vi.fn();
+  recordings = [{ ...complete, id: "rec_b", secret_blocks: ["/p/.env"] }];
+  states = { "/p/.env": { now: "exposed", pages: [8, 9] } };
+  findings = { folders: [], findings: [], resolved: [] };
+  render(<Page go={go} />);
+  const box = await screen.findByRole("region", { name: "Secrets" });
+  await userEvent.click(within(box).getByRole("button", { name: /^1 secret blocked/ }));
+  await userEvent.click(await within(box).findByRole("button", { name: "Open findings" }));
+  expect(go).toHaveBeenCalledWith("findings");
+});
+
+test("another page leads to one recording, also when it is far down the list", async () => {
+  const at = (i: number) => new Date(Date.parse(complete.began_at) - i * 3_600_000).toISOString();
+  recordings = Array.from({ length: 250 }, (_, i) => ({
+    ...complete,
+    id: `rec_${i}`,
+    folder: `/home/dana/p${i}`,
+    began_at: at(i),
+    last_at: at(i),
+  }));
+  const { unmount } = render(<Page go={() => {}} item="rec_230" />);
+  expect(await screen.findByRole("heading", { level: 2, name: "p230" })).toBeVisible();
+  expect(asked).toEqual(["rec_199"]);
+  unmount();
+  olderFails = true;
+  const again = render(<Page go={() => {}} item="rec_230" />);
+  expect(await screen.findByText("That recording could not be loaded.")).toBeVisible();
+  olderFails = false;
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "p230" })).toBeVisible();
+  again.unmount();
+  render(<Page go={() => {}} item="rec_gone" />);
+  expect(await screen.findByText("That recording is no longer on this computer.")).toBeVisible();
+  expect(screen.getByRole("heading", { level: 2, name: "p0" })).toBeVisible();
+});
+
+test("a recording that began since the last visit is opened too", async () => {
+  recordings = [complete];
+  const { unmount } = render(<Page go={() => {}} />);
+  await cards();
+  unmount();
+  recordings = [{ ...complete, id: "rec_new", folder: "/home/dana/new" }, complete];
+  render(<Page go={() => {}} item="rec_new" />);
+  expect(await screen.findByRole("heading", { level: 2, name: "new" })).toBeVisible();
+  expect(screen.queryByText("That recording is no longer on this computer.")).toBeNull();
 });
 
 test("a recording without secrets has no such section", async () => {

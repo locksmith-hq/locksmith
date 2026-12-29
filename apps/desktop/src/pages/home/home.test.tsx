@@ -28,7 +28,7 @@ const agent = (name: string, rest: Partial<Agent> = {}): Agent => ({
   ...rest,
 });
 const finding = (id: number, rule: string, since: number | null) =>
-  ({ id, file: `~/p/${id}/.env`, lines: [1], rule, since }) as Finding;
+  ({ id, page: id + 70, file: `~/p/${id}/.env`, lines: [1], rule, since }) as Finding;
 type Did = Recorded["secrets"][number];
 const did = (outcome: Did["outcome"], what: string, at: number, from: string[] = []): Did => ({
   outcome,
@@ -200,6 +200,12 @@ test("Home shows what agents did with secrets on this computer", async () => {
   expect(within(panel("Running now")).getByRole("button", { name: "Recordings of Codex" })).toBeVisible();
   for (const name of ["Agents", "All 3", "Recordings"]) await userEvent.click(screen.getByRole("button", { name }));
   expect(go.mock.calls).toEqual([["agents"], ["findings"], ["recordings"]]);
+  go.mockClear();
+  // An attempt leads to its recording, and a finding to its page.
+  await userEvent.click(within(latest[2]!).getByRole("button", { name: /key\.pem/ }));
+  await userEvent.click(within(news[0]!).getByRole("button", { name: "Stripe live key" }));
+  expect(go.mock.calls).toEqual([["recordings/b"], ["findings/72"]]);
+  findings = [...findings, { ...finding(4, "npm-token", now), file: "/home/dana/shop/.env" }];
   await userEvent.click(screen.getByRole("radio", { name: "By day" }));
   expect(flow.getByText("Sent out")).toBeVisible();
   expect(flow.queryByLabelText(/^Codex/)).toBeNull();

@@ -17,7 +17,6 @@ const MAX_ANSWER: u64 = 8 * 1024 * 1024;
 /// What `GET` may read, with everything below it.
 const READ: &[&str] = &[
     "/v1/agent-approvals",
-    "/v1/agent-grants",
     "/v1/agent-profiles",
     "/v1/agent-sessions",
     "/v1/agents",

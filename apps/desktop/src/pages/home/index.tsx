@@ -132,6 +132,20 @@ const SEVERITY = {
 
 const LEVELS = Object.keys(SEVERITY) as (keyof typeof SEVERITY)[];
 
+/** The name in a line of a list. All of the line leads to `to`, but for what stands above it. */
+function Lead({ to, go, children }: { to?: PageId; go: (page: PageId) => void; children: ReactNode }) {
+  if (!to) return children;
+  return (
+    <button
+      type="button"
+      className="cursor-pointer outline-none after:absolute after:inset-0 after:rounded-md hover:after:bg-foreground/5 focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+      onClick={() => go(to)}
+    >
+      {children}
+    </button>
+  );
+}
+
 function NewFindings(p: { all: Finding[]; fresh: Finding[]; during: string; go: (page: PageId) => void }) {
   const { all, fresh, during, go } = p;
   const rank = (f: Finding) => LEVELS.indexOf(severityOf(f.rule).name);
@@ -161,12 +175,16 @@ function NewFindings(p: { all: Finding[]; fresh: Finding[]; during: string; go: 
           const { icon: Icon, color } = lookOf(f.rule);
           const level = severityOf(f.rule);
           return (
-            <li key={f.id} className="flex h-14 items-center gap-3">
+            <li key={f.id} className="relative flex h-14 items-center gap-3">
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
                 <Icon className={`size-4 ${color}`} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">{kindOf(f.rule)}</span>
+                <span className="block truncate text-sm font-medium">
+                  <Lead to={`findings/${f.page}`} go={go}>
+                    {kindOf(f.rule)}
+                  </Lead>
+                </span>
                 <span className="block truncate font-mono text-xs text-muted-foreground">{f.file}</span>
               </span>
               <Pill tone={level.tone} className={level.look}>
@@ -186,14 +204,18 @@ const DID = { blocked: "was stopped from reading", read: "read", sent: "sent" };
 const nothing = (audited: boolean, during: string) =>
   audited ? `No agent tried to read or send a secret ${during}.` : `Nothing was blocked ${during}.`;
 
-function Latest({ tries, none, go }: Pick<Overview, "tries"> & { none: string; go: (page: PageId) => void }) {
+function Latest(p: { tries: Overview["tries"]; findings: Finding[]; none: string; go: (page: PageId) => void }) {
+  const { tries, findings, none, go } = p;
   return (
     <Panel title="Latest attempts" tools={<More onClick={() => go("recordings")}>Recordings</More>}>
       <ul className="divide-y">
         {tries.slice(0, SHOWN).map((l) => {
           const { icon: Icon, text, weak, label } = LOOK[l.outcome];
+          // To the secret it was about, while that is still in the file, else to where it happened.
+          const finding = findings.find((f) => l.files.includes(f.file));
+          const page = finding ? `findings/${finding.page}` : l.recording && `recordings/${l.recording}`;
           return (
-            <li key={l.key} className="flex h-[52px] items-center gap-3">
+            <li key={l.key} className="relative flex h-[52px] items-center gap-3">
               <span
                 role="img"
                 aria-label={label}
@@ -203,12 +225,14 @@ function Latest({ tries, none, go }: Pick<Overview, "tries"> & { none: string; g
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm">
-                  <b className="font-semibold">{l.agent}</b> {DID[l.outcome]}{" "}
-                  <span className="font-mono text-xs">{l.secret}</span>
+                  <Lead to={page} go={go}>
+                    <b className="font-semibold">{l.agent}</b> {DID[l.outcome]}{" "}
+                    <span className="font-mono text-xs">{l.secret}</span>
+                  </Lead>
                 </span>
                 <span className="block truncate text-xs text-muted-foreground">
                   {l.where && `${l.where} · `}
-                  <TimeStamp at={l.at} />
+                  <TimeStamp at={l.at} className="relative z-1" />
                 </span>
               </span>
             </li>
@@ -388,7 +412,11 @@ export function Page({ go }: { go: (page: PageId) => void }) {
         ) : (
           <Panel title="New findings">{!findings.error && loading}</Panel>
         )}
-        {sums ? <Latest tries={tries} none={none} go={go} /> : <Panel title="Latest attempts">{loading}</Panel>}
+        {sums ? (
+          <Latest tries={tries} findings={report?.findings ?? []} none={none} go={go} />
+        ) : (
+          <Panel title="Latest attempts">{loading}</Panel>
+        )}
       </div>
     </div>
   );

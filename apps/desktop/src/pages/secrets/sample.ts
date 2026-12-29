@@ -35,17 +35,6 @@ const secret = (id: string, name: string, environment_id: string, project_id = "
   created_at: at,
   updated_at: at,
 });
-const grant = (agent_id: string, secret_id: string, limits: object | null = null) => ({
-  id: `gr_${agent_id}_${secret_id}`,
-  agent_id,
-  secret_id,
-  secret_name: "",
-  mode: "relay",
-  created_at: at,
-  expires_at: null,
-  limits,
-});
-
 export default {
   "GET /v1/projects": { items: [project("prj_api", "acme-api"), project("prj_web", "acme-web")] },
   "GET /v1/projects/prj_api/environments": {
@@ -60,15 +49,6 @@ export default {
       secret("sec_4", "STRIPE_SECRET_KEY", "env_prod"),
       secret("sec_5", "DATABASE_URL", "env_prod"),
       secret("sec_6", "SENTRY_TOKEN", "env_web", "prj_web"),
-    ],
-  },
-  "GET /v1/agent-grants": {
-    items: [
-      grant("agt_claude", "sec_1", { v: 2, rules: [{ effect: "approve", methods: ["POST"], paths: ["/v1/refunds"] }] }),
-      grant("agt_claude", "sec_2"),
-      grant("agt_codex", "sec_2"),
-      grant("agt_claude", "sec_3"),
-      grant("agt_codex", "sec_4", { v: 2, rules: [{ effect: "approve" }] }),
     ],
   },
 };

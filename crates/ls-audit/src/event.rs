@@ -304,6 +304,17 @@ pub mod kind {
     /// The user who asked for a change applied it without the approvals it needs, in an emergency. `secret.change_decided`
     /// follows. Never the reason they gave: the change keeps it. Written by a paid build.
     pub const SECRET_CHANGE_BYPASSED: Code = Code::new("secret.change_bypassed");
+    /// A user or an agent asked for access: `request_id`, `project_id`, `environment_id`, `member_id` (who it is for)
+    /// and `agent_id` (when an agent asked). Never a name or the reason they gave: the request keeps them.
+    pub const ACCESS_REQUEST_OPENED: Code = Code::new("access_request.opened");
+    /// An agent's user sent its request on to whoever may give the access: as above.
+    pub const ACCESS_REQUEST_SENT: Code = Code::new("access_request.sent");
+    /// A request was decided or closed: as above, with `decision` (`approved`, `denied`, `withdrawn` or `expired`). An
+    /// approved one also records `basis`, why that user was allowed to say yes, and `expires_at`; the grants it made
+    /// write their own events with the same `request_id`.
+    pub const ACCESS_REQUEST_DECIDED: Code = Code::new("access_request.decided");
+    /// The access a request gave was ended before its time: as above.
+    pub const ACCESS_REQUEST_ENDED: Code = Code::new("access_request.ended");
     /// The gateway refused an agent's request because the org's agents are paused (T8). Targets the agent;
     /// `reason` names the refusal. Never the token or anything of the request.
     pub const AGENT_REFUSED: Code = Code::new("agent.refused");
@@ -718,6 +729,10 @@ pub mod kind {
         SECRET_CHANGE_DECIDED,
         SECRET_CHANGE_APPROVAL_GIVEN,
         SECRET_CHANGE_BYPASSED,
+        ACCESS_REQUEST_OPENED,
+        ACCESS_REQUEST_SENT,
+        ACCESS_REQUEST_DECIDED,
+        ACCESS_REQUEST_ENDED,
         AGENT_REFUSED,
         NOTIFICATION_RULES_CHANGED,
         NOTIFICATION_DELIVERY_FAILED,
@@ -1066,6 +1081,8 @@ pub mod attr {
     pub const WINDOW_MINUTES: Code = Code::new("window_minutes");
     /// Security watch: an alert's threshold.
     pub const THRESHOLD: Code = Code::new("threshold");
+    /// Why whoever approved an access request was allowed to: `own_agent`, `project_admin` or `owner`.
+    pub const BASIS: Code = Code::new("basis");
     /// Security watch: the ledger kind of the event that reached for a decoy (`relay.attempt`,
     /// `share.created`, ...), or `material` for the gateway's material fetch.
     pub const VIA: Code = Code::new("via");
@@ -1209,6 +1226,7 @@ pub mod attr {
         COUNT,
         WINDOW_MINUTES,
         THRESHOLD,
+        BASIS,
         VIA,
         SUBJECT,
         HOOK,

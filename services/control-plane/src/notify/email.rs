@@ -625,6 +625,9 @@ pub(super) fn object_label(p: &Payload) -> &'static str {
         | Kind::AgentSignInEnding
         | Kind::AgentApprovalRequested
         | Kind::AgentApprovalDecided
+        | Kind::AccessRequestOpened
+        | Kind::AccessRequestSent
+        | Kind::AccessRequestDecided
         | Kind::SignInRulesChanged
         | Kind::SignInRulesReset
         | Kind::SsoConnectionAdded
@@ -644,7 +647,10 @@ pub(super) fn button(kind: Kind) -> &'static str {
         Kind::SsoConnectionAdded | Kind::SsoConnectionChanged | Kind::SsoConnectionRemoved => {
             "Review the connection"
         }
-        Kind::McpRequestOpened | Kind::AgentApprovalRequested => "Review the request",
+        Kind::McpRequestOpened
+        | Kind::AgentApprovalRequested
+        | Kind::AccessRequestOpened
+        | Kind::AccessRequestSent => "Review the request",
         Kind::SecretChangeRequested
         | Kind::SecretChangeApprovalGiven
         | Kind::SecretChangeBypassed => "Review the change",
@@ -702,6 +708,9 @@ fn footer(p: &Payload) -> String {
             "you can approve this change"
         }
         Kind::SecretChangeBypassed => "you can approve changes there",
+        Kind::AccessRequestOpened => "this agent works for you",
+        Kind::AccessRequestSent => "you can answer this request",
+        Kind::AccessRequestDecided => "you or your agent asked for this",
         Kind::McpRequestDecided => "you asked for this",
         Kind::SecretChangeDecided => "you asked for this change",
         Kind::AgentApprovalDecided => "this agent works for you",

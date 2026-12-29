@@ -552,6 +552,46 @@ fn sample(kind: Kind) -> (&'static str, &'static str, &'static str, Sent, Vec<Ca
                 c.by(User).secret(STRIPE)
             }),
         ),
+        Kind::AccessRequestOpened => (
+            GATEWAY,
+            "Agent asks for access",
+            "The agent's user",
+            On,
+            vec![
+                case("Waiting")
+                    .by(Agent)
+                    .object("deploy-bot")
+                    .secret(STRIPE),
+            ],
+        ),
+        Kind::AccessRequestSent => (
+            SECRETS,
+            "Access request to answer",
+            ROTATION,
+            On,
+            vec![
+                case("For a user").by(User).secret(STRIPE),
+                case("For a user's agent")
+                    .by(User)
+                    .object("deploy-bot")
+                    .secret(STRIPE),
+            ],
+        ),
+        Kind::AccessRequestDecided => (
+            SECRETS,
+            "Access request answered",
+            "Whoever asked, or whose agent did",
+            On,
+            each(
+                &[
+                    ("approved", "Approved"),
+                    ("denied", "Denied"),
+                    ("withdrawn", "Taken back"),
+                    ("expired", "Not answered in time"),
+                ],
+                &|c| decided(c).secret(STRIPE),
+            ),
+        ),
         Kind::ProjectRestored => (
             SECRETS,
             "Project restored",
@@ -1090,6 +1130,9 @@ fn email_catalog_samples_hold_only_what_the_fan_out_fills() {
                 | Kind::SecretChangeDecided
                 | Kind::SecretChangeApprovalGiven
                 | Kind::SecretChangeBypassed
+                | Kind::AccessRequestOpened
+                | Kind::AccessRequestSent
+                | Kind::AccessRequestDecided
                 | Kind::LeaseCleanupFailed
                 | Kind::RotationFailed
                 | Kind::RotationOldValueKept
@@ -1200,6 +1243,8 @@ fn email_catalog_footers_say_who_is_told() {
     for kind in [
         Kind::McpRequestDecided,
         Kind::SecretChangeDecided,
+        Kind::AccessRequestOpened,
+        Kind::AccessRequestDecided,
         Kind::AgentSignInEnding,
         Kind::ApiKeyShortened,
         Kind::ApiKeyEnding,

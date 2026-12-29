@@ -89,6 +89,7 @@ async fn process_org(
     crate::api::agent_approvals::expire_due(&mut *c, org_id).await?;
     crate::hub_approvals::expire_due(&mut *c, org_id).await?;
     crate::secret_changes::expire_due(&mut *c).await?;
+    crate::api::access_requests::expire_due(&mut *c, org_id).await?;
     // Sign-ins to a provider that nobody finished end here too, and their code verifier goes.
     crate::api::integration_oauth::expire_due(&mut *c, org_id).await?;
     let events = sql::query(
@@ -395,6 +396,9 @@ fn each_once(mut people: Vec<Uuid>) -> Vec<Uuid> {
 /// * `secret.change_approval_given`: those who approve next, once a step is complete.
 /// * `secret.change_bypassed`: owners, admins and everyone who approves there.
 /// * `secret.change_decided`: the user who asked.
+/// * `access_request.opened`: the user whose agent asked.
+/// * `access_request.sent`: who may answer it (`access_request_approvers`).
+/// * `access_request.decided`: the user it is for, or whose agent it is for.
 /// * `api_key.shortened`: the key's user, also when they shortened it themselves.
 /// * `api_key.ending`: the key's user; for a service account's key, owners and admins.
 /// * `rotation.*`: owners, admins and the project's admins.
@@ -497,6 +501,20 @@ async fn scoped_audience(
                 deciders
             }
         }
+        Kind::AccessRequestOpened | Kind::AccessRequestDecided => {
+            id_attr(ev.try_get("attrs")?, "member_id")
+                .into_iter()
+                .collect()
+        }
+        Kind::AccessRequestSent => match id_attr(ev.try_get("attrs")?, "request_id") {
+            Some(request) => {
+                sql::query_scalar("SELECT user_id FROM access_request_approvers($1)")
+                    .bind(request)
+                    .fetch_all(&mut *c)
+                    .await?
+            }
+            None => Vec::new(),
+        },
         Kind::RotationFailed | Kind::RotationOldValueKept | Kind::RotationDue => {
             // The `admin` role and no other: a custom project role of a private build is not told.
             let admins: Vec<Uuid> = match rotation_project(c, org_id, ev).await? {
@@ -651,6 +669,13 @@ const ALERT_RULES: &[&str] = &[
     "recording_cut",
     "recorder_quiet",
 ];
+
+fn of_access_request(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::AccessRequestOpened | Kind::AccessRequestSent | Kind::AccessRequestDecided
+    )
+}
 
 /// The rules about a computer that records what agents do on it.
 pub(super) fn of_a_computer(rule: Option<&str>) -> bool {
@@ -914,6 +939,19 @@ pub(super) async fn payload(
             .flatten(),
             None => None,
         }
+    } else if of_access_request(kind) {
+        // The agent it is for, by the name it had.
+        match id_attr(ev.try_get("attrs")?, "request_id") {
+            Some(request) => sql::query_scalar::<_, Option<String>>(
+                "SELECT agent_name FROM access_requests WHERE org_id = $1 AND id = $2",
+            )
+            .bind(org_id)
+            .bind(request)
+            .fetch_optional(&mut *c)
+            .await?
+            .flatten(),
+            None => None,
+        }
     } else if matches!(kind, Kind::ApiKeyShortened | Kind::ApiKeyEnding) {
         match id_attr(ev.try_get("attrs")?, "api_key_id") {
             Some(key) => {
@@ -1077,6 +1115,28 @@ pub(super) async fn payload(
             _ => "decision",
         };
         (secret, None, code_attr(attrs, key))
+    } else if of_access_request(kind) {
+        // What was asked for, by the names of then.
+        let attrs: &str = ev.try_get("attrs")?;
+        let what: Option<String> = match id_attr(attrs, "request_id") {
+            Some(request) => {
+                sql::query_scalar(
+                    "SELECT CASE count(i.*) WHEN 0 THEN 'all of ' || e.name \
+                       WHEN 1 THEN e.name || ' / ' || min(i.secret_name) \
+                       ELSE count(i.*) || ' secrets in ' || e.name END \
+                     FROM access_requests r \
+                     JOIN environments e ON e.org_id = r.org_id AND e.id = r.environment_id \
+                     LEFT JOIN access_request_items i ON i.org_id = r.org_id AND i.request_id = r.id \
+                     WHERE r.org_id = $1 AND r.id = $2 GROUP BY e.name",
+                )
+                .bind(org_id)
+                .bind(request)
+                .fetch_optional(&mut *c)
+                .await?
+            }
+            None => None,
+        };
+        (what, None, code_attr(attrs, "decision"))
     } else if kind == Kind::ApiKeyEnding {
         // Whose it is, as a code the words switch on.
         let attrs: &str = ev.try_get("attrs")?;
@@ -1201,6 +1261,11 @@ pub(super) async fn payload(
                     None => kind.link().to_owned(),
                 }
             }
+            // The request itself, on the Approvals page.
+            k if of_access_request(k) => match id_attr(ev.try_get("attrs")?, "request_id") {
+                Some(request) => format!("{}/{request}", kind.link()),
+                None => kind.link().to_owned(),
+            },
             // The project's Syncs page, where the sync and its last run are.
             Kind::SyncFailing => match id_attr(ev.try_get("attrs")?, "project_id") {
                 Some(project) => format!("{}/{project}/syncs", kind.link()),

@@ -72,9 +72,20 @@ const setBlocks = (on: boolean, env: boolean) => call("plugin:recordings|recorde
 
 const update = () => call("plugin:recordings|recorder_here_update");
 
-/** What is left to do while this computer is not recorded. */
+/** What is left to do. `update`: the recorder of an app from before still runs, and records. */
+type Left = Exclude<Here["state"], "on"> | "update";
+
+/** Whether another workspace or an administrator set it up, who may keep another version on purpose. */
+const elsewhere = ({ id, sends }: Here) => !id && sends === true;
+
+/** The update comes before Full Disk Access: macOS asks for that again after it. Starting it again updates it as well. */
+function leftOf({ state, current }: Here): Left | undefined {
+  if (!current && (state === "on" || state === "needs_access")) return "update";
+  return state === "on" ? undefined : state;
+}
+
 const STEPS: Record<
-  Exclude<Here["state"], "on">,
+  Left,
   {
     banner: string;
     title: string;
@@ -102,6 +113,13 @@ const STEPS: Record<
     title: "Agent Audit stopped on this computer",
     text: "What agents do here is not recorded now.",
     button: "Start again",
+    run: update,
+  },
+  update: {
+    banner: "Agent Audit needs your permission to update.",
+    title: "Allow Agent Audit to update",
+    text: "This version of Locksmith comes with a new Agent Audit. Until you allow it, the one from before stays. Your computer asks for an administrator's password.",
+    button: "Allow",
     run: update,
   },
 };
@@ -152,22 +170,24 @@ function Failed({ children }: { children: string }) {
   );
 }
 
-/** The state the user closed the banner in. Kept on this computer, so it stays closed after a restart. */
+/** The step the user closed the banner on. Kept on this computer, so it stays closed after a restart. */
 const CLOSED = "agent-audit-banner-closed";
 
 /** One line across the top of the window with the step that is left, until the user closes it. */
 export function TopBanner({ here, free }: { here: Read<Here | null>; free: boolean }) {
   const [closed, setClosed] = useState(() => localStorage.getItem(CLOSED));
   const { busy, failed, run } = useStep(here.again);
-  const state = here.data?.state;
+  const left = here.data ? leftOf(here.data) : undefined;
+  const done = here.data !== undefined && here.data !== null && !left;
   useEffect(() => {
-    // Once it records, a later stop is news again.
-    if (state !== "on") return;
+    // Once nothing is left, a later stop or update is news again.
+    if (!done) return;
     localStorage.removeItem(CLOSED);
     setClosed(null);
-  }, [state]);
-  if (!state || state === "on" || closed === state) return null;
-  const step = STEPS[state];
+  }, [done]);
+  if (!here.data || !left || closed === left) return null;
+  if (left === "update" && elsewhere(here.data)) return null;
+  const step = STEPS[left];
   return (
     <Alert
       variant="warning"
@@ -187,8 +207,8 @@ export function TopBanner({ here, free }: { here: Read<Here | null>; free: boole
         className="text-current hover:bg-yellow-950/10 dark:hover:bg-yellow-100/10"
         aria-label="Close"
         onClick={() => {
-          localStorage.setItem(CLOSED, state);
-          setClosed(state);
+          localStorage.setItem(CLOSED, left);
+          setClosed(left);
         }}
       >
         <X />
@@ -241,7 +261,7 @@ function SecretFiles({
   );
 }
 
-/** On Recordings: what Agent Audit still needs here, which cannot be closed. Once it records: Update, and Turn off. */
+/** On Recordings: what Agent Audit still needs here, which cannot be closed. Once nothing is left: Turn off. */
 export function ThisComputer({
   here,
   free,
@@ -260,10 +280,10 @@ export function ThisComputer({
   if (!here.data) return null;
 
   const { state, current, id, sends, blocks } = here.data;
-  const step = state === "on" ? undefined : STEPS[state];
+  const left = leftOf(here.data);
+  const step = left && STEPS[left];
   // Recorded for this computer only, in a workspace that keeps recordings.
   const apart = !free && sends === false;
-  const elsewhere = !id && sends === true;
   return (
     <div className="mb-5">
       {failed && <Failed>{failed}</Failed>}
@@ -303,7 +323,7 @@ export function ThisComputer({
         <div role="group" aria-label="This computer" className="flex min-h-8 items-center gap-2 text-sm">
           <MonitorDot className="size-4 flex-none text-muted-foreground" aria-hidden="true" />
           <p className="m-0 min-w-0 flex-1 text-muted-foreground">
-            {elsewhere
+            {elsewhere(here.data)
               ? "This computer is recorded for another workspace or by an administrator."
               : apart
                 ? "This computer is recorded, and the recordings stay on it. Connect it to keep a tamper-evident copy of new ones in the workspace."
@@ -311,7 +331,7 @@ export function ThisComputer({
                   ? `This computer is recorded. ${STAYS}`
                   : "This computer is recorded."}
           </p>
-          {apart && current && (
+          {apart && (
             <Button
               type="button"
               size="sm"
@@ -323,19 +343,13 @@ export function ThisComputer({
               Connect
             </Button>
           )}
-          {!current && (
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void run(update)}>
-              {busy && <Spinner />}
-              Update Agent Audit
-            </Button>
-          )}
           <RowActions
             name="this computer"
             actions={[{ label: "Turn off", danger: true, run: () => setStopping(true) }]}
           />
         </div>
       )}
-      {/* An installed recorder from before may not know how: Update comes first. */}
+      {/* An installed recorder from before may not know how: the update comes first. */}
       {state !== "off" && current && blocks && (
         <SecretFiles blocks={blocks} busy={busy} set={(on, env) => void run(() => setBlocks(on, env))} />
       )}

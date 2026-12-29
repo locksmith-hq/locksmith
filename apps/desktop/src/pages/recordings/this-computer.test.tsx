@@ -129,7 +129,7 @@ test("without Full Disk Access it opens the setting, and is on once the user com
 
 test.each([
   ["Start again", { state: "not_running", current: true, id: null, sends: null, blocks: null }],
-  ["Update Agent Audit", { state: "on", current: false, id: null, sends: true, blocks: null }],
+  ["Allow", { state: "on", current: false, id: null, sends: true, blocks: null }],
 ] as const)("%s puts the app's own recorder in place", async (name, now) => {
   here = now;
   const user = userEvent.setup();
@@ -226,6 +226,41 @@ test("once it has recorded, a closed banner can come back", async () => {
   here = { state: "not_running", current: true, id: "rcc_1", sends: true, blocks: null };
   view.rerender(<Banner page="home" />);
   expect(await screen.findByText("Agent Audit stopped recording this computer.")).toBeInTheDocument();
+});
+
+test("a new version of the app asks to update the recorder, on every page until it is closed", async () => {
+  here = { ...then, current: false };
+  const user = userEvent.setup();
+  const view = render(<Banner page="home" />);
+  expect(await screen.findByText("Agent Audit needs your permission to update.")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  expect(view.container).toBeEmptyDOMElement();
+  // The version after it is news again.
+  here = then;
+  view.rerender(<Banner page="agents" />);
+  await waitFor(() => expect(localStorage.getItem("agent-audit-banner-closed")).toBeNull());
+  here = { ...then, current: false };
+  view.rerender(<Banner page="home" />);
+  await user.click(await screen.findByRole("button", { name: "Allow" }));
+  await waitFor(() => expect(view.container).toBeEmptyDOMElement());
+  expect(asked("update")).toBeDefined();
+});
+
+test("Full Disk Access is asked for after the update, not before and after", async () => {
+  here = { ...then, state: "needs_access", current: false };
+  then = { ...then, state: "needs_access" };
+  const user = userEvent.setup();
+  render(<Banner page="home" />);
+  await user.click(await screen.findByRole("button", { name: "Allow" }));
+  expect(await screen.findByRole("button", { name: "Open System Settings" })).toBeInTheDocument();
+  expect(asked("update")).toBeDefined();
+});
+
+test("a recorder of an administrator is not asked about on every page", async () => {
+  here = { ...then, id: null, current: false };
+  const { container } = render(<Banner page="home" />);
+  await settled(3);
+  expect(container).toBeEmptyDOMElement();
 });
 
 test("Recordings says it itself, also after the banner was closed", async () => {
@@ -326,7 +361,7 @@ test.each([
 test("a recorder from before is updated first", async () => {
   here = { ...then, current: false, blocks: OPEN };
   render(<Page go={() => {}} />);
-  await screen.findByRole("button", { name: "Update Agent Audit" });
+  await screen.findByText("Allow Agent Audit to update");
   expect(screen.queryByRole("group", { name: "Secret files" })).not.toBeInTheDocument();
 });
 

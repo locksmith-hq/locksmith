@@ -77,6 +77,14 @@ The `recordings-*.ts` files know nothing of the app, so another page that shows 
 the same stands on top of the other pages until it is closed. `recordings/here.rs` asks the system for an
 administrator's password (`osascript` or `pkexec`). The computer's token is made only after the yes and goes through a pipe
 that only the user can open, never on a command line, in a file or in the window. On Free no token is made.
+
+**Agent Audit is updated with the app.** The installed recorder is a copy that only an administrator can replace, so a new
+version of the app does not change it by itself. The `.deb` and `.rpm` do: they are installed as root, and
+`recordings/after-install.sh` puts the new recorder in place without another question. On macOS the same banner asks to
+allow it, with the password. It is never taken from `Locksmith.app` without one: the user's own programs, agents too, can
+write there, and the recorder runs as root. The one from before goes on recording until then. After an update macOS may
+ask for Full Disk Access again, as the app has no certificate of Apple.
+
 `recordings/guard.rs` turns the blocking of secret files on and off, where the recorder can do it.
 
 The app works without the recorder, and `scripts/desktop-package.sh` does not build it. `--program <file>` puts one beside the

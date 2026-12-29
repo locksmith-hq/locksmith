@@ -58,6 +58,8 @@ flags=(); [[ $profile == debug ]] && flags=(--debug)
 (cd apps/desktop && npm exec -- tauri build ${flags[@]+"${flags[@]}"} --bundles "$bundles" --config src-tauri/tauri.bundle.conf.json \
   --config "{\"bundle\":{\"externalBin\":[${list%,}],\"macOS\":{\"files\":{${files%,}}}}}")
 
+# Updates the installed Agent Audit with the app (src/recordings/after-install.sh).
+after="$app/src/recordings/after-install.sh"
 # What the app looks for once installed: `has_all <package>`, with "<mode> <path>" lines on stdin.
 has_all() {
   local list want
@@ -71,9 +73,11 @@ has_all() {
 }
 if [[ ",$bundles," == *,deb,* ]]; then
   dpkg-deb -c "$out"/deb/*.deb | awk '{sub(/^\.?\/?/, "/", $6); print $1, $6}' | has_all .deb
+  dpkg-deb -I "$out"/deb/*.deb postinst | cmp - "$after"
 fi
 if [[ ",$bundles," == *,rpm,* ]]; then
   rpm -qplv "$out"/rpm/*.rpm | awk '{print $1, $NF}' | has_all .rpm
+  rpm -qp --scripts "$out"/rpm/*.rpm | grep -qxF '  "$new" update || echo "Agent Audit was not updated. Locksmith asks for it when it is opened." >&2'
 fi
 if [[ ",$bundles," == *,app,* ]]; then
   for b in locksmith-desktop "${programs[@]}"; do

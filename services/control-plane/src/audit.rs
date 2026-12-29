@@ -2211,6 +2211,78 @@ pub fn access_grant_removed(actor: Actor, f: &AccessGrantFacts) -> Event {
     access_grant(kind::ACCESS_GRANT_REMOVED, actor, f)
 }
 
+/// What an access request event says besides what happened.
+#[derive(Debug, Clone, Copy)]
+pub struct AccessRequestFacts {
+    pub request_id: Uuid,
+    pub project_id: Uuid,
+    pub environment_id: Uuid,
+    /// Who it is for.
+    pub user: Option<Uuid>,
+    /// The agent that asked.
+    pub agent: Option<Uuid>,
+}
+
+fn access_request(
+    kind: Code,
+    actor: Actor,
+    org_id: Uuid,
+    f: &AccessRequestFacts,
+    more: impl FnOnce(Attrs) -> Attrs,
+) -> Event {
+    let mut attrs = Attrs::new()
+        .id(attr::REQUEST_ID, f.request_id)
+        .id(attr::PROJECT_ID, f.project_id)
+        .id(attr::ENVIRONMENT_ID, f.environment_id);
+    if let Some(u) = f.user {
+        attrs = attrs.id(attr::MEMBER_ID, u);
+    }
+    if let Some(a) = f.agent {
+        attrs = attrs.id(attr::AGENT_ID, a);
+    }
+    admin(kind, actor, Target::Org(org_id), more(attrs))
+}
+
+/// `access_request.opened`: a user or an agent asked for access.
+pub fn access_request_opened(actor: Actor, org_id: Uuid, f: &AccessRequestFacts) -> Event {
+    access_request(kind::ACCESS_REQUEST_OPENED, actor, org_id, f, |a| a)
+}
+
+/// `access_request.sent`: an agent's user sent its request on.
+pub fn access_request_sent(actor: Actor, org_id: Uuid, f: &AccessRequestFacts) -> Event {
+    access_request(kind::ACCESS_REQUEST_SENT, actor, org_id, f, |a| a)
+}
+
+/// `access_request.decided`, with what became of it; `approved` is why that user may say yes and when the access ends.
+pub fn access_request_decided(
+    actor: Actor,
+    org_id: Uuid,
+    f: &AccessRequestFacts,
+    decision: Code,
+    approved: Option<(Code, OffsetDateTime)>,
+) -> Event {
+    access_request(kind::ACCESS_REQUEST_DECIDED, actor, org_id, f, |a| {
+        let a = a.code(attr::DECISION, decision);
+        match approved {
+            Some((basis, ends)) => a
+                .code(attr::BASIS, basis)
+                .int(attr::EXPIRES_AT, ends.unix_timestamp()),
+            None => a,
+        }
+    })
+}
+
+/// `access_request.ended`: its access was taken away before its time.
+pub fn access_request_ended(actor: Actor, org_id: Uuid, f: &AccessRequestFacts) -> Event {
+    access_request(kind::ACCESS_REQUEST_ENDED, actor, org_id, f, |a| a)
+}
+
+/// The same event for a grant that a yes to an access request made.
+pub fn by_request(mut event: Event, request_id: Uuid) -> Event {
+    event.attrs = event.attrs.id(attr::REQUEST_ID, request_id);
+    event
+}
+
 /// The same event for a grant to one agent of the user, which it then names.
 pub fn for_one_agent(mut event: Event, agent: Option<Uuid>) -> Event {
     if let Some(agent) = agent {

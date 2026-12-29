@@ -130,6 +130,10 @@ const KINDS: &[(&[Topic], &[Code])] = &[
         ],
     ),
     (&[Topic::Access, Topic::Syncs], &[k::PROJECT_RESTORED]),
+    (
+        &[Topic::Access, Topic::Approvals],
+        &[k::ACCESS_REQUEST_ENDED],
+    ),
     (&[Topic::Sessions], &[k::SESSION_REVOKED]),
     (
         &[Topic::Holds],
@@ -155,6 +159,9 @@ const KINDS: &[(&[Topic], &[Code])] = &[
             k::SECRET_CHANGE_DECIDED,
             k::SECRET_CHANGE_APPROVAL_GIVEN,
             k::SECRET_CHANGE_BYPASSED,
+            k::ACCESS_REQUEST_OPENED,
+            k::ACCESS_REQUEST_SENT,
+            k::ACCESS_REQUEST_DECIDED,
             k::AGENT_APPROVAL_GIVEN,
         ],
     ),

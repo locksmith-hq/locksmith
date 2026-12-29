@@ -249,6 +249,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/internal/v1/gateway/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An agent asks for access (gateway only)
+         * @description Goes to the agent's own user first; an agent with no user asks whoever may give the access. Asking again for what already waits answers the same request. `404` for what the agent's user does not see, the same as for what does not exist.
+         */
+        post: operations["agent_access_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/v1/gateway/bindings": {
         parameters: {
             query?: never;
@@ -1038,6 +1058,147 @@ export interface paths {
         head?: never;
         /** Renew a grant or change what it allows (workspace owners and admins, project admins) */
         patch: operations["change_access_grant"];
+        trace?: never;
+    };
+    "/v1/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List requests for access
+         * @description Newest first: the caller's own, their agents', those they answered, and, for a project's admins and the workspace's owners and admins, those in the projects where they may give access. An agent's request that its user has not sent on is shown to that user alone.
+         */
+        get: operations["list_access_requests"];
+        put?: never;
+        /**
+         * Ask for access to secrets, or to a whole environment, for a while
+         * @description For the caller, and so for the agents that follow them. The project's admins and the workspace's owners and admins are told, and any of them may answer. Asking again for what already waits answers the same request (`200`). `404` for a secret or environment the caller does not see, `409` when they have the access already or were denied it in the last hour, `429` with 20 requests waiting.
+         */
+        post: operations["create_access_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One request for access */
+        get: operations["get_access_request"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access-requests/{request_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or deny a request for access
+         * @description By a project's admin or a workspace owner or admin, and never by the user it is for; an agent's own user approves it when they have the access themselves. The access starts at once, is for exactly what was asked, and ends after `minutes`, or the time asked for. Approving access to production takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). `409` when it was answered already.
+         */
+        post: operations["decide_access_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access-requests/{request_id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End the access a request gave, before its time
+         * @description By the user who has it or whose agent has it, whoever approved it, and those who may give access in the project; an agent's also by whoever may stop agents. The gateway follows within 10 seconds. `409` when it is over already.
+         */
+        post: operations["end_access_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access-requests/{request_id}/extend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for more time
+         * @description A new request for the same access, which names this one (`extends_id`) and is answered like any other. The access there is ends on time when nobody answers. `409` when it is over: ask anew.
+         */
+        post: operations["extend_access_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access-requests/{request_id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send your agent's request to whoever may give the access
+         * @description For the user whose agent asked, when they do not have the access themselves. The access, if approved, is that agent's alone. `409` when they have it: they approve it themselves.
+         */
+        post: operations["send_access_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access-requests/{request_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take back a request that waits
+         * @description For the user it is for, or whose agent asked. `409` when it was answered already.
+         */
+        post: operations["withdraw_access_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/admin/diagnostics/logs": {
@@ -5535,6 +5696,17 @@ export interface components {
             org_id: string;
             role: components["schemas"]["OrgRole"];
         };
+        /** @description The answer to a request. */
+        AccessAnswer: {
+            decision: components["schemas"]["AccessDecision"];
+            /**
+             * Format: int32
+             * @description How long, in minutes, when that is less than was asked for. For `approve` only.
+             */
+            minutes?: number | null;
+            /** @description What whoever asked reads with the answer. */
+            note?: string | null;
+        };
         /** @description One agent's answer on one tool that the change would move. */
         AccessChange: {
             after: components["schemas"]["McpToolDecision"];
@@ -5548,6 +5720,8 @@ export interface components {
             reachable: boolean;
             tools: components["schemas"]["ToolAnswer"][];
         };
+        /** @enum {string} */
+        AccessDecision: "approve" | "deny";
         /** @description One key, every secret of one environment, or every secret of a project, given to one member or one group. */
         AccessGrant: {
             /** @description Not expired. */
@@ -5632,6 +5806,81 @@ export interface components {
             default_access?: components["schemas"]["McpDefaultAccess"] | null;
             remove_rule_id?: string | null;
         };
+        /** @description An ask for access, and what became of it. */
+        AccessRequest: {
+            /** @description The agent that asked. The access is this agent's alone. */
+            agent_id?: string | null;
+            agent_name?: string | null;
+            /** @description Why whoever approved it was allowed to: `own_agent`, `project_admin` or `owner`. */
+            basis?: string | null;
+            /** @description Whether the caller may approve it now. */
+            can_approve: boolean;
+            /** @description Also writes new versions; otherwise use only. */
+            can_change: boolean;
+            /** @description Whether the caller may deny it now. */
+            can_deny: boolean;
+            /** @description Whether the caller may end the access now. */
+            can_end: boolean;
+            /** @description Whether the caller may ask for more time now. */
+            can_extend: boolean;
+            /** @description Whether the caller may send it on now: it is their agent's, and they do not have the access themselves. */
+            can_send: boolean;
+            /** @description Whether the caller may take it back now. */
+            can_withdraw: boolean;
+            /**
+             * Format: date-time
+             * @description When it closes without an answer.
+             */
+            closes_at: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            decided_at?: string | null;
+            /** @description Public id of the user who approved or denied it. */
+            decided_by?: string | null;
+            decided_by_name?: string | null;
+            /**
+             * Format: date-time
+             * @description When it was ended before that.
+             */
+            ended_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When the access ends by itself.
+             */
+            ends_at?: string | null;
+            environment_id: string;
+            environment_name: string;
+            /** @description The request this one asks more time for. */
+            extends_id?: string | null;
+            id: string;
+            /** @description The secrets asked for; none for every secret of the environment, new ones included. */
+            items: components["schemas"]["RequestedSecret"][];
+            /**
+             * Format: int32
+             * @description The longest the caller may approve it for, in minutes.
+             */
+            longest_minutes: number;
+            /**
+             * Format: int32
+             * @description How long it is asked for.
+             */
+            minutes: number;
+            /** @description What they wrote with the answer. */
+            note: string;
+            /** @description The environment is production now. */
+            production: boolean;
+            project_id: string;
+            project_name: string;
+            /** @description Why, in the words of the user or agent that asked. */
+            reason: string;
+            state: components["schemas"]["AccessRequestState"];
+            /** @description The user it is for (public id), or whose agent asked. Unset for an agent that belongs to no user. */
+            user_id?: string | null;
+            user_name?: string | null;
+        };
+        /** @enum {string} */
+        AccessRequestState: "draft" | "open" | "active" | "ended" | "denied" | "withdrawn" | "expired";
         AccountDeletion: {
             /** @description The account's email address: what `POST` asks to be typed. */
             email?: string | null;
@@ -5784,6 +6033,27 @@ export interface components {
             revoked_before?: string | null;
             /** @description Token ids whose sessions were revoked within the last hour; the gateway refuses them. */
             revoked_jtis: string[];
+        };
+        /** @description What an agent asks for: `secret_ids`, or `environment_id` for all of one. */
+        AgentAccessRequest: {
+            /** Format: uuid */
+            agent_id: string;
+            /** @description Every secret of this environment (`env_...`), when no secret is named. */
+            environment_id?: string | null;
+            /** Format: int32 */
+            minutes: number;
+            reason: string;
+            /** @description Up to 10 secrets of one environment, by id (`sec_...`). */
+            secret_ids?: string[];
+        };
+        /** @description What the agent may be told: nothing here names a user. */
+        AgentAccessRequested: {
+            /** Format: date-time */
+            closes_at: string;
+            /** @description `acr_...` */
+            request_id: string;
+            /** @description Whether the agent's own user has it (`draft`), or whoever may give the access (`open`). */
+            state: components["schemas"]["AccessRequestState"];
         };
         /** @description One action of an agent that waits, or waited, for a person's yes. */
         AgentApproval: {
@@ -7860,7 +8130,7 @@ export interface components {
          *     from.
          * @enum {string}
          */
-        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "notification_channel.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "secret.change_approval_given" | "secret.change_bypassed" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "rotation.failed" | "rotation.old_value_kept" | "rotation.due" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "member.role_changed" | "production_access.given" | "org.sign_in_rules_changed" | "org.sign_in_rules_reset" | "sso.connection_added" | "sso.connection_changed" | "sso.connection_removed" | "sso.settings_changed" | "api_key.shortened" | "api_key.ending" | "notification.test";
+        Kind: "relay.denied" | "git.denied" | "grant.revoked" | "agent.deleted" | "honey.triggered" | "agents.paused" | "agents.resumed" | "session.revoked" | "auth.sign_in_pass.given" | "binding.pinned" | "security.alert" | "workspace.held" | "workspace.released" | "audit_stream.failing" | "notification_channel.failing" | "agent.quarantined" | "certificate.expiring" | "mcp.server_needs_attention" | "mcp.server_reconnected" | "mcp.request_opened" | "mcp.request_decided" | "agent.sign_in_ending" | "agent.approval_requested" | "agent.approval_decided" | "secret.change_requested" | "secret.change_decided" | "secret.change_approval_given" | "secret.change_bypassed" | "access_request.opened" | "access_request.sent" | "access_request.decided" | "project.restored" | "integration.sync_failing" | "lease.cleanup_failed" | "rotation.failed" | "rotation.old_value_kept" | "rotation.due" | "role.created" | "role.changed" | "role.deleted" | "member.custom_role_changed" | "member.role_changed" | "production_access.given" | "org.sign_in_rules_changed" | "org.sign_in_rules_reset" | "sso.connection_added" | "sso.connection_changed" | "sso.connection_removed" | "sso.settings_changed" | "api_key.shortened" | "api_key.ending" | "notification.test";
         /** @description What a new key and a deletion start with when the request leaves them out. */
         KmsDefaults: {
             /**
@@ -9054,6 +9324,15 @@ export interface components {
             project_id: string;
             role: components["schemas"]["ProjectRole"] | null;
         };
+        /** @description More time. */
+        MoreTime: {
+            /**
+             * Format: int32
+             * @description How long from the yes, in minutes.
+             */
+            minutes: number;
+            reason: string;
+        };
         MyAgentToken: {
             /** @description A 15-minute agent token (ML-DSA-44 + Ed25519 JWT, audience `gateway`). */
             access_token: string;
@@ -9103,6 +9382,22 @@ export interface components {
             secret_id?: string | null;
             /** @description The member to give it to (a member of the workspace), by user public id. */
             user_id: string;
+        };
+        /** @description What a user asks for. */
+        NewAccessRequest: {
+            /** @description Also write new versions (default: use them, and let your agents use them). */
+            can_change?: boolean;
+            environment_id: string;
+            /**
+             * Format: int32
+             * @description How long, in minutes: 5 to 1440 in production, to 43200 (30 days) elsewhere.
+             */
+            minutes: number;
+            project_id: string;
+            /** @description Why, for whoever answers. */
+            reason: string;
+            /** @description Up to 10 secrets of the environment. Omit for all of it, new secrets included. */
+            secret_ids?: string[];
         };
         NewAgent: {
             /**
@@ -10163,6 +10458,82 @@ export interface components {
             max_days: number;
         };
         /** @description One page of a list. `next` is absent on the last page. */
+        Paged_AccessRequest: {
+            items: {
+                /** @description The agent that asked. The access is this agent's alone. */
+                agent_id?: string | null;
+                agent_name?: string | null;
+                /** @description Why whoever approved it was allowed to: `own_agent`, `project_admin` or `owner`. */
+                basis?: string | null;
+                /** @description Whether the caller may approve it now. */
+                can_approve: boolean;
+                /** @description Also writes new versions; otherwise use only. */
+                can_change: boolean;
+                /** @description Whether the caller may deny it now. */
+                can_deny: boolean;
+                /** @description Whether the caller may end the access now. */
+                can_end: boolean;
+                /** @description Whether the caller may ask for more time now. */
+                can_extend: boolean;
+                /** @description Whether the caller may send it on now: it is their agent's, and they do not have the access themselves. */
+                can_send: boolean;
+                /** @description Whether the caller may take it back now. */
+                can_withdraw: boolean;
+                /**
+                 * Format: date-time
+                 * @description When it closes without an answer.
+                 */
+                closes_at: string;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                decided_at?: string | null;
+                /** @description Public id of the user who approved or denied it. */
+                decided_by?: string | null;
+                decided_by_name?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When it was ended before that.
+                 */
+                ended_at?: string | null;
+                /**
+                 * Format: date-time
+                 * @description When the access ends by itself.
+                 */
+                ends_at?: string | null;
+                environment_id: string;
+                environment_name: string;
+                /** @description The request this one asks more time for. */
+                extends_id?: string | null;
+                id: string;
+                /** @description The secrets asked for; none for every secret of the environment, new ones included. */
+                items: components["schemas"]["RequestedSecret"][];
+                /**
+                 * Format: int32
+                 * @description The longest the caller may approve it for, in minutes.
+                 */
+                longest_minutes: number;
+                /**
+                 * Format: int32
+                 * @description How long it is asked for.
+                 */
+                minutes: number;
+                /** @description What they wrote with the answer. */
+                note: string;
+                /** @description The environment is production now. */
+                production: boolean;
+                project_id: string;
+                project_name: string;
+                /** @description Why, in the words of the user or agent that asked. */
+                reason: string;
+                state: components["schemas"]["AccessRequestState"];
+                /** @description The user it is for (public id), or whose agent asked. Unset for an agent that belongs to no user. */
+                user_id?: string | null;
+                user_name?: string | null;
+            }[];
+            next?: string | null;
+        };
+        /** @description One page of a list. `next` is absent on the last page. */
         Paged_Agent: {
             items: {
                 /** Format: date-time */
@@ -11212,6 +11583,12 @@ export interface components {
                 [key: string]: string;
             };
             project_ids: string[];
+        };
+        /** @description One of the secrets asked for. */
+        RequestedSecret: {
+            id: string;
+            /** @description Its name when it was asked for. */
+            name: string;
         };
         /**
          * @description An environment's active X-Wing seal key, with its private half still KMS-wrapped. Never the
@@ -13229,6 +13606,96 @@ export interface operations {
             };
             /** @description Not found (including another org's secret) */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    agent_access_request: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The agent's org (the token's `org`) */
+                "X-Locksmith-Org": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAccessRequested"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid service token or org header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request body too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unsupported media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16723,6 +17190,671 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccessGrant"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_access_requests: {
+        parameters: {
+            query?: {
+                /**
+                 * @description `me`: the caller's own and their agents'. `approval`: those that wait for the caller's answer. Omit for every one
+                 *     they may see.
+                 */
+                for?: "me" | "approval";
+                /** @description `true`: only those that wait for an answer. `false`: only those that do not any more. */
+                waiting?: boolean;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+                /** @description Opaque cursor: the `next` value of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of requests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paged_AccessRequest"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_access_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAccessRequest"];
+            };
+        };
+        responses: {
+            /** @description The same request waits already */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequest"];
+                };
+            };
+            /** @description Asked */
+            201: {
+                headers: {
+                    /** @description URL of the new resource */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequest"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_access_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Request id */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequest"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    decide_access_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Request id */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessAnswer"];
+            };
+        };
+        responses: {
+            /** @description The request, answered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequest"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    end_access_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Request id */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequest"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    extend_access_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Request id */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoreTime"];
+            };
+        };
+        responses: {
+            /** @description The same request waits already */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequest"];
+                };
+            };
+            /** @description Asked */
+            201: {
+                headers: {
+                    /** @description URL of the new resource */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequest"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    send_access_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Request id */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequest"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid org binding */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Email verification required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A workspace hold stops this change; the detail says why */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    withdraw_access_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Request id */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Taken back */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessRequest"];
                 };
             };
             /** @description Invalid request */

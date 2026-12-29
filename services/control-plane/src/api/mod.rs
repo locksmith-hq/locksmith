@@ -9,6 +9,7 @@
 //! rotation) and the short-lived agent token from `POST /v1/agent-tokens` (`agents.rs`).
 
 pub(crate) mod access_grants;
+pub(crate) mod access_requests;
 pub(crate) mod account_deletion;
 mod account_log;
 pub(crate) mod agent_approvals;
@@ -246,6 +247,7 @@ fn router_part_2() -> OpenApiRouter<AppState> {
         .routes(routes!(mcp_servers::rules_across))
         .routes(routes!(mcp_servers::decisions))
         .routes(routes!(mcp_servers::held::held_call))
+        .routes(routes!(access_requests::agent_asks))
         .routes(routes!(agent_approvals::held_relay))
         .routes(routes!(agent_approvals::release_relay_pass))
         .routes(routes!(agent_approvals::relay_approval_status))
@@ -301,6 +303,13 @@ fn router_part_2() -> OpenApiRouter<AppState> {
         .routes(routes!(policies::set))
         .routes(routes!(policies::list_access, policies::give))
         .routes(routes!(policies::remove))
+        .routes(routes!(access_requests::list, access_requests::ask))
+        .routes(routes!(access_requests::get_one))
+        .routes(routes!(access_requests::send))
+        .routes(routes!(access_requests::decide))
+        .routes(routes!(access_requests::withdraw))
+        .routes(routes!(access_requests::extend))
+        .routes(routes!(access_requests::end))
         .routes(routes!(access_grants::list, access_grants::give))
         .routes(routes!(access_grants::change, access_grants::remove))
         .routes(routes!(access_grants::restrict_secret))

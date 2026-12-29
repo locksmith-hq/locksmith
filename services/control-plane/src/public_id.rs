@@ -59,6 +59,7 @@ pub enum Kind {
     HubConnection,
     HubCallApproval,
     SecretChange,
+    AccessRequest,
     KubernetesCluster,
     McpAccount,
     OAuthFlow,
@@ -86,7 +87,7 @@ pub const IN_API: &[Kind] = &[
 ];
 
 impl Kind {
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 47] = [
         Self::Org,
         Self::User,
         Self::Session,
@@ -122,6 +123,7 @@ impl Kind {
         Self::HubConnection,
         Self::HubCallApproval,
         Self::SecretChange,
+        Self::AccessRequest,
         Self::KubernetesCluster,
         Self::McpAccount,
         Self::OAuthFlow,
@@ -173,6 +175,7 @@ impl Kind {
             Self::HubConnection => "hcn",
             Self::HubCallApproval => "hap",
             Self::SecretChange => "chg",
+            Self::AccessRequest => "acr",
             Self::KubernetesCluster => "kcl",
             Self::McpAccount => "mca",
             Self::OAuthFlow => "oaf",
@@ -226,6 +229,7 @@ impl Kind {
             Self::HubConnection => "hub_connections",
             Self::HubCallApproval => "hub_call_approvals",
             Self::SecretChange => "secret_changes",
+            Self::AccessRequest => "access_requests",
             Self::KubernetesCluster => "kubernetes_clusters",
             Self::McpAccount => "mcp_server_accounts",
             Self::OAuthFlow => "integration_oauth_flows",
@@ -480,6 +484,7 @@ mod tests {
             include_str!("../migrations/0176_api_keys.sql"),
             include_str!("../migrations/0182_service_account_grants.sql"),
             include_str!("../migrations/0188_workspace_exports.sql"),
+            include_str!("../migrations/0198_access_requests.sql"),
         ];
         for k in Kind::ALL {
             // Scope grants were made in `agent_scope_grants` and moved into `agent_grants` (migration `agent_grants_one_table`).

@@ -3261,6 +3261,254 @@
     ]
   },
   {
+    "id": "access_request.opened",
+    "group": "Agent Gateway",
+    "name": "Agent asks for access",
+    "to": "The agent's user",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Waiting",
+        "subject": "deploy-bot asks for access to production / STRIPE_KEY",
+        "action": "Review the request",
+        "workspace": "Acme",
+        "product": "Agent Gateway",
+        "icon": "relay",
+        "tone": "warning",
+        "title": "deploy-bot asks for access to production / STRIPE_KEY",
+        "body": "It gets nothing until you answer. If you have this access yourself, you can approve it. If not, you can send the request to someone who can.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "deploy-bot"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/approvals",
+        "footer": "You get this email because this agent works for you. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "access_request.sent",
+    "group": "Secret Management",
+    "name": "Access request to answer",
+    "to": "Owners, admins and the project's admins",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "For a user",
+        "subject": "dana@acme.test asks for access to production / STRIPE_KEY",
+        "action": "Review the request",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": "key",
+        "tone": "warning",
+        "title": "dana@acme.test asks for access to production / STRIPE_KEY",
+        "body": "They get nothing until someone approves it. Without an answer in time, the request closes by itself.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/approvals",
+        "footer": "You get this email because you can answer this request. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "For a user's agent",
+        "subject": "dana@acme.test asks for access to production / STRIPE_KEY for deploy-bot",
+        "action": "Review the request",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": "key",
+        "tone": "warning",
+        "title": "dana@acme.test asks for access to production / STRIPE_KEY for deploy-bot",
+        "body": "They get nothing until someone approves it. Without an answer in time, the request closes by itself.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Agent",
+            "deploy-bot"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/approvals",
+        "footer": "You get this email because you can answer this request. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
+    "id": "access_request.decided",
+    "group": "Secret Management",
+    "name": "Access request answered",
+    "to": "Whoever asked, or whose agent did",
+    "sent": "on",
+    "variants": [
+      {
+        "when": "Approved",
+        "subject": "dana@acme.test approved your request for production / STRIPE_KEY",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": "key",
+        "tone": "brand",
+        "title": "dana@acme.test approved your request for production / STRIPE_KEY",
+        "body": "The access works now and ends by itself. The request says when.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/approvals",
+        "footer": "You get this email because you or your agent asked for this. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Denied",
+        "subject": "dana@acme.test denied your request for production / STRIPE_KEY",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": "key",
+        "tone": "warning",
+        "title": "dana@acme.test denied your request for production / STRIPE_KEY",
+        "body": "Nothing changed. The request says why when they left a note.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/approvals",
+        "footer": "You get this email because you or your agent asked for this. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Taken back",
+        "subject": "Nobody needs to answer your request for production / STRIPE_KEY any more",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": "key",
+        "tone": "brand",
+        "title": "Nobody needs to answer your request for production / STRIPE_KEY any more",
+        "body": "It was taken back.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "By",
+            "dana@acme.test"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/approvals",
+        "footer": "You get this email because you or your agent asked for this. An owner can turn email alerts off in Notifications, in the console."
+      },
+      {
+        "when": "Not answered in time",
+        "subject": "Nobody answered your request for production / STRIPE_KEY in time",
+        "action": "Open in Locksmith",
+        "workspace": "Acme",
+        "product": "Secret Management",
+        "icon": "key",
+        "tone": "warning",
+        "title": "Nobody answered your request for production / STRIPE_KEY in time",
+        "body": "It closed and nothing changed. Ask again if it is still needed.",
+        "rows": [
+          [
+            "Workspace",
+            "Acme"
+          ],
+          [
+            "Secret",
+            "production / STRIPE_KEY"
+          ],
+          [
+            "When",
+            "Thu, 03 Dec 2026 10:30:00 EST"
+          ]
+        ],
+        "href": "https://console.acme.test/#/approvals",
+        "footer": "You get this email because you or your agent asked for this. An owner can turn email alerts off in Notifications, in the console."
+      }
+    ]
+  },
+  {
     "id": "project.restored",
     "group": "Secret Management",
     "name": "Project restored",

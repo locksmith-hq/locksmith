@@ -1502,7 +1502,7 @@ fn deletes(method: &str) -> bool {
 
 /// For a user with two-factor authentication on (their own setting, an authenticator app, or a code this sign-in
 /// already took): `Err` unless they entered a code in the last few minutes. Anyone else is not asked.
-async fn fresh_code(state: &AppState, session: &HumanSession) -> Result<(), ApiError> {
+pub(super) async fn fresh_code(state: &AppState, session: &HumanSession) -> Result<(), ApiError> {
     let on = session.email_code_on
         || second_step::is_proven(state.db(), session.user_id, session.sign_in).await?
         || authenticator::is_on(state, session.user_id).await?;
@@ -1513,7 +1513,7 @@ async fn fresh_code(state: &AppState, session: &HumanSession) -> Result<(), ApiE
     }
 }
 
-fn note_of(note: Option<String>) -> Result<String, ApiError> {
+pub(super) fn note_of(note: Option<String>) -> Result<String, ApiError> {
     let note = note.unwrap_or_default();
     if note.chars().count() > 500 || note.chars().any(|c| c.is_control() && c != '\n') {
         return Err(ApiError::validation("`note` is at most 500 characters"));

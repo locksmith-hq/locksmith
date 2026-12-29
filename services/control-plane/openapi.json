@@ -46,6 +46,37 @@
         ],
         "type": "object"
       },
+      "AccessAnswer": {
+        "additionalProperties": false,
+        "description": "The answer to a request.",
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/AccessDecision"
+          },
+          "minutes": {
+            "description": "How long, in minutes, when that is less than was asked for. For `approve` only.",
+            "format": "int32",
+            "maximum": 43200,
+            "minimum": 5,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "note": {
+            "description": "What whoever asked reads with the answer.",
+            "maxLength": 500,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "type": "object"
+      },
       "AccessChange": {
         "description": "One agent's answer on one tool that the change would move.",
         "properties": {
@@ -92,6 +123,13 @@
           "tools"
         ],
         "type": "object"
+      },
+      "AccessDecision": {
+        "enum": [
+          "approve",
+          "deny"
+        ],
+        "type": "string"
       },
       "AccessGrant": {
         "description": "One key, every secret of one environment, or every secret of a project, given to one member or one group.",
@@ -333,6 +371,207 @@
           }
         },
         "type": "object"
+      },
+      "AccessRequest": {
+        "description": "An ask for access, and what became of it.",
+        "properties": {
+          "agent_id": {
+            "description": "The agent that asked. The access is this agent's alone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agent_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "basis": {
+            "description": "Why whoever approved it was allowed to: `own_agent`, `project_admin` or `owner`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "can_approve": {
+            "description": "Whether the caller may approve it now.",
+            "type": "boolean"
+          },
+          "can_change": {
+            "description": "Also writes new versions; otherwise use only.",
+            "type": "boolean"
+          },
+          "can_deny": {
+            "description": "Whether the caller may deny it now.",
+            "type": "boolean"
+          },
+          "can_end": {
+            "description": "Whether the caller may end the access now.",
+            "type": "boolean"
+          },
+          "can_extend": {
+            "description": "Whether the caller may ask for more time now.",
+            "type": "boolean"
+          },
+          "can_send": {
+            "description": "Whether the caller may send it on now: it is their agent's, and they do not have the access themselves.",
+            "type": "boolean"
+          },
+          "can_withdraw": {
+            "description": "Whether the caller may take it back now.",
+            "type": "boolean"
+          },
+          "closes_at": {
+            "description": "When it closes without an answer.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_by": {
+            "description": "Public id of the user who approved or denied it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_by_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ended_at": {
+            "description": "When it was ended before that.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ends_at": {
+            "description": "When the access ends by itself.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "environment_name": {
+            "type": "string"
+          },
+          "extends_id": {
+            "description": "The request this one asks more time for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "description": "The secrets asked for; none for every secret of the environment, new ones included.",
+            "items": {
+              "$ref": "#/components/schemas/RequestedSecret"
+            },
+            "type": "array"
+          },
+          "longest_minutes": {
+            "description": "The longest the caller may approve it for, in minutes.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "minutes": {
+            "description": "How long it is asked for.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "note": {
+            "description": "What they wrote with the answer.",
+            "type": "string"
+          },
+          "production": {
+            "description": "The environment is production now.",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why, in the words of the user or agent that asked.",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AccessRequestState"
+          },
+          "user_id": {
+            "description": "The user it is for (public id), or whose agent asked. Unset for an agent that belongs to no user.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "project_id",
+          "project_name",
+          "environment_id",
+          "environment_name",
+          "production",
+          "items",
+          "can_change",
+          "minutes",
+          "reason",
+          "created_at",
+          "closes_at",
+          "note",
+          "longest_minutes",
+          "can_approve",
+          "can_deny",
+          "can_send",
+          "can_withdraw",
+          "can_extend",
+          "can_end"
+        ],
+        "type": "object"
+      },
+      "AccessRequestState": {
+        "enum": [
+          "draft",
+          "open",
+          "active",
+          "ended",
+          "denied",
+          "withdrawn",
+          "expired"
+        ],
+        "type": "string"
       },
       "AccountDeletion": {
         "properties": {
@@ -661,6 +900,66 @@
           "revoked_jtis",
           "blocked_agents",
           "removed_agents"
+        ],
+        "type": "object"
+      },
+      "AgentAccessRequest": {
+        "additionalProperties": false,
+        "description": "What an agent asks for: `secret_ids`, or `environment_id` for all of one.",
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "environment_id": {
+            "description": "Every secret of this environment (`env_...`), when no secret is named.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "secret_ids": {
+            "description": "Up to 10 secrets of one environment, by id (`sec_...`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id",
+          "minutes",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "AgentAccessRequested": {
+        "description": "What the agent may be told: nothing here names a user.",
+        "properties": {
+          "closes_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "request_id": {
+            "description": "`acr_...`",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AccessRequestState",
+            "description": "Whether the agent's own user has it (`draft`), or whoever may give the access (`open`)."
+          }
+        },
+        "required": [
+          "request_id",
+          "state",
+          "closes_at"
         ],
         "type": "object"
       },
@@ -6341,6 +6640,9 @@
           "secret.change_decided",
           "secret.change_approval_given",
           "secret.change_bypassed",
+          "access_request.opened",
+          "access_request.sent",
+          "access_request.decided",
           "project.restored",
           "integration.sync_failing",
           "lease.cleanup_failed",
@@ -9651,6 +9953,29 @@
         ],
         "type": "object"
       },
+      "MoreTime": {
+        "additionalProperties": false,
+        "description": "More time.",
+        "properties": {
+          "minutes": {
+            "description": "How long from the yes, in minutes.",
+            "format": "int32",
+            "maximum": 43200,
+            "minimum": 5,
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "minutes",
+          "reason"
+        ],
+        "type": "object"
+      },
       "MyAgentToken": {
         "properties": {
           "access_token": {
@@ -9764,6 +10089,50 @@
         "required": [
           "user_id",
           "project_id"
+        ],
+        "type": "object"
+      },
+      "NewAccessRequest": {
+        "additionalProperties": false,
+        "description": "What a user asks for.",
+        "properties": {
+          "can_change": {
+            "description": "Also write new versions (default: use them, and let your agents use them).",
+            "type": "boolean"
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "minutes": {
+            "description": "How long, in minutes: 5 to 1440 in production, to 43200 (30 days) elsewhere.",
+            "format": "int32",
+            "maximum": 43200,
+            "minimum": 5,
+            "type": "integer"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why, for whoever answers.",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "secret_ids": {
+            "description": "Up to 10 secrets of the environment. Omit for all of it, new secrets included.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          }
+        },
+        "required": [
+          "project_id",
+          "environment_id",
+          "minutes",
+          "reason"
         ],
         "type": "object"
       },
@@ -12508,6 +12877,213 @@
         "required": [
           "max_days",
           "keys"
+        ],
+        "type": "object"
+      },
+      "Paged_AccessRequest": {
+        "description": "One page of a list. `next` is absent on the last page.",
+        "properties": {
+          "items": {
+            "items": {
+              "description": "An ask for access, and what became of it.",
+              "properties": {
+                "agent_id": {
+                  "description": "The agent that asked. The access is this agent's alone.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "agent_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "basis": {
+                  "description": "Why whoever approved it was allowed to: `own_agent`, `project_admin` or `owner`.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "can_approve": {
+                  "description": "Whether the caller may approve it now.",
+                  "type": "boolean"
+                },
+                "can_change": {
+                  "description": "Also writes new versions; otherwise use only.",
+                  "type": "boolean"
+                },
+                "can_deny": {
+                  "description": "Whether the caller may deny it now.",
+                  "type": "boolean"
+                },
+                "can_end": {
+                  "description": "Whether the caller may end the access now.",
+                  "type": "boolean"
+                },
+                "can_extend": {
+                  "description": "Whether the caller may ask for more time now.",
+                  "type": "boolean"
+                },
+                "can_send": {
+                  "description": "Whether the caller may send it on now: it is their agent's, and they do not have the access themselves.",
+                  "type": "boolean"
+                },
+                "can_withdraw": {
+                  "description": "Whether the caller may take it back now.",
+                  "type": "boolean"
+                },
+                "closes_at": {
+                  "description": "When it closes without an answer.",
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "created_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "decided_at": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "decided_by": {
+                  "description": "Public id of the user who approved or denied it.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "decided_by_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ended_at": {
+                  "description": "When it was ended before that.",
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ends_at": {
+                  "description": "When the access ends by itself.",
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "environment_id": {
+                  "type": "string"
+                },
+                "environment_name": {
+                  "type": "string"
+                },
+                "extends_id": {
+                  "description": "The request this one asks more time for.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "items": {
+                  "description": "The secrets asked for; none for every secret of the environment, new ones included.",
+                  "items": {
+                    "$ref": "#/components/schemas/RequestedSecret"
+                  },
+                  "type": "array"
+                },
+                "longest_minutes": {
+                  "description": "The longest the caller may approve it for, in minutes.",
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "minutes": {
+                  "description": "How long it is asked for.",
+                  "format": "int32",
+                  "type": "integer"
+                },
+                "note": {
+                  "description": "What they wrote with the answer.",
+                  "type": "string"
+                },
+                "production": {
+                  "description": "The environment is production now.",
+                  "type": "boolean"
+                },
+                "project_id": {
+                  "type": "string"
+                },
+                "project_name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "description": "Why, in the words of the user or agent that asked.",
+                  "type": "string"
+                },
+                "state": {
+                  "$ref": "#/components/schemas/AccessRequestState"
+                },
+                "user_id": {
+                  "description": "The user it is for (public id), or whose agent asked. Unset for an agent that belongs to no user.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "user_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "project_id",
+                "project_name",
+                "environment_id",
+                "environment_name",
+                "production",
+                "items",
+                "can_change",
+                "minutes",
+                "reason",
+                "created_at",
+                "closes_at",
+                "note",
+                "longest_minutes",
+                "can_approve",
+                "can_deny",
+                "can_send",
+                "can_withdraw",
+                "can_extend",
+                "can_end"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -15608,6 +16184,23 @@
           "levels",
           "environment_ids",
           "project_ids"
+        ],
+        "type": "object"
+      },
+      "RequestedSecret": {
+        "description": "One of the secrets asked for.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name when it was asked for.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -19799,6 +20392,125 @@
           }
         ],
         "summary": "The environment's X-Wing seal key, private half KMS-wrapped (gateway only)",
+        "tags": [
+          "internal"
+        ]
+      }
+    },
+    "/internal/v1/gateway/access-requests": {
+      "post": {
+        "description": "Goes to the agent's own user first; an agent with no user asks whoever may give the access. Asking again for what already waits answers the same request. `404` for what the agent's user does not see, the same as for what does not exist.",
+        "operationId": "agent_access_request",
+        "parameters": [
+          {
+            "description": "The agent's org (the token's `org`)",
+            "in": "header",
+            "name": "X-Locksmith-Org",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAccessRequested"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid service token or org header"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unsupported media type"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "service_token": []
+          }
+        ],
+        "summary": "An agent asks for access (gateway only)",
         "tags": [
           "internal"
         ]
@@ -24559,6 +25271,910 @@
         "summary": "Renew a grant or change what it allows (workspace owners and admins, project admins)",
         "tags": [
           "grants"
+        ]
+      }
+    },
+    "/v1/access-requests": {
+      "get": {
+        "description": "Newest first: the caller's own, their agents', those they answered, and, for a project's admins and the workspace's owners and admins, those in the projects where they may give access. An agent's request that its user has not sent on is shown to that user alone.",
+        "operationId": "list_access_requests",
+        "parameters": [
+          {
+            "description": "`me`: the caller's own and their agents'. `approval`: those that wait for the caller's answer. Omit for every one\nthey may see.",
+            "in": "query",
+            "name": "for",
+            "required": false,
+            "schema": {
+              "description": "Which requests to list.",
+              "enum": [
+                "me",
+                "approval"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true`: only those that wait for an answer. `false`: only those that do not any more.",
+            "in": "query",
+            "name": "waiting",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Page size, 1 to 100 (default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor: the `next` value of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Paged_AccessRequest"
+                }
+              }
+            },
+            "description": "A page of requests"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "List requests for access",
+        "tags": [
+          "access requests"
+        ]
+      },
+      "post": {
+        "description": "For the caller, and so for the agents that follow them. The project's admins and the workspace's owners and admins are told, and any of them may answer. Asking again for what already waits answers the same request (`200`). `404` for a secret or environment the caller does not see, `409` when they have the access already or were denied it in the last hour, `429` with 20 requests waiting.",
+        "operationId": "create_access_request",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAccessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequest"
+                }
+              }
+            },
+            "description": "The same request waits already"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequest"
+                }
+              }
+            },
+            "description": "Asked",
+            "headers": {
+              "Location": {
+                "description": "URL of the new resource",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Ask for access to secrets, or to a whole environment, for a while",
+        "tags": [
+          "access requests"
+        ]
+      }
+    },
+    "/v1/access-requests/{request_id}": {
+      "get": {
+        "operationId": "get_access_request",
+        "parameters": [
+          {
+            "description": "Request id",
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequest"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "One request for access",
+        "tags": [
+          "access requests"
+        ]
+      }
+    },
+    "/v1/access-requests/{request_id}/decision": {
+      "post": {
+        "description": "By a project's admin or a workspace owner or admin, and never by the user it is for; an agent's own user approves it when they have the access themselves. The access starts at once, is for exactly what was asked, and ends after `minutes`, or the time asked for. Approving access to production takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). `409` when it was answered already.",
+        "operationId": "decide_access_request",
+        "parameters": [
+          {
+            "description": "Request id",
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequest"
+                }
+              }
+            },
+            "description": "The request, answered"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Approve or deny a request for access",
+        "tags": [
+          "access requests"
+        ]
+      }
+    },
+    "/v1/access-requests/{request_id}/end": {
+      "post": {
+        "description": "By the user who has it or whose agent has it, whoever approved it, and those who may give access in the project; an agent's also by whoever may stop agents. The gateway follows within 10 seconds. `409` when it is over already.",
+        "operationId": "end_access_request",
+        "parameters": [
+          {
+            "description": "Request id",
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequest"
+                }
+              }
+            },
+            "description": "Ended"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "End the access a request gave, before its time",
+        "tags": [
+          "access requests"
+        ]
+      }
+    },
+    "/v1/access-requests/{request_id}/extend": {
+      "post": {
+        "description": "A new request for the same access, which names this one (`extends_id`) and is answered like any other. The access there is ends on time when nobody answers. `409` when it is over: ask anew.",
+        "operationId": "extend_access_request",
+        "parameters": [
+          {
+            "description": "Request id",
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoreTime"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequest"
+                }
+              }
+            },
+            "description": "The same request waits already"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequest"
+                }
+              }
+            },
+            "description": "Asked",
+            "headers": {
+              "Location": {
+                "description": "URL of the new resource",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Ask for more time",
+        "tags": [
+          "access requests"
+        ]
+      }
+    },
+    "/v1/access-requests/{request_id}/send": {
+      "post": {
+        "description": "For the user whose agent asked, when they do not have the access themselves. The access, if approved, is that agent's alone. `409` when they have it: they approve it themselves.",
+        "operationId": "send_access_request",
+        "parameters": [
+          {
+            "description": "Request id",
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequest"
+                }
+              }
+            },
+            "description": "Sent"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Send your agent's request to whoever may give the access",
+        "tags": [
+          "access requests"
+        ]
+      }
+    },
+    "/v1/access-requests/{request_id}/withdraw": {
+      "post": {
+        "description": "For the user it is for, or whose agent asked. `409` when it was answered already.",
+        "operationId": "withdraw_access_request",
+        "parameters": [
+          {
+            "description": "Request id",
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRequest"
+                }
+              }
+            },
+            "description": "Taken back"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid org binding"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email verification required"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "423": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A workspace hold stops this change; the detail says why"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "dev_org": []
+          }
+        ],
+        "summary": "Take back a request that waits",
+        "tags": [
+          "access requests"
         ]
       }
     },

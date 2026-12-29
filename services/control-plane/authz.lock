@@ -99,6 +99,7 @@ agents.stop (Grantable)
   route set_agent_pause
   route unblock_member_agents
   check api/access_grants.rs 1
+  check api/access_requests.rs 2
   check api/agent_control.rs 6
   check api/agents.rs 2
   check api/grant_batch.rs 2
@@ -234,6 +235,7 @@ audit.view (Grantable)
   check hub_connections.rs 1
 
 projects.all (Reserved)
+  check api/access_requests.rs 2
   check hub_connections.rs 1
   check policy.rs 1
   check secret_changes.rs 1

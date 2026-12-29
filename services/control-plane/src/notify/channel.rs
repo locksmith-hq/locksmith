@@ -87,6 +87,7 @@ pub fn group(kind: Kind) -> Option<Group> {
         Kind::McpRequestOpened
         | Kind::SecretChangeRequested
         | Kind::SecretChangeApprovalGiven
+        | Kind::AccessRequestSent
         | Kind::AgentApprovalRequested => Group::Requests,
         Kind::RelayDenied
         | Kind::GitDenied
@@ -98,6 +99,9 @@ pub fn group(kind: Kind) -> Option<Group> {
         | Kind::ProjectRestored => Group::Activity,
         Kind::McpRequestDecided
         | Kind::SecretChangeDecided
+        // Its agent's user alone answers it, or sends it on.
+        | Kind::AccessRequestOpened
+        | Kind::AccessRequestDecided
         | Kind::AgentApprovalDecided
         | Kind::AgentSignInEnding
         | Kind::ApiKeyShortened

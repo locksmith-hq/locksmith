@@ -802,6 +802,7 @@ pub(crate) async fn end_membership(
         .execute(&mut *c)
         .await?;
     audit::append(c, org_id, event).await?;
+    super::access_requests::withdraw_all_of(c, org_id, target, actor).await?;
     agent_rights::delete_person_agents(c, org_id, target, actor).await?;
     Ok(())
 }

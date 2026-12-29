@@ -133,6 +133,21 @@ pub enum Kind {
     /// paid build). Owners, admins and those who approve there are told. The payload names the secret (`secret_name`).
     #[serde(rename = "secret.change_bypassed")]
     SecretChangeBypassed,
+    /// An agent asked for access (the ledger's `access_request.opened`). Its user is told: they approve it when they have
+    /// the access themselves, or send it on. The payload names the agent (`object_name`) and what it asks for
+    /// (`secret_name`: the environment, and the secret or how many).
+    #[serde(rename = "access_request.opened")]
+    AccessRequestOpened,
+    /// A request for access waits for whoever may give it (the ledger's `access_request.sent`): the project's admins,
+    /// owners and admins, never the user it is for. The payload names what is asked for (`secret_name`) and the agent it
+    /// is for, if any (`object_name`).
+    #[serde(rename = "access_request.sent")]
+    AccessRequestSent,
+    /// A request for access was answered, or closed (the ledger's `access_request.decided`). The user it is for is told.
+    /// The payload says as above what it was for, and what became of it (`reason`: `approved`, `denied`, `withdrawn` or
+    /// `expired`).
+    #[serde(rename = "access_request.decided")]
+    AccessRequestDecided,
     /// A project was restored to an earlier moment (the ledger's `project.restored`, which a paid build's
     /// point-in-time recovery writes). Owners are told. The payload names the project (`object_name`) and how many
     /// changes the restore made (`count`).
@@ -216,7 +231,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 52] = [
         Self::RelayDenied,
         Self::GitDenied,
         Self::GrantRevoked,
@@ -245,6 +260,9 @@ impl Kind {
         Self::SecretChangeDecided,
         Self::SecretChangeApprovalGiven,
         Self::SecretChangeBypassed,
+        Self::AccessRequestOpened,
+        Self::AccessRequestSent,
+        Self::AccessRequestDecided,
         Self::ProjectRestored,
         Self::SyncFailing,
         Self::LeaseCleanupFailed,
@@ -298,6 +316,9 @@ impl Kind {
             Self::SecretChangeDecided => "secret.change_decided",
             Self::SecretChangeApprovalGiven => "secret.change_approval_given",
             Self::SecretChangeBypassed => "secret.change_bypassed",
+            Self::AccessRequestOpened => "access_request.opened",
+            Self::AccessRequestSent => "access_request.sent",
+            Self::AccessRequestDecided => "access_request.decided",
             Self::ProjectRestored => "project.restored",
             Self::SyncFailing => "integration.sync_failing",
             Self::LeaseCleanupFailed => "lease.cleanup_failed",
@@ -400,6 +421,9 @@ impl Kind {
             | Self::SecretChangeDecided
             | Self::SecretChangeApprovalGiven
             | Self::SecretChangeBypassed => "/secrets",
+            Self::AccessRequestOpened | Self::AccessRequestSent | Self::AccessRequestDecided => {
+                "/approvals"
+            }
             // The project's History, where the restore is listed: the fan-out names the project in the link.
             Self::ProjectRestored => "/secrets",
             // The project's Syncs page: the fan-out names the project in the link.
@@ -1259,6 +1283,59 @@ pub fn describe(p: &Payload) -> Described {
                 Level::Action,
                 "Secret Management",
             )
+        }
+        Kind::AccessRequestOpened => {
+            let what = p.secret_name.as_deref().unwrap_or("a secret");
+            words(
+                format!("{agent} asks for access to {what}"),
+                "It gets nothing until you answer. If you have this access yourself, you can approve it. If not, you can send the request to someone who can.".to_owned(),
+                Level::Action,
+                GATEWAY,
+            )
+        }
+        Kind::AccessRequestSent => {
+            let what = p.secret_name.as_deref().unwrap_or("a secret");
+            // An agent with no user asks in its own name.
+            let for_agent = match (&p.object_name, p.actor.as_ref().map(|a| a.kind)) {
+                (Some(name), Some(ActorType::User)) => format!(" for {name}"),
+                _ => String::new(),
+            };
+            words(
+                format!("{who} asks for access to {what}{for_agent}"),
+                "They get nothing until someone approves it. Without an answer in time, the request closes by itself.".to_owned(),
+                Level::Action,
+                "Secret Management",
+            )
+        }
+        Kind::AccessRequestDecided => {
+            let what = p.secret_name.as_deref().unwrap_or("a secret");
+            let whose = match &p.object_name {
+                Some(name) => format!("{name}'s request for {what}"),
+                None => format!("your request for {what}"),
+            };
+            let (title, body, level) = match p.reason.as_deref() {
+                Some("approved") => (
+                    format!("{who} approved {whose}"),
+                    "The access works now and ends by itself. The request says when.",
+                    Level::Info,
+                ),
+                Some("denied") => (
+                    format!("{who} denied {whose}"),
+                    "Nothing changed. The request says why when they left a note.",
+                    Level::Action,
+                ),
+                Some("withdrawn") => (
+                    format!("Nobody needs to answer {whose} any more"),
+                    "It was taken back.",
+                    Level::Info,
+                ),
+                _ => (
+                    format!("Nobody answered {whose} in time"),
+                    "It closed and nothing changed. Ask again if it is still needed.",
+                    Level::Action,
+                ),
+            };
+            words(title, body.to_owned(), level, "Secret Management")
         }
         Kind::Test => words(
             "Email alerts work".into(),

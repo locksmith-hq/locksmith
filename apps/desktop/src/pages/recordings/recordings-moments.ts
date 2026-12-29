@@ -40,6 +40,43 @@ export interface Moment {
 export const plural = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
+/** Whether these say the same, so that what is drawn can stay: a recording that goes on is told anew each time. */
+export function sameMoment(a: Moment, b: Moment): boolean {
+  const list = (x: readonly string[], y: readonly string[]) => x.length === y.length && x.every((v, i) => v === y[i]);
+  // Its own fields only: a command also names the one that started it.
+  const size = (s: Step) => {
+    let n = 0;
+    for (const c of s.commands) {
+      n += 1 + c.text.length;
+      for (const d of c.deeds)
+        n += 1 + d.times + (d.bytes ?? 0) + (d.text?.length ?? 0) + (d.secret ? 1 : 0) + (d.secretsOf?.length ?? 0);
+    }
+    return n;
+  };
+  const step = (x: Step, y: Step) =>
+    x.id === y.id &&
+    x.verb === y.verb &&
+    x.what === y.what &&
+    x.failed === y.failed &&
+    x.times === y.times &&
+    x.effects.length === y.effects.length &&
+    x.effects.every((e, i) => e.verb === y.effects[i]!.verb && list(e.names, y.effects[i]!.names)) &&
+    size(x) === size(y);
+  return (
+    a.id === b.id &&
+    a.kind === b.kind &&
+    a.title === b.title &&
+    a.detail === b.detail &&
+    a.t === b.t &&
+    a.until === b.until &&
+    a.failed === b.failed &&
+    list(a.files, b.files) &&
+    list(a.sites, b.sites) &&
+    a.steps.length === b.steps.length &&
+    a.steps.every((s, i) => step(s, b.steps[i]!))
+  );
+}
+
 /** The last part of a path, or the whole text when it is none. */
 export const nameOf = (path: string) =>
   path

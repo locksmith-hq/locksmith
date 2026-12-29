@@ -3,6 +3,7 @@ import { act, waitFor } from "@testing-library/react";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { expect } from "vitest";
+import { forget } from "./lib/bridge";
 
 type Invoke = (command: string, args?: unknown, options?: unknown) => Promise<unknown>;
 
@@ -12,6 +13,7 @@ let heard: Set<string>;
 /** `answer` answers every command but the event ones, which work as in the app. */
 export function mockApp(answer: Parameters<typeof mockIPC>[0]) {
   mockIPC(answer, { shouldMockEvents: true });
+  forget();
   const now = new Set<string>();
   heard = now;
   const tauri = (window as unknown as { __TAURI_INTERNALS__: { invoke: Invoke } }).__TAURI_INTERNALS__;

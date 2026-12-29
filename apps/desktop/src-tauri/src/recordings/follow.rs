@@ -1,4 +1,4 @@
-//! Hears from the recorder that it wrote something down, or that the server took it, so that the window reads again
+//! Hears from the recorder that it wrote something down, so that the window reads again
 //! (`agent-audit/crates/locksmith-agent-audit/src/local.rs` says it, for this user's recordings only). What the blocking
 //! of secret files refused is in the recordings too. It says that there is news, never what.
 //!
@@ -13,11 +13,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-/// The topics of the window's `live` event (`src/lib/read.ts`).
-const WRITTEN: &str = "recordings";
-const SENT: &str = "recordings_sent";
+/// The topic of the window's `live` event (`src/lib/read.ts`).
+pub const WRITTEN: &str = "recordings";
 /// A busy agent does something many times a second. What comes in this time is told together.
-const TOGETHER: Duration = Duration::from_secs(1);
+const TOGETHER: Duration = Duration::from_millis(500);
 /// An update of the recorder ends the connection. How long until the first try to have it back, and how many there are.
 const FIRST_WAIT: Duration = Duration::from_secs(2);
 const TRIES: u32 = 5;
@@ -31,11 +30,11 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
-        follow(Path::new(SOCKET), FIRST_WAIT, TOGETHER, &mut |topics| {
+        follow(Path::new(SOCKET), FIRST_WAIT, TOGETHER, &mut || {
             // A hidden window reads again when it comes back.
             let mut windows = app.webview_windows().into_values();
             if windows.any(|w| w.is_visible().unwrap_or(true)) {
-                let _ = app.emit("live", topics);
+                let _ = app.emit("live", [WRITTEN]);
             }
         });
         RUNS.store(false, Ordering::Release);
@@ -43,12 +42,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Until the recorder is gone, or when there was none.
-fn follow(
-    at: &Path,
-    first_wait: Duration,
-    together: Duration,
-    tell: &mut dyn FnMut(Vec<&'static str>),
-) {
+fn follow(at: &Path, first_wait: Duration, together: Duration, tell: &mut dyn FnMut()) {
     let mut left = 0;
     loop {
         if once(at, together, tell) {
@@ -63,7 +57,7 @@ fn follow(
 }
 
 /// One connection, to its end. False when there was none.
-fn once(at: &Path, together: Duration, tell: &mut dyn FnMut(Vec<&'static str>)) -> bool {
+fn once(at: &Path, together: Duration, tell: &mut dyn FnMut()) -> bool {
     let Ok(mut c) = UnixStream::connect(at) else {
         return false;
     };
@@ -76,26 +70,22 @@ fn once(at: &Path, together: Duration, tell: &mut dyn FnMut(Vec<&'static str>)) 
         return false;
     }
     // Whatever was missed until now.
-    tell(vec![WRITTEN, SENT]);
+    tell();
     loop {
-        let mut news = vec![];
+        let mut news = false;
         loop {
             line.clear();
             if !matches!(c.read_line(&mut line), Ok(n) if n > 0) {
                 return true;
             }
-            let topic = match line.trim() {
-                "written" => Some(WRITTEN),
-                "sent" => Some(SENT),
-                _ => None,
-            };
-            news.extend(topic.filter(|t| !news.contains(t)));
+            // It also says when the server took some of a recording: nothing here changes with that.
+            news |= line.trim() == "written";
             if !c.buffer().contains(&b'\n') {
                 break;
             }
         }
-        if !news.is_empty() {
-            tell(news);
+        if news {
+            tell();
             std::thread::sleep(together);
         }
     }
@@ -106,8 +96,8 @@ mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
 
-    /// A recorder that says each of these on a connection of its own, and is gone then.
-    fn told(name: &str, says: &'static [&'static str]) -> Vec<Vec<&'static str>> {
+    /// A recorder that says each of these on a connection of its own, and is gone then. How often there was news.
+    fn told(name: &str, says: &'static [&'static str]) -> usize {
         let at = std::env::temp_dir().join(format!("ls-follow-{name}-{}", std::process::id()));
         let _ = std::fs::remove_file(&at);
         let listener = UnixListener::bind(&at).unwrap();
@@ -122,9 +112,9 @@ mod tests {
                 c.write_all(said.as_bytes()).unwrap();
             }
         });
-        let mut all = vec![];
+        let mut all = 0;
         let ms = Duration::from_millis(1);
-        follow(&at, ms, ms, &mut |t| all.push(t));
+        follow(&at, ms, ms, &mut || all += 1);
         recorder.join().unwrap();
         let _ = std::fs::remove_file(&at);
         all
@@ -134,24 +124,23 @@ mod tests {
     fn news_that_comes_together_is_told_once() {
         assert_eq!(
             told("news", &["ok\nwritten\nwritten\nsent\nsomething new\n"]),
-            [vec![WRITTEN, SENT], vec![WRITTEN, SENT]]
+            2
         );
-        assert_eq!(
-            told("one", &["ok\nwritten\n"]),
-            [vec![WRITTEN, SENT], vec![WRITTEN]]
-        );
+        assert_eq!(told("one", &["ok\nwritten\n"]), 2);
+        // The server took some of it.
+        assert_eq!(told("sent", &["ok\nsent\n"]), 1);
     }
 
     #[test]
     fn a_recorder_that_starts_again_is_followed_again_and_what_was_missed_is_read() {
-        assert_eq!(told("again", &["ok\n", "ok\n", "ok\n"]).len(), 3);
+        assert_eq!(told("again", &["ok\n", "ok\n", "ok\n"]), 3);
     }
 
     #[test]
     fn without_a_recorder_that_can_say_it_nothing_is_tried_again() {
-        assert!(told("old", &["no\n"]).is_empty());
-        assert!(told("silent", &[""]).is_empty());
+        assert_eq!(told("old", &["no\n"]), 0);
+        assert_eq!(told("silent", &[""]), 0);
         let none = std::env::temp_dir().join("ls-follow-none");
-        follow(&none, Duration::MAX, Duration::MAX, &mut |_| panic!());
+        follow(&none, Duration::MAX, Duration::MAX, &mut || panic!());
     }
 }

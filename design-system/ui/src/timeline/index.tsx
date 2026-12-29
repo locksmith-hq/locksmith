@@ -1,9 +1,12 @@
-import type { ComponentProps, ReactNode } from "react";
+import { useImperativeHandle, useRef, type ComponentProps, type ReactNode } from "react";
 import { ArrowUp, Check } from "lucide-react";
 import { cn } from "cn";
 import { AgentLogo } from "../agent-logo";
 import { Badge } from "../badge";
 import { ScopeChip } from "../scope-chip";
+import { useArrivals } from "./arrivals.js";
+
+export { useArrivals };
 
 export interface TimelineProps extends Omit<ComponentProps<"ol">, "children"> {
   /** The entries, newest first for a log or first to last for a plan. Each takes `TimelineItem`'s props; `key` keeps an entry's place when the list changes. */
@@ -12,13 +15,15 @@ export interface TimelineProps extends Omit<ComponentProps<"ol">, "children"> {
   children?: ReactNode;
   /**
    * The entries rise into place one after another and the rail draws down between them, once, when the list
-   * appears. Off under reduced motion. Leave it off on a list that updates live.
+   * appears. Off under reduced motion. Leave it off on a list that updates live: `newestFirst` moves what is new there.
    * @default false
    */
   reveal?: boolean;
   /**
    * The rail runs on above the entries into an arrow up, "Newest first": new ones come in at the top. For a log, whose `items` or
    * `children` you pass in that order; not for a plan, nor under a `TimelineSubject`, whose own rail is there.
+   * An entry that is added on top later slides in and pushes the others down, once; give each a `key` that stays. It does
+   * not while the user has scrolled down, nor under reduced motion.
    * @default false
    */
   newestFirst?: boolean;
@@ -28,7 +33,18 @@ export interface TimelineProps extends Omit<ComponentProps<"ol">, "children"> {
 // time, and a detail line under them. Tones colour the lamp as the Pill does, violet marks what an agent did, and a
 // plan's states fill the rail in the brand colour up to the entry in progress. Put a TimelineSubject right before it
 // to hang the rail from the session, project or secret the entries belong to.
-export function Timeline({ items, reveal = false, newestFirst = false, className, children, ...props }: TimelineProps) {
+export function Timeline({
+  items,
+  reveal = false,
+  newestFirst = false,
+  className,
+  children,
+  ref,
+  ...props
+}: TimelineProps) {
+  const list = useRef<HTMLOListElement>(null);
+  useImperativeHandle(ref, () => list.current!);
+  useArrivals(list, { on: newestFirst });
   return (
     <>
       {newestFirst ? (
@@ -36,7 +52,13 @@ export function Timeline({ items, reveal = false, newestFirst = false, className
           <ArrowUp aria-hidden="true" /> Newest first
         </p>
       ) : null}
-      <ol data-slot="timeline" data-reveal={reveal || undefined} className={cn("ls-timeline", className)} {...props}>
+      <ol
+        ref={list}
+        data-slot="timeline"
+        data-reveal={reveal || undefined}
+        className={cn("ls-timeline", className)}
+        {...props}
+      >
         {children ?? (items || []).map(({ key, ...it }, i) => <TimelineItem key={key ?? i} {...it} />)}
       </ol>
     </>

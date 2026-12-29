@@ -7,7 +7,9 @@ import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
 import { ChevronRight, KeyRound, Send, ShieldCheck, type LucideIcon } from "lucide-react";
 import { call, on } from "../../lib/bridge";
+import { clock } from "../../lib/clock";
 import { useRead } from "../../lib/read";
+import { Unfolds } from "./moving";
 import { names, plural } from "./recordings-moments";
 import type { Deed } from "./recordings-model";
 import { SECRETS, nameOf, type Secret } from "./recordings-state";
@@ -93,8 +95,6 @@ export function happenedIn(all: Partial<Record<Secret, string[]>>, steps: Step[]
 }
 
 const isFile = (what: string) => what.startsWith("/");
-const clock = (at: number) =>
-  new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
 /** Lines drawn before a button, of one kind and of one secret. */
 const ROWS = 5;
 const TRIES = 3;
@@ -176,29 +176,31 @@ function Kind({ kind, rows, ...shared }: { kind: Secret; rows: Known[] } & Share
           />
         </Button>
       </CollapsibleTrigger>
-      <CollapsibleContent>
-        <ul
-          className="m-0 mt-0.5 mb-2 ml-2 grid list-none grid-cols-1 border-l border-border p-0 pl-3"
-          aria-label={SECRETS[kind]}
-        >
-          {some.map(({ h, now }) => (
-            <Row key={h.what} h={h} now={now} alone={rows.length === 1} {...shared} />
-          ))}
-          {(some.length < rows.length || most) && (
-            <li className="px-2 py-1">
-              <Button
-                type="button"
-                variant="link"
-                size="sm"
-                className="h-auto p-0 text-xs"
-                aria-expanded={most}
-                onClick={() => setMost(!most)}
-              >
-                {most ? "Show fewer" : `Show ${rows.length - some.length} more`}
-              </Button>
-            </li>
-          )}
-        </ul>
+      <CollapsibleContent forceMount>
+        <Unfolds open={open}>
+          <ul
+            className="m-0 mt-0.5 mb-2 ml-2 grid list-none grid-cols-1 border-l border-border p-0 pl-3"
+            aria-label={SECRETS[kind]}
+          >
+            {some.map(({ h, now }) => (
+              <Row key={h.what} h={h} now={now} alone={rows.length === 1} {...shared} />
+            ))}
+            {(some.length < rows.length || most) && (
+              <li className="px-2 py-1">
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-xs"
+                  aria-expanded={most}
+                  onClick={() => setMost(!most)}
+                >
+                  {most ? "Show fewer" : `Show ${rows.length - some.length} more`}
+                </Button>
+              </li>
+            )}
+          </ul>
+        </Unfolds>
       </CollapsibleContent>
     </Collapsible>
   );
@@ -236,63 +238,65 @@ function Row({ h, now, alone, home, go, older }: Known & { alone: boolean } & Sh
             </span>
           </Button>
         </CollapsibleTrigger>
-        <CollapsibleContent>
-          <div className="grid grid-cols-1 gap-2 px-2 pt-1 pb-3 text-xs text-muted-foreground">
-            {(file ? [what] : from).map((path) => (
-              <p key={path} className="m-0 font-mono wrap-anywhere">
-                {home(path)}
-              </p>
-            ))}
-            {kind === "sent" && <p className="m-0">It left this computer, so replace it.</p>}
-            {tries.length > 0 ? (
-              <ul className="m-0 grid list-none grid-cols-1 gap-1.5 p-0" aria-label="Commands">
-                {tries.slice(0, every ? undefined : TRIES).map((t, i) => (
-                  <li key={`${i} ${t.at}`} className="flex min-w-0 items-start gap-3">
-                    <ClampedText lines={2} className="min-w-0 flex-1 text-foreground">
-                      {t.command ? (
-                        <code className="font-mono whitespace-pre-wrap">{home(t.command)}</code>
-                      ) : (
-                        "The agent itself"
-                      )}
-                    </ClampedText>
-                    {t.times > 1 && <span className="flex-none">{t.times} times</span>}
-                    <time className="flex-none font-mono" dateTime={new Date(t.at).toISOString()}>
-                      {clock(t.at)}
-                    </time>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="m-0">
-                {older
-                  ? "It happened further back, which is not loaded yet."
-                  : "The recording does not say which command it was."}
-              </p>
-            )}
-            <div className="flex flex-wrap items-center gap-3 empty:hidden">
-              {tries.length > TRIES && !every && (
-                <Button
-                  type="button"
-                  variant="link"
-                  size="sm"
-                  className="h-auto p-0 text-xs"
-                  onClick={() => setEvery(true)}
-                >
-                  Show {plural(tries.length - TRIES, "more command", "more commands")}
-                </Button>
+        <CollapsibleContent forceMount>
+          <Unfolds open={open}>
+            <div className="grid grid-cols-1 gap-2 px-2 pt-1 pb-3 text-xs text-muted-foreground">
+              {(file ? [what] : from).map((path) => (
+                <p key={path} className="m-0 font-mono wrap-anywhere">
+                  {home(path)}
+                </p>
+              ))}
+              {kind === "sent" && <p className="m-0">It left this computer, so replace it.</p>}
+              {tries.length > 0 ? (
+                <ul className="m-0 grid list-none grid-cols-1 gap-1.5 p-0" aria-label="Commands">
+                  {tries.slice(0, every ? undefined : TRIES).map((t, i) => (
+                    <li key={`${i} ${t.at}`} className="flex min-w-0 items-start gap-3">
+                      <ClampedText lines={2} className="min-w-0 flex-1 text-foreground">
+                        {t.command ? (
+                          <code className="font-mono whitespace-pre-wrap">{home(t.command)}</code>
+                        ) : (
+                          "The agent itself"
+                        )}
+                      </ClampedText>
+                      {t.times > 1 && <span className="flex-none">{t.times} times</span>}
+                      <time className="flex-none font-mono" dateTime={new Date(t.at).toISOString()}>
+                        {clock(t.at)}
+                      </time>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="m-0">
+                  {older
+                    ? "It happened further back, which is not loaded yet."
+                    : "The recording does not say which command it was."}
+                </p>
               )}
-              {tries.length === 0 && older && (
-                <Button type="button" variant="outline" size="sm" onClick={older}>
-                  Load older actions
-                </Button>
-              )}
-              {now === "exposed" && (
-                <Button type="button" variant="outline" size="sm" onClick={() => go("findings")}>
-                  Open findings
-                </Button>
-              )}
+              <div className="flex flex-wrap items-center gap-3 empty:hidden">
+                {tries.length > TRIES && !every && (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0 text-xs"
+                    onClick={() => setEvery(true)}
+                  >
+                    Show {plural(tries.length - TRIES, "more command", "more commands")}
+                  </Button>
+                )}
+                {tries.length === 0 && older && (
+                  <Button type="button" variant="outline" size="sm" onClick={older}>
+                    Load older actions
+                  </Button>
+                )}
+                {now === "exposed" && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => go("findings")}>
+                    Open findings
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
+          </Unfolds>
         </CollapsibleContent>
       </li>
     </Collapsible>

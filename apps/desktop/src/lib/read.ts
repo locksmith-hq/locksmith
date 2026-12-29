@@ -1,24 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { messageOf, on } from "./bridge";
+import { messageOf, on, remembered } from "./bridge";
 
 /**
- * What the server says has changed (`GET /v1/live/stream`). The last two come from the recorder on this computer, in a
- * build that has it: it wrote something down, and the server took some of it.
+ * What the server says has changed (`GET /v1/live/stream`). The last one comes from the recorder on this computer, in a
+ * build that has it: it wrote something down.
  */
-export type Topic =
-  | "inbox"
-  | "connect"
-  | "sessions"
-  | "syncs"
-  | "approvals"
-  | "holds"
-  | "access"
-  | "recordings"
-  | "recordings_sent";
+export type Topic = "inbox" | "connect" | "sessions" | "syncs" | "approvals" | "holds" | "access" | "recordings";
 
 /** Whether only the recorder on this computer said so, which tells nothing about the server. */
-export const fromRecorder = (topics: readonly Topic[]) =>
-  topics.length > 0 && topics.every((t) => t === "recordings" || t === "recordings_sent");
+export const fromRecorder = (topics: readonly Topic[]) => topics.length > 0 && topics.every((t) => t === "recordings");
 
 export interface Read<T> {
   /** The last good answer; undefined until there is one. It stays while a newer one loads or fails. */
@@ -31,10 +21,15 @@ export interface Read<T> {
 /**
  * Reads something and keeps it fresh: again when one of `topics` changes, when the live stream opens, and when the
  * window comes to the front. Never on a timer. `read` is told whether only the recorder on this computer had news, which
- * can be often: then the server has nothing new to be asked for.
+ * can be often: then the server has nothing new to be asked for. `keep` names the answer to show at once on the next visit,
+ * until the new one is there.
  */
-export function useRead<T>(read: (local: boolean) => Promise<T>, topics: readonly Topic[]): Read<T> {
-  const [state, setState] = useState<{ data?: T; error?: string }>({});
+export function useRead<T>(read: (local: boolean) => Promise<T>, topics: readonly Topic[], keep?: string): Read<T> {
+  const [state, setState] = useState<{ data?: T; error?: string }>(() =>
+    keep && remembered().has(keep) ? { data: remembered().get(keep) as T } : {},
+  );
+  const kept = useRef(keep);
+  kept.current = keep;
   const latest = useRef(read);
   latest.current = read;
   const wanted = useRef(topics);
@@ -53,8 +48,12 @@ export function useRead<T>(read: (local: boolean) => Promise<T>, topics: readonl
       setState(next);
       if (missed.current) go(missed.current === "local");
     };
+    const memory = remembered();
     latest.current(local).then(
-      (data) => done(() => ({ data })),
+      (data) => {
+        if (kept.current && mine === turn.current) memory.set(kept.current, data);
+        done(() => ({ data }));
+      },
       (e: unknown) => done((s) => ({ ...s, error: messageOf(e) })),
     );
   }, []);

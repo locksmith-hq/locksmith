@@ -769,6 +769,47 @@ function AppearanceDemo() {
   );
 }
 
+/** A log that goes on: its entries slide in on top. */
+function LiveLog() {
+  const [added, setAdded] = useState(0);
+  const news = Array.from({ length: added }, (_, i) => ({
+    key: `new-${added - i}`,
+    title: `Secret read by deploy-bot, ${added - i}`,
+    when: "Just now",
+    by: "agent" as const,
+  }));
+  return (
+    <>
+      <Button variant="outline" size="sm" className="mb-4" onClick={() => setAdded(added + 1)}>
+        Add an entry
+      </Button>
+      <Timeline
+        newestFirst
+        aria-label="Activity"
+        items={[
+          ...news,
+          {
+            key: "refused",
+            title: "Grant refused",
+            when: "2 min ago",
+            tone: "danger",
+            children: "billing-sync asked for refunds:write.",
+          },
+          { key: "rotated", title: "Key rotated", when: "3 hours ago", by: "agent", tone: "live" },
+          {
+            key: "due",
+            title: "Rotation due",
+            when: "Yesterday",
+            tone: "warning",
+            children: "STRIPE_SECRET_KEY rotates in 12 days.",
+          },
+          { key: "created", title: "Secret created", when: "12 March", children: "by dana" },
+        ]}
+      />
+    </>
+  );
+}
+
 export const DEMOS: Record<string, [string, ReactNode]> = {
   mark: [
     "The vault dial: a ring of six bolts round a keyhole. The bolts are the brand colour; `mono` draws them in the text colour, for a mark inline in text or one whose colour carries a state. Unlocking (`open`) turns the ring a sixth of a turn and draws the bolts in. `animated` plays the brand loop for big marks that move on their own: the outer ring turns clockwise, the inner ring counter-clockwise carrying the bolts, the bolts throw out, then draw back in.",
@@ -1494,7 +1535,7 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
     </Col>,
   ],
   timeline: [
-    "What happened, or what is planned, on a rail of key-tag nodes. Violet means an agent did it. Hang the rail from a TimelineSubject to show whose activity it is; give the entries a state to show a plan's progress. A log says that its newest entry is on top with newestFirst.",
+    "What happened, or what is planned, on a rail of key-tag nodes. Violet means an agent did it. Hang the rail from a TimelineSubject to show whose activity it is; give the entries a state to show a plan's progress. A log says that its newest entry is on top with newestFirst, and a new one slides in there.",
     <Col>
       <Card className="w-full max-w-xl">
         <CardContent>
@@ -1538,26 +1579,7 @@ export const DEMOS: Record<string, [string, ReactNode]> = {
         />
       </div>
       <div className="w-full max-w-xl">
-        <Timeline
-          newestFirst
-          aria-label="Activity"
-          items={[
-            {
-              title: "Grant refused",
-              when: "2 min ago",
-              tone: "danger",
-              children: "billing-sync asked for refunds:write.",
-            },
-            { title: "Key rotated", when: "3 hours ago", by: "agent", tone: "live" },
-            {
-              title: "Rotation due",
-              when: "Yesterday",
-              tone: "warning",
-              children: "STRIPE_SECRET_KEY rotates in 12 days.",
-            },
-            { title: "Secret created", when: "12 March", children: "by dana" },
-          ]}
-        />
+        <LiveLog />
       </div>
     </Col>,
   ],

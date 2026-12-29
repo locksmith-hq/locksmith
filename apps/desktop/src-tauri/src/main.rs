@@ -51,6 +51,7 @@ async fn sign_in(
         s.sign_in(&server, way.as_ref(), &session::SystemBrowser)
     })
     .await?;
+    recordings::forget();
     tray::show_window(&app);
     listen(&app);
     Ok(view)
@@ -66,6 +67,7 @@ fn cancel_sign_in(session: Shared<'_>) {
 async fn sign_out(app: AppHandle, session: Shared<'_>) -> Result<View> {
     let s = session.inner().clone();
     let view = blocking(move || s.sign_out()).await?;
+    recordings::forget();
     listen(&app);
     Ok(view)
 }

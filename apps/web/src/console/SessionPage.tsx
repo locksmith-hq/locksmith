@@ -5,7 +5,7 @@
 import { shortWhen } from "./time";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { ArrowRight, ArrowUp, Ban, CircleCheck, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
+import { ArrowRight, Ban, CircleCheck, CircleX, Clock, KeyRound, Terminal } from "lucide-react";
 import { cn } from "cn";
 import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
@@ -199,7 +199,7 @@ function Actions({ id, load }: { id: string; load: LoadActions }) {
           </EmptyState>
         )
       ) : (
-        <Timeline items={shown.map((a) => item(a))} aria-label="What the agent did" />
+        <Timeline newestFirst items={shown.map((a) => item(a))} aria-label="What the agent did" />
       )}
       {rows?.key === key && rows.next && (
         <Button variant="outline" size="sm" type="button" className="mt-4" disabled={busy} onClick={older}>
@@ -351,9 +351,6 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
         <div className="min-w-0">
           <SectionHead inset>
             <h2>Actions</h2>
-            <span className="inline-flex items-baseline gap-1 text-[13px] text-muted-foreground">
-              <ArrowUp className="size-3.5 self-center" aria-hidden /> Newest first
-            </span>
             <a href={`#/access/activity/session/${encodeURIComponent(s.id)}`} className="ml-auto text-[13px]">
               Open in Activity
             </a>

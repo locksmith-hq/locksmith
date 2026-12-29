@@ -927,7 +927,7 @@ function LiveKeyDetail({ id, say }: { id: string; say: (n: string) => void }) {
           <Card variant="panel" className="panel block">
             <h2>Versions</h2>
             <p className="text-muted-foreground">{words.intro}, until you retire them.</p>
-            <Timeline>
+            <Timeline newestFirst aria-label="Versions">
               {sorted.map((x) => {
                 const current = x.version === k.primary_version;
                 return (

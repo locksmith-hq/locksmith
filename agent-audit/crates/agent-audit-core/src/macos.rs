@@ -12,6 +12,8 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 /// The events asked of `eslogger`.
+/// Not `write`: macOS tells of each piece that is written, and drops events when they come too fast.
+/// A file that is written is told when it is opened to write, and again with its size when it is closed.
 pub const EVENTS: &[&str] = &[
     "exec",
     "fork",
@@ -19,7 +21,6 @@ pub const EVENTS: &[&str] = &[
     "open",
     "close",
     "create",
-    "write",
     "unlink",
     "rename",
     "link",
@@ -187,10 +188,6 @@ impl Security {
             "mknod" => vec![Act::Mknod {
                 path: place(&e["destination"])
                     .or_else(|| in_dir("target_dir", "target_filename"))?,
-            }],
-            "write" if terminal_or_null(&e["target"]) => vec![],
-            "write" => vec![Act::OpenWrite {
-                path: file(&e["target"])?,
             }],
             "unlink" => {
                 let path = file(&e["target"])?;
@@ -606,8 +603,16 @@ mod tests {
                 json!({"fflag": 3, "file": file("/dev/null", 0o20666)}),
                 "",
             ),
-            ("write", t(file("/dev/ttys001", 0o20620)), ""),
-            ("write", t(file("/dev/rdisk2", 0o20640)), "open_write"),
+            (
+                "open",
+                json!({"fflag": 3, "file": file("/dev/ttys001", 0o20620)}),
+                "",
+            ),
+            (
+                "open",
+                json!({"fflag": 3, "file": file("/dev/rdisk2", 0o20640)}),
+                "open_write",
+            ),
             (
                 "close",
                 json!({"modified": true, "target": file("/f", REG)}),
@@ -622,7 +627,6 @@ mod tests {
             ("create", old.clone(), "create"),
             ("create", new(0o40755), "mkdir"),
             ("create", new(0o120_755), "symlink"),
-            ("write", t(file("/f", REG)), "open_write"),
             ("unlink", t(file("/f", REG)), "delete"),
             ("unlink", t(file("/f", 0o40755)), "rmdir"),
             (

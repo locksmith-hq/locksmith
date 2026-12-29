@@ -158,11 +158,20 @@ export function withNewer(had: Loaded, page: Lines): Loaded {
   return { ...had, rows: [...had.rows, ...got.rows], unread: had.unread + got.unread, end: page.end };
 }
 
-/** The story of what is loaded. */
-export const storyOf = (l: Loaded): Story =>
+/** The story of what is loaded, for one who changes it. */
+export const newStoryOf = (l: Loaded): Story =>
   l.next === null
     ? tell(l.rows, l.unread)
     : tell([...l.start, ...l.rows], l.unread, (l.rows.find((r) => r.t > 0)?.t ?? Infinity) / 1e9);
+
+const stories = new WeakMap<Loaded, Story>();
+
+/** The story of what is loaded. A long recording takes a while to tell, so the same lines are told once. */
+export function storyOf(l: Loaded): Story {
+  const story = stories.get(l) ?? newStoryOf(l);
+  stories.set(l, story);
+  return story;
+}
 
 /** A program whose beginning is not loaded, so nobody knows its name yet. */
 export const EARLIER = "a program that started earlier";
@@ -574,6 +583,12 @@ function request(args: string[]): string | undefined {
   );
 }
 
+/** The last of them for which this holds. */
+function newest(deeds: Deed[], is: (d: Deed) => boolean): Deed | undefined {
+  for (let i = deeds.length - 1; i >= 0; i--) if (is(deeds[i]!)) return deeds[i];
+  return undefined;
+}
+
 /**
  * The commands of a recording, in the order they started, with what each did. With `since`, the lines between the
  * recording's beginning and that moment are not there, and only what happened from then on is told.
@@ -653,7 +668,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
   };
   /** A file that was written under another name first is one thing to a reader: the file. */
   const swapped = (c: Command, from: string, path: string): boolean => {
-    const was = [...c.deeds].reverse().find((d) => d.what === from && ["Created", "Wrote"].includes(d.verb));
+    const was = newest(c.deeds, (d) => d.what === from && ["Created", "Wrote"].includes(d.verb));
     if (!was || !from.startsWith(path)) return false;
     c.deeds.splice(c.deeds.indexOf(was), 1);
     add(c, was.t * 1e9, { ...was, verb: "Wrote", what: path });
@@ -776,7 +791,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
           break;
         }
         // The line of the read itself came first, unless it was too fast to be written down.
-        const read = [...c.deeds].reverse().find((d) => d.verb === "Read" && d.what === what);
+        const read = newest(c.deeds, (d) => d.verb === "Read" && d.what === what);
         const shell = SHELL.test(str(r.program)) && { shell: true };
         if (read) Object.assign(read, { secret: "read", ...shell });
         else add(c, r.t, { kind: "read", verb: "Read", what, secret: "read", ...shell });

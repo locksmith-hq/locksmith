@@ -141,8 +141,16 @@ function used(c: Command): Pick<Step, "kind" | "verb" | "what"> {
   return { kind: "tool", verb: "Used", what: c.text ? `${tool}: ${c.text}` : tool };
 }
 
-/** The timeline of a recording, from its start. */
+const timelines = new WeakMap<Story, Step[]>();
+
+/** The timeline of a recording, from its start. It is made once for a story. */
 export function stepsOf(s: Story): Step[] {
+  const steps = timelines.get(s) ?? newStepsOf(s);
+  timelines.set(s, steps);
+  return steps;
+}
+
+function newStepsOf(s: Story): Step[] {
   const steps: Step[] = [];
   const under = new Map<Command, Step>();
   const own: Command[] = [];

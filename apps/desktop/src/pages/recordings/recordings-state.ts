@@ -110,15 +110,23 @@ export function secretsOf(r: Of): SecretBadge[] {
     "Denied by the system",
   );
   add(r.secret_blocks.map(nameOf), { kind: "blocked", variant: "default" }, "Blocked", "Blocked by Locksmith");
-  const others = (r.secret_others ?? []).filter((o) => o.reads.length);
+  const others = (r.secret_others ?? []).filter((o) => o.reads.length || o.tries.length);
+  const readers = others.filter((o) => o.reads.length);
   if (others.length)
     all.push({
       kind: "others",
-      label: plain(`Read by ${first(others.map((o) => o.by))}`),
+      label: plain(
+        readers.length ? `Read by ${first(readers.map((o) => o.by))}` : `Denied to ${first(others.map((o) => o.by))}`,
+      ),
       title: others
-        .map((o) => plain(`${o.reads.length.toLocaleString()} read by ${o.by}, which the agent installed`))
+        .flatMap(({ by, reads, tries }) => [
+          ...(reads.length ? [plain(`${reads.length.toLocaleString()} read by ${by}, which the agent installed`)] : []),
+          ...(tries.length
+            ? [plain(`${tries.length.toLocaleString()} denied to ${by}, which the agent installed`)]
+            : []),
+        ])
         .join("\n"),
-      names: new Set(others.flatMap((o) => o.reads)).size,
+      names: new Set(others.flatMap((o) => [...o.reads, ...o.tries])).size,
       variant: "outline",
       className: "text-(--warning-text)",
     });

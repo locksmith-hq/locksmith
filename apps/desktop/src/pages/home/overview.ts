@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { call, on } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
-import { paidPages, type Recorded } from "../../paid";
+import { recorded as readRecorded, type Recorded } from "../recordings";
 import type { Finding } from "../findings/store";
 
 export const OUTCOMES = ["blocked", "read", "sent"] as const;
@@ -75,12 +75,9 @@ export const useRange = () => useSyncExternalStore(subscribe, () => range);
 /** Agents work on while nobody clicks, so it is read again now and then as long as it can be seen. */
 const EVERY = 30_000;
 
-/** The page that records agents, if this build has one. */
-export const recorder = () => paidPages().find((p) => p.recorded);
-
 export function useActivity() {
   const kept = useRead(() => call<Kept[]>("plugin:findings|refused"), []);
-  const recorded = useRead(async () => (await recorder()?.recorded?.()) ?? null, []);
+  const recorded = useRead(readRecorded, ["recordings"]);
   const [one, two] = [kept.again, recorded.again];
   const again = useCallback(() => {
     one();

@@ -144,6 +144,9 @@ test("counts none and one, and says when Locksmith cannot be reached", async () 
   expect(await screen.findByRole("heading", { name: "1 agent running" })).toBeVisible();
   await tell("offline");
   expect(screen.getByText(/cannot be reached/)).toBeVisible();
+  // The recorder on this computer says nothing about the server.
+  await tell("live", ["recordings"]);
+  expect(screen.getByText(/cannot be reached/)).toBeVisible();
   await tell("live", ["approvals"]);
   expect(screen.queryByText(/cannot be reached/)).toBeNull();
 });

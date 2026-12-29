@@ -83,6 +83,7 @@ const EXPECTED = {
   "integrations/claude-gateway/.mcp.json": "rust,web,adversarial",
   "apps/desktop/src/App.tsx": "web,platform",
   "apps/desktop/src-tauri/src/main.rs": "web,desktop,platform",
+  "agent-audit/crates/agent-audit-core/src/names.rs": "desktop,agent_audit,platform",
   "crates/ls-connector/src/lib.rs": "rust,desktop,adversarial",
   "agent-audit/crates/agent-audit-core/src/lib.rs": "agent_audit",
   "agent-audit/README.md": "agent_audit",

@@ -6,6 +6,7 @@
 //! (host allowlist, address guard, pinned client), [`internal_hosts`] (the internal hosts a self-hosted install may reach), [`relay`] (`POST /v1/relay`: inject, call,
 //! redact), [`pg`] (the Postgres listener, D3), [`mcp_endpoint`] (`/mcp`, the agent MCP server), [`short_lived`] (the MCP short-lived credentials `/v1/relay` accepts), [`aws`] (`POST /v1/aws/credentials`: short-lived STS credentials, D2), [`audit`] (relay events in the org's audit ledger), [`app`] (the router).
 
+pub mod access_requests;
 pub mod agent_access;
 pub mod app;
 pub mod approvals;

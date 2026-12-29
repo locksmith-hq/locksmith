@@ -6034,17 +6034,26 @@ export interface components {
             /** @description Token ids whose sessions were revoked within the last hour; the gateway refuses them. */
             revoked_jtis: string[];
         };
-        /** @description What an agent asks for: `secret_ids`, or `environment_id` for all of one. */
+        /**
+         * @description What an agent asks for: secrets of one environment, or all of it. An id is enough by itself; a name needs `project`
+         *     and `environment`.
+         */
         AgentAccessRequest: {
             /** Format: uuid */
             agent_id: string;
-            /** @description Every secret of this environment (`env_...`), when no secret is named. */
+            /** @description The environment's name. */
+            environment?: string | null;
+            /** @description Every secret of this environment (`env_...`), when no secret is given. */
             environment_id?: string | null;
             /** Format: int32 */
             minutes: number;
+            /** @description The project's name. */
+            project?: string | null;
             reason: string;
-            /** @description Up to 10 secrets of one environment, by id (`sec_...`). */
+            /** @description Secrets of one environment, by id (`sec_...`). At most 10, with those of `secret_names`. */
             secret_ids?: string[];
+            /** @description Secrets by their names in `project` and `environment`. */
+            secret_names?: string[];
         };
         /** @description What the agent may be told: nothing here names a user. */
         AgentAccessRequested: {
@@ -11472,7 +11481,7 @@ export interface components {
         RelayApprovalQuestion: {
             /** Format: uuid */
             agent_id: string;
-            /** @description The approval `waiting` or `denied` named (`apv_...`). */
+            /** @description The approval `waiting` or `denied` named (`apv_...`), or the agent's request for access (`acr_...`). */
             approval_id: string;
         };
         /**

@@ -139,7 +139,16 @@ pub trait ApprovalSource: Send + Sync {
         Box::pin(async {})
     }
 
-    /// How the agent's approval stands; `None` when nobody could be asked.
+    /// Ask for access the agent does not have; `None` when nobody could be asked.
+    fn ask_for_access(
+        &self,
+        ask: crate::access_requests::Ask,
+    ) -> crate::access_requests::AskedFuture<'_> {
+        let _ = ask;
+        Box::pin(async { None })
+    }
+
+    /// How the agent's approval (`apv_...`) or request for access (`acr_...`) stands; `None` when nobody could be asked.
     fn status<'a>(
         &'a self,
         agent_id: Uuid,
@@ -182,7 +191,9 @@ pub async fn wait_for(
     approval_id: &str,
     wait: Duration,
 ) -> Option<Status> {
-    if approval_ref(Some(approval_id.to_owned())).is_none() {
+    if approval_ref(Some(approval_id.to_owned())).is_none()
+        && !crate::access_requests::is_request_id(approval_id)
+    {
         return Some(Status::Unknown);
     }
     let end = tokio::time::Instant::now() + wait.min(Duration::from_secs(MAX_WAIT_SECS));
@@ -881,6 +892,13 @@ impl ApprovalSource for ControlPlane {
                 Err(_) => tracing::warn!("giving back an unused approval pass timed out"),
             }
         })
+    }
+
+    fn ask_for_access(
+        &self,
+        ask: crate::access_requests::Ask,
+    ) -> crate::access_requests::AskedFuture<'_> {
+        Box::pin(self.ask_for_access(ask))
     }
 
     fn status<'a>(

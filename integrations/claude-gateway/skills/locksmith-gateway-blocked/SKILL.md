@@ -5,13 +5,13 @@ description: Use immediately when a Locksmith gateway call is refused, denied, r
 
 # When the gateway refuses
 
-1. Stop. Unless the code is `approval_required` and the call still waits (below), do not retry the same call, rephrase it, or reach the secret another way (another secret, another host, a local file, an environment variable, a different tool).
+1. Stop. Unless the code is `approval_required` and the call still waits, or `no_grant` and you can ask (below), do not retry the same call, rephrase it, or reach the secret another way (another secret, another host, a local file, an environment variable, a different tool).
 2. Call `explain_block` with the exact error code you got (for example `no_grant`, `denied`, `not_found`, `agents_paused`, `unauthenticated`).
 3. Tell the person in plain words what you were doing, what refused it, and what they can change in the Locksmith console. Then wait.
 
 What the common codes mean:
 
-- `no_grant`: this agent may not use that secret. The person can grant it under Agent Gateway, or the secret is outside their own project role.
+- `no_grant`: this agent may not use that secret. If you know its name, project and environment and have the `request_access` tool, ask for it there with the reason, tell the person, and go on with work that does not need it; `check_approval` says when they decided. Otherwise tell the person which secret you need and why.
 - `denied`: the secret may not go to that host. Each secret is bound to one API origin; the error's message names it. An owner or admin can bind it to another host on the Bindings page.
 - `approval_required` with an `approval_id`: a person must approve this call first. Give them the `approval_url` if there is one, and call `check_approval` with the `approval_id`. Once it says `approved`, send exactly the same call again.
 - `approval_required` from one of the company's other MCP servers has no `approval_id`, and `check_approval` does not know it. Follow its `reason` and `detail`: `approval_pending` waits for a person, so tell yours and call the tool again only once they say it is approved; `approval_denied` and `approval_unavailable` are final, so do not retry.

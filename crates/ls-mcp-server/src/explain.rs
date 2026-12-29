@@ -118,6 +118,16 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Try once more; if it keeps failing, tell the human to check the role and the external ID in the binding.",
     ),
     (
+        "access_ends_soon",
+        "This agent's access to the cloud role ends in less than 15 minutes, and the cloud gives out no credentials that short, so none were given.",
+        "Tell the human that the access is about to end. If you still need it, ask for more time.",
+    ),
+    (
+        "not_asked",
+        "The request for access was not taken; its message says why.",
+        "Do what the message says. Do not ask again with other words.",
+    ),
+    (
         "limit_denied",
         "The limits set for this agent do not allow that method, host or path.",
         "Do not retry; ask the human to change the agent's limits if the call is needed.",
@@ -280,7 +290,7 @@ const TABLE: &[(&str, &str, &str)] = &[
     (
         "no_grant",
         "This agent has no grant for that key, version or host.",
-        "Do not retry. Ask the human to grant access to that key for this agent.",
+        "Do not retry. Ask for the key with request_access and go on with work that does not need it; without that tool, ask the human to give this agent the key.",
     ),
     (
         "not_available",
@@ -480,6 +490,8 @@ mod tests {
             "connection_lost",
             "outcome_unknown",
             "secret_too_short",
+            "access_ends_soon",
+            "not_asked",
         ] {
             assert_eq!(lookup(code).rule, Some(code), "{code}");
         }

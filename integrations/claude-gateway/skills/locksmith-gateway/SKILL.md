@@ -30,7 +30,7 @@ The company's other MCP servers sit behind the same gateway at `<gateway>/mcp/up
 ## Rules
 
 - Never read `.env` files, shell history, keychains, cloud config or credential files to find a secret. Never print, echo, log, commit or paste one. You should not have one.
-- Never ask the person to paste a secret into the chat. If `list_my_keys` does not show the secret you need, say which one is missing and ask them to add it in the Locksmith console, or to give their project role access to it.
+- Never ask the person to paste a secret into the chat. If `list_my_keys` does not show the secret you need, and you know its name, project and environment, ask for it with `request_access` if you have that tool. Otherwise say which one is missing, so they can add it in the Locksmith console or give you access to it.
 - Do not copy a response field that looks like a credential into code, files or commands.
 - If a call is refused, follow the `locksmith-gateway-blocked` skill. Do not retry a different way.
 

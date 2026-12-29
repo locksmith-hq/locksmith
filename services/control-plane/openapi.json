@@ -905,14 +905,21 @@
       },
       "AgentAccessRequest": {
         "additionalProperties": false,
-        "description": "What an agent asks for: `secret_ids`, or `environment_id` for all of one.",
+        "description": "What an agent asks for: secrets of one environment, or all of it. An id is enough by itself; a name needs `project`\nand `environment`.",
         "properties": {
           "agent_id": {
             "format": "uuid",
             "type": "string"
           },
+          "environment": {
+            "description": "The environment's name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "environment_id": {
-            "description": "Every secret of this environment (`env_...`), when no secret is named.",
+            "description": "Every secret of this environment (`env_...`), when no secret is given.",
             "type": [
               "string",
               "null"
@@ -922,11 +929,25 @@
             "format": "int32",
             "type": "integer"
           },
+          "project": {
+            "description": "The project's name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "reason": {
             "type": "string"
           },
           "secret_ids": {
-            "description": "Up to 10 secrets of one environment, by id (`sec_...`).",
+            "description": "Secrets of one environment, by id (`sec_...`). At most 10, with those of `secret_names`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "secret_names": {
+            "description": "Secrets by their names in `project` and `environment`.",
             "items": {
               "type": "string"
             },
@@ -15894,7 +15915,7 @@
             "type": "string"
           },
           "approval_id": {
-            "description": "The approval `waiting` or `denied` named (`apv_...`).",
+            "description": "The approval `waiting` or `denied` named (`apv_...`), or the agent's request for access (`acr_...`).",
             "type": "string"
           }
         },

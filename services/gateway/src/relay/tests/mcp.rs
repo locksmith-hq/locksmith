@@ -157,7 +157,8 @@ async fn mcp_tools_list_has_the_default_on_agent_tools_only() {
             "explain_block",
             "list_my_keys",
             "query_database",
-            "relay_http_request"
+            "relay_http_request",
+            "request_access"
         ]
     );
 }
@@ -566,6 +567,83 @@ async fn mcp_check_approval_says_how_a_held_call_stands_and_what_to_do_next() {
     let sid = session(&h).await;
     let msg = call_tool(&h, &sid, "check_approval", json!({"approval_id": ID})).await;
     assert_eq!(structured(&msg)["error"]["code"], "approval_unavailable");
+}
+
+#[tokio::test]
+async fn mcp_check_approval_says_what_to_do_about_a_request_for_access() {
+    use crate::approvals::Held;
+    const ID: &str = "acr_abcdefghij1234";
+    for (answer, status, next) in [
+        (Held::Waiting(Some(ID.into())), "waiting", "Go on with work"),
+        (Held::Pass(Some(ID.into())), "approved", "list_my_keys"),
+        (Held::Denied(Some(ID.into())), "denied", "Do not ask again"),
+    ] {
+        let h = harness(answering(answer)).await;
+        let sid = session(&h).await;
+        let msg = call_tool(&h, &sid, "check_approval", json!({"approval_id": ID})).await;
+        let out = structured(&msg);
+        assert_eq!(out["status"], status, "{msg}");
+        assert!(out["next_step"].as_str().unwrap().contains(next), "{msg}");
+    }
+}
+
+#[tokio::test]
+async fn mcp_request_access_says_who_hears_it_and_how_to_go_on() {
+    use crate::approvals::Held;
+    let ask = json!({"key_names": ["STRIPE_KEY"], "project": "orders", "environment": "live",
+                     "minutes": 60, "reason": "refund two orders"});
+    let approval = || Some("apv_abcdefghij1234".to_owned());
+    for (answer, waiting_for, next) in [
+        (Held::Waiting(approval()), "your user", "Tell your user"),
+        (
+            Held::Pass(approval()),
+            "an approver",
+            "Someone who can give",
+        ),
+    ] {
+        let h = harness(answering(answer)).await;
+        let sid = session(&h).await;
+        let msg = call_tool(&h, &sid, "request_access", ask.clone()).await;
+        let out = structured(&msg);
+        assert_ne!(msg["result"]["isError"], true, "{msg}");
+        assert_eq!(out["request_id"], "acr_abcdefghij1234");
+        assert_eq!(out["status"], "waiting");
+        assert_eq!(out["waiting_for"], waiting_for);
+        let step = out["next_step"].as_str().unwrap();
+        assert!(
+            step.contains(next) && step.contains("check_approval"),
+            "{step}"
+        );
+        // A name needs a place to look for it; an id does not.
+        let msg = call_tool(
+            &h,
+            &sid,
+            "request_access",
+            json!({"key_names": ["K"], "reason": "x"}),
+        )
+        .await;
+        assert_eq!(structured(&msg)["error"]["code"], "bad_request");
+        let by_id = json!({"key_names": ["sec_abcdefghij1234"], "reason": "x"});
+        let msg = call_tool(&h, &sid, "request_access", by_id).await;
+        assert_eq!(structured(&msg)["status"], "waiting");
+        let msg = call_tool(&h, &sid, "request_access", json!({"key_names": ["K"]})).await;
+        assert!(msg["error"].is_object(), "{msg}");
+    }
+    for (answer, code, says) in [
+        (Held::Pass(None), "not_found", "Ask your user"),
+        (Held::Denied(None), "not_asked", "denied less than an hour"),
+        (Held::Busy, "approval_unavailable", ""),
+    ] {
+        let h = harness(answering(answer)).await;
+        let sid = session(&h).await;
+        let msg = call_tool(&h, &sid, "request_access", ask.clone()).await;
+        let error = structured(&msg)["error"].clone();
+        assert_eq!(error["code"], code, "{msg}");
+        assert!(
+            error["message"].as_str().unwrap_or("").contains(says),
+            "{msg}"
+        );
+    }
 }
 
 #[tokio::test]

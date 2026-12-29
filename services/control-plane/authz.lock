@@ -99,7 +99,7 @@ agents.stop (Grantable)
   route set_agent_pause
   route unblock_member_agents
   check api/access_grants.rs 1
-  check api/access_requests.rs 1
+  check api/access_requests.rs 2
   check api/agent_control.rs 6
   check api/agents.rs 2
   check api/grant_batch.rs 2

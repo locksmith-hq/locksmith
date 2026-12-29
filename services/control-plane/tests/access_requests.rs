@@ -8,8 +8,11 @@ use axum::http::StatusCode;
 use common::mcp::{FakeCheck, RowAccess};
 use common::people::{Reply, World};
 use ls_control_plane::auth::ServiceToken;
-use ls_control_plane::db::sql;
+use ls_control_plane::authz::Permission;
+use ls_control_plane::authz::roles::RoleSource;
+use ls_control_plane::db::sql::{self, PgConnection};
 use ls_control_plane::notify::fanout;
+use ls_control_plane::project_access::AccessFuture;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -33,9 +36,19 @@ struct Shop {
     robot: Uuid,
 }
 
+/// Every extra role lets its user stop agents, and nothing else.
+struct MayStopAgents;
+
+impl RoleSource for MayStopAgents {
+    fn keys<'a>(&'a self, _: &'a mut PgConnection, _: Uuid) -> AccessFuture<'a, Vec<String>> {
+        Box::pin(async { Ok(vec![Permission::AgentsStop.key().to_owned()]) })
+    }
+}
+
 async fn shop() -> Shop {
     let w = World::start_with(|s| {
         s.with_project_access(Arc::new(RowAccess))
+            .with_role_source(Arc::new(MayStopAgents))
             .with_service_token(ServiceToken::new(secrecy::SecretString::from(TOKEN)))
             .with_mcp_check(Arc::new(FakeCheck::default()))
     })
@@ -443,6 +456,78 @@ async fn an_agent_with_no_user_asks_those_who_may_give_it() {
         .await
         .expect(StatusCode::NO_CONTENT);
     assert_eq!(s.get("olga", request).await.body["state"], "ended");
+}
+
+#[tokio::test]
+async fn whoever_may_stop_agents_ends_an_agents_access_and_sees_no_other_request() {
+    let s = shop().await;
+    let nora = s.w.person("nora").await.id;
+    s.w.exec(
+        "INSERT INTO member_roles (org_id, user_id, role_id) VALUES ($1, $2, $1)",
+        &[s.org, nora],
+    )
+    .await;
+    let request = s.asked_by(s.robot, s.dev_key).await;
+    s.get("nora", request).await.expect(StatusCode::NOT_FOUND);
+    s.approve("pat", request).await.expect(StatusCode::OK);
+    let r = s.get("nora", request).await.expect(StatusCode::OK);
+    assert_eq!(r.body["can_end"], true);
+    assert_eq!(r.body["can_approve"], false);
+    s.act("nora", request, "end", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(s.sees(s.robot).await, Vec::<Uuid>::new());
+
+    // A user's access is not hers to see.
+    let r = s.ask("vic", s.for_key(s.dev, s.dev_key, 60)).await;
+    let theirs = id(&r.expect(StatusCode::CREATED).body);
+    s.approve("pat", theirs).await.expect(StatusCode::OK);
+    s.get("nora", theirs).await.expect(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_whole_environment_is_not_had_while_one_of_its_secrets_is_restricted() {
+    let s = shop().await;
+    let mut m = s.w.pg.make(s.org).await;
+    let root = m.secret(s.dev, "ROOT_KEY").await;
+    s.w.exec(
+        "UPDATE secrets SET restricted = true WHERE id = $1",
+        &[root],
+    )
+    .await;
+    let whole = json!({
+        "project_id": s.project, "environment_id": s.dev, "minutes": 60, "reason": "the move",
+    });
+    let r = s.ask("dana", whole.clone()).await;
+    let request = id(&r.expect(StatusCode::CREATED).body);
+    s.approve("pat", request).await.expect(StatusCode::OK);
+    // Now she has all of it.
+    s.ask("dana", whole).await.expect(StatusCode::CONFLICT);
+    s.act("dana", request, "end", json!({}))
+        .await
+        .expect(StatusCode::OK);
+
+    // Her agent's request is not hers to approve, and goes on to those who may.
+    let env = s.w.public_id("environments", s.dev).await;
+    let r = s
+        .agent_asks(
+            s.laptop,
+            json!({ "environment_id": env, "minutes": 60, "reason": "the move" }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    let request =
+        s.w.internal_id(r.body["request_id"].as_str().unwrap())
+            .await;
+    let r = s.get("dana", request).await.expect(StatusCode::OK);
+    assert_eq!(r.body["can_approve"], false);
+    s.act("dana", request, "send", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    s.approve("pat", request).await.expect(StatusCode::OK);
+    let mut both = [s.dev_key, root];
+    both.sort();
+    assert_eq!(s.sees(s.laptop).await, both);
 }
 
 #[tokio::test]

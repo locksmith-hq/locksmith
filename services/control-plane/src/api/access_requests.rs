@@ -332,7 +332,7 @@ impl Me {
             {
                 return Ok(true);
             }
-            return allowed(
+            let writes = allowed(
                 policy::check_environment_write(
                     c,
                     &self.caller,
@@ -342,7 +342,29 @@ impl Me {
                     false,
                 )
                 .await,
-            );
+            )?;
+            if !writes {
+                return Ok(false);
+            }
+            // Its restricted secrets are for fewer users than the rest of it.
+            let restricted: Vec<Uuid> = sql::query_scalar(
+                "SELECT id FROM secrets WHERE project_id = $1 AND environment_id = $2 AND restricted",
+            )
+            .bind(project_id)
+            .bind(environment_id)
+            .fetch_all(&mut *c)
+            .await?;
+            for (f, _) in facts_of(c, project_id, environment_id, &restricted).await? {
+                let has = if change {
+                    allowed(policy::check_write(c, &self.caller, &self.reach, &f).await)?
+                } else {
+                    policy::may_use(c, &self.caller, &self.reach, &f, &mut self.production).await?
+                };
+                if !has {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
         }
         for f in secrets {
             let has = if change {
@@ -390,12 +412,17 @@ impl Me {
         Ok(())
     }
 
-    /// Whether the caller sees the request: it is theirs, they answered it, or they may give access in its project. An
-    /// agent's request that its user has not sent is between those two.
+    /// Whether the caller sees the request: it is theirs, they answered it, they may give access in its project, or it
+    /// gave an agent access and they may stop agents. An agent's request that its user has not sent is between those two.
     fn sees(&self, r: &AccessRequest) -> bool {
         let me = self.caller.user;
         (me.is_some() && (r.user_key == me || r.decided_by_key == me))
             || (r.state != AccessRequestState::Draft && self.manages(r.project_id))
+            || (matches!(
+                r.state,
+                AccessRequestState::Active | AccessRequestState::Ended
+            ) && r.agent_id.is_some()
+                && self.caller.has(Permission::AgentsStop))
     }
 }
 
@@ -748,7 +775,10 @@ async fn agent_has(
         "SELECT EXISTS (SELECT 1 FROM access_grants WHERE agent_id = $1 AND project_id = $2 AND secret_id IS NULL \
              AND (environment_id IS NULL OR environment_id = $3) AND expires_at > now()) \
            OR ($4 AND EXISTS (SELECT 1 FROM agent_grants WHERE agent_id = $1 AND project_id = $2 AND secret_id IS NULL \
-             AND (environment_id IS NULL OR environment_id = $3) AND (expires_at IS NULL OR expires_at > now())))",
+             AND (environment_id IS NULL OR environment_id = $3) AND (expires_at IS NULL OR expires_at > now()) \
+             AND (includes_restricted OR NOT EXISTS (SELECT 1 FROM secrets s \
+               JOIN environments e ON e.org_id = s.org_id AND e.id = s.environment_id \
+               WHERE s.environment_id = $3 AND (s.restricted OR e.restricted)))))",
     )
     .bind(agent)
     .bind(ask.project_id)

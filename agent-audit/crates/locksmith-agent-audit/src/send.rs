@@ -624,6 +624,8 @@ impl Sender {
                     Took::Held => continue,
                 }
                 far.served = Some(Instant::now());
+                #[cfg(unix)]
+                crate::local::tell_of(&self.folder, name, crate::local::SENT);
                 sent += far.lines - before;
                 more.push((name, file));
             }

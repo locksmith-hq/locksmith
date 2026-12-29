@@ -146,6 +146,11 @@ struct Open {
     told: HashMap<u32, u64>,
     /// What the hooks told the recording of this agent that was broken off, until their file was read once.
     broken: Option<Vec<Row>>,
+    /// Whose it is, by name, and how much of it was written when the app was last told.
+    #[cfg_attr(windows, allow(dead_code))]
+    user: String,
+    #[cfg_attr(windows, allow(dead_code))]
+    heard_of: u64,
 }
 
 /// A file that an agent may keep its session in.
@@ -483,6 +488,8 @@ impl Sink {
         match Writer::create(&path) {
             Ok(w) => {
                 let contents = Contents::default();
+                // The same account whose rights files are read with: it is who may see the recording.
+                let user = user_of(whose.as_ref());
                 self.open.insert(
                     root,
                     Open {
@@ -504,6 +511,8 @@ impl Sink {
                         heard: HashSet::new(),
                         told: HashMap::new(),
                         broken: None,
+                        user: user.clone(),
+                        heard_of: 0,
                     },
                 );
                 let act = Act::Recording {
@@ -511,8 +520,7 @@ impl Sink {
                     platform: std::env::consts::OS.into(),
                     version: env!("CARGO_PKG_VERSION").into(),
                     folder,
-                    // The same account whose rights files are read with: it is who may see the recording.
-                    user: user_of(whose.as_ref()),
+                    user,
                 };
                 self.row(
                     root,
@@ -1301,6 +1309,8 @@ impl Sink {
                 Ok(last) => self.done.push((o.path, last)),
                 Err(e) => self.failed = Some(e),
             }
+            #[cfg(unix)]
+            crate::local::tell(&o.user, crate::local::WRITTEN);
         }
     }
 
@@ -1432,6 +1442,12 @@ impl Sink {
         self.tidy(now())?;
         for o in self.open.values_mut() {
             o.out.flush()?;
+            // What the guard refused is in here too: its rows go in the recording like any other.
+            #[cfg(unix)]
+            if o.out.written() > o.heard_of {
+                o.heard_of = o.out.written();
+                crate::local::tell(&o.user, crate::local::WRITTEN);
+            }
         }
         self.room()?;
         self.again();

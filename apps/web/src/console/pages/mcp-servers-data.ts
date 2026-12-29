@@ -1264,6 +1264,7 @@ export function sampleState(secretId: string | null = null): SampleState {
           reason: "The deploy pipeline files an issue when a release fails.",
           created_by: "tomer@acme.example",
           created_at: T0,
+          request_id: null,
         },
         {
           id: "rule-2",
@@ -1279,6 +1280,7 @@ export function sampleState(secretId: string | null = null): SampleState {
           reason: "Nobody deletes a repository through an agent.",
           created_by: "tomer@acme.example",
           created_at: T0,
+          request_id: null,
         },
       ],
     },

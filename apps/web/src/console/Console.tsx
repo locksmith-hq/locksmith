@@ -1703,7 +1703,13 @@ export function Console() {
                         key={where}
                         say={say}
                         focus={route[1] === "ask" ? undefined : route[1]}
-                        ask={route[1] === "ask" ? { secret: route[2] } : undefined}
+                        ask={
+                          route[1] !== "ask"
+                            ? undefined
+                            : route[2] === "server"
+                              ? { server: route[3] }
+                              : { secret: route[2] }
+                        }
                         projects={visible}
                         secrets={db.secrets.filter((s) => acl.roleIn(s.project))}
                       />

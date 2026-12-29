@@ -60,6 +60,8 @@ let here: Here | null;
 let states: Record<string, string>;
 /** Whether each list was asked of this computer only. */
 let free: boolean[];
+/** Whether each was asked because of the recorder's news only. */
+let news: boolean[];
 let offline: boolean;
 let pageFails: boolean;
 /** What was written since, by recording, and where each was read on from. */
@@ -81,6 +83,7 @@ beforeEach(() => {
   here = null;
   states = {};
   free = [];
+  news = [];
   offline = false;
   pageFails = false;
   since = {};
@@ -93,8 +96,10 @@ beforeEach(() => {
   mockApp((command: string, args?: unknown) => {
     if (command === "plugin:recordings|recordings_list") {
       if (listFails) throw new Error("the recorder is unreachable");
-      const { before, looking } = args as { before?: string; looking?: Record<string, string> };
+      const { before: last, looking } = args as { before?: { id: string }; looking?: Record<string, string> };
+      const before = last?.id;
       free.push((args as { free: boolean }).free);
+      news.push((args as { local: boolean }).local);
       if (before) asked.push(before);
       if (looking) {
         looked.push(looking);
@@ -181,9 +186,14 @@ test("when the recordings cannot be loaded it shows the error", async () => {
   expect(await screen.findByText("the recorder is unreachable")).toBeInTheDocument();
 });
 
+/** Presses "Load more" under a long list, found by its text: a search by role reads the style of every element in it. */
+const more = async (times = 1) => {
+  for (let i = 0; i < times; i++) await userEvent.click(await screen.findByText("Load more"));
+};
 const cards = async () => {
   await screen.findByRole("list", { name: "What the agent did" });
-  return screen.getAllByRole("list", { name: /^Recordings of / }).flatMap((l) => within(l).getAllByRole("listitem"));
+  const lists = screen.getAllByRole("list", { name: /^Recordings of / });
+  return lists.flatMap((l) => [...l.children] as HTMLElement[]);
 };
 
 test("each recording has the project's name, its agent, when it began and how long it is", async () => {
@@ -339,7 +349,7 @@ test("the timeline is short, and every action is there on a click", async () => 
   expect(steps).toHaveTextContent("hi");
   await userEvent.click(within(steps).getByRole("button", { name: "Hide every action" }));
   await userEvent.click(leak);
-  expect(timeline).not.toHaveTextContent("Wrote out.txt");
+  await waitFor(() => expect(timeline).not.toHaveTextContent("Wrote out.txt"));
 });
 
 test("what failed, how long it took and what the user asked are in the timeline", async () => {
@@ -503,8 +513,7 @@ test("a recording that a new one pushes off the first page stays, once more is s
   render(<Page go={() => {}} />);
   await cards();
   // More of what is here first, and then what is asked for.
-  const press = async () => userEvent.click(await screen.findByRole("button", { name: "Load more" }));
-  for (let i = 0; i < 6; i++) await press();
+  await more(6);
   await waitFor(async () => expect(await cards()).toHaveLength(203));
   recordings = [{ ...running, id: "rec_new", began_at: "2026-12-26T12:00:00Z" }, ...recordings];
   await tell("live", ["recordings"]);
@@ -547,6 +556,65 @@ test("what cannot be read now is read with the next news", async () => {
   expect(await screen.findByRole("button", { name: "Ran one and two" })).toBeInTheDocument();
 });
 
+test("a recording that was open before shows at once, and goes on from there", async () => {
+  features = [];
+  recordings = [{ ...running, id: "rec_p", lines: 2 }];
+  bodies = { rec_p: [step(1, "one")] };
+  const first = render(<Page go={() => {}} />);
+  await screen.findByRole("button", { name: "Ran one" });
+  first.unmount();
+  // Were it read from the start, this is what it would say.
+  bodies = { rec_p: [step(1, "anew")] };
+  recordings = [{ ...running, id: "rec_p", lines: 4 }];
+  since = { rec_p: { body: `${step(2, "two")}\n`, next: null, end: 160 } };
+  render(<Page go={() => {}} />);
+  expect(await screen.findByRole("button", { name: "Ran one" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Ran one and two" })).toBeInTheDocument();
+  expect(readOn).toEqual([["rec_p", 100]]);
+});
+
+test("a recording of which much was missed is read anew from its end", async () => {
+  features = [];
+  recordings = [{ ...running, id: "rec_p", lines: 2 }];
+  bodies = { rec_p: [step(1, "one")] };
+  const first = render(<Page go={() => {}} />);
+  await screen.findByRole("button", { name: "Ran one" });
+  first.unmount();
+  bodies = { rec_p: [step(9, "nine")] };
+  recordings = [{ ...running, id: "rec_p", lines: 9000 }];
+  render(<Page go={() => {}} />);
+  expect(await screen.findByRole("button", { name: "Ran nine" })).toBeInTheDocument();
+  expect(readOn).toEqual([]);
+});
+
+test("the plan that is known is used at once, and a new one brings its own list", async () => {
+  features = [];
+  const first = render(<Page go={() => {}} />);
+  await cards();
+  first.unmount();
+  free = [];
+  features = ["security_watch"];
+  render(<Page go={() => {}} />);
+  expect(await cards()).toHaveLength(2);
+  await waitFor(() => expect(free.at(-1)).toBe(false));
+  expect(free[0]).toBe(true);
+});
+
+test("the page and the number in the sidebar ask for the list together", async () => {
+  features = [];
+  const Both = () => {
+    useCount();
+    return <Page go={() => {}} />;
+  };
+  render(<Both />);
+  await cards();
+  const before = free.length;
+  await tell("live", ["recordings"]);
+  await waitFor(() => expect(free.length).toBeGreaterThan(before));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(free).toHaveLength(before + 1);
+});
+
 test("another agent that begins comes on top, and what is open stays open", async () => {
   features = [];
   recordings = [{ ...running, id: "rec_p" }];
@@ -564,18 +632,51 @@ test("another agent that begins comes on top, and what is open stays open", asyn
   expect(screen.queryByRole("button", { name: "Ran nine" })).not.toBeInTheDocument();
 });
 
-test("where the server keeps the recordings, news is what it took", async () => {
+test("on every plan news is what this computer wrote, and the part that reads hears that it is only that", async () => {
   here = { state: "on", current: true, id: "rcc_1", sends: true, blocks: null };
   render(<Page go={() => {}} />);
   expect(await cards()).toHaveLength(2);
-  await waitFor(() => expect(localStorage.length).toBeGreaterThan(0));
-  const before = free.length;
+  expect(news.at(-1)).toBe(false);
   recordings = [complete];
   await tell("live", ["recordings"]);
-  expect(await cards()).toHaveLength(2);
-  expect(free).toHaveLength(before);
-  await tell("live", ["recordings_sent"]);
   await waitFor(async () => expect(await cards()).toHaveLength(1));
+  expect(news.at(-1)).toBe(true);
+  expect(free.at(-1)).toBe(false);
+});
+
+test("one that was changed here while it was open is read again at the server", async () => {
+  const mine = { ...running, name: "2026-1.jsonl", conversation: { body: "talk", count: 1 } };
+  recordings = [{ ...mine, id: "2026-1" }];
+  bodies = { "2026-1": [step(1, "altered")], rec_1: [step(1, "original")] };
+  render(<Page go={() => {}} />);
+  await screen.findByRole("button", { name: "Ran altered" });
+  recordings = [{ ...mine, id: "rec_1", changed_at: "2026-12-26T11:00:00Z" }];
+  await tell("live", ["recordings"]);
+  expect(await screen.findByRole("button", { name: "Ran original" })).toBeInTheDocument();
+  expect(screen.getByText(/was changed on the computer/)).toBeInTheDocument();
+});
+
+test("one that was found changed while it opens shows what the server has", async () => {
+  const mine = { ...running, name: "2026-1.jsonl", conversation: { body: "talk", count: 1 } };
+  recordings = [{ ...mine, id: "2026-1" }];
+  found = [{ ...mine, id: "rec_1", changed_at: "2026-12-26T11:00:00Z" }];
+  bodies = { "2026-1": [step(1, "altered")], rec_1: [step(1, "original")] };
+  render(<Page go={() => {}} />);
+  expect(await screen.findByRole("button", { name: "Ran original" })).toBeInTheDocument();
+  expect(screen.getByText(/was changed on the computer/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Ran altered" })).not.toBeInTheDocument();
+});
+
+test("one that was found changed after older ones were loaded is listed once", async () => {
+  recordings = Array.from({ length: 205 }, (_, i) => ({ ...complete, id: `2026-${i}`, name: `2026-${i}.jsonl` }));
+  render(<Page go={() => {}} />);
+  await cards();
+  await more(6);
+  await waitFor(async () => expect(await cards()).toHaveLength(205));
+  recordings = recordings.map((r, i) => (i === 3 ? { ...r, id: "rec_3", changed_at: "2026-12-26T11:00:00Z" } : r));
+  await tell("live", ["recordings"]);
+  await waitFor(async () => expect((await cards())[3]).toHaveTextContent("Tampered"));
+  expect(await cards()).toHaveLength(205);
 });
 
 test("a failure loading older actions is shown, and what was loaded stays", async () => {
@@ -596,22 +697,21 @@ test("older recordings are at the bottom of the list, behind a button", async ()
   recordings = Array.from({ length: 205 }, (_, i) => ({ ...complete, id: `rec_n${i}` }));
   render(<Page go={() => {}} />);
   expect(await cards()).toHaveLength(30);
-  const press = async () => userEvent.click(await screen.findByRole("button", { name: "Load more" }));
-  for (let i = 0; i < 5; i++) await press();
+  await more(5);
   expect(await cards()).toHaveLength(180);
   expect(asked).toEqual([]);
-  await press();
+  await more();
   await waitFor(async () => expect(await cards()).toHaveLength(205));
   expect(asked).toEqual(["rec_n199"]);
-  expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Load more")).not.toBeInTheDocument();
 });
 
 test("a failure loading older recordings is shown, and the list stays", async () => {
   recordings = Array.from({ length: 205 }, (_, i) => ({ ...complete, id: `rec_n${i}` }));
   render(<Page go={() => {}} />);
-  for (let i = 0; i < 5; i++) await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+  await more(5);
   listFails = true;
-  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await more();
   expect(await screen.findByText("the recorder is unreachable")).toBeInTheDocument();
   expect(await cards()).toHaveLength(200);
 });

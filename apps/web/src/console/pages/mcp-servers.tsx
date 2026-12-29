@@ -447,6 +447,7 @@ function sampleRule(serverId: string, body: NewMcpRule, id: string): McpRule {
     reason: body.reason ?? null,
     created_by: viewer()?.email ?? null,
     created_at: now(),
+    request_id: null,
   };
 }
 
@@ -2243,7 +2244,13 @@ function RulesTab({
                     )}
                   </TableCell>
                   <TableCell>
-                    <div>{r.reason ?? <span className="text-muted-foreground">No reason given</span>}</div>
+                    <div>
+                      {r.request_id ? (
+                        <a href={`#/approvals/${r.request_id}`}>Access request</a>
+                      ) : (
+                        (r.reason ?? <span className="text-muted-foreground">No reason given</span>)
+                      )}
+                    </div>
                     <div className="small text-muted-foreground">
                       {personName(r.created_by)}, {ago(secs(r.created_at))}
                     </div>
@@ -2564,6 +2571,11 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
         icon={<ServerLogo catalogKey={server.catalog_key} icon={server.icon} name={server.display_name} size={28} />}
       >
         <StatusPill server={server} />
+        {!setsRules() && (
+          <Button asChild variant="outline" size="sm">
+            <a href={`#/approvals/ask/server/${server.id}`}>Ask for access</a>
+          </Button>
+        )}
         {setsRules() && (
           <Button type="button" variant="outline" size="sm" disabled={checking} onClick={checkNow}>
             {checking && <Spinner />}
@@ -2575,7 +2587,7 @@ function ServerPage({ id, tab, say }: { id: string; tab: Tab; say: (note: string
       {server.auth === "oauth" && server.my_sign_in === "no_access" && at !== "accounts" && (
         <Alert className="mb-4">
           <AlertDescription>
-            No access rule lets your agents use {server.display_name}. Ask a workspace admin.
+            No access rule lets your agents use {server.display_name}. Ask for access to it first.
           </AlertDescription>
         </Alert>
       )}

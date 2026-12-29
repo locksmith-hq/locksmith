@@ -41,16 +41,33 @@ export function on<T>(event: string, fn: (payload: T) => void): () => void {
   return () => void stop.then((f) => f());
 }
 
-export const session = () => call<Session>("session");
+let whose = "";
+let memory = new Map<string, unknown>();
+/**
+ * What pages remember between two visits, so that they show at once. Another user or workspace starts with nothing. An
+ * answer that takes a while goes in the map that was there when it was asked for, never in another user's.
+ */
+export const remembered = () => memory;
+export function forget() {
+  memory = new Map();
+}
+function of(s: Session): Session {
+  const now = JSON.stringify([s.signed_in, s.server, s.workspace]);
+  if (now !== whose) forget();
+  whose = now;
+  return s;
+}
+
+export const session = () => call<Session>("session").then(of);
 /** The server the company set for this computer, if it did. Signing in always goes there. */
 export const managedServer = () => call<string | null>("plugin:settings|managed_server");
 /** The way to sign in the user chose; none leaves it to the sign-in page. `sso` holds the user's work email. */
 export type Way = "github" | "google" | "email" | { sso: string };
-export const signIn = (server: string, way?: Way) => call<Session>("sign_in", { server, way: way ?? null });
+export const signIn = (server: string, way?: Way) => call<Session>("sign_in", { server, way: way ?? null }).then(of);
 /** Stops a sign-in that waits for the browser: its `signIn` fails. */
 export const cancelSignIn = () => call<void>("cancel_sign_in");
-export const signOut = () => call<Session>("sign_out");
-export const chooseWorkspace = (id: string) => call<Session>("choose_workspace", { id });
+export const signOut = () => call<Session>("sign_out").then(of);
+export const chooseWorkspace = (id: string) => call<Session>("choose_workspace", { id }).then(of);
 
 const ORIGIN = "http://api.invalid";
 

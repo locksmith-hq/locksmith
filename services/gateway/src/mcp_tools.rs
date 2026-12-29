@@ -55,7 +55,7 @@ struct ExplainArgs {
 }
 
 /// A typed tool error: a fixed code and status, never upstream or internal text.
-fn tool_error(code: &str, status: u16) -> CallToolResult {
+pub(crate) fn tool_error(code: &str, status: u16) -> CallToolResult {
     ls_mcp_server::error_result(json!({"error": {"code": code, "status": status}}))
 }
 
@@ -67,7 +67,7 @@ fn tool_error_reason(code: &str, reason: &str, status: u16) -> CallToolResult {
 }
 
 /// A refusal with a fixed sentence for the person or agent reading it. Never upstream text.
-fn tool_error_message(code: &str, status: u16, message: &str) -> CallToolResult {
+pub(crate) fn tool_error_message(code: &str, status: u16, message: &str) -> CallToolResult {
     ls_mcp_server::error_result(
         json!({"error": {"code": code, "status": status, "message": message}}),
     )
@@ -80,7 +80,7 @@ fn no_grant_for_id() -> CallToolResult {
         "no_grant",
         403,
         "This agent holds no grant for that key. list_my_keys lists the keys it can use, with \
-         their ids (sec_...).",
+         their ids (sec_...), and request_access asks for one it cannot use yet.",
     )
 }
 
@@ -151,7 +151,7 @@ pub(crate) fn unavailable_result(code: &str) -> CallToolResult {
     tool_error(code, 503)
 }
 
-fn parse<T: for<'de> Deserialize<'de>>(args: Option<JsonObject>) -> Result<T, McpError> {
+pub(crate) fn parse<T: for<'de> Deserialize<'de>>(args: Option<JsonObject>) -> Result<T, McpError> {
     serde_json::from_value(Value::Object(args.unwrap_or_default()))
         .map_err(|_| McpError::invalid_params("invalid arguments", None))
 }
@@ -286,7 +286,7 @@ struct CheckArgs {
     wait_seconds: Option<u64>,
 }
 
-/// How a held call of this agent stands, waiting for the person when asked to.
+/// How a held call or a request for access of this agent stands, waiting for the person when asked to.
 async fn check_approval(
     relay: &Relay,
     agent: &AgentIdentity,
@@ -309,26 +309,59 @@ async fn check_approval(
         }
         None => None,
     };
+    use crate::approvals::Status;
+    let access = crate::access_requests::is_request_id(&a.approval_id);
+    // An MCP server is no key of list_my_keys: the agent hears where it is.
+    let server = match (status, relay.approvals()) {
+        (Some(Status::Approved), Some(source)) if access => {
+            source.opened_server(agent.agent_id, &a.approval_id).await
+        }
+        _ => None,
+    };
+    if let Some(name) = server {
+        return Ok(CallToolResult::structured(json!({
+            "status": Status::Approved.as_str(),
+            "next_step": format!(
+                "The MCP server is open to you now, until the access ends, at /mcp/upstream/{name} on this gateway's \
+                 address. If you are connected to it, list its tools again; if not, tell your user to add it there."
+            ),
+        })));
+    }
     Ok(match status {
         None => tool_error("approval_unavailable", 502),
-        Some(crate::approvals::Status::Unknown) => tool_error_message(
+        Some(Status::Unknown) => tool_error_message(
             "not_found",
             404,
-            "This agent has no approval with that id. Use the approval_id that approval_required gave.",
+            "This agent has no approval with that id. Use the approval_id that approval_required gave, or the \
+             request_id that request_access gave.",
         ),
         Some(s) => CallToolResult::structured(json!({
             "status": s.as_str(),
-            "next_step": match s {
-                crate::approvals::Status::Approved => {
-                    "Send exactly the same call again now."
+            "next_step": match (s, access) {
+                (Status::Approved, false) => "Send exactly the same call again now.",
+                (Status::Approved, true) => {
+                    "The access works now, until it ends: list_my_keys shows the keys and when. Go on with what needed it."
                 }
-                crate::approvals::Status::Denied => {
+                (Status::Denied, false) => {
                     "A person denied the call. Do not retry or look for a workaround; ask your user what to do instead."
                 }
-                crate::approvals::Status::Expired => {
+                (Status::Denied, true) => {
+                    "A person said no to this access. Do not ask again or look for a workaround; ask your user what to \
+                     do instead."
+                }
+                (Status::Expired, false) => {
                     "This approval lets nothing through any more. If the call is still needed, send it again to ask anew."
                 }
-                _ => "Nobody has decided yet. Tell your user it waits for approval in the Locksmith console, then check again.",
+                (Status::Expired, true) => {
+                    "There is no access from this request: it ended, was taken back, or nobody answered in time. If you \
+                     still need it, ask again with request_access."
+                }
+                (_, false) => {
+                    "Nobody has decided yet. Tell your user it waits for approval in the Locksmith console, then check again."
+                }
+                (_, true) => {
+                    "Nobody has decided yet. Go on with work that does not need it, then check again."
+                }
             },
         })),
     })
@@ -497,6 +530,7 @@ pub(crate) async fn call(
         "relay_http_request" => relay_http_request(relay, agent, args).await,
         "query_database" => crate::pg::query_database(relay, agent, args).await,
         "check_approval" => check_approval(relay, agent, args).await,
+        "request_access" => crate::access_requests::request_access(relay, agent, args).await,
         // Reached only when the switch is on (`mcp_endpoint` authorizes against the registry).
         "issue_short_lived_credential" => issue_short_lived_credential(relay, agent, args).await,
         _ => Err(McpError::invalid_params("unknown tool", None)),

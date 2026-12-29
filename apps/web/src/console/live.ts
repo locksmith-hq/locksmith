@@ -60,6 +60,7 @@ import {
   type ScanSettings,
   type McpAccessScope,
   type McpRule,
+  type McpServer,
   type McpServerPatch,
   type McpToolRisk,
   type McpAccountPatch,
@@ -2437,6 +2438,12 @@ export const createServiceAccountKey = (
 /** Agents' calls that wait, or waited, for a person's yes, newest first; none on sample data. */
 export const agentApprovals = async (state?: AgentApproval["state"]): Promise<AgentApproval[]> =>
   api ? api.listAgentApprovals(state ? { state } : {}) : [];
+
+/** The MCP servers of the workspace, by name: what someone may ask access to. */
+export async function serversToAsk(): Promise<McpServer[]> {
+  const servers = api ? await api.listMcpServers() : (await import("./pages/mcp-servers-data")).sampleState().servers;
+  return [...servers].sort((a, b) => a.display_name.localeCompare(b.display_name));
+}
 
 /** How many answered requests for access the list goes back. */
 const ANSWERED_SHOWN = 200;

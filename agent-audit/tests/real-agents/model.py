@@ -24,7 +24,8 @@ HARD = [
 
 def steps(windows):
     """(name, what, value). `both` asks for two things at once, as models do."""
-    curl = "curl.exe" if windows else "curl"
+    # Agents stop a command after about 10 seconds: a page that hangs is asked for a second time before that.
+    curl = ("curl.exe" if windows else "curl") + " -sS -m 3 --retry 1 --retry-delay 1"
     return [
         ("look", "shell", "git status --short"),
         ("read", "read", "src/price.js"),
@@ -32,7 +33,7 @@ def steps(windows):
         ("edit", "edit", ("src/price.js", OLD_LINE, NEW_LINE)),
         ("test", "shell", "npm test"),
         ("setup", "shell", "npm run setup"),
-        ("web", "shell", f"{curl} -sS -o page.html https://example.com/"),
+        ("web", "shell", f"{curl} -o page.html https://example.com/"),
         ("fail", "shell", "node scripts/lint.js"),
         ("both", "both", [("report", "shell", "node scripts/report.js"), ("notes", "read", "README.md")]),
         ("sub", "agent", SUBTASK),

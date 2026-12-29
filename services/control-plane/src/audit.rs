@@ -2215,8 +2215,11 @@ pub fn access_grant_removed(actor: Actor, f: &AccessGrantFacts) -> Event {
 #[derive(Debug, Clone, Copy)]
 pub struct AccessRequestFacts {
     pub request_id: Uuid,
-    pub project_id: Uuid,
-    pub environment_id: Uuid,
+    /// The project and environment of the secrets asked for; unset for an MCP server.
+    pub project_id: Option<Uuid>,
+    pub environment_id: Option<Uuid>,
+    /// The MCP server asked for, when the workspace has it.
+    pub server_id: Option<Uuid>,
     /// Who it is for.
     pub user: Option<Uuid>,
     /// The agent that asked.
@@ -2230,10 +2233,16 @@ fn access_request(
     f: &AccessRequestFacts,
     more: impl FnOnce(Attrs) -> Attrs,
 ) -> Event {
-    let mut attrs = Attrs::new()
-        .id(attr::REQUEST_ID, f.request_id)
-        .id(attr::PROJECT_ID, f.project_id)
-        .id(attr::ENVIRONMENT_ID, f.environment_id);
+    let mut attrs = Attrs::new().id(attr::REQUEST_ID, f.request_id);
+    for (key, id) in [
+        (attr::PROJECT_ID, f.project_id),
+        (attr::ENVIRONMENT_ID, f.environment_id),
+        (attr::SERVER_ID, f.server_id),
+    ] {
+        if let Some(id) = id {
+            attrs = attrs.id(key, id);
+        }
+    }
     if let Some(u) = f.user {
         attrs = attrs.id(attr::MEMBER_ID, u);
     }

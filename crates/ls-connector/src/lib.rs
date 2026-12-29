@@ -502,6 +502,10 @@ fn http_fail(status: reqwest::StatusCode, body: &[u8], what: &str) -> Error {
             " (the access given is narrower than these credentials can be held to; send the call with \
              `smith relay`, or ask an owner or admin for full access)"
         }
+        403 if error_slug(body) == "access_ends_soon" => {
+            " (this agent's access ends in less than 15 minutes, and AWS makes no credentials that short; ask for more \
+             time in the console, under Approvals)"
+        }
         400 if error_slug(body) == "binding_ambiguous" => {
             " (this agent can use more than one: name one with --secret-id; `smith grants` lists them)"
         }
@@ -1516,6 +1520,7 @@ mod tests {
             (403, "approval_required", "once it is approved"),
             (403, "vend_disabled", "Bindings page"),
             (403, "grant_not_enforceable", "smith relay"),
+            (403, "access_ends_soon", "more time"),
             (400, "binding_ambiguous", "--secret-id"),
             (403, "no_grant", "smith grants"),
         ] {

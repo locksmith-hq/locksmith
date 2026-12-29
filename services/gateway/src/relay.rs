@@ -329,9 +329,13 @@ impl Relay {
 
     /// The console page where a person decides `approval_id`, when the console's address is known.
     pub(crate) fn approval_link(&self, approval_id: &str) -> Option<String> {
-        self.console
-            .as_ref()?
-            .console_link(&format!("access/approvals/{approval_id}"))
+        self.console.as_ref()?.console_link(
+            &if crate::access_requests::is_request_id(approval_id) {
+                format!("approvals/{approval_id}")
+            } else {
+                format!("access/approvals/{approval_id}")
+            },
+        )
     }
 
     /// Serve Locksmith KMS keys from `source` (the control plane in production).
@@ -3745,6 +3749,35 @@ mod tests {
             Box::pin(async {})
         }
 
+        /// Its answer, as one to a request for access.
+        fn ask_for_access(
+            &self,
+            ask: crate::access_requests::Ask,
+        ) -> crate::access_requests::AskedFuture<'_> {
+            use crate::access_requests::Asked;
+            use crate::approvals::Held;
+            let waiting = |by_user| Asked::Waiting {
+                request_id: "acr_abcdefghij1234".into(),
+                by_user,
+                closes_at: "2026-12-30T09:00:00Z".into(),
+            };
+            self.asked
+                .lock()
+                .unwrap()
+                .push((ask.agent_id, Uuid::nil(), ask.reason));
+            let answer = match &self.answer {
+                Held::Waiting(_) => Some(waiting(true)),
+                Held::Pass(Some(_)) => Some(waiting(false)),
+                Held::Pass(None) => Some(Asked::NotFound),
+                Held::Denied(_) => Some(Asked::Refused {
+                    status: 409,
+                    why: "This was denied less than an hour ago.".into(),
+                }),
+                Held::Busy => None,
+            };
+            Box::pin(async move { answer })
+        }
+
         /// Knows the one approval of its answer.
         fn status<'a>(
             &'a self,
@@ -3762,6 +3795,17 @@ mod tests {
                 _ => Some(Status::Unknown),
             };
             Box::pin(async move { stands })
+        }
+
+        /// One request opened a server, and any other keys.
+        fn opened_server<'a>(
+            &'a self,
+            _agent_id: Uuid,
+            request_id: &'a str,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>>
+        {
+            let opened = (request_id == "acr_mcpserver12345").then(|| "linear".to_owned());
+            Box::pin(async move { opened })
         }
     }
 

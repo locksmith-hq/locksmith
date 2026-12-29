@@ -40,7 +40,7 @@ const AGAIN = 12_000;
 
 /** `data` is null when this build came without a recorder. */
 export function useHere(): Read<Here | null> {
-  const read = useRead(() => call<Here | null>("plugin:recordings|recorder_here"), []);
+  const read = useRead(() => call<Here | null>("plugin:recordings|recorder_here"), [], "recorder");
   const { again } = read;
   const waits = read.data?.state === "needs_access";
   useEffect(() => {

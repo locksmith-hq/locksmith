@@ -44,7 +44,7 @@ It also serves Locksmith's own skills, for clients that read MCP skills:
 | Skill | What it teaches the agent |
 |---|---|
 | `locksmith-relay` | Use a secret through the relay: list the keys it may use, send the request, and what each refusal means. |
-| `locksmith-access` | Ask its user for access to a secret or a tool, without asking anyone to paste a secret. |
+| `locksmith-access` | Ask for access to a secret or a tool ([access requests](../secrets/access-requests.md)), without asking anyone to paste a secret. |
 | `locksmith-held-calls` | Handle a call held for a person's approval or refused by an access rule. |
 
 They are the same on every install and hold no workspace data. A company's own skills come from its servers, through

@@ -25,7 +25,7 @@
   "claim_setup missing": [404,404,404,404],
   "confirm_my_authenticator missing": [400,400,400,401],
   "connection_options missing": [404,404,404,404],
-  "create_access_request missing": [404,404,404,403],
+  "create_access_request missing": [400,400,400,403],
   "create_agent missing": [201,201,403,201],
   "create_agent_grant missing": [404,404,404,404],
   "create_agent_grant real": [409,409,409,409],

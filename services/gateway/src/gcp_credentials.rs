@@ -279,20 +279,22 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
     if access.is_none_or(|a| a == Effect::Deny) {
         return call.refuse(denied("limit_denied")).await;
     }
-    let Some(scope) = (held_grants.iter())
-        .filter_map(|g| g.scope.as_ref())
-        .find(|s| allows_everything(s))
+    let Some((scope, ends)) = (held_grants.iter())
+        .filter_map(|g| Some((g.scope.as_ref()?, g.expires_at)))
+        .find(|(s, _)| allows_everything(s))
     else {
         return call.refuse(denied("grant_not_enforceable")).await;
     };
-    let duration = lifetime(scope, req.duration_secs);
+    let asked = lifetime(scope, req.duration_secs);
+    // A token never outlasts the access. Google makes one as short as it takes.
+    let duration = asked.min(crate::grants::seconds_left(ends, now).map_or(u32::MAX, |l| l.max(1)));
     drop(grants);
     call.duration = Some(duration);
-    // Held for a person: the approval covers this account and lifetime. A one-time one is given back unless the token
-    // is issued.
+    // Held for a person: the approval covers this account and lifetime (as asked, not as cut to what is left of the
+    // access). A one-time one is given back unless the token is issued.
     let mut pass = PassGuard::none();
     if access == Some(Effect::Approve) {
-        match crate::approvals::ask(&relay, held(&agent, binding, account, duration)).await {
+        match crate::approvals::ask(&relay, held(&agent, binding, account, asked)).await {
             Ok((id, guard)) => {
                 call.approval_id = id;
                 pass = guard;

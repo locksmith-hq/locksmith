@@ -36,7 +36,7 @@ export function Page() {
         {error}
       </EmptyState>
     ) : (
-      <Loader fill label="Loading approvals" />
+      <Loader label="Loading approvals" />
     );
   }
   if (!picked && data[0]) setPicked(data[0]);

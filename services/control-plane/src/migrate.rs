@@ -983,6 +983,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/0198_access_requests.sql"),
     ),
     (
+        199,
+        "mcp_access_requests",
+        include_str!("../migrations/0199_mcp_access_requests.sql"),
+    ),
+    (
         200,
         "longer group names",
         include_str!("../migrations/0200_longer_group_names.sql"),

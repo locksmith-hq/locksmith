@@ -389,7 +389,7 @@
             ]
           },
           "basis": {
-            "description": "Why whoever approved it was allowed to: `own_agent`, `project_admin` or `owner`.",
+            "description": "Why whoever approved it was allowed to: `own_agent`, `project_admin`, `steward` (of the MCP server) or `owner`.",
             "type": [
               "string",
               "null"
@@ -469,10 +469,16 @@
             ]
           },
           "environment_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "environment_name": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "extends_id": {
             "description": "The request this one asks more time for.",
@@ -485,7 +491,7 @@
             "type": "string"
           },
           "items": {
-            "description": "The secrets asked for; none for every secret of the environment, new ones included.",
+            "description": "The secrets asked for; none for every secret of the environment, new ones included, or for an MCP server.",
             "items": {
               "$ref": "#/components/schemas/RequestedSecret"
             },
@@ -501,6 +507,10 @@
             "format": "int32",
             "type": "integer"
           },
+          "needs_code": {
+            "description": "Approving it takes a fresh two-factor code and gives a day at most: production, or tools that delete.",
+            "type": "boolean"
+          },
           "note": {
             "description": "What they wrote with the answer.",
             "type": "string"
@@ -510,14 +520,32 @@
             "type": "boolean"
           },
           "project_id": {
-            "type": "string"
+            "description": "Where the secrets are; unset for an MCP server.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "project_name": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "reason": {
             "description": "Why, in the words of the user or agent that asked.",
             "type": "string"
+          },
+          "server": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestedServer",
+                "description": "The MCP server asked for, in place of secrets."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "state": {
             "$ref": "#/components/schemas/AccessRequestState"
@@ -539,11 +567,8 @@
         "required": [
           "id",
           "state",
-          "project_id",
-          "project_name",
-          "environment_id",
-          "environment_name",
           "production",
+          "needs_code",
           "items",
           "can_change",
           "minutes",
@@ -905,14 +930,28 @@
       },
       "AgentAccessRequest": {
         "additionalProperties": false,
-        "description": "What an agent asks for: `secret_ids`, or `environment_id` for all of one.",
+        "description": "What an agent asks for: secrets of one environment, or all of it, where an id is enough by itself and a name needs\n`project` and `environment`; or an MCP server by its name, with `risk_max`.",
         "properties": {
           "agent_id": {
             "format": "uuid",
             "type": "string"
           },
+          "environment": {
+            "description": "The environment's name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "environment_id": {
-            "description": "Every secret of this environment (`env_...`), when no secret is named.",
+            "description": "Every secret of this environment (`env_...`), when no secret is given.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mcp_server": {
+            "description": "An MCP server, by its name or its slug. The answer is the same when the workspace has none like it.",
             "type": [
               "string",
               "null"
@@ -922,11 +961,36 @@
             "format": "int32",
             "type": "integer"
           },
+          "project": {
+            "description": "The project's name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "reason": {
             "type": "string"
           },
+          "risk_max": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RuleRisk",
+                "description": "With `mcp_server`: every reviewed tool up to this risk."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "secret_ids": {
-            "description": "Up to 10 secrets of one environment, by id (`sec_...`).",
+            "description": "Secrets of one environment, by id (`sec_...`). At most 10, with those of `secret_names`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "secret_names": {
+            "description": "Secrets by their names in `project` and `environment`.",
             "items": {
               "type": "string"
             },
@@ -8845,6 +8909,13 @@
               "null"
             ]
           },
+          "request_id": {
+            "description": "The access request that gave it. Such a rule is read last: it opens what no other rule and no default decided,\nfor its agent or user alone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "risk_max": {
             "oneOf": [
               {
@@ -8891,7 +8962,8 @@
           "expires_at",
           "reason",
           "created_by",
-          "created_at"
+          "created_at",
+          "request_id"
         ],
         "type": "object"
       },
@@ -10094,30 +10166,47 @@
       },
       "NewAccessRequest": {
         "additionalProperties": false,
-        "description": "What a user asks for.",
+        "description": "What a user asks for: secrets (`project_id` and `environment_id`) or an MCP server (`server_id` and `risk_max`).",
         "properties": {
           "can_change": {
             "description": "Also write new versions (default: use them, and let your agents use them).",
             "type": "boolean"
           },
           "environment_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "minutes": {
-            "description": "How long, in minutes: 5 to 1440 in production, to 43200 (30 days) elsewhere.",
+            "description": "How long, in minutes: 5 to 1440 in production and for `destructive`, to 43200 (30 days) elsewhere.",
             "format": "int32",
             "maximum": 43200,
             "minimum": 5,
             "type": "integer"
           },
           "project_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "reason": {
             "description": "Why, for whoever answers.",
             "maxLength": 500,
             "minLength": 1,
             "type": "string"
+          },
+          "risk_max": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RuleRisk",
+                "description": "With `server_id`: every reviewed tool up to this risk."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "secret_ids": {
             "description": "Up to 10 secrets of the environment. Omit for all of it, new secrets included.",
@@ -10126,11 +10215,16 @@
             },
             "maxItems": 10,
             "type": "array"
+          },
+          "server_id": {
+            "description": "An MCP server, for your agents.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "project_id",
-          "environment_id",
           "minutes",
           "reason"
         ],
@@ -12901,7 +12995,7 @@
                   ]
                 },
                 "basis": {
-                  "description": "Why whoever approved it was allowed to: `own_agent`, `project_admin` or `owner`.",
+                  "description": "Why whoever approved it was allowed to: `own_agent`, `project_admin`, `steward` (of the MCP server) or `owner`.",
                   "type": [
                     "string",
                     "null"
@@ -12981,10 +13075,16 @@
                   ]
                 },
                 "environment_id": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "environment_name": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "extends_id": {
                   "description": "The request this one asks more time for.",
@@ -12997,7 +13097,7 @@
                   "type": "string"
                 },
                 "items": {
-                  "description": "The secrets asked for; none for every secret of the environment, new ones included.",
+                  "description": "The secrets asked for; none for every secret of the environment, new ones included, or for an MCP server.",
                   "items": {
                     "$ref": "#/components/schemas/RequestedSecret"
                   },
@@ -13013,6 +13113,10 @@
                   "format": "int32",
                   "type": "integer"
                 },
+                "needs_code": {
+                  "description": "Approving it takes a fresh two-factor code and gives a day at most: production, or tools that delete.",
+                  "type": "boolean"
+                },
                 "note": {
                   "description": "What they wrote with the answer.",
                   "type": "string"
@@ -13022,14 +13126,32 @@
                   "type": "boolean"
                 },
                 "project_id": {
-                  "type": "string"
+                  "description": "Where the secrets are; unset for an MCP server.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "project_name": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "reason": {
                   "description": "Why, in the words of the user or agent that asked.",
                   "type": "string"
+                },
+                "server": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RequestedServer",
+                      "description": "The MCP server asked for, in place of secrets."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "state": {
                   "$ref": "#/components/schemas/AccessRequestState"
@@ -13051,11 +13173,8 @@
               "required": [
                 "id",
                 "state",
-                "project_id",
-                "project_name",
-                "environment_id",
-                "environment_name",
                 "production",
+                "needs_code",
                 "items",
                 "can_change",
                 "minutes",
@@ -15894,7 +16013,7 @@
             "type": "string"
           },
           "approval_id": {
-            "description": "The approval `waiting` or `denied` named (`apv_...`).",
+            "description": "The approval `waiting` or `denied` named (`apv_...`), or the agent's request for access (`acr_...`).",
             "type": "string"
           }
         },
@@ -15916,6 +16035,13 @@
       },
       "RelayApprovalStatus": {
         "properties": {
+          "mcp_server": {
+            "description": "The slug of the MCP server that an approved request for access opened, while the access lasts.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/RelayApprovalState"
           }
@@ -16201,6 +16327,61 @@
         "required": [
           "id",
           "name"
+        ],
+        "type": "object"
+      },
+      "RequestedServer": {
+        "description": "The MCP server asked for.",
+        "properties": {
+          "catalog_key": {
+            "description": "The catalog entry, whose logo the console knows; unset for a custom server.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "icon": {
+            "description": "A custom server's uploaded logo.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Unset when the workspace has no server like the one the agent named: there is nothing to approve.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Its name now, or what the agent called it.",
+            "type": "string"
+          },
+          "opens": {
+            "description": "How many tools a yes opens beyond what everyone like them has. Only while the request waits.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "risk_max": {
+            "$ref": "#/components/schemas/RuleRisk",
+            "description": "The tools asked for: every reviewed one up to this risk."
+          },
+          "stays_closed": {
+            "description": "How many tools stay closed after a yes. Only while the request waits.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "risk_max"
         ],
         "type": "object"
       },
@@ -20399,7 +20580,7 @@
     },
     "/internal/v1/gateway/access-requests": {
       "post": {
-        "description": "Goes to the agent's own user first; an agent with no user asks whoever may give the access. Asking again for what already waits answers the same request. `404` for what the agent's user does not see, the same as for what does not exist.",
+        "description": "Goes to the agent's own user first; an agent with no user asks whoever may give the access. Asking again for what already waits answers the same request. `404` for what the agent's user does not see, the same as for what does not exist. For an MCP server the answer is always the same, whether or not the workspace has it.",
         "operationId": "agent_access_request",
         "parameters": [
           {
@@ -25276,7 +25457,7 @@
     },
     "/v1/access-requests": {
       "get": {
-        "description": "Newest first: the caller's own, their agents', those they answered, and, for a project's admins and the workspace's owners and admins, those in the projects where they may give access. An agent's request that its user has not sent on is shown to that user alone.",
+        "description": "Newest first: the caller's own, their agents', those they answered, and, for a project's admins, an MCP server's stewards and the workspace's owners and admins, those they may answer. An agent's request that its user has not sent on is shown to that user alone.",
         "operationId": "list_access_requests",
         "parameters": [
           {
@@ -25399,7 +25580,7 @@
         ]
       },
       "post": {
-        "description": "For the caller, and so for the agents that follow them. The project's admins and the workspace's owners and admins are told, and any of them may answer. Asking again for what already waits answers the same request (`200`). `404` for a secret or environment the caller does not see, `409` when they have the access already or were denied it in the last hour, `429` with 20 requests waiting.",
+        "description": "For the caller, and so for the agents that follow them. The project's admins (for an MCP server its stewards) and the workspace's owners and admins are told, and any of them may answer. A request for an MCP server that would open no more tools is refused (`409`). Asking again for what already waits answers the same request (`200`). `404` for a secret or environment the caller does not see, `409` when they have the access already or were denied it in the last hour, `429` with 20 requests waiting.",
         "operationId": "create_access_request",
         "requestBody": {
           "content": {
@@ -25509,7 +25690,7 @@
             "dev_org": []
           }
         ],
-        "summary": "Ask for access to secrets, or to a whole environment, for a while",
+        "summary": "Ask for access to secrets, a whole environment or an MCP server, for a while",
         "tags": [
           "access requests"
         ]
@@ -25597,7 +25778,7 @@
     },
     "/v1/access-requests/{request_id}/decision": {
       "post": {
-        "description": "By a project's admin or a workspace owner or admin, and never by the user it is for; an agent's own user approves it when they have the access themselves. The access starts at once, is for exactly what was asked, and ends after `minutes`, or the time asked for. Approving access to production takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). `409` when it was answered already.",
+        "description": "By a project's admin (for an MCP server one of its stewards) or a workspace owner or admin, and never by the user it is for; an agent's own user approves it when they have the access themselves. The access starts at once, is for exactly what was asked, and ends after `minutes`, or the time asked for. Approving access to production, or to an MCP server's `destructive` tools, takes a code entered in the last 10 minutes from a user with two-factor authentication on (`403` step-up-required). `409` when it was answered already.",
         "operationId": "decide_access_request",
         "parameters": [
           {
@@ -25718,7 +25899,7 @@
     },
     "/v1/access-requests/{request_id}/end": {
       "post": {
-        "description": "By the user who has it or whose agent has it, whoever approved it, and those who may give access in the project; an agent's also by whoever may stop agents. The gateway follows within 10 seconds. `409` when it is over already.",
+        "description": "By the user who has it or whose agent has it, whoever approved it, and those who may answer a request like it; an agent's also by whoever may stop agents. The gateway follows within 10 seconds. `409` when it is over already.",
         "operationId": "end_access_request",
         "parameters": [
           {
@@ -25958,7 +26139,7 @@
     },
     "/v1/access-requests/{request_id}/send": {
       "post": {
-        "description": "For the user whose agent asked, when they do not have the access themselves. The access, if approved, is that agent's alone. `409` when they have it: they approve it themselves.",
+        "description": "For the user whose agent asked, when they do not have the access themselves. The access, if approved, is that agent's alone. `409` when they have it (they approve it themselves), and when a yes would give nothing.",
         "operationId": "send_access_request",
         "parameters": [
           {

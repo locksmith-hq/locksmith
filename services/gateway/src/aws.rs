@@ -596,18 +596,30 @@ pub async fn handle(relay: Arc<Relay>, headers: HeaderMap, body: Bytes) -> Respo
             .await;
     }
     let scope = grant.scope.clone().unwrap_or_default();
+    // Credentials never outlast the access. AWS makes none for less than 15 minutes.
+    let left = crate::grants::seconds_left(grant.expires_at, now);
     drop(grants);
-    let duration = clamp_duration(binding, &scope, req.duration_secs);
+    let asked = clamp_duration(binding, &scope, req.duration_secs);
+    if left.is_some_and(|l| l < MIN_DURATION_SECS) {
+        return call
+            .refuse(failure(
+                Outcome::Denied,
+                StatusCode::FORBIDDEN,
+                "access_ends_soon",
+            ))
+            .await;
+    }
+    let duration = asked.min(left.unwrap_or(u32::MAX));
     call.duration = Some(duration);
     let policy = match render_session_policy(binding, &scope) {
         Ok(p) => p,
         Err(e) => return call.refuse(policy_failure(e)).await,
     };
-    // Held for a person: the approval covers this role, policy and lifetime. A one-time one is given back unless the
-    // credentials are issued.
+    // Held for a person: the approval covers this role, policy and lifetime (as asked, not as cut to what is left of the
+    // access, which is less each time). A one-time one is given back unless the credentials are issued.
     let mut pass = PassGuard::none();
     if access == Some(Effect::Approve) {
-        let action = held_credentials(&agent, binding, &scope, &policy, duration);
+        let action = held_credentials(&agent, binding, &scope, &policy, asked);
         match crate::approvals::ask(&relay, action).await {
             Ok((id, guard)) => {
                 call.approval_id = id;

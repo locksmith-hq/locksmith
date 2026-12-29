@@ -30,9 +30,10 @@ export interface Read<T> {
 
 /**
  * Reads something and keeps it fresh: again when one of `topics` changes, when the live stream opens, and when the
- * window comes to the front. Never on a timer.
+ * window comes to the front. Never on a timer. `read` is told whether only the recorder on this computer had news, which
+ * can be often: then the server has nothing new to be asked for.
  */
-export function useRead<T>(read: () => Promise<T>, topics: readonly Topic[]): Read<T> {
+export function useRead<T>(read: (local: boolean) => Promise<T>, topics: readonly Topic[]): Read<T> {
   const [state, setState] = useState<{ data?: T; error?: string }>({});
   const latest = useRef(read);
   latest.current = read;
@@ -40,29 +41,32 @@ export function useRead<T>(read: () => Promise<T>, topics: readonly Topic[]): Re
   wanted.current = topics;
   const turn = useRef(0);
   const reads = useRef(false);
-  const missed = useRef(false);
-  const again = useCallback(() => {
+  /** What came meanwhile: from the recorder only, or from elsewhere too. */
+  const missed = useRef<"local" | "any">(undefined);
+  const go = useCallback((local: boolean) => {
     const mine = ++turn.current;
     reads.current = true;
-    missed.current = false;
+    missed.current = undefined;
     const done = (next: (s: { data?: T; error?: string }) => { data?: T; error?: string }) => {
       if (mine !== turn.current) return;
       reads.current = false;
       setState(next);
-      if (missed.current) again();
+      if (missed.current) go(missed.current === "local");
     };
-    latest.current().then(
+    latest.current(local).then(
       (data) => done(() => ({ data })),
       (e: unknown) => done((s) => ({ ...s, error: messageOf(e) })),
     );
   }, []);
+  const again = useCallback(() => go(false), [go]);
   useEffect(() => {
     again();
     const stop = on<Topic[]>("live", (changed) => {
       if (changed.length && !changed.some((t) => wanted.current.includes(t))) return;
       // News can come faster than an answer: the one on its way is shown, and then what came since is read.
-      if (reads.current) missed.current = true;
-      else again();
+      const local = fromRecorder(changed);
+      if (reads.current) missed.current = local && missed.current !== "any" ? "local" : "any";
+      else go(local);
     });
     window.addEventListener("focus", again);
     return () => {
@@ -70,6 +74,6 @@ export function useRead<T>(read: () => Promise<T>, topics: readonly Topic[]): Re
       stop();
       window.removeEventListener("focus", again);
     };
-  }, [again]);
+  }, [again, go]);
   return { ...state, again };
 }

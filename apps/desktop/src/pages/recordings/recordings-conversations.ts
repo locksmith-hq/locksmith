@@ -190,7 +190,13 @@ export async function readNew<P extends Part>(
   });
   if (began.length === 0 && !grown.some(Boolean)) return undefined;
   const read: Read = [];
-  for (const p of began) read.push(withOlder(undefined, await page(p.id)));
+  const runs = [...began, ...had.runs.map((p, i) => grown[i] ?? p)];
+  for (const p of began) {
+    const newest = withOlder(undefined, await page(p.id));
+    read.push(newest);
+    // One that is longer than a page goes on from there, and only then what was before it: nothing is left out between.
+    if (newest.next !== null) return { runs, read };
+  }
   for (const [i, loaded] of had.read.entries()) {
     let all = loaded;
     if (grown[i])
@@ -201,7 +207,7 @@ export async function readNew<P extends Part>(
       }
     read.push(all);
   }
-  return { runs: [...began, ...had.runs.map((p, i) => grown[i] ?? p)], read };
+  return { runs, read };
 }
 
 /** The steps of all that is loaded, the oldest first, and one story of it for the figures. `worked`: how many seconds the

@@ -4,6 +4,8 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "../../app-mock";
 import { OfAgent, Page, recorded, useCount } from ".";
+import { isMore, readNew, readOn as goOn, type Part } from "./recordings-conversations";
+import { withOlder } from "./recordings-model";
 import type { Here } from "./this-computer";
 
 const jsonl = (rows: unknown[]): string => rows.map((r) => JSON.stringify(r)).join("\n");
@@ -63,6 +65,8 @@ let pageFails: boolean;
 /** What was written since, by recording, and where each was read on from. */
 let since: Record<string, { body: string; next: number | null; end: number } | undefined>;
 let readOn: [string, number][];
+/** How often the server was asked for the plan. */
+let plans: number;
 /** After which recordings older ones were asked for. */
 let asked: string[];
 /** What was searched for, in order, and what the server answers to a search. */
@@ -81,6 +85,7 @@ beforeEach(() => {
   pageFails = false;
   since = {};
   readOn = [];
+  plans = 0;
   asked = [];
   looked = [];
   found = undefined;
@@ -118,6 +123,7 @@ beforeEach(() => {
     if (command === "api") {
       const { path } = args as { path: string };
       if (offline) throw { kind: "unavailable", message: "The server could not be reached." };
+      if (path.startsWith("/v1/entitlements")) plans++;
       if (path.startsWith("/v1/entitlements")) return { status: 200, body: JSON.stringify({ features }) };
       return { status: 204, body: "" };
     }
@@ -476,6 +482,52 @@ test("what an agent does shows by itself, in the list and in what is open", asyn
   await tell("live", ["recordings"]);
   await waitFor(() => expect(free.length).toBeGreaterThan(2));
   expect(readOn).toHaveLength(1);
+});
+
+test("news from this computer asks the server for nothing", async () => {
+  features = [];
+  render(<Page go={() => {}} />);
+  expect(await cards()).toHaveLength(2);
+  const before = plans;
+  recordings = [complete];
+  await tell("live", ["recordings"]);
+  await waitFor(async () => expect(await cards()).toHaveLength(1));
+  expect(plans).toBe(before);
+});
+
+test("a recording that a new one pushes off the first page stays, once more is shown", async () => {
+  features = [];
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ ...complete, id: `rec_${i}`, folder: `/p/work-${i}` }));
+  recordings = many(203);
+  render(<Page go={() => {}} />);
+  await cards();
+  // More of what is here first, and then what is asked for.
+  const press = async () => userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+  for (let i = 0; i < 6; i++) await press();
+  await waitFor(async () => expect(await cards()).toHaveLength(203));
+  recordings = [{ ...running, id: "rec_new", began_at: "2026-12-26T12:00:00Z" }, ...recordings];
+  await tell("live", ["recordings"]);
+  await waitFor(async () => expect(await cards()).toHaveLength(204));
+});
+
+test("a run that began since and is longer than a page can be read back to its beginning", async () => {
+  const run = (id: string, day: number): Part => ({
+    ...complete,
+    id,
+    conversation: { body: "talk", count: 2 },
+    began_at: `2026-12-${day}T10:00:00Z`,
+  });
+  const [old, later] = [run("rec_a", 20), run("rec_b", 21)];
+  const lines = (id: string, before?: number) =>
+    Promise.resolve({ body: step(before ? 2 : 3, id), next: id === "rec_b" && !before ? 1 : null, end: 9 });
+  const had = { runs: [old], read: [withOlder(undefined, await lines("rec_a"))] };
+  const now = (await readNew(had, [later, old], (id) => lines(id)))!;
+  expect(now.runs.map((r) => r.id)).toEqual(["rec_b", "rec_a"]);
+  expect(isMore(now.read, now.runs)).toBe(true);
+  let all = now.read;
+  while (isMore(all, now.runs)) await goOn(all, now.runs, lines, (read) => ((all = read), true));
+  expect(all.map((l) => l.next)).toEqual([null, null]);
 });
 
 test("what cannot be read now is read with the next news", async () => {

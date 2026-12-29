@@ -121,9 +121,14 @@ interface Recording extends Part {
 }
 type Talk = Conversation<Recording>;
 
-const recordingsList = async (before?: string, looking?: Record<string, string | undefined>) =>
-  call<Recording[]>("plugin:recordings|recordings_list", { before, looking, free: !(await entitled()) });
-const newestRecordings = () => recordingsList();
+/** `local`: only the recorder here had news, so the plan is the one last heard of, and the server is not asked for it. */
+const recordingsList = async (before?: string, looking?: Record<string, string | undefined>, local = false) =>
+  call<Recording[]>("plugin:recordings|recordings_list", {
+    before,
+    looking,
+    free: !(local && plan !== undefined ? plan : await entitled()),
+  });
+const newestRecordings = (local = false) => recordingsList(undefined, undefined, local);
 /** All runs of a conversation: the list may have only some of them. */
 const allRuns = async (r: Talk) =>
   r.conversation
@@ -136,6 +141,8 @@ const newerPage = (id: string, after?: number) => call<Lines>("plugin:recordings
 
 /** What the server last said of the plan: recordings on this computer can be read without it. */
 const PLAN = "locksmith.recordings.plan";
+/** The same, of this run of the app. */
+let plan: boolean | undefined;
 
 /** Whether the plan keeps recordings on the server. Without that they stay on this computer. */
 async function entitled(): Promise<boolean> {
@@ -143,11 +150,11 @@ async function entitled(): Promise<boolean> {
   try {
     const has = (unwrap(await api.GET("/v1/entitlements")) as Ent).features.includes(FEATURE);
     localStorage.setItem(PLAN, has ? "server" : "computer");
-    return has;
+    return (plan = has);
   } catch (e) {
     const last = localStorage.getItem(PLAN);
     if (!last) throw e;
-    return last === "server";
+    return (plan = last === "server");
   }
 }
 
@@ -837,7 +844,7 @@ function useRecordings(query: Query, sends?: boolean | null) {
     data: got,
     error,
     again,
-  } = useRead(async () => ({ key, rows: await recordingsList(undefined, askedIn(query)) }), newsOf(sends));
+  } = useRead(async (local) => ({ key, rows: await recordingsList(undefined, askedIn(query), local) }), newsOf(sends));
   const [older, setOlder] = useState<{ key: string; rows: Recording[]; end: boolean }>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState("");
@@ -851,7 +858,10 @@ function useRecordings(query: Query, sends?: boolean | null) {
     again();
   }, [key, again]);
   useEffect(() => {
-    if (got) setKnown((had) => merged(had, got.rows));
+    if (!got) return;
+    setKnown((had) => merged(had, got.rows));
+    // One that a new recording pushes off the first page stays, now that more is shown.
+    setOlder((had) => (had?.key === got.key ? { ...had, rows: merged(got.rows, had.rows) } : had));
   }, [got]);
   // Opened with a filter, it still needs the others to choose from.
   const narrow = useRef(!!askedIn(query));
@@ -872,7 +882,7 @@ function useRecordings(query: Query, sends?: boolean | null) {
     setFailed("");
     try {
       const rows = await recordingsList(data!.at(-1)!.id, askedIn(query));
-      setOlder((had) => ({ key, rows: [...(had?.key === key ? had.rows : []), ...rows], end: rows.length < LISTED }));
+      setOlder((had) => ({ key, rows: merged(had?.key === key ? had.rows : data!, rows), end: rows.length < LISTED }));
       setKnown((had) => merged(had, rows));
     } catch (e) {
       if (now.current === key) setFailed(messageOf(e));

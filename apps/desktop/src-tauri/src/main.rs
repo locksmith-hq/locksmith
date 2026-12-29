@@ -1,7 +1,7 @@
 //! The Locksmith desktop app: what agents do on this computer, and the user's answer when one asks.
 //!
 //! The window is a webview that holds no token and no secret. Everything it may do is a command below or in one of the
-//! parts (`agents`, `findings`, `panel`, `presence`, `sandbox`, `settings`), each a Tauri plugin in its own folder. Nothing secret is
+//! parts (`agents`, `findings`, `panel`, `presence`, `recordings`, `sandbox`, `settings`), each a Tauri plugin in its own folder. Nothing secret is
 //! stored on this computer but the sign-in, in the OS keystore ([`session`]).
 
 // No console window on Windows release builds.
@@ -16,14 +16,11 @@ mod live;
 mod managed;
 mod panel;
 mod presence;
+mod recordings;
 mod sandbox;
 mod session;
 mod settings;
 mod tray;
-
-// Paid parts (the Agent Audit recordings) plug in here. `paid::plugins` adds a private build's own parts to the builder;
-// in the open build it adds none (see `paid.rs` and `build.rs`).
-mod paid;
 
 use error::{Kind, Result, err};
 use live::{Event, Live};
@@ -158,7 +155,7 @@ fn open_page(app: &AppHandle, page: &str) {
 }
 
 fn main() {
-    let builder = tauri::Builder::default()
+    tauri::Builder::default()
         // First: a second start only shows this app's window. Two apps would spend each other's refresh token.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             tray::show_window(app);
@@ -167,12 +164,10 @@ fn main() {
         .plugin(findings::init())
         .plugin(panel::init(open_page))
         .plugin(presence::init())
+        .plugin(recordings::init())
         .plugin(sandbox::init())
         .plugin(settings::init())
-        .plugin(settings::login_item());
-    // A private build adds its own parts here; the open build adds none.
-    let builder = paid::plugins(builder);
-    builder
+        .plugin(settings::login_item())
         .manage(Arc::new(Session::new(session::Keystore(session::System))))
         .manage(Live::default())
         .invoke_handler(tauri::generate_handler![

@@ -1,6 +1,5 @@
-import { registerPaid, type Recorded } from "../../paid";
+import type { Recorded } from "../recordings";
 import type { Kept } from "./overview";
-import { Radio } from "lucide-react";
 
 const ago = (minutes: number) => Date.now() - minutes * 60_000;
 const day = (days: number, minutes = 0) => ago(days * 1440 + minutes);
@@ -52,19 +51,11 @@ const recorded: Recorded[] = [
   run("Claude Code", "acme-api", day(13), files("blocked", day(13), ENVS.slice(0, 5))),
 ];
 
-if (!free) {
-  registerPaid({
-    id: "recordings",
-    name: "Recordings",
-    icon: Radio,
-    Page: () => null,
-    useCount: () => undefined,
-    recorded: async () => recorded,
-  });
-}
-
 const kept: Kept[] = recorded.flatMap((r) =>
   r.secrets.filter((s) => s.outcome === "blocked").map((s) => ({ agent: r.agent, what: s.what, at: s.at })),
 );
 
-export default { "plugin:findings|refused": () => kept };
+export default {
+  "plugin:findings|refused": () => kept,
+  "plugin:recordings|recorded_here": () => (free ? null : recorded),
+};

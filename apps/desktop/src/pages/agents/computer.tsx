@@ -6,7 +6,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { call, on } from "../../lib/bridge";
 import { useRead, type Read } from "../../lib/read";
-import { paidPages } from "../../paid";
+import { OfAgent } from "../recordings";
 
 export interface Agent {
   id: string;
@@ -81,10 +81,6 @@ export function StatusBadge({ agent }: { agent: Agent }) {
   return <Badge variant={variant}>{badge}</Badge>;
 }
 
-/** What paid pages add to an agent. */
-export const OfAgent = ({ agent, go }: { agent: Agent; go: (page: string) => void }) =>
-  paidPages().map((p) => p.OfAgent && <p.OfAgent key={p.id} agent={agent} go={go} />);
-
 function listed(names: string[]): string {
   if (names.length > 3) return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
@@ -103,7 +99,7 @@ function Row({ media, title, children, actions }: Record<"media" | "title" | "ch
   );
 }
 
-/** `go`: where other pages can be opened. The menu bar panel cannot, so there a paid page adds nothing. */
+/** `go`: where other pages can be opened. The menu bar panel cannot, so there nothing leads to its recordings. */
 export function AgentRow({ agent, go }: { agent: Agent; go?: (page: string) => void }) {
   const { help } = statusOf(agent);
   const where = listed(agent.folders);

@@ -36,7 +36,7 @@ Each page and each Rust part is a folder of its own, so two pieces of work do no
 | `src/panel/` | The panel under the menu bar icon: a webview of its own, with fewer rights than the window (`capabilities/panel.json`) |
 | `src/shell/` | Sign-in, the workspace and user menus (laid out as in the console), sidebar and the list of pages |
 | `src/lib/` | `bridge.ts`, the only way to Rust and the API; `read.ts`, a read that stays fresh from live updates, never a timer |
-| `src-tauri/src/<part>/` | One part (`agents`, `findings`, `panel`, `presence`, `sandbox`, `settings`), a Tauri plugin: list its commands in `commands.txt`, handle them in `mod.rs`, call them with `call("plugin:<part>\|<command>")` |
+| `src-tauri/src/<part>/` | One part (`agents`, `findings`, `panel`, `presence`, `recordings`, `sandbox`, `settings`), a Tauri plugin: list its commands in `commands.txt`, handle them in `mod.rs`, call them with `call("plugin:<part>\|<command>")` |
 | `src-tauri/src/` | What the parts share: `session.rs` (`Session::pass` gives the token), `api.rs` (`send`), `live.rs`, `tray.rs` |
 
 Rust tells the window `live` (the topics that changed; none means read everything), `offline`, `signed-out` and
@@ -46,29 +46,42 @@ A click on the menu bar icon opens the panel, and the other button opens the ico
 the menu on every click, so whatever the panel leads to is in the menu too. On Wayland the desktop, not the app, decides
 where the panel appears.
 
-## Paid pages
+## Recordings
 
-This app is the free product. Pages with private code (the Agent Audit recordings, on every plan in the official build)
-live in the private `locksmith-cloud` repository; its build copies them in here, into folders that are git-ignored and empty in the open build. Nothing here
-imports from them, so the open app builds and runs with the folders empty, like `apps/web`'s `console/paid.ts` seam.
+`src/pages/recordings` shows what the agents of this computer did, as Agent Audit (`agent-audit/`) recorded it, on every
+plan. The window asks the Rust part `src-tauri/src/recordings`, and the plan decides where that part reads:
 
-- **A page** is a file in `src/paid/` that calls `registerPaid` (`src/paid.ts`). `src/main.tsx` loads `src/paid/*.tsx`
-  before the first render, so the pages are in place when the sidebar is drawn; they sit between the open pages and
-  Settings. A page gates itself (reads `/v1/entitlements` and shows an upgrade notice off-plan); the seam does not.
-  Its `Banner` is shown across the top of the window, for something the user should finish there.
-  Its `OfAgent` is shown beside each agent on Agents and Home, to lead to what the page has of that agent.
-  Its `recorded` gives Home what agents did with secrets on this computer. Without it Home counts what the hooks blocked
-  and says that reads and sends are not recorded.
-- **A Rust part** a page needs is named in `src-tauri/src/paid/parts.txt`, with a folder `src-tauri/src/paid/<name>/`
-  holding a `commands.txt` and a `mod.rs` that exposes `pub fn init() -> TauriPlugin<R>`, and its commands allowed for
-  the window in `src-tauri/capabilities/paid.json`. `src-tauri/build.rs` reads `parts.txt`, inlines each part's commands,
-  and generates the `mod` declarations and the plugin registration into `OUT_DIR`; the committed `src-tauri/src/paid.rs`
-  seam includes that and exposes `plugins(builder)`, which `main.rs` always calls. So a private build only adds the
-  git-ignored content and never edits a committed file, and the open build (no `parts.txt`) registers nothing.
-- **A program** a part runs is built by the private build and put beside the app with
-  `scripts/desktop-package.sh --program <file>`. On macOS `--helper <folder>.app` puts a signed app in
-  `Locksmith.app/Contents/Helpers` instead: macOS shows a program that needs a permission of its own with the name and
-  icon of the app it is in.
+- **Free**: from the recorder on this computer, over a socket that hands each user only their own
+  (`agent-audit/crates/locksmith-agent-audit/src/local.rs`). Nothing leaves the computer. `recordings/local.rs` answers
+  as the server would, search and filters included, and takes the names from a recording with
+  `agent-audit/crates/agent-audit-core/src/names.rs`.
+- **Plans whose server keeps recordings** (`security_watch`): from the server, only those of this computer. After an upgrade
+  the page offers Connect. What was recorded before stays here and is listed after the server's.
+
+Without the server the page goes by the plan it last heard of.
+
+**It is live, without a timer.** `recordings/follow.rs` keeps a connection to the recorder, which says that something was
+written (what was blocked is written too) or that the server took some of it, never what. The part passes that on as the
+`live` topics `recordings` and `recordings_sent`, at most once a second and only while a window can be seen. The list is read
+again, and an open recording gets only the lines after those it has (`readNew`). What the user looks at does not move.
+A recorder from before `follow` says no: then the page reads again when the window comes to the front.
+
+**The timeline** has the newest on top, so a recording is read from its end back. "Load more" goes on to older actions, and
+the one under the list to older recordings. A conversation that was taken up again is one entry. `recordings-moments.ts` puts
+steps of one kind that follow each other together ("Edited 3 files"); a click opens them. A secret that was sent always
+stands alone. An opened recording starts with its secrets (`secrets.tsx`), the worst first: sent, read, denied by the
+system, blocked by Locksmith. No secret value is shown: the recorder removes it before a line is written.
+The `recordings-*.ts` files know nothing of the app, so another page that shows recordings can use them.
+
+**Agent Audit is turned on here.** `this-computer.tsx` says what recording still needs, with the one step that is left, and
+the same stands on top of the other pages until it is closed. `recordings/here.rs` asks the system for an
+administrator's password (`osascript` or `pkexec`). The computer's token is made only after the yes and goes through a pipe
+that only the user can open, never on a command line, in a file or in the window. On Free no token is made.
+`recordings/guard.rs` turns the blocking of secret files on and off, where the recorder can do it.
+
+The app works without the recorder, and `scripts/desktop-package.sh` does not build it. `--program <file>` puts one beside the
+app. On macOS `--helper <folder>.app` puts a signed app in `Locksmith.app/Contents/Helpers`: macOS shows a program that
+needs a permission of its own with the name and icon of the app it is in.
 
 ## Commands
 

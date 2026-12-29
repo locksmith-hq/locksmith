@@ -1,0 +1,288 @@
+// A recording at a glance: the steps of recordings-steps.ts, put together into a few plain moments ("Read 4 files", "Ran
+// git commit and npm test"). What a reader must not miss (a secret that left, a program nobody asked for) always stands
+// alone. No React in here.
+import { EARLIER, GIT } from "./recordings-model";
+import { BRIEF, type Effect, type Step } from "./recordings-steps";
+
+export type MomentKind =
+  | "asked"
+  | "agent"
+  | "secret"
+  | "server"
+  | "command"
+  | "git"
+  | "test"
+  | "package"
+  | "container"
+  | "edit"
+  | "read"
+  | "web"
+  | "tool"
+  | "program";
+
+export interface Moment {
+  id: string;
+  kind: MomentKind;
+  title: string;
+  /** What it was about, by name. */
+  detail?: string;
+  /** In seconds, as `until`. */
+  t: number;
+  until?: number;
+  /** How many of its steps failed. */
+  failed: number;
+  /** Files it changed and sites it reached beyond what the title says. */
+  files: string[];
+  sites: string[];
+  steps: Step[];
+}
+
+export const plural = (n: number, one: string, many = `${one}s`) =>
+  `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+
+/** The last part of a path, or the whole text when it is none. */
+export const nameOf = (path: string) =>
+  path
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .at(-1) || path;
+
+/** A path in the user's own folder starts with "~". */
+export const home = (text: string) => text.replace(/(^| )(\/Users|\/home)\/[^/\s]+(?=\/)/g, "$1~");
+
+/** "a, b and 3 more": never a long list. */
+export function names(all: string[], most = 3): string {
+  const some = [...new Set(all)];
+  if (some.length > most) return `${some.slice(0, most).join(", ")} and ${some.length - most} more`;
+  return some.length < 2 ? (some[0] ?? "") : `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`;
+}
+
+/** Programs that do many things, so the next word says which. */
+const WITH_WORD =
+  /^(git|npm|npx|pnpm|yarn|bun|bunx|deno|cargo|docker|podman|just|make|gh|kubectl|helm|go|uv|uvx|pip|pip3|brew|apt|apt-get|aws|gcloud|az|tofu|terraform|python|python3|node|bash|sh|zsh|systemctl|launchctl|smith)$/;
+/** What a shell does around a command, which says nothing about it. */
+const AROUND =
+  /^(cd|export|set|unset|echo|printf|sleep|wait|true|false|for|done|fi|case|esac|source|local|read|exit|trap|return|break|continue|pushd|popd|\.|:|\[|\[\[|\{|\}|\(|\))$/;
+/** Programs that only start another one. */
+const BEFORE =
+  /^(do|if|then|elif|else|while|until|!|sudo|env|time|command|exec|nohup|nice|timeout|xargs|builtin|\d+[smh]?|\w+=.*)$/;
+/** Options that take the next word with them. */
+const TAKES = /^(-[CceEpwu]|--prefix|--cwd|--manifest-path|--workdir|--name|--env)$/;
+
+/** What only shortens or sorts the output of the command before it in a pipe. */
+const FILTER = /^(head|tail|grep|egrep|rg|sort|uniq|wc|cut|tr|sed|awk|jq|cat|less|more|column|fold)$/;
+
+/** The words of each command in a line of shell, without its quotes, here-documents and redirections. */
+function parts(text: string): string[][] {
+  const line = text
+    .replace(/<<-?\s*(["']?)(\w+)\1[^]*?(\n\s*\2(?=\s|$)|$)/g, " ")
+    .replaceAll("Application Support/", "Application_Support/")
+    .replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (s) => (/\s/.test(s) ? "…" : s.slice(1, -1)))
+    .replace(/\d*[<>]+&?\s*[^\s;|&]*/g, " ");
+  return line.split(/&&|\|\||[;\n&]/).flatMap((pipeline) =>
+    pipeline
+      .split("|")
+      .map((x) =>
+        x
+          .replace(/^[\s({]+/, "")
+          .split(/\s+/)
+          .filter(Boolean),
+      )
+      .filter((x, i) => x.length > 0 && !(i > 0 && FILTER.test(nameOf(x[0]!)))),
+  );
+}
+
+/** What one command is, in one or two words: "git commit", "npm run test", "server.mjs". */
+function brief(words: string[]): string {
+  const from = words.findIndex((w) => !BEFORE.test(w) && !w.startsWith("-"));
+  if (from < 0) return "";
+  const program = nameOf(words[from]!);
+  if (AROUND.test(program) || !/^[\w@][\w.@+-]*$/.test(program)) return "";
+  if (!WITH_WORD.test(program)) return program;
+  const rest: string[] = [];
+  for (let i = from + 1; i < words.length && rest.length < 2; i++) {
+    const w = words[i]!;
+    if (TAKES.test(w)) i++;
+    else if (!w.startsWith("-")) rest.push(nameOf(w));
+  }
+  const [word, next] = rest.filter((w) => /^[\w@][\w.:@+-]*$/.test(w));
+  if (!word) return program;
+  return `${program} ${word === "run" && next ? `run ${next}` : word}`;
+}
+
+/** The commands in a line of shell, by name. */
+export function commandsIn(text: string): string[] {
+  if (text === EARLIER) return [text];
+  const all = parts(text);
+  const said = [...new Set(all.map(brief).filter(Boolean))];
+  return said.length > 0 ? said : [nameOf(all[0]?.[0] ?? text)];
+}
+
+const LAUNCHERS = /^(docker|podman|npx|npm|node|bun|bunx|deno|uv|uvx|python|python3)$/;
+const MCP = /(^|[^a-z])mcp([^a-z]|$)/i;
+
+/** The MCP server a command starts, by name: agents start theirs as they open. */
+export function serverIn(step: Step): string | undefined {
+  if (step.kind !== "run" || step.commands[0]?.tool) return undefined;
+  const words = parts(step.what)[0] ?? [];
+  const program = nameOf(words[0] ?? "");
+  const word = words.find((w) => MCP.test(w) && !w.startsWith("-") && !w.includes("://"));
+  if (!word || !(LAUNCHERS.test(program) || word === words[0])) return undefined;
+  const name = nameOf(word).replace(/^(.[^@=:]*)(@|==|:).*$/, "$1");
+  if (MCP.test(name)) return name;
+  // "design-system/mcp/server.mjs" is known by its folder.
+  return word.split("/").slice(0, 2).join("/");
+}
+
+/** The picture for a command, by the first of its programs that has one. */
+function commandKind(said: string[]): MomentKind {
+  for (const c of said) {
+    if (/\b(test|vitest|jest|pytest|playwright|nextest)\b/.test(c)) return "test";
+    if (/^(git|gh)\b/.test(c)) return "git";
+    if (/^(docker|podman|kubectl|helm)\b/.test(c)) return "container";
+    if (/^(brew|apt|apt-get|pip|pip3)\b|^(npm|pnpm|yarn|bun|uv) (install|i|ci|add|sync)$/.test(c)) return "package";
+  }
+  return "command";
+}
+
+/** The agent's own start. While that is not loaded, a step of this kind is what it did itself. */
+const started = (s: Step) => s.kind === "agent" && s.verb === "Started";
+const sends = (s: Step) => s.kind === "secret" || s.effects.some((e) => e.kind === "secret");
+
+/** Steps of one group that follow each other are one moment. The ones with no group stand alone. */
+function groupOf(s: Step): string | undefined {
+  if (sends(s) || ["asked", "agent", "program"].includes(s.kind)) return undefined;
+  if (serverIn(s)) return "server";
+  return s.kind;
+}
+
+const distinct = (steps: Step[], kind: Effect["kind"]) => [
+  ...new Set(
+    steps.flatMap((s) => s.effects.filter((e) => e.kind === kind && e.verb !== "Looked up").flatMap((e) => e.names)),
+  ),
+];
+
+const site = (what: string) => {
+  try {
+    return new URL(what).host || what;
+  } catch {
+    return what;
+  }
+};
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** The title, and what it was about when the title does not say. */
+function words(steps: Step[]): Pick<Moment, "kind" | "title" | "detail"> {
+  const first = steps[0]!;
+  if (sends(first)) {
+    const leak = first.effects.find((e) => e.kind === "secret");
+    const title = leak
+      ? `${leak.verb.replace(/ from (.*) to$/, (_, from: string) => ` from ${names(from.split(" and ").map(nameOf))} to`)} ${names(leak.names.map(nameOf))}`
+      : `${first.verb} ${first.what}`;
+    const by =
+      first.kind === "run" || first.kind === "program"
+        ? names(commandsIn(first.what))
+        : leak && first.kind === "secret" && "the agent itself";
+    return { kind: "secret", title, ...(by && { detail: `By ${by}` }) };
+  }
+  if (first.kind === "asked") return { kind: "asked", title: first.what };
+  if (first.kind === "agent")
+    return { kind: "agent", title: started(first) ? `${first.what || "The agent"} started` : first.what };
+  if (first.kind === "program") {
+    return {
+      kind: "program",
+      title: `${names(commandsIn(first.what))} ran`,
+      detail: "The agent did not start it, but it opened a file the agent wrote",
+    };
+  }
+  const servers = steps.map(serverIn);
+  if (servers[0]) {
+    const all = [...new Set(servers as string[])];
+    return all.length === 1
+      ? { kind: "server", title: `Started the MCP server ${all[0]}` }
+      : { kind: "server", title: `Started ${all.length} MCP servers`, detail: names(all) };
+  }
+  if (first.kind === "file") {
+    const files = [...new Set(steps.map((s) => s.what))];
+    if (files.length === 1) return { kind: "edit", title: `${steps.at(-1)!.verb} ${nameOf(files[0]!)}` };
+    return { kind: "edit", title: `Edited ${files.length} files`, detail: names(files.map(nameOf)) };
+  }
+  if (first.kind === "read") {
+    const files = [...new Set(steps.filter((s) => s.verb !== "Searched for").map((s) => s.what))];
+    const searches = steps.filter((s) => s.verb === "Searched for");
+    const said = [
+      files.length === 1 ? `read ${nameOf(files[0]!)}` : files.length > 0 && `read ${files.length} files`,
+      searches.length === 1 && files.length === 0
+        ? `searched for ${searches[0]!.what}`
+        : searches.length > 0 && `searched ${searches.length === 1 ? "once" : `${searches.length} times`}`,
+    ].filter(Boolean);
+    return {
+      kind: "read",
+      title: capital(said.join(" and ")),
+      ...(files.length > 1 && { detail: names(files.map(nameOf)) }),
+    };
+  }
+  if (first.kind === "network") {
+    const sites = [...new Set(steps.map((s) => site(s.what)))];
+    return sites.length === 1
+      ? { kind: "web", title: `Opened ${sites[0]}` }
+      : { kind: "web", title: `Opened ${sites.length} sites`, detail: names(sites) };
+  }
+  if (first.kind === "tool") {
+    const tools = [...new Set(steps.map((s) => s.what))];
+    return tools.length === 1
+      ? { kind: "tool", title: `Used ${tools[0]}` }
+      : { kind: "tool", title: `Used ${tools.length} tools`, detail: names(tools) };
+  }
+  const said = [...new Set(steps.flatMap((s) => commandsIn(s.what)))];
+  const kind = commandKind(said);
+  if (steps.length === 1 || said.length < 3) return { kind, title: `Ran ${names(said)}` };
+  return { kind, title: `Ran ${steps.length} commands`, detail: names(said, 4) };
+}
+
+/** A command that is too long to be a title is told by its programs. */
+const SHORT = 60;
+
+/** The picture and the title of one step, whatever it led to. `code`: the command itself, when the title does not say it. */
+export function headOf(step: Step): { kind: MomentKind; title: string; code?: string; whole?: boolean } {
+  const { kind, title } = words([{ ...step, effects: [] }]);
+  if (step.kind !== "run" && step.kind !== "program") return { kind, title: `${step.verb} ${step.what}`.trim() };
+  const code = step.what.trim();
+  return code.length <= SHORT && !code.includes("\n")
+    ? { kind, title: step.verb, code, whole: true }
+    : { kind, title, code };
+}
+
+/** Files the agent meant to change: not what Git writes for itself, or what was gone again at once. */
+const changed = (steps: Step[]) =>
+  distinct(
+    steps.map((s) => ({ ...s, effects: s.effects.filter((e) => e.verb !== BRIEF) })),
+    "file",
+  ).filter((f) => !GIT.test(f));
+
+/** The moments of a recording, from its start. */
+export function momentsOf(steps: Step[]): Moment[] {
+  const groups: { key?: string; steps: Step[] }[] = [];
+  for (const s of steps) {
+    const key = groupOf(s);
+    const last = groups.at(-1);
+    if (key && last?.key === key) last.steps.push(s);
+    else groups.push({ ...(key && { key }), steps: [s] });
+  }
+  return groups.map(({ steps: all }) => {
+    const ends = all.map((s) => s.until);
+    const until = ends.every((x) => x !== undefined) ? Math.max(...(ends as number[])) : undefined;
+    const own = started(all[0]!) || all[0]!.kind === "asked";
+    return {
+      id: all[0]!.id,
+      ...words(all),
+      t: all[0]!.t,
+      ...(until !== undefined && { until }),
+      failed: all.filter((s) => s.failed).length,
+      files: own ? [] : changed(all),
+      sites: own || all.some(sends) ? [] : distinct(all, "network"),
+      steps: all,
+    };
+  });
+}

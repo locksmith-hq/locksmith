@@ -6,8 +6,8 @@
 # (apps/desktop/src-tauri/src/agents/programs.rs). There is no AppImage: it cannot install the polkit files that approving
 # on Linux needs (src/presence). On macOS the app is signed ad hoc; APPLE_SIGNING_IDENTITY names a real certificate.
 #
-# `--program` puts one more program beside the app, already built for this computer. A private build ships what its own
-# parts run that way (the paid-page seam, apps/desktop/README.md). `--helper` puts a signed app in Contents/Helpers of
+# `--program` puts one more program beside the app, already built for this computer. Agent Audit's recorder goes
+# in that way (Recordings, apps/desktop/README.md). `--helper` puts a signed app in Contents/Helpers of
 # Locksmith.app, for a program that macOS should show with a name and an icon.
 set -euo pipefail
 from=$PWD # a relative --program is from here

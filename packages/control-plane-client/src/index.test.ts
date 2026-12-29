@@ -3,7 +3,10 @@ import { ApiError, bindingDetails, buildAgentPlatform, createClient } from "./in
 import { bindingSummaries, forbidden, inviteCreated, lastOwner, members, notFound, pendingInvite } from "./fixtures";
 
 const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -16,7 +19,14 @@ function stub(...responses: Response[]) {
 
 describe("a platform with few request slots", () => {
   /** What AWS Lambda answers when every run its account allows is taken: the API never saw the request. */
-  const throttled = () => json({ Reason: "ConcurrentInvocationLimitExceeded", message: "Rate Exceeded." }, 429);
+  const throttled = () =>
+    json(
+      {
+        Reason: "ConcurrentInvocationLimitExceeded",
+        message: "Rate Exceeded.",
+      },
+      429,
+    );
   afterEach(() => vi.useRealTimers());
 
   it("sends at most six requests at a time, over all clients", async () => {
@@ -82,13 +92,18 @@ describe("console client", () => {
     const c = createClient("org", "http://x", () => "tok");
     expect((await c.listProjects()).map((p) => p.id)).toEqual(["p1", "p2"]);
     expect(f.mock.calls[1]![0]).toBe("http://x/v1/projects?cursor=c2");
-    expect((f.mock.calls[0]![1] as RequestInit).headers).toMatchObject({ authorization: "Bearer tok" });
+    expect((f.mock.calls[0]![1] as RequestInit).headers).toMatchObject({
+      authorization: "Bearer tok",
+    });
   });
 
   it("puts an agent's limits, and takes them off with null", async () => {
     const f = stub(json({ id: "agt_1", limits: null }), json({ id: "agt_1", limits: null }));
     const c = createClient("org", "http://x", () => "tok");
-    const limits = { v: 1, rules: [{ methods: ["GET"], effect: "allow" as const }] };
+    const limits = {
+      v: 1,
+      rules: [{ methods: ["GET"], effect: "allow" as const }],
+    };
     await c.setAgentLimits("agt_1", limits);
     await c.setAgentLimits("agt_1", null);
     expect(f.mock.calls[0]![0]).toBe("http://x/v1/agents/agt_1/limits");
@@ -113,6 +128,48 @@ describe("console client", () => {
     expect(f.mock.calls[2]![0]).toBe("http://x/v1/agent-approvals/apv_1/approve");
     expect(JSON.parse(String((f.mock.calls[2]![1] as RequestInit).body))).toEqual({ scope: "rule", minutes: 240 });
     expect(JSON.parse(String((f.mock.calls[3]![1] as RequestInit).body))).toEqual({ note: "not now" });
+  });
+
+  it("reads the pages of access requests up to the most asked for, and answers, sends and ends one", async () => {
+    const f = stub(
+      json({ items: [{ id: "acr_1" }], next: "c2" }),
+      json({ items: [{ id: "acr_2" }, { id: "acr_3" }], next: "c3" }),
+      ...Array.from({ length: 7 }, () => json({ id: "acr_1" })),
+    );
+    const c = createClient("org", "http://x", () => "tok");
+    const some = await c.listAccessRequests({
+      for: "me",
+      waiting: true,
+      max: 2,
+    });
+    expect(some.map((r) => r.id)).toEqual(["acr_1", "acr_2"]);
+    expect(f.mock.calls[1]![0]).toBe("http://x/v1/access-requests?for=me&waiting=true&limit=2&cursor=c2");
+    const asked = {
+      project_id: "prj_1",
+      environment_id: "env_1",
+      minutes: 60,
+      reason: "the move",
+    };
+    await c.askForAccess(asked);
+    await c.getAccessRequest("acr_1");
+    await c.sendAccessRequest("acr_1");
+    await c.answerAccessRequest("acr_1", { decision: "approve", minutes: 60 });
+    await c.withdrawAccessRequest("acr_1");
+    await c.askForMoreTime("acr_1", { minutes: 30, reason: "still at it" });
+    await c.endRequestedAccess("acr_1");
+    expect(f.mock.calls.slice(2).map((x) => String(x[0]).replace("http://x/v1/access-requests", ""))).toEqual([
+      "",
+      "/acr_1",
+      "/acr_1/send",
+      "/acr_1/decision",
+      "/acr_1/withdraw",
+      "/acr_1/extend",
+      "/acr_1/end",
+    ]);
+    const sent = (i: number) => JSON.parse(String((f.mock.calls[i]![1] as RequestInit).body));
+    expect(sent(2)).toEqual(asked);
+    expect(sent(5)).toEqual({ decision: "approve", minutes: 60 });
+    expect(sent(7)).toEqual({ minutes: 30, reason: "still at it" });
   });
 
   it("sends audit filters as comma-separated query values and leaves empty ones out", async () => {
@@ -150,18 +207,30 @@ describe("console client", () => {
       }),
     );
     const c = createClient("org", "http://x", () => "tok");
-    await c.listDiagnosticLogs({ limit: 50, filter: { level: ["warn", "critical"], q: "", flow: "secret.read" } });
+    await c.listDiagnosticLogs({
+      limit: 50,
+      filter: { level: ["warn", "critical"], q: "", flow: "secret.read" },
+    });
     const url = new URL(f.mock.calls[0]![0] as string);
     expect(url.pathname).toBe("/v1/admin/diagnostics/logs");
-    expect(Object.fromEntries(url.searchParams)).toEqual({ level: "warn,critical", flow: "secret.read", limit: "50" });
-    const file = await c.exportDiagnosticLogs("ndjson", { from: "2026-12-01T00:00:00Z" });
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      level: "warn,critical",
+      flow: "secret.read",
+      limit: "50",
+    });
+    const file = await c.exportDiagnosticLogs("ndjson", {
+      from: "2026-12-01T00:00:00Z",
+    });
     expect(file).toEqual({
       name: "locksmith-logs-20261201T100000Z.ndjson",
       type: "application/x-ndjson",
       text: '{"body":"a"}\n',
     });
     const exportUrl = new URL(f.mock.calls[1]![0] as string);
-    expect(Object.fromEntries(exportUrl.searchParams)).toEqual({ from: "2026-12-01T00:00:00Z", format: "ndjson" });
+    expect(Object.fromEntries(exportUrl.searchParams)).toEqual({
+      from: "2026-12-01T00:00:00Z",
+      format: "ndjson",
+    });
   });
 
   it("names the organization only on a signed-in request, and only when one is chosen", async () => {
@@ -169,7 +238,10 @@ describe("console client", () => {
       (f.mock.calls[0]![1] as RequestInit).headers as Record<string, string>;
     let f = stub(json({ items: [] }));
     await createClient("o2", "http://x", () => "tok").listProjects();
-    expect(headers(f)).toMatchObject({ authorization: "Bearer tok", "x-locksmith-org": "o2" });
+    expect(headers(f)).toMatchObject({
+      authorization: "Bearer tok",
+      "x-locksmith-org": "o2",
+    });
     expect(headers(f)["x-locksmith-dev-org"]).toBeUndefined();
     // No organization chosen: the control plane uses the one the person last opened.
     f = stub(json({ items: [] }));
@@ -187,13 +259,19 @@ describe("console client", () => {
       (f.mock.calls[0]![1] as RequestInit).headers as Record<string, string>;
     const ended = vi.fn();
     let f = stub(json({ items: [] }));
-    await createClient("o2", "", undefined, { onUnauthorized: ended }).listProjects();
+    await createClient("o2", "", undefined, {
+      onUnauthorized: ended,
+    }).listProjects();
     expect(headers(f)).toMatchObject({ "x-locksmith-org": "o2" });
     expect(headers(f)["x-locksmith-dev-org"]).toBeUndefined();
     expect(headers(f)["authorization"]).toBeUndefined();
     expect(ended).not.toHaveBeenCalled();
     f = stub(json({ type: "about:blank", title: "Unauthorized", status: 401 }, 401));
-    await expect(createClient("o2", "", undefined, { onUnauthorized: ended }).listProjects()).rejects.toThrow();
+    await expect(
+      createClient("o2", "", undefined, {
+        onUnauthorized: ended,
+      }).listProjects(),
+    ).rejects.toThrow();
     expect(ended).toHaveBeenCalledOnce();
   });
 
@@ -201,15 +279,27 @@ describe("console client", () => {
     const f = stub(
       json({ id: "g1" }, 201),
       new Response(null, { status: 204 }),
-      json({ type: "urn:locksmith:problem:forbidden", title: "Forbidden", status: 403 }, 403),
+      json(
+        {
+          type: "urn:locksmith:problem:forbidden",
+          title: "Forbidden",
+          status: 403,
+        },
+        403,
+      ),
     );
     const c = createClient("o2", "http://x", () => "tok");
-    expect(await c.send("POST", "/v1/groups", { name: "Platform" })).toEqual({ id: "g1" });
+    expect(await c.send("POST", "/v1/groups", { name: "Platform" })).toEqual({
+      id: "g1",
+    });
     const init = f.mock.calls[0]![1] as RequestInit;
     expect(f.mock.calls[0]![0]).toBe("http://x/v1/groups");
     expect(init.method).toBe("POST");
     expect(init.body).toBe(JSON.stringify({ name: "Platform" }));
-    expect(init.headers).toMatchObject({ authorization: "Bearer tok", "x-locksmith-org": "o2" });
+    expect(init.headers).toMatchObject({
+      authorization: "Bearer tok",
+      "x-locksmith-org": "o2",
+    });
     expect(await c.send("DELETE", "/v1/groups/g1")).toBeUndefined();
     const err = await c.send("GET", "/v1/groups").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
@@ -241,7 +331,12 @@ describe("console client", () => {
 
   it("lists the caller's orgs and the bound org's members", async () => {
     const org = { id: "o1", name: "Ada's workspace", role: "owner" };
-    const member = { user_id: "u1", email: "a@acme.test", role: "member", created_at: "2026-01-01T00:00:00.000Z" };
+    const member = {
+      user_id: "u1",
+      email: "a@acme.test",
+      role: "member",
+      created_at: "2026-01-01T00:00:00.000Z",
+    };
     const f = stub(json({ items: [org] }), json({ items: [member], next: "c2" }), json({ items: [] }));
     const c = createClient("org", "http://x", () => "tok");
     expect(await c.listOrgs()).toEqual([org]);
@@ -254,7 +349,13 @@ describe("console client", () => {
   });
 
   it("creates an org with no org of its own, and renames and deletes one bound to that org", async () => {
-    const org = { id: "o2", name: "Acme", region: "us-east-1", created_at: "t", updated_at: "t" };
+    const org = {
+      id: "o2",
+      name: "Acme",
+      region: "us-east-1",
+      created_at: "t",
+      updated_at: "t",
+    };
     const f = stub(json(org, 201), json({ ...org, name: "Acme 2" }), new Response(null, { status: 204 }));
     const c = createClient("", "http://x", () => "tok");
     expect(await c.createOrg("Acme")).toEqual(org);
@@ -286,7 +387,10 @@ describe("console client", () => {
     expect(await c.createInvite("new@acme.test", "member")).toEqual(inviteCreated);
     expect(await c.listInvites()).toEqual([pendingInvite]);
     await c.revokeInvite("i1");
-    expect(await c.acceptInvite(inviteCreated.token)).toEqual({ org_id: "o1", role: "member" });
+    expect(await c.acceptInvite(inviteCreated.token)).toEqual({
+      org_id: "o1",
+      role: "member",
+    });
     const sent = f.mock.calls.map((x) => [(x[1] as RequestInit).method, x[0], (x[1] as RequestInit).body]);
     expect(sent).toEqual([
       ["PATCH", "http://x/v1/orgs/current/members/u2", '{"role":"admin"}'],
@@ -303,7 +407,9 @@ describe("console client", () => {
     const dev = { environment_id: "e1", compared: true, not_needed: ["KEY"] };
     const f = stub(json({ environments: [dev] }), json(dev));
     const c = createClient("org", "http://x", () => "tok");
-    expect(await c.getEnvironmentComparison("p1")).toEqual({ environments: [dev] });
+    expect(await c.getEnvironmentComparison("p1")).toEqual({
+      environments: [dev],
+    });
     expect(await c.updateEnvironmentComparison("p1", "e1", { not_needed: ["KEY"] })).toEqual(dev);
     expect(f.mock.calls.map((a) => [(a[1] as RequestInit).method, a[0], (a[1] as RequestInit).body])).toEqual([
       ["GET", "http://x/v1/projects/p1/comparison", undefined],
@@ -314,9 +420,15 @@ describe("console client", () => {
   it("turns a refused member action into an ApiError with the status", async () => {
     stub(json(forbidden, 403), json(notFound, 404), json(lastOwner, 409));
     const c = createClient("org", "http://x", () => "tok");
-    await expect(c.createInvite("a@acme.test", "owner")).rejects.toMatchObject({ name: "ApiError", status: 403 });
+    await expect(c.createInvite("a@acme.test", "owner")).rejects.toMatchObject({
+      name: "ApiError",
+      status: 403,
+    });
     await expect(c.acceptInvite("nope")).rejects.toMatchObject({ status: 404 });
-    await expect(c.removeMember("u1")).rejects.toMatchObject({ status: 409, message: lastOwner.detail });
+    await expect(c.removeMember("u1")).rejects.toMatchObject({
+      status: 409,
+      message: lastOwner.detail,
+    });
   });
 
   it("uses the right method and path for project and environment writes", async () => {
@@ -395,7 +507,14 @@ describe("console client", () => {
       header: "Authorization",
       template: "Bearer {secret}",
     };
-    const b = { id: "b/1", kind: "http" as const, name: "api", spec, created_at: "t", updated_at: "t" };
+    const b = {
+      id: "b/1",
+      kind: "http" as const,
+      name: "api",
+      spec,
+      created_at: "t",
+      updated_at: "t",
+    };
     const f = stub(json({ items: [b] }), json(b, 201), json(b), new Response(null, { status: 204 }));
     const c = createClient("org");
     expect(await c.listGatewayBindings()).toEqual([b]);
@@ -411,8 +530,19 @@ describe("console client", () => {
   });
 
   it("manages KMS keys, their versions and grants with the right methods and paths", async () => {
-    const key = { id: "k1", name: "orders", spec: "aes-256-gcm", state: "enabled" };
-    const grant = { id: "g1", key_id: "k1", agent_id: "a1", operations: ["encrypt"], created_at: "t" };
+    const key = {
+      id: "k1",
+      name: "orders",
+      spec: "aes-256-gcm",
+      state: "enabled",
+    };
+    const grant = {
+      id: "g1",
+      key_id: "k1",
+      agent_id: "a1",
+      operations: ["encrypt"],
+      created_at: "t",
+    };
     const f = stub(
       json({ items: [key] }),
       json(key, 201),
@@ -421,7 +551,16 @@ describe("console client", () => {
       json(key),
       json({ ...key, state: "pending_deletion" }),
       json(key),
-      json({ items: [{ version: 1, retired: false, has_public_key: false, created_at: "t" }] }),
+      json({
+        items: [
+          {
+            version: 1,
+            retired: false,
+            has_public_key: false,
+            created_at: "t",
+          },
+        ],
+      }),
       json({ items: [grant] }),
       json(grant, 201),
       json(grant),
@@ -430,7 +569,13 @@ describe("console client", () => {
     );
     const c = createClient("org");
     expect(await c.listKmsKeys("p1")).toEqual([key]);
-    expect(await c.createKmsKey({ project_id: "p1", name: "orders", spec: "aes-256-gcm" })).toEqual(key);
+    expect(
+      await c.createKmsKey({
+        project_id: "p1",
+        name: "orders",
+        spec: "aes-256-gcm",
+      }),
+    ).toEqual(key);
     await c.getKmsKey("k1");
     await c.updateKmsKey("k1", { rotation_days: 0 });
     await c.rotateKmsKey("k1");
@@ -468,7 +613,10 @@ describe("console client", () => {
   it("reads and changes the workspace's KMS defaults", async () => {
     const f = stub(json({ rotation_days: 90, deletion_days: 30 }), json({ rotation_days: null, deletion_days: 7 }));
     const c = createClient("org");
-    expect(await c.getKmsDefaults()).toEqual({ rotation_days: 90, deletion_days: 30 });
+    expect(await c.getKmsDefaults()).toEqual({
+      rotation_days: 90,
+      deletion_days: 30,
+    });
     expect(await c.setKmsDefaults({ rotation_days: 0, deletion_days: 7 })).toEqual({
       rotation_days: null,
       deletion_days: 7,
@@ -509,7 +657,11 @@ describe("console client", () => {
       email: { available: true, enabled: true, delivery_failed: false },
       slack: { configured: false },
     };
-    const rule = { kind: "agents.paused", channel: "email", enabled: false } as const;
+    const rule = {
+      kind: "agents.paused",
+      channel: "email",
+      enabled: false,
+    } as const;
     const f = stub(
       json(page),
       json(page),
@@ -618,7 +770,9 @@ describe("console client", () => {
   it("creates and deletes a secret's metadata; no value is ever sent", async () => {
     const f = stub(json({ id: "s1", name: "API_KEY" }, 201), new Response(null, { status: 204 }));
     const c = createClient("org");
-    expect(await c.createSecret("p", "e", { name: "API_KEY" })).toMatchObject({ id: "s1" });
+    expect(await c.createSecret("p", "e", { name: "API_KEY" })).toMatchObject({
+      id: "s1",
+    });
     await c.deleteSecret("p", "e", "s1");
     expect(f.mock.calls.map((a) => `${(a[1] as RequestInit).method} ${a[0]}`)).toEqual([
       "POST /v1/projects/p/environments/e/secrets",
@@ -630,7 +784,12 @@ describe("console client", () => {
     const f = stub(json({ key_ref: "k" }), json({ version: 1 }, 201));
     const c = createClient("org");
     expect(await c.getSealKey("p", "e")).toMatchObject({ key_ref: "k" });
-    await c.createSealedVersion("p", "e", "s1", { version: 1, key_ref: "k", ciphertext: "Y3Q=", wrapped_dek: "d2Q=" });
+    await c.createSealedVersion("p", "e", "s1", {
+      version: 1,
+      key_ref: "k",
+      ciphertext: "Y3Q=",
+      wrapped_dek: "d2Q=",
+    });
     expect(f.mock.calls.map((a) => `${(a[1] as RequestInit).method} ${a[0]}`)).toEqual([
       "GET /v1/projects/p/environments/e/seal-key",
       "POST /v1/projects/p/environments/e/secrets/s1/sealed-versions",
@@ -710,7 +869,12 @@ describe("buildAgentPlatform", () => {
     });
   });
   it("pins the organization when the platform's customers share its issuer", () => {
-    const f = { name: "p", issuer: "https://i.example", organization: " org_1 ", access: [] };
+    const f = {
+      name: "p",
+      issuer: "https://i.example",
+      organization: " org_1 ",
+      access: [],
+    };
     expect(buildAgentPlatform(f).conditions).toEqual([{ claim: "tenant", pattern: "org_1" }]);
   });
   it("has no conditions without a workspace", () => {

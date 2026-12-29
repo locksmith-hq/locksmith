@@ -85,6 +85,10 @@ const KIND_LABEL: Record<string, string> = {
   "secret.change_bypassed": "Secret change approval bypassed",
   "grant.created": "Access granted",
   "grant.revoked": "Access revoked",
+  "access_request.opened": "Access asked for",
+  "access_request.sent": "Access request sent on",
+  "access_request.decided": "Access request answered",
+  "access_request.ended": "Requested access ended early",
   "agent.limited": "Agent limits changed",
   "agent.approval_requested": "Agent asked for approval",
   "agent.approval_decided": "Agent approval decided",
@@ -545,7 +549,11 @@ export function matchesSample(e: Event, p: Picks, l: Pick<Lookup, "agents" | "me
 }
 
 const LOG_KIND = {
-  allowed: { mk: "size-[7px] rounded-full bg-(--live) opacity-80", what: "font-medium", tgt: "text-muted-foreground" },
+  allowed: {
+    mk: "size-[7px] rounded-full bg-(--live) opacity-80",
+    what: "font-medium",
+    tgt: "text-muted-foreground",
+  },
   pending: {
     mk: "size-[7px] rounded-full border-[1.5px] border-muted-foreground",
     what: "font-medium",
@@ -770,14 +778,23 @@ export function ActivityLog({
   }, [text]);
 
   const l = useMemo(lookup, []);
-  const picks: Picks = { f, q, ...(scope ? { scope } : {}), ...(area ? { area } : {}) };
+  const picks: Picks = {
+    f,
+    q,
+    ...(scope ? { scope } : {}),
+    ...(area ? { area } : {}),
+  };
   const live = isLive();
   const picked = live ? auditFilterOf(picks, l) : null;
   // From a session page: only that session's gateway events.
   const server = picked && session ? { ...picked, session: [session] } : picked;
   const key = JSON.stringify(server);
 
-  const [rows, setRows] = useState<{ key: string; events: Event[]; next: string | null } | null>(null);
+  const [rows, setRows] = useState<{
+    key: string;
+    events: Event[];
+    next: string | null;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const asked = useRef(0);
   useEffect(() => {
@@ -809,7 +826,15 @@ export function ActivityLog({
       .auditPage(server, at.next)
       .then(
         (page) =>
-          setRows((r) => (r === at ? { key: at.key, events: [...at.events, ...page.events], next: page.next } : r)),
+          setRows((r) =>
+            r === at
+              ? {
+                  key: at.key,
+                  events: [...at.events, ...page.events],
+                  next: page.next,
+                }
+              : r,
+          ),
         (e: unknown) => warn(e instanceof Error ? e.message : String(e)),
       )
       .finally(() => setBusy(false));
@@ -821,29 +846,62 @@ export function ActivityLog({
   const agents = !area || area === "gateway";
   const places = area !== "workspace";
   const filters: Filter[] = [
-    { key: "event", label: "Event", options: EVENT_GROUPS.filter(([, , a]) => !area || a === area).map(([g]) => g) },
+    {
+      key: "event",
+      label: "Event",
+      options: EVENT_GROUPS.filter(([, , a]) => !area || a === area).map(([g]) => g),
+    },
     { key: "outcome", label: "Outcome", options: OUTCOMES.map(([o]) => o) },
     {
       key: "by",
       label: "Actor",
       options: ACTOR_TYPES.filter(([, t]) => agents || t !== "agent").map(([t]) => t),
     },
-    { key: "person", label: "User", options: uniq(l.members.map((m) => m.email)) },
+    {
+      key: "person",
+      label: "User",
+      options: uniq(l.members.map((m) => m.email)),
+    },
     ...(agents
       ? [
-          { key: "agent", label: "Agent", options: uniq(l.agents.map((a) => a.name)) },
-          { key: "agentType", label: "Agent type", options: [AGENT_TYPES.person, AGENT_TYPES.agent_identity] },
-          { key: "client", label: "Client", options: uniq(l.agents.map(clientOf)) },
+          {
+            key: "agent",
+            label: "Agent",
+            options: uniq(l.agents.map((a) => a.name)),
+          },
+          {
+            key: "agentType",
+            label: "Agent type",
+            options: [AGENT_TYPES.person, AGENT_TYPES.agent_identity],
+          },
+          {
+            key: "client",
+            label: "Client",
+            options: uniq(l.agents.map(clientOf)),
+          },
         ]
       : []),
     ...(places && projects.length > 1 ? [{ key: "project", label: "Project", options: projects }] : []),
     ...(places
       ? [
-          { key: "env", label: "Environment", options: uniq(l.secrets.filter(inScope).map((s) => s.env)) },
-          { key: "secret", label: "Secret", options: uniq(l.secrets.filter(inScope).map((s) => s.name)) },
+          {
+            key: "env",
+            label: "Environment",
+            options: uniq(l.secrets.filter(inScope).map((s) => s.env)),
+          },
+          {
+            key: "secret",
+            label: "Secret",
+            options: uniq(l.secrets.filter(inScope).map((s) => s.name)),
+          },
         ]
       : []),
-    { key: "when", label: "When", options: WINDOWS.map(([w]) => w), single: true },
+    {
+      key: "when",
+      label: "When",
+      options: WINDOWS.map(([w]) => w),
+      single: true,
+    },
   ].filter((x) => x.options.length > 0);
 
   const events = live
@@ -925,7 +983,10 @@ export function ActivityLog({
 }
 
 /** The picks behind `#/access/activity/blocked`: every secret use the gateway refused (it was Allowed hosts' list). */
-const BLOCKED: FilterValue = { event: ["Secret use by agents"], outcome: ["Refused or failed"] };
+const BLOCKED: FilterValue = {
+  event: ["Secret use by agents"],
+  outcome: ["Refused or failed"],
+};
 const BLOCKED_EMPTY: [string, string] = [
   "Nothing was refused",
   "When Locksmith refuses an agent's use of a secret, it shows here.",

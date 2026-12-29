@@ -258,10 +258,10 @@ test("Administration > Settings: one tab each for General, Authentication (with 
   expect(where("settings/nope")).toEqual(["Administration", "Settings", "General"]);
 });
 
-test("Projects and Integrations are their own sidebar items under Notifications, at the same address", () => {
+test("Projects and Integrations are their own sidebar items under Notifications and Approvals, at the same address", () => {
   const n = navModel(input());
-  expect(n.top.map((t) => t.id)).toEqual(["home", "notifications", "projects", "integrations"]);
-  expect(navModel(input(member)).top.map((t) => t.id)).toEqual(["home", "notifications", "integrations"]);
+  expect(n.top.map((t) => t.id)).toEqual(["home", "notifications", "approvals", "projects", "integrations"]);
+  expect(navModel(input(member)).top.map((t) => t.id)).toEqual(["home", "notifications", "approvals", "integrations"]);
   // A project's admin with no workspace permission gets the list too: it opens the project's page.
   expect(navModel(input({ ...member, managesProjects: true })).top.map((t) => t.id)).toContain("projects");
   expect(n.workspace.pages.some((p) => p.id === "projects")).toBe(false);

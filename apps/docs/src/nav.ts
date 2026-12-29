@@ -55,6 +55,7 @@ export const SECTIONS: NavSection[] = [
           { route: "/secrets/share-links/" },
           { route: "/secrets/kubernetes-sync/" },
           { route: "/secrets/point-in-time-recovery/" },
+          { route: "/secrets/access-requests/" },
           { route: "/secrets/dynamic-secrets/" },
         ],
       },

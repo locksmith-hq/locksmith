@@ -12,7 +12,9 @@ import { detectService } from "@locksmith/service-catalog";
 import {
   buildAgentPlatform,
   buildWorkloadIdentity,
+  type AccessAnswer,
   type AccessGrant,
+  type AccessRequest,
   type AgentGrant,
   type AgentScopeGrant,
   type AnnouncementList,
@@ -46,6 +48,7 @@ import {
   type AgentApproval,
   type Limits,
   type ConnectionUpdate,
+  type NewAccessRequest,
   type NewConnection,
   type NewSync,
   type Sync,
@@ -247,6 +250,8 @@ const ids = {
 };
 /** The API id (`prj_…`) of the project the console shows by `name`, when it knows it. */
 export const projectIdOf = (name: string): string | undefined => ids.project.get(name);
+/** The API id of a project's environment, by their names, when the console knows it. */
+export const environmentIdOf = (project: string, env: string): string | undefined => ids.env.get(`${project}/${env}`);
 /** The console's name of a project from its API id (`prj_…`), so an address may name a project by either. */
 export const projectNameOf = (id: string): string | undefined => {
   for (const [name, v] of ids.project) if (v === id) return name;
@@ -289,7 +294,13 @@ export const platformAccessNames = (w: WorkloadIdentity): string[] =>
 export const agentNames = () => [...ids.agent.keys()];
 /** Gateway bindings as the Bindings page keeps them. */
 const bindingRows = (bs: GatewayBinding[]): Binding[] =>
-  bs.map((b) => ({ id: b.id, kind: b.kind, name: b.name, spec: b.spec, source: b.source }));
+  bs.map((b) => ({
+    id: b.id,
+    kind: b.kind,
+    name: b.name,
+    spec: b.spec,
+    source: b.source,
+  }));
 /** An agent's own id (`agt_...`), which its code signs in with; undefined on sample data. */
 export const agentIdOf = (name: string): string | undefined => ids.agent.get(name);
 /** The console's name for an agent id, or the id itself for an agent it does not know. */
@@ -326,7 +337,10 @@ export function recordedOf(attrs: unknown): Pick<seed.Event, "about" | "recordin
   const about = [text("file"), text("computer")].filter(Boolean).join(" on ");
   // It goes into a link.
   const recording = /^rcd_[a-zA-Z0-9]{1,40}$/.exec(text("recording_id"))?.[0];
-  return { ...(text("computer") && { about }), ...(recording && { recording }) };
+  return {
+    ...(text("computer") && { about }),
+    ...(recording && { recording }),
+  };
 }
 /** Who let a held call through, as a reference (`user:<id>`). */
 export const approverOf = (attrs: unknown): { approvedBy?: string } => {
@@ -717,7 +731,10 @@ export const remote = {
   /** Which differences between a project's environments are on purpose, by environment name. */
   async comparison(project: string): Promise<seed.Comparison> {
     const { environments } = await api!.getEnvironmentComparison(id("project", project));
-    const named = environments.map((e) => ({ ...e, env: envName(project, e.environment_id)! }));
+    const named = environments.map((e) => ({
+      ...e,
+      env: envName(project, e.environment_id)!,
+    }));
     return {
       leftOut: named.filter((e) => !e.compared).map((e) => e.env),
       notNeeded: Object.fromEntries(named.map((e) => [e.env, e.not_needed])),
@@ -805,7 +822,10 @@ export const remote = {
   ) {
     await api!.updateHubConnection(connection, {
       levels: levels as never,
-      places: places.map((p) => ({ project_id: p.project, environment_id: p.environment })),
+      places: places.map((p) => ({
+        project_id: p.project,
+        environment_id: p.environment,
+      })),
     });
   },
   /** A new gateway binding (owners and admins); returns it as stored. */
@@ -1147,7 +1167,11 @@ export const remote = {
     }
     try {
       const spec = { ...binding.spec, secret_id: secretId };
-      return { id: secretId, waits, binding: await api!.createGatewayBinding({ ...binding, spec }) };
+      return {
+        id: secretId,
+        waits,
+        binding: await api!.createGatewayBinding({ ...binding, spec }),
+      };
     } catch (e) {
       const left = await api!.deleteSecret(id("project", project), id("env", `${project}/${env}`), secretId).then(
         () => false,
@@ -1198,7 +1222,10 @@ export const remote = {
   },
   /** Has the gateway sign in to Google Cloud once, for a cloud role. Returns the number of the project it reached. */
   async testGcpAccess(project: string, env: string, secretId: string, provider: string, account: string) {
-    const access = { provider, ...(account ? { service_account: account } : {}) };
+    const access = {
+      provider,
+      ...(account ? { service_account: account } : {}),
+    };
     const at = [id("project", project), id("env", `${project}/${env}`), secretId] as const;
     return (await api!.testSecretGcpAccess(...at, access)).project_number;
   },
@@ -1264,7 +1291,11 @@ export const remote = {
       secretRef: credentialRef,
       version: 1,
     });
-    const body = { credential_ref: credentialRef, key_ref: key.key_ref, ...sealed };
+    const body = {
+      credential_ref: credentialRef,
+      key_ref: key.key_ref,
+      ...sealed,
+    };
     return pid === null ? api!.createWorkspaceIntegrationCredential(body) : api!.createIntegrationCredential(pid, body);
   },
   /**
@@ -1362,7 +1393,11 @@ export const remote = {
       lookup,
       public_key: publicKey,
     });
-    return { cluster: { ...cluster, env }, token: `lskc_${key}`, url: agentAddresses().controlPlane };
+    return {
+      cluster: { ...cluster, env },
+      token: `lskc_${key}`,
+      url: agentAddresses().controlPlane,
+    };
   },
   removeCluster(clusterId: string): Promise<void> {
     return api!.removeKubernetesCluster(clusterId);
@@ -1686,7 +1721,11 @@ export const remote = {
   },
   /** One page of the agents' database sessions (opened, closed and refused), newest first. */
   async databaseSessionEvents(cursor: string | null) {
-    const page = await api!.listAuditEvents({ cursor, limit: 100, filter: { kind: ["db.session.*"] } });
+    const page = await api!.listAuditEvents({
+      cursor,
+      limit: 100,
+      filter: { kind: ["db.session.*"] },
+    });
     return { events: page.items, next: page.next ?? null };
   },
   /** The agent sessions of the last day (live ones first on the page), as the gateway last reported them. */
@@ -1718,6 +1757,28 @@ export const remote = {
   /** Refuses an agent's held call. */
   async denyAgentApproval(id: string, note?: string) {
     return api!.denyAgentApproval(id, note);
+  },
+  /** Requests for access (Approvals): what the viewer asks for, sends on, answers, takes back and ends. */
+  async getAccessRequest(id: string) {
+    return api!.getAccessRequest(id);
+  },
+  async askForAccess(request: NewAccessRequest) {
+    return api!.askForAccess(request);
+  },
+  async sendAccessRequest(id: string) {
+    return api!.sendAccessRequest(id);
+  },
+  async answerAccessRequest(id: string, answer: AccessAnswer) {
+    return api!.answerAccessRequest(id, answer);
+  },
+  async withdrawAccessRequest(id: string) {
+    return api!.withdrawAccessRequest(id);
+  },
+  async askForMoreTime(id: string, more: { minutes: number; reason: string }) {
+    return api!.askForMoreTime(id, more);
+  },
+  async endRequestedAccess(id: string) {
+    return api!.endRequestedAccess(id);
   },
   /** Ends an agent's block now. */
   async unblockAgent(name: string) {
@@ -2318,7 +2379,10 @@ export async function apiKeys(
   all: boolean,
   cursor: string | null,
 ): Promise<{ items: ApiKeyView[]; next: string | null }> {
-  const query = new URLSearchParams({ ...(all ? { all: "true" } : {}), ...(cursor ? { cursor } : {}) }).toString();
+  const query = new URLSearchParams({
+    ...(all ? { all: "true" } : {}),
+    ...(cursor ? { cursor } : {}),
+  }).toString();
   const page = await api!.send<{ items: ApiKeyView[]; next?: string }>(
     "GET",
     `/v1/api-keys${query ? `?${query}` : ""}`,
@@ -2335,7 +2399,11 @@ export const replaceApiKey = (id: string, overlapHours: number, expiresInDays: n
   });
 export const revokeApiKey = (id: string) => api!.send<unknown>("DELETE", `/v1/api-keys/${encodeURIComponent(id)}`);
 export const apiKeyRules = () => api!.send<ApiKeyRules>("GET", "/v1/api-keys/settings");
-export type ApiKeyRulesChange = { enabled?: boolean; max_days?: number; shorten_existing?: boolean };
+export type ApiKeyRulesChange = {
+  enabled?: boolean;
+  max_days?: number;
+  shorten_existing?: boolean;
+};
 export const setApiKeyRules = (change: ApiKeyRulesChange) =>
   api!.send<ApiKeyRules>("PUT", "/v1/api-keys/settings", change);
 
@@ -2361,12 +2429,33 @@ export async function serviceAccountKeys(id: string, cursor: string | null) {
 }
 export const createServiceAccountKey = (
   id: string,
-  input: Pick<NewApiKeyInput, "name" | "allowed_cidrs" | "expires_in_days"> & { reads_production: boolean },
+  input: Pick<NewApiKeyInput, "name" | "allowed_cidrs" | "expires_in_days"> & {
+    reads_production: boolean;
+  },
 ) => api!.send<{ api_key: ApiKeyView; key: string }>("POST", accountPath(id, "api-keys"), input);
 
 /** Agents' calls that wait, or waited, for a person's yes, newest first; none on sample data. */
 export const agentApprovals = async (state?: AgentApproval["state"]): Promise<AgentApproval[]> =>
   api ? api.listAgentApprovals(state ? { state } : {}) : [];
+
+/** How many answered requests for access the list goes back. */
+const ANSWERED_SHOWN = 200;
+/** Requests for access, newest first: every one that waits, and the latest of the rest. */
+export async function accessRequests(whose?: "me" | "approval"): Promise<AccessRequest[]> {
+  if (!api) return (await import("./sampleRequests")).sampleRequests(whose);
+  const only = whose ? { for: whose } : {};
+  const [waiting, rest] = await Promise.all([
+    api.listAccessRequests({ ...only, waiting: true }),
+    whose === "approval"
+      ? []
+      : api.listAccessRequests({
+          ...only,
+          waiting: false,
+          max: ANSWERED_SHOWN,
+        }),
+  ]);
+  return [...waiting, ...rest].sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
 
 type ApiOf<K extends keyof Client> = Awaited<ReturnType<Extract<Client[K], (...a: never[]) => unknown>>>;
 type AgentProfileOf = ApiOf<"listAgentProfiles">["items"][number];
@@ -2419,7 +2508,10 @@ const toEnv = (e: ApiOf<"listEnvironments">[number]) => ({
   name: e.name,
   production: e.production,
   limits: e.agent_limits?.limits
-    ? { limits: e.agent_limits.limits, agentIdentities: e.agent_limits.agent_identities }
+    ? {
+        limits: e.agent_limits.limits,
+        agentIdentities: e.agent_limits.agent_identities,
+      }
     : undefined,
 });
 
@@ -2433,7 +2525,10 @@ const toProject = (p: ApiOf<"listProjects">[number], envs: ApiOf<"listEnvironmen
 /** Learns a grant's id and kind, so the pages can change it. */
 function learnGrant(g: ApiOf<"listGrants">[number], agent: string | undefined) {
   ids.grant.set(`${g.secret_id}|${agent}`, g.id);
-  grantKind.set(`${g.secret_id}|${agent}`, { mode: g.mode, scope: g.scope ?? null });
+  grantKind.set(`${g.secret_id}|${agent}`, {
+    mode: g.mode,
+    scope: g.scope ?? null,
+  });
 }
 
 /** The viewer's role in a project, as the API enforces it; undefined when they cannot open it. */
@@ -2536,7 +2631,10 @@ export function onLearned(take: (found: Learned) => void): () => void {
 async function readNew(): Promise<Learned | null> {
   if (!api) return null;
   const client = api;
-  const page = await client.listAuditEvents({ limit: 100, filter: { kind: NEW_KINDS } });
+  const page = await client.listAuditEvents({
+    limit: 100,
+    filter: { kind: NEW_KINDS },
+  });
   const events = page.items.filter((e) => e.seq > newestSeq);
   if (!events.length) return null;
   const { useSecrets } = await import("./pages/gateway-data");
@@ -2607,7 +2705,10 @@ async function readNew(): Promise<Learned | null> {
   ).flat();
 
   const places = found.flatMap((project, i) =>
-    envs[i]!.filter((e) => envsToRead.has(e.id)).map((env) => ({ project, env })),
+    envs[i]!.filter((e) => envsToRead.has(e.id)).map((env) => ({
+      project,
+      env,
+    })),
   );
   const lists = await mapLimit(places, FAN_OUT, async (at) => ({
     at,

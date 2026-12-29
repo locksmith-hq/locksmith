@@ -156,7 +156,12 @@ export function navModel({
         .map(([id, label]) => ({ id, label, href: `${base}/${id}` }));
       const at = pages.findIndex((x) => x.id === m.after);
       if (sections.length)
-        pages.splice(at < 0 ? pages.length : at + 1, 0, { id: m.id, label: m.label, icon: m.icon, sections });
+        pages.splice(at < 0 ? pages.length : at + 1, 0, {
+          id: m.id,
+          label: m.label,
+          icon: m.icon,
+          sections,
+        });
     }
   };
   const product = (p: NavInput["products"][number]): NavProduct => {
@@ -195,7 +200,13 @@ export function navModel({
       const base = p.id === "access" ? "#/access" : p.id === "secrets" ? "#/sm" : `#/app/${p.id}`;
       addPages(pages, p.id, base, p.id === "secrets" ? "secrets-lobby" : p.id);
     }
-    return { id: p.id, name: p.name, icon: p.icon, href: pages[0]?.sections[0]?.href ?? `#/app/${p.id}`, pages };
+    return {
+      id: p.id,
+      name: p.name,
+      icon: p.icon,
+      href: pages[0]?.sections[0]?.href ?? `#/app/${p.id}`,
+      pages,
+    };
   };
   const ws = (id: string, label: string, icon: IconName): Page => ({
     id,
@@ -208,7 +219,11 @@ export function navModel({
     // These sit on Authentication, so whoever opens their setup gets the tab.
     can(needs) || (id === "sign-in" && ["sso", "scim", "ip-allowlist"].some((page) => opensPaid(`settings/${page}`)));
   const settings = SETTINGS_TABS.filter(([id, , needs]) => opens(id, needs) && (selfHosted || id !== "github-app")).map(
-    ([id, label]) => ({ id, label, href: id === "general" ? "#/settings" : `#/settings/${id}` }),
+    ([id, label]) => ({
+      id,
+      label,
+      href: id === "general" ? "#/settings" : `#/settings/${id}`,
+    }),
   );
   const wsPages: Page[] = [
     ws("mcp", "Connect AI tools", "s_terminal"),
@@ -221,20 +236,51 @@ export function navModel({
     // The server's own logs: only a self-hosted install serves them (one process, one workspace).
     ...(selfHosted && can("diagnostics.export") ? [ws("diagnostics", "Diagnostics", "monitor")] : []),
     ...(settings.length
-      ? [{ id: "settings", label: "Settings", icon: "s_window" as IconName, sections: settings }]
+      ? [
+          {
+            id: "settings",
+            label: "Settings",
+            icon: "s_window" as IconName,
+            sections: settings,
+          },
+        ]
       : []),
   ];
   addPages(wsPages, "workspace", "#", "hub");
   return {
     top: [
       { id: "home", label: "Home", href: "#/home", icon: "grid" },
-      { id: "notifications", label: "Notifications", href: "#/notifications", icon: "alert" },
+      {
+        id: "notifications",
+        label: "Notifications",
+        href: "#/notifications",
+        icon: "alert",
+      },
+      // Requests for access, for everyone: to ask, and to answer (AccessRequests.tsx).
+      {
+        id: "approvals",
+        label: "Approvals",
+        href: "#/approvals",
+        icon: "token",
+      },
       // The list of projects, for whoever manages one or all of them, or restores deleted ones (its address is unchanged).
       ...(can("projects.all") || managesProjects || opensPaid("settings/recovery")
-        ? [{ id: "projects", label: "Projects", href: "#/projects", icon: "s_folder" as IconName }]
+        ? [
+            {
+              id: "projects",
+              label: "Projects",
+              href: "#/projects",
+              icon: "s_folder" as IconName,
+            },
+          ]
         : []),
       // Connections every product uses, so not under Administration (its address is unchanged).
-      { id: "integrations", label: "Integrations", href: "#/integrations", icon: "s_code" },
+      {
+        id: "integrations",
+        label: "Integrations",
+        href: "#/integrations",
+        icon: "s_code",
+      },
     ],
     // A product whose every page is closed to this user is not shown at all.
     products: products
@@ -242,7 +288,13 @@ export function navModel({
       .map(product)
       .filter((p) => p.pages.length > 0),
     planned: products.filter((p) => p.planned).map(product),
-    workspace: { id: "workspace", name: "Administration", icon: "building", href: "#/mcp", pages: wsPages },
+    workspace: {
+      id: "workspace",
+      name: "Administration",
+      icon: "building",
+      href: "#/mcp",
+      pages: wsPages,
+    },
     projectPage:
       project && projectAdmin
         ? {
@@ -250,10 +302,22 @@ export function navModel({
             label: project,
             icon: "s_folder",
             sections: [
-              { id: "overview", label: "Overview", href: `#/projects/${part(project)}` },
+              {
+                id: "overview",
+                label: "Overview",
+                href: `#/projects/${part(project)}`,
+              },
               // What the project syncs to, and the connections it can use.
-              { id: "integrations", label: "Integrations", href: `#/projects/${part(project)}/integrations` },
-              { id: "settings", label: "Settings", href: `#/projects/${part(project)}/settings` },
+              {
+                id: "integrations",
+                label: "Integrations",
+                href: `#/projects/${part(project)}/integrations`,
+              },
+              {
+                id: "settings",
+                label: "Settings",
+                href: `#/projects/${part(project)}/settings`,
+              },
             ],
           }
         : undefined,
@@ -352,7 +416,11 @@ export function movedProjectPage(route: string[]): string | undefined {
 }
 
 /** The Secret Management tabs that exist both for all projects and for one, at their all-projects address. */
-const BOTH: Record<string, string> = { secrets: "#/secrets", activity: "#/sm/activity", sharing: "#/sharing" };
+const BOTH: Record<string, string> = {
+  secrets: "#/secrets",
+  activity: "#/sm/activity",
+  sharing: "#/sharing",
+};
 
 /**
  * Where the console goes when the viewer picks another scope in the project switcher: the same page and tab in the

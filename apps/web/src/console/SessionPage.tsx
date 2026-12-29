@@ -11,7 +11,6 @@ import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { Card } from "@locksmith-hq/ui/card";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
 import { ConfirmDialog } from "@locksmith-hq/ui/confirm-dialog";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Facts } from "@locksmith-hq/ui/facts";
@@ -69,9 +68,8 @@ function iconOf(code: string): ReactNode {
 /** How an action ended, as an icon before the words. */
 const RESULT_ICON = { ok: CircleCheck, wait: Clock, bad: CircleX } as const;
 
-/** What an action came to and used, on one line, with its ledger entry as stored (ids, codes, the chain digest). */
-function ActionDetail({ a, session }: { a: Action; session: string }) {
-  const [open, setOpen] = useState(false);
+/** What an action came to and used, on one line. */
+function ActionDetail({ a }: { a: Action }) {
   const tone = toneOf(a);
   const Result = RESULT_ICON[tone === "danger" ? "bad" : tone === "warning" ? "wait" : "ok"];
   const secret = a.secret ? refName(a.secret) : null;
@@ -79,62 +77,33 @@ function ActionDetail({ a, session }: { a: Action; session: string }) {
   const { approvedBy } = approverOf(a.attrs);
   const notes = [approvedBy && `approved by ${refName(approvedBy)}`, ...extraOf(a)].filter(Boolean).join(" · ");
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span
-          className={cn(
-            "inline-flex items-center gap-1.5",
-            tone === "danger" && "text-(--destructive-text)",
-            tone === "warning" && "text-(--warning-text)",
-          )}
-        >
-          <Result aria-hidden className={cn("size-3.5 shrink-0", !tone && "text-(--live-text)")} />
-          {resultOf(a)}
-        </span>
-        {secret && (
-          <span className="inline-flex min-w-0 items-center gap-1.5">
-            <KeyRound aria-hidden className="size-3.5 shrink-0" />
-            <span className="wrap-anywhere">
-              <span className="font-medium text-foreground">{secret.slice(cut + 1)}</span>
-              {cut > 0 && ` in ${secret.slice(0, cut).replaceAll("/", " / ")}`}
-            </span>
-          </span>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <span
+        className={cn(
+          "inline-flex items-center gap-1.5",
+          tone === "danger" && "text-(--destructive-text)",
+          tone === "warning" && "text-(--warning-text)",
         )}
-        {notes && <span>{notes}</span>}
-        <CollapsibleTrigger asChild>
-          <Button variant="link" size="sm" type="button" className="ml-auto h-auto p-0 text-xs">
-            {open ? "Hide ledger entry" : `Ledger entry #${a.seq}`}
-          </Button>
-        </CollapsibleTrigger>
-      </div>
-      <CollapsibleContent>
-        <Facts
-          className="mt-2"
-          items={[
-            { label: "Event", value: <span className="mono">{a.kind}</span> },
-            { label: "Outcome", value: <span className="mono">{a.outcome}</span> },
-            { label: "Position", value: `#${a.seq} in the workspace's chain` },
-            { label: "Event id", value: <span className="mono">{a.id}</span> },
-            {
-              label: "Attributes",
-              value: <span className="mono wrap-anywhere">{JSON.stringify(a.attrs)}</span>,
-            },
-            { label: "Digest", value: <span className="mono wrap-anywhere">{a.digest}</span> },
-            {
-              label: "Activity",
-              value: (
-                <a href={`#/access/activity/session/${encodeURIComponent(session)}`}>Open this session in Activity</a>
-              ),
-            },
-          ]}
-        />
-      </CollapsibleContent>
-    </Collapsible>
+      >
+        <Result aria-hidden className={cn("size-3.5 shrink-0", !tone && "text-(--live-text)")} />
+        {resultOf(a)}
+      </span>
+      {secret && (
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <KeyRound aria-hidden className="size-3.5 shrink-0" />
+          <span className="wrap-anywhere">
+            <span className="font-medium text-foreground">{secret.slice(cut + 1)}</span>
+            {cut > 0 && ` in ${secret.slice(0, cut).replaceAll("/", " / ")}`}
+          </span>
+        </span>
+      )}
+      {notes && <span>{notes}</span>}
+    </div>
   );
 }
 
 /** One timeline item for an action: the icon of what it was, and red or amber when it did not go through. */
-function item(a: Action, session: string) {
+function item(a: Action) {
   const tone = toneOf(a);
   return {
     key: a.id,
@@ -142,7 +111,7 @@ function item(a: Action, session: string) {
     title: titleOf(a),
     when: when(a.at),
     ...(tone && { tone }),
-    children: <ActionDetail a={a} session={session} />,
+    children: <ActionDetail a={a} />,
   };
 }
 
@@ -209,7 +178,7 @@ function Actions({ id, load }: { id: string; load: LoadActions }) {
           </EmptyState>
         )
       ) : (
-        <Timeline items={shown.map((a) => item(a, id))} aria-label="What the agent did" />
+        <Timeline items={shown.map((a) => item(a))} aria-label="What the agent did" />
       )}
       {rows?.key === key && rows.next && (
         <Button variant="outline" size="sm" type="button" className="mt-4" disabled={busy} onClick={older}>
@@ -361,6 +330,9 @@ export function SessionPage({ id, db }: { id: string; db: SessionPageDb }) {
         <div className="min-w-0">
           <SectionHead inset>
             <h2>Actions</h2>
+            <a href={`#/access/activity/session/${encodeURIComponent(s.id)}`} className="ml-auto text-[13px]">
+              Open in Activity
+            </a>
           </SectionHead>
           {live ? (
             <Actions id={s.id} load={(f, cursor) => remote.sessionActions(s.id, f, cursor)} />

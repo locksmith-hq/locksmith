@@ -8,7 +8,6 @@ import { callReason } from "./pages/mcp-access-data";
 /** One gateway event of a session, with its attributes untagged. */
 export interface Action {
   id: string;
-  seq: number;
   /** Unix seconds. */
   at: number;
   /** The ledger code, e.g. `relay.outcome`. */
@@ -35,9 +34,7 @@ export interface Action {
   attemptId?: string;
   /** A short-lived credential's expiry, Unix seconds. */
   expiresAt?: number;
-  /** The event's chain digest, for the ledger entry. */
-  digest: string;
-  /** The attributes as stored (tagged), for the ledger entry. */
+  /** The attributes as stored (tagged). */
   attrs: Record<string, unknown>;
 }
 
@@ -65,11 +62,9 @@ export function toAction(e: AuditEvent): Action {
   const attrs = (e.attrs ?? {}) as Record<string, unknown>;
   const a: Action = {
     id: e.id,
-    seq: e.seq,
     at: Math.floor(Date.parse(e.at) / 1000),
     kind: e.kind,
     outcome: e.outcome,
-    digest: e.digest,
     attrs,
   };
   if (e.target?.startsWith("secret:")) a.secret = e.target;
@@ -279,8 +274,7 @@ export function sampleActions(
   const out: Action[] = [];
   for (let i = 0; i < count; i++) {
     const at = end - i * step;
-    const seq = 9000 - i;
-    const base = { id: `${s.id}_${i}`, seq, at, digest: `sample-${s.id}-${i}`, attrs: {} };
+    const base = { id: `${s.id}_${i}`, at, attrs: {} };
     if (s.kind === "mcp" && i % 3 === 2) {
       out.push({ ...base, kind: "mcp.call", outcome: "ok", tool: i % 2 ? "list_keys" : "start_session" });
       continue;

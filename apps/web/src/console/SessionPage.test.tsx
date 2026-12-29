@@ -47,14 +47,12 @@ test("a session nobody can see says so and leads back to the list", () => {
 
 const action = (seq: number, more: Partial<Action>): Action => ({
   id: `evt_${seq}`,
-  seq,
   at: 1_760_000_000 + seq,
   kind: "relay.outcome",
   outcome: "ok",
   method: "GET",
   host: "api.example.com",
   status: 200,
-  digest: `digest-${seq}`,
   attrs: { host: { host: "api.example.com" } },
   ...more,
 });
@@ -68,7 +66,7 @@ test("a call someone approved says who did", async () => {
   expect(await screen.findByText(/approved by Former user/)).toBeInTheDocument();
 });
 
-test("connected, the session and its actions come from the API, page by page, each with its ledger entry", async () => {
+test("connected, the session and its actions come from the API, page by page, with the way to Activity", async () => {
   vi.spyOn(live, "isLive").mockReturnValue(true);
   const session = { ...seed.sessions[0]!, id: "ses_old", state: "ended" as const };
   vi.spyOn(live.remote, "session").mockResolvedValue(session);
@@ -80,9 +78,7 @@ test("connected, the session and its actions come from the API, page by page, ea
   expect(screen.getByRole("status")).toHaveTextContent("Loading session…");
 
   expect(await screen.findByText(/api\.example\.com/)).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Ledger entry #9" }));
-  expect(screen.getByText("digest-9")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Open this session in Activity" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Open in Activity" })).toHaveAttribute(
     "href",
     "#/access/activity/session/ses_old",
   );

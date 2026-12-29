@@ -17,7 +17,7 @@ use super::agents::{GrantScope, limits_from_row, optional_utc, scope_from_row};
 use crate::db::sql;
 use crate::policy;
 use crate::problem::ApiError;
-use crate::project_access::ProjectAccessSource;
+use crate::project_access::{self, GivenToAgent, ProjectAccessSource};
 
 /// SQL that is true for an agent (`a`) someone blocked for now: the agent itself, or its person's agents.
 macro_rules! agent_blocked {
@@ -239,16 +239,18 @@ pub async fn reached_among(
     .await?;
     // Grants on one key, then grants on a whole environment or project expanded to one per secret there now
     // (restricted ones only when the giver managed the project; disabled ones never), except a key the agent holds
-    // on its own. Each secret appears once per mode.
+    // on its own. Each secret appears once per mode: by the agent's lasting grant while it works, whose limits hold, then
+    // by one that came from a request.
     macro_rules! held {
         ($among:literal) => {
             concat!(
-        "SELECT g.id, g.secret_id, g.mode, g.scope::text AS scope, g.expires_at, g.limits::text AS limits \
+        "(SELECT DISTINCT ON (g.secret_id, g.mode) \
+           g.id, g.secret_id, g.mode, g.scope::text AS scope, g.expires_at, g.limits::text AS limits \
          FROM agent_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
          WHERE g.agent_id = $1 AND g.id <> ALL($2) AND g.secret_id IS NOT NULL \
            AND (g.expires_at IS NULL OR g.expires_at > now())",
         $among,
-        " UNION ALL \
+        " ORDER BY g.secret_id, g.mode, (g.request_id IS NOT NULL), g.expires_at DESC, g.id) UNION ALL \
          (SELECT DISTINCT ON (s.id) g.id, s.id, 'relay', NULL::text, g.expires_at, g.limits::text \
          FROM agent_grants g \
          JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
@@ -260,7 +262,7 @@ pub async fn reached_among(
            AND NOT EXISTS (SELECT 1 FROM agent_grants d WHERE d.agent_id = g.agent_id AND d.mode = 'relay' \
              AND d.secret_id = s.id AND d.id <> ALL($2) AND (d.expires_at IS NULL OR d.expires_at > now()))",
         $among,
-        " ORDER BY s.id, g.expires_at DESC NULLS FIRST)"
+        " ORDER BY s.id, (g.request_id IS NOT NULL), g.expires_at DESC NULLS FIRST)"
             )
         };
     }
@@ -308,13 +310,33 @@ pub async fn reached_among(
         policy::person_reach_among(c, source, org_id, agent_id, among).await?
     {
         let usable: BTreeSet<Uuid> = reach.iter().copied().collect();
-        out.retain(|g| usable.contains(&g.secret_id));
+        // What this agent alone was given stays its own while it lasts, whatever the user may use.
+        let given: BTreeMap<Uuid, GivenToAgent> =
+            project_access::given_to_agent(c, agent_id, among)
+                .await?
+                .into_iter()
+                .map(|g| (g.secret_id, g))
+                .collect();
+        out.retain_mut(|g| {
+            if usable.contains(&g.secret_id) {
+                return true;
+            }
+            let Some(own) = given.get(&g.secret_id) else {
+                return false;
+            };
+            g.expires_at = Some(
+                g.expires_at
+                    .map_or(own.expires_at, |t| t.min(own.expires_at)),
+            );
+            true
+        });
         if follows {
             // A key it holds a relay grant on of its own is that grant's to give, even once the grant has ended: an
-            // ended grant keeps the key away, as a person meant by giving it an end.
+            // ended grant keeps the key away, as a person meant by giving it an end. One that came from a request only
+            // added to what was there, so its end takes nothing else away.
             let mut relayed: BTreeSet<Uuid> = sql::query_scalar(
                 "SELECT secret_id FROM agent_grants \
-                 WHERE agent_id = $1 AND mode = 'relay' AND secret_id IS NOT NULL",
+                 WHERE agent_id = $1 AND mode = 'relay' AND secret_id IS NOT NULL AND request_id IS NULL",
             )
             .bind(agent_id)
             .fetch_all(&mut *c)
@@ -340,6 +362,24 @@ pub async fn reached_among(
                     }),
             );
         }
+        let relayed: BTreeSet<Uuid> = out
+            .iter()
+            .filter(|g| g.mode == GrantMode::Relay)
+            .map(|g| g.secret_id)
+            .collect();
+        out.extend(
+            given
+                .into_values()
+                .filter(|g| !relayed.contains(&g.secret_id))
+                .map(|g| Reached {
+                    grant_id: g.grant_id,
+                    secret_id: g.secret_id,
+                    mode: GrantMode::Relay,
+                    scope: None,
+                    expires_at: Some(g.expires_at),
+                    limits: Vec::new(),
+                }),
+        );
     }
     let secrets: Vec<Uuid> = out.iter().map(|g| g.secret_id).collect();
     for (environment_id, secret_id, limits) in environment_limits(c, agent_id, &secrets).await? {

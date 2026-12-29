@@ -100,6 +100,13 @@
             "description": "Not expired.",
             "type": "boolean"
           },
+          "agent_id": {
+            "description": "The one agent of the member it was given to: their other agents, and the member, get nothing from it. Unset\nwhen it is the member's own.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "can_manage": {
             "description": "Whether the caller may renew or change it (they manage its project).",
             "type": "boolean"
@@ -133,6 +140,10 @@
               "string",
               "null"
             ]
+          },
+          "from_request": {
+            "description": "Given by a yes to an access request, so it always ends and is removed, not changed.",
+            "type": "boolean"
           },
           "group_id": {
             "description": "The group it was given to (Team; unset for a member).",
@@ -168,6 +179,7 @@
         "required": [
           "id",
           "project_id",
+          "from_request",
           "can_write",
           "active",
           "reason",

@@ -5552,6 +5552,11 @@ export interface components {
         AccessGrant: {
             /** @description Not expired. */
             active: boolean;
+            /**
+             * @description The one agent of the member it was given to: their other agents, and the member, get nothing from it. Unset
+             *     when it is the member's own.
+             */
+            agent_id?: string | null;
             /** @description Whether the caller may renew or change it (they manage its project). */
             can_manage: boolean;
             /** @description Also writes new versions; otherwise they see it and their agents use it. */
@@ -5567,6 +5572,8 @@ export interface components {
              * @description When it ends by itself; unset until removed.
              */
             expires_at?: string | null;
+            /** @description Given by a yes to an access request, so it always ends and is removed, not changed. */
+            from_request: boolean;
             /** @description The group it was given to (Team; unset for a member). */
             group_id?: string | null;
             id: string;

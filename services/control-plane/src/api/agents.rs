@@ -1010,6 +1010,18 @@ async fn grants_of(
                     }),
             );
         }
+        // And the keys this agent alone was given, whatever its person may use.
+        let given = sql::query(
+            "SELECT g.id, g.agent_id, g.secret_id, s.name AS secret_name, 'relay' AS mode, NULL::text AS scope, \
+               g.expires_at, g.created_at, NULL::text AS limits \
+             FROM access_grants g JOIN secrets s ON s.org_id = g.org_id AND s.id = g.secret_id \
+             WHERE g.agent_id = $1 AND ($2::uuid[] IS NULL OR s.project_id = ANY($2)) ORDER BY g.id",
+        )
+        .bind(agent_id)
+        .bind(visible)
+        .fetch_all(&mut *c)
+        .await?;
+        grants.extend(all(&given, grant_from_row)?);
     }
     grants.sort_by_key(|g| g.id);
     Ok(grants)
@@ -1200,6 +1212,20 @@ pub async fn revoke_grant_as(
                 .bind(agent_id)
                 .fetch_optional(&mut *c)
                 .await?;
+                // A key this agent alone was given, whatever its person may use: nothing of its other access changes.
+                if own.is_none() {
+                    let alone: Option<i32> = sql::query_scalar(
+                        "SELECT 1 FROM access_grants WHERE id = $1 AND agent_id = $2",
+                    )
+                    .bind(grant_id)
+                    .bind(agent_id)
+                    .fetch_optional(&mut *c)
+                    .await?;
+                    if alone.is_some() {
+                        super::access_grants::remove_as(c, &org, &access, actor, grant_id).await?;
+                        return Ok(StatusCode::NO_CONTENT);
+                    }
+                }
                 // Not a grant of its own: a key a user's agent that follows its person gets from that person (DM-3).
                 let secret_id = match &own {
                     Some((s, _)) => *s,

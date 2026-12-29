@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sqlx_postgres::PgConnection;
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -265,7 +266,8 @@ impl Reach {
     }
 }
 
-/// The unexpired grants of one person, to them or to one of their groups.
+/// The unexpired grants of one person, to them or to one of their groups. A grant to one of their agents is that agent's
+/// alone ([`given_to_agent`]).
 pub async fn grants_of(c: &mut PgConnection, user: Option<Uuid>) -> Result<Vec<Granted>, ApiError> {
     let Some(user) = user else {
         return Ok(Vec::new());
@@ -278,7 +280,7 @@ pub async fn grants_of(c: &mut PgConnection, user: Option<Uuid>) -> Result<Vec<G
          LEFT JOIN environments e ON g.environment_id IS NULL \
            AND e.org_id = g.org_id AND e.project_id = g.project_id \
          WHERE (g.expires_at IS NULL OR g.expires_at > now()) \
-         AND (g.environment_id IS NOT NULL OR e.id IS NOT NULL) \
+         AND (g.environment_id IS NOT NULL OR e.id IS NOT NULL) AND g.agent_id IS NULL \
          AND (g.user_id = $1 OR g.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1))",
     )
     .bind(user)
@@ -294,6 +296,47 @@ pub async fn grants_of(c: &mut PgConnection, user: Option<Uuid>) -> Result<Vec<G
                 can_write,
             },
         )
+        .collect())
+}
+
+/// A secret given to one agent of a user, beyond what the user may use themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GivenToAgent {
+    pub grant_id: Uuid,
+    pub secret_id: Uuid,
+    /// Access of this kind comes from a request, so it always ends.
+    pub expires_at: OffsetDateTime,
+}
+
+/// The secrets given to this one agent of a user (`access_grants.agent_id`) that it may use now, each once, by the grant
+/// that lasts longest. Only while the user it was given for is the agent's own: leaving the workspace takes the grants
+/// with it. A disabled secret is left out. `among`: look at these secrets only.
+pub async fn given_to_agent(
+    c: &mut PgConnection,
+    agent_id: Uuid,
+    among: Option<&[Uuid]>,
+) -> Result<Vec<GivenToAgent>, ApiError> {
+    let rows: Vec<(Uuid, Uuid, OffsetDateTime)> = crate::db::sql::query_as(
+        "SELECT DISTINCT ON (s.id) g.id, s.id, g.expires_at FROM access_grants g \
+         JOIN agents a ON a.org_id = g.org_id AND a.id = g.agent_id AND a.owner_user_id = g.user_id \
+         JOIN secrets s ON s.org_id = g.org_id AND s.project_id = g.project_id \
+           AND (g.environment_id IS NULL OR s.environment_id = g.environment_id) \
+           AND (g.secret_id IS NULL OR s.id = g.secret_id) \
+         WHERE g.agent_id = $1 AND g.expires_at > now() AND s.disabled_at IS NULL \
+           AND ($2::uuid[] IS NULL OR s.id = ANY($2)) \
+         ORDER BY s.id, g.expires_at DESC, g.id",
+    )
+    .bind(agent_id)
+    .bind(among)
+    .fetch_all(c)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(grant_id, secret_id, expires_at)| GivenToAgent {
+            grant_id,
+            secret_id,
+            expires_at: expires_at.to_offset(time::UtcOffset::UTC),
+        })
         .collect())
 }
 

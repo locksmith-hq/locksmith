@@ -2211,6 +2211,14 @@ pub fn access_grant_removed(actor: Actor, f: &AccessGrantFacts) -> Event {
     access_grant(kind::ACCESS_GRANT_REMOVED, actor, f)
 }
 
+/// The same event for a grant to one agent of the user, which it then names.
+pub fn for_one_agent(mut event: Event, agent: Option<Uuid>) -> Event {
+    if let Some(agent) = agent {
+        event.attrs = event.attrs.id(attr::AGENT_ID, agent);
+    }
+    event
+}
+
 /// `restriction.changed`: a secret, or a whole environment, restricted or opened again (PK-3).
 pub fn restriction_changed(
     actor: Actor,

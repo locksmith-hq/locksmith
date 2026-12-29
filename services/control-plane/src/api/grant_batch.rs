@@ -495,7 +495,7 @@ async fn give_agent_key(
         if (org.user.is_some() || org.held.service_account().is_some()) && !ends_with_giver {
             sql::query(
                 "UPDATE agent_grants SET created_by = $4, created_by_account = $6, ends_with_giver = false \
-                 WHERE org_id = $1 AND agent_id = $2 AND secret_id = $3 AND mode = 'relay' \
+                 WHERE org_id = $1 AND agent_id = $2 AND secret_id = $3 AND mode = 'relay' AND request_id IS NULL \
                  AND (ends_with_giver OR ($5 AND (created_by, created_by_account) IS DISTINCT FROM ($4, $6)))",
             )
             .bind(org.org_id)

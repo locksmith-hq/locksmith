@@ -1481,3 +1481,242 @@ async fn who_may_add_a_secret_says_it_is_not_needed_and_grants_open_no_compariso
         .expect(StatusCode::FORBIDDEN);
     assert_eq!(t.compared(t.dev_env).await, (true, json!(["PROD_KEY"])));
 }
+
+impl Team {
+    /// A row the yes to a request writes: bob's access on the dev environment (one key of it, or all), or that of one
+    /// of his agents alone.
+    async fn given_by_request(
+        &self,
+        secret: Option<Uuid>,
+        agent: Option<Uuid>,
+        ends: &str,
+    ) -> Uuid {
+        let mut c = self.w.pg.admin().await;
+        sql::query_scalar(
+            "INSERT INTO access_grants (org_id, project_id, environment_id, secret_id, user_id, agent_id, request_id, \
+               expires_at) VALUES ($1, $2, $3, $4, $5, $6, gen_random_uuid(), now() + $7::interval) RETURNING id",
+        )
+        .bind(self.org)
+        .bind(self.project)
+        .bind(self.dev_env)
+        .bind(secret)
+        .bind(self.bob)
+        .bind(agent)
+        .bind(ends)
+        .fetch_one(&mut c)
+        .await
+        .unwrap()
+    }
+
+    /// The yes of an agent's own user, or to an agent identity: a grant of the agent's own on one key.
+    async fn agent_from_request(&self, agent: Uuid, secret: Uuid, ends: &str) -> Uuid {
+        let mut c = self.w.pg.admin().await;
+        sql::query_scalar(
+            "INSERT INTO agent_grants (org_id, agent_id, project_id, environment_id, secret_id, mode, request_id, \
+               expires_at) VALUES ($1, $2, $3, $4, $5, 'relay', gen_random_uuid(), now() + $6::interval) RETURNING id",
+        )
+        .bind(self.org)
+        .bind(agent)
+        .bind(self.project)
+        .bind(self.dev_env)
+        .bind(secret)
+        .bind(ends)
+        .fetch_one(&mut c)
+        .await
+        .unwrap()
+    }
+
+    async fn end_now(&self, table: &'static str, grant: Uuid) {
+        let mut c = self.w.pg.admin().await;
+        sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
+            "UPDATE {table} SET expires_at = now() - interval '1 second' WHERE id = $1"
+        )))
+        .bind(grant)
+        .execute(&mut c)
+        .await
+        .unwrap();
+    }
+
+    async fn follows(&self, agent: Uuid) -> bool {
+        let mut c = self.w.pg.admin().await;
+        sql::query_scalar("SELECT follows_person FROM agent_profiles WHERE agent_id = $1")
+            .bind(agent)
+            .fetch_one(&mut c)
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn access_given_to_one_agent_is_that_agents_alone() {
+    let t = Team::new(true).await;
+    let (asked, other) = (t.connect("bob").await, t.connect("bob").await);
+    let grant = t
+        .given_by_request(Some(t.api_key), Some(asked), "1 hour")
+        .await;
+
+    // The agent that asked uses the key, until the grant's end. Its user and their other agent get nothing.
+    let told = t.w.gateway_told(SERVICE_TOKEN, t.org, asked).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["secret_id"], json!(t.api_key));
+    assert!(told[0]["expires_at"].is_string(), "{told:?}");
+    assert_eq!(t.gateway_sees(other).await, Vec::<Uuid>::new());
+    t.names("bob", t.dev_env)
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    let members =
+        t.w.as_("olga")
+            .org(t.org)
+            .get("/v1/orgs/current/members")
+            .await
+            .expect(StatusCode::OK);
+    assert!(
+        !members.body.to_string().contains("payments"),
+        "bob opens no project by it"
+    );
+
+    // Bob sees whose it is, and nobody changes it into something that lasts.
+    let mine =
+        t.w.as_("bob")
+            .org(t.org)
+            .get("/v1/access-grants")
+            .await
+            .expect(StatusCode::OK);
+    assert_eq!(item_ids(&mine.body), [grant]);
+    assert_eq!(mine.body["items"][0]["agent_id"], json!(asked));
+    assert_eq!(mine.body["items"][0]["from_request"], true);
+    t.w.as_("olga")
+        .org(t.org)
+        .patch(
+            &format!("/v1/access-grants/{grant}"),
+            json!({ "expires_at": null }),
+        )
+        .await
+        .expect(StatusCode::CONFLICT);
+
+    // The agent's page shows it, and bob ends it there. Nothing else of the agent changes.
+    assert_eq!(t.grants(asked).await, [t.api_key]);
+    t.w.as_("bob")
+        .org(t.org)
+        .delete(&format!("/v1/agents/{asked}/grants/{grant}"))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(t.gateway_sees(asked).await, Vec::<Uuid>::new());
+    assert!(t.follows(asked).await);
+    let removed = t.w.ledger(t.org).await.into_iter().map(|e| e.0);
+    assert_eq!(removed.filter(|k| k == "access_grant.removed").count(), 1);
+
+    // A whole environment, for one agent: each of its keys, a new one too, and none once it has ended.
+    let grant = t.given_by_request(None, Some(asked), "1 hour").await;
+    assert_eq!(
+        t.gateway_sees(asked).await,
+        sorted(vec![t.api_key, t.db_url])
+    );
+    assert_eq!(t.gateway_sees(other).await, Vec::<Uuid>::new());
+    t.end_now("access_grants", grant).await;
+    assert_eq!(t.gateway_sees(asked).await, Vec::<Uuid>::new());
+}
+
+#[tokio::test]
+async fn an_agent_keeps_its_own_limits_and_end_on_a_key_it_was_given_alone() {
+    let t = Team::new(true).await;
+    let agent = t.connect("bob").await;
+    // A grant of its own that ends later than the request: useless while bob may not use the key.
+    let own = t.agent_from_request(agent, t.api_key, "5 hours").await;
+    assert_eq!(t.gateway_sees(agent).await, Vec::<Uuid>::new());
+    t.given_by_request(Some(t.api_key), Some(agent), "1 hour")
+        .await;
+    let told = t.w.gateway_told(SERVICE_TOKEN, t.org, agent).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["grant_id"], json!(own));
+    let ends = time::OffsetDateTime::parse(
+        told[0]["expires_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    assert!(ends < time::OffsetDateTime::now_utc() + time::Duration::hours(2));
+}
+
+#[tokio::test]
+async fn access_from_a_request_adds_to_what_lasts_and_takes_nothing_away_when_it_ends() {
+    let t = Team::new(true).await;
+
+    // A user: the lasting grant and the one from a request stand side by side.
+    let lasting = json!({
+        "user_id": t.bob_p, "project_id": t.project, "environment_id": t.dev_env, "secret_id": t.api_key,
+    });
+    let first = t.given_by_request(Some(t.api_key), None, "1 hour").await;
+    let given = t.give("olga", lasting).await.expect(StatusCode::CREATED);
+    assert_ne!(id(&given.body), first);
+    assert_eq!(given.body["from_request"], false);
+    let agent = t.connect("bob").await;
+    assert_eq!(t.gateway_sees(agent).await, [t.api_key]);
+    t.end_now("access_grants", first).await;
+    assert_eq!(t.gateway_sees(agent).await, [t.api_key]);
+
+    // An agent that follows its user: the end of what a request gave it does not keep the key away.
+    let own = t.agent_from_request(agent, t.api_key, "1 hour").await;
+    assert_eq!(t.gateway_sees(agent).await, [t.api_key]);
+    t.end_now("agent_grants", own).await;
+    assert_eq!(t.gateway_sees(agent).await, [t.api_key]);
+
+    // An agent identity: one entry for the key while it holds two grants, by the one that lasts.
+    let robot = t.agent_identity("robot").await;
+    let asked = t.agent_from_request(robot, t.api_key, "1 hour").await;
+    let standing =
+        t.w.as_("olga")
+            .org(t.org)
+            .post(
+                &format!("/v1/agents/{robot}/grants"),
+                json!({ "secret_id": t.api_key }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+    let by = async || {
+        let told = t.w.gateway_told(SERVICE_TOKEN, t.org, robot).await;
+        assert!(told.len() < 2, "{told:?}");
+        told.first()
+            .map(|g| g["grant_id"].as_str().unwrap().parse::<Uuid>().unwrap())
+    };
+    assert_eq!(by().await, Some(id(&standing.body)));
+    t.w.as_("olga")
+        .org(t.org)
+        .delete(&format!("/v1/agents/{robot}/grants/{}", id(&standing.body)))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    assert_eq!(by().await, Some(asked));
+    t.end_now("agent_grants", asked).await;
+    assert_eq!(by().await, None);
+}
+
+#[tokio::test]
+async fn a_request_never_leaves_access_without_an_end_or_an_agent_that_writes() {
+    let t = Team::new(true).await;
+    let agent = t.connect("bob").await;
+    let mut c = t.w.pg.admin().await;
+    for (what, columns, values) in [
+        ("no end", "request_id", "gen_random_uuid()"),
+        (
+            "an agent with no request",
+            "agent_id, expires_at",
+            "$4, now() + interval '1 hour'",
+        ),
+        (
+            "an agent that writes",
+            "agent_id, request_id, expires_at, can_write",
+            "$4, gen_random_uuid(), now() + interval '1 hour', true",
+        ),
+    ] {
+        let made = sql::query(sqlx_core::sql_str::AssertSqlSafe(format!(
+            "INSERT INTO access_grants (org_id, project_id, user_id, {columns}) \
+             SELECT $1, $2, $3, {values} WHERE $4::uuid IS NOT NULL"
+        )))
+        .bind(t.org)
+        .bind(t.project)
+        .bind(t.bob)
+        .bind(agent)
+        .execute(&mut c)
+        .await;
+        assert!(made.is_err(), "{what}");
+    }
+}

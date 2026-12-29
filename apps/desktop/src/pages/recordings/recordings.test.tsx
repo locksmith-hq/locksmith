@@ -987,12 +987,12 @@ test("a recording that went on in a new file has the time of its start, and a fo
   expect(items[1]).toHaveTextContent(clock(Date.parse("2026-12-26T10:00:00Z")));
 });
 
-test("what was not recorded is said on top", async () => {
+test("that some of it may be missing is said on top", async () => {
   recordings = [{ ...complete, id: "rec_g" }];
   bodies = { rec_g: [`${step(1, "one")}\n` + jsonl([{ t: 2e9, pid: 1, do: "gap", lost: 1200 }])] };
   render(<Page go={() => {}} />);
   expect(await screen.findByRole("group", { name: "Summary" })).toHaveTextContent(
-    "1,200 actions not recorded: they came too fast",
+    "Some actions may be missing: this computer was too busy to record everything",
   );
 });
 

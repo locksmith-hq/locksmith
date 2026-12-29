@@ -705,7 +705,7 @@ function Detail({
             {files > 0 && <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>}
             {story.lost > 0 && (
               <Fact icon={CircleAlert} tone="warning">
-                {plural(story.lost, "action")} not recorded: they came too fast
+                Some actions may be missing: this computer was too busy to record everything
               </Fact>
             )}
             {figures.places > 0 && <Fact icon={Globe}>{plural(figures.places, "site")} reached</Fact>}

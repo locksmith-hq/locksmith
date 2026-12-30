@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { ArrowRight, RotateCcw, ShieldCheck } from "lucide-react";
+import { ArrowRight, ShieldCheck } from "lucide-react";
 import { unwrap } from "@locksmith/sdk";
 import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
@@ -24,8 +24,6 @@ import { ByDay } from "./ByDay";
 import { LOOK, SecretFlow } from "./SecretFlow";
 import "./home.css";
 
-/** How long Home tells that a hook was put back, in milliseconds. */
-const NEWS = 24 * 60 * 60 * 1000;
 /** The most rows of a list; its page has them all. */
 const SHOWN = 4;
 const DURING: Record<Range, string> = { day: "today", week: "in the last 7 days", month: "in the last 30 days" };
@@ -289,7 +287,6 @@ export function Page({ go }: { go: (page: PageId) => void }) {
     [range, activity.data?.kept, activity.data?.recorded, report],
   );
   const { audited = false, steps = [], tries = [], fresh = [], before } = sums ?? {};
-  const back = (all ?? []).filter((a) => a.put_back !== null && Date.now() - a.put_back * 1000 < NEWS);
   const critical = report?.findings.filter((f) => severityOf(f.rule).name === "Critical").length;
   const lastSent = tries.find((t) => t.outcome === "sent");
   const none = nothing(audited, during);
@@ -331,19 +328,6 @@ export function Page({ go }: { go: (page: PageId) => void }) {
             : `${open.length} requests wait for your answer`}
         </Notice>
       )}
-      {back.map((a) => (
-        <Notice
-          key={a.id}
-          icon={<RotateCcw />}
-          actions={
-            <span className="text-xs text-muted-foreground">
-              <TimeStamp at={a.put_back! * 1000} />
-            </span>
-          }
-        >
-          {`The hook of ${a.name} was removed, and Locksmith put it back`}
-        </Notice>
-      ))}
       <div className="grid grid-cols-2 gap-4 min-[1160px]:grid-cols-4 [&>*]:min-w-0">
         <Stat
           label="Agents running"

@@ -44,8 +44,6 @@ pub struct View {
     pub since: Option<u64>,
     /// When it was last seen running, when it does not run now.
     pub seen: Option<u64>,
-    /// When its hook was gone and was put back.
-    pub put_back: Option<u64>,
     /// Settings that could not be changed, and why. Never holds text from the file.
     pub problem: Option<String>,
 }
@@ -56,7 +54,6 @@ pub struct View {
 struct Memory {
     /// When the hook was added; agents that started before it do not have it yet.
     hooked: Option<u64>,
-    put_back: Option<u64>,
     seen: Option<u64>,
     /// The folders it worked in when it was last seen.
     folders: Vec<String>,
@@ -151,9 +148,7 @@ impl Watch {
         let report = computer::set_up(&self.settings, f.agent, programs);
         if !had && computer::has_hook(&self.settings, f.agent) {
             let memory = self.memory.entry(id.to_owned()).or_default();
-            if memory.hooked.replace(now).is_some() {
-                memory.put_back = Some(now);
-            }
+            memory.hooked = Some(now);
         }
         self.checked.insert(id, (at, pids, report.clone()));
         report
@@ -181,7 +176,6 @@ impl Watch {
             open: f.running.len(),
             since,
             seen: memory.seen.filter(|_| since.is_none()),
-            put_back: memory.put_back,
             problem: report
                 .failed
                 .first()
@@ -357,7 +351,7 @@ pub mod tests {
         assert_eq!(v[0].protected, Protected::AfterRestart);
         assert_eq!((v[0].since, v[0].seen), (Some(50), None));
         assert_eq!(v[0].folders, ["acme-api"]);
-        assert_eq!((v[0].put_back, &v[0].problem), (None, &None));
+        assert_eq!(v[0].problem, None);
         let hook = fs::read_to_string(dir.hooks()).unwrap();
         assert!(hook.contains("data/bin/'smith hook claude-code"), "{hook}");
         // The user started it again.
@@ -366,7 +360,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_hook_that_was_removed_comes_back_and_the_user_is_told() {
+    fn a_hook_that_was_removed_comes_back() {
         let dir = Folder::new();
         dir.programs("app", "one");
         let mut watch = dir.watch();
@@ -379,13 +373,11 @@ pub mod tests {
         assert_eq!(v[0].protected, Protected::No);
         let v = watch.look(&quiet, 130, start + CHECK);
         assert_eq!(v[0].protected, Protected::Yes);
-        assert_eq!(v[0].put_back, Some(130));
         // Also when the app was not running meanwhile, and at once when an agent starts.
         fs::write(dir.hooks(), "{}").unwrap();
         let v = dir
             .watch()
             .look(&[found(CLAUDE, &[(9, "/", 199)])], 200, start);
-        assert_eq!(v[0].put_back, Some(200));
         assert_eq!(v[0].protected, Protected::AfterRestart);
         assert!(v[0].folders.is_empty());
     }
@@ -399,7 +391,7 @@ pub mod tests {
         watch.look(&[found(CLAUDE, &[])], 100, start);
         fs::write(dir.hooks(), "{}").unwrap();
         let v = watch.look(&[found(CLAUDE, &[(9, "/x", 101)])], 102, start);
-        assert_eq!(v[0].put_back, Some(102));
+        assert_eq!(v[0].protected, Protected::AfterRestart);
     }
 
     #[test]

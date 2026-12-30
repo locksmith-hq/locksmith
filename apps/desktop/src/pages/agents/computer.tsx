@@ -22,8 +22,6 @@ export interface Agent {
   /** Since when it runs; null when it does not. Times are seconds since 1970. */
   since: number | null;
   seen: number | null;
-  /** When its hook was gone and was put back. */
-  put_back: number | null;
   /** Settings Locksmith could not change, and why. */
   problem: string | null;
 }

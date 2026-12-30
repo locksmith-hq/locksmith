@@ -10,7 +10,6 @@ const agent = (id: string, name: string, rest: Partial<Agent>): Agent => ({
   open: 1,
   since: null,
   seen: null,
-  put_back: null,
   problem: null,
   ...rest,
 });
@@ -18,7 +17,7 @@ const agent = (id: string, name: string, rest: Partial<Agent>): Agent => ({
 export default {
   "plugin:agents|agents": () => [
     agent("claude-code", "Claude Code", { folders: ["acme-api", "acme-web"], since: ago(42) }),
-    agent("cursor", "Cursor", { since: ago(95), open: 2, put_back: ago(30) }),
+    agent("cursor", "Cursor", { since: ago(95), open: 2 }),
     agent("codex", "Codex", { folders: ["billing"], since: ago(28) }),
     agent("gemini-cli", "Gemini CLI", { folders: ["acme-ml"], seen: ago(1100) }),
     agent("kiro", "Kiro", { protected: "unconfirmed" }),

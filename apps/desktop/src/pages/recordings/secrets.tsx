@@ -1,7 +1,7 @@
 // What happened with secrets in a recording, above everything else. First what the user has to do something about, one row
 // for each secret by its name: what was sent out, and what is still in its file. The rest is one line for each kind, the
 // worst first, which opens. The recording says only how a file was then, so each also says how it is now.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@locksmith-hq/ui/button";
 import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
@@ -487,8 +487,12 @@ function Told({
   const tries = did.flatMap((h) => h.tries.map((t) => ({ ...t, h }))).sort((x, y) => y.at - x.at);
   // Only an opened line draws this, so opening it reads back until it is found, or until nothing is left.
   const none = !tries.length;
+  // A read that failed before this was opened says nothing about the next one.
+  const tried = useRef(false);
   useEffect(() => {
-    if (none && older && !older.loading && !older.failed) older.load();
+    if (!none || !older || older.loading || (older.failed && tried.current)) return;
+    tried.current = true;
+    older.load();
   }, [none, older]);
   const shown = path && home(path);
   const name = shown ? nameOf(shown) : "";

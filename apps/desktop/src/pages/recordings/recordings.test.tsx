@@ -1493,6 +1493,19 @@ test("opening a secret loads what happened to it, however far back it is", async
   expect(within(box).getByRole("list", { name: "Commands" })).toHaveTextContent(/\d:\d\d:\d\d/);
 });
 
+test("a read that failed before a secret was opened does not keep its details away", async () => {
+  recordings = [{ ...complete, id: "rec_b", secret_blocks: ["/p/.env"] }];
+  bodies = { rec_b: [jsonl([started, blocked(1e9, "/p/.env")]), step(2, "two", long)] };
+  await show();
+  const box = await screen.findByRole("region", { name: "Secrets" });
+  pageFails = true;
+  await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+  expect(await screen.findByText("the server is busy")).toBeInTheDocument();
+  pageFails = false;
+  await userEvent.click(within(box).getByRole("button", { name: /^1 secret blocked/ }));
+  expect(await within(box).findByText("The agent itself")).toBeInTheDocument();
+});
+
 test("a secret whose details cannot be loaded says so, and one the recording does not tell of ends", async () => {
   recordings = [{ ...complete, id: "rec_b", secret_blocks: ["/p/.env"] }];
   bodies = { rec_b: [jsonl([started]), step(2, "two", long), step(3, "three", long)] };

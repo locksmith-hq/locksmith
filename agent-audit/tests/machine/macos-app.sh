@@ -100,7 +100,8 @@ files = {"real", "adhoc", "other", "open", "named", "swapped", "changed", "libra
 print("read:", sorted(read & files), "marked:", sorted(marked), "the app:", sorted(ours))
 wrong = []
 if "real" in marked or "real" not in read or ours != {"real"}: wrong.append("the app is not known")
-# macOS does not start the changed one, and keeps the library out. If it ever does, it must be marked.
+# macOS does not start the changed one, and keeps the library out unless System Integrity Protection is off, as it is on
+# the Macs of GitHub. What gets in must be marked.
 for n in sorted(files - {"real", "with-library"}):
     if n in read and n not in marked: wrong.append(f"{n} passes for the app")
 for n in ["adhoc", "other", "open", "named", "swapped"]:

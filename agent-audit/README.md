@@ -262,7 +262,9 @@ admins get an alert; the recorder calls once a day also when no agent works.
 - The Locksmith app looks for keys left in files. When an agent installed it, those reads are not reported and one line says
   that it was the app. macOS only, where the system tells what code runs: it must run hardened, and be signed with the
   certificate whose fingerprint (`LOCKSMITH_APP_CERTIFICATE`, SHA-1) the recorder was built with. Built without one, it knows
-  no app. What the app sends is looked at like that of any other program.
+  no app. An app started with a library to load (`DYLD_...`) is not known as the app. With System Integrity Protection off a
+  debugger could still get into it, so there the line is no proof. What the app sends is looked at like that of any other
+  program.
 - What Locksmith's own hook (`smith hook`) refuses is marked as blocked on every system. The hook writes it to `blocked.jsonl`
   beside the tool calls: names only, and the agent could write there too, so it is a note and no proof.
 - Session files were tried of the five agents in `tests/real-agents`. That of Cursor is read after samples of it, without the

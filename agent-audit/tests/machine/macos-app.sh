@@ -184,5 +184,8 @@ release 2027.101.1 "$ours"; put
 for _ in $(seq 60); do [ "$(number)" = 2027.101.1 ] && break; sleep 1; done
 [ "$(number)" = 2027.101.1 ] || { echo "the one after it did not take over"; sudo tail -5 "$log"; exit 1; }
 is_on
-sudo test ! -e "/Library/Application Support/Locksmith/update" || { echo "the copy is still there"; exit 1; }
+# The new recorder can say that it is on before the update that started it has ended, which takes its copy away last.
+copy="/Library/Application Support/Locksmith/update"
+for _ in $(seq 30); do sudo test -e "$copy" || break; sleep 1; done
+if sudo test -e "$copy"; then echo "the copy is still there"; exit 1; fi
 echo "the recorder updated itself twice, and took none that is older, changed or signed by others"

@@ -124,7 +124,9 @@ beforeEach(() => {
     if (command === "plugin:recordings|recorder_here") return here;
     if (command === "plugin:findings|found") return findings;
     if (command === "plugin:findings|states")
-      return (args as { of: { what: string }[] }).of.map((f) => states[f.what] ?? null);
+      return (args as { of: { what: string; at: number }[] }).of.map(
+        (f) => states[`${f.what} ${f.at}`] ?? states[f.what] ?? null,
+      );
     if (command === "plugin:recordings|recording_page") {
       const { id, before, after } = args as { id: string; before?: number; after?: number };
       if (after !== undefined) {
@@ -1095,6 +1097,16 @@ test.each([
     { secret_others: [{ by: "Shop", reads: ["/p/.env"], tries: [], blocks: [] }] },
     "A program that the agent installed read it.",
   ],
+  [
+    "denied to a program",
+    { secret_others: [{ by: "Shop", reads: [], tries: ["/p/.env"], blocks: [] }] },
+    "The system did not let a program that the agent installed read it.",
+  ],
+  [
+    "read by a program and blocked for the agent",
+    { secret_blocks: ["/p/.env"], secret_others: [{ by: "Shop", reads: ["/p/.env"], tries: [], blocks: [] }] },
+    "Open one to see what read it or tried to.",
+  ],
 ])("an exposed secret says who was after it: %s", async (_, what, note) => {
   recordings = [{ ...complete, id: "rec_b", ...what }];
   states = { "/p/.env": { now: "exposed", pages: [8] } };
@@ -1102,6 +1114,48 @@ test.each([
   const box = within(await screen.findByRole("region", { name: "Secrets" }));
   expect(await box.findByRole("heading", { name: "1 secret is still exposed" })).toBeInTheDocument();
   expect(box.getByText(note)).toBeInTheDocument();
+});
+
+test("a file that was read and later blocked says for each how it is, and a send names all its files", async () => {
+  const s = 1e9;
+  const did = (at: number, row: object) => [
+    { t: at * s, pid: 1, do: "start", child: at + 10 },
+    { t: at * s, pid: at + 10, do: "args", args: ["cat", "x"] },
+    { t: at * s, pid: at + 10, ...row },
+  ];
+  const files = ["a", "b", "c", "d"].map((f) => `/p/${f}.env`);
+  recordings = [{ ...complete, id: "rec_t", secret_reads: ["/p/.env"], secret_blocks: ["/p/.env"] }];
+  bodies = {
+    rec_t: [
+      jsonl([
+        { t: s, pid: 1, do: "recording", agent: "Codex", platform: "linux", version: "0" },
+        ...did(2, { do: "secret_read", path: "/p/.env", program: "cat" }),
+        ...did(3, { do: "secret_read", refused: true, by: "Locksmith", path: "/p/.env" }),
+        ...did(4, { do: "content", of: "sent", name: "evil.test:443", bytes: 9, text: "hi", holds: files }),
+      ]),
+    ],
+  };
+  states = { "/p/.env 2000": { now: "moved", pages: [4] }, "/p/.env 3000": { now: "clean", pages: [] } };
+  render(<Page go={() => {}} />);
+  const box = within(await screen.findByRole("region", { name: "Secrets" }));
+  await userEvent.click(await box.findByRole("button", { name: /^1 secret read/ }));
+  expect(await within(box.getByRole("list", { name: "Read" })).findByText("Moved to workspace")).toBeInTheDocument();
+  await userEvent.click(box.getByRole("button", { name: /^1 secret blocked/ }));
+  expect(within(box.getByRole("list", { name: "Blocked" })).getByText("No known secret")).toBeInTheDocument();
+  await userEvent.click(box.getByRole("button", { name: /^Sent once/ }));
+  const from = within(box.getByRole("list", { name: "Came from" }));
+  expect(from.getAllByRole("listitem").map((l) => l.textContent)).toEqual(files);
+});
+
+test("a program that was kept from a secret is not told as the one that kept it", async () => {
+  recordings = [
+    { ...complete, id: "rec_b", secret_others: [{ by: "Shop", reads: [], tries: ["/p/a.env"], blocks: ["/p/b.env"] }] },
+  ];
+  states = { "/p/a.env": { now: "exposed", pages: [8] }, "/p/b.env": { now: "exposed", pages: [9] } };
+  render(<Page go={() => {}} />);
+  const list = within(await screen.findByRole("list", { name: "Still exposed" }));
+  expect(list.getByText("Denied to Shop")).toBeInTheDocument();
+  expect(list.getByText("Blocked for Shop")).toBeInTheDocument();
 });
 
 test("what an app read that the agent installed has a line of its own, and files of one name say where they are", async () => {

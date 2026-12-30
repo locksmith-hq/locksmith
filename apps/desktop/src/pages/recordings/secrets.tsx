@@ -112,6 +112,7 @@ export function happenedIn(all: Partial<Record<Secret, string[]>>, steps: Step[]
     .sort((x, y) => KINDS.indexOf(x.kind) - KINDS.indexOf(y.kind) || (y.tries[0]?.at ?? 0) - (x.tries[0]?.at ?? 0));
 }
 
+const idOf = ({ kind, by, what }: Happened) => JSON.stringify([kind, by, what]);
 const isFile = (what: string) => what.startsWith("/");
 /** Lines drawn before a button: of the secrets to fix, of the others of one kind, and of one secret. */
 const FIX = 3;
@@ -135,14 +136,20 @@ const folderOf = (path: string) => {
 const titleOf = ({ kind, what, from }: Happened) =>
   kind === "sent" && from.length ? `${names(from.map(nameOf))} to ${what}` : isFile(what) ? nameOf(what) : what;
 
-const DID: Record<Secret, string> = { sent: "sent", read: "read", denied: "denied", blocked: "blocked" };
+/** What happened, and before the name of a program that was after it. */
+const DID: Record<Secret, [string, string]> = {
+  sent: ["sent", "sent by"],
+  read: ["read", "read by"],
+  denied: ["denied", "denied to"],
+  blocked: ["blocked", "blocked for"],
+};
 /** "Read 7 times, blocked once". With more to load, what is loaded is the least it can be. */
 function didText(did: Happened[], more: boolean): string {
   const text = did
     .map(({ kind, by, tries }) => {
       const n = tries.reduce((sum, t) => sum + t.times, 0);
       const times = n > 1 ? ` ${n}${more ? "+" : ""} times` : n === 1 && !more ? " once" : "";
-      return `${DID[kind]}${by ? ` by ${by}` : ""}${times}`;
+      return `${by ? `${DID[kind][1]} ${by}` : DID[kind][0]}${times}`;
     })
     .join(", ");
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -158,17 +165,23 @@ export function Secrets({
   began: number;
 } & Shared) {
   const of = all.map((h) => ({ what: h.what, at: Math.round(h.tries[0]?.at ?? began) }));
+  const ids = all.map(idOf);
   // Without it the list is still right about what happened.
-  const key = JSON.stringify(of);
+  const key = JSON.stringify([of, ids]);
   const { data, again } = useRead(async () => {
     const now = of.length ? await call<(FileState | null)[]>("plugin:findings|states", { of }) : [];
-    return new Map(of.map(({ what }, i) => [what, now[i]]));
+    // A file may be here twice, read and later blocked, and how it is now is asked from each time on.
+    return new Map(ids.map((id, i) => [id, now[i]]));
   }, []);
   useEffect(again, [key, again]);
   useEffect(() => on("findings", again), [again]);
   // What was known of a file stays until the newer answer is there, so that no row jumps while the agent works.
   const known = useMemo(
-    () => all.map((h): Known => ({ h, now: data?.get(h.what)?.now, pages: data?.get(h.what)?.pages ?? [] })),
+    () =>
+      all.map((h): Known => {
+        const is = data?.get(idOf(h));
+        return { h, now: is?.now, pages: is?.pages ?? [] };
+      }),
     [all, data],
   );
   if (!all.length) return null;
@@ -243,6 +256,7 @@ function SecretRow({
   name,
   at,
   did,
+  from = [],
   fix,
   home,
   older,
@@ -252,6 +266,8 @@ function SecretRow({
   name: string;
   at: string;
   did: Happened[];
+  /** All the files it came from, when the name has only some. */
+  from?: string[];
   fix?: () => void;
 } & Omit<Shared, "go">) {
   const [open, setOpen] = useState(false);
@@ -296,6 +312,18 @@ function SecretRow({
         <CollapsibleContent forceMount>
           <Unfolds open={open}>
             <div className="pt-2.5 pl-[3.125rem] @max-[480px]:pl-0">
+              {from.length > 0 && (
+                <ul
+                  className="m-0 mb-2.5 grid list-none gap-1 p-0 text-xs leading-5 text-foreground"
+                  aria-label="Came from"
+                >
+                  {from.map((path) => (
+                    <li key={path} className="wrap-anywhere">
+                      {path}
+                    </li>
+                  ))}
+                </ul>
+              )}
               <Commands did={did} home={home} older={older} />
             </div>
           </Unfolds>
@@ -322,6 +350,7 @@ function Sent({ sent, home, older }: { sent: Happened[] } & Shared) {
           name={h.from.length ? names(h.from.map(home)) : "A secret"}
           at={`to ${h.what}`}
           did={[h]}
+          from={h.from.length > 3 ? h.from.map(home) : []}
           home={home}
           older={older}
         />
@@ -375,13 +404,19 @@ function Exposed({ exposed, all, home, go, older }: { exposed: Known[]; all: Hap
   const did = (kind: Secret, own = true) => exposed.some((k) => k.h.kind === kind && !k.h.by === own);
   const read = new Set(all.filter((h) => h.kind === "read" && !h.by && isFile(h.what)).map((h) => h.what)).size;
   const it = count === 1 ? "it" : "them";
+  const { kind, by } = exposed[0]!.h;
+  const whom = by ? "a program that the agent installed" : "the agent";
+  // One sentence for all of them only when the same happened to all.
+  const same = exposed.every((k) => k.h.kind === kind && !k.h.by === !by);
   const note = did("read")
     ? `The agent read ${plural(read, "file")} that can hold secrets.`
-    : did("read", false)
-      ? `A program that the agent installed read ${it}.`
-      : did("denied") || did("denied", false)
-        ? `The system did not let the agent read ${it}.`
-        : `Locksmith kept ${it} from the agent.`;
+    : !same
+      ? "Open one to see what read it or tried to."
+      : kind === "read"
+        ? `A program that the agent installed read ${it}.`
+        : kind === "denied"
+          ? `The system did not let ${whom} read ${it}.`
+          : `Locksmith kept ${it} from ${whom}.`;
   return (
     <ToFix
       title={`${plural(count, "secret")} ${count === 1 ? "is" : "are"} still exposed`}

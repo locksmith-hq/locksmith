@@ -123,7 +123,7 @@ struct Open {
     /// What each process that runs is part of, when that is a program the agent did not start.
     picked_up: BTreeMap<u32, Act>,
     /// The programs that are the Locksmith app itself. What they start is not.
-    ours: HashSet<u32>,
+    ours: BTreeMap<u32, String>,
     /// The tool call each program was started for. What a program starts has it from there, and is not told again.
     calls: HashMap<u32, String>,
     /// The secrets that were told of, and whether that was a refusal.
@@ -524,7 +524,7 @@ impl Sink {
                         contents,
                         programs: HashMap::new(),
                         picked_up: BTreeMap::new(),
-                        ours: HashSet::new(),
+                        ours: BTreeMap::new(),
                         calls: HashMap::new(),
                         secrets: HashSet::new(),
                         asked: vec![],
@@ -611,16 +611,13 @@ impl Sink {
             Act::Saved { path, .. } if is_calls(path) => Some(path.clone()),
             _ => None,
         };
-        // What the app reads is nobody's secret here, and not one to look for elsewhere.
+        // What the app reads is not told, but its secrets are taken out of the recording and looked for in what is sent.
         let ours = self
             .open
             .get(&root)
-            .is_some_and(|o| o.ours.contains(&row.pid));
-        let held = if ours && matches!(row.act, Act::Read { .. }) {
-            None
-        } else {
-            self.held(root, row.pid, row.t, &row.act)
-        };
+            .is_some_and(|o| o.ours.contains_key(&row.pid));
+        let quiet = ours && matches!(row.act, Act::Read { .. });
+        let held = self.held(root, row.pid, row.t, &row.act).filter(|_| !quiet);
         let (t, pid, ppid, linked) = (row.t, row.pid, row.ppid, row.linked);
         let secret = self.secret(root, &mut row);
         self.put(root, row);
@@ -892,7 +889,7 @@ impl Sink {
                 // Of this very start: a number is used again, and a program can turn into another one.
                 let code = self.origins.get(&(row.pid, row.t))?.app.as_ref()?;
                 if (self.app)(path, code) {
-                    o.ours.insert(row.pid);
+                    o.ours.insert(row.pid, path.clone());
                     let act = Act::Ours { path: path.clone() };
                     return Some(Row { act, ..row.clone() });
                 }
@@ -925,7 +922,7 @@ impl Sink {
                 }
             }
             // It looks for keys left in files, and shows them to the user.
-            Act::Read { .. } if o.ours.contains(&row.pid) => {}
+            Act::Read { .. } if o.ours.contains_key(&row.pid) => {}
             Act::Read { path } if is_secret(path, o.contents.found_in(path)) => {
                 o.asked.retain(|a| a.path != *path);
                 let program = o.programs.get(&row.pid);
@@ -1478,6 +1475,22 @@ impl Sink {
                     (o.logs, o.models),
                     o.ours,
                 ) = known;
+                let ours: Vec<_> = (o.ours.iter())
+                    .map(|(pid, path)| (*pid, path.clone(), o.picked_up.contains_key(pid)))
+                    .collect();
+                for (pid, path, linked) in ours {
+                    let act = Act::Ours { path };
+                    self.put(
+                        root,
+                        Row {
+                            t: since,
+                            pid,
+                            ppid: 0,
+                            linked,
+                            act,
+                        },
+                    );
+                }
             }
             // The new one says what the agent is in the middle of.
             for (pid, (_, session)) in sessions {
@@ -3080,6 +3093,10 @@ mod tests {
         let env = real.join(".env").to_string_lossy().into_owned();
         // gitleaks:allow (made up)
         std::fs::write(&env, "PASSWORD=correct-horse-battery").unwrap();
+        let other = real.join("b/.env").to_string_lossy().into_owned();
+        std::fs::create_dir(real.join("b")).unwrap();
+        // gitleaks:allow (made up)
+        std::fs::write(&other, "PASSWORD=purple-monkey-dishwasher").unwrap();
         let mut s = Sink::new(
             real,
             Keep {
@@ -3089,6 +3106,16 @@ mod tests {
         );
         s.begin(5, "x", 1);
         s.row(5, did(2, 5, Act::Read { path: env }));
+        // Our own app is still it, and what only it read is known too.
+        s.app = Box::new(|_, _| true);
+        let from = Origin {
+            app: Some("ours".into()),
+            ..Origin::default()
+        };
+        s.began(2, 40, from);
+        let path = "/Locksmith.app/locksmith-desktop".into();
+        s.row(5, did(2, 40, Act::Program { path }));
+        s.row(5, did(2, 40, Act::Read { path: other }));
         // A program that the agent installed, one that it started, and one that is gone.
         for pid in [20, 30] {
             let act = Act::PickedUp {
@@ -3109,13 +3136,14 @@ mod tests {
         s.handled = 4;
         s.flush().unwrap();
         assert_eq!(s.done.len(), 1);
-        let args = vec!["x".into(), "correct-horse-battery".into()];
+        let args = ["x", "correct-horse-battery", "purple-monkey-dishwasher"];
+        let args = args.map(Into::into).to_vec();
         s.row(5, did(4, 5, Act::Args { args }));
         s.end(5, 0);
         s.close().unwrap();
         let text = std::fs::read_to_string(&s.done[1].0).unwrap();
         assert!(
-            text.contains("[REDACTED]") && !text.contains("horse"),
+            text.contains("[REDACTED]") && !text.contains("horse") && !text.contains("monkey"),
             "{text}"
         );
         let rows = load(&s.done[1].0).unwrap().rows;
@@ -3126,6 +3154,12 @@ mod tests {
             picked_up.map(|r| (r.t, r.pid)).collect::<Vec<_>>(),
             [(4, 20), (4, 21)]
         );
+        let ours = |r: &&Row| matches!(r.act, Act::Ours { .. });
+        let ours = rows.iter().filter(ours).map(|r| (r.t, r.pid, r.linked));
+        assert_eq!(ours.collect::<Vec<_>>(), [(4, 40, false)]);
+        // Its own read is not told.
+        let first = std::fs::read_to_string(&s.done[0].0).unwrap();
+        assert_eq!(first.matches("\"content\"").count(), 1, "the agent's");
         assert_eq!(load(&s.done[0].0).unwrap().check, Check::Whole);
     }
 

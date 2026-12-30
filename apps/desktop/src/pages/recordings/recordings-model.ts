@@ -739,6 +739,8 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
         // Its command line comes next, unless the agent did not start it. A shell can turn into it, which is not it.
         if (was && !was.inherited && was.command.t === r.t / 1e9) was.command.ours = true;
         ours.set(r.pid, r.t);
+        // A recording that goes on from another says it of a program that already ran.
+        if (!was) begin(r, str(r.path), { ours: true });
         break;
       }
       case "end": {

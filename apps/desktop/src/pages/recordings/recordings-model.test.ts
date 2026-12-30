@@ -535,7 +535,23 @@ test("our own app's search for keys is one line, with no secret read", () => {
     at(2, row(8, "args", { args: [app] })),
     read,
   ]);
-  for (const s of [opened, started]) {
+  const goesOn = tell([at(1, agent()), at(2, row(8, "ours", { path: app })), read]);
+  const shell = tell([
+    at(1, agent()),
+    at(1, row(1, "start", { child: 7 })),
+    at(1.5, row(7, "args", { args: ["bash", "-c", `${app} &`] })),
+    at(1.5, row(7, "start", { child: 8 })),
+    at(2, row(8, "program", { path: app })),
+    at(2, row(8, "ours", { path: app })),
+    at(2, row(8, "args", { args: [app] })),
+    read,
+  ]);
+  expect(stepsOf(shell).map((x) => [x.verb, x.effects.length])).toEqual([
+    ["Started", 0],
+    ["Ran", 0],
+    ["Locksmith", 0],
+  ]);
+  for (const s of [opened, started, goesOn]) {
     const lines = stepsOf(s).map((x) => `${x.verb} ${x.what}`);
     expect(lines).toEqual(["Started Codex", "Locksmith looked for keys left in files on this computer"]);
     expect(s.commands.flatMap((c) => c.deeds).some((d) => d.secret)).toBe(false);

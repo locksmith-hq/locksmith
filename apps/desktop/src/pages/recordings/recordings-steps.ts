@@ -211,7 +211,7 @@ function newStepsOf(s: Story): Step[] {
       own.push(c);
       continue;
     }
-    const above = c.through ? undefined : because(c).find((p) => under.has(p));
+    const above = c.through || c.ours ? undefined : because(c).find((p) => under.has(p));
     if (above) {
       const step = under.get(above)!;
       step.commands.push(c);
@@ -244,7 +244,9 @@ function newStepsOf(s: Story): Step[] {
     }
   }
   for (const step of kept) {
-    const deeds = step.commands.flatMap((c) => c.deeds).filter((d) => !d.own);
+    // Our own app reads many files to look for keys, which its line says.
+    const said = (c: Command) => (c.ours ? c.deeds.filter((d) => d.kind !== "read") : c.deeds);
+    const deeds = step.commands.flatMap(said).filter((d) => !d.own);
     step.effects = effectsOf(deeds, step.kind === "run" ? "" : step.what);
   }
   const agent = own.find((c) => c.agent) ?? own[0];

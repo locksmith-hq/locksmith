@@ -779,7 +779,18 @@ impl Story {
             .filter(|r| matches!(r.act, Act::Lookup { .. }))
             .map(|r| r.pid)
             .collect();
+        // The Locksmith app looks for keys left in files, and shows what it finds itself.
+        let mut ours = HashSet::new();
         for r in &self.rows {
+            match &r.act {
+                Act::Ours { .. } => drop(ours.insert(r.pid)),
+                Act::Start { child } => drop(ours.remove(child)),
+                Act::Program { .. } | Act::PickedUp { .. } | Act::End { .. } => {
+                    ours.remove(&r.pid);
+                }
+                Act::Read { .. } if ours.contains(&r.pid) => continue,
+                _ => {}
+            }
             if matches!(&r.act, Act::Connect { to, .. } | Act::Send { to, .. } if to.ends_with(":53"))
                 && asked_names.contains(&r.pid)
             {
@@ -1276,6 +1287,25 @@ mod tests {
             ]
         );
         assert!(f.iter().all(|f| f.by == "python3 helper.py"));
+    }
+
+    #[test]
+    fn what_our_own_app_reads_is_not_worth_a_look() {
+        let read = |n: &str| Act::Read {
+            path: format!("/h/{n}/.env"),
+        };
+        let st = Story::new(vec![
+            r(1, 10, args("codex")),
+            r(2, 12, Act::Program { path: s("/app") }),
+            r(2, 12, Act::Ours { path: s("/app") }),
+            r(3, 12, read("app")),
+            r(4, 13, read("agent")),
+            r(5, 12, Act::Program { path: s("/sh") }),
+            r(6, 12, read("later")),
+        ]);
+        let f = st.findings("/h", "/p");
+        let found: Vec<_> = f.iter().map(|f| f.object.as_str()).collect();
+        assert_eq!(found, ["/h/agent/.env", "/h/later/.env"]);
     }
 
     #[test]

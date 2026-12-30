@@ -255,7 +255,7 @@ admins get an alert; the recorder calls once a day also when no agent works.
   (`ssh` with a key, `npm` with `.npmrc`, an agent with its own) are not marked for reading it; the read itself is recorded.
 - A read that was refused is seen on Linux, in both ways of watching. On macOS and Windows only when the agent has hooks and
   asked for the file by name in a tool call.
-- The Locksmith app looks for keys left in files. When an agent installed it, those reads are not marked and one line says
+- The Locksmith app looks for keys left in files. When an agent installed it, those reads are not reported and one line says
   that it was the app. macOS only, where the system tells what code runs: it must run hardened, and be signed with the
   certificate whose fingerprint (`LOCKSMITH_APP_CERTIFICATE`, SHA-1) the recorder was built with. Built without one, it knows
   no app. What the app sends is looked at like that of any other program.

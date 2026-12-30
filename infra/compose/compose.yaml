@@ -29,7 +29,7 @@ services:
       retries: 20
 
   lgtm:
-    image: grafana/otel-lgtm:0.41.1
+    image: grafana/otel-lgtm:0.44.0
     # The Critical flows dashboard, provisioned into the bundled Grafana.
     volumes:
       - ../observability/dashboards/provisioning.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/locksmith.yaml:ro

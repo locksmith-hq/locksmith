@@ -9,3 +9,5 @@
 /* And the paid pages a cloud build copies into console/paid: that folder is git-ignored, which Tailwind skips unless
    it is named here, so classes written only there would otherwise never be generated. */
 @source "./console/paid";
+/* Its recordings pages share this with the desktop app. */
+@source "../../desktop/src/pages/recordings/recordings-sites.tsx";

@@ -68,6 +68,10 @@ written (what was blocked is written too), never what. The part passes that on a
 once in two seconds and only while a window can be seen. The list is read again, and an open recording gets only the lines after those it has (`readNew`). What the user looks at does not move.
 A recorder from before `follow` says no: then the page reads again when the window comes to the front.
 
+**A recording is called what the agent calls the conversation** (the recorder's `title` rows; its README has where each agent
+keeps that), and like its project when there is no name. The agent is told by its icon, and in words only to a screen
+reader or when it has no icon of its own. "Sites reached" names the sites in a tooltip (`recordings-sites.tsx`).
+
 **Findings count what agents did with each file** (`findings/Counts.tsx`): "Agent reads" and "Sent out", from what the
 recorder here kept in the last 30 days. A count is the
 least it can be: the same read or destination in one recording counts once in 15 minutes, and a read once for each process.
@@ -80,7 +84,9 @@ the one under the list to older recordings. A conversation that was taken up aga
 steps of one kind that follow each other together ("Edited 3 files"); a click opens them. A secret that was sent always
 stands alone. An opened recording starts with its secrets (`secrets.tsx`): first what was sent out and every secret that
 is still in its file, by its name and with a button to its finding, then one line for each kind of the rest: read, denied
-by the system, blocked by Locksmith. No secret value is shown: the recorder removes it before a line is written.
+by the system, blocked by Locksmith. A copy of a secret that was read from a temporary file has its own line. The scan
+of the computer never sees such a file, so it is no finding. No secret value is shown: the recorder removes it before a
+line is written.
 The `recordings-*.ts` files know nothing of the app, so another page that shows recordings can use them.
 
 **Agent Audit is turned on here.** `this-computer.tsx` says what recording still needs, with the one step that is left, and

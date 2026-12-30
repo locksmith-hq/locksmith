@@ -5,7 +5,7 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockApp, tell } from "../../app-mock";
 import { OfAgent, Page, recorded, useCount } from ".";
-import { clock } from "../../lib/clock";
+import { clock, shortClock } from "../../lib/clock";
 import type { Others } from "./recordings-state";
 import { isMore, readNew, readOn as goOn, type Part } from "./recordings-conversations";
 import { withOlder } from "./recordings-model";
@@ -57,7 +57,14 @@ const running = { ...complete, id: "rec_4", ended: false };
 
 let features: string[];
 let recordings: Array<
-  typeof complete & { secret_others?: Others[]; calls?: number; open?: boolean; working?: boolean }
+  typeof complete & {
+    secret_others?: Others[];
+    calls?: number;
+    open?: boolean;
+    working?: boolean;
+    title?: string | null;
+    site_names?: string[];
+  }
 >;
 /** Each recording's body, split into the pages the server would send; the default is one page. */
 let bodies: Record<string, string[]>;
@@ -217,7 +224,7 @@ test("each recording has the project's name, its agent, when it began and how lo
   render(<Page go={() => {}} />);
   const items = await cards();
   expect(items).toHaveLength(5);
-  for (const words of ["invoices", "Codex, 35m 12s", ":00:00 AM"]) expect(items[0]).toHaveTextContent(words);
+  for (const words of ["invoices", "Codex, 35m 12s", ":00 AM"]) expect(items[0]).toHaveTextContent(words);
   // One without a folder goes by its agent.
   expect(items[1]).toHaveTextContent("Claude Code");
   expect(items[1]).toHaveTextContent("Tampered");
@@ -1332,7 +1339,7 @@ test("a recording that went on in a new file has the time of its start, and a fo
   expect(items[1]).toHaveTextContent("Codex");
   expect(items[1]).toHaveTextContent("3h 30m");
   expect(items[1]).not.toHaveTextContent("spare");
-  expect(items[1]).toHaveTextContent(clock(Date.parse("2026-12-26T10:00:00Z")));
+  expect(items[1]).toHaveTextContent(shortClock(Date.parse("2026-12-26T10:00:00Z")));
 });
 
 test("that some of it may be missing is said on top", async () => {
@@ -1605,4 +1612,81 @@ test("Home gets what was recorded, with the agents by the names the app has for 
   expect((await recorded())!.map((r) => r.agent)).toEqual(["GitHub Copilot", "Codex"]);
   all = null; // nothing records here
   expect(await recorded()).toBeNull();
+});
+
+test("a recording is called what the agent calls the conversation, and the agent is told by its icon", async () => {
+  const talk = { body: "c1", count: 1 };
+  recordings = [
+    { ...complete, title: "Fix the invoice totals", conversation: talk },
+    {
+      ...complete,
+      id: "rec_0",
+      name: "b.jsonl",
+      conversation: talk,
+      began_at: "2026-12-26T09:00:00Z",
+      last_at: "2026-12-26T09:10:00Z",
+    },
+    { ...complete, id: "rec_5", folder: "/home/dana/site", title: null },
+    { ...complete, id: "rec_6", folder: "/home/dana/tool", agent: "Homemade" },
+  ];
+  render(<Page go={() => {}} />);
+  expect(await screen.findByRole("heading", { name: "Fix the invoice totals" })).toBeInTheDocument();
+  const cards = screen.getAllByRole("listitem").map((l) => within(l).queryByRole("button")!);
+  expect(cards[0]).toHaveTextContent(/^Fix the invoice totals.*Codex, invoices, /);
+  expect(cards[1]).toHaveTextContent(/^site.*Codex, /);
+  // Read aloud, and not seen where the icon says it.
+  expect(within(cards[1]!).getByText(/^Codex/)).toHaveClass("sr-only");
+  expect(within(cards[2]!).getByText(/^Homemade/)).not.toHaveClass("sr-only");
+});
+
+test("the sites reached are named in a tooltip, with the keyboard too", async () => {
+  const to = (host: string, t = 7) => ({ t: t * 1e6, pid: 5, do: "connect", to: "192.0.2.1:443", host });
+  bodies.rec_1 = [`${body}\n${jsonl([to("a.test"), to("b.test"), to("b.test", 8)])}`];
+  render(<Page go={() => {}} />);
+  const summary = within(await screen.findByRole("group", { name: "Summary" }));
+  const sites = summary.getByRole("button", { name: /sites reached/ });
+  act(() => sites.focus());
+  const tip = await screen.findByRole("tooltip");
+  expect(tip).toHaveTextContent(/b\.testa\.test/);
+  const list = document.querySelector("[data-slot=tooltip-content] > span")!;
+  const scrollBy = vi.fn();
+  list.scrollBy = scrollBy;
+  await userEvent.keyboard("{ArrowDown}{ArrowUp}x");
+  expect(scrollBy.mock.calls).toEqual([[{ top: 44 }], [{ top: -44 }]]);
+  // A press does not shut it.
+  await userEvent.click(sites);
+  expect(screen.getByRole("tooltip")).toBeInTheDocument();
+});
+
+test("sites further back than what is loaded come from the list, and those it does not name are counted", async () => {
+  recordings = [{ ...complete, sites: 5, site_names: ["far.test", "near.test"] }];
+  bodies.rec_1 = [begin, ...Array.from({ length: 3 }, () => body)];
+  olderFails = false;
+  pageFails = true;
+  render(<Page go={() => {}} />);
+  const summary = within(await screen.findByRole("group", { name: "Summary" }));
+  act(() => summary.getByRole("button", { name: "5 sites reached" }).focus());
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("far.testnear.testand 3 more");
+});
+
+test("a secret read from a temporary file is told, also when the file is gone, and leads to no finding", async () => {
+  const tmp = "/tmp/tmp.k3Jx81";
+  recordings = [{ ...complete, secret_reads: [tmp, "/tmp/tmp.b"] }];
+  const read = { pid: 5, do: "secret_read", program: "grep", temporary: true };
+  bodies.rec_1 = [
+    jsonl([
+      { t: 1_000_000, pid: 1, do: "start", child: 5 },
+      { t: 1_000_000, pid: 5, do: "args", args: ["grep", "KEY", tmp] },
+      { t: 2_000_000, ...read, path: tmp },
+      { t: 2_000_000, ...read, path: "/tmp/tmp.b" },
+      { t: 3_000_000, pid: 5, do: "delete", path: tmp },
+    ]),
+  ];
+  render(<Page go={() => {}} />);
+  const box = within(await screen.findByRole("region", { name: "Secrets" }));
+  await userEvent.click(box.getByRole("button", { name: /^2 temporary files with secrets read/ }));
+  const rows = within(box.getByRole("list", { name: "Temporary files: Read" }));
+  expect(rows.getByRole("button", { name: /k3Jx81/ })).toHaveTextContent("tmp.k3Jx81/tmpDeleted");
+  expect(rows.getByRole("button", { name: /tmp\.b/ })).toHaveTextContent(/^tmp\.b\/tmp$/);
+  expect(box.queryByRole("button", { name: /finding|Fix/ })).toBeNull();
 });

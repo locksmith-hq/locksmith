@@ -30,5 +30,9 @@ with tempfile.TemporaryDirectory() as d:
     state = {"status": "completed", "input": {"filePath": "/a/README.md"}, "output": "a", "time": {"start": 1798449741100, "end": 1798449741120}}
     part = json.dumps({"type": "tool", "callID": "1", "tool": "read", "state": state})
     c.execute("insert into part values ('prt_1', 'msg_1', 'ses_1', 1798449741080, 1798449741121, ?)", (part,))
+    # What it calls its conversations. One has no name yet.
+    c.execute("CREATE TABLE `session` (`id` text PRIMARY KEY, `parent_id` text, `title` text NOT NULL, `cost` numeric(9,2) DEFAULT 0, CONSTRAINT `fk` FOREIGN KEY (`parent_id`) REFERENCES `session`(`id`))")
+    c.execute("insert into session values ('ses_1', null, 'Shop login', 0)")
+    c.execute("insert into session values ('ses_2', null, 'New session - 2026-12-28T09:22:21.080Z', 0)")
     c.close()
     shutil.copy(f, here / "opencode.db")

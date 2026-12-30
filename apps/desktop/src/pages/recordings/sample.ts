@@ -20,6 +20,13 @@ const base = {
   account: "",
   user_email: null,
 };
+/** What the agent calls a conversation. The others have none, as with an agent that does not write it down. */
+const titles = [
+  "Fix the rounding of invoice totals",
+  "Add a health check to the API",
+  "Why does the nightly backup fail when the disk is almost full?",
+  null,
+];
 // One run that stayed open, its conversations oldest first, as the recorder's file has them.
 const rows = Array.from({ length: 25 }, (_, i) => {
   const ago = (24 - i) * 170 + 1;
@@ -28,6 +35,7 @@ const rows = Array.from({ length: 25 }, (_, i) => {
     id: "rec_1",
     folder: ["/home/dana/code/acme-api", "/home/dana/invoices", "/home/dana/site"][i % 3],
     conversation: { body: `c${i}`, count: 25 },
+    title: titles[i % titles.length],
     began_at: iso(ago + 6),
     last_at: iso(ago),
     calls: 4,
@@ -35,7 +43,7 @@ const rows = Array.from({ length: 25 }, (_, i) => {
     ended: i < 24,
     ...(i === 24 && {
       working: true,
-      secret_reads: ["/home/dana/code/acme-api/.env.local", "/home/dana/code/acme-api/.env"],
+      secret_reads: ["/home/dana/code/acme-api/.env.local", "/home/dana/code/acme-api/.env", "/tmp/tmp.k3Jx81"],
       secret_others: [
         {
           by: "Shop",
@@ -54,6 +62,7 @@ for (const i of [1, 2, 3])
     ...rows[0]!,
     id: `rec_idle${i}`,
     conversation: { body: `idle${i}`, count: 1 },
+    title: null,
     ended: true,
     files: 0,
     calls: 0,
@@ -68,6 +77,7 @@ rows.push({
   agent: "Codex",
   folder: "/home/dana/billing",
   conversation: { body: "waits", count: 1 },
+  title: "Move billing to the new API",
   ended: false,
   working: false,
   began_at: iso(28),
@@ -78,6 +88,22 @@ const long =
   "aws logs filter-log-events --region us-east-1 --log-group-name /aws/lambda/shop-api --output text | tail -3; ".repeat(
     9,
   );
+const SITES = [
+  "api.github.com",
+  "registry.npmjs.org",
+  "objects.githubusercontent.com",
+  "pypi.org",
+  "files.pythonhosted.org",
+  "docs.rs",
+  "static.crates.io",
+  "index.crates.io",
+  "hooks.slack.com",
+  "logs.us-east-1.amazonaws.com",
+  "sts.amazonaws.com",
+  "auth.docker.io",
+  "registry-1.docker.io",
+  "198.51.100.24:8443",
+];
 const page = (at: number) => {
   const r = [
     {
@@ -140,6 +166,12 @@ const page = (at: number) => {
   did(5, { do: "open_write", path: "/private/tmp/agent-501/-home-dana-code-acme-api/tasks/b3134j4a0.output" });
   did(5, { do: "create", path: `${root}/src/server.patch` });
   did(5, { do: "connect", to: "192.0.2.1:443", proto: "tcp", host: "api.github.com" });
+  for (const [i, host] of SITES.entries())
+    for (let n = 0; n <= (i < 3 ? 3 - i : 0); n++)
+      did(5, { do: "connect", to: `192.0.2.${i + 2}:443`, proto: "tcp", host });
+  // A copy of the secrets, read and thrown away.
+  did(5, { do: "secret_read", path: "/tmp/tmp.k3Jx81", program: "grep", temporary: true });
+  did(6, { do: "delete", path: "/tmp/tmp.k3Jx81" });
   did(6, { do: "end", code: 0, signal: 0 });
   return { body: r.map((x) => JSON.stringify(x)).join("\n"), next: null };
 };

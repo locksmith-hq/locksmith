@@ -199,6 +199,7 @@ fn words(r: &Row) -> Option<String> {
         Act::Turn { open: true, .. } => "works on  what the user asked".into(),
         Act::Turn { .. } => "waits     for the user".into(),
         Act::Session { session, .. } => format!("works on  the conversation {session}"),
+        Act::Title { title, .. } => format!("calls it  {title}"),
         Act::Args { args } => format!("ran       {}", short(&args.join(" "))),
         Act::Create { path } => format!("created   {path}"),
         Act::Read { path } if !routine(path) => format!("read      {path}"),

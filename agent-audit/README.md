@@ -164,6 +164,21 @@ row of the recording (`session`), written when a program of the agent starts to 
 on the server, also when it goes on in another run, and a run in which the user starts a new one is two. When nothing said the
 id, the run stays on its own: it is not put together with another by its time or folder.
 
+A conversation has the name that the agent wrote down for it, or the user gave it. It is a row too (`title`), once for each new
+name. Secrets are taken out of it like of everything else, and so are long random words:
+
+| Agent | Where it keeps the name | When it has one |
+|---|---|---|
+| Claude Code | its session file, `ai-title` and `custom-title` | after the first message; one given with `/rename` wins |
+| Codex | `session_index.jsonl` in its folder | after the first message, and with `/rename` |
+| Gemini CLI | its session file, `summary` | when Gemini is started the next time, for the session before |
+| OpenCode | its database, `session.title` | soon after the first message |
+| Cline | `sessions/<id>/<id>.json` in its folder | at once: the first line of what was asked, until the user gives another |
+| Copilot CLI | `session-state/<id>/workspace.yaml` in its folder | after the first message, and with `/rename` |
+
+Cursor, Kiro and Windsurf keep it in places of their own that nobody describes, so nothing is read there. A conversation
+without a name goes by the folder that the agent was started in.
+
 Codex and Claude Code also write down when they begin to work on what the user asked and when they are done. That is a row too
 (`turn`), so an agent that thinks or waits for a long command is told apart from one that waits for its user. Of the others
 only their tool calls say that they work.
@@ -257,6 +272,9 @@ admins get an alert; the recorder calls once a day also when no agent works.
   what was found in its text, or by its name when the text was not seen.
   A secret in a file that neither looks like one nor has a known name is not marked. The programs that sign in with a file
   (`ssh` with a key, `npm` with `.npmrc`, an agent with its own) are not marked for reading it; the read itself is recorded.
+- A copy of such a file in a folder for temporary files (`cp .env /tmp/x`, `cat .env > "$(mktemp)"`) is marked as well when it is
+  read, also when it is gone a moment later: the row says `temporary`. A temporary file is marked only when a program put a
+  secret file there while it was recorded, or when a key of a known form was seen in its text.
 - A read that was refused is seen on Linux, in both ways of watching. On macOS and Windows only when the agent has hooks and
   asked for the file by name in a tool call.
 - The Locksmith app looks for keys left in files. When an agent installed it, those reads are not reported and one line says

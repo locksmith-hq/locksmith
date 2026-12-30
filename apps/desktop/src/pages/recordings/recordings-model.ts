@@ -27,6 +27,8 @@ export interface Deed {
   secretsOf?: string[];
   /** The file holds secrets, and the command read it, was refused, or was stopped by Locksmith. */
   secret?: "read" | "refused" | "blocked";
+  /** The file was a temporary one, into which a secret was copied. */
+  temporary?: boolean;
   /** A shell read it by itself. */
   shell?: boolean;
   /** Shells of the agent read it each time they start, whatever they run. */
@@ -921,9 +923,13 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
         }
         // The line of the read itself came first, unless it was too fast to be written down.
         const read = newest(c.deeds, (d) => d.verb === "Read" && d.what === what);
-        const shell = SHELL.test(str(r.program)) && { shell: true };
-        if (read) Object.assign(read, { secret: "read", ...shell });
-        else add(c, r.t, { kind: "read", verb: "Read", what, secret: "read", ...shell });
+        const more = {
+          secret: "read" as const,
+          ...(SHELL.test(str(r.program)) && { shell: true }),
+          ...(r.temporary === true && { temporary: true }),
+        };
+        if (read) Object.assign(read, more);
+        else add(c, r.t, { kind: "read", verb: "Read", what, ...more });
         break;
       }
       default: {
@@ -1001,22 +1007,31 @@ const MADE = /^(Created|Linked)/;
 /** Git's own files, which say nothing one by one. */
 export const GIT = /([\\/]\.git)([\\/].*)?$/;
 
+const deedsOf = (s: Story) => s.commands.flatMap((c) => (dull(c) ? [] : c.deeds.filter((x) => !x.own)));
+
+/** The sites and addresses that were reached, the most frequent first. */
+export function placesOf(s: Story): string[] {
+  const places = new Map<string, number>();
+  for (const d of deedsOf(s)) {
+    if (d.kind !== "network" || ["Looked up", "Listened on"].includes(d.verb) || here(d.what)) continue;
+    const name = d.what.split(" (")[0]!;
+    places.set(name, (places.get(name) ?? 0) + d.times);
+  }
+  return [...places].sort(([a, m], [b, n]) => n - m || (a < b ? -1 : 1)).map(([name]) => name);
+}
+
 /** The figures over the list. A place is a site or an address, however often it was reached. */
 export function count(s: Story): Counts {
-  const places = new Set<string>();
   const read = new Set<string>();
   const refused = new Set<string>();
   const blocked = new Set<string>();
   let secrets = 0;
-  const deeds = s.commands.flatMap((c) => (dull(c) ? [] : c.deeds.filter((x) => !x.own)));
-  for (const d of deeds) {
-    if (d.kind === "network" && !["Looked up", "Listened on"].includes(d.verb) && !here(d.what))
-      places.add(d.what.split(" (")[0]!);
+  for (const d of deedsOf(s)) {
     if (d.secretsOf) secrets++;
     if (d.secret) ({ read, refused, blocked })[d.secret].add(d.what);
   }
   return {
-    places: places.size,
+    places: placesOf(s).length,
     secrets,
     secretsRead: read.size,
     secretsRefused: refused.size,

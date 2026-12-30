@@ -549,6 +549,7 @@ impl Decoder {
                 refused: true,
                 by: String::new(),
                 session: String::new(),
+                temporary: false,
             },
             // Read by `piece`, and above.
             Kind::Data | Kind::Dir | Kind::Name => return out,

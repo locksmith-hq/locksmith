@@ -250,6 +250,9 @@ fn words(r: &Row) -> Option<String> {
         Act::Listen { to, .. } => format!("listens   {to}"),
         Act::Lookup { name } => format!("looked up {name}"),
         Act::Signal { target, signal } => format!("signal    {signal} to process {target}"),
+        Act::Ours { .. } => {
+            "the Locksmith app: it looks for keys left in files, which is not counted".into()
+        }
         Act::PickedUp { path, program, .. } => {
             format!("{program} (not started by the agent) opened {path}")
         }

@@ -122,6 +122,8 @@ struct Open {
     programs: HashMap<u32, Program>,
     /// What each process that runs is part of, when that is a program the agent did not start.
     picked_up: BTreeMap<u32, Act>,
+    /// The programs that are the Locksmith app itself. What they start is not.
+    ours: BTreeMap<u32, String>,
     /// The tool call each program was started for. What a program starts has it from there, and is not told again.
     calls: HashMap<u32, String>,
     /// The secrets that were told of, and whether that was a refusal.
@@ -321,6 +323,22 @@ fn project(folder: PathBuf) -> String {
 pub struct Origin {
     pub folder: Option<PathBuf>,
     pub whose: Option<safe::Account>,
+    /// The hash of its code, when it may be the Locksmith app.
+    pub app: Option<String>,
+}
+
+/// Whether the program at this path, with code of this hash, is the Locksmith app.
+type IsApp = Box<dyn FnMut(&str, &str) -> bool>;
+
+/// Only macOS says what a program is signed with.
+fn app() -> IsApp {
+    #[cfg(target_os = "macos")]
+    {
+        let mut apps = crate::ours::Apps::default();
+        Box::new(move |program, code| apps.is_app(program, code))
+    }
+    #[cfg(not(target_os = "macos"))]
+    Box::new(|_, _| false)
 }
 
 impl Origin {
@@ -330,6 +348,7 @@ impl Origin {
         Self {
             folder: Some(folder_of(pid).into()),
             whose: safe::Account::of(pid),
+            app: None,
         }
     }
 }
@@ -374,6 +393,7 @@ pub struct Sink {
     pub there: bool,
     /// By process and the time it started.
     origins: BTreeMap<(u32, u64), Origin>,
+    app: IsApp,
     /// Files that were saved and renamed before they could be looked at.
     missed: VecDeque<(u32, String)>,
     /// Files that a program was refused, until it is known by whom.
@@ -421,6 +441,7 @@ impl Sink {
             on_since: None,
             there: false,
             origins: BTreeMap::new(),
+            app: app(),
             missed: VecDeque::new(),
             done: vec![],
             ending: vec![],
@@ -503,6 +524,7 @@ impl Sink {
                         contents,
                         programs: HashMap::new(),
                         picked_up: BTreeMap::new(),
+                        ours: BTreeMap::new(),
                         calls: HashMap::new(),
                         secrets: HashSet::new(),
                         asked: vec![],
@@ -549,6 +571,7 @@ impl Sink {
     pub fn row(&mut self, root: u32, mut row: Row) {
         #[cfg(target_os = "macos")]
         crate::leave::agent_did(&row.act);
+        let app = self.is_ours(root, &row);
         if let Some(o) = self.open.get_mut(&root) {
             match &row.act {
                 Act::Start { child } => {
@@ -588,15 +611,19 @@ impl Sink {
             Act::Saved { path, .. } if is_calls(path) => Some(path.clone()),
             _ => None,
         };
-        let (held, t, pid, ppid, linked) = (
-            self.held(root, row.pid, row.t, &row.act),
-            row.t,
-            row.pid,
-            row.ppid,
-            row.linked,
-        );
+        // What the app reads is not told, but its secrets are taken out of the recording and looked for in what is sent.
+        let ours = self
+            .open
+            .get(&root)
+            .is_some_and(|o| o.ours.contains_key(&row.pid));
+        let quiet = ours && matches!(row.act, Act::Read { .. });
+        let held = self.held(root, row.pid, row.t, &row.act).filter(|_| !quiet);
+        let (t, pid, ppid, linked) = (row.t, row.pid, row.ppid, row.linked);
         let secret = self.secret(root, &mut row);
         self.put(root, row);
+        if let Some(r) = app {
+            self.put(root, r);
+        }
         if let Some(r) = secret {
             self.put(root, r);
         }
@@ -845,6 +872,33 @@ impl Sink {
         }
     }
 
+    /// Follows which programs are the Locksmith app itself, and gives the row that says so.
+    fn is_ours(&mut self, root: u32, row: &Row) -> Option<Row> {
+        let o = self.open.get_mut(&root)?;
+        match &row.act {
+            Act::Start { child } => drop(o.ours.remove(child)),
+            Act::End { .. } => drop(o.ours.remove(&row.pid)),
+            // The second one when it was opened by the user, or by `open`: the system starts it then, not the agent.
+            Act::Program { path }
+            | Act::PickedUp {
+                program: path,
+                followed: true,
+                ..
+            } => {
+                o.ours.remove(&row.pid);
+                // Of this very start: a number is used again, and a program can turn into another one.
+                let code = self.origins.get(&(row.pid, row.t))?.app.as_ref()?;
+                if (self.app)(path, code) {
+                    o.ours.insert(row.pid, path.clone());
+                    let act = Act::Ours { path: path.clone() };
+                    return Some(Row { act, ..row.clone() });
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
     /// Follows which program is which, and gives the row to add when this one read a secret.
     fn secret(&mut self, root: u32, row: &mut Row) -> Option<Row> {
         let o = self.open.get_mut(&root)?;
@@ -867,6 +921,8 @@ impl Sink {
                     p.name().clone_into(program);
                 }
             }
+            // It looks for keys left in files, and shows them to the user.
+            Act::Read { .. } if o.ours.contains_key(&row.pid) => {}
             Act::Read { path } if is_secret(path, o.contents.found_in(path)) => {
                 o.asked.retain(|a| a.path != *path);
                 let program = o.programs.get(&row.pid);
@@ -1384,6 +1440,7 @@ impl Sink {
                     std::mem::take(&mut o.asked),
                     o.whose.clone(),
                     (std::mem::take(&mut o.logs), std::mem::take(&mut o.models)),
+                    std::mem::take(&mut o.ours),
                 )
             });
             let picked_up = self.open.get_mut(&root);
@@ -1410,7 +1467,30 @@ impl Sink {
                 );
             }
             if let (Some(o), Some(known)) = (self.open.get_mut(&root), known) {
-                (o.contents, o.programs, o.asked, o.whose, (o.logs, o.models)) = known;
+                (
+                    o.contents,
+                    o.programs,
+                    o.asked,
+                    o.whose,
+                    (o.logs, o.models),
+                    o.ours,
+                ) = known;
+                let ours: Vec<_> = (o.ours.iter())
+                    .map(|(pid, path)| (*pid, path.clone(), o.picked_up.contains_key(pid)))
+                    .collect();
+                for (pid, path, linked) in ours {
+                    let act = Act::Ours { path };
+                    self.put(
+                        root,
+                        Row {
+                            t: since,
+                            pid,
+                            ppid: 0,
+                            linked,
+                            act,
+                        },
+                    );
+                }
             }
             // The new one says what the agent is in the middle of.
             for (pid, (_, session)) in sessions {
@@ -3013,6 +3093,10 @@ mod tests {
         let env = real.join(".env").to_string_lossy().into_owned();
         // gitleaks:allow (made up)
         std::fs::write(&env, "PASSWORD=correct-horse-battery").unwrap();
+        let other = real.join("b/.env").to_string_lossy().into_owned();
+        std::fs::create_dir(real.join("b")).unwrap();
+        // gitleaks:allow (made up)
+        std::fs::write(&other, "PASSWORD=purple-monkey-dishwasher").unwrap();
         let mut s = Sink::new(
             real,
             Keep {
@@ -3022,6 +3106,16 @@ mod tests {
         );
         s.begin(5, "x", 1);
         s.row(5, did(2, 5, Act::Read { path: env }));
+        // Our own app is still it, and what only it read is known too.
+        s.app = Box::new(|_, _| true);
+        let from = Origin {
+            app: Some("ours".into()),
+            ..Origin::default()
+        };
+        s.began(2, 40, from);
+        let path = "/Locksmith.app/locksmith-desktop".into();
+        s.row(5, did(2, 40, Act::Program { path }));
+        s.row(5, did(2, 40, Act::Read { path: other }));
         // A program that the agent installed, one that it started, and one that is gone.
         for pid in [20, 30] {
             let act = Act::PickedUp {
@@ -3042,13 +3136,14 @@ mod tests {
         s.handled = 4;
         s.flush().unwrap();
         assert_eq!(s.done.len(), 1);
-        let args = vec!["x".into(), "correct-horse-battery".into()];
+        let args = ["x", "correct-horse-battery", "purple-monkey-dishwasher"];
+        let args = args.map(Into::into).to_vec();
         s.row(5, did(4, 5, Act::Args { args }));
         s.end(5, 0);
         s.close().unwrap();
         let text = std::fs::read_to_string(&s.done[1].0).unwrap();
         assert!(
-            text.contains("[REDACTED]") && !text.contains("horse"),
+            text.contains("[REDACTED]") && !text.contains("horse") && !text.contains("monkey"),
             "{text}"
         );
         let rows = load(&s.done[1].0).unwrap().rows;
@@ -3059,6 +3154,12 @@ mod tests {
             picked_up.map(|r| (r.t, r.pid)).collect::<Vec<_>>(),
             [(4, 20), (4, 21)]
         );
+        let ours = |r: &&Row| matches!(r.act, Act::Ours { .. });
+        let ours = rows.iter().filter(ours).map(|r| (r.t, r.pid, r.linked));
+        assert_eq!(ours.collect::<Vec<_>>(), [(4, 40, false)]);
+        // Its own read is not told.
+        let first = std::fs::read_to_string(&s.done[0].0).unwrap();
+        assert_eq!(first.matches("\"content\"").count(), 1, "the agent's");
         assert_eq!(load(&s.done[0].0).unwrap().check, Check::Whole);
     }
 
@@ -3077,6 +3178,58 @@ mod tests {
         assert!(at("2020-01-01T000000-x-1.jsonl").exists() && at("notes.jsonl").exists());
         assert!(!at("2020-01-01T000000-x-2.jsonl").exists());
         drop(theirs);
+    }
+
+    #[test]
+    fn what_our_own_app_reads_is_no_secret_that_the_agent_read() {
+        let d = folder();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.app = Box::new(|_, code| code == "ours");
+        let t = now();
+        s.begin(5, "x", t);
+        let env = |n: &str| format!("/w/{n}/.env");
+        // The app, a program that says it is, one that the app starts, and a program with the number of the app.
+        for (after, pid, code) in [(10, 7, Some("ours")), (20, 8, Some("fake")), (30, 9, None)] {
+            let from = Origin {
+                app: code.map(Into::into),
+                ..Origin::default()
+            };
+            s.began(t + after, pid, from);
+            let path = "/Applications/Locksmith.app/Contents/MacOS/locksmith-desktop".into();
+            s.row(5, did(t + after, pid, Act::Program { path }));
+            let path = env(&pid.to_string());
+            s.row(5, did(t + after + 1, pid, Act::Read { path }));
+        }
+        // One that the user opened.
+        let from = Origin {
+            app: Some("ours".into()),
+            ..Origin::default()
+        };
+        s.began(t + 35, 10, from);
+        let opened = Act::PickedUp {
+            path: "/Applications/Locksmith.app/Contents/MacOS/locksmith-desktop".into(),
+            written_by: 5,
+            program: "/Applications/Locksmith.app/Contents/MacOS/locksmith-desktop".into(),
+            followed: true,
+        };
+        s.row(5, did(t + 35, 10, opened));
+        s.row(5, did(t + 36, 10, Act::Read { path: env("10") }));
+        s.row(5, did(t + 40, 7, Act::Start { child: 11 }));
+        s.row(5, did(t + 41, 11, Act::Read { path: env("child") }));
+        let path = "/bin/cat".into();
+        s.row(5, did(t + 50, 7, Act::Program { path }));
+        s.row(5, did(t + 51, 7, Act::Read { path: env("cat") }));
+        s.finish(5, 0);
+        s.flush().unwrap();
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let read: Vec<_> = rows
+            .iter()
+            .filter(|r| matches!(r.act, Act::SecretRead { .. }))
+            .filter_map(|r| r.act.path())
+            .collect();
+        assert_eq!(read, [env("8"), env("9"), env("child"), env("cat")]);
+        let ours = rows.iter().filter(|r| matches!(r.act, Act::Ours { .. }));
+        assert_eq!(ours.map(|r| r.pid).collect::<Vec<_>>(), [7, 10]);
     }
 
     #[test]

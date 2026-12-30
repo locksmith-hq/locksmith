@@ -211,7 +211,7 @@ function newStepsOf(s: Story): Step[] {
       own.push(c);
       continue;
     }
-    const above = c.through ? undefined : because(c).find((p) => under.has(p));
+    const above = c.through || c.ours ? undefined : because(c).find((p) => under.has(p));
     if (above) {
       const step = under.get(above)!;
       step.commands.push(c);
@@ -219,11 +219,13 @@ function newStepsOf(s: Story): Step[] {
       continue;
     }
     const unasked = c.upkeep ? { unasked: true } : c.meanwhile && { meanwhile: true };
-    const title = c.through
-      ? { kind: "program" as const, verb: "Another program ran", what: c.text }
-      : c.inside
-        ? used(c)
-        : { kind: "run" as const, verb: "Ran", what: c.text };
+    const title = c.ours
+      ? { kind: "program" as const, verb: "Locksmith", what: "looked for keys left in files on this computer" }
+      : c.through
+        ? { kind: "program" as const, verb: "Another program ran", what: c.text }
+        : c.inside
+          ? used(c)
+          : { kind: "run" as const, verb: "Ran", what: c.text };
     under.set(c, add(c, { ...title, ...unasked }));
   }
   steps.sort((a, b) => a.t - b.t);
@@ -242,7 +244,9 @@ function newStepsOf(s: Story): Step[] {
     }
   }
   for (const step of kept) {
-    const deeds = step.commands.flatMap((c) => c.deeds).filter((d) => !d.own);
+    // Our own app reads many files to look for keys, which its line says.
+    const said = (c: Command) => (c.ours ? c.deeds.filter((d) => d.kind !== "read") : c.deeds);
+    const deeds = step.commands.flatMap(said).filter((d) => !d.own);
     step.effects = effectsOf(deeds, step.kind === "run" ? "" : step.what);
   }
   const agent = own.find((c) => c.agent) ?? own[0];

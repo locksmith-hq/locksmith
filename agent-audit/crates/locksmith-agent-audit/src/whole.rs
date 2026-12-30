@@ -417,6 +417,7 @@ mod tests {
             let from = Origin {
                 folder: Some(folder.into()),
                 whose: None,
+                app: None,
             };
             tx.send(News::Began(t + after, pid, from)).unwrap();
         };

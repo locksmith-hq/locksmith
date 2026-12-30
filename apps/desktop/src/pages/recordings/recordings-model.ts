@@ -56,6 +56,8 @@ export interface Command {
   startedAs?: string;
   /** It was not started by the agent: it opened this file, which the agent wrote. */
   through?: string;
+  /** It is the Locksmith app itself, by its signature: what it reads is not reported as read secrets. */
+  ours?: boolean;
   /** The tool the agent called for it, when its hooks said so. */
   tool?: string;
   /** The agent did it in its own process: reading or editing a file, mostly. */
@@ -626,6 +628,8 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
   story.sources = [...new Set(from.values())];
   /** The call each new process was started for, until its command is known. */
   const ids = new Map<number, string>();
+  /** The processes that became the Locksmith app, and when. */
+  const ours = new Map<number, number>();
   /** The scripts that called the recorder's hook, which said so itself. */
   const hooks = new Set<Command>();
   /** The agent whose hook this is: the nearest program above it that is no shell. */
@@ -714,7 +718,11 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
         // A process that turns into another program keeps the one that started it.
         const parent = was && (was.inherited || was.command.agent ? was.command : was.command.parent);
         const forCall = ids.get(r.pid);
-        begin(r, inner(list(r.args).join(" ")) || `Process ${r.pid}`, { parent, ...(forCall && { forCall }) });
+        begin(r, inner(list(r.args).join(" ")) || `Process ${r.pid}`, {
+          parent,
+          ...(forCall && { forCall }),
+          ...(ours.get(r.pid) === r.t && { ours: true }),
+        });
         break;
       }
       case "for_call": {
@@ -726,6 +734,15 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
       case "picked_up":
         if (r.followed) begin(r, str(r.program), { through: str(r.path), parent: at.get(num(r.written_by))?.command });
         break;
+      case "ours": {
+        const was = at.get(r.pid);
+        // Its command line comes next, unless the agent did not start it. A shell can turn into it, which is not it.
+        if (was && !was.inherited && was.command.t === r.t / 1e9) was.command.ours = true;
+        ours.set(r.pid, r.t);
+        // A recording that goes on from another says it of a program that already ran.
+        if (!was) begin(r, str(r.path), { ours: true });
+        break;
+      }
       case "end": {
         const was = at.get(r.pid);
         if (was && !was.inherited) was.command.until = r.t / 1e9;

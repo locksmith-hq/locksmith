@@ -84,6 +84,10 @@ jobs:
         env:
           NEWEST: ${{ github.event_name == 'schedule' }}
         run: agent-audit/tests/machine/annotate.sh agent-audit/tests/real-agents/day.sh
+      # Builds the recorder once more, with a certificate of this test.
+      - name: Our own app, and programs that say they are it (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos-app.sh
       - if: ${{ !cancelled() }}
         run: cargo test --workspace --locked
         working-directory: agent-audit

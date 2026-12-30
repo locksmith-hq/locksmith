@@ -56,6 +56,28 @@ pub struct Began {
     pub folder: Option<String>,
     /// The account and its group.
     pub ids: Option<(u32, u32)>,
+    /// The hash of its code, when it is signed as the Locksmith app: see [`as_app`].
+    pub app: Option<String>,
+}
+
+/// What the Locksmith app is signed as.
+pub const APP: &str = "dev.locksmith.desktop";
+
+/// The hash of this program's code, when it says it is the Locksmith app and runs as it was signed: the system checked it
+/// as it started, takes no library or debugger into it, and ends it when its code changes. Anybody can sign a program with
+/// this name, so who signed it is still to be looked at.
+fn as_app(target: &Value) -> Option<String> {
+    // `kern/cs_blobs.h` of the system.
+    const VALID: u64 = 0x1;
+    const DEBUGGABLE: u64 = 0x4;
+    const RUNTIME: u64 = 0x1_0000;
+    const DEBUGGED: u64 = 0x1000_0000;
+    let flags = target["codesigning_flags"].as_u64()?;
+    let whole =
+        flags & (VALID | RUNTIME) == VALID | RUNTIME && flags & (DEBUGGABLE | DEBUGGED) == 0;
+    let hash = target["cdhash"].as_str()?;
+    let is_hash = hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit());
+    (whole && is_hash && target["signing_id"] == APP).then(|| hash.to_owned())
 }
 
 #[derive(Default)]
@@ -133,6 +155,7 @@ impl Security {
                     pid,
                     folder: file(&e["cwd"]),
                     ids: id("euid").zip(id("egid")),
+                    app: as_app(&e["target"]),
                 });
                 let said = e["env"].as_array().into_iter().flatten().filter_map(|v| {
                     let (name, value) = v.as_str()?.split_once('=')?;
@@ -504,6 +527,32 @@ mod tests {
         json!({"path": p, "path_truncated": false, "stat": {"st_mode": mode, "st_size": 12}})
     }
     const REG: u32 = 0o100_644;
+
+    #[test]
+    fn only_a_program_that_runs_as_it_was_signed_can_be_the_app() {
+        let hash = "0123456789ABCDEF0123456789abcdef01234567";
+        let app = |id: &str, flags: u64, hash: &str| {
+            let mut s = Security::default();
+            s.line(&msg(
+                1,
+                json!({"exec": {"args": [], "target": {"executable": file("/l", REG), "audit_token": {"pid": 40},
+                    "signing_id": id, "codesigning_flags": flags, "cdhash": hash}}}),
+            ));
+            s.began.remove(0).app
+        };
+        assert_eq!(app(APP, 0x1_0001, hash).as_deref(), Some(hash));
+        for (id, flags, hash) in [
+            ("com.example.other", 0x1_0001, hash),
+            // Its signature is broken, it takes any library, it can be debugged, and somebody does.
+            (APP, 0x1_0000, hash),
+            (APP, 0x1, hash),
+            (APP, 0x1_0005, hash),
+            (APP, 0x1001_0001, hash),
+            (APP, 0x1_0001, "\" or anchor apple"),
+        ] {
+            assert_eq!(app(id, flags, hash), None, "{id} {flags:x}");
+        }
+    }
 
     #[test]
     fn a_program_and_its_arguments() {

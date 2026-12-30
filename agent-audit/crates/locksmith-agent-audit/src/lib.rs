@@ -13,6 +13,8 @@ pub mod hook;
 mod leave;
 #[cfg(unix)]
 mod local;
+#[cfg(target_os = "macos")]
+mod ours;
 pub mod place;
 mod read;
 pub mod record;

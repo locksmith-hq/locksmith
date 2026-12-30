@@ -403,6 +403,18 @@ test("a secret that was sent is kept with its file, beside other things sent to 
   expect(count(s)).toEqual({ places: 1, secrets: 1, secretsRead: 0, secretsRefused: 0, secretsBlocked: 0 });
 });
 
+test("an older recording does not call it a secret that Chrome asked Google for the time", () => {
+  const asked = "GET /time/1/current?cup2key=9:[REDACTED]&cup2hreq=[REDACTED] HTTP/1.1\r\nHost: clients2.google.com";
+  const secrets = (name: string, text: string, more = {}) =>
+    count(tell([agent(), row(1, "content", { of: "sent", name, bytes: 9, text, holds: ["/p/.env"], ...more })]))
+      .secrets;
+  const google = "clients2.google.com:80 (192.0.2.1)";
+  expect(secrets(google, asked)).toBe(0);
+  expect(secrets(google, asked, { t: 1_798_675_200e9 })).toBe(1);
+  expect(secrets(google, `${asked}\r\nCookie: [REDACTED]`)).toBe(1);
+  expect(secrets("a.example:80", asked)).toBe(1);
+});
+
 test("reading a file with secrets marks the read itself, and a refused try is told too", () => {
   const env = "/home/d/.env";
   const s = tell([

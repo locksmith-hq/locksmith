@@ -272,6 +272,11 @@ fn xml(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Whose it is, so that macOS shows the Locksmith app with its icon in Login Items & Extensions, and not the name of the
+/// program's file.
+const BELONGS: &str =
+    "<key>AssociatedBundleIdentifiers</key><array><string>dev.locksmith.desktop</string></array>\n";
+
 fn plist(program: &Path, options: &[String]) -> String {
     let args: String = [program.display().to_string(), "watch".into()]
         .into_iter()
@@ -281,7 +286,7 @@ fn plist(program: &Path, options: &[String]) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
          <plist version=\"1.0\"><dict>\n<key>Label</key><string>com.withlocksmith.agent-audit</string>\n<key>ProgramArguments</key><array>{args}</array>\n\
-         <key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n<key>StandardErrorPath</key><string>/Library/Logs/locksmith-agent-audit.log</string>\n</dict></plist>\n"
+         {BELONGS}<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n<key>StandardErrorPath</key><string>/Library/Logs/locksmith-agent-audit.log</string>\n</dict></plist>\n"
     )
 }
 
@@ -410,11 +415,18 @@ fn put_app(from: &Path, to: &Path, _: &Path) -> Result<(), Fail> {
     put(from, to)
 }
 
-/// The settings of a service that started the program where it was before.
+/// The settings of a service on macOS that started the program where it was before, or did not say whose it is.
 fn moved(text: &str, to: &Path) -> String {
-    text.replace(
+    let text = text.replace(
         &format!("<string>{FORMER}</string>"),
         &format!("<string>{}</string>", to.display()),
+    );
+    if text.contains(BELONGS) {
+        return text;
+    }
+    text.replace(
+        "<key>RunAtLoad</key>",
+        &format!("{BELONGS}<key>RunAtLoad</key>"),
     )
 }
 
@@ -824,7 +836,8 @@ mod tests {
         assert_eq!(app.file_name().unwrap(), "Locksmith.app");
         assert!(app_of(&program(System::Linux)).is_none());
         let options = ["--agent".to_owned(), "x".to_owned()];
-        let old = plist(Path::new(FORMER), &options);
+        let old = plist(Path::new(FORMER), &options).replace(BELONGS, "");
+        assert!(!old.contains("Associated"));
         assert_eq!(moved(&old, &to), plist(&to, &options));
         let new = plist(&to, &options);
         assert_eq!(moved(&new, &to), new);

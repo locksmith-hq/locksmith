@@ -66,7 +66,7 @@ fn names(row: &Value) -> Vec<(&'static str, String)> {
         "content" if text("of") == "sent" => {
             let holds = row["holds"].as_array().is_some_and(|h| !h.is_empty());
             // What a program sends to another one here has not left the computer.
-            if holds && !here(text("name")) {
+            if holds && !here(text("name")) && !only_the_time(row) {
                 vec![(SENT, site(text("name")))]
             } else {
                 vec![]
@@ -90,6 +90,23 @@ fn names(row: &Value) -> Vec<(&'static str, String)> {
         "answer" if row["ok"] == Value::Bool(false) => vec![(FAILED, String::new())],
         _ => vec![],
     }
+}
+
+/// Chrome asks Google for the time with two numbers it makes up for that request, one of them the checksum of nothing. A
+/// recorder from before 2026-12-31 could take that for a secret from a file, and the mark stays in what it recorded. This
+/// can go once those recordings are gone, 30 days later. The window does the same (`onlyTheTime`).
+fn only_the_time(row: &Value) -> bool {
+    /// 2026-12-31, in nanoseconds since 1970.
+    const FIXED: u64 = 1_798_675_200_000_000_000;
+    let text = |key: &str| row[key].as_str().unwrap_or("");
+    let asked = text("text");
+    row["t"].as_u64().is_some_and(|t| t < FIXED)
+        && text("name").starts_with("clients2.google.com:80")
+        && asked.starts_with("GET /time/1/current?")
+        && !asked
+            .split(['?', '&', ' ', '\r', '\n'])
+            .filter(|p| !p.starts_with("cup2key=") && !p.starts_with("cup2hreq="))
+            .any(|p| p.contains("[REDACTED]"))
 }
 
 /// Whether the other side is this computer. Its address says so: the name beside that is the program's own word.
@@ -255,6 +272,26 @@ mod tests {
         ] {
             assert!(sent(far), "{far}");
         }
+    }
+
+    #[test]
+    fn chrome_asking_for_the_time_sent_no_secret() {
+        let sent = |t: u64, name: &str, text: &str| {
+            !of(json!({ "t": t, "do": "content", "of": "sent", "name": name, "text": text, "holds": ["/p/.env"] }))
+                .is_empty()
+        };
+        let old = 1_798_600_000_000_000_000;
+        let google = "clients2.google.com:80 (192.0.2.1)";
+        let asked = "GET /time/1/current?cup2key=9:[REDACTED]&cup2hreq=[REDACTED] HTTP/1.1\r\nHost: clients2.google.com\r\n\r\n";
+        assert!(!sent(old, google, asked));
+        assert!(sent(old + 100_000_000_000_000, google, asked));
+        assert!(sent(old, "a.test:80 (192.0.2.1)", asked));
+        assert!(sent(
+            old,
+            google,
+            &asked.replace("Host: ", "Cookie: [REDACTED]\r\nHost: ")
+        ));
+        assert!(sent(old, google, &asked.replace("GET", "POST")));
     }
 
     #[test]

@@ -259,6 +259,17 @@ const near = (r: Row) => /^(unix:|address family |127\.0\.0\.\d+:53$)/.test(str(
 export const here = (name: string) =>
   /^((localhost|127\.\d+\.\d+\.\d+)(:\d+)?|::1|\[::1\](:\d+)?)$/i.test(/ \(([^()]*)\)$/.exec(name)?.[1] ?? name);
 
+/** 2026-12-31, in nanoseconds since 1970. */
+const FIXED = 1_798_675_200e9;
+/** Whether Chrome only asked Google for the time. Older recordings call that a secret that was sent: `only_the_time` of names.rs says why. */
+const onlyTheTime = (r: Row) =>
+  r.t < FIXED &&
+  str(r.name).startsWith("clients2.google.com:80") &&
+  str(r.text).startsWith("GET /time/1/current?") &&
+  !str(r.text)
+    .replace(/[?&]cup2(key|hreq)=[^&\s]*/g, "")
+    .includes("[REDACTED]");
+
 type Said = Omit<Deed, "t" | "times">;
 
 /** It is about secrets, so a reader must see it whatever else is left out. */
@@ -892,7 +903,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
           what: str(r.name),
           bytes: num(r.bytes),
           ...(str(r.text) && { text: str(r.text) }),
-          ...(holds.length > 0 && !here(str(r.name)) && { secretsOf: holds }),
+          ...(holds.length > 0 && !here(str(r.name)) && !onlyTheTime(r) && { secretsOf: holds }),
         });
         break;
       }

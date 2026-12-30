@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension as _, Row, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::io::{BufRead as _, BufReader, Seek as _, SeekFrom};
 use std::path::Path;
 use time::OffsetDateTime;
 
@@ -58,6 +59,13 @@ struct Place {
     what: String,
 }
 
+/// `story`: what was done with a temporary file, by its `file` in an answer to `temporary`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Story {
+    file: i64,
+}
+
 type Answer = rusqlite::Result<Vec<Value>>;
 
 /// None when this is no question for the index. An answer that is None is `no`.
@@ -88,6 +96,9 @@ pub fn answer(folder: &Path, who: &str, what: &str, about: &str) -> Option<Optio
         "place" => serde_json::from_str::<Place>(about)
             .ok()
             .and_then(|p| rows(&|db| place(db, who, &p))),
+        "story" => serde_json::from_str::<Story>(about)
+            .ok()
+            .and_then(|s| rows(&|db| story(db, folder, who, s.file))),
         "working" => rows(&|db| working(db, folder, who)),
         "secrets" => rows(&|db| secrets(db, who)),
         "temporary" => rows(&|db| temporary(db, who)),
@@ -456,7 +467,7 @@ fn temporary(db: &Connection, who: &str) -> Answer {
         "SELECT r.name, r.agent, r.folder, p.conversation,
             (SELECT t.title FROM title t JOIN recording o ON o.id = t.recording
              WHERE t.session = p.conversation AND o.user = r.user ORDER BY t.t DESC LIMIT 1),
-            f.names, f.program, f.over, f.moved_to, s.name, s.kind, s.source, s.at
+            f.names, f.program, f.over, f.moved_to, s.name, s.kind, s.source, s.at, f.id
          FROM recording r JOIN file f ON f.recording = r.id JOIN part p ON p.id = f.part
             JOIN file_secret s ON s.file = f.id
          WHERE r.user = ? ORDER BY r.name DESC, s.id",
@@ -478,9 +489,54 @@ fn temporary(db: &Connection, who: &str) -> Answer {
                 "kind": text(10)?,
                 "from": text(11)?,
                 "at": r.get::<_, u64>(12)?,
+                "file": r.get::<_, i64>(13)?,
             }))
         },
     )
+}
+
+/// One line, or none when this account has no such file. Its text is only in the recording, which has it without secrets.
+fn story(db: &Connection, folder: &Path, who: &str, file: i64) -> Answer {
+    let name = "SELECT r.name FROM file f JOIN recording r ON r.id = f.recording WHERE f.id = ? AND r.user = ?";
+    let name: Option<String> = db
+        .query_row(name, params![file, who], |r| r.get(0))
+        .optional()?;
+    let Some(name) = name else { return Ok(vec![]) };
+    let events = list(
+        db,
+        "SELECT did, at, other, program, command FROM step WHERE file = ? AND did <> 'content' ORDER BY id",
+        [file],
+        |r| {
+            Ok(json!({
+                "did": r.get::<_, String>(0)?,
+                "at": r.get::<_, u64>(1)? / 1_000_000,
+                "other": r.get::<_, Option<String>>(2)?,
+                "program": r.get::<_, String>(3)?,
+                "command": r.get::<_, String>(4)?,
+            }))
+        },
+    )?;
+    let held: Option<(Option<u64>, Option<u64>)> = db
+        .query_row(
+            "SELECT size, place FROM step WHERE file = ? AND did = 'content'",
+            [file],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (size, place) = held.unwrap_or_default();
+    let text = place.and_then(|place| text_at(&folder.join(name), place));
+    Ok(vec![
+        json!({ "size": size, "text": text, "events": events }),
+    ])
+}
+
+fn text_at(file: &Path, place: u64) -> Option<String> {
+    let mut file = crate::safe::open(file).ok()?;
+    file.seek(SeekFrom::Start(place)).ok()?;
+    let mut line = vec![];
+    BufReader::new(file).read_until(b'\n', &mut line).ok()?;
+    let row: Value = serde_json::from_slice(&line).ok()?;
+    row["text"].as_str().map(str::to_owned)
 }
 
 fn place(db: &Connection, who: &str, p: &Place) -> Answer {
@@ -1272,5 +1328,121 @@ mod tests {
             (&all[0]["kind"], &all[0]["recording"]),
             (&json!("stripe-live-key"), &json!(A))
         );
+    }
+
+    #[test]
+    fn a_temporary_file_that_is_gone_still_has_its_story() {
+        let f = Fake::new();
+        let x = "/tmp/x";
+        let at = |t: u64, did: &str, mut row: Value| {
+            row["t"] = json!(T + t * 1_000_000_000);
+            row["do"] = json!(did);
+            row
+        };
+        let of = |t: u64, did: &str, path: &str| at(t, did, json!({ "path": path }));
+        let secret = json!({ "path": x, "program": "zsh", "secrets": [{ "name": "KEY" }] });
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                // Another file of that name, before.
+                of(1, "create", x),
+                of(2, "delete", x),
+                of(2, "program", "/bin/zsh"),
+                at(
+                    2,
+                    "args",
+                    json!({ "args": ["zsh", "-c", "cat .env > /tmp/x"] }),
+                ),
+                of(3, "create", x),
+                of(3, "open_write", x),
+                at(4, "saved", json!({ "path": x, "size": 40 })),
+                at(4, "left_secrets", secret),
+                at(
+                    4,
+                    "content",
+                    json!({ "of": "saved", "name": x, "bytes": 41, "text": "KEY= \"[REDACTED]\"" }),
+                ),
+            ],
+        );
+        let file = f.ask("temporary", json!({}))[0]["file"].clone();
+        let story = || f.ask("story", json!({ "file": file })).remove(0);
+        assert_eq!(story()["events"].as_array().unwrap().len(), 1);
+        // It goes on in the next look, with another program.
+        f.write(
+            A,
+            &[
+                at(5, "start", json!({ "child": 1 })),
+                of(5, "read", x),
+                of(5, "read", x),
+                of(5, "read", "/p/other"),
+                at(6, "rename", json!({ "from": x, "path": "/tmp/y" })),
+                of(7, "delete", "/tmp/y"),
+                of(8, "create", x),
+                of(8, "create", "/tmp/y"),
+                at(9, "summary", json!({})),
+            ],
+        );
+        let shell = "zsh -c cat .env > /tmp/x";
+        let event = |t: u64, did: &str, other: Option<&str>| json!({ "at": (T + t * 1_000_000_000) / 1_000_000, "did": did, "other": other, "program": "zsh", "command": shell });
+        let events = [
+            event(3, "created", None),
+            event(5, "read", None),
+            event(6, "renamed", Some("/tmp/y")),
+            event(7, "deleted", None),
+        ];
+        assert_eq!(
+            story(),
+            json!({ "size": 41, "text": "KEY= \"[REDACTED]\"", "events": events })
+        );
+        let kim = f.says("kim", "story", &json!({ "file": file }));
+        assert_eq!(kim, Some(vec![]));
+        assert!(f.says("dana", "story", &json!({ "path": x })).is_none());
+        // Nothing is kept of files without a secret, nor of processes that are over.
+        let db = reader(f.path()).unwrap();
+        let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT count(*) FROM step WHERE file IS NULL"), 0);
+        assert_eq!(count("SELECT count(*) FROM process"), 0);
+    }
+
+    #[test]
+    fn a_temporary_file_that_another_replaces_or_that_leaves_ends_there() {
+        let f = Fake::new();
+        let mut t = 0;
+        let mut row = |did: &str, mut row: Value| {
+            t += 1_000_000;
+            row["t"] = json!(T + t);
+            row["do"] = json!(did);
+            row
+        };
+        let secret = |path: &str| json!({ "path": path, "secrets": [{ "name": "KEY" }] });
+        let mut rows = vec![
+            begun("Codex", "/p"),
+            row("left_secrets", secret("/tmp/a")),
+            row("rename", json!({ "from": "/p/b", "path": "/tmp/a" })),
+            row("left_secrets", secret("/tmp/a")),
+            row("rename", json!({ "from": "/tmp/a", "path": "/p/kept" })),
+            row("left_secrets", secret("/tmp/log")),
+        ];
+        for i in 0..300 {
+            let did = if i % 2 == 0 { "read" } else { "open_write" };
+            rows.push(row(did, json!({ "path": "/tmp/log" })));
+        }
+        rows.push(row("delete", json!({ "path": "/tmp/log" })));
+        f.write(A, &rows);
+        let did: Vec<Vec<String>> = f
+            .ask("temporary", json!({}))
+            .iter()
+            .map(|s| {
+                let story = f.ask("story", json!({ "file": s["file"] })).remove(0);
+                let events = story["events"].as_array().unwrap().iter();
+                events
+                    .map(|e| format!("{} {}", e["did"], e["other"]).replace('"', ""))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(did[0], ["deleted null"]);
+        assert_eq!(did[1], ["renamed /tmp/a", "renamed /p/kept"]);
+        assert_eq!((did[2].len(), did[2][200].as_str()), (201, "deleted null"));
     }
 }

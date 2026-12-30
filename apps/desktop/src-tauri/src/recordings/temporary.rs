@@ -7,7 +7,7 @@ use super::local::{self, SOCKET, lines_at};
 use crate::error::{Kind, Result, err};
 use crate::findings::store::Store;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -171,6 +171,8 @@ struct Left {
     kind: String,
     from: String,
     at: u64,
+    /// Its number in the index, to ask for its story. None when it was read from the recordings.
+    file: Option<i64>,
 }
 
 /// One secret in one temporary file, for the window. Times are milliseconds since 1970.
@@ -260,6 +262,7 @@ fn left_at(at: &Path) -> Result<Option<Vec<Left>>> {
                         kind: s.kind.clone(),
                         from: s.from.clone(),
                         at: s.at,
+                        file: None,
                     });
                 }
             }
@@ -346,6 +349,10 @@ fn about_at(at: &Path, key: &str) -> Result<Value> {
     let all = left_at(at)?.unwrap_or_default();
     let found = all.into_iter().find(|l| l.key() == key);
     let found = found.ok_or_else(unknown)?;
+    if let Some(file) = found.file {
+        let told = local::asked(at, "story", &json!({ "file": file }))?;
+        return told.and_then(|mut t| t.pop()).ok_or_else(unknown);
+    }
     let mut reader = Reader::new(found.names, found.at);
     lines_at(at, &found.recording, |line| reader.line(line))?;
     serde_json::to_value(reader.about).map_err(|_| unknown())
@@ -483,9 +490,8 @@ pub fn dismiss(config: &Path, keys: &[String], on: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::local::tests::{Fake, begun};
+    use super::super::local::tests::{Fake, begun, with_index};
     use super::*;
-    use serde_json::json;
 
     const T: u64 = 1_798_000_000_000_000_000;
     const MS: u64 = T / 1_000_000;
@@ -655,6 +661,26 @@ mod tests {
             })
         );
         assert_eq!(about_at(&f.at(), "0").unwrap_err().kind, Kind::BadRequest);
+    }
+
+    #[test]
+    fn a_recorder_with_an_index_tells_the_story_and_no_recording_is_read() {
+        let f = Fake::new("temporary-story");
+        let row = concat!(
+            "ok 0\n",
+            r#"{"recording":"1","conversation":"","title":null,"agent":"Codex","folder":"/p","program":"cp","#,
+            r#""names":["/tmp/never-there-6"],"over":null,"moved_to":null,"name":"STRIPE_KEY","kind":"","#,
+            r#""from":"/p/.env","at":1798000000000000000,"file":7}"#,
+            "\n"
+        );
+        let says: &'static [_] = Box::leak(Box::new([
+            ("temporary null", row),
+            (r#"story {"file":7}"#, "ok 0\n{\"size\":41}\n"),
+        ]));
+        let at = with_index(&f, says);
+        let all = list_at(&at, &f.folder).unwrap().unwrap();
+        let about = about_at(&at, all[0]["key"].as_str().unwrap()).unwrap();
+        assert_eq!(about, json!({ "size": 41 }));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 // The window may not ask the API for the recordings paths, so the `recordings` Rust part asks for it with the user's
 // sign-in and hands the JSON here (`src-tauri/src/recordings`).
 // Secret values never arrive: the recorder removes them before a line is written, and this page shows only what it kept.
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { unwrap, type components } from "@locksmith/sdk";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import {
@@ -832,6 +832,7 @@ export function OfAgent({ agent, go }: { agent: { name: string; since?: number |
   );
 }
 
+/** Where an older app kept the marks. */
 const SEEN = "locksmith.recordings.seen";
 const SAW = "locksmith-recordings-seen";
 const othersOf = (r: Talk) => (r.secret_others ?? []).reduce((n, o) => n + o.reads.length + o.tries.length, 0);
@@ -841,7 +842,6 @@ const wrong = (r: Talk) =>
   r.changed_at || r.secret_reads.length || r.secret_tries.length || othersOf(r)
     ? `${r.key} ${r.changed_at ? 1 : 0} ${r.secret_reads.length} ${r.secret_tries.length}${othersOf(r) ? ` ${othersOf(r)}` : ""}`
     : "";
-const seen = () => localStorage.getItem(SEEN) ?? "[]";
 /** Whatever is stored there, never an error. */
 function seenIn(text: string): string[] {
   try {
@@ -851,17 +851,22 @@ function seenIn(text: string): string[] {
     return [];
   }
 }
-function see(r: Talk) {
-  const [mark, had] = [wrong(r), seenIn(seen())];
-  if (!mark || had.includes(mark)) return;
-  // The list has at most a few hundred recordings, so older marks are of no use.
-  localStorage.setItem(SEEN, JSON.stringify([mark, ...had].slice(0, 500)));
-  window.dispatchEvent(new Event(SAW));
+const look = (marks: string[]) => call<void>("plugin:recordings|recordings_look", { marks });
+/** What the user has looked at, from the app's database. What an older app kept in the window goes there first. */
+async function seen(): Promise<string[]> {
+  const old = localStorage.getItem(SEEN);
+  if (old !== null) {
+    await look(seenIn(old));
+    localStorage.removeItem(SEEN);
+  }
+  return (await call<string[] | null>("plugin:recordings|recordings_looked")) ?? [];
 }
-function onSeen(tell: () => void) {
-  window.addEventListener(SAW, tell);
-  return () => window.removeEventListener(SAW, tell);
-}
+/** When it cannot be saved, the recording only stays new. */
+const see = (mark: string) =>
+  look([mark]).then(
+    () => window.dispatchEvent(new Event(SAW)),
+    () => {},
+  );
 
 /** What happened to secrets is the Secrets filter, so it is not among the actions too. */
 const DID = Object.entries(DONE).flatMap(([did, label]) => (did === "secret" || did === "sent" ? [] : [label]));
@@ -1183,9 +1188,10 @@ export function Item({ item, go }: { item: string; go: (page: string) => void })
   useEffect(() => {
     if (look && more) void loadMore();
   }, [look, more, loadMore]);
+  const mark = open && wrong(open);
   useEffect(() => {
-    if (open) see(open);
-  }, [open]);
+    if (mark) void see(mark);
+  }, [mark]);
   const name = open ? calledOf(open) : "Recording";
   return (
     // A line that crosses a very wide window is hard to follow.
@@ -1264,8 +1270,13 @@ export function Item({ item, go }: { item: string; go: (page: string) => void })
 export function useCount(): number | undefined {
   const { data, again } = useRead(newestRecordings, NEWS);
   usePlan(again);
-  const had = seenIn(useSyncExternalStore(onSeen, seen));
-  return (data && conversationsOf(data).filter((r) => wrong(r) && !had.includes(wrong(r))).length) || undefined;
+  const { data: had, again: look } = useRead(seen, []);
+  useEffect(() => {
+    window.addEventListener(SAW, look);
+    return () => window.removeEventListener(SAW, look);
+  }, [look]);
+  const fresh = data && had && conversationsOf(data).filter((r) => wrong(r) && !had.includes(wrong(r)));
+  return fresh?.length || undefined;
 }
 
 /** On top of every page but the list of recordings, which says it itself. */

@@ -49,8 +49,9 @@ An app that asks to `follow` hears when something was added to one of them, and 
 never what. So it needs no timer. What `run` records comes without such news, because `run` is a program of its own.
 
 Beside the recordings is `index.sqlite` (`src/index.rs`), which the recorder writes from their lines: names of files and sites,
-commands, times and where in a recording each secret was last told of, never what a file or a connection held. The app asks it
-(`src/asked.rs`) for its list, a search and what became of secrets, so that nobody reads whole recordings for that. The
+commands, times, what was done with each temporary file that held a secret, and where in a recording each secret was last told
+of, never what a file or a connection held. The app asks it (`src/asked.rs`) for its list, a search, what became of secrets and
+the story of a temporary file, so that nobody reads whole recordings for that. The
 recordings stay the truth: they are what `check` and the server look at, and a missing or broken index is made from them again.
 
 When the server says that the plan has no recordings, nothing more is sent, and what is recorded until it has them again never

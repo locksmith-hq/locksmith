@@ -1,4 +1,4 @@
-//! What the app remembers of findings between two starts: one SQLite database in Locksmith's config folder that only the
+//! What the app remembers of findings and recordings between two starts: one SQLite database in Locksmith's config folder that only the
 //! user can read. It holds paths, names and times, never a key or anything made from one, nor where in a file one stands.
 //!
 //! It is not the recorder's `index.sqlite`. That one is the administrator's, is made again from the recordings, and is there
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const NAME: &str = "findings.sqlite";
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 /// Times are milliseconds since 1970, but `file.modified`, which is compared, is in nanoseconds.
 /// `finding`: one key in one file, open while `resolved` is null. `page` names its page in the window and is never used twice.
@@ -33,6 +33,16 @@ CREATE TABLE folder (name TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
 CREATE TABLE scan (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL, app INTEGER) STRICT;
 CREATE TABLE dismissed (key TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 ";
+
+/// Since version 2. What the user has looked at in the recordings: a mark is a recording and how much there was to see, in
+/// the window's words.
+const LOOKED: &str = "
+CREATE TABLE looked (mark TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+";
+/// The list of recordings has at most a few hundred, so older marks are of no use.
+const MARKS: usize = 500;
+/// Far more than a mark has.
+const MARK: usize = 300;
 
 /// The files that were there before the database.
 const FINDINGS: &str = "findings.json";
@@ -62,6 +72,7 @@ impl Default for Store {
     fn default() -> Self {
         let db = Connection::open_in_memory().expect("a database in memory");
         db.execute_batch(TABLES).expect("the tables");
+        db.execute_batch(LOOKED).expect("the tables");
         Self { db, lost: false }
     }
 }
@@ -228,6 +239,30 @@ impl Store {
         t.execute("DELETE FROM dismissed WHERE at < ?1", [forget])?;
         t.commit()
     }
+
+    /// The marks of what was looked at in the recordings, the newest first.
+    pub fn looked(&self) -> Vec<String> {
+        self.ask(|db| {
+            db.prepare("SELECT mark FROM looked ORDER BY at DESC, mark")?
+                .query_map([], |r| r.get(0))?
+                .collect()
+        })
+    }
+
+    pub fn look(&mut self, marks: &[String], now: u64) -> Done<()> {
+        let t = self.db.transaction()?;
+        for mark in marks.iter().filter(|m| m.len() <= MARK).take(MARKS) {
+            t.execute(
+                "INSERT OR REPLACE INTO looked VALUES (?1, ?2)",
+                params![mark, now],
+            )?;
+        }
+        t.execute(
+            "DELETE FROM looked WHERE mark NOT IN (SELECT mark FROM looked ORDER BY at DESC, mark LIMIT ?1)",
+            [MARKS],
+        )?;
+        t.commit()
+    }
 }
 
 fn connect(file: &Path, config_dir: &Path) -> Done<Connection> {
@@ -246,12 +281,18 @@ fn connect(file: &Path, config_dir: &Path) -> Done<Connection> {
         return Err(broken());
     }
     let version = |db: &Connection| db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
-    if version(&db)? == 0 {
+    if version(&db)? < VERSION {
         // Two at once make it once.
         let t = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        if version(&t)? == 0 {
+        let had = version(&t)?;
+        if had < 1 {
             t.execute_batch(TABLES)?;
             bring_over(&t, config_dir)?;
+        }
+        if had < 2 {
+            t.execute_batch(LOOKED)?;
+        }
+        if had < VERSION {
             t.pragma_update(None, "user_version", VERSION)?;
         }
         t.commit()?;

@@ -21,12 +21,15 @@ use std::time::{Duration, Instant};
 
 const NAME: &str = "index.sqlite";
 /// Another number makes the database anew. Raise it with every change of [`TABLES`] or of what is put in them.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 /// How much of a recording is put in at once: what a recorder that is killed does again.
 const AT_ONCE: u64 = 32 << 20;
 /// Between two looks while an app follows, and while none does.
 const SOON: Duration = Duration::from_millis(200);
 const LATER: Duration = Duration::from_secs(5);
+/// Steps of one temporary file, and characters of a command line: an agent's shell gets whole scripts.
+const MOST_STEPS: u64 = 200;
+const MOST_COMMAND: usize = 1_000;
 /// One secret within this many nanoseconds is one entry: an agent opens a file again and again, and sends what it read with
 /// every question. Every time zone's day begins at a multiple of it.
 const QUARTER: u64 = 15 * 60 * 1_000_000_000;
@@ -34,6 +37,9 @@ const QUARTER: u64 = 15 * 60 * 1_000_000_000;
 /// `recording.now`: the part that the next lines are of. A part is what a recording has of one conversation.
 /// `seen`: what it can be found by (`agent_audit_core::names`), and the files that were read and deleted.
 /// `secret.place`: where the line ends that last tells of it.
+/// `process`: what each one that runs now runs. `step`: what was done with a temporary file. It has the file's name while it
+/// is there, and `file` once that got a secret; the steps of the others go with them. The step `content` says only how large
+/// the file was, and where the line begins that has its text.
 const TABLES: &str = "
 CREATE TABLE recording (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, user TEXT NOT NULL DEFAULT '', agent TEXT NOT NULL DEFAULT '',
@@ -87,6 +93,17 @@ CREATE TABLE file_secret (
     kind TEXT NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX file_secret_file ON file_secret (file);
+CREATE TABLE process (
+    recording INTEGER NOT NULL REFERENCES recording ON DELETE CASCADE, pid INTEGER NOT NULL, name TEXT NOT NULL,
+    command TEXT NOT NULL DEFAULT '', PRIMARY KEY (recording, pid)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE step (
+    id INTEGER PRIMARY KEY, recording INTEGER NOT NULL REFERENCES recording ON DELETE CASCADE,
+    file INTEGER REFERENCES file ON DELETE CASCADE, path TEXT, did TEXT NOT NULL, at INTEGER NOT NULL, pid INTEGER NOT NULL,
+    other TEXT, program TEXT NOT NULL DEFAULT '', command TEXT NOT NULL DEFAULT '', size INTEGER, place INTEGER
+) STRICT;
+CREATE INDEX step_path ON step (recording, path) WHERE path IS NOT NULL;
+CREATE INDEX step_file ON step (file) WHERE file IS NOT NULL;
 ";
 
 /// Wakes the thread. None when it does not run, as in `run`.
@@ -193,6 +210,8 @@ struct Reading<'a> {
     id: i64,
     part: i64,
     read: u64,
+    /// Where the line begins that is put in now.
+    begins: u64,
     lines: u64,
     /// The first and the last time of `part` in the lines since it was written down.
     times: Option<(u64, u64)>,
@@ -306,6 +325,7 @@ impl Index {
                     id: r.get(0)?,
                     part: r.get(1)?,
                     read: r.get(2)?,
+                    begins: 0,
                     lines: r.get(3)?,
                     times: None,
                 })
@@ -321,6 +341,7 @@ impl Index {
             // The end of a line that is still being written waits.
             whole = line.last() == Some(&b'\n');
             if whole {
+                r.begins = r.read;
                 r.read += n as u64;
                 r.lines += 1;
                 r.line(&String::from_utf8_lossy(&line))?;
@@ -346,8 +367,9 @@ impl Reading<'_> {
             self.part = self.new_part("")?;
         }
         let told = telling(line);
+        let step = is_step(line);
         // Most lines say only when it was.
-        let row = (told || reads(line)).then(|| serde_json::from_str::<Value>(line).ok());
+        let row = (told || step || reads(line)).then(|| serde_json::from_str::<Value>(line).ok());
         let row = row.flatten();
         // The first line of another conversation is of that one.
         if let Some(row) = row.as_ref().filter(|r| r["do"] == "session") {
@@ -359,6 +381,10 @@ impl Reading<'_> {
             self.times = Some((first.min(t), last.max(t)));
         }
         let Some(row) = row else { return Ok(()) };
+        if step {
+            // Before the file goes or gets its other name below.
+            self.story(&row)?;
+        }
         if told {
             self.row(&row)?;
         }
@@ -532,6 +558,11 @@ impl Reading<'_> {
             }
             "summary" => {
                 self.run("UPDATE recording SET ended = 1 WHERE id = ?", [self.id])?;
+                self.run("DELETE FROM process WHERE recording = ?", [self.id])?;
+                self.run(
+                    "DELETE FROM step WHERE recording = ? AND path IS NOT NULL AND file IS NULL",
+                    [self.id],
+                )?;
             }
             _ => {}
         }
@@ -632,8 +663,6 @@ impl Reading<'_> {
                 if self.run(made, params![self.id, from])? > 0 && stays {
                     self.run(make, params![self.id, path])?;
                 }
-                // What had this name before is no more.
-                self.run(gone, params![t, None::<&str>, self.id, path])?;
                 if stays {
                     self.run(
                         "UPDATE file SET path = ?1, names = json_insert(names, '$[#]', ?1)
@@ -664,9 +693,182 @@ impl Reading<'_> {
         }
         let new = "INSERT INTO file (recording, part, first, names, path, program)
                    VALUES (?1, ?2, ?3, json_array(?3), ?3, ?4)";
-        self.db
+        let file = self
+            .db
             .prepare_cached(new)?
-            .insert(params![self.id, self.part, path, program])
+            .insert(params![self.id, self.part, path, program])?;
+        // What was done with it before it was known to have a secret.
+        self.run(
+            "UPDATE step SET file = ? WHERE recording = ? AND path = ? AND file IS NULL",
+            params![file, self.id, path],
+        )?;
+        Ok(file)
+    }
+
+    /// Follows what each process runs, and what was done with each temporary file: one can get a secret at any time, and then
+    /// the user asks for all of it.
+    fn story(&self, row: &Value) -> rusqlite::Result<()> {
+        let text = |key: &str| row[key].as_str().unwrap_or_default();
+        let pid = row["pid"].as_u64().unwrap_or_default();
+        let path = text("path");
+        match text("do") {
+            "start" => {
+                self.run(
+                    "INSERT OR REPLACE INTO process SELECT recording, ?, name, command FROM process
+                     WHERE recording = ? AND pid = ?",
+                    params![row["child"].as_u64().unwrap_or_default(), self.id, pid],
+                )?;
+            }
+            "program" => {
+                let name = path.rsplit('/').next().unwrap_or_default();
+                self.run(
+                    "INSERT OR REPLACE INTO process (recording, pid, name) VALUES (?, ?, ?)",
+                    params![self.id, pid, name],
+                )?;
+            }
+            "args" => {
+                let args = row["args"].as_array().into_iter().flatten();
+                let args: Vec<&str> = args.filter_map(Value::as_str).collect();
+                let mut command = args.join(" ");
+                if let Some((end, _)) = command.char_indices().nth(MOST_COMMAND) {
+                    command.truncate(end);
+                    command.push('…');
+                }
+                self.run(
+                    "INSERT INTO process (recording, pid, name, command) VALUES (?, ?, '', ?)
+                     ON CONFLICT DO UPDATE SET command = excluded.command",
+                    params![self.id, pid, command],
+                )?;
+            }
+            "end" => {
+                self.run(
+                    "DELETE FROM process WHERE recording = ? AND pid = ?",
+                    params![self.id, pid],
+                )?;
+            }
+            "create" => self.step(row, path, "created", None)?,
+            "open_write" | "saved" => self.step(row, path, "written", None)?,
+            "read" => self.step(row, path, "read", None)?,
+            "content" => {
+                let place = (!text("text").is_empty()).then_some(self.begins);
+                self.held(row, text("name"), row["bytes"].as_u64(), place)?;
+            }
+            "delete" => {
+                self.step(row, path, "deleted", None)?;
+                self.closed(path)?;
+            }
+            "rename" => {
+                let from = text("from");
+                // What had this name before is no more.
+                self.step(row, path, "deleted", None)?;
+                self.closed(path)?;
+                self.run(
+                    "UPDATE file SET over = ? WHERE recording = ? AND path = ? AND over IS NULL",
+                    params![row["t"].as_u64().unwrap_or_default(), self.id, path],
+                )?;
+                if is_temporary(from) {
+                    self.step(row, from, "renamed", Some(path))?;
+                } else {
+                    self.step(row, path, "renamed", Some(path))?;
+                }
+                if is_temporary(path) {
+                    self.run(
+                        "UPDATE step SET path = ? WHERE recording = ? AND path = ?",
+                        params![path, self.id, from],
+                    )?;
+                } else {
+                    self.closed(from)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn step(
+        &self,
+        row: &Value,
+        path: &str,
+        did: &str,
+        other: Option<&str>,
+    ) -> rusqlite::Result<()> {
+        if !is_temporary(path) {
+            return Ok(());
+        }
+        let pid = row["pid"].as_u64().unwrap_or_default();
+        let size = row["size"].as_u64();
+        let last = "SELECT did, pid FROM step WHERE recording = ? AND path = ? AND did <> 'content' ORDER BY id DESC LIMIT 1";
+        let last: Option<(String, u64)> = self
+            .db
+            .prepare_cached(last)?
+            .query_row(params![self.id, path], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        // Of a file that nothing is known of, its end is nothing to tell.
+        if did == "deleted" && last.is_none() && self.there(path)?.is_none() {
+            return Ok(());
+        }
+        if size.is_some() {
+            self.held(row, path, size, None)?;
+        }
+        // What is told in several rows is one thing: created, opened to write and saved.
+        let same = last.is_some_and(|(was, by)| {
+            by == pid && did != "renamed" && (was == did || was == "created" && did == "written")
+        });
+        if same {
+            return Ok(());
+        }
+        let many = "SELECT count(*) FROM step WHERE recording = ? AND path = ?";
+        let many: u64 = self
+            .db
+            .prepare_cached(many)?
+            .query_row(params![self.id, path], |r| r.get(0))?;
+        if many >= MOST_STEPS && did != "deleted" {
+            return Ok(());
+        }
+        self.run(
+            "INSERT INTO step (recording, file, path, did, at, pid, other, program, command)
+             SELECT ?1, (SELECT id FROM file WHERE recording = ?1 AND path = ?2 AND over IS NULL), ?2, ?3, ?4, ?5, ?6,
+                coalesce(max(name), ''), coalesce(max(command), '') FROM process WHERE recording = ?1 AND pid = ?5",
+            params![self.id, path, did, row["t"].as_u64().unwrap_or_default(), pid, other],
+        )?;
+        Ok(())
+    }
+
+    /// How large a temporary file is now, and where its text is told, when it is.
+    fn held(
+        &self,
+        row: &Value,
+        path: &str,
+        size: Option<u64>,
+        place: Option<u64>,
+    ) -> rusqlite::Result<()> {
+        if !is_temporary(path) {
+            return Ok(());
+        }
+        let new = "UPDATE step SET size = coalesce(?, size), place = coalesce(?, place)
+                   WHERE recording = ? AND path = ? AND did = 'content'";
+        if self.run(new, params![size, place, self.id, path])? == 0 {
+            self.run(
+                "INSERT INTO step (recording, file, path, did, at, pid, size, place)
+                 SELECT ?1, (SELECT id FROM file WHERE recording = ?1 AND path = ?2 AND over IS NULL), ?2, 'content', ?3, 0, ?4, ?5",
+                params![self.id, path, row["t"].as_u64().unwrap_or_default(), size, place],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// No file has this name any more, and the next one that gets it is another.
+    fn closed(&self, path: &str) -> rusqlite::Result<()> {
+        let with = params![self.id, path];
+        self.run(
+            "DELETE FROM step WHERE recording = ? AND path = ? AND file IS NULL",
+            with,
+        )?;
+        self.run(
+            "UPDATE step SET path = NULL WHERE recording = ? AND path = ?",
+            with,
+        )?;
+        Ok(())
     }
 
     fn left(&self, file: i64, [name, kind, from]: [&str; 3], t: u64) -> rusqlite::Result<()> {
@@ -690,6 +892,26 @@ fn telling(line: &str) -> bool {
         "start" => head.contains("\"linked\":true"),
         "read" | "saved" | "lookup" => false,
         _ => true,
+    }
+}
+
+/// Whether a line says what a process runs, or what was done with a temporary file. The name is looked at before the line is
+/// read as JSON, because most files are none.
+fn is_step(line: &str) -> bool {
+    let Some((_, rest)) = line.split_once("\"do\":\"") else {
+        return false;
+    };
+    // Within a text its quotes are escaped, so this is only found as a key.
+    let of = |key: &str| {
+        let name = rest.split_once(key).map_or("", |(_, name)| name);
+        is_temporary(name.split('"').next().unwrap_or_default())
+    };
+    match rest.split('"').next().unwrap_or_default() {
+        "start" | "program" | "args" | "end" => true,
+        "create" | "open_write" | "saved" | "read" | "delete" => of("\"path\":\""),
+        "rename" => of("\"path\":\"") || of("\"from\":\""),
+        "content" => of("\"name\":\""),
+        _ => false,
     }
 }
 

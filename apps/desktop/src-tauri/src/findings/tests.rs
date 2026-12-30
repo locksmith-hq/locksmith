@@ -854,6 +854,31 @@ fn a_finding_that_was_removed_is_resolved_and_open_again_when_it_is_back() {
 }
 
 #[test]
+fn what_was_looked_at_is_remembered_also_in_the_database_of_the_version_before() {
+    let home = Home::new();
+    let config = home.0.join("config");
+    let open = || Store::open(&config).unwrap();
+    open().add_folder("work", true).unwrap();
+    open()
+        .db
+        .execute_batch("DROP TABLE looked; PRAGMA user_version = 1;")
+        .unwrap();
+    assert!(open().looked().is_empty());
+    assert_eq!(open().folders(), ["work"]);
+    let marks =
+        |all: std::ops::Range<u64>| all.map(|n| format!("rec_{n} 0 1 0")).collect::<Vec<_>>();
+    open().look(&marks(0..1), 1).unwrap();
+    open().look(&marks(1..2), 2).unwrap();
+    // One far too long is none.
+    open().look(&["x".repeat(301)], 3).unwrap();
+    assert_eq!(open().looked(), ["rec_1 0 1 0", "rec_0 0 1 0"]);
+    // Only the newest stay.
+    open().look(&marks(1000..1499), 4).unwrap();
+    let kept = open().looked();
+    assert_eq!((kept.len(), kept[499].as_str()), (500, "rec_1 0 1 0"));
+}
+
+#[test]
 fn a_finding_the_user_hides_is_not_called_removed() {
     let home = Home::new();
     home.write("shop/.env", &format!("STRIPE_KEY={}\n", stripe()));

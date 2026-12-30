@@ -203,11 +203,16 @@ const page = (at: number) => {
   did(6, { do: "end", code: 0, signal: 0 });
   return { body: r.map((x) => JSON.stringify(x)).join("\n"), next: null };
 };
+let marks: string[] = [];
 export default {
   "GET /v1/entitlements": { features: ["security_watch"] },
   "plugin:recordings|recordings_list": () => rows,
   "plugin:recordings|working_here": () => rows.filter((r) => !r.ended),
   "plugin:recordings|recorder_here": () => ({ state: "on", current: true, id: "rcc_1", sends: true, blocks: null }),
+  "plugin:recordings|recordings_looked": () => marks,
+  "plugin:recordings|recordings_look": (args: { marks: string[] }) => {
+    marks = [...args.marks, ...marks];
+  },
   "plugin:recordings|recording_page": () => page(now),
   // The pages of the Findings sample.
   "plugin:findings|states": ({ of }: { of: { what: string }[] }) =>

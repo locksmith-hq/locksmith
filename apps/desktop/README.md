@@ -88,7 +88,7 @@ signs in with its own file, such as `aws`, and the text beside such a zero says 
 writes a `left_secrets` row with the name each secret has in the file it came from, or its type when its format says so,
 before the file is deleted; a recording from an older recorder has none, so there the secret has no name. Each has a page
 (`findings/temporary-<key>`) with all that was recorded of the file: its text without the secrets, its size, and who
-created, read and deleted it. The key is a hash, so it stays the same when the app starts again. What the user dismissed is
+created, read and deleted it, which the recorder tells from its index. The key is a hash, so it stays the same when the app starts again. What the user dismissed is
 in `findings.sqlite`: these keys and times only.
 
 **What the scan found is in a database of the app** (`findings.sqlite` in the config folder, `findings/store.rs`): the open and
@@ -96,6 +96,8 @@ the resolved findings, the files that were looked at with the time each was chan
 list is there at once after a start: only the files that had a key or changed since are read, and the whole scan comes after 12 hours, with
 a new build of the app, or when the user asks. It has no key, no part or hash of one, and not where one stands. It is apart from the
 recorder's `index.sqlite`, which is the administrator's, is made again from the recordings, and is there only while recording is on.
+
+It also has which recordings the user has looked at (`looked`), for the number in the sidebar.
 
 **The page is a table, and each recording opens on a page of its own** (`Page` and `Item`). The table
 (`recordings-table.tsx`) is the console's too, which adds the machine and the user and lists only recordings in which

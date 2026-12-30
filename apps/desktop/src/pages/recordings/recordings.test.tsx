@@ -96,6 +96,9 @@ let plans: number;
 /** After which recordings older ones were asked for. */
 let asked: string[];
 /** What was searched for, in order, and what the server answers to a search. */
+/** What the app keeps of the recordings that were looked at. */
+let marks: string[];
+let marksFail: boolean;
 let looked: Record<string, string>[];
 let found: Array<typeof complete & { matches?: { kind: string; body: string; times: number }[] }> | undefined;
 
@@ -121,6 +124,8 @@ beforeEach(() => {
   looked = [];
   found = undefined;
   localStorage.clear();
+  marks = [];
+  marksFail = false;
   mockApp((command: string, args?: unknown) => {
     if (command === "plugin:recordings|recordings_list") {
       if (listFails) throw new Error("the recorder is unreachable");
@@ -139,6 +144,12 @@ beforeEach(() => {
       return recordings.slice(from, from + 200);
     }
     if (command === "plugin:recordings|recorder_here") return here;
+    if (command === "plugin:recordings|recordings_looked") return marks;
+    if (command === "plugin:recordings|recordings_look") {
+      if (marksFail) throw new Error("the disk is full");
+      marks = [...(args as { marks: string[] }).marks, ...marks];
+      return null;
+    }
     if (command === "plugin:findings|found") return findings;
     if (command === "plugin:findings|states")
       return (args as { of: { what: string; at: number }[] }).of.map(
@@ -1614,6 +1625,7 @@ test("the sidebar number counts what needs a look, until it was opened", async (
   localStorage.setItem("locksmith.recordings.seen", "not json");
   const { result } = renderHook(() => useCount());
   await waitFor(() => expect(result.current).toBe(3));
+  expect(localStorage.getItem("locksmith.recordings.seen")).toBeNull();
   const { unmount } = render(<Window />);
   await cards();
   expect(result.current).toBe(3);
@@ -1624,6 +1636,26 @@ test("the sidebar number counts what needs a look, until it was opened", async (
   recordings = recordings.map((r) => (r.id === "rec_r" ? { ...r, secret_reads: ["/p/.env", "/p/key.pem"] } : r));
   window.dispatchEvent(new Event("focus"));
   await waitFor(() => expect(result.current).toBe(3));
+});
+
+test("what was looked at before the app had a database stays looked at", async () => {
+  recordings = [changed, { ...complete, id: "rec_r", secret_reads: ["/p/.env"] }];
+  const { unmount } = render(<Window />);
+  await openRow(1);
+  await waitFor(() => expect(marks).toHaveLength(1));
+  unmount();
+  localStorage.setItem("locksmith.recordings.seen", JSON.stringify(marks));
+  marks = [];
+  marksFail = true;
+  const { result } = renderHook(() => useCount());
+  await new Promise((r) => setTimeout(r, 10));
+  // They stay where they are until they are saved.
+  expect(localStorage.getItem("locksmith.recordings.seen")).not.toBeNull();
+  marksFail = false;
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => expect(result.current).toBe(1));
+  expect(marks).toHaveLength(1);
+  expect(localStorage.getItem("locksmith.recordings.seen")).toBeNull();
 });
 
 test("the sidebar shows no number when nothing was changed", async () => {

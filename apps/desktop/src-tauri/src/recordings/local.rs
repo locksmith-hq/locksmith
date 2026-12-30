@@ -1539,7 +1539,7 @@ pub mod tests {
     }
 
     /// A recorder with an index, which says this to a question that begins so. The rest is as in [`Fake`].
-    fn with_index(f: &Fake, says: &'static [(&str, &str)]) -> PathBuf {
+    pub fn with_index(f: &Fake, says: &'static [(&str, &str)]) -> PathBuf {
         let (at, plain) = (f.folder.join("index-sock"), f.at());
         let listener = UnixListener::bind(&at).unwrap();
         std::thread::spawn(move || {

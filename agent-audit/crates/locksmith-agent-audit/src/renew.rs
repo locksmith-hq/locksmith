@@ -6,7 +6,8 @@
 //!   this recorder was built with (`ours.rs`), and
 //! - it must be newer than the installed one: an agent could bring back an old version with a known fault.
 //!
-//! What does not pass is left where it is. The app then asks for the password, as it does for a recorder that was built
+//! Each version is tried once, also when the recorder starts again meanwhile: one that cannot take over must not keep the
+//! recorder busy. What does not pass is left where it is. The app then asks for the password, as it does for a recorder that was built
 //! without a certificate.
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -40,11 +41,11 @@ fn must(id: &str, by: &str, than: &str) -> Option<String> {
     })
 }
 
-/// Copies one file of the app. Not through a link, and nothing that is no file: whoever wrote it may want root to read
+/// Opens one file of the app. Not through a link, and nothing that is no file: whoever wrote it may want root to read
 /// something else, or to wait forever.
 #[cfg(unix)]
-fn copy(from: &Path, to: &Path, mode: u32) -> std::io::Result<()> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+fn open(from: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -52,6 +53,26 @@ fn copy(from: &Path, to: &Path, mode: u32) -> std::io::Result<()> {
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a file"));
     }
+    Ok(file)
+}
+
+/// Whether this is the installed program. No more of it is read than that one has.
+#[cfg(unix)]
+fn same(new: &Path, installed: &Path) -> std::io::Result<bool> {
+    let (new, installed) = (open(new)?, std::fs::read(installed)?);
+    let long = installed.len() as u64;
+    if new.metadata()?.len() != long {
+        return Ok(false);
+    }
+    let mut text = Vec::with_capacity(installed.len());
+    new.take(long).read_to_end(&mut text)?;
+    Ok(text == installed)
+}
+
+#[cfg(unix)]
+fn copy(from: &Path, to: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let file = open(from)?;
     if let Some(folder) = to.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -78,26 +99,52 @@ fn staged() -> PathBuf {
 /// Only root can enter it.
 const STAGE: &str = "/Library/Application Support/Locksmith/update";
 
+/// Which files these are, to see that one of them is another now. None while one is missing.
+#[cfg(unix)]
+fn which(files: &[PathBuf]) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let one = |f: &PathBuf| {
+        let m = std::fs::symlink_metadata(f).ok()?;
+        let changed = (m.ctime(), m.ctime_nsec());
+        Some(format!(
+            "{} {} {}.{}\n",
+            m.ino(),
+            m.len(),
+            changed.0,
+            changed.1
+        ))
+    };
+    files.iter().map(one).collect()
+}
+
 /// Whether this process is a new version that the recorder checked and started.
 pub fn is_staged(program: &Path) -> bool {
     program == staged()
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{once, soon_here, start};
+pub use mac::{clean, once, soon_here, start};
 
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
     use crate::Fail;
     use crate::ours::SIGNED_WITH;
-    use crate::service::{APP_FILES, APP_ID, app_of, program_here, same};
+    use crate::service::{APP_FILES, APP_ID, app_of, program_here};
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
     /// A look costs one question to the file system.
     const EVERY: Duration = Duration::from_secs(5);
+
+    /// The version that was tried last.
+    const TRIED: &str = "/Library/Application Support/Locksmith/update-tried";
+
+    /// Takes away the copy, whether it took over or not.
+    pub fn clean() {
+        let _ = std::fs::remove_dir_all(STAGE);
+    }
 
     fn installed_info() -> String {
         let app = app_of(&program_here()).map(|a| a.join("Contents/Info.plist"));
@@ -114,36 +161,42 @@ mod mac {
         soon(SIGNED_WITH.is_some(), &installed_info(), put)
     }
 
-    /// Which file it is, to see that there is another one.
-    fn which(program: &Path) -> Option<(u64, u64, i64)> {
-        let m = std::fs::symlink_metadata(program).ok()?;
-        Some((m.ino(), m.len(), m.ctime_nsec() ^ m.ctime()))
+    /// The program of the new version and which files it has, once all are there.
+    fn there() -> Option<(PathBuf, String)> {
+        let program = crate::leave::shipped()?;
+        let inside = app_of(&program)?.join("Contents");
+        let mut files = vec![program.clone()];
+        files.extend(APP_FILES.map(|f| inside.join(f)));
+        Some((program, which(&files)?))
     }
 
     /// Looks for a new version as long as this one records.
     pub fn start() {
         std::thread::spawn(|| {
-            let mut looked = None;
             loop {
-                let now = crate::leave::shipped().and_then(|p| Some((which(&p)?, p)));
+                let before = there();
                 std::thread::sleep(EVERY);
                 // One that is still being copied is looked at when it is whole.
-                if let Some((is, program)) = now
-                    && looked != Some(is)
-                    && which(&program) == Some(is)
-                {
-                    looked = Some(is);
-                    tell(renew(&program));
+                if before.is_some() && before == there() {
+                    once();
                 }
             }
         });
     }
 
-    /// For a recorder that macOS does not let record. It ends now and is started again in some seconds.
+    /// Looks now. For a recorder that macOS does not let record: it ends, and is started again in some seconds.
     pub fn once() {
-        if let Some(program) = crate::leave::shipped() {
-            tell(renew(&program));
+        let Some((program, which)) = there() else {
+            return;
+        };
+        if std::fs::read_to_string(TRIED).is_ok_and(|t| t == which) {
+            return;
         }
+        // Written first: this process may be stopped by the new version.
+        if let Err(e) = std::fs::write(TRIED, which) {
+            return tell(Err(e.into()));
+        }
+        tell(renew(&program));
     }
 
     fn tell(done: Result<(), Fail>) {
@@ -165,7 +218,7 @@ mod mac {
         let from = app_of(program).ok_or("it has no app of its own")?;
         let done = take(from, &must);
         if done.is_err() {
-            let _ = std::fs::remove_dir_all(STAGE);
+            clean();
         }
         done
     }
@@ -292,8 +345,20 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o755);
+        assert!(same(&at("file"), &at("new/to")).unwrap());
+        std::fs::write(at("other"), "PROGRAM").unwrap();
+        assert!(!same(&at("other"), &at("file")).unwrap());
+        for odd in ["link", "pipe"] {
+            assert!(same(&at(odd), &at("file")).is_err(), "{odd}");
+        }
         // Nothing is written over.
         assert!(copy(&at("file"), &at("new/to"), 0o755).is_err());
+        let files = |n: &str| [at("file"), at(n)];
+        let was = which(&files("other")).unwrap();
+        assert_eq!(which(&files("other")), Some(was.clone()));
+        std::fs::write(at("other"), "newer program").unwrap();
+        assert_ne!(which(&files("other")), Some(was));
+        assert_eq!(which(&files("none")), None);
         assert!(is_staged(&staged()) && !is_staged(&at("file")));
     }
 }

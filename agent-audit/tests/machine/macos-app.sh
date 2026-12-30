@@ -165,6 +165,13 @@ release 2026.1231.10 -; refused "signed by nobody"
 release 2026.1231.8 "$ours"; refused "older"
 release 2026.1231.8 "$ours"
 sed -i '' 's/2026.1231.8/2026.1231.10/' "next.app/$helper/Contents/Info.plist"; refused "changed after it was signed"
+# It cannot be put in place: the one from before was not even stopped.
+runs() { sudo launchctl print system/com.withlocksmith.agent-audit | sed -n 's/^[[:space:]]*pid = //p'; }
+was="$(runs)"; blocked=/Library/PrivilegedHelperTools/Locksmith.new
+sudo mkdir "$blocked"; sudo chflags uchg "$blocked"
+release 2026.1231.10 "$ours"; refused "kept from its place"
+sudo chflags nouchg "$blocked"; sudo rmdir "$blocked"
+[ -n "$was" ] && [ "$(runs)" = "$was" ] || { echo "an update that failed stopped the recorder"; exit 1; }
 # Newer as a number, not as a text.
 release 2026.1231.10 "$ours"; put
 [ "$(says renewing)" = True ] || { echo "the app would ask for the password"; exit 1; }
@@ -177,4 +184,5 @@ release 2027.101.1 "$ours"; put
 for _ in $(seq 60); do [ "$(number)" = 2027.101.1 ] && break; sleep 1; done
 [ "$(number)" = 2027.101.1 ] || { echo "the one after it did not take over"; sudo tail -5 "$log"; exit 1; }
 is_on
+sudo test ! -e "/Library/Application Support/Locksmith/update" || { echo "the copy is still there"; exit 1; }
 echo "the recorder updated itself twice, and took none that is older, changed or signed by others"

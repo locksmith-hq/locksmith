@@ -109,7 +109,9 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
             <Computer open={() => go("agents")} />
             <WorkspaceSwitcher session={session} onDone={onSession} />
           </header>
-          <main ref={main} className="min-h-0 flex-1 overflow-auto px-8 py-7">
+          {/* `relative`: what is placed absolutely in a page, such as a label for screen readers, scrolls with it. Without it
+              that makes the window itself longer, and the whole app scrolls away. */}
+          <main ref={main} className="relative min-h-0 flex-1 overflow-auto px-8 py-7">
             {offline && (
               <Alert className="mb-5">
                 <CloudOff />

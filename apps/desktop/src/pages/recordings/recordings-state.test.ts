@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { activityOf, isAmong, isIdle, secretsOf, stateOf } from "./recordings-state";
+import { activityOf, isAmong, isExposed, isIdle, secretsOf, stateOf } from "./recordings-state";
 
 const clean = {
   ended: true,
@@ -41,6 +41,12 @@ test("a recording that cannot be trusted never looks clean", () => {
   expect(labels({ changed_at: "2026-01-01T00:00:00Z" })).toEqual(["Unknown"]);
   expect(labels({ cut_at: "2026-01-01T00:00:00Z" })).toEqual(["Unknown"]);
   expect(labels({ cut_at: "2026-01-01T00:00:00Z", secret_reads: ["/p/.env"] })).toEqual(["Read .env"]);
+});
+
+test("a secret that was read or sent is out, one that was denied or blocked is not", () => {
+  const is = (more: object) => isExposed({ ...clean, ...more });
+  expect([is({ secret_reads: ["/p/.env"] }), is({ secret_sent_to: ["a.test"] })]).toEqual([true, true]);
+  expect([is({}), is({ secret_tries: ["/etc/shadow"], secret_blocks: ["/p/.env"] })]).toEqual([false, false]);
 });
 
 test("whether an agent still works goes by its own events", () => {

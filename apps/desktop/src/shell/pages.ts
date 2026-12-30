@@ -40,7 +40,7 @@ export interface PageEntry extends PageModule {
   name: string;
   icon: LucideIcon;
   /** What the page shows across the top of the window, for something the user should finish. `page` is the open one. */
-  Banner?: ComponentType<{ page: PageId; go: (page: PageId) => void }>;
+  Banner?: ComponentType<{ page: PageId; item?: string; go: (page: PageId) => void }>;
 }
 
 /** Every page in the sidebar's order. Settings stays last: the shell draws it in the footer. */
@@ -63,6 +63,7 @@ export const PAGES: readonly PageEntry[] = [
     name: "Recordings",
     icon: Radio,
     Page: recordings.Page,
+    Item: recordings.Item,
     useCount: recordings.useCount,
     Banner: recordings.Banner,
   },

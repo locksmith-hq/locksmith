@@ -80,8 +80,13 @@ It is of the file, so two keys in one file have the same. The recorder tells of 
 `ls-secret-files` names, so a `.zshrc` that nobody was seen to read has a dash, not a zero. It leaves out a program that
 signs in with its own file, such as `aws`, and the text beside such a zero says so.
 
+**The page is a table, and each recording opens on a page of its own** (`Page` and `Item`). The table
+(`recordings-table.tsx`) is the console's too, which adds the machine and the user and lists only recordings in which
+secrets were read or sent out. Here it has all of this computer. Whoever comes back from a recording finds the search,
+the filters and the page of the list as they left them.
+
 **The timeline** has the newest on top, so a recording is read from its end back. "Load more" goes on to older actions, and
-the one under the list to older recordings. A conversation that was taken up again is one entry. `recordings-moments.ts` puts
+"Load older recordings" under the table to older recordings. A conversation that was taken up again is one entry. `recordings-moments.ts` puts
 steps of one kind that follow each other together ("Edited 3 files"); a click opens them. A secret that was sent always
 stands alone. An opened recording starts with its secrets (`secrets.tsx`): first what was sent out and every secret that
 is still in its file, by its name and with a button to its finding, then one line for each kind of the rest: read, denied

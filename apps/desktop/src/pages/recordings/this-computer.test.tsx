@@ -273,6 +273,12 @@ test("Recordings says it itself, also after the banner was closed", async () => 
   expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
 });
 
+test("the page of one recording has the banner, as that page does not say it", async () => {
+  here = OFF;
+  render(<Banner page="recordings" item="rcd_1" />);
+  expect(await screen.findByRole("button", { name: "Allow" })).toBeInTheDocument();
+});
+
 test("one that waits for the user can be turned off as well", async () => {
   here = { state: "needs_access", current: true, id: "rcc_1", sends: true, blocks: null };
   const user = userEvent.setup();

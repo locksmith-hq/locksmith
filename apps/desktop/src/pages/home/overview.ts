@@ -111,7 +111,7 @@ const midnight = (at: number, days = 0) => {
 };
 
 /** A path in the user's own folder starts with "~", whoever wrote it down. */
-const short = (what: string) => what.replace(/^(\/Users|\/home)\/[^/]+(?=\/)/, "~");
+export const short = (what: string) => what.replace(/^(\/Users|\/home)\/[^/]+(?=\/)/, "~");
 const nameOf = (path: string) => (/^[~/]/.test(path) ? (path.split("/").filter(Boolean).at(-1) ?? path) : path);
 const listed = (names: string[]) => (names.length > 2 ? `${names.length} secrets` : names.join(" and "));
 

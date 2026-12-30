@@ -90,7 +90,7 @@ export function Page({ go }: { go: (page: string) => void }) {
 function Open({ go }: { go: (page: string) => void }) {
   const { report, error, scanning } = useFindings();
   const { actionsOf, open, remove, failed, setFailed, dialogs } = useActions();
-  const { timesOf, momentsAt, unknown } = useMoments(useActivity());
+  const { timesOf, momentsAt, blocksAt, unknown } = useMoments(useActivity());
   const [picked, setPicked] = useState(new Set<number>());
   const [sort, setSort] = useState<Sort>(left().sort ?? { key: "severity", turned: false });
   const sortBy = (next: Sort) => {
@@ -253,7 +253,13 @@ function Open({ go }: { go: (page: string) => void }) {
                         </Pill>
                       </TableCell>
                       <TableCell>
-                        <Secrets file={f} times={timesOf(f)} moments={momentsAt(f)} unknown={unknown} />
+                        <Secrets
+                          file={f}
+                          times={timesOf(f)}
+                          moments={momentsAt(f)}
+                          blocks={blocksAt(f)}
+                          unknown={unknown}
+                        />
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1">

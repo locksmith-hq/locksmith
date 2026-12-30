@@ -402,7 +402,11 @@ test("the list says what agents did with each file, and never says none where no
     file(6, "~/.npmrc", "no"),
   );
   activity = {
-    kept: [],
+    kept: [
+      ...[1, 2, 3, 4, 5].map((at) => ({ agent: "Codex", what: "/home/dana/a/.env", at })),
+      { agent: "Claude Code", what: "/home/dana/a/.env", at: 5000 },
+      { agent: "Cursor", what: "/home/dana/b/.env", at: 6000 },
+    ],
     recorded: [
       recording("c1", "Codex", [
         did("read", "/home/dana/a/.env", 1000),
@@ -428,27 +432,27 @@ test("the list says what agents did with each file, and never says none where no
   expect(await secrets("~/a/.env")).toHaveTextContent(/^136$/);
   expect(await secrets("~/c/.env")).toHaveTextContent(/^None$/);
   // It is known that one was sent, and not whether one was read.
-  expect(await secrets("~/.zshrc")).toHaveTextContent(/^1$/);
+  expect(await secrets("~/.zshrc")).toHaveTextContent(/^1Unknown$/);
   expect(await secrets("~/.npmrc")).toHaveTextContent(/^Unknown$/);
 
   // Each agent once, with every site, the one that did it last first.
   await press(/^Sent out/, "~/a/.env");
   await tip(
-    /^Sent out 3 times in the last 30 days.*Cursor.*agob\.example.*Codex2 times, last .*agoc\.examplea\.example$/,
+    /^Sent out at least 3 times in the last 30 days.*Cursor.*agob\.example.*Codex2 times, last .*agoc\.examplea\.example$/,
   );
-  await press(/^Read by agents once/, "~/a/.env");
-  await tip(/^Read by agents once in the last 30 days.*Codex/);
+  await press(/^Read by agents at least once/, "~/a/.env");
+  await tip(/^Read by agents at least once in the last 30 days.*Codex/);
   await press(/^Blocked by Locksmith 6 times/, "~/a/.env");
-  await tip(/Claude Codelast .* ago$/);
+  await tip(/Claude Code.* agoCodex5 times, last .* ago$/);
   expect(go).not.toHaveBeenCalled();
 
   // Sent is worse than read, and what nobody knows is last both ways.
   const order = () => [...document.querySelectorAll("tbody tr td:nth-child(6)")].map((e) => e.textContent);
   const head = screen.getByRole("button", { name: "Secrets" });
   await userEvent.click(head);
-  expect(order()).toEqual(["136", "1", "2", "None", "Unknown"]);
+  expect(order()).toEqual(["136", "1Unknown", "2", "None", "Unknown"]);
   await userEvent.click(head);
-  expect(order()).toEqual(["None", "2", "1", "136", "Unknown"]);
+  expect(order()).toEqual(["None", "2", "1Unknown", "136", "Unknown"]);
   await press(/not recorded/, "~/.npmrc");
   await tip("Reads of this file are not recorded");
   unmount();
@@ -462,7 +466,8 @@ test("the list says what agents did with each file, and never says none where no
   await tip(/other than to sign in with it/);
   failing.unmount();
   refuse = {};
-  found = report(file(1, "~/a/.env"));
+  // A block does not hide that nobody knows of reads and sends, and one named in another way has its last agent.
+  found = report(file(1, "~/a/.env"), { ...file(2, "~/b/.env"), blocked: { agent: "Cursor", at: 5000, times: 2 } });
   act(() => show(found));
 
   activity = { kept: [], recorded: null };
@@ -472,6 +477,9 @@ test("the list says what agents did with each file, and never says none where no
       name: "Known only once this computer is recorded",
     }),
   ).toHaveTextContent("Unknown");
+  expect(await secrets("~/b/.env")).toHaveTextContent(/^2Unknown$/);
+  await press(/^Blocked by Locksmith 2 times/, "~/b/.env");
+  await tip(/Cursorthe last, .* ago$/);
 });
 
 test("a finding's file opens, and one that cannot says why beside it", async () => {

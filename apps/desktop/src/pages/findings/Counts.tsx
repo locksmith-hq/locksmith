@@ -7,7 +7,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { ago, TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
-import { momentsOf, type Moment, type useActivity } from "../home/overview";
+import { momentsOf, short, type Moment, type useActivity } from "../home/overview";
 import { LOOK } from "../home/SecretFlow";
 import { plain } from "../recordings/recordings-model";
 import { Amount, Amounts, type AmountLine } from "../recordings/secret-amount";
@@ -23,6 +23,7 @@ const LOADING = "Loading";
 /** What is recorded of any finding's file. */
 export function useMoments({ data, unheard }: ReturnType<typeof useActivity>) {
   const recorded = data?.recorded;
+  const kept = data?.kept;
   const unknown = data ? (unheard ?? "Known only once this computer is recorded") : LOADING;
   return useMemo(() => {
     const all = recorded ? momentsOf(recorded) : undefined;
@@ -33,8 +34,9 @@ export function useMoments({ data, unheard }: ReturnType<typeof useActivity>) {
       const read = momentsAt(f).length - sent;
       return { read: read || (f.watched === "no" ? null : 0), sent };
     };
-    return { momentsAt, timesOf, unknown };
-  }, [recorded, unknown]);
+    const blocksAt = ({ file }: File) => (kept ?? []).filter((k) => short(k.what) === file).sort((a, b) => b.at - a.at);
+    return { momentsAt, blocksAt, timesOf, unknown };
+  }, [recorded, kept, unknown]);
 }
 
 const LATELY = "in the last 30 days";
@@ -64,12 +66,14 @@ const lit = (of: Of, n: number | null) => (n ? `${LOOK[of].weak} ${LOOK[of].text
 
 const often = (n: number) => (n === 1 ? "once" : `${n.toLocaleString()} times`);
 
+type Did = Pick<Moment, "agent" | "at"> & { to?: string };
+
 /** Each agent once, the one that did it last first, and what it sent where. */
-function byAgent(moments: Moment[]): AmountLine[] {
+function byAgent(moments: Did[]): AmountLine[] {
   const now = Date.now();
   return [...new Set(moments.map((m) => m.agent))].map((agent) => {
     const its = moments.filter((m) => m.agent === agent);
-    const to = [...new Set(its.map((m) => plain(m.to)).filter(Boolean))];
+    const to = [...new Set(its.map((m) => plain(m.to ?? "")).filter(Boolean))];
     return {
       name: <Agent name={agent} />,
       aside: `${its.length > 1 ? `${often(its.length)}, last ` : ""}${ago(its[0]!.at, now)}`,
@@ -84,29 +88,26 @@ const Agent = ({ name }: { name: string }) => (
   </span>
 );
 
-/** What agents did with a finding's file, in the list. */
-export function Secrets({ moments, ...counted }: Counted & { file: Finding; moments: Moment[] }) {
+/** What agents did with a finding's file, in the list. `blocks`: each time one was kept from it. */
+export function Secrets({
+  moments,
+  blocks,
+  ...counted
+}: Counted & { file: Finding; moments: Moment[]; blocks: Did[] }) {
   const { file, times, unknown } = counted;
   const { blocked } = file;
   const did = OF.filter((of) => times[of]);
   // Nothing is said while it loads, or every row would start with a question mark.
-  if (unknown === LOADING && !blocked && times.sent === null) return <span className="text-muted-foreground">–</span>;
-  if (!did.length && !blocked) {
-    if (times.read === null)
-      return (
-        <Amounts>
-          <Amount kind="unknown" count={null} title={meaning("read", counted)} lines={[]} />
-        </Amounts>
-      );
+  const loading = unknown === LOADING;
+  if (!did.length && !blocked && (loading || times.read !== null))
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <span className="text-muted-foreground">None</span>
+          <span className="text-muted-foreground">{loading ? "–" : "None"}</span>
         </TooltipTrigger>
         <TooltipContent>{meaning("read", counted)}</TooltipContent>
       </Tooltip>
     );
-  }
   return (
     <Amounts>
       {did.map((of) => (
@@ -114,7 +115,7 @@ export function Secrets({ moments, ...counted }: Counted & { file: Finding; mome
           key={of}
           kind={of}
           count={times[of]}
-          title={`${of === "read" ? "Read by agents" : "Sent out"} ${often(times[of]!)} ${LATELY}`}
+          title={`${of === "read" ? "Read by agents" : "Sent out"} at least ${often(times[of]!)} ${LATELY}`}
           lines={byAgent(moments.filter((m) => m.outcome === of))}
         />
       ))}
@@ -123,8 +124,17 @@ export function Secrets({ moments, ...counted }: Counted & { file: Finding; mome
           kind="blocked"
           count={blocked.times}
           title={`Blocked by Locksmith ${often(blocked.times)} ${LATELY}`}
-          lines={[{ name: <Agent name={blocked.agent} />, aside: `last ${ago(blocked.at, Date.now())}` }]}
+          // A file can have been named in another way, through a link. Then only the last agent is known.
+          lines={
+            blocks.length === blocked.times
+              ? byAgent(blocks)
+              : [{ name: <Agent name={blocked.agent} />, aside: `the last, ${ago(blocked.at, Date.now())}` }]
+          }
         />
+      )}
+      {/* Beside the others too, or they would look like all there is. */}
+      {times.read === null && !loading && (
+        <Amount kind="unknown" count={null} title={meaning("read", counted)} lines={[]} />
       )}
     </Amounts>
   );

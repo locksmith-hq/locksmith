@@ -672,6 +672,26 @@ test("what nobody asked for is a step of its own when it changed files or used t
   expect(steps[0]!.commands.map((c) => c.text)).toContain("git write-tree");
 });
 
+test("what Claude Code keeps for itself around a command on a Mac is no file that the command changed", () => {
+  const own = ["/private/tmp/claude-ab12-cwd", "/private/tmp/claude-501/-Users-d-p/s1/tasks/b1c2.output"];
+  const s = tell([
+    agent(),
+    call("1", "Bash", ["ls"]),
+    ...ran(2, 1, "ls"),
+    ...[...own, "/private/tmp/claude-501/-Users-d-p/s1/scratchpad/a.py", "/private/tmp/claude.txt"].map((path) =>
+      row(2, "create", { path }),
+    ),
+    answered("1"),
+  ]);
+  expect(stepsOf(s)[1]!.effects).toEqual([
+    {
+      kind: "file",
+      verb: "Created",
+      names: ["/private/tmp/claude-501/-Users-d-p/s1/scratchpad/a.py", "/private/tmp/claude.txt"],
+    },
+  ]);
+});
+
 test("tools read as what they did", () => {
   const did = (tool: string, asks: string[], deed?: () => Row) => {
     const s = tell([agent(), call("1", tool, asks), ...(deed ? [deed()] : []), answered("1", tool)]);

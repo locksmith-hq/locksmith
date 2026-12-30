@@ -42,8 +42,9 @@ export interface Step {
   unasked?: boolean;
   /** It ran while a tool call did, which does not say that it asked for this. */
   meanwhile?: boolean;
-  /** How often in a row it did just this. */
+  /** How often in a row it did just this, and when it last began to. */
   times?: number;
+  latest?: number;
   effects: Effect[];
   /** The command itself, then those it started. */
   commands: Command[];
@@ -238,6 +239,7 @@ function newStepsOf(s: Story): Step[] {
     if (!was || !alike) kept.push(step);
     else {
       was.times = (was.times ?? 1) + 1;
+      was.latest = step.t;
       if (step.until === undefined) delete was.until;
       else was.until = step.until;
       for (const c of step.commands) was.commands.push(c);

@@ -61,6 +61,7 @@ import { Cut } from "./cut";
 import { Effects, quietOf, stopped } from "./effects";
 import { Appears, Unfolds } from "./moving";
 import {
+  beside,
   headOf,
   home,
   momentsOf,
@@ -313,6 +314,7 @@ interface OfMoment {
 const MomentItem = memo(Line, (a, b) => a.short === b.short && (a.m === b.m || sameMoment(a.m, b.m)));
 function Line({ m, short }: OfMoment) {
   const [open, setOpen] = useState(false);
+  const [itself, setItself] = useState(false);
   const took = m.until === undefined || m.kind === "agent" ? 0 : m.until - m.t;
   // What an opened line has inside is not said twice.
   const facts = [
@@ -336,12 +338,17 @@ function Line({ m, short }: OfMoment) {
         {span(took)}
       </Fact>
     ),
+    !open && m.itself.length > 0 && (
+      <Fact key="itself" icon={Workflow}>
+        {m.itself.length} by hooks
+      </Fact>
+    ),
   ].filter(Boolean);
   const detail = !open || m.kind === "program" ? m.detail : undefined;
   const Icon = ICONS[m.kind];
   // One command that the title only sums up.
   const { code } = m.steps.length === 1 && m.kind !== "server" ? headOf(m.steps[0]!) : {};
-  const time = new Date(m.t * 1000);
+  const time = new Date(m.latest * 1000);
   if (m.kind === "asked") {
     return (
       <TimelineItem icon={<Icon />} title="Request" when={clock(+time)} dateTime={time.toISOString()}>
@@ -390,9 +397,25 @@ function Line({ m, short }: OfMoment) {
               className="m-0 mt-2.5 list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-card p-0"
               aria-label={m.title}
             >
-              {[...m.steps].reverse().map((s) => (
-                <StepRow key={s.id} step={s} short={short} timed={m.steps.length > 1} />
-              ))}
+              {[...m.steps, ...(itself ? m.itself : [])]
+                .sort((a, b) => b.t - a.t)
+                .map((s) => (
+                  <StepRow key={s.id} step={s} short={short} timed={m.steps.length > 1 || itself} />
+                ))}
+              {m.itself.length > 0 && (
+                <li className="px-3 py-2">
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto w-fit p-0 text-xs"
+                    aria-expanded={itself}
+                    onClick={() => setItself(!itself)}
+                  >
+                    {itself ? "Hide" : "Show"} {plural(m.itself.length, "command")} by hooks and the agent itself
+                  </Button>
+                </li>
+              )}
             </ol>
           </Unfolds>
         </CollapsibleContent>
@@ -694,7 +717,7 @@ function Detail({
             role="group"
           >
             {story.since && <span>Since {clock(story.since * 1000)}</span>}
-            <Fact icon={Terminal}>{plural(steps.filter((s) => s.kind === "run").length, "command")}</Fact>
+            <Fact icon={Terminal}>{plural(steps.filter((s) => s.kind === "run" && !beside(s)).length, "command")}</Fact>
             {files > 0 && <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>}
             {story.lost > 0 && (
               <Fact icon={CircleAlert} tone="warning">
@@ -1256,9 +1279,11 @@ export function Page({ go, item }: { go: (page: string) => void; item?: string }
       )}
       {searching && (
         <p className="m-0 mb-4 text-sm text-muted-foreground" role="status">
-          {more
-            ? `The newest ${data.length} recordings that match`
-            : `${plural(data.length, "recording")} ${data.length === 1 ? "matches" : "match"}`}
+          {!fresh
+            ? "Searching…"
+            : more
+              ? `The newest ${data.length} recordings that match`
+              : `${plural(data.length, "recording")} ${data.length === 1 ? "matches" : "match"}`}
         </p>
       )}
       <div

@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 import { commandsIn, headOf, home, momentsOf, names, sameMoment, serverIn, type Moment } from "./recordings-moments";
 import { EARLIER } from "./recordings-model";
 import type { Step } from "./recordings-steps";
@@ -15,6 +15,8 @@ const step = (kind: Step["kind"], verb: string, what: string, more: Partial<Step
   commands: [],
   ...more,
 });
+/** So that the steps of one test fall into one stretch of the clock. */
+beforeEach(() => void (n = 0));
 const ran = (what: string, more: Partial<Step> = {}) => step("run", "Ran", what, more);
 const said = (...steps: Step[]) => momentsOf(steps).map((m: Moment) => [m.kind, m.title, m.detail].filter(Boolean));
 
@@ -98,6 +100,47 @@ test("steps of one kind that follow each other are one moment", () => {
     ["tool", "Used 2 tools", "find of docs and TodoWrite"],
     ["git", "Ran 3 commands", "ls, git status and brew install"],
   ]);
+});
+
+test("a line covers two minutes at most, whatever is loaded, and has the time of its latest command", () => {
+  const all = [119, 120, 200, 239, 240].map((t) => ran("ls", { t }));
+  const seen = (some: Step[]) => momentsOf(some).map((m) => [m.t, m.latest, m.steps.length]);
+  expect(seen(all)).toEqual([
+    [119, 119, 1],
+    [120, 239, 3],
+    [240, 240, 1],
+  ]);
+  // The newer lines stay as they are when older steps come.
+  expect(seen(all.slice(1))).toEqual(seen(all).slice(1));
+  expect(momentsOf([ran("ls", { t: 1, times: 3, latest: 9 })])[0]!.latest).toBe(9);
+});
+
+test("the agent's hooks are no commands of a line, and break none", () => {
+  const hook = (more: Partial<Step> = {}) => ran("node hook.js", { unasked: true, ...more });
+  const files = { kind: "file" as const, verb: "Changed", names: ["/h/log"] };
+  const sites = { kind: "network" as const, verb: "Reached", names: ["127.0.0.1:3199", "localhost:80", "a.test"] };
+  const [m, ...rest] = momentsOf([
+    hook({ failed: "Failed", effects: [files, sites] }),
+    ran("ls"),
+    hook(),
+    ran("make"),
+    ran("git status"),
+    hook({ unasked: undefined, meanwhile: true }),
+  ]);
+  expect(rest).toEqual([]);
+  expect(m).toMatchObject({ title: "Ran 3 commands", detail: "ls, make and git status", failed: 0 });
+  // What nobody asked for is still told when it changed something or reached a site.
+  expect(m).toMatchObject({ files: ["/h/log"], sites: ["a.test"] });
+  expect([m!.steps.length, m!.itself.length]).toEqual([3, 3]);
+  expect(said(step("read", "Read", "/p/a.ts"), hook(), step("read", "Read", "/p/b.ts"))).toEqual([
+    ["read", "Read 2 files", "a.ts and b.ts"],
+  ]);
+  expect(said(hook(), hook())).toEqual([["command", "The agent itself ran node hook.js"]]);
+  expect(said(hook(), ran("jq", { meanwhile: true }))).toEqual([["command", "Ran node hook.js and jq"]]);
+  expect(said(ran("npx mcp-a", { unasked: true }))).toEqual([["server", "Started the MCP server mcp-a"]]);
+  // A secret that a hook read or sent still stands alone.
+  const read = { kind: "secret" as const, verb: "Read secrets from", names: ["/p/.env"] };
+  expect(said(ran("ls"), hook({ effects: [read] }))).toHaveLength(2);
 });
 
 test("one step says what it was about", () => {

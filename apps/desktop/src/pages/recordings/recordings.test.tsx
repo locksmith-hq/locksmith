@@ -371,6 +371,53 @@ test("recordings are under the day they began", async () => {
   expect(await cards()).toHaveLength(3);
 });
 
+test("a line has the time of its latest command, and keeps the hooks apart until they are asked for", async () => {
+  const at = (s: number) => s * 1e9;
+  const ran = (s: number, pid: number, ...args: string[]) => [
+    { t: at(s), pid: 1, do: "start", child: pid },
+    { t: at(s), pid, do: "args", args },
+  ];
+  const told = (s: number, what: string, id: string, more = {}) => ({
+    t: at(s),
+    pid: 90,
+    do: what,
+    agent: "codex",
+    session: "s",
+    id,
+    tool: "Bash",
+    ...more,
+  });
+  bodies = {
+    rec_1: [
+      jsonl([
+        { t: 1, pid: 1, do: "recording", agent: "Codex", platform: "linux", version: "0" },
+        ...ran(121, 2, "node", "hook.js"),
+        { t: at(121), pid: 2, do: "open_write", path: "/home/dana/log.txt" },
+        told(122, "call", "a", { asks: ["ls"] }),
+        ...ran(122, 3, "ls"),
+        told(123, "answer", "a"),
+        told(180, "call", "b", { asks: ["make all"] }),
+        ...ran(180, 4, "make", "all"),
+        told(181, "answer", "b"),
+      ]),
+    ],
+  };
+  recordings = [complete];
+  render(<Page go={() => {}} />);
+  const timeline = await screen.findByRole("list", { name: "What the agent did" });
+  const line = within(timeline).getByRole("button", { name: "Ran ls and make all" });
+  const item = line.closest("li")!;
+  expect(item).toHaveTextContent(clock(180_000));
+  expect(item).toHaveTextContent("1 by hooks");
+  expect(item).toHaveTextContent("Changed log.txt");
+  expect(screen.getByRole("group", { name: "Summary" })).toHaveTextContent("2 commands");
+  await userEvent.click(line);
+  const steps = within(timeline).getByRole("list", { name: "Ran ls and make all" });
+  expect(steps).not.toHaveTextContent("node hook.js");
+  await userEvent.click(within(steps).getByRole("button", { name: "Show 1 command by hooks and the agent itself" }));
+  expect(steps).toHaveTextContent("node hook.js");
+});
+
 test("the timeline is short, and every action is there on a click", async () => {
   recordings = [complete];
   render(<Page go={() => {}} />);

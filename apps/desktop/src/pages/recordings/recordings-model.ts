@@ -309,11 +309,11 @@ interface Call {
 
 /** Folders where agents keep their settings, logs and sessions. */
 const AGENTS_OWN =
-  /\/\.(claude|codex|gemini|cursor|cline|copilot|kiro|windsurf|devin)(\.json|\/|$)|\/(\.config|\.local\/(share|state)|\.cache)\/(opencode|cline|cursor|github-copilot|locksmith)\/|^\/proc\/\d+\/|\/locksmith\/calls\/|^\/tmp\/claude-(\d+(\/|$)|\w+-cwd$)|^\/run\/user\/\d+\/cc-socks(\/|$)/i;
+  /\/\.(claude|codex|gemini|cursor|cline|copilot|kiro|windsurf|devin)(\.json|\/|$)|\/(\.config|\.local\/(share|state)|\.cache)\/(opencode|cline|cursor|github-copilot|locksmith)\/|^\/proc\/\d+\/|\/locksmith\/calls\/|^(\/private)?\/tmp\/claude-(\d+(\/|$)|\w+-cwd$)|^\/run\/user\/\d+\/cc-socks(\/|$)/i;
 
-/** What the shells of agents read and set up around every command. */
+/** What the shells of agents read and set up around every command, and the file that keeps what a command prints. */
 const SHELLS_OWN =
-  /^\/proc\/\d+\/coredump_filter( |$)|\/\.claude\/(shell-snapshots|rm-guard)\/|^\/tmp\/claude-\w+-cwd$/;
+  /^\/proc\/\d+\/coredump_filter( |$)|\/\.claude\/(shell-snapshots|rm-guard)\/|^(\/private)?\/tmp\/claude-(\w+-cwd|\d+\/.*\/tasks\/\w+\.output)$/;
 
 /** What Claude Code's guard writes while it checks a command: its own view of the project's Git, mostly. */
 const GUARDS_OWN = /\/\.claude\/rm-guard\/\w+\/(git-view\.\w+(\/|$)|words$)/;
@@ -468,7 +468,7 @@ function under(story: Story, calls: Call[], hooks: Set<Command>) {
     for (const d of c.deeds)
       if (
         SHELLS_OWN.test(d.what) &&
-        (d.kind === "read" || GUARDS_OWN.test(d.what) || /^\/(proc|tmp)\//.test(d.what)) &&
+        (d.kind === "read" || GUARDS_OWN.test(d.what) || /^(\/private)?\/(proc|tmp)\//.test(d.what)) &&
         !telling(d)
       )
         d.own = true;

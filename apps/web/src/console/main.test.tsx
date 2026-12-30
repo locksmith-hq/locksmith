@@ -282,6 +282,18 @@ test("a console that is open says so when the user's access changed, and keeps w
   expect(field).toBeInTheDocument();
 });
 
+test("signing out leaves a loader in place of the console, and no sign-in page until the browser is back", async () => {
+  const api = fakeApi({ "POST /v1/auth/sign-out": () => new Promise(() => {}) });
+  await boot("#/home");
+  await consoleOpen();
+  const { signOut } = await import("./auth");
+  act(() => signOut());
+  expect(await screen.findByText("Signing out")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Search/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /GitHub/ })).toBeNull();
+  expect(api.to("POST", "/v1/auth/sign-out")).toHaveLength(1);
+});
+
 const PENDING = "urn:locksmith:problem:account-deletion-pending";
 const waiting = {
   erase_after: "2027-01-24T12:00:00Z",

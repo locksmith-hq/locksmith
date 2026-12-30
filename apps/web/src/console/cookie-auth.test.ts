@@ -170,8 +170,10 @@ test("a waking database is waited for, then the start page says so", async () =>
 test("signing out ends the API session, then the issuer's", async () => {
   const a = mk();
   await a.start();
+  const seen: string[] = [];
+  a.subscribe((n) => seen.push(n.status));
   await a.signOut();
-  expect(a.getState().status).toBe("signed-out");
+  expect(seen).toEqual(["loading"]); // the sign-in page waits for the issuer to send the browser back
   expect(posted("/v1/auth/sign-out")).toHaveLength(1);
   expect(posted("/v1/auth/logout")).toHaveLength(1);
   expect(nav).toEqual([
@@ -253,6 +255,26 @@ test("a session the API could not end is not handed to the issuer's logout", asy
   logout = () => json({}, 401);
   await mk().signOut();
   expect(nav).toHaveLength(1);
+});
+
+test("an API that never answers a sign-out does not hold the user on the loader", async () => {
+  // Every wait ends at once here; the API itself never answers.
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort());
+  try {
+    const silent = (url: RequestInfo | URL, init?: RequestInit) =>
+      init?.signal
+        ? Promise.reject(init.signal.reason)
+        : String(url) === "/v1/me"
+          ? fetchMock(url, init)
+          : new Promise<Response>(() => {});
+    const a = mk({ fetch: silent as typeof fetch, sleep: async () => undefined });
+    await a.start();
+    await a.signOut();
+    expect(a.getState()).toEqual({ status: "signed-out", notice: SIGN_OUT_UNFINISHED });
+    expect(nav).toEqual([]);
+  } finally {
+    vi.restoreAllMocks();
+  }
 });
 
 test("the console knows whether the API keeps its session", () => {

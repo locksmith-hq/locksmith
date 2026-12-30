@@ -324,14 +324,60 @@ test("sign-out records the marker, clears the token and goes to the issuer logou
   const auth = mk();
   await roundTrip(auth, "github");
   await auth.start();
+  const seen: string[] = [];
+  auth.subscribe((n) => seen.push(n.status));
   await auth.signOut();
   expect(auth.token()).toBeUndefined();
-  expect(auth.getState().status).toBe("signed-out");
+  // No sign-in page while the browser is on its way to the issuer: a click there would cancel the sign-out.
+  expect(seen).toEqual(["loading"]);
   const out = fetchMock.mock.calls.find((c) => c[0] === "/v1/auth/sign-out")!;
   expect(out[1].headers.authorization).toBe(`Bearer ${TOKEN}`);
   const url = new URL(nav.at(-1)!);
   expect(url.pathname).toBe("/realms/locksmith/protocol/openid-connect/logout");
   expect(url.searchParams.get("id_token_hint")).toBeTruthy();
+});
+
+test("sign-out that cannot reach the issuer still ends on the sign-in page, without the token", async () => {
+  const auth = createAuth({
+    issuer: ISS,
+    clientId: "locksmith-web",
+    redirectUri: "http://localhost:3000/",
+    navigate: (u) => {
+      if (u.includes("/logout")) throw new Error("blocked");
+      nav.push(u);
+    },
+  });
+  await roundTrip(auth, "github");
+  await auth.start();
+  await auth.signOut();
+  expect(auth.token()).toBeUndefined();
+  expect(auth.getState()).toEqual({ status: "signed-out" });
+});
+
+test("a token that expires while signing out does not bring up the sign-in page", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    const auth = mk();
+    await roundTrip(auth, "github");
+    await auth.start();
+    const answer = fetchMock.getMockImplementation() as typeof fetch;
+    let marked = () => {};
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/token")) return json({ error: "invalid_grant" }, 400);
+      if (url === "/v1/auth/sign-out") await new Promise<void>((done) => (marked = done));
+      return answer(url, init);
+    });
+    const seen: string[] = [];
+    auth.subscribe((n) => seen.push(n.status));
+    const out = auth.signOut();
+    await vi.advanceTimersByTimeAsync(310_000); // five minutes, and the library looks every five seconds
+    marked();
+    await out;
+    expect(seen).toEqual(["loading"]);
+    expect(nav.at(-1)).toContain("/logout");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("an expired access token is not sent", async () => {

@@ -175,6 +175,11 @@ export const signOut = () => void current?.signOut();
 /** Signed in by the API's session cookie. Only then does the API keep sessions, and so a list of the user's devices. */
 export const hasCookieSession = () => current?.cookie === true;
 
+/** How long Sign out waits for the API to record it before it goes on: the user sees only a loader until then. */
+const SIGN_OUT_MARK_MS = 5000;
+/** How long each try to end the API's session may take. */
+const SIGN_OUT_TRY_MS = 10_000;
+
 /** The provider of the last sign-in in this browser (no token): a reload goes back through it. */
 const RESUME_KEY = "locksmith.console.resume";
 /** Set while a reload's trip to the issuer is under way, so a failing issuer session cannot loop. Holds the time
@@ -287,7 +292,9 @@ export function createAuth(cfg: AuthConfig): AuthService {
     store(localStorage, RESUME_KEY, null);
     store(sessionStorage, RESUMING_KEY, null);
   };
+  let leaving = false; // signing out: a token that ends meanwhile must not bring up the sign-in page
   const expire = (notice: string) => {
+    if (leaving) return;
     forget();
     user = null;
     void mgr.removeUser();
@@ -308,11 +315,12 @@ export function createAuth(cfg: AuthConfig): AuthService {
   const call = cfg.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const sleep = cfg.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const now = cfg.now ?? (() => Date.now());
-  const api = (path: string, token: string) =>
+  const api = (path: string, token: string, signal?: AbortSignal) =>
     call(`${cfg.apiBase ?? ""}${path}`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
       cache: "no-store",
+      signal,
     });
 
   /**
@@ -438,19 +446,27 @@ export function createAuth(cfg: AuthConfig): AuthService {
       forget();
       const u = user;
       user = null;
-      set({ status: "signed-out" });
-      if (!u) return;
+      if (!u) return set({ status: "signed-out" });
+      // The sign-in page waits until the issuer has ended its session and sends the browser back: a sign-in started
+      // before that cancels the sign-out, and the issuer lets the same user straight back in.
+      leaving = true;
+      set({ status: "loading" });
       try {
-        await api("/v1/auth/sign-out", u.access_token);
+        await api("/v1/auth/sign-out", u.access_token, AbortSignal.timeout(SIGN_OUT_MARK_MS));
       } catch {
         /* the audit marker is best effort */
       }
-      await mgr.removeUser();
-      // Cognito's /logout wants client_id and logout_uri instead of the OIDC post_logout params.
-      await mgr.redirectToSignout({
-        id_token_hint: u.id_token,
-        extraQueryParams: host ? { client_id: cfg.clientId, logout_uri: cfg.redirectUri } : undefined,
-      });
+      try {
+        await mgr.removeUser();
+        // Cognito's /logout wants client_id and logout_uri instead of the OIDC post_logout params.
+        await mgr.redirectToSignout({
+          id_token_hint: u.id_token,
+          extraQueryParams: host ? { client_id: cfg.clientId, logout_uri: cfg.redirectUri } : undefined,
+        });
+      } catch {
+        leaving = false;
+        set({ status: "signed-out" }); // no way to the issuer: this page has forgotten the tokens all the same
+      }
     },
     token: () => (user && !user.expired ? user.access_token : undefined),
     getState: () => state,
@@ -517,8 +533,8 @@ export function createCookieAuth(cfg: CookieAuthConfig): AuthService {
   const call = cfg.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const sleep = cfg.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const now = cfg.now ?? (() => Date.now());
-  const post = (path: string) =>
-    call(`${api}${path}`, { method: "POST", headers: { [CSRF_HEADER]: "1" }, cache: "no-store" });
+  const post = (path: string, signal?: AbortSignal) =>
+    call(`${api}${path}`, { method: "POST", headers: { [CSRF_HEADER]: "1" }, cache: "no-store", signal });
   const here = () => safeReturnTo(window.location.pathname + window.location.search + window.location.hash);
   let state: AuthState = { status: "loading" };
   const subs = new Set<(s: AuthState) => void>();
@@ -626,8 +642,9 @@ export function createCookieAuth(cfg: CookieAuthConfig): AuthService {
         ? async (loginHint?: string) => go({ prompt: "create", login_hint: loginHint })
         : undefined,
     async signOut() {
+      set({ status: "loading" }); // no sign-in page until the issuer sends the browser back, as in createAuth
       try {
-        await post("/v1/auth/sign-out"); // the audit marker, best effort
+        await post("/v1/auth/sign-out", AbortSignal.timeout(SIGN_OUT_MARK_MS)); // the audit marker, best effort
       } catch {
         /* best effort */
       }
@@ -635,12 +652,11 @@ export function createCookieAuth(cfg: CookieAuthConfig): AuthService {
       // bring the person back signed in, so a failure stops here and says so (a 401: the session had already ended).
       let ended = false;
       for (let tries = 1; tries <= 3 && !ended; tries++) {
-        const r = await post("/v1/auth/logout").catch(() => undefined);
+        const r = await post("/v1/auth/logout", AbortSignal.timeout(SIGN_OUT_TRY_MS)).catch(() => undefined);
         ended = r !== undefined && (r.ok || r.status === 401);
         if (!ended && tries < 3) await sleep(500 * tries);
       }
       if (!ended) return set({ status: "signed-out", notice: SIGN_OUT_UNFINISHED });
-      set({ status: "signed-out" });
       // End the issuer's own session too, or the next sign-in on this browser goes through without asking. Cognito's
       // /logout clears its domain's session for any client of the pool; it wants client_id and logout_uri.
       const back = encodeURIComponent(cfg.redirectUri);

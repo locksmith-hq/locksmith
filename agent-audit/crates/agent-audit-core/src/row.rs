@@ -42,6 +42,20 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
+/// What is known of a secret in a temporary file. Never its value, nor anything made from that.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Left {
+    /// What the file it came from calls it, or else this one: `STRIPE_KEY`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Which kind of key it is, when its form says so: `github-token`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// The file it was copied from.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
+}
+
 /// What happened. Program output and the text of a prompt are never here, only the name an agent gives a conversation. What files and connections held is only in
 /// [`Act::Content`], without its secrets.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -101,6 +115,15 @@ pub enum Act {
         /// is mostly gone soon after.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         temporary: bool,
+    },
+    /// This temporary file has secrets in it, or had them when it was gone before anybody could look. Told once it was
+    /// written, and again only when more is found in it.
+    LeftSecrets {
+        path: String,
+        /// The program that did it, by name.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        program: String,
+        secrets: Vec<Left>,
     },
     Create {
         path: String,
@@ -265,6 +288,7 @@ impl Act {
             Act::Program { path }
             | Act::Read { path }
             | Act::SecretRead { path, .. }
+            | Act::LeftSecrets { path, .. }
             | Act::Ours { path }
             | Act::Create { path }
             | Act::OpenWrite { path }

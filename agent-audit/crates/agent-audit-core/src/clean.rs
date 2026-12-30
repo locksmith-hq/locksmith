@@ -148,6 +148,18 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
             fix(by);
             fix(session);
         }
+        Act::LeftSecrets {
+            path,
+            program,
+            secrets,
+        } => {
+            fix(path);
+            fix(program);
+            for s in secrets {
+                fix(&mut s.name);
+                fix(&mut s.from);
+            }
+        }
         Act::Connect { to, host, .. } | Act::Send { to, host, .. } => {
             fix(to);
             fix(host);
@@ -334,6 +346,15 @@ mod tests {
                 by: s(),
                 session: String::new(),
                 temporary: false,
+            },
+            Act::LeftSecrets {
+                path: s(),
+                program: s(),
+                secrets: vec![crate::row::Left {
+                    name: s(),
+                    kind: String::new(),
+                    from: s(),
+                }],
             },
             Act::Create { path: s() },
             Act::OpenWrite { path: s() },

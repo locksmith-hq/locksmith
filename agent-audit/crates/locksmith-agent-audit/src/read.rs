@@ -220,6 +220,19 @@ fn words(r: &Row) -> Option<String> {
             let by = if program.is_empty() { "" } else { " by " };
             format!("{what} {path}{by}{program}")
         }
+        Act::LeftSecrets { path, secrets, .. } => {
+            let mut names: Vec<&str> = secrets
+                .iter()
+                .map(|s| {
+                    [&s.name, &s.kind, &s.from]
+                        .into_iter()
+                        .find(|n| !n.is_empty())
+                })
+                .map(|n| n.map_or("a secret", String::as_str))
+                .collect();
+            names.dedup();
+            format!("secrets   left in {path}: {}", names.join(", "))
+        }
         Act::OpenWrite { path } => format!("wrote     {path}"),
         Act::Delete { path } => format!("deleted   {path}"),
         Act::Rename { from, path } => format!("renamed   {from} to {path}"),

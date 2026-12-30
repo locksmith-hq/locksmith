@@ -27,6 +27,8 @@ import { kindOf, linesText, list, lookOf } from "./kind";
 import { Resolved } from "./Resolved";
 import { severityOf, SORTS, sorted, type Sort } from "./severity";
 import { addFolder, scan, useFindings, type Finding } from "./store";
+import { Temporary } from "./Temporary";
+import { useTemporary } from "./saved";
 
 export { Item } from "./Item";
 
@@ -70,15 +72,22 @@ const leave = (now: Left) => void remembered().set(LEFT, { ...left(), ...now });
 
 export function Page({ go }: { go: (page: string) => void }) {
   const { report } = useFindings();
+  const temporary = useTemporary();
   const count = (n = 0) => <span className="text-xs text-muted-foreground tabular-nums">{n}</span>;
   return (
     <Tabs defaultValue={left().tab ?? "open"} onValueChange={(tab) => leave({ tab })}>
       <TabsList variant="line" aria-label="Findings">
         <TabsTrigger value="open">Open {count(report?.findings.length)}</TabsTrigger>
+        <TabsTrigger value="temporary">
+          Temporary {count(temporary.data?.filter((s) => !s.dismissed).length)}
+        </TabsTrigger>
         <TabsTrigger value="resolved">Resolved {count(report?.resolved.length)}</TabsTrigger>
       </TabsList>
       <TabsContent value="open">
         <Open go={go} />
+      </TabsContent>
+      <TabsContent value="temporary">
+        <Temporary read={temporary} go={go} />
       </TabsContent>
       <TabsContent value="resolved">
         <Resolved rows={report?.resolved ?? []} go={go} />

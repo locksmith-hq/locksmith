@@ -6,7 +6,7 @@ use crate::model;
 use crate::names::here;
 pub use crate::names::routine;
 pub(crate) use crate::names::telling;
-use crate::row::Act;
+use crate::row::{Act, Left};
 use crate::secret::{is_temporary, its_own};
 use aho_corasick::AhoCorasick;
 use regex::Regex;
@@ -34,26 +34,73 @@ const OF_ONE_FILE: usize = 100;
 /// So many are looked for one by one before a search for all of them is built.
 const FRESH: usize = 8;
 
-/// What only one kind of key looks like.
-static SURE: LazyLock<Regex> = LazyLock::new(|| {
-    let kinds = [
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
-        r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
-        r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|glpat-[A-Za-z0-9_-]{20,})",
-        r"\bxox[abposr]-[0-9]+-[A-Za-z0-9-]{10,}",
-        r"\b(?:sk|rk)_live_[A-Za-z0-9]{20,}",
-        r"\bsk-(?:ant|proj|svcacct)-[A-Za-z0-9_-]{30,}",
-        r"\bAIza[A-Za-z0-9_-]{35}\b",
-        r"\bnpm_[A-Za-z0-9]{36}\b",
+/// What only one kind of key looks like, and what that kind is called.
+const KINDS: [(&str, &str); 11] = [
+    (PRIVATE_KEY, r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    ("aws-access-key-id", r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
+    (
+        "github-token",
+        r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,})",
+    ),
+    ("gitlab-token", r"\bglpat-[A-Za-z0-9_-]{20,}"),
+    ("slack-token", r"\bxox[abposr]-[0-9]+-[A-Za-z0-9-]{10,}"),
+    ("stripe-live-key", r"\b(?:sk|rk)_live_[A-Za-z0-9]{20,}"),
+    ("anthropic-api-key", r"\bsk-ant-[A-Za-z0-9_-]{30,}"),
+    (
+        "openai-api-key",
+        r"\bsk-(?:proj|svcacct)-[A-Za-z0-9_-]{30,}",
+    ),
+    ("gcp-api-key", r"\bAIza[A-Za-z0-9_-]{35}\b"),
+    ("npm-token", r"\bnpm_[A-Za-z0-9]{36}\b"),
+    (
+        "locksmith-token",
         r"\bls(?:k|e|w|uk|sk|rec|enr)_[A-Za-z0-9_-]{24,}",
-    ];
+    ),
+];
+const PRIVATE_KEY: &str = "private-key";
+/// All of them at once: hardly any text has one.
+static SURE: LazyLock<Regex> = LazyLock::new(|| {
+    let kinds: Vec<&str> = KINDS.iter().map(|k| k.1).collect();
     Regex::new(&kinds.join("|")).expect("key pattern")
 });
+static EACH: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
+    let one = |(kind, form): &(&'static str, &str)| (*kind, Regex::new(form).expect("key pattern"));
+    KINDS.iter().map(one).collect()
+});
+/// The name right before a value: `TOKEN=`, `"token": "`, `token: Bearer `.
+static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"([A-Za-z_][A-Za-z0-9_.-]{1,63})["']?\s*[:=]\s*["']?(?:Bearer |token )?$"#)
+        .expect("name pattern")
+});
+/// So many secrets of one temporary file are told.
+const MOST_LEFT: usize = 50;
+
+fn kind_of(value: &str) -> &'static str {
+    if !SURE.is_match(value) {
+        return "";
+    }
+    let kind = EACH.iter().find(|(_, form)| form.is_match(value));
+    kind.map_or("", |k| k.0)
+}
+
+/// What a file calls one of its secrets. A name that looks like a value may be one.
+fn name_of(key: &str) -> String {
+    let key = key.trim().trim_end_matches([':', '=']).trim_end();
+    let key = key
+        .trim_start_matches("export ")
+        .trim_matches(['"', '\'', ' ']);
+    let fits = |c: char| c.is_ascii_alphanumeric() || "_-.".contains(c);
+    let good = key.len() <= 64 && key.chars().all(fits) && !made_up(key) && !SURE.is_match(key);
+    if good { key.to_owned() } else { String::new() }
+}
 
 struct Secret {
     /// The value, then how it looks in base64 and in a web address.
     looks: Vec<Zeroizing<String>>,
     from: String,
+    /// What that file calls it, and which kind of key it is; empty when neither says so.
+    name: String,
+    kind: &'static str,
     /// Nobody would have it as the name of a file or a computer.
     random: bool,
 }
@@ -143,8 +190,8 @@ pub struct Contents {
     known: HashSet<[u8; 32]>,
     /// The files a secret was found in, the short ones that are not looked for later included.
     with: HashSet<String>,
-    /// The temporary files whose text surely has one.
-    sure: HashSet<String>,
+    /// The temporary files whose text surely has one, and which.
+    sure: HashMap<String, Vec<Left>>,
     /// The files the agent keeps its session in, wherever that is.
     sessions: HashSet<String>,
     /// The same file with the same text is one row.
@@ -462,17 +509,112 @@ impl Contents {
 
     /// Whether this temporary file surely held a secret when it was looked at.
     pub fn surely(&self, path: &str) -> bool {
-        self.sure.contains(path)
+        self.sure.contains_key(path)
     }
 
-    /// Whether the text has the format of one kind of key, or a secret of another file. What only looks like chance beside
-    /// a word such as `key` is in many files that nobody would call secret.
-    fn surely_in(&mut self, path: &str, text: &str) -> bool {
-        SURE.is_match(text)
-            || self.in_text(text).iter().any(|i| {
-                let x = &self.secrets[*i];
-                x.random && x.from != path && holds_secrets(&x.from)
+    /// The secrets of a temporary file. `from`: the files that were copied into it, as far as that was seen.
+    pub fn left_in(&self, path: &str, from: &[String]) -> Vec<Left> {
+        let mut all = self.sure.get(path).cloned().unwrap_or_default();
+        if all.is_empty() {
+            for file in from {
+                let of: Vec<_> = self.of_file(file).collect();
+                all.extend(if of.is_empty() {
+                    vec![Left {
+                        from: file.clone(),
+                        ..Left::default()
+                    }]
+                } else {
+                    of
+                });
+            }
+        }
+        // By its own name a file for secrets: they are its own when they came from nowhere else.
+        if all.is_empty() && self.with.contains(path) && holds_secrets(path) {
+            all = self.of_file(path).collect();
+            all.iter_mut().for_each(|l| l.from.clear());
+            if all.is_empty() {
+                all.push(Left::default());
+            }
+        }
+        let mut seen = HashSet::new();
+        all.retain(|l| seen.insert(l.clone()));
+        all.truncate(MOST_LEFT);
+        all
+    }
+
+    fn of_file(&self, file: &str) -> impl Iterator<Item = Left> {
+        self.secrets
+            .iter()
+            .filter(move |x| x.from == file)
+            .map(|x| Left {
+                name: x.name.clone(),
+                kind: x.kind.into(),
+                from: x.from.clone(),
             })
+    }
+
+    /// A temporary file is no more: the next one of its name can be anything.
+    pub fn gone(&mut self, path: &str) {
+        if is_temporary(path) {
+            self.sure.remove(path);
+            self.seen.remove(path);
+            self.with.remove(path);
+        }
+    }
+
+    /// A temporary file has another name now.
+    pub fn renamed(&mut self, from: &str, path: &str) {
+        self.gone(path);
+        let had = self.sure.remove(from);
+        self.gone(from);
+        if let Some(had) = had
+            && is_temporary(path)
+        {
+            self.sure.insert(path.to_owned(), had);
+        }
+    }
+
+    /// What has the format of one kind of key in this text, and the secrets of other files. What only looks like chance
+    /// beside a word such as `key` is in many files that nobody would call secret. In a `copy` of a file with secrets
+    /// they need not look like chance.
+    fn surely_in(&mut self, path: &str, text: &str, copy: bool) -> Vec<Left> {
+        let found: Vec<&Secret> = self
+            .in_text(text)
+            .into_iter()
+            .map(|i| &self.secrets[i])
+            .filter(|x| x.from != path && (copy || x.random) && holds_secrets(&x.from))
+            .collect();
+        let mut all: Vec<Left> = found
+            .iter()
+            .map(|x| Left {
+                name: x.name.clone(),
+                kind: x.kind.into(),
+                from: x.from.clone(),
+            })
+            .collect();
+        if SURE.is_match(text) {
+            for (kind, form) in EACH.iter() {
+                for m in form.find_iter(text).take(MOST_LEFT) {
+                    let told = found.iter().any(|x| {
+                        x.kind == *kind && (*kind == PRIVATE_KEY || x.looks[0].contains(m.as_str()))
+                    });
+                    if told {
+                        continue;
+                    }
+                    let before =
+                        &text[text.floor_char_boundary(m.start().saturating_sub(100))..m.start()];
+                    let name = NAMED
+                        .captures(before)
+                        .map_or("", |c| c.get(1).map_or("", |n| n.as_str()));
+                    all.push(Left {
+                        name: name_of(name),
+                        kind: (*kind).into(),
+                        from: String::new(),
+                    });
+                }
+            }
+        }
+        all
     }
 
     /// What an agent calls a conversation, on one line and without secrets: a name is mostly made of what the user wrote,
@@ -505,7 +647,8 @@ impl Contents {
         })
     }
 
-    fn learn(&mut self, value: &str, from: &str) {
+    /// `name`: what the file calls it. `kind`: which kind of key it is, when its own form does not say.
+    fn learn(&mut self, value: &str, from: &str, name: &str, kind: &'static str) {
         if of_nothing(value) {
             return;
         }
@@ -566,6 +709,12 @@ impl Contents {
         self.secrets.push(Secret {
             looks,
             from: from.to_owned(),
+            name: name_of(name),
+            kind: if kind.is_empty() {
+                kind_of(value)
+            } else {
+                kind
+            },
             random,
         });
     }
@@ -575,11 +724,11 @@ impl Contents {
         if !is_secret(key, v) {
             return;
         }
-        self.learn(v, from);
+        self.learn(v, from, key, "");
         if let Some((login, _)) = v.split("://").nth(1).and_then(|r| r.split_once('@'))
             && let Some((_, password)) = login.split_once(':')
         {
-            self.learn(password, from);
+            self.learn(password, from, key, "");
         }
     }
 
@@ -648,7 +797,15 @@ impl Contents {
     }
 
     /// A file that was read or saved. Nothing for a routine file, or when the text is the one already told.
-    pub fn file(&mut self, of: &str, path: &str, bytes: &[u8], size: u64) -> Option<Act> {
+    /// `copy`: a file with secrets was copied into this one, so its text is told as that of one.
+    pub fn file(
+        &mut self,
+        of: &str,
+        path: &str,
+        bytes: &[u8],
+        size: u64,
+        copy: bool,
+    ) -> Option<Act> {
         let mut h = DefaultHasher::new();
         (of, bytes).hash(&mut h);
         if self.seen.insert(path.to_owned(), h.finish()) == Some(h.finish()) {
@@ -661,12 +818,13 @@ impl Contents {
             None if bytes.contains(&0) && !holds_secrets(path) => return None,
             None => Zeroizing::new(readable(bytes)),
         };
-        let secret = holds_secrets(path);
+        let secret = copy || holds_secrets(path);
         if is_temporary(path) {
-            if self.surely_in(path, &whole) {
-                self.sure.insert(path.to_owned());
-            } else {
+            let left = self.surely_in(path, &whole, copy);
+            if left.is_empty() {
                 self.sure.remove(path);
+            } else {
+                self.sure.insert(path.to_owned(), left);
             }
         }
         let mut text = if secret && is_json(&whole) {
@@ -700,7 +858,7 @@ impl Contents {
                 }
                 if let Some(public) = key {
                     if !public {
-                        self.learn(l.trim(), path);
+                        self.learn(l.trim(), path, "", PRIVATE_KEY);
                     }
                     out.push_str(GONE);
                     out.push('\n');
@@ -730,7 +888,7 @@ impl Contents {
                     None => {
                         if self.secrets.len() < most {
                             for s in alone(path, if comment { said } else { l }) {
-                                self.learn(s, path);
+                                self.learn(s, path, "", "");
                             }
                         }
                         if comment {
@@ -764,7 +922,7 @@ impl Contents {
                     words(&clean).for_each(|w| _ = gone.remove(w));
                 }
                 for w in gone.into_iter().take(OF_ONE_FILE) {
-                    self.learn(w, path);
+                    self.learn(w, path, "", "");
                 }
             }
             // Most files have nothing of what was read before. Where the rules took nothing out, only what is told
@@ -883,7 +1041,7 @@ mod tests {
     fn a_name_of_a_conversation_is_one_line_without_secrets() {
         let mut c = Contents::default();
         let env = b"DB_PASSWORD=purple-monkey-dishwasher/9\n";
-        c.file("read", "/p/.env", env, 9);
+        c.file("read", "/p/.env", env, 9, false);
         let key = format!("{}_{}", "ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
         for (title, is) in [
             ("Fix the login", Some("Fix the login")),
@@ -920,6 +1078,7 @@ mod tests {
             "/p/.env",
             format!("API_KEY={value}\n").as_bytes(),
             9,
+            false,
         );
         let key = format!("{}{}", "AKIA", "Q3EGRZ7TLMXV2BNA");
         for (text, is) in [
@@ -929,11 +1088,115 @@ mod tests {
             ("cache key: 5d41402abc4b2a76b9719d911017c592".into(), false),
             ("token = none".into(), false),
         ] {
-            c.file("saved", "/tmp/tmp.x1", text.as_bytes(), 9);
+            c.file("saved", "/tmp/tmp.x1", text.as_bytes(), 9, false);
             assert_eq!(c.surely("/tmp/tmp.x1"), is, "{is}");
         }
-        c.file("saved", "/p/notes", value.as_bytes(), 9);
+        c.file("saved", "/p/notes", value.as_bytes(), 9, false);
         assert!(!c.surely("/p/notes"));
+    }
+
+    #[test]
+    fn a_temporary_file_says_which_secrets_it_has_and_never_a_value() {
+        let mut c = Contents::default();
+        let left = |name: &str, kind: &str, from: &str| Left {
+            name: name.into(),
+            kind: kind.into(),
+            from: from.into(),
+        };
+        let stripe = format!("{}_{}", "sk_live", "a1B2c3D4e5F6g7H8i9J0k1L2");
+        let github = format!("{}_{}", "ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
+        let env = format!("STRIPE_KEY={stripe}\nSMTP_PASSWORD=purple-monkey/9\nPORT=3000\n");
+        c.file("read", "/p/.env", env.as_bytes(), 9, false);
+        let of_env = [
+            left("STRIPE_KEY", "stripe-live-key", "/p/.env"),
+            left("SMTP_PASSWORD", "", "/p/.env"),
+        ];
+        let from = ["/p/.env".to_owned()];
+
+        // A copy that was seen, and one that was gone first.
+        let text = c.file("saved", "/tmp/a", env.as_bytes(), 9, true);
+        let (text, _) = parts(text);
+        assert!(
+            !text.contains("monkey") && !text.contains(&stripe),
+            "{text}"
+        );
+        assert!(
+            text.contains("SMTP_PASSWORD") && !text.contains("3000"),
+            "{text}"
+        );
+        for path in ["/tmp/a", "/tmp/gone"] {
+            assert_eq!(c.left_in(path, &from), of_env, "{path}");
+        }
+        // Only some of it went there, by a program of which nobody knows what it writes.
+        c.file(
+            "saved",
+            "/tmp/b",
+            format!("x {stripe}").as_bytes(),
+            9,
+            false,
+        );
+        assert_eq!(c.left_in("/tmp/b", &[]), of_env[..1]);
+        c.renamed("/tmp/b", "/tmp/c");
+        assert!(c.left_in("/tmp/b", &[]).is_empty());
+        assert_eq!(c.left_in("/tmp/c", &[]), of_env[..1]);
+        // The same is written again under the first name, and what is gone says nothing of the next file.
+        let again = format!("x {stripe}");
+        c.file("saved", "/tmp/b", again.as_bytes(), 9, false);
+        assert_eq!(c.left_in("/tmp/b", &[]), of_env[..1]);
+        c.gone("/tmp/b");
+        assert!(c.left_in("/tmp/b", &[]).is_empty());
+
+        // A new one has the name that stands before it, unless that may be a value.
+        for (text, name) in [
+            (format!("export GH_TOKEN='{github}'"), "GH_TOKEN"),
+            (
+                format!(r#"{{"user":"x","oauth_token": "{github}"}}"#),
+                "oauth_token",
+            ),
+            (format!("Authorization: Bearer {github}"), "Authorization"),
+            (format!("a8f5f167f44f4964e6c998de={github}"), ""),
+            (github.clone(), ""),
+        ] {
+            c.file("saved", "/tmp/d", text.as_bytes(), 9, false);
+            assert_eq!(c.left_in("/tmp/d", &[]), [left(name, "github-token", "")]);
+        }
+        // Its own name says that it is for secrets, and nothing is known of a file that was never read.
+        c.file(
+            "saved",
+            "/tmp/w/.env",
+            b"DB_PASSWORD=green-parrot/7\n",
+            9,
+            false,
+        );
+        assert_eq!(c.left_in("/tmp/w/.env", &[]), [left("DB_PASSWORD", "", "")]);
+        assert_eq!(
+            c.left_in("/tmp/e", &["/p/other.key".into()]),
+            [left("", "", "/p/other.key")]
+        );
+        assert!(c.left_in("/tmp/f", &[]).is_empty());
+    }
+
+    #[test]
+    fn a_private_key_in_a_temporary_file_is_one_secret() {
+        let mut c = Contents::default();
+        let key = format!(
+            "-----BEGIN {0}-----\nbWFkZS11cC1rZXktbGluZS0xMjM0NTY3ODkw\nbWFkZS11cC1rZXktbGluZS0yMjM0NTY3ODkw\n-----END {0}-----\n",
+            "OPENSSH PRIVATE KEY"
+        );
+        let is = |from: &str| Left {
+            kind: PRIVATE_KEY.into(),
+            from: from.into(),
+            ..Left::default()
+        };
+        c.file("saved", "/tmp/new", key.as_bytes(), 9, false);
+        assert_eq!(c.left_in("/tmp/new", &[]), [is("")]);
+        let mut c = Contents::default();
+        c.file("read", "/h/.ssh/id_x", key.as_bytes(), 9, false);
+        c.file("saved", "/tmp/copy", key.as_bytes(), 9, true);
+        assert_eq!(
+            c.left_in("/tmp/copy", &["/h/.ssh/id_x".into()]),
+            [is("/h/.ssh/id_x")]
+        );
     }
 
     #[test]
@@ -942,7 +1205,7 @@ mod tests {
         // No rule knows this value by its looks.
         let f =
             "[default]\nregion = us-made-up-1\npassword = purple-monkey-dishwasher/9\nshort=abc\n";
-        let (text, _) = parts(c.file("read", "/h/.aws/credentials", f.as_bytes(), 60));
+        let (text, _) = parts(c.file("read", "/h/.aws/credentials", f.as_bytes(), 60, false));
         assert!(text.contains("[default]") && text.contains("password"));
         assert!(!text.contains("monkey") && !text.contains("abc"), "{text}");
         let b = base64(b"user:purple-monkey-dishwasher/9..");
@@ -1029,7 +1292,7 @@ mod tests {
             ),
         ] {
             let mut c = Contents::default();
-            let (shown, _) = parts(c.file("read", path, text.as_bytes(), 9));
+            let (shown, _) = parts(c.file("read", path, text.as_bytes(), 9, false));
             assert!(
                 shown.contains(names) && !shown.contains("old-value"),
                 "{shown}"
@@ -1049,7 +1312,7 @@ mod tests {
     fn a_setting_that_is_commented_out_is_a_secret_too() {
         let f = "# How to get one: ask the team\n#API_KEY=old-made-up-value\n ; token: other-made-up-value\n# third-made-up-value-1\n#\n{ bare-made-up-value\n[not a section=x]\n";
         let mut c = Contents::default();
-        let (shown, _) = parts(c.file("read", "/p/.env", f.as_bytes(), 9));
+        let (shown, _) = parts(c.file("read", "/p/.env", f.as_bytes(), 9, false));
         assert!(
             !shown.contains("made-up") && !shown.contains("team") && !shown.contains("=x"),
             "{shown}"
@@ -1080,7 +1343,13 @@ mod tests {
     fn a_token_in_an_ordinary_file_is_known_again() {
         let mut c = Contents::default();
         let t = format!("{}_{}", "ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
-        let (text, _) = parts(c.file("read", "/p/notes.md", format!("use {t} here").as_bytes(), 9));
+        let (text, _) = parts(c.file(
+            "read",
+            "/p/notes.md",
+            format!("use {t} here").as_bytes(),
+            9,
+            false,
+        ));
         assert!(!text.contains(&t) && text.contains("use"), "{text}");
         assert_eq!(
             parts(Some(c.wire("sent", "a:1", t.as_bytes(), 9))).1,
@@ -1101,7 +1370,7 @@ mod tests {
         };
         for n in 0..=MOST {
             let line = format!("API_KEY={}\n", value(n));
-            c.file("read", &format!("/h/{n}/.env"), line.as_bytes(), 9);
+            c.file("read", &format!("/h/{n}/.env"), line.as_bytes(), 9, false);
             if n % 97 == 0 || n < 40 {
                 for old in [0, n / 3, n / 2, n] {
                     let gone = n == MOST && old < MOST / 4;
@@ -1127,13 +1396,20 @@ mod tests {
             "/h/.env",
             format!("DB_PASSWORD={key}\n").as_bytes(),
             9,
+            false,
         );
         for before in KEEP - key.len() - 2..KEEP + 2 {
             let text = format!(
                 "{}{key} and more",
                 "a ".repeat(before / 2) + &"b".repeat(before % 2)
             );
-            match c.file("read", &format!("/h/{before}.txt"), text.as_bytes(), 9) {
+            match c.file(
+                "read",
+                &format!("/h/{before}.txt"),
+                text.as_bytes(),
+                9,
+                false,
+            ) {
                 Some(Act::Content { text, .. }) => assert!(!text.contains("corr"), "{before}"),
                 other => panic!("{other:?}"),
             }
@@ -1143,10 +1419,10 @@ mod tests {
     #[test]
     fn the_same_text_is_told_once_and_a_long_one_is_cut() {
         let mut c = Contents::default();
-        assert!(c.file("saved", "/p/a", b"one", 3).is_some());
-        assert!(c.file("saved", "/p/a", b"one", 3).is_none());
-        assert!(c.file("saved", "/p/a", b"two", 3).is_some());
-        let (text, _) = parts(c.file("read", "/p/b", "é".repeat(9000).as_bytes(), 18000));
+        assert!(c.file("saved", "/p/a", b"one", 3, false).is_some());
+        assert!(c.file("saved", "/p/a", b"one", 3, false).is_none());
+        assert!(c.file("saved", "/p/a", b"two", 3, false).is_some());
+        let (text, _) = parts(c.file("read", "/p/b", "é".repeat(9000).as_bytes(), 18000, false));
         assert_eq!(text.chars().count(), KEEP + 1);
     }
 
@@ -1154,7 +1430,7 @@ mod tests {
     fn a_program_has_no_text_and_a_windows_file_has() {
         let mut c = Contents::default();
         assert!(
-            c.file("read", "/p/app", b"\x7fELF\0\0some words", 9)
+            c.file("read", "/p/app", b"\x7fELF\0\0some words", 9, false)
                 .is_none()
         );
         let wide: Vec<u8> = [0xff, 0xfe]
@@ -1162,7 +1438,7 @@ mod tests {
             .chain("TOKEN=abcdefgh1".encode_utf16().flat_map(u16::to_le_bytes))
             .collect();
         assert_eq!(
-            parts(c.file("read", "/p/.env", &wide, 9)).0,
+            parts(c.file("read", "/p/.env", &wide, 9, false)).0,
             format!("TOKEN= {GONE}\n")
         );
         assert_eq!(
@@ -1219,7 +1495,7 @@ mod tests {
     #[test]
     fn a_secret_that_stays_on_this_computer_is_not_told_as_sent() {
         let mut c = Contents::default();
-        c.file("read", "/p/.env", b"PASSWORD=hunter2hunter2", 23);
+        c.file("read", "/p/.env", b"PASSWORD=hunter2hunter2", 23, false);
         for (to, holds) in [
             ("127.0.0.1:4566", 0),
             ("localhost:3000", 0),
@@ -1253,7 +1529,13 @@ mod tests {
             assert!(!is_secret(k, v), "{v}");
         }
         let mut c = Contents::default();
-        c.file("read", "/p/.env", b"U=postgres://me:hunter2hunter2@db/x", 9);
+        c.file(
+            "read",
+            "/p/.env",
+            b"U=postgres://me:hunter2hunter2@db/x",
+            9,
+            false,
+        );
         assert_eq!(
             parts(Some(c.wire("sent", "a:1", b"p=hunter2hunter2", 9))).1,
             ["/p/.env"]
@@ -1265,7 +1547,7 @@ mod tests {
         let mut c = Contents::default();
         let line = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtz";
         let f = format!("-----BEGIN MADE UP KEY-----\n{line}\n-----END MADE UP KEY-----\n");
-        let (text, _) = parts(c.file("read", "/h/.ssh/id", f.as_bytes(), 9));
+        let (text, _) = parts(c.file("read", "/h/.ssh/id", f.as_bytes(), 9, false));
         assert!(!text.contains(line));
         assert_eq!(
             parts(Some(c.wire("sent", "a:1", line.as_bytes(), 9))).1,
@@ -1307,7 +1589,7 @@ mod tests {
             ),
         ] {
             let mut c = Contents::default();
-            let (shown, _) = parts(c.file("read", path, text.as_bytes(), 9));
+            let (shown, _) = parts(c.file("read", path, text.as_bytes(), 9, false));
             assert!(!shown.contains(&secret[..8]), "{path}: {shown}");
             let (shown, holds) = parts(Some(c.wire("sent", "a:1", secret.as_bytes(), 9)));
             assert_eq!(
@@ -1318,7 +1600,13 @@ mod tests {
         }
         // Names of settings stay, with nothing behind them too.
         let mut c = Contents::default();
-        let (shown, _) = parts(c.file("read", "/p/.env", b"export A_LONG_SETTING_NAME=\nB=2\n", 9));
+        let (shown, _) = parts(c.file(
+            "read",
+            "/p/.env",
+            b"export A_LONG_SETTING_NAME=\nB=2\n",
+            9,
+            false,
+        ));
         assert_eq!(shown, format!("export A_LONG_SETTING_NAME= \nB= {GONE}\n"));
     }
 
@@ -1326,10 +1614,10 @@ mod tests {
     fn the_name_of_the_project_or_the_user_is_no_secret_when_it_is_also_a_password() {
         let mut c = Contents::default();
         let env = b"DB_PASSWORD=acme-shop\nADMIN_PASS=dana.levy\nAPI_KEY=purple-monkey\n";
-        c.file("read", "/Users/dana.levy/acme-shop/.env", env, 9);
+        c.file("read", "/Users/dana.levy/acme-shop/.env", env, 9, false);
         assert_eq!(c.found_in("/Users/dana.levy/acme-shop/.env"), Some(true));
         let path = "/Users/dana.levy/acme-shop/src/purple-monkey.ts";
-        let (name, text) = match c.file("read", path, b"acme-shop purple-monkey", 9) {
+        let (name, text) = match c.file("read", path, b"acme-shop purple-monkey", 9, false) {
             Some(mut a) => {
                 c.row(&mut a);
                 match a {
@@ -1349,7 +1637,7 @@ mod tests {
         // One that nobody would call a folder is always taken out.
         let key = "a8f5f167".repeat(4);
         let from = format!("/p/{key}/.env");
-        c.file("read", &from, format!("T={key}").as_bytes(), 9);
+        c.file("read", &from, format!("T={key}").as_bytes(), 9, false);
         let mut a = Act::Read { path: from };
         c.row(&mut a);
         let path = format!("/p/{GONE}/.env");
@@ -1361,7 +1649,7 @@ mod tests {
         let mut c = Contents::default();
         let made_up =
             b"/home/me/.bashrc\nevil.example\nREDACTED\nevil-example\nPASSWORD=/home/me/x\n";
-        c.file("saved", "/tmp/x.key", made_up, 9);
+        c.file("saved", "/tmp/x.key", made_up, 9, false);
         let act = |path: &str| Act::OpenWrite { path: path.into() };
         for path in [
             "/home/me/.bashrc",
@@ -1382,7 +1670,13 @@ mod tests {
         c.row(&mut a);
         assert_eq!(a, was);
         // A value of chance goes from a name as well.
-        c.file("read", "/p/.env", b"T=a8f5f167f44f4964e6c998dee827110c", 9);
+        c.file(
+            "read",
+            "/p/.env",
+            b"T=a8f5f167f44f4964e6c998dee827110c",
+            9,
+            false,
+        );
         let mut a = act("/p/a8f5f167f44f4964e6c998dee827110c.txt");
         c.row(&mut a);
         assert_eq!(a, act(&format!("/p/{GONE}.txt")));
@@ -1392,7 +1686,13 @@ mod tests {
     fn an_agent_that_signs_in_to_its_own_service_gives_nothing_away() {
         let mut c = Contents::default();
         let token = r#"{"accessToken":"ab12cd34ef56ab78"}"#; // gitleaks:allow (made up)
-        c.file("read", "/h/.claude/.credentials.json", token.as_bytes(), 9);
+        c.file(
+            "read",
+            "/h/.claude/.credentials.json",
+            token.as_bytes(),
+            9,
+            false,
+        );
         let mut left = |of: &str, to: &str| {
             let (text, holds) = parts(Some(c.wire(of, to, b"Bearer ab12cd34ef56ab78", 9)));
             assert!(!text.contains("ab12"), "{text}");
@@ -1412,7 +1712,7 @@ mod tests {
                 let _ = writeln!(s, "S{i}=made-up-{f}-{i}-0123456789");
                 s
             });
-            c.file("saved", &format!("/p/{f}.key"), text.as_bytes(), 9);
+            c.file("saved", &format!("/p/{f}.key"), text.as_bytes(), 9, false);
             assert!(c.secrets.len() <= MOST);
         }
         let mut act = Act::Args {
@@ -1435,7 +1735,7 @@ mod tests {
         // A certificate is public.
         let mut c = Contents::default();
         let cert = "-----BEGIN CERTIFICATE-----\nAbCdEf0123456789AbCdEf01234567\n-----END CERTIFICATE-----\n";
-        c.file("read", "/p/ca.pem", cert.as_bytes(), 9);
+        c.file("read", "/p/ca.pem", cert.as_bytes(), 9, false);
         assert!(c.secrets.is_empty());
     }
 
@@ -1458,7 +1758,8 @@ mod tests {
             } else {
                 odd.to_owned()
             };
-            let (shown, _) = parts(c.file("read", &format!("/h/x/{name}"), text.as_bytes(), 9));
+            let (shown, _) =
+                parts(c.file("read", &format!("/h/x/{name}"), text.as_bytes(), 9, false));
             assert!(
                 shown.contains(GONE) && !shown.contains("horse"),
                 "{name}: {shown}"
@@ -1472,7 +1773,8 @@ mod tests {
             "secrets.md",
         ] {
             let mut c = Contents::default();
-            let (shown, _) = parts(c.file("read", &format!("/h/x/{name}"), b"about words", 9));
+            let (shown, _) =
+                parts(c.file("read", &format!("/h/x/{name}"), b"about words", 9, false));
             assert_eq!(shown, "about words", "{name}");
         }
     }
@@ -1499,7 +1801,7 @@ mod tests {
             ("/p/notes.md", vec!["/p/notes.md"]),
         ] {
             let mut c = Contents::default();
-            let (shown, _) = parts(c.file("read", file, line.as_bytes(), 9));
+            let (shown, _) = parts(c.file("read", file, line.as_bytes(), 9, false));
             let (sent, holds) = parts(Some(c.wire("sent", "a:1", line.as_bytes(), 9)));
             assert!(!shown.contains(&key) && !sent.contains(&key));
             assert_eq!(holds, from);
@@ -1518,7 +1820,7 @@ mod tests {
             for path in ["/p/request.txt", "/p/.env"] {
                 let mut c = Contents::default();
                 let text = format!("GET\n\nx_amz_security_token={sum}\n");
-                c.file("read", path, text.as_bytes(), 9);
+                c.file("read", path, text.as_bytes(), 9, false);
                 let sent = format!("GET /time/1/current?cup2hreq={sum} HTTP/1.1");
                 let (_, from) = parts(Some(c.wire("sent", "a:80", sent.as_bytes(), 9)));
                 assert_eq!(from.len(), holds, "{path} {sum}");
@@ -1534,7 +1836,7 @@ mod tests {
         for (more, from) in [("", 0), ("-----BEGIN PRIVATE KEY-----\n", 1)] {
             let mut c = Contents::default();
             let text = format!("{file}{more}");
-            c.file("read", "/etc/ssl/cert.pem", text.as_bytes(), 9);
+            c.file("read", "/etc/ssl/cert.pem", text.as_bytes(), 9, false);
             assert_eq!(c.found_in("/etc/ssl/cert.pem"), Some(from == 1));
             let (_, holds) = parts(Some(c.wire("sent", "a:1", sent, 9)));
             assert_eq!(holds.len(), from, "{more}");
@@ -1545,7 +1847,7 @@ mod tests {
     fn a_word_next_to_a_name_like_keywords_is_not_said_to_be_a_secret_that_was_sent() {
         let mut c = Contents::default();
         let file = r#"{"keywords": ["image-generation"], "email": "support@shop.example", "apiKey": "q9Zt4Lw8Rk2Vx7Mb"}"#; // gitleaks:allow (made up)
-        c.file("read", "/w/plugin.json", file.as_bytes(), 9);
+        c.file("read", "/w/plugin.json", file.as_bytes(), 9, false);
         let sent = |c: &mut Contents, text: &str| match c.wire("sent", "x", text.as_bytes(), 9) {
             Act::Content { holds, .. } => holds,
             _ => vec![],

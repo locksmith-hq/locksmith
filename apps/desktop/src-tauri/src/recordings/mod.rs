@@ -15,6 +15,7 @@ mod local;
 /// What a search finds. This one file of the recorder's crate, without what the rest of it brings.
 #[path = "../../../../../agent-audit/crates/agent-audit-core/src/names.rs"]
 mod names;
+mod temporary;
 
 use crate::api;
 use crate::error::{Kind, Result, err};
@@ -32,6 +33,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             recording_page,
             recorded_here,
             working_here,
+            temporary_here,
+            temporary_file,
+            temporary_dismiss,
             here::recorder_here,
             here::recorder_here_on,
             here::recorder_here_off,
@@ -193,6 +197,26 @@ async fn recorded_here<R: Runtime>(app: AppHandle<R>) -> Result<Option<Vec<Value
 async fn working_here<R: Runtime>(app: AppHandle<R>) -> Result<Option<Vec<Value>>> {
     follow::start(&app);
     crate::blocking(local::working).await
+}
+
+/// The secrets that agents left in temporary files on this computer, the newest first. Names only. None when nothing records
+/// here.
+#[tauri::command]
+async fn temporary_here<R: Runtime>(app: AppHandle<R>) -> Result<Option<Vec<Value>>> {
+    follow::start(&app);
+    crate::blocking(|| temporary::list(&ls_core::config_dir())).await
+}
+
+/// What was recorded of the file of one of them, by its `key`.
+#[tauri::command]
+async fn temporary_file(key: String) -> Result<Value> {
+    crate::blocking(move || temporary::about(&key)).await
+}
+
+/// Hides these from the list, or shows them again with `on` false. The recordings stay as they are.
+#[tauri::command]
+async fn temporary_dismiss(keys: Vec<String>, on: bool) -> Result<()> {
+    crate::blocking(move || temporary::dismiss(&ls_core::config_dir(), &keys, on)).await
 }
 
 /// `GET /v1/recordings/{id}`: one recording's lines, a page at a time from its end back. `before` is the `next` of

@@ -1,0 +1,235 @@
+// The secrets that agents saved in temporary files. Nothing is left to do about most of them, so each can be dismissed.
+import { useState } from "react";
+import { RotateCcw, X } from "lucide-react";
+import { ActionBar } from "@locksmith-hq/ui/action-bar";
+import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
+import { Button } from "@locksmith-hq/ui/button";
+import { Checkbox } from "@locksmith-hq/ui/checkbox";
+import { EmptyState } from "@locksmith-hq/ui/empty-state";
+import { Loader } from "@locksmith-hq/ui/loader";
+import { PagerBar } from "@locksmith-hq/ui/pager-bar";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
+import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
+import { messageOf } from "../../lib/bridge";
+import type { Read } from "../../lib/read";
+import { AgentIcon, FIRST_PAGE } from "../recordings/recordings-table";
+import { dismiss, goneOf, lookOfSecret, pathOf, runOf, secretOf, type Saved } from "./saved";
+
+const SIZES = [25, 50, 100];
+
+function Secret({ of: s }: { of: Saved }) {
+  const { icon: Icon, color } = lookOfSecret(s);
+  return (
+    <>
+      <Icon className={`size-4 shrink-0 ${color}`} aria-hidden="true" />
+      <span className="min-w-0">
+        <span className={`block font-medium wrap-anywhere ${s.name ? "font-mono text-xs" : ""}`}>{secretOf(s)}</span>
+        <span className="block text-xs text-muted-foreground wrap-anywhere">
+          {s.from ? `From ${pathOf(s.from)}` : s.kind ? "Recognized by its format" : "Its name was not recorded"}
+        </span>
+      </span>
+    </>
+  );
+}
+
+export function Temporary({ read, go }: { read: Read<Saved[] | null>; go: (page: string) => void }) {
+  const { data, error, again } = read;
+  const [picked, setPicked] = useState(new Set<string>());
+  const [old, setOld] = useState(false);
+  const [at, setAt] = useState(FIRST_PAGE);
+  const [failed, setFailed] = useState<string>();
+  if (data === undefined && !error) return <Loader label="Reading the recordings" />;
+
+  const hidden = data?.filter((s) => s.dismissed) ?? [];
+  // Once all of them are back, there is no list of dismissed ones to stay on.
+  const past = old && hidden.length > 0;
+  const rows = past ? hidden : (data?.filter((s) => !s.dismissed) ?? []);
+  const selected = rows.filter((s) => picked.has(s.key));
+  const page = Math.min(at.page, Math.max(1, Math.ceil(rows.length / at.size)));
+  const put = async (some: Saved[]) => {
+    setFailed(undefined);
+    try {
+      await dismiss(some, !past);
+      setPicked(new Set());
+    } catch (e) {
+      setFailed(messageOf(e));
+    }
+    again();
+  };
+  const show = (dismissed: boolean) => {
+    setOld(dismissed);
+    setPicked(new Set());
+    setAt(FIRST_PAGE);
+  };
+  const verb = past ? "Restore" : "Dismiss";
+  const why = failed ?? error;
+  return (
+    <TooltipProvider delayDuration={300}>
+      {why && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{why}</AlertDescription>
+        </Alert>
+      )}
+      {data === null && (
+        <EmptyState
+          title="This computer is not recorded"
+          action={
+            <Button type="button" variant="outline" onClick={() => go("recordings")}>
+              Go to Recordings
+            </Button>
+          }
+        >
+          Once it is, the secrets that agents save in temporary files show here.
+        </EmptyState>
+      )}
+      {data && (rows.length > 0 || hidden.length > 0) && (
+        <div className="sticky -top-7 z-10 -mt-3 flex min-h-14 items-center justify-between gap-3 bg-background">
+          <span className="text-sm text-muted-foreground">
+            {rows.length} {rows.length === 1 ? "secret" : "secrets"} {past ? "dismissed" : "saved in temporary files"}
+          </span>
+          {selected.length > 0 ? (
+            <ActionBar count={selected.length} noun="secrets" onClear={() => setPicked(new Set())}>
+              <Button type="button" variant="outline" size="sm" onClick={() => void put(selected)}>
+                {verb}
+              </Button>
+            </ActionBar>
+          ) : (
+            <span className="flex gap-2">
+              {hidden.length > 0 && (
+                <Button type="button" variant="ghost" size="sm" onClick={() => show(!past)}>
+                  {past ? "Hide dismissed" : "Show dismissed"}
+                </Button>
+              )}
+              {!past && rows.length > 0 && (
+                <Button type="button" variant="outline" size="sm" onClick={() => void put(rows)}>
+                  Dismiss all
+                </Button>
+              )}
+            </span>
+          )}
+        </div>
+      )}
+      {data && !rows.length && (
+        <EmptyState title={hidden.length ? "All dismissed" : "No secrets in temporary files"}>
+          Secrets that agents save in temporary files show here, also after the file is deleted.
+        </EmptyState>
+      )}
+      {rows.length > 0 && (
+        <Table aria-label="Secrets in temporary files">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-px">
+                <Checkbox
+                  aria-label="Select all"
+                  checked={selected.length > 0 && (selected.length === rows.length || "indeterminate")}
+                  onCheckedChange={(on) => setPicked(new Set(on === true ? rows.map((s) => s.key) : []))}
+                />
+              </TableHead>
+              <TableHead>Secret</TableHead>
+              <TableHead>Recording</TableHead>
+              <TableHead>Temporary file</TableHead>
+              <TableHead>Saved</TableHead>
+              <TableHead className="w-px">
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.slice((page - 1) * at.size, page * at.size).map((s) => {
+              const run = runOf(s);
+              const name = `${secretOf(s)} in ${pathOf(s.path)}`;
+              const on = picked.has(s.key);
+              return (
+                <TableRow
+                  key={s.key}
+                  data-state={on ? "selected" : undefined}
+                  className="cursor-pointer"
+                  onClick={(e) => {
+                    const target = e.target as Element;
+                    if (e.currentTarget.contains(target) && !target.closest("button"))
+                      go(`findings/temporary-${s.key}`);
+                  }}
+                >
+                  <TableCell>
+                    <Checkbox
+                      aria-label={`Select ${name}`}
+                      checked={on}
+                      onCheckedChange={() =>
+                        setPicked(new Set(on ? [...picked].filter((k) => k !== s.key) : [...picked, s.key]))
+                      }
+                    />
+                  </TableCell>
+                  <TableCell className="whitespace-normal">
+                    <button
+                      type="button"
+                      aria-label={name}
+                      className="flex w-full items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                      onClick={() => go(`findings/temporary-${s.key}`)}
+                    >
+                      <Secret of={s} />
+                    </button>
+                  </TableCell>
+                  <TableCell className="whitespace-normal">
+                    <span className="flex items-center gap-2.5">
+                      <AgentIcon agent={run.agent} />
+                      <span className="min-w-0">
+                        <button
+                          type="button"
+                          className="block rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                          onClick={() => go(`recordings/${s.recording}`)}
+                        >
+                          {run.title}
+                        </button>
+                        <span className="block text-xs text-muted-foreground">{run.by}</span>
+                      </span>
+                    </span>
+                  </TableCell>
+                  <TableCell className="whitespace-normal">
+                    <span className="block font-mono text-xs wrap-anywhere">{pathOf(s.path)}</span>
+                    <span
+                      className={`block text-xs ${s.state === "deleted" ? "text-muted-foreground" : "text-(--warning-text)"}`}
+                    >
+                      {goneOf(s)}
+                      {s.moved_to && ` to ${pathOf(s.moved_to)}`}
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    <TimeStamp at={s.at} />
+                  </TableCell>
+                  <TableCell>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`${verb} ${name}`}
+                          onClick={() => void put([s])}
+                        >
+                          {past ? <RotateCcw /> : <X />}
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{verb}</TooltipContent>
+                    </Tooltip>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      )}
+      {rows.length > SIZES[0]! && (
+        <PagerBar
+          className="mt-3 border-0 px-0"
+          total={rows.length}
+          noun="secrets"
+          page={page}
+          size={at.size}
+          sizes={SIZES}
+          onPageChange={(to, size) => setAt({ page: to, size })}
+        />
+      )}
+    </TooltipProvider>
+  );
+}

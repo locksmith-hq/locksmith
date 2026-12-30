@@ -3,14 +3,6 @@
 import { useMemo } from "react";
 import { ChevronRight } from "lucide-react";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from "@locksmith-hq/ui/breadcrumb";
 import { Button } from "@locksmith-hq/ui/button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { Loader } from "@locksmith-hq/ui/loader";
@@ -21,15 +13,22 @@ import { triesOf, useActivity } from "../home/overview";
 import { LOOK } from "../home/SecretFlow";
 import { intoView, useActions } from "./actions";
 import { Counters, SentOut, useMoments } from "./Counts";
+import { Crumbs } from "./Crumbs";
 import { Details, Ended } from "./Details";
 import { kindOf } from "./kind";
 import { HOW } from "./Resolved";
 import { severityOf } from "./severity";
 import { useFindings, type Finding } from "./store";
+import { TemporaryItem } from "./TemporaryItem";
 
 type Go = (page: string) => void;
 
 export function Item({ item, go }: { item: string; go: Go }) {
+  const [, temporary] = item.split("temporary-");
+  return temporary ? <TemporaryItem id={temporary} go={go} /> : <Found item={item} go={go} />;
+}
+
+function Found({ item, go }: { item: string; go: Go }) {
   const { report, error } = useFindings();
   const { actionsOf, failed, dialogs } = useActions();
   const page = Number(item);
@@ -41,21 +40,7 @@ export function Item({ item, go }: { item: string; go: Go }) {
   const severity = is && severityOf(is.rule);
   return (
     <>
-      <Breadcrumb className="mb-2 text-sm">
-        <BreadcrumbList>
-          <BreadcrumbItem>
-            <BreadcrumbLink asChild>
-              <button type="button" onClick={() => go("findings")}>
-                Findings
-              </button>
-            </BreadcrumbLink>
-          </BreadcrumbItem>
-          <BreadcrumbSeparator />
-          <BreadcrumbItem>
-            <BreadcrumbPage className="wrap-anywhere">{is?.file ?? title}</BreadcrumbPage>
-          </BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
+      <Crumbs go={go}>{is?.file ?? title}</Crumbs>
       <PageHeader title={title}>
         {is && severity && (
           <div className="flex flex-none gap-2">

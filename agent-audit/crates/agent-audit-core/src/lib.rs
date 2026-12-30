@@ -32,4 +32,4 @@ pub mod websocket;
 pub mod windows;
 pub mod wire;
 
-pub use row::{Act, Row, Source};
+pub use row::{Act, Left, Row, Source};

@@ -7,7 +7,7 @@ import { linesAround, refresh, type Finding, type Line } from "./store";
 
 const DOTS = "\u2022".repeat(8);
 
-const Part = ({ part }: { part: Line["parts"][number] }) => {
+export const Part = ({ part }: { part: Line["parts"][number] }) => {
   if (part === "key")
     return (
       <mark className="inline-flex items-center gap-1.5 rounded-sm bg-(--destructive-text) px-1.5 align-middle leading-5 font-medium text-(--card)">

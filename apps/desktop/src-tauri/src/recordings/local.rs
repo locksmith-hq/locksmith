@@ -4,6 +4,7 @@
 
 use super::Looking;
 use super::names::{FAILED, FILE, Found, KINDS, SENT, SITE, found, was_read};
+use super::temporary::Temporary;
 use crate::error::{Kind, Result, err};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -145,18 +146,20 @@ struct Recorded<'a> {
 
 /// What is known of one recording, as far as it was read.
 #[derive(Default)]
-struct Known {
+pub struct Known {
     /// Whole lines, in bytes.
     read: u64,
     lines: u64,
-    agent: String,
-    folder: String,
+    pub agent: String,
+    pub folder: String,
     account: String,
     ended: bool,
     open: Option<bool>,
     /// What it has of each conversation, and which of them the next lines are of.
     parts: Vec<Part>,
-    now: usize,
+    pub now: usize,
+    /// The secrets that its agent left in temporary files.
+    pub temporary: Temporary,
     /// The processes of programs that the agent installed and did not start, by the name of the program.
     others: HashMap<u64, String>,
     /// The names of conversations, by the agent's own id, and when each was told. An agent can name one that it worked on
@@ -312,7 +315,7 @@ impl Turn {
 }
 
 /// By id. A recording is read once, and then only what was added to it.
-type All = HashMap<String, Known>;
+pub type All = HashMap<String, Known>;
 static ALL: Mutex<Option<All>> = Mutex::new(None);
 
 #[derive(Deserialize)]
@@ -435,7 +438,7 @@ fn list_at(
 }
 
 /// The newest name of each conversation, whichever recording has it.
-fn titles(all: &All) -> HashMap<&str, (u64, &str)> {
+pub fn titles(all: &All) -> HashMap<&str, (u64, &str)> {
     let mut newest: HashMap<&str, (u64, &str)> = HashMap::new();
     for (id, (t, name)) in all.values().flat_map(|k| &k.titles) {
         let had = newest.entry(id).or_insert((*t, name));
@@ -508,6 +511,38 @@ fn recorded_at(at: &Path, all: &mut All) -> Result<Option<Vec<Value>>> {
         }
     }
     Ok(Some(out))
+}
+
+/// Every recording that is here, read to its end, the newest first. None when nothing records here.
+pub fn all_at<T>(at: &Path, use_them: impl FnOnce(&All, &[String]) -> T) -> Result<Option<T>> {
+    let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+    let all = all.get_or_insert_default();
+    let Some(files) = files_at(at, all)? else {
+        return Ok(None);
+    };
+    let ids = read_at(at, all, files)?;
+    Ok(Some(use_them(all, &ids)))
+}
+
+/// The lines of one recording, one by one, until `each` says that it has enough.
+pub fn lines_at(at: &Path, id: &str, mut each: impl FnMut(&str) -> bool) -> Result<()> {
+    let id = good_id(id)?;
+    let gone = || err(Kind::BadRequest, "That is no longer here.");
+    let mut answer = ask(at, &format!("read {id}{END} 0 {}", u64::MAX))?.ok_or_else(gone)?;
+    let mut line = vec![];
+    let mut first = true;
+    while answer.read_until(b'\n', &mut line).map_err(|_| unread())? > 0 {
+        let text = String::from_utf8_lossy(&line);
+        if first && !text.starts_with("ok ") {
+            return Err(gone());
+        }
+        if !first && !each(&text) {
+            break;
+        }
+        first = false;
+        line.clear();
+    }
+    Ok(())
 }
 
 /// The recordings the recorder has, the newest first. None when there is no recorder.
@@ -706,6 +741,11 @@ fn unread() -> crate::error::Error {
 }
 
 impl Known {
+    /// The conversation of one of its parts; empty when the agent did not say.
+    pub fn conversation(&self, part: usize) -> &str {
+        self.parts.get(part).map_or("", |p| &p.conversation)
+    }
+
     /// Goes on with these lines, the same way as the server's `follow`.
     fn follow(&mut self, mut lines: impl BufRead) -> std::io::Result<()> {
         let mut line = vec![];
@@ -817,6 +857,8 @@ impl Known {
         };
         let text = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
         let other = self.other(&row);
+        // What the agent did not start is not of the agent.
+        self.temporary.follow(&row, self.now, other.is_none());
         let part = self.part();
         part.turn.follow(&row);
         match row["do"].as_str() {
@@ -1212,7 +1254,7 @@ impl<'a> Wanted<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use serde_json::json;
     use std::os::unix::net::UnixListener;
@@ -1223,14 +1265,14 @@ mod tests {
     const T: u64 = 1_798_000_000_000_000_000;
 
     /// A recorder that answers as the real one does.
-    struct Fake {
-        folder: PathBuf,
+    pub struct Fake {
+        pub folder: PathBuf,
         /// The bytes it handed out.
         gave: Arc<AtomicU64>,
     }
 
     impl Fake {
-        fn new(name: &str) -> Self {
+        pub fn new(name: &str) -> Self {
             let folder =
                 std::env::temp_dir().join(format!("ls-local-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&folder);
@@ -1275,11 +1317,11 @@ mod tests {
             Self { folder, gave }
         }
 
-        fn at(&self) -> PathBuf {
+        pub fn at(&self) -> PathBuf {
             self.folder.join("sock")
         }
 
-        fn write(&self, id: &str, rows: &[Value]) {
+        pub fn write(&self, id: &str, rows: &[Value]) {
             let text: String = rows.iter().map(|r| format!("{}\n", line(r))).collect();
             let mut f = std::fs::File::options()
                 .create(true)
@@ -1311,7 +1353,7 @@ mod tests {
         format!("{{\"t\":{t},\"pid\":1,\"do\":{did}{comma}{rest}")
     }
 
-    fn begun(agent: &str, folder: &str) -> Value {
+    pub fn begun(agent: &str, folder: &str) -> Value {
         json!({ "t": T, "do": "recording", "agent": agent, "platform": "linux", "version": "0", "folder": folder, "user": "dana" })
     }
 

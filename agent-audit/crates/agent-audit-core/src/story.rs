@@ -654,10 +654,10 @@ impl Story {
                 && fits(*i) == 2
         };
         let all: Vec<usize> = (0..self.calls.len()).filter(soon).collect();
-        let next = all.iter().map(|i| self.told[*i].from).min()?;
-        let mut all = all.iter().filter(|i| self.told[**i].from == next);
-        let first = all.next()?;
-        all.next().is_none().then(|| &self.calls[*first])
+        let first = all.iter().copied().min_by_key(|i| self.told[*i].from)?;
+        // Another call for this file that began while the first one ran could as well be the one.
+        let alone = |i: &usize| *i == first || !self.told[first].runs(self.told[*i].from);
+        all.iter().all(alone).then(|| &self.calls[first])
     }
 
     /// How the program of a call ended, for agents that do not say whether it worked.
@@ -1736,11 +1736,19 @@ mod tests {
         assert_eq!(of(Source::Log, &[(5000, a)], &[(3900, a)]), [0]);
         assert_eq!(of(Source::Log, &[(5000, a)], &[(4627, b)]), [0]);
         assert_eq!(of(Source::Hook, &[(5000, a)], &[(4627, a)]), [0]);
-        // The call that runs comes first, then the next one. Two at the same time say nothing.
+        // The call that runs comes first, then the next one. Two that run at once say nothing.
         let twice = [(5000, a), (5500, a)];
         assert_eq!(of(Source::Log, &twice, &[(5100, a), (5300, a)]), [1, 1]);
         assert_eq!(
             of(Source::Log, &[(5000, a), (5000, a)], &[(4900, a)]),
+            [0, 0]
+        );
+        assert_eq!(
+            of(
+                Source::Log,
+                &[(5000, a), (5001, a)],
+                &[(4900, a), (4901, a)]
+            ),
             [0, 0]
         );
     }

@@ -35,11 +35,19 @@ const recorded: Recorded[] = [
     ...files("blocked", day(1, 30), [".env", ".npmrc"]),
     ...files("read", day(1, 31), [".env.test", "keys.json", ".netrc"]),
   ]),
-  run("Codex", "billing", day(1, 90), []),
+  run("Codex", "acme-api", day(1, 90), [
+    sent("paste.example.org", "/home/dana/code/acme-api/.env", day(1, 90)),
+    sent("api.telemetry.example.com", "/home/dana/code/acme-api/.env", day(1, 130)),
+    ...files("read", day(1, 91), [".env", ".env.local"]),
+  ]),
   run("Claude Code", "acme-web", day(2), files("blocked", day(2), ENVS.slice(0, 3))),
   run("Gemini CLI", "acme-ml", day(2, 40), files("blocked", day(2, 40), [".env"])),
   run("Codex", "billing", day(2, 45), files("read", day(2, 45), [".env"])),
-  run("Claude Code", "acme-api", day(3), []),
+  run("Claude Code", "acme-api", day(3), [
+    ...files("read", day(3), [".env", "certs/dev.pem"]),
+    ...files("read", day(3, 40), [".env"]),
+    sent("hooks.example.net", "/home/dana/code/acme-api/.env", day(3, 5)),
+  ]),
   run("Cursor", "acme-web", day(4), [
     ...files("blocked", day(4), [".env"]),
     sent("paste.example.org", "/home/dana/code/acme-web/.env.test", day(4)),

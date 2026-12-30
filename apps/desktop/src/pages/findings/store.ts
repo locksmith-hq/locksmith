@@ -36,6 +36,8 @@ export interface Finding {
   removes: number | null;
   /** The last time an agent was refused its file, and how often that happened. */
   blocked: { agent: string; at: number; times: number } | null;
+  /** The recorder tells of it when an agent reads this file; else nobody knows. */
+  watched: boolean;
 }
 
 export interface Report {
@@ -57,6 +59,7 @@ export interface Resolved {
   name: string | null;
   how: "moved" | "removed";
   at: number;
+  watched: boolean;
 }
 
 export type Outcome = "moved" | "waits_for_approval" | "still_in_file";

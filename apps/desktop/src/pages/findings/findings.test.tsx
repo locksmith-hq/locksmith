@@ -25,6 +25,7 @@ const KEY: Finding = {
   removes: 1,
   since: null,
   blocked: null,
+  watched: true,
 };
 const PEM: Finding = {
   ...KEY,
@@ -147,9 +148,11 @@ test("a first scan that fails says why, and scanning again shows what is there",
   refuse = {};
   await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   const rows = within(await screen.findByRole("table")).getAllByRole("row");
-  expect(rows[0]).toHaveTextContent("File pathTypeConfidenceSeverityActions");
-  expect(rows[1]).toHaveTextContent("~/code/acme-api/.env.stagingLine 4Stripe live keyHighCritical");
-  expect(rows[2]).toHaveTextContent("~/dev.pemLine 1Private keyMediumCritical");
+  expect(rows[0]).toHaveTextContent("File pathTypeConfidenceSeverityAgent readsSent outActions");
+  expect(rows[1]).toHaveTextContent(
+    "~/code/acme-api/.env.stagingLine 4, Stripe live key, high confidenceStripe live keyHighCritical",
+  );
+  expect(rows[2]).toHaveTextContent("~/dev.pemLine 1, Private key, medium confidencePrivate keyMediumCritical");
   expect(screen.getByRole("status")).toHaveTextContent("2");
   expect(screen.queryByText("Your home folder could not be read.")).toBeNull();
   expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: true }]);
@@ -250,6 +253,7 @@ test("a finding that is removed on its page is resolved there", async () => {
     name: "STRIPE_KEY",
     how: "removed" as const,
     at: Date.now(),
+    watched: true,
   };
   found = { ...found, resolved: [resolved] };
   await userEvent.click(await screen.findByRole("button", { name: "Remove key" }));
@@ -283,6 +287,7 @@ test("the page of a finding says what agents did with its file, each with its re
         last: at,
         secrets: [
           { outcome: "read", what: path, from: [], at },
+          { outcome: "read", what: path, from: [], at: at - 1 },
           { outcome: "sent", what: "paste.example", from: [path], at: at + 1000 },
           { outcome: "read", what: "/home/dana/other/.env", from: [], at },
         ],
@@ -293,21 +298,98 @@ test("the page of a finding says what agents did with its file, each with its re
   const { unmount } = render(<Item item="71" go={go} />);
   const list = within(await screen.findByRole("region", { name: "Agent activity" }));
   const rows = await list.findAllByRole("listitem");
-  expect(rows).toHaveLength(3);
-  expect(rows[0]).toHaveTextContent(/^Sent outClaude Code to paste\.example/);
-  expect(rows[1]).toHaveTextContent(/^ReadClaude Code in acme-api/);
-  expect(rows[2]).toHaveTextContent(/^BlockedCodex/);
-  expect(within(rows[2]!).queryByRole("button", { name: "Recording" })).toBeNull();
-  await userEvent.click(within(rows[1]!).getByRole("button", { name: "Recording" }));
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toHaveTextContent(/^ReadClaude Code in acme-api, 2 times that day/);
+  expect(rows[1]).toHaveTextContent(/^BlockedCodex/);
+  expect(within(rows[1]!).queryByRole("button", { name: "Recording" })).toBeNull();
+  await userEvent.click(within(rows[0]!).getByRole("button", { name: "Recording" }));
   expect(go).toHaveBeenCalledWith("recordings/c1");
   unmount();
 
+  act(() => show(report(KEY, { ...PEM, watched: true })));
   const other = render(<Item item="81" go={go} />);
   expect(await screen.findByText("No agent tried to read this file in the last 30 days.")).toBeVisible();
   other.unmount();
   activity = { kept: [], recorded: null };
   render(<Item item="81" go={go} />);
   expect(await screen.findByText(/is known only once this computer is recorded/)).toBeVisible();
+});
+
+const did = (outcome: "read" | "sent", what: string, at: number, from: string[] = []) => ({ outcome, what, from, at });
+const recording = (id: string, agent: string, secrets: ReturnType<typeof did>[]) => ({
+  id,
+  agent,
+  folder: "",
+  began: 0,
+  last: 0,
+  secrets,
+});
+
+test("a finding says when its secrets were sent out, where to and by whom", async () => {
+  const path = "/Users/dana/code/acme-api/.env.staging";
+  const at = (day: number) => new Date(2026, 11, day, 9, 5).getTime();
+  const sends = [1, 2, 3, 4, 5].map((d) => did("sent", `site-${d}.example`, at(d), [path, "/Users/dana/other"]));
+  activity = {
+    kept: [],
+    recorded: [
+      recording("c1", "Codex", sends),
+      // From another file to the same site, so it is not of this finding.
+      recording("c2", "Cursor", [
+        did("sent", "late.example", at(9), [path]),
+        did("sent", "late.example", at(10), ["/Users/dana/other"]),
+      ]),
+    ],
+  };
+  act(() => show(found));
+  render(<Item item="71" go={go} />);
+  const table = within(await screen.findByRole("table", { name: "Sent out" }));
+  const rows = () => table.getAllByRole("row").slice(1);
+  expect(rows()).toHaveLength(5);
+  expect(rows()[0]).toHaveTextContent(/^late\.exampleDec 9, 2026, 09:05.*Cursor/);
+  expect(screen.getByRole("group", { name: "Sent out" })).toHaveTextContent(/^6Sent outLast by Cursor/);
+  expect(screen.getByRole("group", { name: "Agent reads" })).toHaveTextContent(/^0Agent readsNo agent read this file/);
+  await userEvent.click(screen.getByRole("button", { name: "Show all 6" }));
+  expect(rows()).toHaveLength(6);
+  expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+  await userEvent.click(within(rows()[5]!).getByRole("button", { name: "Open" }));
+  expect(go).toHaveBeenCalledWith("recordings/c1");
+});
+
+test("the list counts reads and sends of each file, and never says none where nobody knows", async () => {
+  const file = (id: number, name: string, watched = true): Finding => ({ ...KEY, id, page: id, file: name, watched });
+  found = report(file(1, "~/a/.env"), file(2, "~/b/.env"), file(3, "~/.zshrc", false), file(4, "~/c/.env"));
+  activity = {
+    kept: [],
+    recorded: [
+      recording("c1", "Codex", [
+        did("read", "/home/dana/a/.env", 1000),
+        did("read", "/home/dana/b/.env", 1000),
+        did("read", "/home/dana/b/.env", 9_000_000),
+        did("sent", "x.example", 2000, ["/home/dana/.zshrc"]),
+      ]),
+    ],
+  };
+  act(() => show(found));
+  const { unmount } = render(<Page go={go} />);
+  const count = (name: string) => screen.findByRole("img", { name });
+  expect(await count("Agent reads of ~/b/.env: 2")).toHaveTextContent("2");
+  expect(await count("Agent reads of ~/c/.env: 0")).toHaveTextContent("0");
+  expect(await count("Agent reads of ~/.zshrc: not known")).toHaveTextContent("–");
+  expect(await count("Sent out of ~/.zshrc: 1")).toHaveTextContent("1");
+  const order = () => screen.getAllByRole("img", { name: /^Agent reads of/ }).map((e) => e.textContent);
+  const head = screen.getByRole("button", { name: "Agent reads" });
+  await userEvent.click(head);
+  expect(order()).toEqual(["2", "1", "0", "–"]);
+  await userEvent.click(head);
+  expect(order()).toEqual(["0", "1", "2", "–"]);
+  await userEvent.hover(await count("Agent reads of ~/.zshrc: not known"));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Reads of this file are not recorded");
+  unmount();
+
+  activity = { kept: [], recorded: null };
+  render(<Page go={go} />);
+  await userEvent.hover(await count("Sent out of ~/a/.env: not known"));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Known only once this computer is recorded");
 });
 
 test("a finding's file opens, and one that cannot says why beside it", async () => {
@@ -454,7 +536,7 @@ test("the scan is read again when the user comes back to the window", async () =
   found = report(PEM);
   act(() => void window.dispatchEvent(new Event("focus")));
   expect(await screen.findByRole("button", { name: "~/dev.pem, line 1" })).toBeVisible();
-  expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: false }]);
+  expect(calls.filter(([c]) => c === "plugin:findings|found").at(-1)?.[1]).toEqual({ again: false });
 });
 
 test("a key moves to the project and environment its file names, and its line leaves the list", async () => {
@@ -607,7 +689,7 @@ test("the list hears by itself what an agent tried, and says which agent", async
   found = report({ ...KEY, blocked: BLOCKED }, PEM);
   await act(() => emit("findings"));
   expect(await screen.findByRole("status")).toHaveTextContent("2");
-  expect(calls.at(-1)).toEqual(["plugin:findings|found", { again: false }]);
+  expect(calls.filter(([c]) => c === "plugin:findings|found").at(-1)?.[1]).toEqual({ again: false });
   cleanup();
   render(<Item item="71" go={go} />);
   expect(await screen.findByText(/Codex,.*2 times in the last 30 days/)).toBeVisible();
@@ -648,11 +730,12 @@ test("a folder that is not scanned can be added, and one the system keeps back s
 });
 
 test("a key that was moved or removed is under Resolved and is not counted", async () => {
+  const gone = { at: Date.now() - 60_000, watched: true };
   found = {
     ...report(KEY),
     resolved: [
-      { page: 1, file: "~/a/.env", rule: "npm-token", name: "NPM_TOKEN", how: "moved", at: Date.now() - 60_000 },
-      { page: 2, file: "~/dev.pem", rule: "private-key", name: null, how: "removed", at: Date.now() - 120_000 },
+      { ...gone, page: 1, file: "~/a/.env", rule: "npm-token", name: "NPM_TOKEN", how: "moved" },
+      { ...gone, page: 2, file: "~/dev.pem", rule: "private-key", name: null, how: "removed" },
     ],
   };
   act(() => show(found));

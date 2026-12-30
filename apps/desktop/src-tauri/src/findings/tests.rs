@@ -95,6 +95,19 @@ fn keys_are_found_where_they_are_kept_and_nowhere_else() {
 }
 
 #[test]
+fn a_file_the_recorder_does_not_watch_is_told_from_one_that_nobody_read() {
+    let home = Home::new();
+    let line = format!("STRIPE_SECRET_KEY={}\n", stripe());
+    home.write(".zshrc", &line);
+    home.write("shop/.env", &line);
+    let report = home.scan().report(&home.0);
+    let watched: Vec<_> = (report.findings.iter())
+        .map(|f| (f.file.as_str(), f.watched))
+        .collect();
+    assert_eq!(watched, [("~/.zshrc", false), ("~/shop/.env", true)]);
+}
+
+#[test]
 fn samples_ignored_places_and_binaries_are_left_alone() {
     let home = Home::new();
     let line = format!("K={}\n", stripe());

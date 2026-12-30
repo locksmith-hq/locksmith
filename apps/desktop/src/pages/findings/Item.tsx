@@ -17,13 +17,15 @@ import { Loader } from "@locksmith-hq/ui/loader";
 import { PageHeader } from "@locksmith-hq/ui/page-header";
 import { Pill } from "@locksmith-hq/ui/pill";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
-import { triesOf, useActivity, type Outcome } from "../home/overview";
+import { triesOf, useActivity } from "../home/overview";
+import { LOOK } from "../home/SecretFlow";
 import { intoView, useActions } from "./actions";
+import { Counters, SentOut, useMoments } from "./Counts";
 import { Details, Ended } from "./Details";
 import { kindOf } from "./kind";
 import { HOW } from "./Resolved";
 import { severityOf } from "./severity";
-import { useFindings } from "./store";
+import { useFindings, type Finding } from "./store";
 
 type Go = (page: string) => void;
 
@@ -84,24 +86,23 @@ export function Item({ item, go }: { item: string; go: Go }) {
           Its file is hidden or not scanned any more, or it was resolved more than 30 days ago.
         </EmptyState>
       )}
-      {f && <Details finding={f} actions={actionsOf(f)} agents={<Agents file={f.file} go={go} />} />}
-      {gone && <Ended is={gone} agents={<Agents file={gone.file} go={go} />} />}
+      {f && <Details finding={f} actions={actionsOf(f)} agents={<Agents of={f} go={go} />} />}
+      {gone && <Ended is={gone} agents={<Agents of={gone} go={go} />} />}
       {dialogs}
     </>
   );
 }
 
-const DID: Record<Outcome, string> = { sent: "Sent out", read: "Read", blocked: "Blocked" };
-const LOOK: Record<Outcome, string> = {
-  sent: "text-(--destructive-text)",
-  read: "text-(--destructive-text)",
-  blocked: "text-primary",
-};
-
 /** What agents did with the file in the last 30 days, each with its recording where there is one. */
-function Agents({ file, go }: { file: string; go: Go }) {
+function Agents({ of, go }: { of: Pick<Finding, "file" | "watched">; go: Go }) {
   const { data, error } = useActivity();
-  const tries = useMemo(() => data && triesOf(data).filter((t) => t.files.includes(file)), [data, file]);
+  const tries = useMemo(
+    () => data && triesOf(data).filter((t) => t.outcome !== "sent" && t.files.includes(of.file)),
+    [data, of.file],
+  );
+  const { timesOf, momentsAt } = useMoments(data);
+  const moments = momentsAt(of);
+  const sent = moments.filter((m) => m.outcome === "sent");
   return (
     <section className="mt-8" aria-label="Agent activity">
       <h2 className="mb-2 text-base font-semibold">Agent activity</h2>
@@ -111,13 +112,20 @@ function Agents({ file, go }: { file: string; go: Go }) {
         </Alert>
       )}
       {!tries && !error && <Loader />}
+      {tries && <Counters times={timesOf(of)} moments={moments} error={error} />}
+      {sent.length > 0 && <SentOut moments={sent} go={go} />}
+      {sent.length > 0 && !!tries?.length && <h3 className="mt-6 mb-2 text-sm font-semibold">Reads and blocks</h3>}
       {tries && tries.length > 0 && (
         <ul className="divide-y rounded-lg border bg-card">
           {tries.map((t) => (
             <li key={t.key} className="flex min-h-11 items-center gap-3 px-3 py-1.5 text-sm">
-              <span className={`w-16 flex-none font-medium ${LOOK[t.outcome]}`}>{DID[t.outcome]}</span>
+              <span className={`w-16 flex-none font-medium ${LOOK[t.outcome].text}`}>{LOOK[t.outcome].label}</span>
               <span className="min-w-0 flex-1 truncate">
-                {t.agent} <span className="text-muted-foreground">{t.where}</span>
+                {t.agent}{" "}
+                <span className="text-muted-foreground">
+                  {t.where}
+                  {t.outcome === "read" && t.times > 1 && `, ${t.times} times that day`}
+                </span>
               </span>
               <span className="flex-none text-xs text-muted-foreground">
                 <TimeStamp at={t.at} />
@@ -132,10 +140,12 @@ function Agents({ file, go }: { file: string; go: Go }) {
           ))}
         </ul>
       )}
-      {tries?.length === 0 && (
+      {tries?.length === 0 && !sent.length && (
         <p className="text-sm leading-6 text-muted-foreground">
           {data!.recorded
-            ? "No agent tried to read this file in the last 30 days."
+            ? of.watched
+              ? "No agent tried to read this file in the last 30 days."
+              : "Nothing is recorded of agents and this file in the last 30 days."
             : "No agent was blocked from this file in the last 30 days. What agents read is known only once this computer is recorded."}
         </p>
       )}

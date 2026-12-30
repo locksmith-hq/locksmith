@@ -16,6 +16,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 12 * 86_400_000,
     blocked: null,
+    watched: true,
   },
   {
     id: 2,
@@ -31,6 +32,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 12 * 86_400_000,
     blocked: null,
+    watched: false,
   },
   {
     id: 3,
@@ -46,6 +48,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 3 * 86_400_000,
     blocked: null,
+    watched: false,
   },
   {
     id: 4,
@@ -67,6 +70,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 1 * 86_400_000,
     blocked: { agent: "Claude Code", at: Date.now() - 19 * 60_000, times: 6 },
+    watched: true,
   },
   {
     id: 6,
@@ -82,6 +86,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 12 * 86_400_000,
     blocked: null,
+    watched: true,
   },
   {
     id: 7,
@@ -97,6 +102,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 12 * 86_400_000,
     blocked: null,
+    watched: true,
   },
   {
     id: 8,
@@ -112,6 +118,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 40 * 60_000,
     blocked: null,
+    watched: true,
   },
   {
     id: 5,
@@ -127,6 +134,7 @@ let findings: Finding[] = [
     removes: 28,
     since: Date.now() - 12 * 86_400_000,
     blocked: null,
+    watched: true,
   },
 ];
 const added = new Set<string>();
@@ -138,6 +146,7 @@ let resolved: Resolved[] = [
     name: "OPENAI_API_KEY",
     how: "moved",
     at: Date.now() - 26 * 3_600_000,
+    watched: true,
   },
   {
     page: 22,
@@ -146,6 +155,7 @@ let resolved: Resolved[] = [
     name: null,
     how: "removed",
     at: Date.now() - 4 * 86_400_000,
+    watched: true,
   },
 ];
 /** Takes findings off the list, as Rust does when their keys are gone. */
@@ -159,6 +169,7 @@ const resolve = (ids: number[], how: Resolved["how"]) => {
     name: f.change?.name ?? null,
     how,
     at: Date.now(),
+    watched: f.watched,
   });
   resolved = [...gone.map(of), ...resolved];
 };

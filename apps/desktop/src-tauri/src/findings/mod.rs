@@ -142,6 +142,7 @@ struct Gone {
     how: How,
     /// In milliseconds since 1970.
     at: u64,
+    watched: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -170,6 +171,8 @@ struct Shown {
     removes: Option<usize>,
     /// The last time an agent was refused its file.
     blocked: Option<LastBlock>,
+    /// The recorder tells of it when an agent reads this file.
+    watched: bool,
 }
 
 /// A line to add to a `.locksmithignore`.
@@ -434,6 +437,7 @@ impl Scan {
                     name: e.is.name.clone(),
                     how: r.how,
                     at: r.at,
+                    watched: watched(&e.path),
                 })
                 .collect(),
         }
@@ -636,8 +640,15 @@ impl Finding {
             }),
             removes: (self.key.cuts()).map(|_| self.key.spots.iter().map(|s| s.lines).sum()),
             blocked,
+            watched: watched(&self.path),
         }
     }
+}
+
+/// Whether the recorder tells of agents that read this file. It does so by the file's name (`secret.rs` in `agent-audit`):
+/// that nobody read a `.zshrc` is not known.
+fn watched(path: &Path) -> bool {
+    ls_secret_files::find(&path.to_string_lossy()).is_some()
 }
 
 /// Takes `cuts` out of the file, which must still hold `data`. The new content is written beside it and put in its place

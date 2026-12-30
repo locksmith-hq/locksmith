@@ -59,6 +59,7 @@ const KEY = {
   open: 0,
   since: null,
   blocked: null,
+  watched: true,
 };
 
 beforeEach(() => {

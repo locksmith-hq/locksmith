@@ -2583,6 +2583,7 @@ dependencies = [
  "ls-envelope",
  "ls-hooks",
  "ls-http",
+ "ls-secret-files",
  "oauth2",
  "open",
  "plist",

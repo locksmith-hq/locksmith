@@ -68,6 +68,11 @@ written (what was blocked is written too), never what. The part passes that on a
 once in two seconds and only while a window can be seen. The list is read again, and an open recording gets only the lines after those it has (`readNew`). What the user looks at does not move.
 A recorder from before `follow` says no: then the page reads again when the window comes to the front.
 
+**Findings count what agents did with each file** (`findings/Counts.tsx`): "Agent reads" and "Sent out", from what the
+recorder here kept in the last 30 days. The same read or destination in one recording counts once in 15 minutes. A count is
+of the file, so two keys in one file have the same. The recorder tells of reads only for files that `ls-secret-files` names,
+so a `.zshrc` that nobody was seen to read has a dash, not a zero.
+
 **The timeline** has the newest on top, so a recording is read from its end back. "Load more" goes on to older actions, and
 the one under the list to older recordings. A conversation that was taken up again is one entry. `recordings-moments.ts` puts
 steps of one kind that follow each other together ("Edited 3 files"); a click opens them. A secret that was sent always

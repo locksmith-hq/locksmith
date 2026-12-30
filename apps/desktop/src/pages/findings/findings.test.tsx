@@ -189,17 +189,19 @@ test("the page of a finding shows what is known about it, and leads back to the 
   expect(await screen.findByRole("heading", { level: 1, name: "STRIPE_KEY" })).toBeVisible();
   for (const says of [
     "Open",
-    `${KEY.file}, line 4`,
+    "line 4",
     "Stripe live key",
     "STRIPE_KEY=••••••••",
     "acme_api",
-    "stripe-live-key",
     "3d ago",
     "/.env.staging stripe-live-key",
-    /^Critical: it opens/,
-    /^High/,
+    /^It opens a cloud account/,
+    /^Only this type of key/,
   ])
     expect(screen.getByText(says)).toBeVisible();
+  expect(screen.getAllByText(KEY.file)).toHaveLength(2);
+  for (const name of ["Critical severity", "High confidence", "First, move the key", "Then replace it with a new one"])
+    expect(screen.getByRole("heading", { level: 2, name })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Findings" }));
   expect(go).toHaveBeenCalledWith("findings");
   unmount();
@@ -207,9 +209,10 @@ test("the page of a finding shows what is known about it, and leads back to the 
   // This one has less to say.
   render(<Item item="81" go={go} />);
   expect(await screen.findByRole("heading", { level: 1, name: "Private key" })).toBeVisible();
-  expect(screen.getByText(/^Medium/)).toBeVisible();
-  expect(screen.getByText(/remove it yourself/)).toBeVisible();
-  for (const absent of ["Name", "Repository", "File changed", /Not a key/])
+  expect(screen.getByRole("heading", { name: "Medium confidence" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "First, remove the key yourself" })).toBeVisible();
+  expect(screen.getByText("private-key")).toBeVisible();
+  for (const absent of ["Type", "Repository", "File changed", /Not a key/])
     expect(screen.queryByText(absent)).toBeNull();
 });
 

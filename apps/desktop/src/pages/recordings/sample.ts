@@ -72,7 +72,7 @@ const page = (at: number) => {
       folder: "/home/dana/code/acme-api",
     },
   ] as object[];
-  let t = (at - 300000) * 1e6;
+  let t = (at - 310000) * 1e6;
   for (let i = 0; i < 40; i++) {
     t += 6e9;
     const id = 10 + i;
@@ -109,6 +109,20 @@ const page = (at: number) => {
         { t: t + 3e9, pid: 91, do: "answer", agent: "claude", session: "s", id: `x${i}`, tool: "" },
       );
   }
+  // A step that led to a bit of everything, to see how it opens.
+  const did = (at: number, more: object) => r.push({ t: t + at * 1e9, pid: 70, ...more });
+  const root = "/home/dana/code/acme-api";
+  r.push({ t: t + 4e9, pid: 1, do: "start", child: 70 });
+  did(4, {
+    do: "args",
+    args: ["bash", "-c", `cd ${root}; M=origin/HEAD; git show "\${M}:src/server.ts" | grep -n -A62 'listen'`],
+  });
+  for (const file of [".env", ".env.local"]) did(4, { do: "secret_read", path: `${root}/${file}`, program: "git" });
+  for (let i = 0; i < 6; i++) did(4, { do: "read", path: `${root}/src/routes/r${i}.ts` });
+  did(5, { do: "open_write", path: "/private/tmp/agent-501/-home-dana-code-acme-api/tasks/b3134j4a0.output" });
+  did(5, { do: "create", path: `${root}/src/server.patch` });
+  did(5, { do: "connect", to: "192.0.2.1:443", proto: "tcp", host: "api.github.com" });
+  did(6, { do: "end", code: 0, signal: 0 });
   return { body: r.map((x) => JSON.stringify(x)).join("\n"), next: null };
 };
 export default {

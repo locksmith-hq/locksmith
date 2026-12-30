@@ -1453,26 +1453,43 @@ test("a recording without secrets has no such section", async () => {
   expect(screen.queryByRole("region", { name: "Secrets" })).not.toBeInTheDocument();
 });
 
-test("what happened to a secret further back is loaded from its line", async () => {
+const blocked = (t: number, path: string) => ({ t, pid: 1, do: "secret_read", path, refused: true, by: "Locksmith" });
+const started = { t: 1, pid: 1, do: "recording", agent: "Codex", platform: "linux", version: "0" };
+
+test("opening a secret loads what happened to it, however far back it is", async () => {
   recordings = [{ ...complete, id: "rec_b", secret_blocks: ["/p/.env"] }];
   bodies = {
     rec_b: [
-      jsonl([
-        { t: 1, pid: 1, do: "recording", agent: "Codex", platform: "linux", version: "0" },
-        { t: 1e9, pid: 1, do: "secret_read", path: "/p/.env", refused: true, by: "Locksmith" },
-      ]),
+      jsonl([started, blocked(1e9, "/p/.env")]),
       step(2, "two", long),
+      step(3, "three", long),
+      step(4, "four", long),
     ],
   };
   await show();
   const box = await screen.findByRole("region", { name: "Secrets" });
+  // Nothing more is read until the user opens it.
+  await screen.findByRole("button", { name: "Load more" });
   await userEvent.click(within(box).getByRole("button", { name: /^1 secret blocked/ }));
-  expect(box).toHaveTextContent("It happened further back, which is not loaded yet.");
-  await userEvent.click(within(box).getByRole("button", { name: "Load older actions" }));
   expect(await within(box).findAllByText("The agent itself")).toHaveLength(1);
+  expect(within(box).queryByText("Loading details…")).not.toBeInTheDocument();
   // The time is beside the command, never on the line: only what is loaded has one.
   expect(within(box).getByRole("button", { name: /^\.env/ })).not.toHaveTextContent(/\d:\d\d/);
   expect(within(box).getByRole("list", { name: "Commands" })).toHaveTextContent(/\d:\d\d:\d\d/);
+});
+
+test("a secret whose details cannot be loaded says so, and one the recording does not tell of ends", async () => {
+  recordings = [{ ...complete, id: "rec_b", secret_blocks: ["/p/.env"] }];
+  bodies = { rec_b: [jsonl([started]), step(2, "two", long), step(3, "three", long)] };
+  await show();
+  const box = await screen.findByRole("region", { name: "Secrets" });
+  await screen.findByRole("button", { name: "Load more" });
+  pageFails = true;
+  await userEvent.click(within(box).getByRole("button", { name: /^1 secret blocked/ }));
+  expect(await within(box).findByText("The details could not be loaded.")).toBeInTheDocument();
+  pageFails = false;
+  await userEvent.click(within(box).getByRole("button", { name: "Try again" }));
+  expect(await within(box).findByText("The recording does not say which command it was.")).toBeInTheDocument();
 });
 
 test("the Secrets filter shows only the recordings in which something was blocked", async () => {

@@ -574,8 +574,11 @@ function Detail({
   );
   /** Older actions and new ones are read one after the other, so that neither forgets the other's. */
   const turn = useRef(Promise.resolve());
+  /** Whether that goes on, for those who ask before the page is drawn again. */
+  const busy = useRef(false);
   const load = useCallback(
     (on: () => boolean = () => here.current, anew = false) => {
+      busy.current = true;
       setLoading(true);
       setFailed("");
       turn.current = turn.current.then(async () => {
@@ -601,7 +604,9 @@ function Detail({
           // What came before an error is shown, and the button goes on from there.
           if (on()) setFailed(messageOf(e));
         }
-        if (on()) setLoading(false);
+        if (!on()) return;
+        busy.current = false;
+        setLoading(false);
       });
     },
     [show],
@@ -664,6 +669,10 @@ function Detail({
     [older, recording, steps, folder, story],
   );
 
+  const further = useMemo(
+    () => (older ? { loading, failed: !!failed, load: () => void (busy.current || load()) } : undefined),
+    [older, loading, failed, load],
+  );
   const short = useCallback((text: string) => home(folder ? text.replaceAll(folder, "") : text), [folder]);
   const drawn = moments.slice(0, most);
 
@@ -715,13 +724,7 @@ function Detail({
             {places.total > 0 && <Sites {...places} />}
           </p>
         )}
-        <Secrets
-          all={secrets}
-          began={Date.parse(recording.began_at)}
-          home={home}
-          go={go}
-          older={older ? () => void (loading || load()) : undefined}
-        />
+        <Secrets all={secrets} began={Date.parse(recording.began_at)} home={home} go={go} older={further} />
         {moments.length || only ? (
           <>
             <div className="mb-3 flex items-center gap-1.5 text-sm text-muted-foreground">

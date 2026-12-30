@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@locksmith-hq/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
+import { Spinner } from "@locksmith-hq/ui/spinner";
 import { AppWindow, ChevronDown, ChevronRight, KeyRound, Send, ShieldCheck, type LucideIcon } from "lucide-react";
 import { call, on } from "../../lib/bridge";
 import { clock } from "../../lib/clock";
@@ -130,8 +131,13 @@ type Known = { h: Happened; now?: Now; pages: number[] };
 interface Shared {
   home: (path: string) => string;
   go: (page: string) => void;
-  /** Loads more of the recording, when there is more. */
-  older?: () => void;
+  /** The part of the recording that is not loaded, when there is one. */
+  older?: Older;
+}
+interface Older {
+  loading: boolean;
+  failed: boolean;
+  load: () => void;
 }
 /** How many folders tell one file from another of the same name. */
 const FOLDERS = 3;
@@ -451,20 +457,24 @@ function Exposed({ exposed, all, home, go, older }: { exposed: Known[]; all: Hap
 function Commands({ did, home, older }: { did: Happened[] } & Omit<Shared, "go">) {
   const [every, setEvery] = useState(false);
   const tries = did.flatMap((h) => h.tries.map((t) => ({ ...t, h }))).sort((x, y) => y.at - x.at);
-  if (!tries.length)
-    return (
+  // Only an opened line draws this, so opening it reads back until it is found, or until nothing is left.
+  const none = !tries.length;
+  useEffect(() => {
+    if (none && older && !older.loading && !older.failed) older.load();
+  }, [none, older]);
+  if (none)
+    return older?.failed ? (
       <div className="grid justify-items-start gap-2 text-xs text-muted-foreground">
-        <p className="m-0">
-          {older
-            ? "It happened further back, which is not loaded yet."
-            : "The recording does not say which command it was."}
-        </p>
-        {older && (
-          <Button type="button" variant="outline" size="sm" onClick={older}>
-            Load older actions
-          </Button>
-        )}
+        <p className="m-0">The details could not be loaded.</p>
+        <Button type="button" variant="outline" size="sm" onClick={older.load}>
+          Try again
+        </Button>
       </div>
+    ) : (
+      <p className="m-0 flex items-center gap-2 text-xs text-muted-foreground" role={older && "status"}>
+        {older && <Spinner className="size-3.5" aria-hidden="true" />}
+        {older ? "Loading details…" : "The recording does not say which command it was."}
+      </p>
     );
   return (
     <div className="grid grid-cols-1 gap-1.5 text-xs leading-5 text-muted-foreground">

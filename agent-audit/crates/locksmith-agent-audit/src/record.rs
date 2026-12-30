@@ -2663,7 +2663,8 @@ mod tests {
         let mut s = Sink::new(to.path().into(), Keep::default());
         let t = now() - 1_000_000;
         s.begin(5, "Claude Code", t);
-        let write = |file: &str, name: &str| {
+        // The clock of Windows can stand still from one of these to the next, so each has its own time.
+        let write = |file: &str, name: &str, second: u64| {
             use std::io::Write;
             let path = real.join(file);
             let text = format!(
@@ -2675,13 +2676,15 @@ mod tests {
                 .open(&path)
                 .unwrap();
             f.write_all(text.as_bytes()).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(second))
+                .unwrap();
             path.to_string_lossy().into_owned()
         };
         for (n, (file, name)) in [("one.jsonl", "One"), ("two.jsonl", "Two")]
             .into_iter()
             .enumerate()
         {
-            let path = write(file, name);
+            let path = write(file, name, n as u64);
             s.row(5, did(t + n as u64, 5, Act::Create { path }));
             s.flush().unwrap();
         }
@@ -2689,7 +2692,7 @@ mod tests {
             s.flush().unwrap();
         }
         // The one that is written now has the last word.
-        write("one.jsonl", "Three");
+        write("one.jsonl", "Three", 2);
         s.end(5, 0);
         let rows = load(&s.done[0].0).unwrap().rows;
         let told = rows.iter().filter_map(|r| match &r.act {

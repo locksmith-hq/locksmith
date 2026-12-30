@@ -32,6 +32,8 @@ const MOST_WORDS: usize = 200;
 /// More than one scan of a computer finds, so that the list and the opened recording say the same number.
 const MOST_SECRETS: usize = 2_000;
 const MOST_SENT: usize = 20;
+/// Sites that a row names. The page says how many more there are.
+const MOST_SITES: usize = 200;
 const MOST_NAMES: usize = 10_000;
 /// Conversations of one recording. What comes after so many stays with the last.
 const MOST_CONVERSATIONS: usize = 200;
@@ -50,6 +52,8 @@ struct Recording<'a> {
     computer: &'static str,
     computer_id: &'a str,
     conversation: Option<Conversation<'a>>,
+    /// What the agent calls the conversation, or the user. None when the agent does not write it down.
+    title: Option<&'a str>,
     account: &'a str,
     secret_reads: &'a [String],
     secret_tries: &'a [String],
@@ -71,6 +75,8 @@ struct Recording<'a> {
     last_at: String,
     files: usize,
     sites: usize,
+    /// Which sites, the ones it reached most often first.
+    site_names: Vec<&'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     matches: Vec<Match<'a>>,
 }
@@ -138,6 +144,9 @@ struct Known {
     now: usize,
     /// The processes of programs that the agent installed and did not start, by the name of the program.
     others: HashMap<u64, String>,
+    /// The names of conversations, by the agent's own id, and when each was told. An agent can name one that it worked on
+    /// in an earlier recording.
+    titles: HashMap<String, (u64, String)>,
 }
 
 #[derive(Default)]
@@ -283,9 +292,10 @@ fn list_at(
     };
     // Each is read before the first is told: what a conversation changed is counted over all its recordings.
     let files = read_at(at, all, files)?;
+    let titles = titles(all);
     let mut out = vec![];
     // A long conversation is in many recordings, and each has a row.
-    let mut changed: HashMap<&str, Changed> = HashMap::new();
+    let mut changed: HashMap<&str, Changed<'_>> = HashMap::new();
     for id in &files {
         if out.len() >= most {
             break;
@@ -296,22 +306,29 @@ fn list_at(
         }
         let known = &all[id];
         for part in &known.parts {
-            if let Some(matches) = wanted.matches(known, part) {
+            let title = titles
+                .get(part.conversation.as_str())
+                .map(|(_, name)| *name);
+            if let Some(matches) = wanted.matches(known, part, title) {
                 let of = Of {
                     id,
                     computer,
                     known,
                     part,
+                    title,
                 };
                 let conversation = part.conversation.as_str();
                 let changed = if conversation.is_empty() {
                     Changed::of(&[part])
                 } else {
-                    *changed.entry(conversation).or_insert_with(|| {
-                        let parts = all.values().flat_map(|k| &k.parts);
-                        let parts = parts.filter(|p| p.conversation == conversation);
-                        Changed::of(&parts.collect::<Vec<_>>())
-                    })
+                    changed
+                        .entry(conversation)
+                        .or_insert_with(|| {
+                            let parts = all.values().flat_map(|k| &k.parts);
+                            let parts = parts.filter(|p| p.conversation == conversation);
+                            Changed::of(&parts.collect::<Vec<_>>())
+                        })
+                        .clone()
                 };
                 let row = of.row(changed, matches);
                 out.push(serde_json::to_value(row).map_err(|_| unread())?);
@@ -319,6 +336,18 @@ fn list_at(
         }
     }
     Ok(out)
+}
+
+/// The newest name of each conversation, whichever recording has it.
+fn titles(all: &All) -> HashMap<&str, (u64, &str)> {
+    let mut newest: HashMap<&str, (u64, &str)> = HashMap::new();
+    for (id, (t, name)) in all.values().flat_map(|k| &k.titles) {
+        let had = newest.entry(id).or_insert((*t, name));
+        if *t > had.0 {
+            *had = (*t, name);
+        }
+    }
+    newest
 }
 
 /// The files of all recordings here, also of those that a search does not find.
@@ -738,6 +767,10 @@ impl Known {
                     }
                 }
             }
+            Some("title") if !text("title").is_empty() => {
+                let t = row["t"].as_u64().unwrap_or_default();
+                self.titles.insert(text("session"), (t, text("title")));
+            }
             Some("call" | "prompt") => part.calls += 1,
             Some("gap") => part.lost += row["lost"].as_u64().unwrap_or_default(),
             Some("summary") => self.ended = true,
@@ -782,22 +815,35 @@ impl Part {
     }
 }
 
-/// How many files and sites a conversation has over all its recordings.
-#[derive(Clone, Copy)]
-struct Changed {
+/// How many files and which sites a conversation has over all its recordings.
+#[derive(Clone)]
+struct Changed<'a> {
     files: usize,
     sites: usize,
+    site_names: Vec<&'a str>,
 }
 
-impl Changed {
-    fn of(parts: &[&Part]) -> Self {
-        let count = |kind| {
-            let names: HashSet<&str> = parts.iter().flat_map(|p| p.of(kind)).collect();
-            names.len()
-        };
+impl<'a> Changed<'a> {
+    fn of(parts: &[&'a Part]) -> Self {
+        let files: HashSet<&str> = parts.iter().flat_map(|p| p.of(FILE)).collect();
+        let mut times: HashMap<&str, i64> = HashMap::new();
+        for ((_, name), n) in parts
+            .iter()
+            .flat_map(|p| &p.finds)
+            .filter(|((kind, _), _)| *kind == SITE)
+        {
+            *times.entry(name).or_default() += n;
+        }
+        let mut sites: Vec<_> = times.into_iter().collect();
+        sites.sort_by(|(a, m), (b, n)| n.cmp(m).then(a.cmp(b)));
         Self {
-            files: count(FILE),
-            sites: count(SITE),
+            files: files.len(),
+            sites: sites.len(),
+            site_names: sites
+                .into_iter()
+                .take(MOST_SITES)
+                .map(|(name, _)| name)
+                .collect(),
         }
     }
 }
@@ -808,10 +854,11 @@ struct Of<'a> {
     computer: &'a str,
     known: &'a Known,
     part: &'a Part,
+    title: Option<&'a str>,
 }
 
 impl<'a> Of<'a> {
-    fn row(&self, changed: Changed, matches: Vec<Match<'a>>) -> Recording<'a> {
+    fn row(&self, changed: Changed<'a>, matches: Vec<Match<'a>>) -> Recording<'a> {
         let (known, part) = (self.known, self.part);
         let id = part.conversation.as_str();
         let said = !id.is_empty();
@@ -831,6 +878,7 @@ impl<'a> Of<'a> {
                 body: id,
                 count: known.parts.len(),
             }),
+            title: self.title,
             account: &known.account,
             secret_reads: &part.reads,
             secret_tries: &part.tries,
@@ -849,6 +897,7 @@ impl<'a> Of<'a> {
             last_at: stamp(part.last),
             files: changed.files,
             sites: changed.sites,
+            site_names: changed.site_names,
             matches,
         }
     }
@@ -942,7 +991,12 @@ impl<'a> Wanted<'a> {
     }
 
     /// What the search found in it, the most frequent first. None when it is not one of them.
-    fn matches<'k>(&self, r: &'k Known, part: &'k Part) -> Option<Vec<Match<'k>>> {
+    fn matches<'k>(
+        &self,
+        r: &'k Known,
+        part: &'k Part,
+        title: Option<&str>,
+    ) -> Option<Vec<Match<'k>>> {
         let folder = r.folder.trim_end_matches(['/', '\\']);
         let project = folder.rsplit(['/', '\\']).next().unwrap_or_default();
         let one_of = |all: &Option<Vec<&str>>, name: &str| {
@@ -983,7 +1037,8 @@ impl<'a> Wanted<'a> {
                 times: *times,
             })
             .collect();
-        if hits.is_empty() && !self.q.is_empty() && !r.folder.to_lowercase().contains(&self.q) {
+        let has = |text: &str| text.to_lowercase().contains(&self.q);
+        if hits.is_empty() && !self.q.is_empty() && !has(&r.folder) && !title.is_some_and(has) {
             return None;
         }
         hits.sort_by(|a, b| b.times.cmp(&a.times).then(a.body.cmp(b.body)));
@@ -1340,6 +1395,53 @@ mod tests {
         // It goes on where the last lines were.
         f.write(A, &[wrote(2_000_000_001, "/p/e")]);
         assert_eq!(f.list(all, json!({ "conversation": "one" }))[0]["files"], 4);
+    }
+
+    #[test]
+    fn a_conversation_has_its_newest_name_wherever_that_was_written_down() {
+        let f = Fake::new("titles");
+        let says = |t: u64, id: &str| json!({ "t": T + t, "do": "session", "agent": "gemini", "session": id });
+        let title = |t: u64, id: &str, name: &str| json!({ "t": T + t, "do": "title", "agent": "gemini", "session": id, "title": name });
+        let day = 86_400_000_000_000;
+        f.write(
+            A,
+            &[
+                begun("Gemini CLI", "/p"),
+                says(1, "one"),
+                title(2, "one", "Fix the invoice totals"),
+                title(3, "two", "Another"),
+            ],
+        );
+        let all = &mut All::new();
+        assert_eq!(f.list(all, json!({}))[0]["title"], "Fix the invoice totals");
+        // Gemini names one when it is started the next time, so the name is in another recording.
+        f.write(
+            B,
+            &[
+                begun("Gemini CLI", "/p"),
+                says(day, "three"),
+                title(day + 1, "one", "Round invoice totals"),
+            ],
+        );
+        let list = f.list(all, json!({}));
+        assert_eq!(
+            (&list[0]["title"], &list[1]["title"]),
+            (&Value::Null, &json!("Round invoice totals"))
+        );
+        // It is found by that name, and not by the one from before.
+        assert_eq!(ids(&f.list(all, json!({ "q": "ROUND inv" }))), [A]);
+        assert!(f.list(all, json!({ "q": "fix the" })).is_empty());
+    }
+
+    #[test]
+    fn a_row_names_its_sites_the_most_frequent_first() {
+        let f = Fake::new("sites");
+        let to =
+            |host: &str| json!({ "t": T, "do": "connect", "to": "192.0.2.1:443", "host": host });
+        f.write(A, &[to("a.test"), to("b.test"), to("b.test"), to("c.test")]);
+        let list = f.list(&mut All::new(), json!({}));
+        assert_eq!(list[0]["sites"], 3);
+        assert_eq!(list[0]["site_names"], json!(["b.test", "a.test", "c.test"]));
     }
 
     #[test]

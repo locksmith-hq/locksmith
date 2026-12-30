@@ -363,7 +363,14 @@ fn session(head: &str, body: &Value) -> Option<String> {
         "x-opencode-session-id",
         "x-session-id",
     ];
-    let turn = || named(&json(header(head, "x-codex-turn-metadata")?)?);
+    let codex = header(head, "x-codex-turn-metadata").and_then(json);
+    // Codex has a model find the name of a conversation. That is a question by itself, and none of the user's.
+    if codex
+        .as_ref()
+        .is_some_and(|v| v["thread_source"] == "thread_title")
+    {
+        return None;
+    }
     let user = || {
         let user = body["metadata"]["user_id"].as_str()?;
         json(user).and_then(|v| named(&v)).or_else(|| {
@@ -371,7 +378,8 @@ fn session(head: &str, body: &Value) -> Option<String> {
             id(last)
         })
     };
-    turn()
+    codex
+        .and_then(|v| named(&v))
         .or_else(|| heads.iter().find_map(|h| id(header(head, h)?)))
         .or_else(|| named(&body["client_metadata"]))
         .or_else(|| named(&body["metadata"]))
@@ -897,6 +905,12 @@ mod tests {
                 r#"x-codex-turn-metadata: {"session_id":"a","thread_id":"helper"}"#,
                 "{}",
                 Some("a"),
+            ),
+            // Codex asks for a name of the conversation in one that nobody sees.
+            (
+                "session-id: b\r\nx-codex-turn-metadata: {\"session_id\":\"b\",\"thread_source\":\"thread_title\"}",
+                "{}",
+                None,
             ),
             (
                 "",

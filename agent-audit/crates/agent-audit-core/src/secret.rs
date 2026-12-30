@@ -2,7 +2,9 @@
 //! secrets in it. The recording has every read; this picks these out, so nobody has to know the names of such files twice.
 use crate::agents::KNOWN;
 use crate::content::{holds_secrets, routine, telling};
+use crate::row::Act;
 use ls_secret_files::{At, Kind, Sure};
+use std::collections::{HashMap, HashSet};
 
 /// Whether this file has secrets in it. `found` is whether some were in the text that was looked at, and `None` when the
 /// text could not be seen: then the name has to do.
@@ -155,6 +157,100 @@ impl Program {
     }
 }
 
+/// Where programs put files that are not meant to stay.
+const TEMPORARY: &[&str] = &[
+    "/tmp/",
+    "/private/tmp/",
+    "/var/tmp/",
+    "/private/var/tmp/",
+    "/var/folders/",
+    "/private/var/folders/",
+    "/dev/shm/",
+];
+
+/// Whether this is a temporary file of what the agent does. What an agent keeps there of its own work, such as all that a
+/// command wrote, repeats what the recording has already.
+pub fn is_temporary(path: &str) -> bool {
+    let p = path.replace('\\', "/");
+    let own = p.contains("/tasks/") && p.ends_with(".output");
+    !own && (TEMPORARY.iter().any(|t| p.starts_with(t)) || p.contains("/AppData/Local/Temp/"))
+}
+
+/// Which temporary files got what was in a file with secrets. The name of one says nothing, and it is often gone before
+/// anybody can look into it: then only where it came from tells what an agent read there.
+#[derive(Debug, Default)]
+pub struct Copies {
+    /// The programs that only copy and read such a file last.
+    carries: HashSet<u32>,
+    /// The temporary files that each process opened to write, before it read what goes there: `cat .env > /tmp/x`.
+    writes: HashMap<u32, Vec<String>>,
+    holds: HashSet<String>,
+}
+
+/// So many are remembered.
+const MOST_COPIES: usize = 10_000;
+/// Of one process: more is a program that writes many files.
+const MOST_WRITES: usize = 20;
+
+impl Copies {
+    /// Whether this file has what was in one with secrets.
+    pub fn holds(&self, path: &str) -> bool {
+        self.holds.contains(path)
+    }
+
+    /// Follows what a program does. `reads_secrets`: this row reads a file with secrets in it.
+    pub fn follow(&mut self, pid: u32, program: Option<&Program>, act: &Act, reads_secrets: bool) {
+        match act {
+            // `cp -r` goes on to the next file, whatever that one is.
+            Act::Read { path } if routine(path) => _ = self.carries.remove(&pid),
+            Act::Read { .. } => {
+                let name = program.map_or("", Program::name);
+                let joins = matches!(name, "cat" | "gcat" | "base64" | "dd");
+                let copies = joins || matches!(name, "cp" | "gcp" | "ditto" | "install");
+                if !(copies && reads_secrets) {
+                    self.carries.remove(&pid);
+                } else if self.holds.len() < MOST_COPIES {
+                    self.carries.insert(pid);
+                    // One of these writes everything it reads into one file. `cp` begins the next file after each.
+                    if joins {
+                        self.holds
+                            .extend(self.writes.remove(&pid).unwrap_or_default());
+                    }
+                }
+            }
+            Act::Create { path } | Act::OpenWrite { path } if is_temporary(path) => {
+                if self.carries.contains(&pid) {
+                    self.holds.insert(path.clone());
+                    return;
+                }
+                if matches!(act, Act::Create { .. }) {
+                    self.holds.remove(path);
+                }
+                if self.writes.len() < MOST_COPIES || self.writes.contains_key(&pid) {
+                    let of = self.writes.entry(pid).or_default();
+                    if of.len() < MOST_WRITES && !of.contains(path) {
+                        of.push(path.clone());
+                    }
+                }
+            }
+            Act::Rename { from, path } => {
+                let held = self.holds.remove(from) || is_secret(from, None);
+                if held && is_temporary(path) && self.holds.len() < MOST_COPIES {
+                    self.holds.insert(path.clone());
+                } else {
+                    self.holds.remove(path);
+                }
+            }
+            Act::Delete { path } => _ = self.holds.remove(path),
+            Act::End { .. } => {
+                self.carries.remove(&pid);
+                self.writes.remove(&pid);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The files a tool call asks to read, when they have secrets by their names. A command is not looked into: what it opens
 /// is seen when it does.
 pub fn asked_for<'a>(tool: &str, asks: &'a [String]) -> impl Iterator<Item = &'a str> {
@@ -168,6 +264,88 @@ pub fn asked_for<'a>(tool: &str, asks: &'a [String]) -> impl Iterator<Item = &'a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn copied(program: &str, acts: &[Act]) -> Copies {
+        let mut runs = Program::default();
+        runs.started(program);
+        let mut c = Copies::default();
+        for act in acts {
+            let secret =
+                matches!(act, Act::Read { path } if is_secret(path, None) || c.holds(path));
+            c.follow(7, Some(&runs), act, secret);
+        }
+        c
+    }
+
+    fn read(path: &str) -> Act {
+        Act::Read { path: path.into() }
+    }
+    fn create(path: &str) -> Act {
+        Act::Create { path: path.into() }
+    }
+
+    #[test]
+    fn a_temporary_copy_of_a_file_with_secrets_has_them_too() {
+        let holds = |program: &str, acts: &[Act], path| copied(program, acts).holds(path);
+        let (env, x) = ("/w/.env", "/private/tmp/x1");
+        assert!(holds("/bin/cp", &[read(env), create(x)], x));
+        // The shell opened it before `cat` ran in the same process.
+        assert!(holds("/bin/cat", &[create(x), read(env)], x));
+        // A copy of the copy, and one under another name.
+        let y = "/tmp/y";
+        let moves = Act::Rename {
+            from: x.into(),
+            path: y.into(),
+        };
+        assert!(holds(
+            "/bin/cp",
+            &[read(env), create(x), read(x), create(y)],
+            y
+        ));
+        assert!(holds("/bin/cp", &[read(env), create(x), moves], y));
+
+        // A whole folder: only the one file has them.
+        let folder = [
+            read("/w/a"),
+            create("/tmp/w/a"),
+            read(env),
+            create("/tmp/w/settings"),
+            read("/w/node_modules/a/index.js"),
+            create("/tmp/w/node_modules/a/index.js"),
+            read("/w/b"),
+            create("/tmp/w/b"),
+        ];
+        let c = copied("/bin/cp", &folder);
+        assert!(c.holds("/tmp/w/settings") && !c.holds("/tmp/w/a") && !c.holds("/tmp/w/b"));
+        assert!(!c.holds("/tmp/w/node_modules/a/index.js"));
+        // What a program that read it writes is anything, and a file of the project is no temporary one.
+        assert!(!holds("/usr/bin/node", &[read(env), create(x)], x));
+        assert!(!holds(
+            "/bin/cp",
+            &[read(env), create("/w/copy")],
+            "/w/copy"
+        ));
+        // Gone, or written anew.
+        let gone = Act::Delete { path: x.into() };
+        assert!(!holds("/bin/cp", &[read(env), create(x), gone], x));
+        let anew = [read(env), create(x), read("/w/a"), create(x)];
+        assert!(!holds("/bin/cp", &anew, x));
+    }
+
+    #[test]
+    fn a_temporary_file_is_one_of_what_the_agent_does() {
+        for p in [
+            "/tmp/a",
+            "/private/var/folders/zz/T/a",
+            r"C:\Users\a\AppData\Local\Temp\x",
+            "/tmp/claude-0/s/scratchpad/a",
+        ] {
+            assert!(is_temporary(p), "{p}");
+        }
+        for p in ["/w/tmp/a", "/tmp/claude-501/x/tasks/a.output", "/var/log/a"] {
+            assert!(!is_temporary(p), "{p}");
+        }
+    }
 
     #[test]
     fn files_with_secrets_are_told_from_the_ones_that_only_look_like_it() {

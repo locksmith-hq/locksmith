@@ -6,7 +6,9 @@ use agent_audit_core::agents::Agents;
 use agent_audit_core::content::{Contents, LOOK, routine};
 use agent_audit_core::logs::{self, Log, Shape};
 use agent_audit_core::model::Calls;
-use agent_audit_core::secret::{Program, agent_signs_in_with, asked_for, is_secret};
+use agent_audit_core::secret::{
+    Copies, Program, agent_signs_in_with, asked_for, is_secret, is_temporary,
+};
 use agent_audit_core::shared::Shared;
 use agent_audit_core::store::{Private, Writer, in_use};
 use agent_audit_core::wire::{Piece, Wire};
@@ -128,6 +130,10 @@ struct Open {
     calls: HashMap<u32, String>,
     /// The secrets that were told of, and whether that was a refusal.
     secrets: HashSet<(u32, String, bool)>,
+    /// The temporary files that got what was in a file with secrets.
+    copies: Copies,
+    /// The conversations that were worked on here, and what each was called last.
+    titles: HashMap<String, Named>,
     /// Calls to read a secret that nothing came of yet.
     asked: Vec<Asked>,
     agent: String,
@@ -157,6 +163,15 @@ struct Open {
     user: String,
     #[cfg_attr(windows, allow(dead_code))]
     heard_of: u64,
+}
+
+/// What a conversation is called.
+#[derive(Default)]
+struct Named {
+    /// The name that was told last.
+    told: Option<String>,
+    /// What each file calls it: only a file that changes its name has something new to say.
+    by: HashMap<String, String>,
 }
 
 /// A file that an agent may keep its session in.
@@ -537,6 +552,8 @@ impl Sink {
                         ours: BTreeMap::new(),
                         calls: HashMap::new(),
                         secrets: HashSet::new(),
+                        copies: Copies::default(),
+                        titles: HashMap::new(),
                         asked: vec![],
                         agent: agent.into(),
                         whose: whose.clone(),
@@ -696,6 +713,10 @@ impl Sink {
                 let new = matches!(row.act, Act::Create { .. }) && logs::kept_in(path) == path;
                 self.keeps(root, (row.pid, row.ppid), path, new);
             }
+            // Written under another name first, as programs do with a file that they write anew.
+            Act::Rename { path, .. } if logs::shape(path) == Some(Shape::Names) => {
+                self.keeps(root, (row.pid, row.ppid), path, false);
+            }
             _ => {}
         }
     }
@@ -813,7 +834,10 @@ impl Sink {
                 };
                 let says: Vec<_> = told.iter().filter_map(says).collect();
                 told.splice(0..0, says);
-            } else if changed && let Some(act) = k.log.says() {
+            } else if changed
+                && k.shape != Shape::Names
+                && let Some(act) = k.log.says()
+            {
                 // The file was written to, in this recording unless this was the first look at one of before.
                 let t = told.iter().map(|x| x.0).min();
                 if let Some(t) = t.or((!old).then(crate::hook::now)) {
@@ -834,6 +858,51 @@ impl Sink {
         }
         rows.sort_by_key(|r| r.t);
         for r in rows {
+            self.put(root, r);
+        }
+        self.titles(root);
+    }
+
+    /// What the conversations are called, when that is new. A file with the names of all has those of conversations that
+    /// this agent did not work on, and they are nobody's business here.
+    fn titles(&mut self, root: u32) {
+        let Some(o) = self.open.get_mut(&root) else {
+            return;
+        };
+        let mut new = vec![];
+        // A conversation that went on in another file can have an older name in the first: the newest file has the last word.
+        let mut logs: Vec<_> = o.logs.iter().collect();
+        logs.sort_by_key(|(path, k)| (k.was.1, *path));
+        for (path, k) in logs {
+            for (session, name) in k.log.names() {
+                let own = matches!(k.shape, Shape::Lines | Shape::Whole);
+                if !own && !o.titles.contains_key(session) {
+                    continue;
+                }
+                // Each time anew: a secret that is in it may have become known since.
+                let Some(title) = o.contents.title(name) else {
+                    continue;
+                };
+                let had = o.titles.entry(session.to_owned()).or_default();
+                let same = had.by.insert(path.clone(), title.clone()).as_ref() == Some(&title);
+                if same || had.told.replace(title.clone()).as_ref() == Some(&title) {
+                    continue;
+                }
+                let act = Act::Title {
+                    agent: k.log.agent().to_owned(),
+                    session: session.to_owned(),
+                    title,
+                };
+                new.push(Row {
+                    t: crate::hook::now(),
+                    pid: k.pid,
+                    ppid: k.ppid,
+                    linked: false,
+                    act,
+                });
+            }
+        }
+        for r in new {
             self.put(root, r);
         }
     }
@@ -857,11 +926,11 @@ impl Sink {
         }
         let m = f.metadata().ok()?;
         let now = (m.len(), m.modified().ok());
-        if std::mem::replace(&mut k.was, now) == now || k.shape == Shape::Whole && m.len() > AT_ONCE
-        {
+        let anew = matches!(k.shape, Shape::Whole | Shape::Names);
+        if std::mem::replace(&mut k.was, now) == now || anew && m.len() > AT_ONCE {
             return None;
         }
-        if k.shape == Shape::Whole || m.len() < k.read {
+        if anew || m.len() < k.read {
             k.read = 0;
             k.log.again();
         }
@@ -872,7 +941,7 @@ impl Sink {
             let mut b = Zeroizing::new(Vec::new());
             (&f).take(AT_ONCE).read_to_end(&mut b).ok()?;
             let end = match k.shape {
-                Shape::Whole => b.len(),
+                Shape::Whole | Shape::Names => b.len(),
                 // The last line may not be whole yet.
                 _ => b.iter().rposition(|c| *c == b'\n').map_or(0, |i| i + 1),
             };
@@ -880,6 +949,10 @@ impl Sink {
                 return Some(out);
             }
             let text = Zeroizing::new(String::from_utf8_lossy(&b[..end]).into_owned());
+            if k.shape == Shape::Names {
+                k.log.list(&text);
+                return Some(out);
+            }
             out.extend(k.log.json(&text, crate::hook::now()));
             k.read += end as u64;
             if (b.len() as u64) < AT_ONCE {
@@ -919,6 +992,20 @@ impl Sink {
     /// Follows which program is which, and gives the row to add when this one read a secret.
     fn secret(&mut self, root: u32, row: &mut Row) -> Option<Row> {
         let o = self.open.get_mut(&root)?;
+        let (mut known, mut temporary) = (false, false);
+        if let Act::Read { path } = &row.act {
+            known = is_secret(path, o.contents.found_in(path));
+            // A project can be in such a folder, and its files are no temporary ones.
+            let project =
+                !o.folder.as_os_str().is_empty() && Path::new(path).starts_with(&o.folder);
+            temporary = !known
+                && !project
+                && is_temporary(path)
+                && (o.copies.holds(path) || o.contents.surely(path));
+        }
+        let program = o.programs.get(&row.pid);
+        o.copies
+            .follow(row.pid, program, &row.act, known || temporary);
         match &mut row.act {
             Act::Start { child } => {
                 if let Some(p) = o.programs.get(&row.pid).cloned() {
@@ -940,7 +1027,7 @@ impl Sink {
             }
             // It looks for keys left in files, and shows them to the user.
             Act::Read { .. } if o.ours.contains_key(&row.pid) => {}
-            Act::Read { path } if is_secret(path, o.contents.found_in(path)) => {
+            Act::Read { path } if known || temporary => {
                 o.asked.retain(|a| a.path != *path);
                 let program = o.programs.get(&row.pid);
                 if program.is_some_and(|p| p.signs_in_with(path))
@@ -956,6 +1043,7 @@ impl Sink {
                     refused: false,
                     by: String::new(),
                     session: String::new(),
+                    temporary,
                 };
                 return Some(Row { act, ..row.clone() });
             }
@@ -1029,6 +1117,7 @@ impl Sink {
             refused: true,
             by: "Locksmith".into(),
             session,
+            temporary: false,
         };
         self.put(
             root,
@@ -1089,6 +1178,7 @@ impl Sink {
                 refused: true,
                 by: String::new(),
                 session: String::new(),
+                temporary: false,
             };
             self.put(
                 root,
@@ -1152,6 +1242,7 @@ impl Sink {
             _ => {}
         }
         o.sessions.insert(pid, (row.t, session.clone()));
+        o.titles.entry(session.clone()).or_default();
         let act = Act::Session {
             agent: agent.clone(),
             session: session.clone(),
@@ -1465,7 +1556,13 @@ impl Sink {
         }
         for (root, agent, t) in over {
             let sessions = self.open.get_mut(&root);
-            let sessions = sessions.map_or_else(HashMap::new, |o| std::mem::take(&mut o.sessions));
+            // The new one says again what each conversation is called.
+            let (sessions, titles) = sessions.map_or_else(Default::default, |o| {
+                (
+                    std::mem::take(&mut o.sessions),
+                    std::mem::take(&mut o.titles),
+                )
+            });
             // A secret the agent read before is still one.
             let known = self.open.get_mut(&root).map(|o| {
                 (
@@ -1474,7 +1571,7 @@ impl Sink {
                     std::mem::take(&mut o.asked),
                     o.whose.clone(),
                     (std::mem::take(&mut o.logs), std::mem::take(&mut o.models)),
-                    std::mem::take(&mut o.ours),
+                    (std::mem::take(&mut o.ours), std::mem::take(&mut o.copies)),
                 )
             });
             let picked_up = self.open.get_mut(&root);
@@ -1501,13 +1598,17 @@ impl Sink {
                 );
             }
             if let (Some(o), Some(known)) = (self.open.get_mut(&root), known) {
+                o.titles = titles
+                    .into_keys()
+                    .map(|id| (id, Named::default()))
+                    .collect();
                 (
                     o.contents,
                     o.programs,
                     o.asked,
                     o.whose,
                     (o.logs, o.models),
-                    o.ours,
+                    (o.ours, o.copies),
                 ) = known;
                 let ours: Vec<_> = (o.ours.iter())
                     .map(|(pid, path)| (*pid, path.clone(), o.picked_up.contains_key(pid)))
@@ -2079,6 +2180,7 @@ mod tests {
             refused: true,
             by: by.into(),
             session: String::new(),
+            temporary: false,
         };
         for (pid, path) in [
             (7, "/h/.netrc"),
@@ -2143,6 +2245,7 @@ mod tests {
                 refused: true,
                 by: String::new(),
                 session: String::new(),
+                temporary: false,
             };
             s.row(5, did(t, 5, act));
             s.end(5, 0);
@@ -2375,6 +2478,100 @@ mod tests {
                 (6, "4", "ls 4")
             ]
         );
+    }
+
+    #[test]
+    fn a_conversation_has_the_name_that_the_agent_wrote_down_without_secrets() {
+        let (d, to) = (folder(), folder());
+        let real = std::fs::canonicalize(d.path()).unwrap();
+        let mut s = Sink::new(to.path().into(), Keep::default());
+        let t = now() - 1_000_000;
+        s.begin(5, "Codex", t);
+        let write = |name: &str, text: &str| {
+            let f = real.join(name);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, text).unwrap();
+            f.to_string_lossy().into_owned()
+        };
+        let env = write(".env", "DB_PASSWORD=purple-monkey-dishwasher/9\n");
+        let session = write(
+            "s/rollout.jsonl",
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"a\"}}\n",
+        );
+        let line =
+            |id: &str, name: &str| format!("{{\"id\":\"{id}\",\"thread_name\":\"{name}\"}}\n");
+        // It has the names of all conversations, and only this one's are of this recording.
+        let mut list = line("other", "Nobody's business") + &line("a", "Fix the login");
+        let index = write("session_index.jsonl", &list);
+        s.row(5, did(t + 1, 5, Act::Create { path: session }));
+        // Put there under another name first.
+        let from = format!("{index}.tmp");
+        s.row(5, did(t + 2, 5, Act::Rename { from, path: index }));
+        s.flush().unwrap();
+        s.row(5, did(t + 3, 5, Act::Read { path: env }));
+        list += &line("a", "Why is purple-monkey-dishwasher/9 refused");
+        write("session_index.jsonl", &list);
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let told: Vec<_> = rows
+            .iter()
+            .filter_map(|r| match &r.act {
+                Act::Title { session, title, .. } => Some((session.as_str(), title.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [("a", "Fix the login"), ("a", "Why is [REDACTED] refused")]
+        );
+        // The list itself does not begin a conversation.
+        let works = rows.iter().filter(|r| matches!(r.act, Act::Session { .. }));
+        assert_eq!(works.count(), 1);
+        let text = std::fs::read_to_string(&s.done[0].0).unwrap();
+        assert!(!text.contains("monkey") && !text.contains("Nobody"));
+    }
+
+    #[test]
+    fn two_files_with_different_names_for_one_conversation_are_told_once_each() {
+        let (d, to) = (folder(), folder());
+        let real = std::fs::canonicalize(d.path()).unwrap();
+        let mut s = Sink::new(to.path().into(), Keep::default());
+        let t = now() - 1_000_000;
+        s.begin(5, "Claude Code", t);
+        let write = |file: &str, name: &str| {
+            use std::io::Write;
+            let path = real.join(file);
+            let text = format!(
+                "{{\"type\":\"custom-title\",\"customTitle\":\"{name}\",\"sessionId\":\"a\"}}\n"
+            );
+            let mut f = std::fs::File::options()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .unwrap();
+            f.write_all(text.as_bytes()).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        for (n, (file, name)) in [("one.jsonl", "One"), ("two.jsonl", "Two")]
+            .into_iter()
+            .enumerate()
+        {
+            let path = write(file, name);
+            s.row(5, did(t + n as u64, 5, Act::Create { path }));
+            s.flush().unwrap();
+        }
+        for _ in 0..3 {
+            s.flush().unwrap();
+        }
+        // The one that is written now has the last word.
+        write("one.jsonl", "Three");
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let told = rows.iter().filter_map(|r| match &r.act {
+            Act::Title { title, .. } => Some(title.as_str()),
+            _ => None,
+        });
+        assert_eq!(told.collect::<Vec<_>>(), ["One", "Two", "Three"]);
     }
 
     /// A busy Mac hands its events over minutes later: the next agent worked and ended before the end of the last one is told.
@@ -2777,6 +2974,59 @@ mod tests {
     }
 
     #[test]
+    fn a_temporary_file_with_a_secret_is_told_also_when_it_is_gone() {
+        let d = folder();
+        std::fs::create_dir_all(d.path().join("r")).unwrap();
+        let env = d.path().join("w/.env");
+        std::fs::create_dir_all(env.parent().unwrap()).unwrap();
+        std::fs::write(
+            &env,
+            format!("API_KEY={}{}\n", "a8f5f167f44f4964", "e6c998dee827110c"),
+        )
+        .unwrap();
+        let env = env.to_string_lossy().into_owned();
+        // Neither was ever there when the recorder looked.
+        let (copy, other) = ("/tmp/tmp.never-there-1", "/tmp/tmp.never-there-2");
+        let mut s = Sink::new(d.path().join("r"), Keep::default());
+        s.begin(5, "x", 1);
+        let mut t = 1;
+        let mut see = |pid, act| {
+            t += 1;
+            s.row(5, did(t, pid, act));
+        };
+        let program = |p: &str| Act::Program { path: p.into() };
+        let read = |p: &str| Act::Read { path: p.into() };
+        let create = |p: &str| Act::Create { path: p.into() };
+        see(6, program("/bin/cp"));
+        see(6, read(&env));
+        see(6, create(copy));
+        see(6, create(other));
+        see(7, program("/bin/cp"));
+        see(7, read("/w/plain"));
+        see(7, create(other));
+        for p in [copy, other] {
+            see(8, program("/usr/bin/curl"));
+            see(8, read(p));
+            see(8, Act::Delete { path: p.into() });
+        }
+        s.end(5, 0);
+        let rows = load(&s.done[0].0).unwrap().rows;
+        let told: Vec<_> = rows
+            .iter()
+            .filter_map(|r| match &r.act {
+                Act::SecretRead {
+                    path,
+                    program,
+                    temporary,
+                    ..
+                } => Some((path.as_str(), program.as_str(), *temporary)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [(env.as_str(), "cp", false), (copy, "curl", true)]);
+    }
+
+    #[test]
     fn a_read_of_a_file_with_secrets_is_told_once_for_each_program() {
         let d = folder();
         let file = |name: &str, text: &str| {
@@ -2833,6 +3083,7 @@ mod tests {
             refused: true,
             by: String::new(),
             session: String::new(),
+            temporary: false,
         };
         see(&mut s, 6, refused("/etc/shadow"));
         see(&mut s, 6, refused("/var/log/syslog"));

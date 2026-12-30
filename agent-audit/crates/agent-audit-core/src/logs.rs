@@ -7,6 +7,7 @@ use crate::sqlite;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
+use zeroize::Zeroizing;
 
 /// How a file is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,12 +18,23 @@ pub enum Shape {
     Whole,
     /// A file of `SQLite`.
     Database,
+    /// Nothing of the session, only what one or more conversations are called. It is written again each time.
+    Names,
 }
 
 /// Whether an agent may keep its session in a file with this name.
 pub fn shape(path: &str) -> Option<Shape> {
     let low = path.replace('\\', "/").to_ascii_lowercase();
-    let name = low.rsplit('/').next()?;
+    let mut parts = low.rsplit('/');
+    let name = parts.next()?;
+    let (folder, above) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    // Codex has one list for all its conversations, Copilot and Cline a file in the folder of each.
+    if name == "session_index.jsonl"
+        || name == "workspace.yaml" && above == "session-state"
+        || above == "sessions" && name.strip_suffix(".json") == Some(folder)
+    {
+        return Some(Shape::Names);
+    }
     let about = ["message", "session", "chat", "history", "conversation"];
     if name.ends_with(".jsonl") {
         Some(Shape::Lines)
@@ -92,7 +104,26 @@ pub struct Log {
     up: Option<u64>,
     /// The same from its lines between those two, until it is told.
     earlier: Option<bool>,
+    /// What each conversation is called here, by its id, and whether the user chose that. As it is in the file: secrets
+    /// are taken out where it is told, and it is kept in memory only.
+    names: HashMap<String, (Zeroizing<String>, bool)>,
 }
+
+/// What an agent calls a conversation that has no name yet.
+fn is_no_name(title: &str) -> bool {
+    // `New session - 2026-12-30T12:43:48.299Z`, of OpenCode.
+    ["New session - ", "Child session - "].iter().any(|b| {
+        title
+            .strip_prefix(b)
+            .is_some_and(|t| t.starts_with("20") && t.ends_with('Z'))
+    })
+}
+
+/// So many conversations are known by name at once, and so much of a name is looked at.
+const MOST_NAMES: usize = 5000;
+const LONGEST_NAME: usize = 4000;
+/// The newest ones of a database: it is looked at each time that something in it changed.
+const NEWEST: usize = 200;
 
 /// What agents call the id of a conversation.
 pub const NAMES: [&str; 3] = ["sessionId", "session_id", "sessionID"];
@@ -441,6 +472,20 @@ fn hook_name(agent: &str) -> String {
     known.map_or(low.clone(), |a| a.0.into())
 }
 
+/// A value of YAML on one line, without its quotes.
+fn plain(value: &str) -> String {
+    let v = value.trim();
+    if v.starts_with('"') {
+        return serde_json::from_str(v).unwrap_or_default();
+    }
+    match v.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
+        Some(v) => v.replace("''", "'"),
+        // The text is on the lines below.
+        None if v.starts_with(['|', '>']) => String::new(),
+        None => v.to_owned(),
+    }
+}
+
 impl Log {
     pub fn new(agent: &str, session: &str, since: u64, source: Source) -> Self {
         Self {
@@ -461,6 +506,7 @@ impl Log {
             turn: None,
             up: None,
             earlier: None,
+            names: HashMap::new(),
         }
     }
 
@@ -498,6 +544,90 @@ impl Log {
             at = up;
         }
         at
+    }
+
+    /// What the conversations in this file are called.
+    pub fn names(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.names
+            .iter()
+            .map(|(id, (title, _))| (id.as_str(), title.as_str()))
+    }
+
+    /// The agent's name for it, as its hook has it.
+    pub fn agent(&self) -> &str {
+        &self.agent
+    }
+
+    fn called(&mut self, session: &str, title: &str, by_user: bool) {
+        let had = self.names.get(session);
+        if title.trim().is_empty()
+            || is_no_name(title)
+            || !is_id(session)
+            // The agent goes on finding names of its own after the user chose one.
+            || had.is_some_and(|h| h.1 && !by_user)
+            || had.is_none() && self.names.len() >= MOST_NAMES
+        {
+            return;
+        }
+        let title: String = title.chars().take(LONGEST_NAME).collect();
+        self.names
+            .insert(session.to_owned(), (Zeroizing::new(title), by_user));
+    }
+
+    /// A line with which the agent writes down what a conversation is called.
+    fn name_in(&mut self, v: &Value) {
+        let id = |k: &str| v.get(k).and_then(Value::as_str);
+        // Claude Code: its own name for it, and the one of `/rename`.
+        let said = match id("type") {
+            Some("ai-title") => text(v, &["aiTitle"]).map(|t| (t, false)),
+            Some("custom-title") => text(v, &["customTitle"]).map(|t| (t, true)),
+            _ => None,
+        };
+        if let (Some((title, by_user)), Some(of)) = (said, named(v)) {
+            return self.called(of, title, by_user);
+        }
+        // Codex. The last line of a conversation counts.
+        if let (Some(of), Some(title)) = (id("id"), text(v, &["thread_name"])) {
+            return self.called(of, title, true);
+        }
+        // Cline.
+        if let (Some(of), Some(m)) = (id("session_id"), v.get("metadata"))
+            && let Some(title) = text(m, &["title"])
+        {
+            return self.called(of, title, true);
+        }
+        // Gemini CLI finds a name when it is started the next time, and writes it into the file of the session before.
+        let head = v.get("projectHash").map(|_| v);
+        if let Some(title) = v.get("$set").or(head).and_then(|x| text(x, &["summary"]))
+            && let Some(of) = self.session().map(str::to_owned)
+        {
+            self.called(&of, title, true);
+        }
+    }
+
+    /// A file that only says what conversations are called.
+    pub fn list(&mut self, all: &str) {
+        let mut each = serde_json::from_str::<Value>(all).into_iter().peekable();
+        if each.peek().is_some() {
+            each.for_each(|v| self.name_in(&v));
+            return;
+        }
+        let (mut id, mut title) = (None, None);
+        for l in all.lines() {
+            if let Ok(v @ Value::Object(_)) = serde_json::from_str(l) {
+                self.name_in(&v);
+            } else if let Some((key, value)) = l.split_once(": ") {
+                // Copilot: YAML, of which these two are always one line.
+                match key {
+                    "id" => id = Some(plain(value)),
+                    "name" => title = Some(plain(value)),
+                    _ => {}
+                }
+            }
+        }
+        if let (Some(id), Some(title)) = (id, title) {
+            self.called(&id, &title, true);
+        }
     }
 
     /// The row that says which conversation the agent works on.
@@ -649,6 +779,9 @@ impl Log {
             "\"turn_aborted\"",
             "\"stop_reason\"",
             "\"type\":\"user\"",
+            "-title\"",
+            "\"$set\"",
+            "\"projectHash\"",
         ];
         let mut whole = whole;
         for l in lines.map(Some).chain([None]) {
@@ -666,8 +799,14 @@ impl Log {
             if self.copy(&v) {
                 continue;
             }
-            if let Some(id) = named(&v) {
+            // Copilot has it inside, when a session begins or goes on.
+            let begins = matches!(v["type"].as_str(), Some("session.start" | "session.resume"));
+            let inside = v.get("data").filter(|_| begins).and_then(named);
+            if let Some(id) = named(&v).or(inside) {
                 self.is_of(id);
+            }
+            if !self.helper {
+                self.name_in(&v);
             }
             self.clock = clock(&v).or(self.clock);
             let mut found = vec![];
@@ -761,6 +900,21 @@ impl Log {
         });
         if read.is_none() {
             return vec![];
+        }
+        if let Some(columns) = sqlite::columns(&mut db, wal.as_mut(), "session") {
+            let at = |name| columns.iter().position(|c| c == name);
+            if let (Some(id), Some(title)) = (at("id"), at("title")) {
+                let mut left = NEWEST;
+                sqlite::newest(&mut db, wal.as_mut(), "session", |row| {
+                    if let (Some(sqlite::Value::Text(id)), Some(sqlite::Value::Text(title))) =
+                        (row.get(id), row.get(title))
+                    {
+                        self.called(id, title, true);
+                    }
+                    left -= 1;
+                    left > 0
+                });
+            }
         }
         let new = |s: &&String| !self.parents.contains_key(*s);
         if found.iter().filter_map(|f| f.0.as_ref()).any(|s| new(&s)) {
@@ -877,6 +1031,117 @@ mod tests {
         let meta = r#"{"timestamp":"2026-12-28T09:22:21Z","type":"session_meta","payload":{"type":"session_meta","session_id":"a","parent_thread_id":"a"}}"#;
         codex.insert(0, meta);
         assert_eq!(turns(&codex), []);
+    }
+
+    fn names(log: &Log) -> Vec<(&str, &str)> {
+        let mut all: Vec<_> = log.names().collect();
+        all.sort_unstable();
+        all
+    }
+
+    #[test]
+    fn a_conversation_has_the_name_that_the_agent_gives_it_or_the_one_of_the_user() {
+        // As the programs of 2026-12-30 wrote it.
+        let mut claude = Log::new("Claude Code", "f", T, Source::Log);
+        claude.json(
+            concat!(
+                r#"{"type":"user","message":{"content":"a"},"sessionId":"a"}"#,
+                "\n",
+                r#"{"type":"ai-title","aiTitle":"Shop login","sessionId":"a"}"#,
+                "\n"
+            ),
+            T,
+        );
+        assert_eq!(names(&claude), [("a", "Shop login")]);
+        claude.json(
+            concat!(
+                r#"{"type":"custom-title","customTitle":"My login","sessionId":"a"}"#,
+                "\n",
+                r#"{"type":"ai-title","aiTitle":"Another one","sessionId":"a"}"#,
+                "\n"
+            ),
+            T,
+        );
+        assert_eq!(names(&claude), [("a", "My login")]);
+
+        let mut gemini = Log::new("Gemini CLI", "f", T, Source::Log);
+        gemini.json(
+            concat!(
+                r#"{"sessionId":"g","projectHash":"0","kind":"main"}"#,
+                "\n",
+                r#"{"$set":{"lastUpdated":"2026-12-30T12:43:49.221Z"}}"#,
+                "\n"
+            ),
+            T,
+        );
+        assert_eq!(names(&gemini), []);
+        gemini.json("{\"$set\":{\"summary\":\"Fix the login\"}}\n", T);
+        assert_eq!(names(&gemini), [("g", "Fix the login")]);
+    }
+
+    #[test]
+    fn copilot_says_inside_which_session_it_is() {
+        let mut log = Log::new("Copilot", "events", T, Source::Log);
+        let start = r#"{"type":"session.start","data":{"sessionId":"b7","version":1},"id":"5a"}"#;
+        log.json(&format!("{start}\n"), T);
+        assert_eq!(log.session(), Some("b7"));
+        // Any other thing with an id in it is none.
+        let mut log = Log::new("x", "f", T, Source::Log);
+        log.json("{\"type\":\"note\",\"data\":{\"sessionId\":\"b8\"}}\n", T);
+        assert_eq!(log.session(), None);
+    }
+
+    #[test]
+    fn a_list_of_names_is_no_session() {
+        let list = |text: &str| {
+            let mut log = Log::new("x", "f", T, Source::Log);
+            log.list(text);
+            assert!(log.session().is_none());
+            let all = names(&log);
+            all.iter()
+                .map(|(id, t)| format!("{id}: {t}"))
+                .collect::<Vec<_>>()
+        };
+        // Codex writes a line for each change.
+        let codex = concat!(
+            r#"{"id":"1","thread_name":"Fix it","updated_at":"2026-12-30T12:43:48Z"}"#,
+            "\n",
+            r#"{"id":"2","thread_name":"Other"}"#,
+            "\n",
+            r#"{"id":"1","thread_name":"Shop login"}"#,
+            "\n",
+            r#"{"id":"3","thread_na"#
+        );
+        assert_eq!(list(codex), ["1: Shop login", "2: Other"]);
+        let cline = "{\n  \"session_id\": \"c_1\",\n  \"prompt\": \"p\",\n  \"metadata\": {\n    \"title\": \"Fix it\"\n  }\n}\n";
+        assert_eq!(list(cline), ["c_1: Fix it"]);
+        let copilot = |name: &str| {
+            list(&format!(
+                "id: b7\ncwd: /w/shop\nname: {name}\nuser_named: false\n"
+            ))
+        };
+        assert_eq!(copilot("Fix the login"), ["b7: Fix the login"]);
+        assert_eq!(copilot("'It''s: here'"), ["b7: It's: here"]);
+        assert_eq!(copilot(r#""a \"b\"""#), [r#"b7: a "b""#]);
+        assert!(copilot("|-").is_empty() && list("name: x\n").is_empty());
+        for (path, is) in [
+            ("/h/.codex/session_index.jsonl", true),
+            ("/h/.copilot/session-state/b7/workspace.yaml", true),
+            ("/h/.cline/data/sessions/1_a/1_a.json", true),
+            ("/w/workspace.yaml", false),
+            ("/h/.cline/data/sessions/1_a/1_a.messages.json", false),
+            ("/h/.claude/sessions/30269.json", false),
+        ] {
+            assert_eq!(shape(path) == Some(Shape::Names), is, "{path}");
+        }
+    }
+
+    #[test]
+    fn opencode_names_its_sessions_in_their_table_and_new_ones_have_none() {
+        let mut log = Log::new("OpenCode", "f", T, Source::Log);
+        let db = include_bytes!("../tests/sqlite/opencode.db");
+        log.database(Cursor::new(&db[..]), None::<Cursor<&[u8]>>, T);
+        assert_eq!(names(&log), [("ses_1", "Shop login")]);
     }
 
     fn call(id: &str, tool: &str, asks: &[&str]) -> Act {

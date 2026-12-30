@@ -15,7 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { unwrap, type components } from "@locksmith/sdk";
-import { agentLogoFor } from "@locksmith-hq/ui/agent-logo";
+import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
@@ -55,7 +55,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { api, call, messageOf, remembered } from "../../lib/bridge";
-import { clock, date } from "../../lib/clock";
+import { clock, date, shortClock } from "../../lib/clock";
 import { useRead, type Topic } from "../../lib/read";
 import { Cut } from "./cut";
 import { Effects, quietOf, stopped } from "./effects";
@@ -84,7 +84,7 @@ import {
   type Part,
   type Read,
 } from "./recordings-conversations";
-import { count, type Deed, type Lines } from "./recordings-model";
+import { placesOf, plain, type Deed, type Lines } from "./recordings-model";
 import {
   ACTIONS as DONE,
   WHEN,
@@ -94,9 +94,11 @@ import {
   projectOf,
   sinceOf,
   timesOf,
+  titleOf,
   type Did,
   type Looking,
 } from "./recordings-search";
+import { Sites } from "./recordings-sites";
 import { filesChanged, folderOf, type Step } from "./recordings-steps";
 import { SECRETS, STATUS, isAmong, isIdle, secretsOf, stateOf, type State } from "./recordings-state";
 import { MARK, Secrets, TONE, happenedIn } from "./secrets";
@@ -330,11 +332,12 @@ function Line({ m, short }: OfMoment) {
         <span className="wrap-anywhere">Changed {names(m.files.map(nameOf), 2)}</span>
       </Fact>
     ),
-    !open && m.sites.length > 0 && (
+    !open && m.sites.length === 1 && (
       <Fact key="sites" icon={Globe}>
-        {m.sites.length === 1 ? `Reached ${m.sites[0]}` : `${m.sites.length} sites reached`}
+        Reached {m.sites[0]}
       </Fact>
     ),
+    !open && m.sites.length > 1 && <Sites key="sites" names={m.sites} />,
     took >= 5 && (
       <Fact key="took" icon={Clock}>
         {span(took)}
@@ -680,7 +683,11 @@ function Detail({
     const { secret_sent_to: sent, secret_reads: read, secret_tries: denied, secret_blocks: blocked } = recording;
     return happenedIn({ sent, read, denied, blocked }, steps, recording.secret_others);
   }, [recording, steps]);
-  const places = useMemo(() => (older ? recording.sites : count(story).places), [older, recording, story]);
+  // The list knows of all of them, and not only of those in what is loaded.
+  const places = useMemo(() => {
+    const names = (older && recording.site_names) || placesOf(story);
+    return { names, total: older ? Math.max(recording.sites, names.length) : names.length };
+  }, [older, recording, story]);
   const folder = useMemo(() => folderOf(steps), [steps]);
   const files = useMemo(
     () => (older ? recording.files : filesChanged(steps, folder, story.sources.length > 0)),
@@ -735,7 +742,7 @@ function Detail({
                 Some actions may be missing: this computer was too busy to record everything
               </Fact>
             )}
-            {places > 0 && <Fact icon={Globe}>{plural(places, "site")} reached</Fact>}
+            {places.total > 0 && <Sites {...places} />}
           </p>
         )}
         <Secrets
@@ -809,8 +816,15 @@ interface OfCard {
   sure: boolean;
   onClick: () => void;
 }
-/** One line for what it was and one for who did it. What it did is on the right, once it is open. `strip`: only its icon. */
+/** The agent's name beside its icon: only read aloud when the icon is its own, and seen when it is a plain one. */
+const AgentName = ({ agent }: { agent: string }) => (
+  <span className={agentLogoFor(agent) ? "sr-only" : ""}>{agent}, </span>
+);
+
+/** One line for what it was about and one for where and how long. What it did is on the right, once it is open. `strip`:
+ * only its icon. */
 const Card = ({ r, strip, selected, sure, onClick }: OfCard) => {
+  const name = titleOf(r);
   const project = projectOf(r);
   const state = stateOf(r);
   // The time of one that runs is in seconds, and since when one waits in minutes.
@@ -829,15 +843,18 @@ const Card = ({ r, strip, selected, sure, onClick }: OfCard) => {
       className={`relative w-full py-2 [&_.ls-agent-logo]:size-7! ${
         strip
           ? "grid-cols-1 justify-items-center gap-0 px-0 [&_.ls-session-main]:sr-only"
-          : "grid-cols-[auto_minmax(0,1fr)] gap-2.5 px-2.5 [&_.ls-session-badge]:ml-auto [&_.ls-session-badge]:flex-none [&_.ls-session-main]:gap-0.5"
+          : "grid-cols-[auto_minmax(0,1fr)] gap-2.5 px-2.5 [&_.ls-session-badge]:ml-auto [&_.ls-session-badge]:flex-none [&_.ls-session-main]:gap-0.5 [&_.ls-session-name]:line-clamp-2 [&_.ls-session-name]:whitespace-normal"
       }`}
       logo={agentLogoFor(r.agent)}
-      name={project || r.agent}
-      badge={<span className="@max-[235px]:sr-only">{clock(beganOf(r))}</span>}
+      name={name || r.agent}
+      badge={<span className="@max-[235px]:sr-only">{shortClock(beganOf(r))}</span>}
       detail={
         <>
           <span className="flex min-h-5.5 items-center gap-2">
-            <span className="min-w-0 flex-1 truncate">{project ? `${r.agent}, ${took}` : took}</span>
+            <span className="min-w-0 flex-1 truncate">
+              {name && <AgentName agent={r.agent} />}
+              {project && project !== name ? `${project}, ${took}` : took}
+            </span>
             <span className="flex flex-none items-center gap-2 text-xs">
               {secretsOf(r).map(({ kind, label, title, names }) => {
                 const Mark = kind === "unknown" ? KeyRound : kind === "others" ? AppWindow : MARK[kind];
@@ -879,7 +896,9 @@ const Card = ({ r, strip, selected, sure, onClick }: OfCard) => {
 
 /** A row of the list. */
 const Row = ({ r, children }: { r: Talk; children: ReactNode }) => (
-  <li title={[r.folder || r.agent, clock(beganOf(r))].join(", ")}>{children}</li>
+  <li title={[plain(r.title ?? ""), r.agent, r.folder && home(r.folder), clock(beganOf(r))].filter(Boolean).join("\n")}>
+    {children}
+  </li>
 );
 
 /** The agent whose recordings were asked for on another page, until this page opens. */
@@ -1214,7 +1233,7 @@ export function Page({ go, item }: { go: (page: string) => void; item?: string }
         <InputGroupInput
           type="search"
           aria-label="Search recordings"
-          placeholder="Site, file, command or project"
+          placeholder="Name, site, file or command"
           maxLength={200}
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
@@ -1342,10 +1361,14 @@ export function Page({ go, item }: { go: (page: string) => void; item?: string }
         <Split {...split} />
         <section className="flex min-h-0 min-w-0 flex-col pl-1" aria-label={`${open.agent} on ${open.computer}`}>
           <div className="mb-3 flex min-h-9 items-center gap-3">
+            <AgentLogo logo={agentLogoFor(open.agent)} size={34} className="flex-none" />
             <div className="min-w-0 flex-1">
-              <h2 className="m-0 truncate text-lg font-semibold">{projectOf(open) || open.agent}</h2>
+              <h2 className="m-0 text-lg font-semibold">
+                <Cut className="block truncate">{titleOf(open) || open.agent}</Cut>
+              </h2>
               <p className="m-0 truncate text-sm text-muted-foreground">
-                {projectOf(open) ? `${open.agent} in ${home(open.folder)} on ` : "on "}
+                {titleOf(open) && <AgentName agent={open.agent} />}
+                {projectOf(open) && `${home(open.folder)} on `}
                 {open.computer}
               </p>
             </div>

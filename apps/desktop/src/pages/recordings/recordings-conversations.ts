@@ -24,6 +24,8 @@ export interface Part {
   computer_id: string;
   /** None when the agent did not say. `count`: how many the recording has. */
   conversation: { body: string; count: number } | null;
+  /** What the agent or the user calls the conversation. Not every agent writes that down. */
+  title?: string | null;
   lines: number;
   changed_at: string | null;
   cut_at: string | null;
@@ -39,6 +41,8 @@ export interface Part {
   calls?: number;
   /** Events that are not in it, because the computer was too busy. A server does not count them. */
   lost?: number;
+  /** Sites it reached in all recordings of the conversation, the most frequent first. */
+  site_names?: string[];
   matches?: Match[];
 }
 
@@ -114,6 +118,7 @@ export function conversationsOf<P extends Part>(parts: P[]): Conversation<P>[] {
     );
     Object.assign(had, {
       runs: [...had.runs, p],
+      title: had.title ?? p.title,
       lines: had.lines + p.lines,
       ...(had.calls !== undefined && p.calls !== undefined && { calls: had.calls + p.calls }),
       ...((had.lost || p.lost) && { lost: (had.lost ?? 0) + (p.lost ?? 0) }),

@@ -193,6 +193,15 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
             fix(agent);
             fix(session);
         }
+        Act::Title {
+            agent,
+            session,
+            title,
+        } => {
+            fix(agent);
+            fix(session);
+            fix(title);
+        }
         Act::Recording { folder, .. } => fix(folder),
         Act::ForCall { id } => fix(id),
         Act::Start { .. }
@@ -324,6 +333,7 @@ mod tests {
                 refused: false,
                 by: s(),
                 session: String::new(),
+                temporary: false,
             },
             Act::Create { path: s() },
             Act::OpenWrite { path: s() },

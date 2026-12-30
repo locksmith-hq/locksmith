@@ -42,7 +42,7 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
-/// What happened. Program output and the text of a prompt are never here. What files and connections held is only in
+/// What happened. Program output and the text of a prompt are never here, only the name an agent gives a conversation. What files and connections held is only in
 /// [`Act::Content`], without its secrets.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -97,6 +97,10 @@ pub enum Act {
         /// The conversation in which that hook refused it, by the agent's own id.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         session: String,
+        /// Only what was in it, or where that came from, says so: a temporary file, which has no name that tells of it and
+        /// is mostly gone soon after.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        temporary: bool,
     },
     Create {
         path: String,
@@ -200,6 +204,13 @@ pub enum Act {
     Session {
         agent: String,
         session: String,
+    },
+    /// What the agent calls a conversation, as its own list of them shows it. It can come long after the conversation
+    /// began, change, and be told in the recording of another one. The newest counts.
+    Title {
+        agent: String,
+        session: String,
+        title: String,
     },
     /// The agent asked for a tool.
     Call {

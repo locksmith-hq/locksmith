@@ -63,6 +63,8 @@ export interface Happened {
   what: string;
   /** The files that what was sent came from. */
   from: string[];
+  /** A temporary file into which a secret was copied, and whether it is gone. No scan of the computer knows of it. */
+  temporary?: "there" | "deleted";
   /** The newest first; none while that part of the recording is not loaded. */
   tries: Try[];
 }
@@ -82,6 +84,8 @@ export function happenedIn(all: Partial<Record<Secret, string[]>>, steps: Step[]
     for (const what of o.tries) of("denied", what, o.by);
     for (const what of o.blocks) of("blocked", what, o.by);
   }
+  const deeds = steps.flatMap((s) => s.commands.flatMap((c) => c.deeds));
+  const gone = new Set(deeds.flatMap((d) => (d.verb === "Deleted" ? [d.what] : [])));
   for (const s of steps) {
     // What the agent itself did with secrets has steps of its own.
     if (s.kind === "agent") continue;
@@ -93,7 +97,11 @@ export function happenedIn(all: Partial<Record<Secret, string[]>>, steps: Step[]
       here.set(h, { at: Math.max(had?.at ?? 0, d.t * 1000), command, times: (had?.times ?? 0) + d.times });
     };
     for (const [d, by] of s.commands.flatMap((c) => c.deeds.map((d) => [d, otherOf(c)] as const))) {
-      if (d.secret) add(of(OF[d.secret], d.what, by), d);
+      if (d.secret) {
+        const h = of(OF[d.secret], d.what, by);
+        if (d.temporary) h.temporary = gone.has(d.what) ? "deleted" : "there";
+        add(h, d);
+      }
       if (d.secretsOf) {
         const h = of("sent", host(d.what));
         h.from = [...new Set([...h.from, ...d.secretsOf])];
@@ -135,6 +143,12 @@ const folderOf = (path: string) => {
 };
 const titleOf = ({ kind, what, from }: Happened) =>
   kind === "sent" && from.length ? `${names(from.map(nameOf))} to ${what}` : isFile(what) ? nameOf(what) : what;
+
+/** How a file is now, when that is worth a word. */
+const nowOf = (h: Happened, now?: Now) =>
+  h.temporary
+    ? (h.temporary === "deleted" || now === "missing") && "Deleted"
+    : now && now !== "not_scanned" && now !== "exposed" && NOW[now];
 
 /** What happened, and before the name of a program that was after it. */
 const DID: Record<Secret, [string, string]> = {
@@ -193,15 +207,19 @@ export function Secrets({
       {sent.length > 0 && <Sent sent={sent} {...shared} />}
       {exposed.length > 0 && <Exposed exposed={exposed} all={all} {...shared} />}
       {[undefined, ...new Set(all.flatMap((h) => h.by ?? []))].flatMap((by) =>
-        KINDS.map((kind) => {
-          const rows = rest.filter((k) => k.h.kind === kind && k.h.by === by);
-          const others = exposed.some((k) => k.h.kind === kind && k.h.by === by);
-          return (
-            rows.length > 0 && (
-              <Kind key={`${kind} ${by}`} kind={kind} by={by} rows={rows} others={others} {...shared} />
-            )
-          );
-        }),
+        // A copy of a secret that was read has a line of its own: no finding will ever tell of it.
+        KINDS.flatMap((kind) =>
+          [true, false].map((temporary) => {
+            const rows = rest.filter((k) => k.h.kind === kind && k.h.by === by && !!k.h.temporary === temporary);
+            const others = !temporary && exposed.some((k) => k.h.kind === kind && k.h.by === by);
+            const key = `${kind} ${temporary} ${by}`;
+            return (
+              rows.length > 0 && (
+                <Kind key={key} kind={kind} by={by} rows={rows} others={others} temporary={temporary} {...shared} />
+              )
+            );
+          }),
+        ),
       )}
     </section>
   );
@@ -485,6 +503,7 @@ function Kind({
   by,
   rows,
   others,
+  temporary,
   ...shared
 }: {
   kind: Secret;
@@ -492,16 +511,21 @@ function Kind({
   rows: Known[];
   /** Whether more of this kind stand above, as still exposed. */
   others: boolean;
+  /** Whether these are temporary files into which a secret was copied. */
+  temporary: boolean;
 } & Shared) {
   const [open, setOpen] = useState(false);
   const [most, setMost] = useState(false);
   const Icon = by ? AppWindow : MARK[kind];
+  const list = `${temporary ? "Temporary files: " : ""}${SECRETS[kind]}${by ? ` by ${by}` : ""}`;
   const tone = others ? "text-muted-foreground" : by ? "text-(--warning-text)" : TONE[kind];
   const some = most || rows.length <= ROWS + 1 ? rows : rows.slice(0, ROWS);
   const clean = others && rows.every((k) => k.now === "clean");
   const label = clean
     ? `${plural(rows.length, "other file")} ${rows.length === 1 ? "has" : "have"} no known secret`
-    : `${plural(rows.length, others ? "other" : "secret")} ${SECRETS[kind].toLowerCase()}`;
+    : temporary
+      ? `${plural(rows.length, "temporary file")} with secrets ${SECRETS[kind].toLowerCase()}`
+      : `${plural(rows.length, others ? "other" : "secret")} ${SECRETS[kind].toLowerCase()}`;
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="min-w-0">
       <CollapsibleTrigger asChild>
@@ -526,10 +550,7 @@ function Kind({
       </CollapsibleTrigger>
       <CollapsibleContent forceMount>
         <Unfolds open={open}>
-          <ul
-            className="m-0 mb-3 grid list-none grid-cols-1 p-0 pl-[1.125rem]"
-            aria-label={by ? `${SECRETS[kind]} by ${by}` : SECRETS[kind]}
-          >
+          <ul className="m-0 mb-3 grid list-none grid-cols-1 p-0 pl-[1.125rem]" aria-label={list}>
             {some.map(({ h, now, pages }) => (
               <Row key={h.what} h={h} now={now} pages={pages} alone={rows.length === 1} {...shared} />
             ))}
@@ -562,6 +583,7 @@ function Row({ h, now, pages, alone, home, go, older }: Known & { alone: boolean
   const path = file ? home(h.what) : "";
   const folder = file ? folderOf(path) : "";
   const times = h.tries.reduce((n, t) => n + t.times, 0);
+  const is = nowOf(h, now);
   return (
     <Collapsible asChild open={open} onOpenChange={setOpen}>
       <li className="min-w-0">
@@ -575,9 +597,7 @@ function Row({ h, now, pages, alone, home, go, older }: Known & { alone: boolean
             {folder && <span className="min-w-0 truncate text-muted-foreground">{folder}</span>}
             <span className="ml-auto flex flex-none items-center gap-3 text-xs text-muted-foreground">
               {times > 1 && <span>{times} times</span>}
-              {now && now !== "not_scanned" && now !== "exposed" && (
-                <span className={now === "moved" ? "text-(--brand-text)" : ""}>{NOW[now]}</span>
-              )}
+              {is && <span className={now === "moved" ? "text-(--brand-text)" : ""}>{is}</span>}
               <ChevronRight className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />
             </span>
           </Button>

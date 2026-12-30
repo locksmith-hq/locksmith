@@ -199,6 +199,48 @@ fn values(b: &[u8]) -> Option<Vec<Value>> {
     Some(out)
 }
 
+/// The names of a table's columns, in the order that its rows have them.
+pub fn columns<D: Read + Seek, W: Read + Seek>(
+    db: D,
+    wal: Option<W>,
+    table: &str,
+) -> Option<Vec<String>> {
+    let mut made = None;
+    Pages::new(db, wal)?.walk(1, &mut |r| {
+        if let [Value::Text(kind), Value::Text(name), .., Value::Text(sql)] = r
+            && kind == "table"
+            && name == table
+        {
+            made = Some(sql.clone());
+        }
+        made.is_none()
+    })?;
+    let made = made?;
+    let (mut names, mut deep, mut begins) = (vec![], 0usize, 0);
+    let all = made.get(made.find('(')? + 1..)?;
+    // A comma inside brackets is a part of one column.
+    for (i, c) in all.char_indices() {
+        match c {
+            '(' => deep += 1,
+            ')' if deep > 0 => deep -= 1,
+            ',' | ')' if deep == 0 => {
+                let one = all[begins..i].split_whitespace().next()?;
+                let quote = ['`', '"', '[', ']', '\''];
+                names.push(one.trim_matches(quote).to_ascii_lowercase());
+                begins = i + 1;
+                if c == ')' {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    // These stand behind the columns.
+    let rule = ["constraint", "primary", "foreign", "unique", "check"];
+    names.retain(|n| !rule.iter().any(|r| n.split('(').next() == Some(r)));
+    Some(names)
+}
+
 /// The rows of this table, the newest first, until `each` says no. `None` when the file is none, or is being changed.
 pub fn newest<D: Read + Seek, W: Read + Seek>(
     db: D,
@@ -263,6 +305,20 @@ mod tests {
         // The end of the log is missing: the commit is not whole.
         let cut = &WAL[..32 + 24 + 100];
         assert_eq!(rows(DB, Some(cut), "part").unwrap().len(), 300);
+    }
+
+    #[test]
+    fn the_columns_have_the_names_that_the_table_was_made_with() {
+        let of = |db: &[u8], table| columns(Cursor::new(db), None::<Cursor<&[u8]>>, table);
+        assert_eq!(
+            of(DB, "part").unwrap(),
+            ["id", "made", "data", "none", "less"]
+        );
+        let opencode = include_bytes!("../tests/sqlite/opencode.db");
+        let session = of(opencode, "session").unwrap();
+        // `CONSTRAINT` and what stands in brackets is none.
+        assert_eq!(session, ["id", "parent_id", "title", "cost"]);
+        assert!(of(DB, "nothing").is_none());
     }
 
     #[test]

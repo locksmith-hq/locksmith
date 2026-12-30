@@ -5,19 +5,23 @@ use crate::clean::{Cleaner, GONE, each_text, wipe};
 use crate::model;
 use crate::names::here;
 use crate::row::Act;
-use crate::secret::its_own;
+use crate::secret::{is_temporary, its_own};
 use aho_corasick::AhoCorasick;
+use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::sync::LazyLock;
 use zeroize::{Zeroize, Zeroizing};
 
 /// How much of a file or a connection is looked at.
 pub const LOOK: usize = 64 * 1024;
 /// How much text a row keeps.
 const KEEP: usize = 2000;
+/// How long the name of a conversation can be, in characters.
+const TITLE: usize = 120;
 /// Shorter values are in too many texts by chance.
 const SHORT: usize = 8;
 /// Longer ones are looked for by nothing: they are no keys, and each would be kept many times over.
@@ -27,6 +31,22 @@ const MOST: usize = 2000;
 const OF_ONE_FILE: usize = 100;
 /// So many are looked for one by one before a search for all of them is built.
 const FRESH: usize = 8;
+
+/// What only one kind of key looks like.
+static SURE: LazyLock<Regex> = LazyLock::new(|| {
+    let kinds = [
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
+        r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
+        r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|glpat-[A-Za-z0-9_-]{20,})",
+        r"\bxox[abposr]-[0-9]+-[A-Za-z0-9-]{10,}",
+        r"\b(?:sk|rk)_live_[A-Za-z0-9]{20,}",
+        r"\bsk-(?:ant|proj|svcacct)-[A-Za-z0-9_-]{30,}",
+        r"\bAIza[A-Za-z0-9_-]{35}\b",
+        r"\bnpm_[A-Za-z0-9]{36}\b",
+        r"\bls(?:k|e|w|uk|sk|rec|enr)_[A-Za-z0-9_-]{24,}",
+    ];
+    Regex::new(&kinds.join("|")).expect("key pattern")
+});
 
 struct Secret {
     /// The value, then how it looks in base64 and in a web address.
@@ -121,6 +141,8 @@ pub struct Contents {
     known: HashSet<[u8; 32]>,
     /// The files a secret was found in, the short ones that are not looked for later included.
     with: HashSet<String>,
+    /// The temporary files whose text surely has one.
+    sure: HashSet<String>,
     /// The files the agent keeps its session in, wherever that is.
     sessions: HashSet<String>,
     /// The same file with the same text is one row.
@@ -510,6 +532,51 @@ impl Contents {
             .then(|| self.with.contains(path))
     }
 
+    /// Whether this temporary file surely held a secret when it was looked at.
+    pub fn surely(&self, path: &str) -> bool {
+        self.sure.contains(path)
+    }
+
+    /// Whether the text has the format of one kind of key, or a secret of another file. What only looks like chance beside
+    /// a word such as `key` is in many files that nobody would call secret.
+    fn surely_in(&mut self, path: &str, text: &str) -> bool {
+        SURE.is_match(text)
+            || self.in_text(text).iter().any(|i| {
+                let x = &self.secrets[*i];
+                x.random && x.from != path && holds_secrets(&x.from)
+            })
+    }
+
+    /// What an agent calls a conversation, on one line and without secrets: a name is mostly made of what the user wrote,
+    /// which can hold one. Nothing when no words are left.
+    pub fn title(&mut self, title: &str) -> Option<String> {
+        let clean = Zeroizing::new(self.cleaned(title));
+        let hidden = |c: char| {
+            c.is_control()
+                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+        };
+        let words = clean
+            .split(|c: char| c.is_whitespace() || c.is_control())
+            .map(|w| {
+                let w: String = w.chars().filter(|c| !hidden(*c)).collect();
+                // Words have no digits among so many letters. This may be the id of a commit, which nobody misses in a name.
+                if w.len() >= 16 && made_up(&w) {
+                    GONE.to_owned()
+                } else {
+                    w
+                }
+            });
+        let words: Vec<String> = words.filter(|w| !w.is_empty()).collect();
+        let one = words.join(" ");
+        if !one.replace(GONE, "").contains(char::is_alphanumeric) {
+            return None;
+        }
+        Some(match one.char_indices().nth(TITLE) {
+            Some((i, _)) => format!("{}…", one[..i].trim_end()),
+            None => one,
+        })
+    }
+
     fn learn(&mut self, value: &str, from: &str) {
         if of_nothing(value) {
             return;
@@ -667,6 +734,13 @@ impl Contents {
             None => Zeroizing::new(readable(bytes)),
         };
         let secret = holds_secrets(path);
+        if is_temporary(path) {
+            if self.surely_in(path, &whole) {
+                self.sure.insert(path.to_owned());
+            } else {
+                self.sure.remove(path);
+            }
+        }
         let mut text = if secret && is_json(&whole) {
             let most = self.secrets.len() + OF_ONE_FILE;
             Zeroizing::new(self.json(&whole, path, most))
@@ -875,6 +949,63 @@ mod tests {
             Some(Act::Content { text, holds, .. }) => (text, holds),
             a => panic!("{a:?}"),
         }
+    }
+
+    #[test]
+    fn a_name_of_a_conversation_is_one_line_without_secrets() {
+        let mut c = Contents::default();
+        let env = b"DB_PASSWORD=purple-monkey-dishwasher/9\n";
+        c.file("read", "/p/.env", env, 9);
+        let key = format!("{}_{}", "ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
+        for (title, is) in [
+            ("Fix the login", Some("Fix the login")),
+            ("  Fix\n the\u{202e} \u{1b}login ", Some("Fix the login")),
+            ("תיקון ההתחברות", Some("תיקון ההתחברות")),
+            (
+                "Why is purple-monkey-dishwasher/9 refused",
+                Some("Why is [REDACTED] refused"),
+            ),
+            (
+                &format!("Use {key} for git"),
+                Some("Use [REDACTED] for git"),
+            ),
+            ("Try a8f5f167f44f4964e6c998de", Some("Try [REDACTED]")),
+            (key.as_str(), None),
+            ("\n", None),
+        ] {
+            assert_eq!(c.title(title).as_deref(), is);
+        }
+        // No half of a secret is left where it ends.
+        let long = c.title(&format!("{} {key}", "word ".repeat(22))).unwrap();
+        assert!(
+            !long.contains("ghp") && long.chars().count() <= 121,
+            "{long}"
+        );
+    }
+
+    #[test]
+    fn a_temporary_file_surely_has_a_secret_or_it_is_not_said() {
+        let mut c = Contents::default();
+        let value = "a8f5f167f44f4964e6c998dee827110c";
+        c.file(
+            "read",
+            "/p/.env",
+            format!("API_KEY={value}\n").as_bytes(),
+            9,
+        );
+        let key = format!("{}{}", "AKIA", "Q3EGRZ7TLMXV2BNA");
+        for (text, is) in [
+            (format!("x {value}"), true),
+            (format!("id = {key}"), true),
+            // Next to such a word, as in many logs.
+            ("cache key: 5d41402abc4b2a76b9719d911017c592".into(), false),
+            ("token = none".into(), false),
+        ] {
+            c.file("saved", "/tmp/tmp.x1", text.as_bytes(), 9);
+            assert_eq!(c.surely("/tmp/tmp.x1"), is, "{is}");
+        }
+        c.file("saved", "/p/notes", value.as_bytes(), 9);
+        assert!(!c.surely("/p/notes"));
     }
 
     #[test]

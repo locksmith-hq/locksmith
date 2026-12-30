@@ -1,7 +1,7 @@
 // What the search and the filters over all recordings look for. The server searches the names it keeps of each recording,
 // and so does the app for those on this computer (`agent-audit-core/src/names.rs`); this finds the same things again in one
 // that is open. No React in here.
-import type { Deed } from "./recordings-model";
+import { plain, type Deed } from "./recordings-model";
 import { find, type Show, type Step } from "./recordings-steps";
 
 /** What an agent can have done, as the server calls it, and the words of the Action filter. */
@@ -31,6 +31,7 @@ export interface Looking {
 /** The parts of a recording that a search needs. */
 interface Found {
   folder: string;
+  title?: string | null;
   matches?: Match[];
 }
 
@@ -49,6 +50,9 @@ export const projectOf = (r: Pick<Found, "folder">) => {
   return SPARE.test(name) ? "" : name;
 };
 
+/** What a recording is called: as its agent calls the conversation, or else by the project. Empty when neither is known. */
+export const titleOf = (r: Pick<Found, "folder" | "title">) => plain(r.title ?? "").trim() || projectOf(r);
+
 /** "github.com, 2 times" */
 export const timesOf = (n: number) => (n === 1 ? "once" : `${n.toLocaleString("en-US")} times`);
 
@@ -62,7 +66,7 @@ export function sinceOf(when: string | undefined, now = new Date()): string | un
   return from.toISOString();
 }
 
-/** What to show of a recording that was found, or nothing when that is all of it: only its project had the words. */
+/** What to show of a recording that was found, or nothing when that is all of it: only its name or project had the words. */
 export function lookingIn(r: Pick<Found, "matches">, l: Looking): Looking | undefined {
   const words = r.matches?.length ? l.words.trim() : "";
   return words || l.did.length > 0 ? { did: l.did, words } : undefined;

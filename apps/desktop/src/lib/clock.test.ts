@@ -1,9 +1,10 @@
 import { expect, test, vi } from "vitest";
-import { clock, date } from "./clock";
+import { clock, date, shortClock } from "./clock";
 
 test("times are written as the system does", () => {
   const at = new Date(2026, 11, 26, 10, 35, 12);
   expect(clock(+at)).toBe(at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }));
+  expect(shortClock(+at)).toBe(at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
   expect(date(+at)).toBe(at.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }));
 });
 

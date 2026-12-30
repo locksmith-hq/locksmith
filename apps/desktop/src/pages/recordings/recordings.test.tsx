@@ -64,6 +64,7 @@ let recordings: Array<
     open?: boolean;
     working?: boolean;
     title?: string | null;
+    matches?: { kind: string; body: string; times: number }[];
     site_names?: string[];
   }
 >;
@@ -355,6 +356,32 @@ test("what the user reads further down stays where it is when more comes in abov
   await tell("live", ["recordings"]);
   await waitFor(async () => expect(await cards()).toHaveLength(3));
   expect(main.scrollTop).toBeGreaterThanOrEqual(400);
+});
+
+test("a row that goes to the top while the user reads there does not take them along", async () => {
+  recordings = [complete, { ...changed, last_at: "2026-12-24T12:00:00Z" }, { ...cut, last_at: "2026-12-23T12:00:00Z" }];
+  render(<Window />);
+  const [, read, next] = await cards();
+  const main = read!.closest("main")!;
+  main.getBoundingClientRect = () => ({ top: 0, bottom: 500 }) as DOMRect;
+  let at = 40;
+  read!.getBoundingClientRect = () => ({ top: at, bottom: at + 20 }) as DOMRect;
+  next!.getBoundingClientRect = () => ({ top: 60, bottom: 80 }) as DOMRect;
+  main.scrollTop = 300;
+  fireEvent.scroll(main);
+  at = -260;
+  recordings = recordings.map((r) => (r.id === changed.id ? { ...r, last_at: "2026-12-29T12:00:00Z" } : r));
+  await tell("live", ["recordings"]);
+  await waitFor(async () => expect((await cards())[0]).toBe(read));
+  expect(main.scrollTop).toBe(300);
+});
+
+test("a file that a search found is shown by its name", async () => {
+  const body = `/home/dana/${"deep/".repeat(20)}invoice.ts`;
+  recordings = [{ ...complete, matches: [{ kind: "file", body, times: 2 }] }];
+  render(<Window />);
+  const [row] = await cards();
+  expect(within(row!).getByTitle(body).textContent).toBe("invoice.ts, 2 times");
 });
 
 test("a long command is cut, and the whole of it is in a tooltip", async () => {

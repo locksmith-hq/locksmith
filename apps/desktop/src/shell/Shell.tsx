@@ -74,7 +74,9 @@ export function Shell({ session, onSession }: { session: Session; onSession: (s:
   const page = (PAGES.find((p) => p.id === id) ?? PAGES[0])!;
   return (
     <div className="flex h-svh flex-col">
-      {PAGES.map((p) => p.Banner && <p.Banner key={`${p.id} ${session.workspace}`} page={page.id} go={go} />)}
+      {PAGES.map(
+        (p) => p.Banner && <p.Banner key={`${p.id} ${session.workspace}`} page={page.id} item={item} go={go} />,
+      )}
       <SidebarProvider className="min-h-0 flex-1">
         <Sidebar collapsible="none" className="h-full border-r">
           <SidebarHeader>

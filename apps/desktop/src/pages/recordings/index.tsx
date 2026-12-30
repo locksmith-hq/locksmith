@@ -1233,9 +1233,9 @@ export function useCount(): number | undefined {
   return (data && conversationsOf(data).filter((r) => wrong(r) && !had.includes(wrong(r))).length) || undefined;
 }
 
-/** On top of every page but Recordings, which says it itself. */
-export function Banner({ page }: { page: string }) {
-  return page === "recordings" ? null : <Asks page={page} />;
+/** On top of every page but the list of recordings, which says it itself. */
+export function Banner({ page, item }: { page: string; item?: string }) {
+  return page === "recordings" && item === undefined ? null : <Asks page={page} />;
 }
 
 function Asks({ page }: { page: string }) {

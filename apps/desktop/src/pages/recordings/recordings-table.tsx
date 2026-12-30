@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { Conversation, Part } from "./recordings-conversations";
 import { plain } from "./recordings-model";
+import { home, nameOf } from "./recordings-moments";
 import { projectOf, timesOf, titleOf, type Did, type Match } from "./recordings-search";
 import { STATUS, activityOf, secretsOf, stateOf, type SecretBadge } from "./recordings-state";
 
@@ -102,10 +103,12 @@ const FOUND: Record<Did, LucideIcon> = {
 /** What a search found in it: "github.com, 2 times". */
 const MatchLine = ({ m }: { m: Match }) => {
   const Icon = FOUND[m.kind];
+  // A long path is cut at its end, which is the name that was searched for.
+  const said = m.kind === "file" || m.kind === "secret" ? nameOf(m.body) : home(m.body);
   return (
     <span className="flex max-w-96 items-center gap-1.5 text-[13px] text-muted-foreground" title={plain(m.body)}>
       <Icon className="size-3.5 flex-none" aria-hidden="true" />
-      <span className="truncate">{plain(m.body)}</span>
+      <span className="truncate">{plain(said)}</span>
       <span className="-ml-1.5 flex-none">, {timesOf(m.times)}</span>
     </span>
   );

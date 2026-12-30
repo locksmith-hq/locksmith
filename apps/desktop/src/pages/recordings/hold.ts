@@ -5,23 +5,32 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
  * that by itself. `items` selects in `ref` what can be held on to; `ref` may be empty while the page loads.
  */
 export function useHold(ref: RefObject<HTMLElement | null>, items: string) {
-  const held = useRef<{ item: Element; at: number }>(undefined);
+  const held = useRef<{ item: Element; at: number; n: number }[]>([]);
   const stop = useRef<() => void>(undefined);
   // After every render, before the browser paints it.
   useLayoutEffect(() => {
     const main = ref.current?.closest("main");
     if (!main) return;
     const from = (item: Element) => item.getBoundingClientRect().top - main.getBoundingClientRect().top;
-    if (held.current?.item.isConnected) {
-      const moved = from(held.current.item) - held.current.at;
+    const there = held.current.filter((h) => h.item.isConnected);
+    if (there.length > 0) {
+      const all = [...ref.current!.querySelectorAll(items)];
+      // What went up in the list got something new itself, so the one after it says where the user was.
+      const kept = there.find((h) => all.indexOf(h.item) >= h.n) ?? there[0]!;
+      const moved = from(kept.item) - kept.at;
       if (moved) main.scrollTop += moved;
     }
     if (stop.current) return;
     const hold = () => {
+      const { top, bottom } = main.getBoundingClientRect();
       const all = main.scrollTop > 0 ? [...(ref.current?.querySelectorAll(items) ?? [])] : [];
-      const top = main.getBoundingClientRect().top;
-      const item = all.find((i) => i.getBoundingClientRect().bottom > top);
-      held.current = item && { item, at: from(item) };
+      const first = all.findIndex((i) => i.getBoundingClientRect().bottom > top);
+      held.current = [];
+      for (let n = first; n >= 0 && n < all.length; n++) {
+        const item = all[n]!;
+        if (n > first && item.getBoundingClientRect().top >= bottom) break;
+        held.current.push({ item, at: from(item), n });
+      }
     };
     const { overflowAnchor } = main.style;
     main.style.overflowAnchor = "none";

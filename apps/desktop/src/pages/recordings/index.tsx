@@ -697,6 +697,7 @@ function Detail({
       Show everything
     </Button>
   );
+  const ran = steps.filter((s) => s.kind === "run" && !beside(s)).length;
   return (
     <Side className="flex-1 pr-3">
       <Appears>
@@ -723,11 +724,7 @@ function Detail({
           >
             {story.since && <span>Since {clock(story.since * 1000)}</span>}
             {/* Of the whole recording, or nothing: a number that grows as more is loaded says something wrong. */}
-            {!older && (
-              <Fact icon={Terminal}>
-                {plural(steps.filter((s) => s.kind === "run" && !beside(s)).length, "command")}
-              </Fact>
-            )}
+            {!older && ran > 0 && <Fact icon={Terminal}>{plural(ran, "command")}</Fact>}
             {files > 0 && <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>}
             {(recording.lost || story.lost) > 0 && (
               <Fact icon={CircleAlert} tone="warning">
@@ -827,14 +824,38 @@ const Card = ({ r, strip, selected, sure, onClick }: OfCard) => {
     <SessionCard
       className={`relative w-full py-2 [&_.ls-agent-logo]:size-7! ${
         strip
-          ? "grid-cols-1 justify-items-center gap-0 px-0 [&_.ls-session-aside]:sr-only [&_.ls-session-main]:sr-only"
-          : "gap-2.5 px-2.5 [&_.ls-session-aside]:flex-col [&_.ls-session-aside]:items-end [&_.ls-session-aside]:gap-1 [&_.ls-session-main]:gap-0.5"
+          ? "grid-cols-1 justify-items-center gap-0 px-0 [&_.ls-session-main]:sr-only"
+          : "grid-cols-[auto_minmax(0,1fr)] gap-2.5 px-2.5 [&_.ls-session-badge]:ml-auto [&_.ls-session-badge]:flex-none [&_.ls-session-main]:gap-0.5"
       }`}
       logo={agentLogoFor(r.agent)}
       name={project || r.agent}
+      badge={<span className="@max-[235px]:sr-only">{clock(beganOf(r))}</span>}
       detail={
         <>
-          <span className="block truncate">{project ? `${r.agent}, ${took}` : took}</span>
+          <span className="flex min-h-5.5 items-center gap-2">
+            <span className="min-w-0 flex-1 truncate">{project ? `${r.agent}, ${took}` : took}</span>
+            <span className="flex flex-none items-center gap-2 text-xs">
+              {secretsOf(r).map(({ kind, label, title, names }) => {
+                const Mark = kind === "unknown" ? KeyRound : kind === "others" ? AppWindow : MARK[kind];
+                return (
+                  <span
+                    key={kind}
+                    className={`inline-flex items-center gap-1 ${kind === "unknown" || kind === "others" ? "text-(--warning-text)" : TONE[kind]}`}
+                    title={title}
+                  >
+                    <Mark className="size-3.5" aria-hidden="true" />
+                    <span aria-hidden="true">{names || "?"}</span>
+                    <span className="sr-only">{label}</span>
+                  </span>
+                );
+              })}
+              {state !== "complete" && (sure || r.changed_at || r.cut_at) && (
+                <Badge variant={STATUS[state].variant} busy={state === "recording"} title={STATUS[state].label}>
+                  {SHORT[state] ?? STATUS[state].label}
+                </Badge>
+              )}
+            </span>
+          </span>
           {match && Icon && (
             <span className="mt-0.5 flex items-center gap-1.5 text-foreground" title={home(match.body)}>
               <Icon className="size-3.5 flex-none" aria-hidden="true" />
@@ -844,32 +865,6 @@ const Card = ({ r, strip, selected, sure, onClick }: OfCard) => {
               <span className="-ml-1.5 flex-none">, {timesOf(match.times)}</span>
             </span>
           )}
-        </>
-      }
-      aside={
-        <>
-          <span className="text-xs text-muted-foreground @max-[235px]:sr-only">{clock(beganOf(r))}</span>
-          <span className="flex items-center gap-2 font-sans text-xs">
-            {secretsOf(r).map(({ kind, label, title, names }) => {
-              const Mark = kind === "unknown" ? KeyRound : kind === "others" ? AppWindow : MARK[kind];
-              return (
-                <span
-                  key={kind}
-                  className={`inline-flex items-center gap-1 ${kind === "unknown" || kind === "others" ? "text-(--warning-text)" : TONE[kind]}`}
-                  title={title}
-                >
-                  <Mark className="size-3.5" aria-hidden="true" />
-                  <span aria-hidden="true">{names || "?"}</span>
-                  <span className="sr-only">{label}</span>
-                </span>
-              );
-            })}
-            {state !== "complete" && (sure || r.changed_at || r.cut_at) && (
-              <Badge variant={STATUS[state].variant} busy={state === "recording"} title={STATUS[state].label}>
-                {SHORT[state] ?? STATUS[state].label}
-              </Badge>
-            )}
-          </span>
         </>
       }
       selected={selected}

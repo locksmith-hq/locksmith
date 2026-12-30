@@ -8,6 +8,8 @@ keys="$work/keys.keychain-db"
 # `codesign` finds a key only in one of the keychains that the user's programs search.
 search=(); while IFS= read -r l; do l="${l#*\"}"; search+=("${l%\"}"); done < <(security list-keychains -d user)
 trap 'security list-keychains -d user -s ${search[@]+"${search[@]}"}; security delete-keychain "$keys" 2>/dev/null || true; rm -rf "$work"; sudo rm -rf "$kept"' EXIT
+# The recorder keeps nothing in a folder that the agent could write in.
+sudo chown root "$kept"
 cd "$work"
 
 security create-keychain -p test "$keys"

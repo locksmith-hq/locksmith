@@ -176,6 +176,7 @@ pub fn record(
                 let from = Origin {
                     folder: b.folder.map(Into::into),
                     whose: b.ids.map(|(uid, gid)| Account::new(uid, gid)),
+                    app: b.app,
                 };
                 // Before what the program did.
                 if tell.send(News::Began(b.t, b.pid, from)).is_err() {

@@ -411,6 +411,9 @@ impl Contents {
     }
 
     fn learn(&mut self, value: &str, from: &str) {
+        if of_nothing(value) {
+            return;
+        }
         if !value.is_empty() && !self.with.contains(from) {
             self.with.insert(from.to_owned());
         }
@@ -692,6 +695,25 @@ impl Contents {
             later: false,
         }
     }
+}
+
+/// The checksums of empty text. Everybody has them, programs send them with every request that has no body, and a rule
+/// takes them for a secret when they stand after a word like `token`.
+fn of_nothing(value: &str) -> bool {
+    const HEX: [&str; 4] = [
+        "d41d8cd98f00b204e9800998ecf8427e",
+        "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce\
+         47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+    ];
+    // Of SHA-256, also as a web address has it.
+    const BASE64: [&str; 2] = [
+        "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU",
+        "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+    ];
+    HEX.iter().any(|h| h.eq_ignore_ascii_case(value))
+        || BASE64.contains(&value.trim_end_matches('='))
 }
 
 /// The rules also take out ordinary words next to a name like `keywords`, and addresses of people. In a file that is not
@@ -1204,6 +1226,26 @@ mod tests {
             let (sent, holds) = parts(Some(c.wire("sent", "a:1", line.as_bytes(), 9)));
             assert!(!shown.contains(&key) && !sent.contains(&key));
             assert_eq!(holds, from);
+        }
+    }
+
+    #[test]
+    fn the_checksum_of_nothing_is_no_secret() {
+        let nothing = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let other = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+        let sum = Sha256::digest("");
+        let sum = sum.iter().map(|b| format!("{b:02x}"));
+        assert_eq!(sum.collect::<String>(), nothing);
+        // A request as it is signed ends with the checksum of its body, after the names of its headers.
+        for (sum, holds) in [(nothing, 0), (&*nothing.to_uppercase(), 0), (other, 1)] {
+            for path in ["/p/request.txt", "/p/.env"] {
+                let mut c = Contents::default();
+                let text = format!("GET\n\nx_amz_security_token={sum}\n");
+                c.file("read", path, text.as_bytes(), 9);
+                let sent = format!("GET /time/1/current?cup2hreq={sum} HTTP/1.1");
+                let (_, from) = parts(Some(c.wire("sent", "a:80", sent.as_bytes(), 9)));
+                assert_eq!(from.len(), holds, "{path} {sum}");
+            }
         }
     }
 

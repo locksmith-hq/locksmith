@@ -858,6 +858,7 @@ pub fn record(
                 let from = Origin {
                     folder,
                     whose: None,
+                    app: None,
                 };
                 let _ = to.send(News::Began(t, pid, from));
             }

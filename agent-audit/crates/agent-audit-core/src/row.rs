@@ -190,6 +190,11 @@ pub enum Act {
         program: String,
         followed: bool,
     },
+    /// This program is the Locksmith app itself, by its signature. It looks for keys left in files, and those reads are not
+    /// told as [`Act::SecretRead`].
+    Ours {
+        path: String,
+    },
     /// This program of the agent works on this conversation from here on. The id is the agent's own: it is the same when the
     /// conversation goes on in another run, and a new one begins inside a run when the user asks for that.
     Session {
@@ -242,6 +247,7 @@ impl Act {
             Act::Program { path }
             | Act::Read { path }
             | Act::SecretRead { path, .. }
+            | Act::Ours { path }
             | Act::Create { path }
             | Act::OpenWrite { path }
             | Act::Saved { path, .. }

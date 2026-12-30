@@ -125,6 +125,7 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
         | Act::Link { path }
         | Act::Symlink { path }
         | Act::Mknod { path }
+        | Act::Ours { path }
         | Act::Change { path, .. } => fix(path),
         Act::PickedUp { path, program, .. } => {
             fix(path);

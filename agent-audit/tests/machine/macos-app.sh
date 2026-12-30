@@ -188,4 +188,6 @@ is_on
 copy="/Library/Application Support/Locksmith/update"
 for _ in $(seq 30); do sudo test -e "$copy" || break; sleep 1; done
 if sudo test -e "$copy"; then echo "the copy is still there"; exit 1; fi
+# The one from before can have answered above. The update has ended now, so this is the new one.
+is_on
 echo "the recorder updated itself twice, and took none that is older, changed or signed by others"

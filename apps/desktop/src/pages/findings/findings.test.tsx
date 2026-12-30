@@ -25,7 +25,7 @@ const KEY: Finding = {
   removes: 1,
   since: null,
   blocked: null,
-  watched: true,
+  watched: "yes",
 };
 const PEM: Finding = {
   ...KEY,
@@ -253,7 +253,7 @@ test("a finding that is removed on its page is resolved there", async () => {
     name: "STRIPE_KEY",
     how: "removed" as const,
     at: Date.now(),
-    watched: true,
+    watched: "yes" as const,
   };
   found = { ...found, resolved: [resolved] };
   await userEvent.click(await screen.findByRole("button", { name: "Remove key" }));
@@ -306,7 +306,7 @@ test("the page of a finding says what agents did with its file, each with its re
   expect(go).toHaveBeenCalledWith("recordings/c1");
   unmount();
 
-  act(() => show(report(KEY, { ...PEM, watched: true })));
+  act(() => show(report(KEY, { ...PEM, watched: "yes" })));
   const other = render(<Item item="81" go={go} />);
   expect(await screen.findByText("No agent tried to read this file in the last 30 days.")).toBeVisible();
   other.unmount();
@@ -356,8 +356,14 @@ test("a finding says when its secrets were sent out, where to and by whom", asyn
 });
 
 test("the list counts reads and sends of each file, and never says none where nobody knows", async () => {
-  const file = (id: number, name: string, watched = true): Finding => ({ ...KEY, id, page: id, file: name, watched });
-  found = report(file(1, "~/a/.env"), file(2, "~/b/.env"), file(3, "~/.zshrc", false), file(4, "~/c/.env"));
+  const file = (id: number, name: string, watched: Finding["watched"] = "yes"): Finding => ({
+    ...KEY,
+    id,
+    page: id,
+    file: name,
+    watched,
+  });
+  found = report(file(1, "~/a/.env"), file(2, "~/b/.env"), file(3, "~/.zshrc", "no"), file(4, "~/c/.env"));
   activity = {
     kept: [],
     recorded: [
@@ -385,6 +391,20 @@ test("the list counts reads and sends of each file, and never says none where no
   await userEvent.hover(await count("Agent reads of ~/.zshrc: not known"));
   expect(await screen.findByRole("tooltip")).toHaveTextContent("Reads of this file are not recorded");
   unmount();
+
+  // The hooks' log says nothing of what is recorded.
+  refuse = { "plugin:findings|refused": "The log cannot be read." };
+  found = report(file(5, "~/.aws/credentials", "not_sign_in"), file(3, "~/.zshrc", "no"));
+  act(() => show(found));
+  const failing = render(<Page go={go} />);
+  await userEvent.hover(await count("Agent reads of ~/.aws/credentials: 0"));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(/other than to sign in with it/);
+  await userEvent.hover(await count("Agent reads of ~/.zshrc: not known"));
+  await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("Reads of this file are not recorded"));
+  failing.unmount();
+  refuse = {};
+  found = report(file(1, "~/a/.env"));
+  act(() => show(found));
 
   activity = { kept: [], recorded: null };
   render(<Page go={go} />);
@@ -730,7 +750,7 @@ test("a folder that is not scanned can be added, and one the system keeps back s
 });
 
 test("a key that was moved or removed is under Resolved and is not counted", async () => {
-  const gone = { at: Date.now() - 60_000, watched: true };
+  const gone = { at: Date.now() - 60_000, watched: "yes" as const };
   found = {
     ...report(KEY),
     resolved: [

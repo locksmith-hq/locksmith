@@ -69,9 +69,11 @@ once in two seconds and only while a window can be seen. The list is read again,
 A recorder from before `follow` says no: then the page reads again when the window comes to the front.
 
 **Findings count what agents did with each file** (`findings/Counts.tsx`): "Agent reads" and "Sent out", from what the
-recorder here kept in the last 30 days. The same read or destination in one recording counts once in 15 minutes. A count is
-of the file, so two keys in one file have the same. The recorder tells of reads only for files that `ls-secret-files` names,
-so a `.zshrc` that nobody was seen to read has a dash, not a zero.
+recorder here kept in the last 30 days. A count is the
+least it can be: the same read or destination in one recording counts once in 15 minutes, and a read once for each process.
+It is of the file, so two keys in one file have the same. The recorder tells of reads only for files that
+`ls-secret-files` names, so a `.zshrc` that nobody was seen to read has a dash, not a zero. It leaves out a program that
+signs in with its own file, such as `aws`, and the text beside such a zero says so.
 
 **The timeline** has the newest on top, so a recording is read from its end back. "Load more" goes on to older actions, and
 the one under the list to older recordings. A conversation that was taken up again is one entry. `recordings-moments.ts` puts

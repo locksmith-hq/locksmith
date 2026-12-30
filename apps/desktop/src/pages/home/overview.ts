@@ -37,7 +37,8 @@ export interface Try {
   where: string;
   /** The last time that day. */
   at: number;
-  /** How often it was recorded that day. The recorder tells of the same thing once in 15 minutes. */
+  /** How often it was recorded that day, which is the least it can have been: the same thing is told once in 15 minutes, and
+   *  a read once for each process. */
   times: number;
   /** The files it is about, as the findings name them. */
   files: string[];
@@ -99,6 +100,8 @@ export function useActivity() {
   return {
     data: read ? { kept: kept.data ?? [], recorded: recorded.data ?? null } : undefined,
     error: kept.error ?? recorded.error,
+    /** Why reads and sends are not known, when that is a failure. */
+    unheard: recorded.error,
   };
 }
 

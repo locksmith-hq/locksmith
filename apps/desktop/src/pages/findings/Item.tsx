@@ -95,12 +95,13 @@ export function Item({ item, go }: { item: string; go: Go }) {
 
 /** What agents did with the file in the last 30 days, each with its recording where there is one. */
 function Agents({ of, go }: { of: Pick<Finding, "file" | "watched">; go: Go }) {
-  const { data, error } = useActivity();
+  const activity = useActivity();
+  const { data, error } = activity;
   const tries = useMemo(
     () => data && triesOf(data).filter((t) => t.outcome !== "sent" && t.files.includes(of.file)),
     [data, of.file],
   );
-  const { timesOf, momentsAt } = useMoments(data);
+  const { timesOf, momentsAt, unknown } = useMoments(activity);
   const moments = momentsAt(of);
   const sent = moments.filter((m) => m.outcome === "sent");
   return (
@@ -112,7 +113,7 @@ function Agents({ of, go }: { of: Pick<Finding, "file" | "watched">; go: Go }) {
         </Alert>
       )}
       {!tries && !error && <Loader />}
-      {tries && <Counters times={timesOf(of)} moments={moments} error={error} />}
+      {tries && <Counters file={of} times={timesOf(of)} moments={moments} unknown={unknown} />}
       {sent.length > 0 && <SentOut moments={sent} go={go} />}
       {sent.length > 0 && !!tries?.length && <h3 className="mt-6 mb-2 text-sm font-semibold">Reads and blocks</h3>}
       {tries && tries.length > 0 && (
@@ -143,7 +144,7 @@ function Agents({ of, go }: { of: Pick<Finding, "file" | "watched">; go: Go }) {
       {tries?.length === 0 && !sent.length && (
         <p className="text-sm leading-6 text-muted-foreground">
           {data!.recorded
-            ? of.watched
+            ? of.watched === "yes"
               ? "No agent tried to read this file in the last 30 days."
               : "Nothing is recorded of agents and this file in the last 30 days."
             : "No agent was blocked from this file in the last 30 days. What agents read is known only once this computer is recorded."}

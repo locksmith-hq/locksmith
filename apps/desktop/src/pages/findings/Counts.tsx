@@ -7,7 +7,7 @@ import { Button } from "@locksmith-hq/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
-import { momentsOf, type Activity, type Moment } from "../home/overview";
+import { momentsOf, type Moment, type useActivity } from "../home/overview";
 import { LOOK } from "../home/SecretFlow";
 import { SORTS, type Times } from "./severity";
 import type { Finding } from "./store";
@@ -17,8 +17,9 @@ type File = Pick<Finding, "file" | "watched">;
 const OF = ["read", "sent"] as const;
 
 /** What is recorded of any finding's file. */
-export function useMoments(activity: Activity | undefined) {
-  const recorded = activity?.recorded;
+export function useMoments({ data, unheard }: ReturnType<typeof useActivity>) {
+  const recorded = data?.recorded;
+  const unknown = data ? (unheard ?? "Known only once this computer is recorded") : "Loading";
   return useMemo(() => {
     const all = recorded ? momentsOf(recorded) : undefined;
     const momentsAt = ({ file }: File) => all?.get(file) ?? [];
@@ -26,58 +27,64 @@ export function useMoments(activity: Activity | undefined) {
       if (!all) return { read: null, sent: null };
       const sent = momentsAt(f).filter((m) => m.outcome === "sent").length;
       const read = momentsAt(f).length - sent;
-      return { read: read || (f.watched ? 0 : null), sent };
+      return { read: read || (f.watched === "no" ? null : 0), sent };
     };
-    return { momentsAt, timesOf };
-  }, [recorded]);
+    return { momentsAt, timesOf, unknown };
+  }, [recorded, unknown]);
 }
 
 const LATELY = "in the last 30 days";
 
-/** What a count means, in words. */
-function meaning(of: Of, { [of]: n, sent }: Times, error?: string) {
-  if (n === null) {
-    // Where one of the two is known, this computer is recorded.
-    return (
-      error ?? (sent === null ? "Known only once this computer is recorded" : "Reads of this file are not recorded")
-    );
-  }
-  const times = n === 1 ? "once" : `${n} times`;
-  if (of === "read") return n ? `Agents read this file ${times} ${LATELY}` : `No agent read this file ${LATELY}`;
-  return n
-    ? `Agents sent a secret of this file off this computer ${times} ${LATELY}`
-    : `No secret of this file left this computer ${LATELY}`;
+interface Counted {
+  file: File;
+  times: Times;
+  /** Why nothing is known, where that is so. */
+  unknown: string;
+}
+
+/** What a count means, in words. It is the least it can be: repeats soon after are not recorded. */
+function meaning(of: Of, { file, times, unknown }: Counted) {
+  const n = times[of];
+  // Where one of the two is known, this computer is recorded.
+  if (n === null) return times.sent === null ? unknown : "Reads of this file are not recorded";
+  const least = `at least ${n === 1 ? "once" : `${n} times`} ${LATELY}`;
+  if (of === "sent")
+    return n
+      ? `Agents sent a secret of this file off this computer ${least}`
+      : `No secret of this file left this computer ${LATELY}`;
+  if (n) return `Agents read this file ${least}`;
+  return `No agent read this file ${LATELY}${file.watched === "not_sign_in" ? ", other than to sign in with it" : ""}`;
 }
 
 const lit = (of: Of, n: number | null) => (n ? `${LOOK[of].weak} ${LOOK[of].text}` : "text-muted-foreground");
 
 /** A count in the list. */
-export function Count({ of, file, times, error }: { of: Of; file: string; times: Times; error?: string }) {
-  const n = times[of];
+export function Count({ of, ...counted }: Counted & { of: Of }) {
+  const n = counted.times[of];
   const Icon = LOOK[of].icon;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span
           role="img"
-          aria-label={`${SORTS[of].label} of ${file}: ${n ?? "not known"}`}
+          aria-label={`${SORTS[of].label} of ${counted.file.file}: ${n ?? "not known"}`}
           className={`inline-flex h-6 items-center gap-1.5 rounded-md text-sm tabular-nums ${n ? "px-2 font-medium" : "min-w-6"} ${lit(of, n)}`}
         >
           {!!n && <Icon className="size-3.5" aria-hidden="true" />}
           {n ?? "–"}
         </span>
       </TooltipTrigger>
-      <TooltipContent>{meaning(of, times, error)}</TooltipContent>
+      <TooltipContent>{meaning(of, counted)}</TooltipContent>
     </Tooltip>
   );
 }
 
 /** Both counts on the page of a finding, each with who did it last. */
-export function Counters({ times, moments, error }: { times: Times; moments: Moment[]; error?: string }) {
+export function Counters({ moments, ...counted }: Counted & { moments: Moment[] }) {
   return (
     <div className="mb-4 grid gap-4 sm:grid-cols-2">
       {OF.map((of) => {
-        const n = times[of];
+        const n = counted.times[of];
         const Icon = LOOK[of].icon;
         const last = moments.find((m) => m.outcome === of);
         return (
@@ -103,7 +110,7 @@ export function Counters({ times, moments, error }: { times: Times; moments: Mom
                     Last by {last.agent}, <TimeStamp at={last.at} />
                   </>
                 ) : (
-                  meaning(of, times, error)
+                  meaning(of, counted)
                 )}
               </p>
             </div>

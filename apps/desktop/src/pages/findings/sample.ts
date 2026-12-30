@@ -16,7 +16,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 12 * 86_400_000,
     blocked: null,
-    watched: true,
+    watched: "not_sign_in",
   },
   {
     id: 2,
@@ -32,7 +32,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 12 * 86_400_000,
     blocked: null,
-    watched: false,
+    watched: "no",
   },
   {
     id: 3,
@@ -48,7 +48,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 3 * 86_400_000,
     blocked: null,
-    watched: false,
+    watched: "no",
   },
   {
     id: 4,
@@ -70,7 +70,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 1 * 86_400_000,
     blocked: { agent: "Claude Code", at: Date.now() - 19 * 60_000, times: 6 },
-    watched: true,
+    watched: "yes",
   },
   {
     id: 6,
@@ -86,7 +86,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 12 * 86_400_000,
     blocked: null,
-    watched: true,
+    watched: "yes",
   },
   {
     id: 7,
@@ -102,7 +102,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 12 * 86_400_000,
     blocked: null,
-    watched: true,
+    watched: "yes",
   },
   {
     id: 8,
@@ -118,7 +118,7 @@ let findings: Finding[] = [
     removes: 1,
     since: Date.now() - 40 * 60_000,
     blocked: null,
-    watched: true,
+    watched: "yes",
   },
   {
     id: 5,
@@ -134,7 +134,7 @@ let findings: Finding[] = [
     removes: 28,
     since: Date.now() - 12 * 86_400_000,
     blocked: null,
-    watched: true,
+    watched: "yes",
   },
 ];
 const added = new Set<string>();
@@ -146,7 +146,7 @@ let resolved: Resolved[] = [
     name: "OPENAI_API_KEY",
     how: "moved",
     at: Date.now() - 26 * 3_600_000,
-    watched: true,
+    watched: "yes",
   },
   {
     page: 22,
@@ -155,7 +155,7 @@ let resolved: Resolved[] = [
     name: null,
     how: "removed",
     at: Date.now() - 4 * 86_400_000,
-    watched: true,
+    watched: "yes",
   },
 ];
 /** Takes findings off the list, as Rust does when their keys are gone. */

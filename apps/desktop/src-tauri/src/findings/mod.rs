@@ -142,7 +142,7 @@ struct Gone {
     how: How,
     /// In milliseconds since 1970.
     at: u64,
-    watched: bool,
+    watched: Watched,
 }
 
 #[derive(Serialize, Debug)]
@@ -171,8 +171,7 @@ struct Shown {
     removes: Option<usize>,
     /// The last time an agent was refused its file.
     blocked: Option<LastBlock>,
-    /// The recorder tells of it when an agent reads this file.
-    watched: bool,
+    watched: Watched,
 }
 
 /// A line to add to a `.locksmithignore`.
@@ -437,7 +436,7 @@ impl Scan {
                     name: e.is.name.clone(),
                     how: r.how,
                     at: r.at,
-                    watched: watched(&e.path),
+                    watched: Watched::of(&e.path),
                 })
                 .collect(),
         }
@@ -640,15 +639,30 @@ impl Finding {
             }),
             removes: (self.key.cuts()).map(|_| self.key.spots.iter().map(|s| s.lines).sum()),
             blocked,
-            watched: watched(&self.path),
+            watched: Watched::of(&self.path),
         }
     }
 }
 
-/// Whether the recorder tells of agents that read this file. It does so by the file's name (`secret.rs` in `agent-audit`):
-/// that nobody read a `.zshrc` is not known.
-fn watched(path: &Path) -> bool {
-    ls_secret_files::find(&path.to_string_lossy()).is_some()
+/// Which reads of a file by an agent the recorder tells of. It goes by the file's name (`secret.rs` in `agent-audit`): that
+/// nobody read a `.zshrc` is not known.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Watched {
+    Yes,
+    /// Not of the programs that sign in with it, such as `aws` with `~/.aws/credentials`.
+    NotSignIn,
+    No,
+}
+
+impl Watched {
+    fn of(path: &Path) -> Self {
+        match ls_secret_files::find(&path.to_string_lossy()) {
+            Some(f) if f.tools.is_empty() => Self::Yes,
+            Some(_) => Self::NotSignIn,
+            None => Self::No,
+        }
+    }
 }
 
 /// Takes `cuts` out of the file, which must still hold `data`. The new content is written beside it and put in its place

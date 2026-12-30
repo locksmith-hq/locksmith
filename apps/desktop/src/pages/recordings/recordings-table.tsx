@@ -70,25 +70,28 @@ const SecretAmounts = ({ r }: { r: Listed }) => {
   return (
     <span className="block whitespace-nowrap tabular-nums" title={all.map((x) => x.title).join("\n")}>
       <span className="block max-w-56 truncate first-letter:uppercase">
-        {lead.map((x, i) => (
-          <Fragment key={x.kind}>
-            {i > 0 && ", "}
-            <span className={LOOK[x.kind]}>{x.label}</span>
-          </Fragment>
-        ))}
+        <Labels of={lead} />
       </span>
       {rest.length > 0 && (
         <span className="block max-w-56 truncate text-[13px] text-muted-foreground">
-          {rest.map((x) => x.label).join(", ")}
+          <Labels of={rest} />
         </span>
       )}
     </span>
   );
 };
-/** Only what left the computer is red. */
+const Labels = ({ of }: { of: SecretAmount[] }) =>
+  of.map((x, i) => (
+    <Fragment key={x.kind}>
+      {i > 0 && ", "}
+      <span className={LOOK[x.kind]}>{x.label}</span>
+    </Fragment>
+  ));
+/** Only what left the computer is red. What was blocked is good news, in the green of a running recording. */
 const LOOK: Partial<Record<SecretAmount["kind"], string>> = {
   read: "font-medium text-(--warning-text)",
   sent: "font-medium text-destructive",
+  blocked: "font-medium text-(--brand-text)",
   others: "text-muted-foreground",
   unknown: "text-muted-foreground",
 };

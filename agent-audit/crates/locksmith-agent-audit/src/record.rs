@@ -1,7 +1,7 @@
 //! Recording: one file per agent, and starting a command so that its very first action is seen.
 use crate::hook::now;
 use crate::place::Place;
-use crate::{Fail, platform, safe, send};
+use crate::{Fail, pack, platform, safe, send};
 use agent_audit_core::agents::Agents;
 use agent_audit_core::content::{Contents, LOOK, routine};
 use agent_audit_core::logs::{self, Log, Shape};
@@ -381,6 +381,11 @@ pub struct Sink {
     keep: Keep,
     /// When old recordings were last looked for.
     tidied: u64,
+    /// Whether finished recordings are compressed.
+    #[cfg(target_os = "macos")]
+    pub packs: bool,
+    /// Old recordings are being compressed.
+    packing: Option<std::thread::JoinHandle<()>>,
     /// When this recorder started.
     started: u64,
     /// When the files that agents keep their sessions in were last looked at.
@@ -428,6 +433,9 @@ impl Sink {
         Self {
             keep,
             tidied: 0,
+            #[cfg(target_os = "macos")]
+            packs: false,
+            packing: None,
             started: now(),
             looked: 0,
             denied: vec![],
@@ -1269,7 +1277,12 @@ impl Sink {
     /// the server does not have to their end go last.
     fn tidy(&mut self, now: u64) -> std::io::Result<()> {
         const HOUR: u64 = 3_600_000_000_000;
-        if now.saturating_sub(self.tidied) < HOUR {
+        if self.packing.as_ref().is_some_and(|p| !p.is_finished()) {
+            return Ok(());
+        }
+        // Once they are, what still takes too much room goes.
+        let packed = self.packing.take().is_some();
+        if !packed && now.saturating_sub(self.tidied) < HOUR {
             return Ok(());
         }
         self.tidied = now;
@@ -1298,10 +1311,22 @@ impl Sink {
                 let t = t.map_or(0, |t| t.as_nanos() as u64);
                 let old = now.saturating_sub(t) > self.keep.days * 24 * HOUR;
                 let waits = send::waits(server.as_ref(), &path, m.len());
-                all.push((!old, waits, t, m.len(), path));
+                all.push((!old, waits, t, pack::room(&m), path));
             }
         }
         all.sort();
+        #[cfg(target_os = "macos")]
+        if self.packs && !packed {
+            let loose = |f: &&(bool, bool, u64, u64, PathBuf)| {
+                let m = std::fs::metadata(&f.4);
+                f.0 && now.saturating_sub(f.2) > HOUR && m.is_ok_and(|m| !pack::is_packed(&m))
+            };
+            let loose: Vec<_> = all.iter().filter(loose).map(|f| f.4.clone()).collect();
+            if !loose.is_empty() {
+                self.packing = Some(std::thread::spawn(move || pack::all(&loose)));
+                return Ok(());
+            }
+        }
         let open: u64 = self.open.values().map(|o| o.out.size()).sum();
         let mut room = open + all.iter().map(|f| f.3).sum::<u64>();
         for (recent, _, _, size, path) in all {
@@ -1934,6 +1959,10 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
     #[cfg(target_os = "macos")]
     crate::leave::start();
     let mut sink = Sink::new(folder, keep);
+    #[cfg(target_os = "macos")]
+    {
+        sink.packs = true;
+    }
     sink.on_since = only.on_since;
     platform::record(What::Every, &Agents::new(agents), &mut sink, &mut || {
         crate::service::say(None);

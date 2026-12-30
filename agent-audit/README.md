@@ -203,7 +203,7 @@ Web requests in HTTP/2 and the messages of a WebSocket are kept as text, one ent
 (gzip, deflate, Brotli, Zstandard). Other programs with their own
 encryption (in Rust those with `ring` instead of AWS-LC) give the name only. `--names-only` turns contents off.
 The always-on recorder deletes finished recordings after 30 days, and the oldest when all take more than 2 GB (`--days`,
-`--megabytes`). When it makes room, recordings that the server does not have to their end go last.
+`--megabytes`). On macOS the system keeps finished ones compressed after an hour, so much more of them fits; they read as before. When it makes room, recordings that the server does not have to their end go last.
 
 Hooks run as the person and write tool calls in the person's own folder, and the agent's session file is the person's too. The
 recorder adds the calls to the recording as they come. An agent could write there, so a tool call is what the agent *said*; the rest of the recording is what it did.

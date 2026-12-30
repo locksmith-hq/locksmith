@@ -17,6 +17,7 @@ mod lines;
 mod local;
 #[cfg(target_os = "macos")]
 mod ours;
+mod pack;
 pub mod place;
 mod read;
 pub mod record;

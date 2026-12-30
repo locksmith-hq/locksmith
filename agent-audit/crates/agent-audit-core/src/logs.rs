@@ -667,6 +667,15 @@ impl Log {
         out
     }
 
+    /// Whether the agent works on a message or waits for one, for a recording that goes on from here.
+    pub fn now(&self) -> Option<Act> {
+        self.turn.map(|open| Act::Turn {
+            agent: self.agent.clone(),
+            session: self.session.clone(),
+            open,
+        })
+    }
+
     /// The row for a line with which the agent begins to work, or is done, when that was not told yet.
     fn turned(&mut self, v: &Value) -> Option<(u64, Act)> {
         let open = turn(v).filter(|_| !self.helper)?;

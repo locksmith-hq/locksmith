@@ -1493,11 +1493,18 @@ impl Sink {
                 }
             }
             // The new one says what the agent is in the middle of.
-            for (pid, (_, session)) in sessions {
-                let act = Act::Session {
-                    agent: agent.clone(),
-                    session,
-                };
+            let says = |(pid, (_, session))| {
+                let agent = agent.clone();
+                (pid, Act::Session { agent, session })
+            };
+            let mut middle: Vec<_> = sessions.into_iter().map(says).collect();
+            let logs = self
+                .open
+                .get(&root)
+                .into_iter()
+                .flat_map(|o| o.logs.values());
+            middle.extend(logs.filter_map(|k| Some((k.pid, k.log.now()?))));
+            for (pid, act) in middle {
                 self.put(
                     root,
                     Row {
@@ -2142,6 +2149,31 @@ mod tests {
             assert_eq!((l.check, l.rows.len()), (Check::Whole, 3));
             assert_eq!(l.rows[1].act, Act::Delete { path: "/b".into() });
         }
+    }
+
+    #[test]
+    fn a_new_recording_says_that_the_agent_is_at_work() {
+        let d = folder();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.begin(5, "Claude Code", now());
+        let mut log = Log::new("Claude Code", "s", 0, Source::Log);
+        let asked = r#"{"type":"user","message":{"role":"user","content":"x"},"timestamp":"2026-12-28T09:22:21Z"}"#;
+        assert_eq!(log.json(&format!("{asked}\n"), now()).len(), 1);
+        let kept = Kept {
+            pid: 5,
+            ppid: 1,
+            shape: Shape::Lines,
+            log,
+            read: 0,
+            was: (0, None),
+        };
+        s.open.get_mut(&5).unwrap().logs.insert("/s".into(), kept);
+        std::fs::remove_file(&s.open[&5].path).unwrap();
+        s.flush().unwrap();
+        s.end(5, 0);
+        let rows = load(&s.done[1].0).unwrap().rows;
+        let works = |r: &&Row| matches!(r.act, Act::Turn { open: true, .. });
+        assert_eq!(rows.iter().filter(works).count(), 1);
     }
 
     #[test]

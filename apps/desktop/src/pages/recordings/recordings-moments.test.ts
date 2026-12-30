@@ -118,7 +118,11 @@ test("a line covers two minutes at most, whatever is loaded, and has the time of
 test("the agent's hooks are no commands of a line, and break none", () => {
   const hook = (more: Partial<Step> = {}) => ran("node hook.js", { unasked: true, ...more });
   const files = { kind: "file" as const, verb: "Changed", names: ["/h/log"] };
-  const sites = { kind: "network" as const, verb: "Reached", names: ["127.0.0.1:3199", "localhost:80", "a.test"] };
+  const sites = {
+    kind: "network" as const,
+    verb: "Reached",
+    names: ["127.0.0.1:3199", "localhost:80", "app.test (127.0.0.1:3000)", "a.test"],
+  };
   const [m, ...rest] = momentsOf([
     hook({ failed: "Failed", effects: [files, sites] }),
     ran("ls"),

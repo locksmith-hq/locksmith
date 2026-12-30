@@ -759,6 +759,7 @@ test("what a step led to is one line for each kind of thing, the worst first", (
       d("file", "Changed", "/p/a (mode)"),
       d("network", "Looked up", "a.example"),
       d("network", "Connected to", "a.example (1.1.1.1:443)"),
+      d("network", "Connected to", "app.test (127.0.0.1:3000)"),
       d("network", "Looked up", "b.example"),
       d("network", "Listened on", "0.0.0.0:80"),
       d("process", "Signaled", "process 9 (signal 15)"),
@@ -769,7 +770,7 @@ test("what a step led to is one line for each kind of thing, the worst first", (
   expect(lines.map((e) => `${e.verb} ${e.names.join(", ")}`)).toEqual([
     "Sent a secret from /p/.env to a.example",
     "Created /p/.git",
-    "Reached a.example",
+    "Reached a.example, app.test (127.0.0.1:3000)",
     "Looked up b.example",
     "Listened on 0.0.0.0:80",
     "Signaled process 9 (signal 15)",

@@ -117,7 +117,8 @@ export function effectsOf(deeds: Deed[], except = ""): Effect[] {
       if (!QUIET.test(d.what)) add(d.kind, d.verb, d.what);
     } else if (d.kind === "process") add(d.kind, d.verb, d.what);
     else if (d.verb === "Listened on") add("network", d.verb, d.what);
-    else if (d.verb !== "Looked up") add("network", "Reached", host(d.what));
+    // The address of one on this computer stays: its name alone looks like a site.
+    else if (d.verb !== "Looked up") add("network", "Reached", here(d.what) ? d.what : host(d.what));
     else if (!reached.has(d.what)) add("network", d.verb, d.what);
   }
   return [...all.values()].sort((a, b) => rank(a) - rank(b));

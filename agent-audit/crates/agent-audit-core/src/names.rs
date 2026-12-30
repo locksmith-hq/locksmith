@@ -203,7 +203,14 @@ mod tests {
         );
         assert_eq!(site("192.0.2.1:443", ""), [(SITE, "192.0.2.1".to_owned())]);
         assert!(site("unix:/run/x", "").is_empty());
-        assert!(site("127.0.0.53:53", "").is_empty());
+        for near in ["127.0.0.53:53", "127.0.0.1:5432", "[::1]:80"] {
+            assert!(
+                site(near, "").is_empty() && site(near, "a.test").is_empty(),
+                "{near}"
+            );
+        }
+        // The name is the program's own word, so it does not make another computer this one.
+        assert_eq!(site("192.0.2.1:443", "localhost").len(), 1);
         let sent = json!({ "do": "content", "of": "sent", "name": "a.test (192.0.2.1:443)", "text": "hello", "holds": ["/p/.env"] });
         assert_eq!(of(sent), [(SENT, "a.test".to_owned())]);
         assert!(
@@ -252,6 +259,7 @@ mod tests {
             "/Library/Caches/com.apple.aned/x",
             "/Users/a/Library/Caches/x/y",
             "/private/var/folders/zz/T/x",
+            "/private/tmp/claude-501/x/tasks/a.output",
             "/home/a/.claude/todos/1",
             "/home/a/.claude.json",
             "/home/a/.npm/_logs/1-debug-0.log",

@@ -57,6 +57,8 @@ struct Recording<'a> {
     secret_sent_to: Vec<&'a str>,
     secret_others: &'a [Others],
     calls: u64,
+    /// Events that are not in it, because the computer was too busy.
+    lost: u64,
     lines: u64,
     ended: bool,
     /// Whether the agent is still open. None when the recorder is from before it told.
@@ -148,6 +150,7 @@ struct Part {
     others: Vec<Others>,
     /// What the user asked and which tools the agent called.
     calls: u64,
+    lost: u64,
     deeds: Vec<Deed>,
     turn: Turn,
     /// In nanoseconds since 1970.
@@ -736,6 +739,7 @@ impl Known {
                 }
             }
             Some("call" | "prompt") => part.calls += 1,
+            Some("gap") => part.lost += row["lost"].as_u64().unwrap_or_default(),
             Some("summary") => self.ended = true,
             _ => {}
         }
@@ -834,6 +838,7 @@ impl<'a> Of<'a> {
             secret_sent_to: part.of(SENT).take(MOST_SENT).collect(),
             secret_others: &part.others,
             calls: part.calls,
+            lost: part.lost,
             lines: known.lines,
             ended: known.ended || left,
             open: known.open.map(|open| open && !left),
@@ -1262,6 +1267,7 @@ mod tests {
                 wrote(1, "/p/a"),
                 says(2, "one"),
                 read(3, "/p/.env"),
+                json!({ "t": T + 4, "do": "gap", "lost": 7 }),
                 says(1_000_000_000, "two"),
                 wrote(1_000_000_001, "/p/b"),
                 says(2_000_000_000, "one"),
@@ -1275,6 +1281,7 @@ mod tests {
         f.write("2026-12-25T084640-cline-7", &[begun("Cline", "/p")]);
         let all = &mut All::new();
         let list = f.list(all, json!({}));
+        assert_eq!(list.iter().filter(|r| r["lost"] == 7).count(), 1);
         let row = |r: &Value| {
             json!([
                 r["conversation"]["body"],
@@ -1309,7 +1316,7 @@ mod tests {
                     "one",
                     3,
                     ["/p/.env"],
-                    8,
+                    9,
                     "2026-12-23T04:26:40.000Z",
                     "2026-12-23T04:26:42.000Z"
                 ]),
@@ -1317,7 +1324,7 @@ mod tests {
                     "two",
                     1,
                     [],
-                    8,
+                    9,
                     "2026-12-23T04:26:41.000Z",
                     "2026-12-23T04:26:41.000Z"
                 ]),

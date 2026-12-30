@@ -1,7 +1,7 @@
 // A recording at a glance: the steps of recordings-steps.ts, put together into a few plain moments ("Read 4 files", "Ran
 // git commit and npm test"). What a reader must not miss (a secret that left, a program nobody asked for) always stands
 // alone. No React in here.
-import { EARLIER, GIT } from "./recordings-model";
+import { EARLIER, GIT, here } from "./recordings-model";
 import { BRIEF, type Effect, type Step } from "./recordings-steps";
 
 export type MomentKind =
@@ -197,8 +197,6 @@ const sends = (s: Step) => s.kind === "secret" || s.effects.some((e) => e.kind =
 const WINDOW = 120;
 /** A command that no tool call is known to have asked for: a hook mostly. */
 export const beside = (s: Step) => s.kind === "run" && !!(s.unasked || s.meanwhile);
-/** A site on the computer itself. */
-const HERE = /^(localhost|127\.[\d.]+|\[?::1\]?)(:\d+)?$/;
 /** What the agent ran by itself. It stands with the work it ran beside. */
 const ITSELF = "itself";
 
@@ -352,12 +350,9 @@ export function momentsOf(steps: Step[]): Moment[] {
       latest: Math.max(...all.map((s) => s.latest ?? s.t)),
       ...(until !== undefined && { until }),
       failed: all.filter((s) => s.failed).length,
-      // What nobody asked for is not hidden when it changed files or reached a site: only its own computer is not told.
+      // What nobody asked for is not hidden when it changed files or reached a site.
       files: own ? [] : changed([...all, ...aside]),
-      sites:
-        own || all.some(sends)
-          ? []
-          : [...new Set([...distinct(all, "network"), ...distinct(aside, "network").filter((x) => !HERE.test(x))])],
+      sites: own || all.some(sends) ? [] : distinct([...all, ...aside], "network").filter((x) => !here(x)),
       steps: all,
       itself: aside,
     };

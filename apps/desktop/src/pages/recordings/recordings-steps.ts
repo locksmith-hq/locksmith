@@ -4,6 +4,7 @@ import {
   GIT,
   because,
   dull,
+  here,
   outcomes,
   storyOf,
   withOlder,
@@ -50,8 +51,11 @@ export interface Step {
   commands: Command[];
 }
 
-/** A site by its name, without the address and the usual port. */
-export const host = (what: string) => what.split(" (")[0]!.replace(/:443$/, "");
+/** A site by its name, without the address and the usual port. One elsewhere cannot pass for this computer. */
+export const host = (what: string) => {
+  const [name, address] = what.split(" (") as [string, string | undefined];
+  return (address && here(name) && !here(what) ? address.replace(/\)$/, "") : name).replace(/:443$/, "");
+};
 /** Git keeps its own files, which say nothing one by one. */
 const file = (d: Deed) => (d.verb === "Changed" ? d.what.replace(/ \([^()]*\)$/, "") : d.what).replace(GIT, "$1");
 

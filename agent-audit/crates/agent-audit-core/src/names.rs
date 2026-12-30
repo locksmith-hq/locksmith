@@ -56,10 +56,8 @@ fn names(row: &Value) -> Vec<(&'static str, String)> {
     match text("do") {
         "connect" | "send" => {
             let (host, to) = (text("host"), text("to"));
-            // Programs of the same computer talking to each other, its own name server included.
-            let near = to.starts_with("unix:")
-                || to.starts_with("address family ")
-                || (to.starts_with("127.0.0.") && to.ends_with(":53"));
+            // What is on this computer, its own name server included, is no site.
+            let near = to.starts_with("unix:") || to.starts_with("address family ") || here(to);
             if near {
                 return vec![];
             }
@@ -122,10 +120,11 @@ fn changed(path: &str) -> Option<String> {
         "claude", "codex", "gemini", "cursor", "cline", "copilot", "kiro", "windsurf", "devin",
     ];
     // Devices, and what macOS keeps for the programs that run.
-    const SYSTEM: [&str; 8] = [
+    const SYSTEM: [&str; 9] = [
         "/dev/",
         "/proc/",
         "/tmp/claude-",
+        "/private/tmp/claude-",
         "/private/var/folders/",
         "/private/var/db/",
         "/var/folders/",

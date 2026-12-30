@@ -75,6 +75,10 @@ jobs:
       - name: The always-on recorder, turned on and off (macOS)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos-service.sh
+      # Builds the recorder once more, with a certificate of this test. Before the long ones, so that it is known soon.
+      - name: Our own app, and programs that say they are it (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos-app.sh
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: ${{ !cancelled() }}
         with:
@@ -84,10 +88,6 @@ jobs:
         env:
           NEWEST: ${{ github.event_name == 'schedule' }}
         run: agent-audit/tests/machine/annotate.sh agent-audit/tests/real-agents/day.sh
-      # Builds the recorder once more, with a certificate of this test.
-      - name: Our own app, and programs that say they are it (macOS)
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
-        run: agent-audit/tests/machine/annotate.sh agent-audit/tests/machine/macos-app.sh
       - if: ${{ !cancelled() }}
         run: cargo test --workspace --locked
         working-directory: agent-audit

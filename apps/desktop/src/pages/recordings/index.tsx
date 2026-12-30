@@ -216,6 +216,18 @@ async function entitled(): Promise<boolean> {
   }
 }
 
+/** The time now in milliseconds. It goes on by itself, `every` so many milliseconds, or not at all. */
+function useNow(every: number | undefined): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!every) return;
+    setNow(Date.now());
+    const timer = setInterval(() => document.visibilityState === "visible" && setNow(Date.now()), every);
+    return () => clearInterval(timer);
+  }, [every]);
+  return now;
+}
+
 /** What the list of recordings changes with: more was written on this computer. */
 const NEWS: Topic[] = ["recordings"];
 
@@ -758,8 +770,16 @@ const SHORT: Partial<Record<State, string>> = { stopped: "Interrupted" };
 /** One line for what it was and one for who did it. What it did is on the right, once it is open. `strip`: only its icon. */
 const Card = ({ r, strip, selected, onClick }: { r: Talk; strip: boolean; selected: boolean; onClick: () => void }) => {
   const project = projectOf(r);
-  const took = span(r.worked / 1000);
   const state = stateOf(r);
+  // The time of one that runs is in seconds, and since when one waits in minutes.
+  const now = useNow(state === "recording" ? 1000 : state === "idle" ? 20_000 : undefined);
+  const quiet = Math.max(0, now - Date.parse(r.last_at));
+  const took =
+    state === "idle"
+      ? quiet < 60_000
+        ? "just now"
+        : `${span(Math.floor(quiet / 60_000) * 60)} ago`
+      : span((r.worked + (state === "recording" ? quiet : 0)) / 1000);
   const match = r.matches?.[0];
   const Icon = match && FOUND[match.kind];
   return (
@@ -895,7 +915,7 @@ interface Query {
   picks: FilterValue;
 }
 /** The name the app has for an agent of the recorder. */
-const called = (agent: string) => Object.keys(ALSO).find((k) => ALSO[k]!.includes(agent)) ?? agent;
+export const called = (agent: string) => Object.keys(ALSO).find((k) => ALSO[k]!.includes(agent)) ?? agent;
 
 /** The same in the server's words, or nothing for every recording. */
 function askedIn({ words, picks }: Query): Record<string, string | undefined> | undefined {

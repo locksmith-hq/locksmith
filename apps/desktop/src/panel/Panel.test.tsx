@@ -30,6 +30,7 @@ beforeEach(() => {
     const path = command === "api" ? String((args as { path: string }).path) : "";
     if (command === "session") return session;
     if (command === "plugin:agents|agents") return agents;
+    if (command === "plugin:recordings|working_here") return null;
     if (path.startsWith("/v1/orgs")) return { status: 200, body: '{"items":[{"id":"org_acme","name":"Acme"}]}' };
     if (path.startsWith("/v1/agent-approvals?")) return { status: list.status, body: JSON.stringify(list.body) };
     calls.push([path || command, path ? undefined : args]);
@@ -50,7 +51,7 @@ const waiting = async (items: Approval[]) => {
 
 test("shows who works now, in which workspace, and approves the request that waits", async () => {
   render(<Panel />);
-  expect(await screen.findByRole("heading", { name: "3 agents running" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "4 agents running" })).toBeVisible();
   expect(await screen.findByText("Acme")).toBeVisible();
   expect(screen.getByText("Cursor")).toBeVisible();
   expect(screen.queryByText("Gemini CLI")).toBeNull(); // not running
@@ -124,7 +125,7 @@ test("signed out, it leads to the window, and follows a sign-in", async () => {
   expect(calls).toEqual([["plugin:panel|open_window", { page: "home" }]]);
   session = { signed_in: true, server: "https://locksmith.example.com", workspace: "org_acme" };
   await tell("live", []);
-  expect(await screen.findByRole("heading", { name: "3 agents running" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "4 agents running" })).toBeVisible();
   session = { signed_in: false, server: null, workspace: null };
   await tell("signed-out");
   expect(await button("Sign in")).toBeVisible();

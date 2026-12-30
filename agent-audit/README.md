@@ -164,6 +164,10 @@ row of the recording (`session`), written when a program of the agent starts to 
 on the server, also when it goes on in another run, and a run in which the user starts a new one is two. When nothing said the
 id, the run stays on its own: it is not put together with another by its time or folder.
 
+Codex and Claude Code also write down when they begin to work on what the user asked and when they are done. That is a row too
+(`turn`), so an agent that thinks or waits for a long command is told apart from one that waits for its user. Of the others
+only their tool calls say that they work.
+
 A tie to a call is never a guess. It is one of these, in this order:
 
 1. **The call's id**, which Codex gives to each program it starts, and OpenCode with our plugin.

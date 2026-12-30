@@ -228,6 +228,13 @@ pub enum Act {
         session: String,
         chars: u64,
     },
+    /// The agent began to work on what the person asked, or is done with it and waits for the person. Only from agents that
+    /// write that down.
+    Turn {
+        agent: String,
+        session: String,
+        open: bool,
+    },
     /// Rows were lost here, because the computer was faster than the recorder.
     Gap {
         lost: u64,

@@ -59,6 +59,10 @@ struct Recording<'a> {
     calls: u64,
     lines: u64,
     ended: bool,
+    /// Whether the agent is still open. None when the recorder is from before it told.
+    open: Option<bool>,
+    /// Whether it works on what the user asked, by what the agent says itself. None when it does not say.
+    working: Option<bool>,
     changed_at: Option<()>,
     cut_at: Option<()>,
     began_at: String,
@@ -126,6 +130,7 @@ struct Known {
     folder: String,
     account: String,
     ended: bool,
+    open: Option<bool>,
     /// What it has of each conversation, and which of them the next lines are of.
     parts: Vec<Part>,
     now: usize,
@@ -144,10 +149,58 @@ struct Part {
     /// What the user asked and which tools the agent called.
     calls: u64,
     deeds: Vec<Deed>,
+    turn: Turn,
     /// In nanoseconds since 1970.
     began: u64,
     last: u64,
     finds: Found,
+}
+
+/// What the agent said of its own work.
+#[derive(Default)]
+struct Turn {
+    /// When it last began or was done, and which of both. Not every agent says so.
+    told: Option<(u64, bool)>,
+    /// The tools it waits for, and those that answered: the agent's hook and its session file both tell, one of them late.
+    waits: HashSet<String>,
+    done: HashSet<String>,
+}
+
+impl Turn {
+    fn follow(&mut self, row: &Value) {
+        let t = row["t"].as_u64().unwrap_or_default();
+        let id = row["id"].as_str().unwrap_or_default();
+        let over = self.told.is_some_and(|(at, open)| !open && t <= at);
+        match row["do"].as_str() {
+            Some("turn") if self.told.is_none_or(|(at, _)| t >= at) => {
+                self.told = Some((t, row["open"] == true));
+                self.forget();
+            }
+            // What it still waited for was given up.
+            Some("prompt") => self.forget(),
+            Some("call") if !over && !id.is_empty() && !self.done.contains(id) => {
+                self.waits.insert(id.to_owned());
+            }
+            Some("answer") => {
+                self.waits.remove(id);
+                self.done.insert(id.to_owned());
+            }
+            _ => {}
+        }
+    }
+
+    fn forget(&mut self) {
+        self.waits.clear();
+        self.done.clear();
+    }
+
+    fn working(&self) -> Option<bool> {
+        if self.waits.is_empty() {
+            self.told.map(|(_, open)| open)
+        } else {
+            Some(true)
+        }
+    }
 }
 
 /// By id. A recording is read once, and then only what was added to it.
@@ -158,6 +211,9 @@ static ALL: Mutex<Option<All>> = Mutex::new(None);
 struct File {
     name: String,
     size: u64,
+    /// Whether the recorder still writes it.
+    #[serde(default)]
+    open: Option<bool>,
 }
 
 impl File {
@@ -270,6 +326,33 @@ pub fn names() -> Result<HashSet<String>> {
     Ok(files_of(answer)?.into_iter().map(|f| f.name).collect())
 }
 
+/// The recordings that are not over, in the words of the list. None when nothing records here.
+pub fn working() -> Result<Option<Vec<Value>>> {
+    let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+    working_at(Path::new(SOCKET), all.get_or_insert_default())
+}
+
+fn working_at(at: &Path, all: &mut All) -> Result<Option<Vec<Value>>> {
+    let Some(files) = files_at(at, all)? else {
+        return Ok(None);
+    };
+    let ids = read_at(at, all, files)?;
+    let known = ids.iter().map(|id| &all[id]);
+    let row = |k: &Known| {
+        let part = k.parts.get(k.now).filter(|_| !k.ended)?;
+        Some(serde_json::json!({
+            "agent": k.agent,
+            "ended": false,
+            "changed_at": null,
+            "cut_at": null,
+            "last_at": stamp(part.last),
+            "open": k.open,
+            "working": part.turn.working(),
+        }))
+    };
+    Ok(Some(known.filter_map(row).collect()))
+}
+
 /// What every recording says of its agent and of secrets, the newest first. None when nothing records here.
 pub fn recorded() -> Result<Option<Vec<Value>>> {
     let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
@@ -330,6 +413,7 @@ fn read_at(at: &Path, all: &mut All, files: Vec<File>) -> Result<Vec<String>> {
         if f.size < known.read {
             *known = Known::default();
         }
+        known.open = f.open;
         if f.size > known.read {
             grown.push((f, std::mem::take(known)));
         }
@@ -597,6 +681,7 @@ impl Known {
         let text = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
         let other = self.other(&row);
         let part = self.part();
+        part.turn.follow(&row);
         match row["do"].as_str() {
             Some("recording") => {
                 (self.agent, self.folder, self.account) =
@@ -726,6 +811,11 @@ impl<'a> Of<'a> {
         let (known, part) = (self.known, self.part);
         let id = part.conversation.as_str();
         let said = !id.is_empty();
+        // The agent of a recording works on one conversation at a time, and is done with those before.
+        let left = !known
+            .parts
+            .get(known.now)
+            .is_some_and(|p| std::ptr::eq(p, part));
         Recording {
             id: self.id,
             name: format!("{}{END}", self.id),
@@ -745,7 +835,9 @@ impl<'a> Of<'a> {
             secret_others: &part.others,
             calls: part.calls,
             lines: known.lines,
-            ended: known.ended,
+            ended: known.ended || left,
+            open: known.open.map(|open| open && !left),
+            working: part.turn.working(),
             changed_at: None,
             cut_at: None,
             began_at: stamp(part.began),
@@ -1049,6 +1141,56 @@ mod tests {
         assert_eq!(b["secret_reads"], json!(["/p/.env"]));
         // What a file held is not what the recorder says.
         assert_eq!(b["ended"], false);
+    }
+
+    #[test]
+    fn an_agent_works_until_it_says_it_is_done_or_its_tools_answered() {
+        let f = Fake::new("works");
+        let mut all = All::new();
+        let mut now = |rows: &[Value]| {
+            f.write(A, rows);
+            let list = f.list(&mut all, json!({}));
+            let here = working_at(&f.at(), &mut all).unwrap().unwrap();
+            assert_eq!(here[0]["working"], list[0]["working"]);
+            list[0]["working"].clone()
+        };
+        let turn = |t: u64, open: bool| json!({ "t": T + t, "do": "turn", "agent": "codex", "session": "a", "open": open });
+        let tool = |t: u64, what: &str, id: &str| json!({ "t": T + t, "do": what, "agent": "codex", "session": "a", "id": id, "tool": "x" });
+        // Only what a tool does is known of it.
+        assert_eq!(now(&[begun("Codex", "/p")]), Value::Null);
+        assert_eq!(now(&[tool(1, "call", "1"), tool(2, "call", "2")]), true);
+        assert_eq!(now(&[tool(3, "answer", "1")]), true);
+        assert_eq!(now(&[tool(4, "answer", "2")]), Value::Null);
+        // The session file tells of the same call later.
+        assert_eq!(now(&[tool(1, "call", "1")]), Value::Null);
+        // One that was refused never answers.
+        assert_eq!(now(&[tool(5, "call", "3")]), true);
+        assert_eq!(
+            now(&[json!({ "t": T + 6, "do": "prompt", "chars": 1 })]),
+            Value::Null
+        );
+        // It says so itself.
+        assert_eq!(now(&[turn(7, true)]), true);
+        assert_eq!(now(&[tool(8, "call", "4"), turn(9, false)]), false);
+        assert_eq!(now(&[tool(8, "call", "4")]), false);
+        assert_eq!(now(&[turn(10, true)]), true);
+    }
+
+    #[test]
+    fn an_agent_that_went_on_to_another_conversation_is_done_with_the_first() {
+        let f = Fake::new("left");
+        let says = |t: u64, id: &str| json!({ "t": T + t, "do": "session", "agent": "codex", "session": id });
+        f.write(A, &[begun("Codex", "/p"), says(1, "a"), says(2, "b")]);
+        let list = f.list(&mut All::new(), json!({}));
+        let of = |id: &str| {
+            list.iter()
+                .find(|r| r["conversation"]["body"] == id)
+                .unwrap()
+        };
+        assert_eq!(
+            (&of("a")["ended"], &of("b")["ended"]),
+            (&json!(true), &json!(false))
+        );
     }
 
     #[test]

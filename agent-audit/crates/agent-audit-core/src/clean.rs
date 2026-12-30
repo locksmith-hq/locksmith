@@ -182,7 +182,9 @@ pub(crate) fn each_text(act: &mut Act, fix: &mut dyn FnMut(&mut String)) {
             fix(id);
             fix(tool);
         }
-        Act::Prompt { agent, session, .. } | Act::Session { agent, session } => {
+        Act::Prompt { agent, session, .. }
+        | Act::Turn { agent, session, .. }
+        | Act::Session { agent, session } => {
             fix(agent);
             fix(session);
         }

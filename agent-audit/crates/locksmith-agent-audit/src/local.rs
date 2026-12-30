@@ -4,7 +4,7 @@
 //! from who asks.
 //!
 //! One line is asked, and the answer ends with the connection:
-//! - `list`: `ok`, then a line for each recording: `{"name":…,"size":…}`
+//! - `list`: `ok`, then a line for each recording: `{"name":…,"size":…,"open":…}`; `open` while it is written
 //! - `read NAME FROM TO`: `ok SIZE`, then those bytes of it
 //! - `sends`: `ok yes` or `ok no`, whether this computer also sends its recordings to a server
 //! - `follow`: `ok`, and the connection stays: a line `written` each time something was added to a recording of this account,
@@ -13,6 +13,7 @@
 //!
 //! Anything else, and a recording of somebody else, is answered `no`.
 use crate::{Fail, safe, send};
+use agent_audit_core::store::in_use;
 use agent_audit_core::{Act, Row};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
@@ -156,7 +157,10 @@ fn answer(mut c: UnixStream, folder: &Path) -> Result<(), Fail> {
                 let name = f.file_name().to_string_lossy().into_owned();
                 if let Some(file) = of(&who, folder, &name) {
                     let size = file.metadata()?.len();
-                    out += &serde_json::json!({ "name": name, "size": size }).to_string();
+                    // One without an end that nobody writes was cut off.
+                    let open = in_use(&f.path());
+                    out += &serde_json::json!({ "name": name, "size": size, "open": open })
+                        .to_string();
                     out.push('\n');
                 }
             }
@@ -307,7 +311,7 @@ pub mod tests {
         let list = ask(&at, "list");
         assert_eq!(
             list,
-            format!("ok\n{{\"name\":\"{mine}\",\"size\":{size}}}\n")
+            format!("ok\n{{\"name\":\"{mine}\",\"open\":false,\"size\":{size}}}\n")
         );
         assert_eq!(
             ask(&at, &format!("read {mine} 0 99999")),

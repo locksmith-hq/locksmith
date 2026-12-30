@@ -879,7 +879,8 @@ test("the state says what is known: changed first, then its end, then how long i
   expect(stateOf(recording({ changed_at: "2026-12-25T08:59:00Z" }), now)).toBe("changed");
   expect(stateOf(recording({ cut_at: "2026-12-25T08:59:00Z" }), now)).toBe("stopped");
   expect(stateOf(recording(), now)).toBe("complete");
-  expect(stateOf(recording({ ended: false }), now)).toBe("recording");
+  expect(stateOf(recording({ ended: false }), Date.parse(recording().last_at) / 1000)).toBe("recording");
+  expect(stateOf(recording({ ended: false }), now)).toBe("idle");
   expect(stateOf(recording({ ended: false }), now + 3600)).toBe("cut");
 });
 

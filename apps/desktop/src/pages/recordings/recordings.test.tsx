@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { FileState } from "./secrets";
 import userEvent from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
@@ -55,7 +55,9 @@ const cut = { ...complete, id: "rec_3", cut_at: "2026-12-26T11:30:00Z" };
 const running = { ...complete, id: "rec_4", ended: false };
 
 let features: string[];
-let recordings: Array<typeof complete & { secret_others?: Others[]; calls?: number }>;
+let recordings: Array<
+  typeof complete & { secret_others?: Others[]; calls?: number; open?: boolean; working?: boolean }
+>;
 /** Each recording's body, split into the pages the server would send; the default is one page. */
 let bodies: Record<string, string[]>;
 let listFails: boolean;
@@ -227,6 +229,32 @@ test("each recording has the project's name, its agent, when it began and how lo
     items.map((_, n) => (n === 3 ? 1 : 0)),
   );
   expect(items[4]).toHaveTextContent("Inactive");
+});
+
+test("time counts only while the agent works, and one that waits says since when", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: Date.parse("2026-12-27T09:05:00Z") });
+  try {
+    const began_at = "2026-12-27T09:00:00Z";
+    const open = { ...running, began_at, open: true };
+    recordings = [
+      // A build that writes nothing for minutes, one that does not say whether it works, and one that is done.
+      { ...open, last_at: "2026-12-27T09:02:00Z", working: true },
+      { ...open, id: "rec_unsaid", last_at: "2026-12-27T09:04:59Z" },
+      { ...open, id: "rec_waits", last_at: "2026-12-27T09:02:00Z", working: false },
+    ];
+    render(<Page go={() => {}} />);
+    const items = await cards();
+    const shows = (...all: string[]) => all.forEach((x, i) => expect(items[i]).toHaveTextContent(x));
+    shows("Codex, 5m", "Codex, 5m", "Codex, 3m ago");
+    shows("Running", "Running", "Idle");
+    act(() => void vi.advanceTimersByTime(7000));
+    shows("Codex, 5m 7s", "Codex, 5m 7s", "Codex, 3m ago");
+    act(() => void vi.advanceTimersByTime(60_000));
+    shows("Codex, 6m 7s", "Codex, 1m ago", "Codex, 4m ago");
+    shows("Running", "Idle", "Idle");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a conversation that was taken up again is one entry, with all its runs", async () => {

@@ -196,6 +196,8 @@ fn routine_reads(rows: &mut dyn Iterator<Item = &Row>) -> Option<String> {
 
 fn words(r: &Row) -> Option<String> {
     Some(match &r.act {
+        Act::Turn { open: true, .. } => "works on  what the user asked".into(),
+        Act::Turn { .. } => "waits     for the user".into(),
         Act::Session { session, .. } => format!("works on  the conversation {session}"),
         Act::Args { args } => format!("ran       {}", short(&args.join(" "))),
         Act::Create { path } => format!("created   {path}"),

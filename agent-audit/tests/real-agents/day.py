@@ -158,6 +158,7 @@ class Work:
             # Where nothing tells of the calls, nothing tells of the conversation.
             if seen.calls or STATES[self.state][1]:
                 self.missing += [f"{j.name}: {w}" for w in wrong]
+            self.missing += [f"{j.name}: {w}" for w in views.turns(j.name, seen)]
             others = [n for n in self.names if n != j.name]
             r["end"], r["recordings"] = j.end, len(shown)
             r["mixed"] = sorted({n for n in others for row in seen.rows if f"/shop-{n}/" in told(row)[1] + "/"})

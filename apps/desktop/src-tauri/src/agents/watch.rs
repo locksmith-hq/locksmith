@@ -38,6 +38,8 @@ pub struct View {
     pub protected: Protected,
     /// The names of the folders it works in now, each once.
     pub folders: Vec<String>,
+    /// How many of it are open: the same agent in three terminals is three.
+    pub open: usize,
     /// Since when it runs; none when it does not. Times are seconds since 1970.
     pub since: Option<u64>,
     /// When it was last seen running, when it does not run now.
@@ -176,6 +178,7 @@ impl Watch {
                 since,
             ),
             folders: memory.folders.clone(),
+            open: f.running.len(),
             since,
             seen: memory.seen.filter(|_| since.is_none()),
             put_back: memory.put_back,
@@ -410,11 +413,11 @@ pub mod tests {
         let runs = [(1, "/code/web", 10), (2, "/x/web", 5), (3, home, 20)];
         let v = watch.look(&[found(CLAUDE, &runs)], 100, start);
         assert_eq!(v[0].folders, ["web", "your home folder"]);
-        assert_eq!(v[0].since, Some(5));
+        assert_eq!((v[0].since, v[0].open), (Some(5), 3));
         watch.look(&[found(CLAUDE, &runs)], 160, start + 2 * CHECK);
         watch.look(&[found(CLAUDE, &[])], 200, start + 4 * CHECK);
         let v = dir.watch().look(&[found(CLAUDE, &[])], 300, start);
-        assert_eq!((v[0].since, v[0].seen), (None, Some(160)));
+        assert_eq!((v[0].since, v[0].seen, v[0].open), (None, Some(160), 0));
         assert_eq!(v[0].folders, ["web", "your home folder"]);
     }
 

@@ -354,6 +354,32 @@ test("sign-out that cannot reach the issuer still ends on the sign-in page, with
   expect(auth.getState()).toEqual({ status: "signed-out" });
 });
 
+test("a token that expires while signing out does not bring up the sign-in page", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    const auth = mk();
+    await roundTrip(auth, "github");
+    await auth.start();
+    const answer = fetchMock.getMockImplementation() as typeof fetch;
+    let marked = () => {};
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/token")) return json({ error: "invalid_grant" }, 400);
+      if (url === "/v1/auth/sign-out") await new Promise<void>((done) => (marked = done));
+      return answer(url, init);
+    });
+    const seen: string[] = [];
+    auth.subscribe((n) => seen.push(n.status));
+    const out = auth.signOut();
+    await vi.advanceTimersByTimeAsync(310_000); // five minutes, and the library looks every five seconds
+    marked();
+    await out;
+    expect(seen).toEqual(["loading"]);
+    expect(nav.at(-1)).toContain("/logout");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("an expired access token is not sent", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   try {

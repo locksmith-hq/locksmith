@@ -257,6 +257,26 @@ test("a session the API could not end is not handed to the issuer's logout", asy
   expect(nav).toHaveLength(1);
 });
 
+test("an API that never answers a sign-out does not hold the user on the loader", async () => {
+  // Every wait ends at once here; the API itself never answers.
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort());
+  try {
+    const silent = (url: RequestInfo | URL, init?: RequestInit) =>
+      init?.signal
+        ? Promise.reject(init.signal.reason)
+        : String(url) === "/v1/me"
+          ? fetchMock(url, init)
+          : new Promise<Response>(() => {});
+    const a = mk({ fetch: silent as typeof fetch, sleep: async () => undefined });
+    await a.start();
+    await a.signOut();
+    expect(a.getState()).toEqual({ status: "signed-out", notice: SIGN_OUT_UNFINISHED });
+    expect(nav).toEqual([]);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
 test("the console knows whether the API keeps its session", () => {
   mk();
   expect(hasCookieSession()).toBe(true);

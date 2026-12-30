@@ -1,21 +1,19 @@
 //! The secrets that agents left in temporary files. The recorder tells which: the name each has in the file it came from,
 //! and the kind of key when its form says so, never a value (`left_secrets` in `agent-audit/crates/agent-audit-core/src/row.rs`).
-//! Nothing is left to do about most of them, so the user can dismiss them. What was dismissed is kept beside the other
-//! small files of this app, as numbers that say nothing.
+//! Nothing is left to do about most of them, so the user can dismiss them. What was dismissed is kept in the
+//! database of the findings, as numbers that say nothing.
 
-use super::local::{self, All, SOCKET, lines_at};
+use super::local::{self, SOCKET, lines_at};
 use crate::error::{Kind, Result, err};
-use crate::findings::kept::Kept;
-use serde::Serialize;
-use serde_json::Value;
+use crate::findings::store::Store;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const DISMISSED: &str = "dismissed.json";
 /// No recording is kept as long, so what was dismissed before is in none.
 const FORGET: u64 = 400 * 24 * 60 * 60 * 1000;
 /// Of one recording.
@@ -155,6 +153,28 @@ fn is_temporary(path: &str) -> bool {
         .any(|t| path.starts_with(t))
 }
 
+/// One secret in one temporary file, as the recorder's index tells it (`temporary` in its `src/asked.rs`). Times are
+/// nanoseconds since 1970.
+#[derive(Deserialize)]
+struct Left {
+    recording: String,
+    /// Empty when the agent did not say.
+    conversation: String,
+    title: Option<String>,
+    agent: String,
+    folder: String,
+    program: String,
+    names: Vec<String>,
+    over: Option<u64>,
+    moved_to: Option<String>,
+    name: String,
+    kind: String,
+    from: String,
+    at: u64,
+    /// Its number in the index, to ask for its story. None when it was read from the recordings.
+    file: Option<i64>,
+}
+
 /// One secret in one temporary file, for the window. Times are milliseconds since 1970.
 #[derive(Serialize)]
 struct Shown<'a> {
@@ -179,30 +199,76 @@ struct Shown<'a> {
     dismissed: bool,
 }
 
-/// A number made from what tells it apart from every other.
-fn key_of(id: &str, f: &File, s: &Secret) -> String {
-    let mut h = Sha256::new();
-    let at = s.at.to_string();
-    for part in [id, &f.names[0], &at, &s.name, &s.kind, &s.from] {
-        h.update((part.len() as u64).to_le_bytes());
-        h.update(part);
+impl Left {
+    fn path(&self) -> &str {
+        self.names.last().map_or("", String::as_str)
     }
-    h.finalize()
-        .iter()
-        .take(12)
-        .fold(String::new(), |mut out, b| {
-            let _ = write!(out, "{b:02x}");
-            out
-        })
+
+    /// A number made from what tells it apart from every other.
+    fn key(&self) -> String {
+        let mut h = Sha256::new();
+        let at = self.at.to_string();
+        let first = self.names.first().map_or("", String::as_str);
+        for part in [
+            &self.recording,
+            first,
+            &at,
+            &self.name,
+            &self.kind,
+            &self.from,
+        ] {
+            h.update((part.len() as u64).to_le_bytes());
+            h.update(part);
+        }
+        h.finalize()
+            .iter()
+            .take(12)
+            .fold(String::new(), |mut out, b| {
+                let _ = write!(out, "{b:02x}");
+                out
+            })
+    }
 }
 
-fn each<'a>(
-    all: &'a All,
-    ids: &'a [String],
-) -> impl Iterator<Item = (&'a str, &'a File, &'a Secret)> {
-    ids.iter().flat_map(|id| {
-        let files = all.get(id).into_iter().flat_map(|k| &k.temporary.files);
-        files.flat_map(move |f| f.secrets.iter().map(move |s| (id.as_str(), f, s)))
+/// All of them, the newest recording first. None when nothing records here.
+fn left_at(at: &Path) -> Result<Option<Vec<Left>>> {
+    if let Some(rows) = local::asked(at, "temporary", &Value::Null)? {
+        let all = rows.into_iter().map(serde_json::from_value);
+        return all
+            .collect::<serde_json::Result<_>>()
+            .map(Some)
+            .map_err(|_| unknown());
+    }
+    local::all_at(at, |all, ids| {
+        let titles = local::titles(all);
+        let of = |id: &String| {
+            let known = &all[id];
+            let mut out = vec![];
+            for f in &known.temporary.files {
+                let conversation = known.conversation(f.part);
+                for s in &f.secrets {
+                    let (over, moved_to) = f.over.clone().unzip();
+                    out.push(Left {
+                        recording: id.clone(),
+                        conversation: conversation.to_owned(),
+                        title: titles.get(conversation).map(|(_, name)| (*name).to_owned()),
+                        agent: known.agent.clone(),
+                        folder: known.folder.clone(),
+                        program: f.program.clone(),
+                        names: f.names.clone(),
+                        over,
+                        moved_to: moved_to.flatten(),
+                        name: s.name.clone(),
+                        kind: s.kind.clone(),
+                        from: s.from.clone(),
+                        at: s.at,
+                        file: None,
+                    });
+                }
+            }
+            out
+        };
+        ids.iter().flat_map(of).collect()
     })
 }
 
@@ -211,50 +277,43 @@ pub fn list(config: &Path) -> Result<Option<Vec<Value>>> {
 }
 
 fn list_at(at: &Path, config: &Path) -> Result<Option<Vec<Value>>> {
-    let dismissed = dismissed(config);
-    local::all_at(at, |all, ids| {
-        let titles = local::titles(all);
-        let mut out: Vec<Shown<'_>> = each(all, ids)
-            .map(|(id, f, s)| {
-                let known = &all[id];
-                let conversation = known.conversation(f.part);
-                let key = key_of(id, f, s);
-                let (state, gone_at, moved_to) = match &f.over {
-                    Some((t, Some(to))) => ("moved", Some(*t), Some(to.as_str())),
-                    Some((t, None)) => ("deleted", Some(*t), None),
-                    // It can go without anybody seeing it, such as when the computer starts again.
-                    None if Path::new(f.path()).symlink_metadata().is_ok() => ("there", None, None),
-                    None => ("deleted", None, None),
-                };
-                Shown {
-                    dismissed: dismissed.value.contains_key(&key),
-                    key,
-                    name: &s.name,
-                    kind: &s.kind,
-                    from: &s.from,
-                    path: f.path(),
-                    at: s.at / 1_000_000,
-                    state,
-                    gone_at: gone_at.map(|t| t / 1_000_000),
-                    moved_to,
-                    program: &f.program,
-                    agent: &known.agent,
-                    folder: &known.folder,
-                    recording: if conversation.is_empty() {
-                        id
-                    } else {
-                        conversation
-                    },
-                    title: titles.get(conversation).map(|(_, name)| *name),
-                }
-            })
-            .collect();
-        out.sort_by_key(|s| std::cmp::Reverse(s.at));
-        out.iter()
-            .map(|s| serde_json::to_value(s).map_err(|_| unknown()))
-            .collect::<Result<Vec<_>>>()
-    })?
-    .transpose()
+    let Some(mut all) = left_at(at)? else {
+        return Ok(None);
+    };
+    all.sort_by_key(|l| std::cmp::Reverse(l.at));
+    let store = Store::at(config);
+    let show = |l: &Left| {
+        let key = l.key();
+        let state = match (&l.over, &l.moved_to) {
+            (Some(_), Some(_)) => "moved",
+            // It can go without anybody seeing it, such as when the computer starts again.
+            (None, _) if Path::new(l.path()).symlink_metadata().is_ok() => "there",
+            _ => "deleted",
+        };
+        let shown = Shown {
+            dismissed: store.is_dismissed(&key),
+            key,
+            name: &l.name,
+            kind: &l.kind,
+            from: &l.from,
+            path: l.path(),
+            at: l.at / 1_000_000,
+            state,
+            gone_at: l.over.map(|t| t / 1_000_000),
+            moved_to: l.moved_to.as_deref(),
+            program: &l.program,
+            agent: &l.agent,
+            folder: &l.folder,
+            recording: if l.conversation.is_empty() {
+                &l.recording
+            } else {
+                &l.conversation
+            },
+            title: l.title.as_deref(),
+        };
+        serde_json::to_value(shown).map_err(|_| unknown())
+    };
+    all.iter().map(show).collect::<Result<_>>().map(Some)
 }
 
 fn unknown() -> crate::error::Error {
@@ -287,14 +346,15 @@ pub fn about(key: &str) -> Result<Value> {
 }
 
 fn about_at(at: &Path, key: &str) -> Result<Value> {
-    let found = local::all_at(at, |all, ids| {
-        let mut all = each(all, ids);
-        all.find(|(id, f, s)| key_of(id, f, s) == key)
-            .map(|(id, f, s)| (id.to_owned(), f.names.clone(), s.at))
-    })?;
-    let (id, names, since) = found.flatten().ok_or_else(unknown)?;
-    let mut reader = Reader::new(names, since);
-    lines_at(at, &id, |line| reader.line(line))?;
+    let all = left_at(at)?.unwrap_or_default();
+    let found = all.into_iter().find(|l| l.key() == key);
+    let found = found.ok_or_else(unknown)?;
+    if let Some(file) = found.file {
+        let told = local::asked(at, "story", &json!({ "file": file }))?;
+        return told.and_then(|mut t| t.pop()).ok_or_else(unknown);
+    }
+    let mut reader = Reader::new(found.names, found.at);
+    lines_at(at, &found.recording, |line| reader.line(line))?;
     serde_json::to_value(reader.about).map_err(|_| unknown())
 }
 
@@ -413,27 +473,14 @@ impl Reader {
     }
 }
 
-fn dismissed(config: &Path) -> Kept<BTreeMap<String, u64>> {
-    Kept::at(config, DISMISSED)
-}
-
 pub fn dismiss(config: &Path, keys: &[String], on: bool) -> Result<()> {
-    // Two at once would each write what the other did not know of.
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(0, |d| d.as_millis() as u64);
-    let mut all = dismissed(config);
-    for key in keys {
-        let good = key.len() == 24 && key.bytes().all(|b| b.is_ascii_hexdigit());
-        if on && good {
-            all.value.insert(key.clone(), now);
-        } else {
-            all.value.remove(key);
-        }
-    }
-    all.value.retain(|_, at| now.saturating_sub(*at) < FORGET);
-    all.save().map_err(|_| {
+    let good = |key: &&str| key.len() == 24 && key.bytes().all(|b| b.is_ascii_hexdigit());
+    let keys: Vec<&str> = keys.iter().map(String::as_str).filter(good).collect();
+    let kept =
+        Store::open(config).and_then(|mut s| s.dismiss(&keys, on, now, now.saturating_sub(FORGET)));
+    kept.map_err(|_| {
         err(
             Kind::Unavailable,
             "This could not be saved on this computer.",
@@ -443,9 +490,8 @@ pub fn dismiss(config: &Path, keys: &[String], on: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::local::tests::{Fake, begun};
+    use super::super::local::tests::{Fake, begun, with_index};
     use super::*;
-    use serde_json::json;
 
     const T: u64 = 1_798_000_000_000_000_000;
     const MS: u64 = T / 1_000_000;
@@ -567,7 +613,8 @@ mod tests {
         let hidden = || -> Vec<bool> { list().iter().map(|s| s["dismissed"] == true).collect() };
         dismiss(&config, &[key.clone(), "../x".into()], true).unwrap();
         assert_eq!(hidden(), [false, false, false, true, false]);
-        let kept = std::fs::read_to_string(config.join(DISMISSED)).unwrap();
+        let kept = std::fs::read(config.join(crate::findings::store::NAME)).unwrap();
+        let kept = String::from_utf8_lossy(&kept);
         assert!(!kept.contains("STRIPE") && !kept.contains("tmp") && !kept.contains(".."));
         dismiss(&config, &[key], false).unwrap();
         assert_eq!(hidden(), [false; 5]);
@@ -614,6 +661,26 @@ mod tests {
             })
         );
         assert_eq!(about_at(&f.at(), "0").unwrap_err().kind, Kind::BadRequest);
+    }
+
+    #[test]
+    fn a_recorder_with_an_index_tells_the_story_and_no_recording_is_read() {
+        let f = Fake::new("temporary-story");
+        let row = concat!(
+            "ok 0\n",
+            r#"{"recording":"1","conversation":"","title":null,"agent":"Codex","folder":"/p","program":"cp","#,
+            r#""names":["/tmp/never-there-6"],"over":null,"moved_to":null,"name":"STRIPE_KEY","kind":"","#,
+            r#""from":"/p/.env","at":1798000000000000000,"file":7}"#,
+            "\n"
+        );
+        let says: &'static [_] = Box::leak(Box::new([
+            ("temporary null", row),
+            (r#"story {"file":7}"#, "ok 0\n{\"size\":41}\n"),
+        ]));
+        let at = with_index(&f, says);
+        let all = list_at(&at, &f.folder).unwrap().unwrap();
+        let about = about_at(&at, all[0]["key"].as_str().unwrap()).unwrap();
+        assert_eq!(about, json!({ "size": 41 }));
     }
 
     #[test]

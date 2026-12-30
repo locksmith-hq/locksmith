@@ -1537,6 +1537,8 @@ impl Sink {
             }
         }
         let open: u64 = self.open.values().map(|o| o.out.size()).sum();
+        #[cfg(unix)]
+        let open = open + crate::index::room(&self.folder);
         let mut room = open + all.iter().map(|f| f.3).sum::<u64>();
         for (recent, _, _, size, path) in all {
             if !recent || !unknown && room > self.keep.megabytes << 20 {
@@ -1637,7 +1639,7 @@ impl Sink {
                 Err(e) => self.failed = Some(e),
             }
             #[cfg(unix)]
-            crate::local::tell(&o.user, crate::local::WRITTEN);
+            crate::index::news(&o.user);
         }
     }
 
@@ -1778,7 +1780,7 @@ impl Sink {
             } else {
                 self.done.push((path, last));
                 #[cfg(unix)]
-                crate::local::tell(&user, crate::local::WRITTEN);
+                crate::index::news(&user);
             }
         }
         self.ending = wait;
@@ -1842,7 +1844,7 @@ impl Sink {
             #[cfg(unix)]
             if o.out.written() > o.heard_of {
                 o.heard_of = o.out.written();
-                crate::local::tell(&o.user, crate::local::WRITTEN);
+                crate::index::news(&o.user);
             }
         }
         self.room()?;
@@ -2179,7 +2181,10 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
     }
     let sending = send::start(folder.clone(), true);
     #[cfg(unix)]
-    crate::local::start(folder.clone());
+    {
+        crate::index::start(folder.clone());
+        crate::local::start(folder.clone());
+    }
     #[cfg(target_os = "macos")]
     {
         crate::leave::start();

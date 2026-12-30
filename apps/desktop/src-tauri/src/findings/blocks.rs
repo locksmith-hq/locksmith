@@ -57,8 +57,8 @@ impl Scan {
             return Now::NotScanned.into();
         }
         // The window is not trusted, so it does not learn whether any other file is there.
-        let seen = self.seen.get(path);
-        if seen.is_none() && !self.history.knows(path) {
+        let seen = self.store.file(path);
+        if seen.is_none() && !self.store.knows(path) {
             return Now::NotScanned.into();
         }
         let open = self.findings.iter().filter(|f| f.path == path);
@@ -68,13 +68,13 @@ impl Scan {
             return State { now, pages };
         }
         // What was resolved before the block says nothing about it.
-        let resolved = self.history.resolved_since(path, blocked);
+        let resolved = self.store.resolved_since(path, blocked);
         if let Some((_, last)) = resolved.first() {
             let now = match last.how {
                 How::Moved => Now::Moved,
                 How::Removed => Now::Removed,
             };
-            let page = |(e, _): &(&Entry, _)| e.page;
+            let page = |(e, _): &(Entry, _)| e.page;
             let pages = resolved.iter().map(page).collect();
             return State { now, pages };
         }

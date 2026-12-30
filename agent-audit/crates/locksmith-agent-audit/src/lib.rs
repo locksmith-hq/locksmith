@@ -7,8 +7,12 @@
 //! - `show`, `why`, `look` and `check` read a recording.
 //!
 //! Recording needs administrator rights: without them an agent could stop the recorder or change what it wrote.
+#[cfg(unix)]
+mod asked;
 pub mod beside;
 pub mod hook;
+#[cfg(unix)]
+mod index;
 #[cfg(any(test, target_os = "macos"))]
 mod leave;
 #[cfg(any(test, target_os = "macos"))]

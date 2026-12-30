@@ -58,6 +58,10 @@ export interface Command {
   startedAs?: string;
   /** It was not started by the agent: it opened this file, which the agent wrote. */
   through?: string;
+  /** Its name, when it began before what is loaded and its command line is not known. */
+  program?: string;
+  /** The agent did not start it, as the recorder says, also when the line that names it (`through`) is not loaded. */
+  linked?: boolean;
   /** It is the Locksmith app itself, by its signature: what it reads is not reported as read secrets. */
   ours?: boolean;
   /** The tool the agent called for it, when its hooks said so. */
@@ -755,13 +759,18 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
       text,
       deeds: [],
       routine: 0,
+      ...(r.linked === true && { linked: true }),
       ...more,
     };
     story.commands.push(command);
     at.set(r.pid, { command, inherited: false });
     return command;
   };
-  const of = (r: Row) => at.get(r.pid)?.command ?? begin(r, since > 0 ? EARLIER : `Process ${r.pid}`);
+  const of = (r: Row) =>
+    at.get(r.pid)?.command ??
+    (since > 0
+      ? begin(r, EARLIER, str(r.program) ? { program: calledBy(str(r.program)) } : {})
+      : begin(r, `Process ${r.pid}`));
   const add = (c: Command, t: number, d: Said) => {
     // Opening, saving and what was in it are one thing to a reader, and so is doing the same again.
     // What a program does during another call is another thing.

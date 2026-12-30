@@ -7,7 +7,7 @@ Two rules hold everywhere:
 
 - **Nothing secret is stored on the computer** but the sign-in, in the OS keystore (`src-tauri/src/session.rs`). No
   secret value is ever shown or kept. `findings` reads a key left in a file only to seal it for the workspace, or to take it out;
-  of a finding it keeps the file, the type, the name and the times (`findings.json` in the config folder). The page of a
+  of a finding it keeps the file, the type, the name and the times (`findings.sqlite` in the config folder). The page of a
   finding shows the lines around the key; `findings/around.rs` masks every secret on them before they reach the window.
 - **The window is not trusted.** It has no token. It asks Rust for one of a few commands, and
   `src-tauri/src/api.rs` lists the API paths it may use. It cannot approve a request: approving asks the user through the
@@ -54,9 +54,11 @@ plan. The window asks the Rust part `src-tauri/src/recordings`. **A recording th
 every plan**, and only one that is not is read at the server:
 
 - `recordings/local.rs` reads from the recorder, over a socket that hands each user only their own
-  (`agent-audit/crates/locksmith-agent-audit/src/local.rs`). It answers as the server would, search and filters included,
-  and takes the names from a recording with `agent-audit/crates/agent-audit-core/src/names.rs`. On Free that is all, and
-  nothing leaves the computer.
+  (`agent-audit/crates/locksmith-agent-audit/src/local.rs`). The recorder keeps a SQLite index of its recordings and answers
+  from that as the server would, search and filters included (`asked.rs` there); only the lines of an opened recording come
+  from the recording itself. A recorder from before the index only hands out recordings: then this part reads all of them
+  and takes the names with `agent-audit/crates/agent-audit-core/src/names.rs`. On Free that is all, and nothing leaves the
+  computer.
 - `recordings/both.rs`, on plans whose server keeps recordings (`security_watch`), adds those that only the server still has:
   the recorder keeps them for a month. What is here shows at once. The server is asked for its list beside that, at most
   once a minute and never because an agent did something. One that was changed on the computer after it was written is read
@@ -86,8 +88,16 @@ signs in with its own file, such as `aws`, and the text beside such a zero says 
 writes a `left_secrets` row with the name each secret has in the file it came from, or its type when its format says so,
 before the file is deleted; a recording from an older recorder has none, so there the secret has no name. Each has a page
 (`findings/temporary-<key>`) with all that was recorded of the file: its text without the secrets, its size, and who
-created, read and deleted it. The key is a hash, so it stays the same when the app starts again. What the user dismissed is
-in `dismissed.json` in the config folder: these keys and times only.
+created, read and deleted it, which the recorder tells from its index. The key is a hash, so it stays the same when the app starts again. What the user dismissed is
+in `findings.sqlite`: these keys and times only.
+
+**What the scan found is in a database of the app** (`findings.sqlite` in the config folder, `findings/store.rs`): the open and
+the resolved findings, the files that were looked at with the time each was changed, and the folders the user added. So the
+list is there at once after a start: only the files that had a key or changed since are read, and the whole scan comes after 12 hours, with
+a new build of the app, or when the user asks. It has no key, no part or hash of one, and not where one stands. It is apart from the
+recorder's `index.sqlite`, which is the administrator's, is made again from the recordings, and is there only while recording is on.
+
+It also has which recordings the user has looked at (`looked`), for the number in the sidebar.
 
 **The page is a table, and each recording opens on a page of its own** (`Page` and `Item`). The table
 (`recordings-table.tsx`) is the console's too, which adds the machine and the user and lists only recordings in which

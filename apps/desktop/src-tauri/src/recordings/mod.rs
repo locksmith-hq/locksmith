@@ -19,10 +19,12 @@ mod temporary;
 
 use crate::api;
 use crate::error::{Kind, Result, err};
+use crate::findings::store::Store;
 use crate::session::Session;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Emitter, Runtime, State};
 
@@ -31,11 +33,14 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             recordings_list,
             recording_page,
+            recording_about,
             recorded_here,
             working_here,
             temporary_here,
             temporary_file,
             temporary_dismiss,
+            recordings_looked,
+            recordings_look,
             here::recorder_here,
             here::recorder_here_on,
             here::recorder_here_off,
@@ -47,7 +52,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 }
 
 /// What the user looks for among the recordings, in the server's words. A field left out is not asked about.
-#[derive(Default, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Looking {
     /// Words in the name of a site, a changed file, a command or the project.
@@ -219,6 +224,28 @@ async fn temporary_dismiss(keys: Vec<String>, on: bool) -> Result<()> {
     crate::blocking(move || temporary::dismiss(&ls_core::config_dir(), &keys, on)).await
 }
 
+/// The marks of the recordings that the user has looked at, as [`recordings_look`] was given them.
+#[tauri::command]
+async fn recordings_looked() -> Result<Vec<String>> {
+    crate::blocking(|| Ok(Store::at(&ls_core::config_dir()).looked())).await
+}
+
+#[tauri::command]
+async fn recordings_look(marks: Vec<String>) -> Result<()> {
+    crate::blocking(move || {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |d| d.as_millis() as u64);
+        let kept = Store::open(&ls_core::config_dir()).and_then(|mut s| s.look(&marks, now));
+        kept.map_err(|_| {
+            err(
+                Kind::Unavailable,
+                "This could not be saved on this computer.",
+            )
+        })
+    })
+    .await
+}
+
 /// `GET /v1/recordings/{id}`: one recording's lines, a page at a time from its end back. `before` is the `next` of
 /// the page before; without it, the newest page. `after`: from there on instead, the `end` of what was read before, so that
 /// a recording that goes on is not read again from its beginning.
@@ -248,6 +275,16 @@ async fn recording_page(
         Ok(with_end(page, after))
     })
     .await
+}
+
+/// The page of a recording on this computer that last tells of this secret. None when it is not here or does not say.
+#[tauri::command]
+async fn recording_about(
+    id: String,
+    conversation: Option<String>,
+    secret: local::Secret,
+) -> Result<Option<Value>> {
+    crate::blocking(move || local::about(&id, conversation.as_deref(), &secret)).await
 }
 
 /// The server's page, with how many lines of the recording come before what follows it.

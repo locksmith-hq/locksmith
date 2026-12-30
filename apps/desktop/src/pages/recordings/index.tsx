@@ -3,7 +3,7 @@
 // The window may not ask the API for the recordings paths, so the `recordings` Rust part asks for it with the user's
 // sign-in and hands the JSON here (`src-tauri/src/recordings`).
 // Secret values never arrive: the recorder removes them before a line is written, and this page shows only what it kept.
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { unwrap, type components } from "@locksmith/sdk";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
 import {
@@ -80,7 +80,7 @@ import {
   type Part,
   type Read,
 } from "./recordings-conversations";
-import { placesOf, type Deed, type Lines } from "./recordings-model";
+import { placesOf, withOlder, type Deed, type Lines } from "./recordings-model";
 import {
   ACTIONS as DONE,
   WHEN,
@@ -103,7 +103,7 @@ import {
 } from "./recordings-table";
 import { filesChanged, filesRead, folderOf, type Step } from "./recordings-steps";
 import { SECRETS, isAmong, isIdle } from "./recordings-state";
-import { Secrets, happenedIn } from "./secrets";
+import { Secrets, happenedIn, type Happened } from "./secrets";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
 
 /** What was recorded of an agent on this computer. Times are milliseconds since 1970. */
@@ -188,6 +188,28 @@ async function allRuns(r: Talk): Promise<Recording[]> {
 }
 /** One page of a recording's lines, as `GET /v1/recordings/{id}` returns it: the newest, or what came before one. */
 const recordingPage = (id: string, before?: number) => call<Lines>("plugin:recordings|recording_page", { id, before });
+/** The page that last tells of this secret. None when the recording is not on this computer. */
+const pageAbout = ({ id, conversation }: Recording, { kind, by, what }: Happened) =>
+  call<Lines | null>("plugin:recordings|recording_about", {
+    id,
+    conversation: conversation?.body,
+    secret: { kind, by, what },
+  });
+/** The same with what did it, from the newest of these runs that tells of it. */
+async function lastTime(h: Happened, runs: Recording[]): Promise<Happened | undefined> {
+  let told: Happened | undefined;
+  for (const run of runs) {
+    const page = await pageAbout(run, h);
+    if (!page) continue;
+    const { steps } = toldOf([withOlder(undefined, page)], [run]);
+    const same = happenedIn({}, steps, run.secret_others).filter((x) => x.kind === h.kind && x.what === h.what);
+    // The summary does not say of what was sent whether another program sent it, so that is told here.
+    const it = same.find((x) => x.by === h.by) ?? (h.kind === "sent" ? same[0] : undefined);
+    told = { ...h, ...(it?.by && { by: it.by }), tries: it?.tries ?? [] };
+    if (told.tries.length) break;
+  }
+  return told;
+}
 /** What was written after a page, or the newest page. */
 const newerPage = (id: string, after?: number) => call<Lines>("plugin:recordings|recording_page", { id, after });
 
@@ -530,10 +552,10 @@ function openedBefore(): Map<string, Opened> {
 }
 /** More lines than this since then are read faster from the end back, as for one that was never opened. */
 const MISSED = 5000;
-function stillGood(had: Opened | undefined, listed: Talk): Opened | undefined {
+function stillGood(had: Opened | undefined, listed: Talk, long = false): Opened | undefined {
   const lines = (runs: Recording[]) => new Map(runs.map((r) => [partOf(r), r.lines]));
   const were = lines(had?.runs ?? []);
-  const missed = listed.runs.some((r) => r.lines - (were.get(partOf(r)) ?? r.lines) > MISSED);
+  const missed = !long && listed.runs.some((r) => r.lines - (were.get(partOf(r)) ?? r.lines) > MISSED);
   // It was read on this computer, and is the server's now, or the other way around: it was changed here, or is gone here.
   const ids = new Map(had?.runs.map((r) => [r.name, r.id]));
   const elsewhere = listed.runs.some((r) => (ids.get(r.name) ?? r.id) !== r.id);
@@ -628,7 +650,8 @@ function Detail({
     turn.current = turn.current.then(async () => {
       if (!latest.current || !here.current) return;
       // The user was elsewhere for long: what is shown stays until its newest page is there.
-      if (!stillGood(latest.current, listed)) return load(undefined, true);
+      // Not when older actions were asked for: a busy agent would send that back to the end again and again.
+      if (!stillGood(latest.current, listed, latest.current.asked)) return load(undefined, true);
       // One that cannot be read now is tried with the next news.
       const next = await readNew(latest.current, listed.runs, newerPage).catch(() => undefined);
       if (next && here.current) show({ ...next, asked: latest.current.asked });
@@ -677,9 +700,15 @@ function Detail({
     () => recording.files_read ?? (older ? undefined : filesRead(steps)),
     [older, recording, steps],
   );
+  const find = useCallback(async (did: Happened[]) => {
+    const all = await Promise.all(did.map((h) => lastTime(h, latest.current!.runs)));
+    return all.some(Boolean) ? all.filter((h) => !!h) : undefined;
+  }, []);
+  // Another one with every page: one that comes before `loading` was drawn changes nothing else, and who waits for more
+  // would wait forever.
   const further = useMemo(
-    () => (older ? { loading, failed: !!failed, load: () => void (busy.current || load()) } : undefined),
-    [older, loading, failed, load],
+    () => (older ? { loading, failed: !!failed, load: () => void (busy.current || load()), find } : undefined),
+    [older, loading, failed, load, find, got],
   );
   const short = useCallback((text: string) => home(folder ? text.replaceAll(folder, "") : text), [folder]);
   const drawn = moments.slice(0, most);
@@ -803,6 +832,7 @@ export function OfAgent({ agent, go }: { agent: { name: string; since?: number |
   );
 }
 
+/** Where an older app kept the marks. */
 const SEEN = "locksmith.recordings.seen";
 const SAW = "locksmith-recordings-seen";
 const othersOf = (r: Talk) => (r.secret_others ?? []).reduce((n, o) => n + o.reads.length + o.tries.length, 0);
@@ -812,7 +842,6 @@ const wrong = (r: Talk) =>
   r.changed_at || r.secret_reads.length || r.secret_tries.length || othersOf(r)
     ? `${r.key} ${r.changed_at ? 1 : 0} ${r.secret_reads.length} ${r.secret_tries.length}${othersOf(r) ? ` ${othersOf(r)}` : ""}`
     : "";
-const seen = () => localStorage.getItem(SEEN) ?? "[]";
 /** Whatever is stored there, never an error. */
 function seenIn(text: string): string[] {
   try {
@@ -822,17 +851,22 @@ function seenIn(text: string): string[] {
     return [];
   }
 }
-function see(r: Talk) {
-  const [mark, had] = [wrong(r), seenIn(seen())];
-  if (!mark || had.includes(mark)) return;
-  // The list has at most a few hundred recordings, so older marks are of no use.
-  localStorage.setItem(SEEN, JSON.stringify([mark, ...had].slice(0, 500)));
-  window.dispatchEvent(new Event(SAW));
+const look = (marks: string[]) => call<void>("plugin:recordings|recordings_look", { marks });
+/** What the user has looked at, from the app's database. What an older app kept in the window goes there first. */
+async function seen(): Promise<string[]> {
+  const old = localStorage.getItem(SEEN);
+  if (old !== null) {
+    await look(seenIn(old));
+    localStorage.removeItem(SEEN);
+  }
+  return (await call<string[] | null>("plugin:recordings|recordings_looked")) ?? [];
 }
-function onSeen(tell: () => void) {
-  window.addEventListener(SAW, tell);
-  return () => window.removeEventListener(SAW, tell);
-}
+/** When it cannot be saved, the recording only stays new. */
+const see = (mark: string) =>
+  look([mark]).then(
+    () => window.dispatchEvent(new Event(SAW)),
+    () => {},
+  );
 
 /** What happened to secrets is the Secrets filter, so it is not among the actions too. */
 const DID = Object.entries(DONE).flatMap(([did, label]) => (did === "secret" || did === "sent" ? [] : [label]));
@@ -1154,9 +1188,10 @@ export function Item({ item, go }: { item: string; go: (page: string) => void })
   useEffect(() => {
     if (look && more) void loadMore();
   }, [look, more, loadMore]);
+  const mark = open && wrong(open);
   useEffect(() => {
-    if (open) see(open);
-  }, [open]);
+    if (mark) void see(mark);
+  }, [mark]);
   const name = open ? calledOf(open) : "Recording";
   return (
     // A line that crosses a very wide window is hard to follow.
@@ -1235,8 +1270,13 @@ export function Item({ item, go }: { item: string; go: (page: string) => void })
 export function useCount(): number | undefined {
   const { data, again } = useRead(newestRecordings, NEWS);
   usePlan(again);
-  const had = seenIn(useSyncExternalStore(onSeen, seen));
-  return (data && conversationsOf(data).filter((r) => wrong(r) && !had.includes(wrong(r))).length) || undefined;
+  const { data: had, again: look } = useRead(seen, []);
+  useEffect(() => {
+    window.addEventListener(SAW, look);
+    return () => window.removeEventListener(SAW, look);
+  }, [look]);
+  const fresh = data && had && conversationsOf(data).filter((r) => wrong(r) && !had.includes(wrong(r)));
+  return fresh?.length || undefined;
 }
 
 /** On top of every page but the list of recordings, which says it itself. */

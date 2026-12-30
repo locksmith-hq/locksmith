@@ -20,6 +20,8 @@ zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# The index that the app asks. SQLite comes with it, because macOS 14 and 15 have one that is too old for this crate.
+rusqlite = { version = "0.42", default-features = false, features = ["bundled", "cache", "fallible_uint", "functions"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 aya = { version = "0.14", default-features = false }

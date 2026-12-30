@@ -74,6 +74,10 @@ let recordings: Array<
 let bodies: Record<string, string[]>;
 let listFails: boolean;
 let olderFails: boolean;
+/** What the computer knows of a secret, by recording. */
+let about: (id: string, secret: object) => unknown;
+/** From where older pages were asked for. */
+let readBack: number[];
 let here: Here | null;
 /** How the files an agent was blocked from are now, by path. */
 let states: Record<string, FileState>;
@@ -92,6 +96,9 @@ let plans: number;
 /** After which recordings older ones were asked for. */
 let asked: string[];
 /** What was searched for, in order, and what the server answers to a search. */
+/** What the app keeps of the recordings that were looked at. */
+let marks: string[];
+let marksFail: boolean;
 let looked: Record<string, string>[];
 let found: Array<typeof complete & { matches?: { kind: string; body: string; times: number }[] }> | undefined;
 
@@ -101,6 +108,8 @@ beforeEach(() => {
   bodies = {};
   listFails = false;
   olderFails = false;
+  about = () => null;
+  readBack = [];
   here = null;
   states = {};
   findings = undefined;
@@ -115,6 +124,8 @@ beforeEach(() => {
   looked = [];
   found = undefined;
   localStorage.clear();
+  marks = [];
+  marksFail = false;
   mockApp((command: string, args?: unknown) => {
     if (command === "plugin:recordings|recordings_list") {
       if (listFails) throw new Error("the recorder is unreachable");
@@ -133,11 +144,21 @@ beforeEach(() => {
       return recordings.slice(from, from + 200);
     }
     if (command === "plugin:recordings|recorder_here") return here;
+    if (command === "plugin:recordings|recordings_looked") return marks;
+    if (command === "plugin:recordings|recordings_look") {
+      if (marksFail) throw new Error("the disk is full");
+      marks = [...(args as { marks: string[] }).marks, ...marks];
+      return null;
+    }
     if (command === "plugin:findings|found") return findings;
     if (command === "plugin:findings|states")
       return (args as { of: { what: string; at: number }[] }).of.map(
         (f) => states[`${f.what} ${f.at}`] ?? states[f.what] ?? null,
       );
+    if (command === "plugin:recordings|recording_about") {
+      const { id, secret } = args as { id: string; secret: object };
+      return about(id, secret);
+    }
     if (command === "plugin:recordings|recording_page") {
       const { id, before, after } = args as { id: string; before?: number; after?: number };
       if (after !== undefined) {
@@ -145,6 +166,7 @@ beforeEach(() => {
         if (pageFails) throw new Error("the recorder is busy");
         return since[id];
       }
+      if (before) readBack.push(before);
       if (pageFails && before) throw new Error("the server is busy");
       const pages = bodies[id] ?? [body];
       // From the end back, and with the newest page how the recording began.
@@ -1603,6 +1625,7 @@ test("the sidebar number counts what needs a look, until it was opened", async (
   localStorage.setItem("locksmith.recordings.seen", "not json");
   const { result } = renderHook(() => useCount());
   await waitFor(() => expect(result.current).toBe(3));
+  expect(localStorage.getItem("locksmith.recordings.seen")).toBeNull();
   const { unmount } = render(<Window />);
   await cards();
   expect(result.current).toBe(3);
@@ -1613,6 +1636,26 @@ test("the sidebar number counts what needs a look, until it was opened", async (
   recordings = recordings.map((r) => (r.id === "rec_r" ? { ...r, secret_reads: ["/p/.env", "/p/key.pem"] } : r));
   window.dispatchEvent(new Event("focus"));
   await waitFor(() => expect(result.current).toBe(3));
+});
+
+test("what was looked at before the app had a database stays looked at", async () => {
+  recordings = [changed, { ...complete, id: "rec_r", secret_reads: ["/p/.env"] }];
+  const { unmount } = render(<Window />);
+  await openRow(1);
+  await waitFor(() => expect(marks).toHaveLength(1));
+  unmount();
+  localStorage.setItem("locksmith.recordings.seen", JSON.stringify(marks));
+  marks = [];
+  marksFail = true;
+  const { result } = renderHook(() => useCount());
+  await new Promise((r) => setTimeout(r, 10));
+  // They stay where they are until they are saved.
+  expect(localStorage.getItem("locksmith.recordings.seen")).not.toBeNull();
+  marksFail = false;
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => expect(result.current).toBe(1));
+  expect(marks).toHaveLength(1);
+  expect(localStorage.getItem("locksmith.recordings.seen")).toBeNull();
 });
 
 test("the sidebar shows no number when nothing was changed", async () => {
@@ -1812,4 +1855,94 @@ test("a secret read from a temporary file is told, also when the file is gone, a
   expect(rows.getByRole("button", { name: /k3Jx81/ })).toHaveTextContent("tmp.k3Jx81/tmpDeleted");
   expect(rows.getByRole("button", { name: /tmp\.b/ })).toHaveTextContent(/^tmp\.b\/tmp$/);
   expect(box.queryByRole("button", { name: /finding|Fix/ })).toBeNull();
+});
+
+test("on this computer the details of a secret are found at once, without reading back to them", async () => {
+  recordings = [{ ...complete, id: "rec_p", secret_reads: ["/p/.env", "/p/lost"] }];
+  bodies = { rec_p: [step(1, "one"), step(2, "two"), step(3, "three", long)] };
+  const read = { t: 2.1e9, pid: 2, do: "secret_read", path: "/p/.env", program: "node" };
+  const asked: object[] = [];
+  let answers = 0;
+  about = (_, secret) => {
+    asked.push(secret);
+    if (++answers === 1) throw new Error("the recorder is busy");
+    return { body: `${step(2, "node read.js")}\n${JSON.stringify(read)}\n`, next: 1, end: 9, start: { body: begin } };
+  };
+  await show();
+  const box = within(await screen.findByRole("region", { name: "Secrets" }));
+  await userEvent.click(box.getByRole("button", { name: /^2 .*read/i }));
+  await userEvent.click(box.getByRole("button", { name: /^\.env/ }));
+  await userEvent.click(await box.findByRole("button", { name: "Try again" }));
+  const commands = await box.findByRole("list", { name: "Commands" });
+  expect(commands).toHaveTextContent("node read.js");
+  expect(asked[1]).toEqual({ kind: "read", what: "/p/.env" });
+  // The page that was found does not tell of this one, and it does not go on looking.
+  await userEvent.click(box.getByRole("button", { name: /^lost/ }));
+  expect(await box.findByText("The recording does not say which command it was.")).toBeInTheDocument();
+  expect(readBack).toEqual([]);
+});
+
+test("older actions that were asked for stay, however much a busy agent adds", async () => {
+  features = [];
+  recordings = [{ ...running, id: "rec_p", lines: 3 }];
+  bodies = { rec_p: [step(1, "one"), step(2, "two", long)] };
+  await show();
+  await screen.findByRole("button", { name: "Ran two" });
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await screen.findByRole("button", { name: "Ran one and two" });
+  recordings = [{ ...running, id: "rec_p", lines: 9000, last_at: "2026-12-26T10:36:00Z" }];
+  since = { rec_p: { body: `${step(3, "three")}\n`, next: null, end: 160 } };
+  await tell("live", ["recordings"]);
+  expect(await screen.findByRole("button", { name: "Ran 3 commands" })).toBeInTheDocument();
+  expect(readOn).toEqual([["rec_p", 100]]);
+});
+
+test("a program that the page does not name is never told as the agent, nor the agent as that program", async () => {
+  const file = "/p/.env";
+  recordings = [
+    {
+      ...complete,
+      id: "rec_p",
+      secret_reads: [file],
+      secret_others: [{ by: "Shop", reads: [file], tries: [], blocks: [] }],
+    },
+  ];
+  bodies = { rec_p: [step(1, "one"), step(9, "nine", long)] };
+  // `picked_up`, which names Shop, came before this page.
+  about = () => ({
+    body: `${jsonl([
+      { t: 2e9, pid: 1, do: "start", child: 5 },
+      { t: 2e9, pid: 5, do: "args", args: ["cat", file] },
+      { t: 2e9, pid: 5, do: "secret_read", path: file, program: "cat" },
+      { t: 3e9, pid: 9, do: "secret_read", linked: true, path: file, program: "shop-desktop" },
+    ])}\n`,
+    next: 1,
+    end: 9,
+    start: { body: begin },
+  });
+  await show();
+  const box = within(await screen.findByRole("region", { name: "Secrets" }));
+  await userEvent.click(box.getByRole("button", { name: /^1 secret read(?! by)/ }));
+  const mine = await box.findByRole("list", { name: "Commands" });
+  expect(within(mine).getAllByRole("listitem")).toHaveLength(1);
+  expect(mine).toHaveTextContent("cat /p/.env");
+  await userEvent.click(box.getByRole("button", { name: /^1 secret read by Shop/ }));
+  await waitFor(() => expect(box.getAllByRole("list", { name: "Commands" })).toHaveLength(2));
+  const shops = box.getAllByRole("list", { name: "Commands" }).find((l) => l !== mine)!;
+  expect(within(shops).getAllByRole("listitem")).toHaveLength(1);
+  expect(shops).not.toHaveTextContent("cat");
+  expect(readBack).toEqual([]);
+});
+
+test("a program that began before the page goes by its name, and is no command to copy", async () => {
+  recordings = [{ ...complete, id: "rec_p", secret_reads: ["/p/.env"] }];
+  bodies = { rec_p: [step(1, "one"), step(9, "nine", long)] };
+  const read = { t: 3e9, pid: 7, do: "secret_read", path: "/p/.env", program: "node" };
+  about = () => ({ body: `${step(2, "two")}\n${JSON.stringify(read)}\n`, next: 1, end: 9, start: { body: begin } });
+  await show();
+  const box = within(await screen.findByRole("region", { name: "Secrets" }));
+  await userEvent.click(box.getByRole("button", { name: /^1 secret read/ }));
+  const list = await box.findByRole("list", { name: "Commands" });
+  expect(list).toHaveTextContent(/^node, started earlier/);
+  expect(within(list).queryByRole("button", { name: /Copy command/ })).not.toBeInTheDocument();
 });

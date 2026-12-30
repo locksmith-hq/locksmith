@@ -33,18 +33,24 @@ pub fn found(lines: &str) -> Found {
         let Ok(row) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        for (kind, name) in names(&row) {
-            let name: String = name
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(MOST_CHARS)
-                .collect();
-            if kind == FAILED || !name.is_empty() {
-                *all.entry((kind, name)).or_default() += 1;
-            }
+        for name in names_of(&row) {
+            *all.entry(name).or_default() += 1;
         }
     }
     all
+}
+
+/// The same of one line.
+pub fn names_of(row: &Value) -> Vec<(&'static str, String)> {
+    let short = |(kind, name): (&'static str, String)| {
+        let name: String = name
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MOST_CHARS)
+            .collect();
+        (kind == FAILED || !name.is_empty()).then_some((kind, name))
+    };
+    names(row).into_iter().filter_map(short).collect()
 }
 
 fn names(row: &Value) -> Vec<(&'static str, String)> {

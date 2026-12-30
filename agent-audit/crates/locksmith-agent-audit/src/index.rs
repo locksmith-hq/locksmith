@@ -210,7 +210,8 @@ impl Index {
     }
 
     fn at(folder: &Path) -> Result<Self, Fail> {
-        let path = folder.join(NAME);
+        // Below, no link is followed in the whole path, and `/var` is one on macOS.
+        let path = folder.canonicalize()?.join(NAME);
         if std::fs::symlink_metadata(&path).is_err() {
             // Only an administrator reads it. SQLite gives its other files the same rights.
             agent_audit_core::store::create_private(&path)?;
@@ -740,6 +741,24 @@ fn runs_commands(tool: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_may_be_behind_a_link_and_the_index_may_not() {
+        let d = tempfile::tempdir().unwrap();
+        let (folder, link) = (d.path().join("kept"), d.path().join("link"));
+        std::fs::create_dir(&folder).unwrap();
+        std::os::unix::fs::symlink(&folder, &link).unwrap();
+        drop(Index::open(&link).unwrap());
+        assert!(reader(&link).is_ok());
+        // What a link of that name points to stays as it is, and the link goes.
+        let theirs = d.path().join("theirs");
+        std::fs::write(&theirs, "x").unwrap();
+        remove(&folder);
+        std::os::unix::fs::symlink(&theirs, folder.join(NAME)).unwrap();
+        drop(Index::open(&folder).unwrap());
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "x");
+        assert!(folder.join(NAME).symlink_metadata().unwrap().is_file());
+    }
 
     #[test]
     fn who_follows_hears_once_it_is_in_the_index_and_a_broken_index_is_made_again() {

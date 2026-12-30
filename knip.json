@@ -121,7 +121,7 @@
     }
   },
   "ignoreIssues": {
-    "apps/desktop/src/pages/recordings/recordings-{conversations,model}.ts": [
+    "apps/desktop/src/pages/recordings/recordings-{conversations,model,table}.{ts,tsx}": [
       "exports",
       "types"
     ],

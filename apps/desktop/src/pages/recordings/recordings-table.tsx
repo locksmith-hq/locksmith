@@ -34,12 +34,12 @@ export interface Listed extends Part {
   working?: boolean | null;
 }
 
-const agentOf = (r: Pick<Listed, "agent">) => plain(r.agent) || "Unknown agent";
+export const agentOf = (r: Pick<Listed, "agent">) => plain(r.agent) || "Unknown agent";
 /** As the agent calls the conversation, or else its project, or else the agent. */
 export const calledOf = (r: Pick<Listed, "agent" | "folder" | "title">) => titleOf(r) || agentOf(r);
 
 /** A length for a table: 45s, 12m, 2h 5m. */
-function brief(s: number): string {
+export function brief(s: number): string {
   if (s < 60) return `${Math.max(1, Math.round(s))}s`;
   const m = Math.round(s / 60);
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`;

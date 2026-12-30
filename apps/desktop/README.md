@@ -87,6 +87,8 @@ the filters and the page of the list as they left them.
 Its Secrets column tells amounts, with the names in the tooltip: files with secrets the agent read, how many of them were
 temporary (a secret was copied into one, and it was deleted), files whose secrets were sent out, and what was blocked.
 What an app read that the agent installed is told apart and never in the number.
+Its Activity column counts the commands the agent called a tool for (`Called` in `recordings/local.rs`), not the programs
+that those started: one build starts thousands.
 
 **The timeline** has the newest on top, so a recording is read from its end back. "Load more" goes on to older actions, and
 "Load older recordings" under the table to older recordings. A conversation that was taken up again is one entry. `recordings-moments.ts` puts

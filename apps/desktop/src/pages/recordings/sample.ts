@@ -15,6 +15,7 @@ const base = {
   secret_tries: [],
   secret_blocks: [],
   secret_sent_to: [],
+  commands: 26,
   files: 3,
   files_read: 48,
   sites: 1,

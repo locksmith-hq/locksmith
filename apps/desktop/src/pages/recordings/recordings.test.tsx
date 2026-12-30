@@ -1336,6 +1336,16 @@ test("while older actions are not loaded, the figures are those of the whole rec
   expect(summary).not.toHaveTextContent("command");
 });
 
+test("the commands of the whole recording are told in the list and on its page", async () => {
+  recordings = [Object.assign({ ...complete, files: 87, sites: 4 }, { commands: 1204 })];
+  bodies = { rec_1: [jsonl([JSON.parse(begin)]), jsonl(listed)] };
+  pageFails = true;
+  render(<Window />);
+  expect(cell((await cards())[0]!, "Activity")).toHaveTextContent(/^1,204 commands87 files, 4 sites$/);
+  await openRow(0);
+  expect(await screen.findByRole("group", { name: "Summary" })).toHaveTextContent("1,204 commands");
+});
+
 test("this computer is not among the sites that were reached", async () => {
   recordings = [complete];
   bodies = { rec_1: [jsonl([JSON.parse(begin), ...listed])] };

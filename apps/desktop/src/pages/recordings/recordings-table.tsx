@@ -18,6 +18,8 @@ export interface Listed extends Part {
   agent: string;
   /** The folder the agent was started in; empty when the recorder did not say. */
   folder: string;
+  /** What the agent called a tool for, over all runs. None when nobody said. */
+  commands?: number | null;
   files: number;
   sites: number;
   ended: boolean;
@@ -265,7 +267,14 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
                   <SecretAmounts r={r} />
                 </TableCell>
                 <TableCell className={`text-muted-foreground ${room.activity}`} title={activityOf(r)}>
-                  <span className="whitespace-nowrap">{activityOf(r, true)}</span>
+                  <span className="block whitespace-nowrap">
+                    {activityOf(r.commands ? { commands: r.commands, files: 0, sites: 0 } : r, true)}
+                  </span>
+                  {!!r.commands && r.files + r.sites > 0 && (
+                    <span className="block text-[13px] whitespace-nowrap">
+                      {activityOf({ files: r.files, sites: r.sites }, true)}
+                    </span>
+                  )}
                 </TableCell>
               </TableRow>
             );

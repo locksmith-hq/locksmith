@@ -35,8 +35,9 @@ interface Of {
 }
 
 /** What came of it, in a few words, or in fewer for a column. The number of events says nothing: one build makes thousands. */
-export function activityOf(r: { files: number; sites: number }, short = false): string {
+export function activityOf(r: { files: number; sites: number; commands?: number | null }, short = false): string {
   const parts = [
+    !!r.commands && `${r.commands.toLocaleString()} ${r.commands === 1 ? "command" : "commands"}${short ? "" : " run"}`,
     r.files > 0 && `${r.files.toLocaleString()} ${r.files === 1 ? "file" : "files"}${short ? "" : " changed"}`,
     r.sites > 0 && `${r.sites.toLocaleString()} ${r.sites === 1 ? "site" : "sites"}${short ? "" : " reached"}`,
   ].filter(Boolean);

@@ -76,6 +76,8 @@ test("the list says what came of a recording", () => {
   expect(activityOf({ files: 1200, sites: 2 })).toBe("1,200 files changed, 2 sites reached");
   expect(activityOf({ files: 1200, sites: 2 }, true)).toBe("1,200 files, 2 sites");
   expect(activityOf({ files: 0, sites: 0 })).toBe("No changes");
+  expect(activityOf({ files: 1, sites: 0, commands: 1200 })).toBe("1,200 commands run, 1 file changed");
+  expect(activityOf({ files: 0, sites: 0, commands: 1 }, true)).toBe("1 command");
 });
 
 test("what installed programs read is told apart, and one that read nothing is left out", () => {

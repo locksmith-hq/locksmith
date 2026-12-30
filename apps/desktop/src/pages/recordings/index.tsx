@@ -141,6 +141,7 @@ interface Recording extends Part {
   files: number;
   /** How many it read, but not those of the system and of installed packages. Only this computer says so. */
   files_read?: number;
+  commands?: number | null;
   /** How many sites it reached. */
   sites: number;
   /** Whether its last line arrived; false while the agent still runs or the recorder was stopped. */
@@ -694,7 +695,7 @@ function Detail({
       Show everything
     </Button>
   );
-  const ran = steps.filter((s) => s.kind === "run" && !beside(s)).length;
+  const ran = recording.commands ?? (older ? 0 : steps.filter((s) => s.kind === "run" && !beside(s)).length);
   return (
     <div ref={page}>
       <Appears>
@@ -720,7 +721,7 @@ function Detail({
             role="group"
           >
             {/* Of the whole recording, or nothing: a number that grows as more is loaded says something wrong. */}
-            {!older && ran > 0 && <Fact icon={Terminal}>{plural(ran, "command")}</Fact>}
+            {ran > 0 && <Fact icon={Terminal}>{plural(ran, "command")}</Fact>}
             {reads !== undefined && <Fact icon={FileText}>{plural(reads, "file")} read</Fact>}
             <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>
             <Sites {...places} />

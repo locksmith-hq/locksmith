@@ -78,6 +78,8 @@ struct Recording<'a> {
     cut_at: Option<()>,
     began_at: String,
     last_at: String,
+    /// Commands the agent called a tool for. None when it does not say which tools it calls.
+    commands: Option<usize>,
     files: usize,
     files_read: usize,
     sites: usize,
@@ -181,6 +183,78 @@ struct Part {
     /// The files it changed and read, as numbers made from their names: a long recording has more than [`MOST_NAMES`].
     changed: HashSet<u64>,
     read: HashSet<u64>,
+    called: Called,
+}
+
+/// The tool calls that ran a command, by who told of them: a call that the agent's hook and its session file both tell is
+/// one. As in `changed`, numbers, because a recording that goes on in a new file has some calls again.
+#[derive(Default)]
+struct Called {
+    /// Whether anything told of a call, of any tool.
+    any: bool,
+    hook: HashSet<u64>,
+    log: HashSet<u64>,
+    model: HashSet<u64>,
+}
+
+impl Called {
+    fn follow(&mut self, row: &Value) {
+        self.any = true;
+        if !runs_commands(row["tool"].as_str().unwrap_or_default()) {
+            return;
+        }
+        let id = row["id"].as_str().unwrap_or_default();
+        // Without an id, its moment tells it from the others.
+        let id = if id.is_empty() {
+            row["t"].to_string()
+        } else {
+            id.to_owned()
+        };
+        let of = match row["source"].as_str() {
+            Some("log") => &mut self.log,
+            Some("model") => &mut self.model,
+            _ => &mut self.hook,
+        };
+        of.insert(number(&id));
+    }
+
+    /// The one that knows most, and what went to a model only when there is nothing else (`sources` in the window).
+    fn count(all: &[&Self]) -> Option<usize> {
+        let count = |of: fn(&Self) -> &HashSet<u64>| {
+            all.iter().flat_map(|c| of(c)).collect::<HashSet<_>>().len()
+        };
+        let known = count(|c| &c.hook).max(count(|c| &c.log));
+        all.iter().any(|c| c.any).then(|| {
+            if known > 0 {
+                known
+            } else {
+                count(|c| &c.model)
+            }
+        })
+    }
+}
+
+/// Whether an agent calls its tool that runs a command this: `Bash`, `run_shell_command`, `exec_command`.
+fn runs_commands(tool: &str) -> bool {
+    const TOOLS: [&str; 15] = [
+        "bash",
+        "exec",
+        "execcommand",
+        "executebash",
+        "executecommand",
+        "localshell",
+        "powershell",
+        "runcommand",
+        "runcommands",
+        "runinterminal",
+        "runshellcommand",
+        "runterminalcmd",
+        "runterminalcommand",
+        "shell",
+        "shellcommand",
+    ];
+    let name = tool.replace('_', "").to_ascii_lowercase();
+    TOOLS.contains(&name.as_str())
 }
 
 /// What the agent said of its own work.
@@ -802,7 +876,11 @@ impl Known {
                 let t = row["t"].as_u64().unwrap_or_default();
                 self.titles.insert(text("session"), (t, text("title")));
             }
-            Some("call" | "prompt") => part.calls += 1,
+            Some("call") => {
+                part.calls += 1;
+                part.called.follow(&row);
+            }
+            Some("prompt") => part.calls += 1,
             Some("gap") => part.lost += row["lost"].as_u64().unwrap_or_default(),
             Some("summary") => self.ended = true,
             _ => {}
@@ -851,9 +929,10 @@ impl Part {
     }
 }
 
-/// How many files and which sites a conversation has over all its recordings.
+/// How many commands and files and which sites a conversation has over all its recordings.
 #[derive(Clone)]
 struct Changed<'a> {
+    commands: Option<usize>,
     files: usize,
     read: usize,
     sites: usize,
@@ -875,6 +954,7 @@ impl<'a> Changed<'a> {
         let mut sites: Vec<_> = times.into_iter().collect();
         sites.sort_by(|(a, m), (b, n)| n.cmp(m).then(a.cmp(b)));
         Self {
+            commands: Called::count(&parts.iter().map(|p| &p.called).collect::<Vec<_>>()),
             files: files.len(),
             read: read.len(),
             sites: sites.len(),
@@ -936,6 +1016,7 @@ impl<'a> Of<'a> {
             cut_at: None,
             began_at: stamp(part.began),
             last_at: stamp(part.last),
+            commands: changed.commands,
             files: changed.files,
             files_read: changed.read,
             sites: changed.sites,
@@ -1305,6 +1386,44 @@ mod tests {
         assert_eq!(row["secret_temporary"], json!(["/tmp/a"]));
         assert_eq!(row["secret_sent"], json!(["/p/.env", "/p/key.pem"]));
         assert_eq!(row["secret_sent_to"], json!(["evil.test", "paste.test"]));
+    }
+
+    #[test]
+    fn a_command_counts_once_whoever_told_of_it_and_in_whichever_file() {
+        let f = Fake::new("commands");
+        let call = |tool: &str, id: &str, source: &str| json!({ "t": T, "do": "call", "agent": "codex", "session": "s", "id": id, "tool": tool, "asks": ["ls"], "source": source });
+        let session = json!({ "t": T, "do": "session", "agent": "codex", "session": "s" });
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                session.clone(),
+                call("Bash", "1", "hook"),
+                call("exec_command", "1", "log"),
+                call("exec_command", "2", "log"),
+                // Another tool, though its name has the word.
+                call("BashOutput", "3", "log"),
+            ],
+        );
+        f.write(
+            B,
+            &[
+                begun("Codex", "/p"),
+                session,
+                call("exec_command", "2", "log"),
+                call("shell", "4", "log"),
+                call("shell", "5", "model"),
+            ],
+        );
+        let list = f.list(&mut All::new(), json!({}));
+        assert_eq!((list.len(), &list[0]["commands"]), (2, &json!(3)));
+        assert_eq!(list[1]["commands"], 3);
+        // An agent that does not say which tools it calls is not made to say none.
+        let quiet = two("quiet");
+        assert_eq!(
+            quiet.list(&mut All::new(), json!({}))[0]["commands"],
+            Value::Null
+        );
     }
 
     #[test]

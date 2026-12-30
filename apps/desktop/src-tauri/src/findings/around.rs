@@ -1,6 +1,6 @@
 //! The lines around a key, to show where it stands in its file. The key is masked here, and so is all else on those lines
-//! that may be a secret: what a rule knows, what stands behind a name such as `password`, and what is no plain word or
-//! number. When in doubt it is masked.
+//! that may be a secret. A password can be any word, so a value is shown only when it is one of a few that are none, such
+//! as `true`, `3000` or `debug`. Names, comments and brackets are shown; a line that is none of these is masked.
 
 use super::place;
 use super::scan::{self, File, Key};
@@ -66,7 +66,7 @@ pub fn around(file: &File, data: &[u8], key: &Key) -> Vec<Line> {
         .collect();
     let end = shown.iter().map(|s| s.end).max().unwrap_or(0);
     let known: Vec<&Range<usize>> = keys.iter().chain(&others).collect();
-    let mut under = Under::Nothing;
+    let mut below = Below::default();
     let mut out = Vec::new();
     // From the first line on, because a name may stand lines above its value.
     for (i, start) in starts.iter().copied().enumerate().take(end) {
@@ -88,7 +88,7 @@ pub fn around(file: &File, data: &[u8], key: &Key) -> Vec<Line> {
                 continue;
             }
         }
-        let guessed = guess(line, &ranges, &mut under);
+        let guessed = guess(line, &ranges, &mut below);
         if !shown.iter().any(|s| s.contains(&i)) {
             continue;
         }
@@ -168,9 +168,7 @@ fn whole(text: &str, at: &Range<usize>, sure: bool) -> Range<usize> {
         let first = line_end(start);
         let last = text[start..].find("-----END ").map(|i| start + i);
         let head = text[start..first].trim_end();
-        // The first and the last line of a key file say only what kind of key it is.
-        let is_label = |c: char| c.is_ascii_uppercase() || c == ' ' || c == '-';
-        if first < text.len() && head.ends_with("-----") && head.chars().all(is_label) {
+        if first < text.len() && is_label(head) {
             let last = last.map_or(text.len(), |l| {
                 text[..l].rfind('\n').map_or(l, |i| i + 1).max(first + 1)
             });
@@ -188,79 +186,129 @@ fn whole(text: &str, at: &Range<usize>, sure: bool) -> Range<usize> {
     start..line_end(end)
 }
 
-/// What the lines below a name are.
+/// What the lines above say of the next one.
+#[derive(Default)]
+struct Below {
+    under: Under,
+    /// In a section with the name of a secret, such as `[tokens]`.
+    section: bool,
+}
+
+#[derive(Default)]
 enum Under {
+    #[default]
     Nothing,
     /// The value of a secret's name, as long as they are further in than this.
     Name(usize),
     /// The next line is the value, as in a list of arguments or behind a `\`.
     Next,
-    /// The value goes on until this quote.
-    Quote(char),
+    /// The value goes on until this quote, which may be three.
+    Quote(String),
+}
+
+/// Whether `text` has this quote, and not behind a `\`.
+fn closes(text: &str, quote: &str) -> bool {
+    text.match_indices(quote)
+        .any(|(i, _)| !text[..i].ends_with('\\'))
+}
+
+/// `-----BEGIN PRIVATE KEY-----` and the like, which say only what kind of key it is.
+fn is_label(line: &str) -> bool {
+    (line.starts_with("-----BEGIN ") || line.starts_with("-----END "))
+        && line.ends_with("-----")
+        && (line.chars()).all(|c| c.is_ascii_uppercase() || c == ' ' || c == '-')
 }
 
 /// Parts of a line that may be secrets no rule knows. `known`: those that are masked anyway.
-fn guess(line: &str, known: &[Range<usize>], under: &mut Under) -> Vec<Range<usize>> {
+fn guess(line: &str, known: &[Range<usize>], below: &mut Below) -> Vec<Range<usize>> {
     let mut out = Vec::new();
-    if line.trim().is_empty() {
+    let all = line.trim();
+    if all.is_empty() || is_label(all) {
         return out;
     }
     let indent = line.len() - line.trim_start().len();
-    let below = match under {
+    let inside = match &below.under {
         Under::Nothing => false,
-        Under::Name(i) => indent > *i || line.trim_start().starts_with("- "),
+        Under::Name(i) => indent > *i || all.starts_with("- "),
         Under::Next => true,
         Under::Quote(q) => {
-            let all = line.trim();
-            if all.contains(*q) {
-                *under = Under::Nothing;
+            if closes(all, q) {
+                below.under = Under::Nothing;
             }
-            return std::iter::once(indent..indent + all.len()).collect();
+            out.push(indent..indent + all.len());
+            return out;
         }
     };
-    if !below || matches!(under, Under::Next) {
-        *under = Under::Nothing;
+    let outer = match below.under {
+        Under::Name(i) if inside => Some(i),
+        _ => None,
+    };
+    if outer.is_none() {
+        below.under = Under::Nothing;
     }
+    let header = all.strip_prefix('[').and_then(|h| h.strip_suffix(']'));
+    if let Some(name) = header.filter(|_| indent == 0 && !inside) {
+        let name = name.trim_matches(['[', ']']);
+        let is_name = |c: char| c.is_ascii_alphanumeric() || "_-. ".contains(c);
+        if name.chars().all(is_name) && name.split(' ').all(|w| is_plain(w, true)) {
+            below.section = is_secret(name);
+            return out;
+        }
+    }
+    let inside = inside || below.section;
+
     let is_end = |c: char| c.is_whitespace() || "\"'`,;{}[]()<>|&=".contains(c);
+    let is_space = |c: char| c.is_whitespace() || "\"'`,".contains(c);
     let mut at = 0;
     let mut named = false;
-    // `password` with only a space before the value, as in `.netrc`.
-    let mut said = false;
+    // Its words are shown, but for those behind a `=`: that is a setting which is switched off.
+    let mut comment = all.starts_with(['#', ';']) || all.starts_with("// ");
+    let mut set = false;
     while let Some(from) = line[at..].find(|c| !is_end(c)).map(|i| at + i) {
         if let Some(k) = known.iter().find(|k| k.contains(&from)) {
             at = k.end;
             named = true;
             continue;
         }
-        let mut to = line[from..].find(is_end).map_or(line.len(), |i| from + i);
+        let before = &line[..from];
+        if line[from..].starts_with('#')
+            && before.ends_with(char::is_whitespace)
+            && ['"', '\'']
+                .iter()
+                .all(|q| before.matches(*q).count() % 2 == 0)
+        {
+            (comment, set) = (true, false);
+        }
+        let end =
+            |is: &dyn Fn(char) -> bool| line[from..].find(is).map_or(line.len(), |i| from + i);
+        let mut to = end(&is_end);
+        // An address goes on behind a `=` or a `&`, which its password may have too.
+        let whole = end(&is_space);
         if line[from..to].contains("://") {
-            // An address goes on behind a `=` or a `&`, which its password may have too.
-            to = line[from..]
-                .find(|c: char| c.is_whitespace() || "\"'`".contains(c))
-                .map_or(line.len(), |i| from + i);
+            to = whole;
         }
         let word = &line[from..to];
         at = to;
+        if comment && word.chars().all(|c| "#/".contains(c)) {
+            continue;
+        }
         let next = line[to..].trim_start_matches(|c: char| c.is_whitespace() || "\"'".contains(c));
-        let is_name = word.ends_with(':') || next.starts_with([':', '=']);
+        let is_set = next.starts_with('=') && !next.starts_with("==");
+        let is_name = word.ends_with(':') || next.starts_with(':') || is_set;
         let is_flag = word.starts_with('-') && word.len() > 1;
         if is_name || is_flag {
-            if !is_plain(word, true) {
+            if !is_plain(word, true) || (is_flag && !word.starts_with("--") && word.len() > 2) {
                 out.push(from..to);
             }
-            if !(is_secret(word) || (below && is_name)) {
-                named |= is_name;
+            if !(is_secret(word) || (inside && is_name)) {
+                named = true;
+                set |= is_set;
                 continue;
             }
             named = true;
             // All that is behind it, whatever it is.
             let value = line[to..].trim_start_matches(|c: char| {
-                c.is_whitespace()
-                    || c == ':'
-                    || c == '='
-                    || (is_flag && c == ',')
-                    || c == '"'
-                    || c == '\''
+                c.is_whitespace() || "\"':=".contains(c) || (is_flag && c == ',')
             });
             let from = line.len() - value.len();
             if let Some(k) = known.iter().find(|k| k.contains(&from)) {
@@ -268,46 +316,112 @@ fn guess(line: &str, known: &[Range<usize>], under: &mut Under) -> Vec<Range<usi
                 continue;
             }
             let raw = value.trim_end().trim_end_matches(',');
-            let value = raw.strip_suffix(['"', '\'']).unwrap_or(value);
-            let before = line[to..from].rsplit([':', '=', ',']).next();
-            let before = before.unwrap_or_default().trim_start();
+            let value = raw.strip_suffix(['"', '\'']).unwrap_or(raw);
+            let quote = line[to..from].rsplit([':', '=', ',']).next();
+            let quote = quote.unwrap_or_default().trim_start();
             // One that is there twice is an empty value.
-            let quote = before.chars().next().filter(|_| before.len() == 1);
-            if let Some(q) = quote.filter(|q| !raw.contains(*q)) {
-                *under = Under::Quote(q);
-            } else if value.ends_with('\\') {
-                *under = Under::Next;
+            let opens = matches!(quote.len(), 1 | 3) && !closes(raw, quote);
+            let is_empty = value.chars().all(|c| "{[(|>-+".contains(c));
+            below.under = if opens {
+                Under::Quote(quote.to_owned())
+            } else if value.ends_with('\\') || (is_empty && is_flag && !is_name) {
+                Under::Next
+            } else {
+                Under::Name(outer.unwrap_or(indent))
+            };
+            if !is_empty {
+                out.push(from..from + value.len());
+                return out;
             }
-            if value.chars().all(|c| "{[(|>-+".contains(c)) {
-                if !matches!(under, Under::Quote(_)) {
-                    *under = if is_flag && !is_name {
-                        Under::Next
-                    } else {
-                        Under::Name(indent)
-                    };
-                }
-                continue;
-            }
-            out.push(from..from + value.len());
-            return out;
+            continue;
         }
-        if said || !is_plain(word, false) {
-            out.push(from..to);
+        let shown = if inside {
+            false
+        } else if comment && !set {
+            is_plain(word, false)
+        } else if named {
+            is_harmless(word)
+        } else {
+            WORDS.contains(&word)
+        };
+        if !shown {
+            at = whole;
+            out.push(from..whole);
         }
-        said = [
-            "password", "passwd", "account", "token", "secret", "bearer", "basic",
-        ]
-        .iter()
-        .any(|w| word.eq_ignore_ascii_case(w));
     }
-    if below && !named {
-        let all = line.trim();
-        if !all.chars().all(|c| "{}[](),".contains(c)) {
-            out.clear();
-            out.push(indent..indent + all.len());
-        }
+    if inside && !named && !all.chars().all(|c| "{}[](),".contains(c)) {
+        out.clear();
+        out.push(indent..indent + all.len());
     }
     out
+}
+
+/// Words that may stand before a name, or alone.
+const WORDS: &[&str] = &[
+    "-", "\\", "alias", "default", "do", "done", "elif", "else", "esac", "eval", "export", "fi",
+    "function", "if", "local", "login", "machine", "password", "readonly", "set", "setenv",
+    "source", "then", "unset",
+];
+
+/// A value that is no secret whatever its name is.
+fn is_harmless(value: &str) -> bool {
+    const VALUES: &[&str] = &[
+        "bash",
+        "bun",
+        "bunx",
+        "debug",
+        "default",
+        "dev",
+        "development",
+        "docker",
+        "error",
+        "false",
+        "file",
+        "http",
+        "https",
+        "info",
+        "json",
+        "local",
+        "localhost",
+        "no",
+        "node",
+        "none",
+        "npm",
+        "npx",
+        "null",
+        "off",
+        "on",
+        "prod",
+        "production",
+        "python",
+        "python3",
+        "sse",
+        "staging",
+        "stdio",
+        "test",
+        "text",
+        "trace",
+        "true",
+        "utf-8",
+        "uv",
+        "uvx",
+        "warn",
+        "warning",
+        "yes",
+        "zsh",
+    ];
+    if VALUES.iter().any(|v| value.eq_ignore_ascii_case(v)) {
+        return true;
+    }
+    if value.starts_with("http://") || value.starts_with("https://") {
+        return !value.contains(['=', '&']) && is_plain(value, false);
+    }
+    // A port, a date or a version.
+    let value = value.strip_prefix("localhost:").unwrap_or(value);
+    let runs: Vec<&str> = value.split(['.', '-']).collect();
+    let is_number = |r: &&str| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit());
+    runs.iter().all(is_number)
+        && (value.len() <= 5 || (runs.len() == 3 && runs.iter().all(|r| r.len() <= 4)))
 }
 
 /// Whether what has this name is a secret.
@@ -424,7 +538,7 @@ mod tests {
             [
                 "3 # Shop, see https://docs.shop.test/setup",
                 "4 PORT=3000",
-                "5 REGION=eu-west-1",
+                "5 REGION=<hidden>",
                 "6 STRIPE_KEY=<key> # live",
                 "7 ",
                 "8 DEBUG=true",
@@ -450,6 +564,14 @@ mod tests {
             ("DB_PASSWORD=hunter2", "DB_PASSWORD=<hidden>"),
             ("DB_PASS='a b, c;'", "DB_PASS='<hidden>'"),
             ("# old password: tulip", "# old password: <hidden>"),
+            ("# OLD=tulip", "# OLD=<hidden>"),
+            ("NOTE=\"a # tulip\"", "NOTE=\"<hidden>\""),
+            ("NOTE=tulip", "NOTE=<hidden>"),
+            ("NOTE=tu;lip{x", "NOTE=<hidden>"),
+            ("NOTE=2026-10-01 # a date", "NOTE=2026-10-01 # a date"),
+            ("NOTE=1234567890", "NOTE=<hidden>"),
+            ("tulip", "<hidden>"),
+            ("alias x='tulip rose'", "alias x='<hidden>'"),
             ("ID=9f8b7c6d5e4f", "ID=<hidden>"),
             ("ID=7f3a9c21-77aa-4b1c", "ID=<hidden>"),
             ("CODE=AB12-CD34-EF56", "CODE=<hidden>"),
@@ -460,13 +582,13 @@ mod tests {
             ("LOGIN=token:tulip", "LOGIN=<hidden>"),
             ("LOGIN=tulip!rose", "LOGIN=<hidden>"),
             ("DB_PASS=\"\"", "DB_PASS=\"\""),
-            ("ADDRESS=db.test:5432", "ADDRESS=db.test:5432"),
+            ("ADDRESS=localhost:5432", "ADDRESS=localhost:5432"),
             ("db.test:5432:shop:dana:tulip", "<hidden>"),
             (
                 "machine db.test login dana account tulip",
-                "machine db.test login dana account <hidden>",
+                "machine <hidden> login <hidden>",
             ),
-            ("run --token tulip rose", "run --token <hidden>"),
+            ("run --token tulip rose", "<hidden> --token <hidden>"),
             ("OAUTH2_CLIENT=shop", "OAUTH2_CLIENT=<hidden>"),
         ] {
             let text = format!("{line}\nSTRIPE_KEY={key}\n");
@@ -492,7 +614,7 @@ mod tests {
             shown("a/.cursor/mcp.json", &text),
             [
                 "4     <hidden>",
-                "5     \"start\"",
+                "5     \"<hidden>\"",
                 "6   ],",
                 "7   \"apiKey\": \"<key>\",",
                 "8   \"secrets\": {",
@@ -506,9 +628,29 @@ mod tests {
             [
                 "2   <hidden>",
                 "3   <hidden>",
-                "4 plain: rose",
+                "4 plain: <hidden>",
                 "5 stripe: \"<key>\"",
             ]
+        );
+    }
+
+    #[test]
+    fn all_in_a_block_or_a_section_of_secrets_is_masked() {
+        let key = stripe();
+        // Numbers, which would be shown elsewhere.
+        for text in [
+            "secrets:\n  db:\n    one: 12\n  two: 34\n",
+            "[secrets]\none = 12\n\ntwo = 34\n",
+            "[[api.tokens]]\none = 12\n[default]\none: 1\n",
+        ] {
+            let shown = shown("a/.env", &format!("STRIPE_KEY={key}\n{text}")).join("\n");
+            assert!(!shown.contains("12") && !shown.contains("34"), "{shown}");
+        }
+        let text = format!("[tokens]\none = 12\n[default]\none = 12\nSTRIPE_KEY={key}\n");
+        let shown = shown("a/.env", &text);
+        assert_eq!(
+            shown[..3],
+            ["2 one = <hidden>", "3 [default]", "4 one = 12"]
         );
     }
 
@@ -519,11 +661,18 @@ mod tests {
             "PASSWORD=\"tulip\nrose\"\nPORT=1\n",
             "PASSWORD=\\\nrose\nPORT=1\n",
             "PASSWORD='tulip\nrose'\nPORT=1\n",
+            "PASSWORD=\"tu\\\"lip\n12\"\nPORT=1\n",
+            "PASSWORD=\"\"\"tulip\n12\"\"\"\nPORT=1\n",
+            "PASSWORD='''\n12 \" '''\nPORT=1\n",
+            "PASSWORD=tulip\n  12\nPORT=1\n",
+            "PASSWORD: | # note\n  12\nPORT=1\n",
+            "PASSWORDS: [\"tulip\",\n  12]\nPORT=1\n",
             "PASSWORD=\"\nrose tulip\"\nPORT=1\n",
         ] {
             let shown = shown("a/.env", &format!("{text}STRIPE_KEY={key}\n"));
             assert!(!shown.join("\n").contains("tulip"), "{shown:?}");
-            assert_eq!((&*shown[1], &*shown[2]), ("2 <hidden>", "3 PORT=1"));
+            let next = shown[1].split_whitespace().collect::<Vec<_>>();
+            assert_eq!((next, &*shown[2]), (vec!["2", "<hidden>"], "3 PORT=1"));
         }
     }
 
@@ -531,14 +680,14 @@ mod tests {
     fn a_key_of_many_lines_is_one_mask_between_its_first_and_its_last_line() {
         let body = "MIIEowIBAAKCAQEAx9aZ3kQ7mLw2Rb4XcV8tY1pNd\n".repeat(20);
         let label = format!("{} PRIVATE KEY", "RSA");
-        let text = format!("-----BEGIN {label}-----\n{body}-----END {label}-----\nafter\n");
+        let text = format!("-----BEGIN {label}-----\n{body}-----END {label}-----\n# after\n");
         assert_eq!(
             shown("a/dev.pem", &text),
             [
                 format!("1 -----BEGIN {label}-----"),
                 "2 <key>".to_owned(),
                 format!("22 -----END {label}-----"),
-                "23 after".to_owned(),
+                "23 # after".to_owned(),
             ]
         );
         // Without its end, all that follows may be the key.

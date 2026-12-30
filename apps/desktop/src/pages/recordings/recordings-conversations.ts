@@ -8,13 +8,14 @@ import {
   storyOf,
   withNewer,
   withOlder,
+  withoutOldest,
   type Command,
   type Lines,
   type Loaded,
   type Story,
 } from "./recordings-model";
 import type { Others } from "./recordings-state";
-import { readBack, stepsOf, type Step } from "./recordings-steps";
+import { AT_ONCE, readBack, stepsOf, type Step } from "./recordings-steps";
 import type { Match } from "./recordings-search";
 
 /** A row of `GET /v1/recordings`: what one recording has of one conversation. */
@@ -209,16 +210,42 @@ export async function readOn(
   } while (all.at(-1)!.next === null && toldOf(all, runs).steps.length < ENOUGH);
 }
 
+/** What is loaded grows to this while an agent goes on, in characters. The first read can end a page above `AT_ONCE`. */
+const TOO_MUCH = AT_ONCE * 1.5;
+
+/** What is loaded, without its oldest actions once it is too much: each news tells all of it again. "Load more" reads on
+ * from the end of the list, so nothing may be missing before that. */
+function bounded(read: Read): Read {
+  const sizes = (l: Loaded) => l.pages.reduce((sum, p) => sum + p.size, 0);
+  let size = read.reduce((sum, l) => sum + sizes(l), 0);
+  if (size <= TOO_MUCH) return read;
+  const all = [...read];
+  while (size > AT_ONCE) {
+    const last = all.at(-1)!;
+    let n = 0;
+    while (n < last.pages.length - 1 && size > AT_ONCE) size -= last.pages[n++]!.size;
+    if (size > AT_ONCE && all.length > 1) {
+      size -= last.pages[n]!.size;
+      all.pop();
+      continue;
+    }
+    if (n > 0) all[all.length - 1] = withoutOldest(last, n);
+    break;
+  }
+  return all;
+}
+
 /** Whether nothing was added between these two answers of the list. */
 const same = (a: Part, b: Part) =>
   a.lines === b.lines && a.last_at === b.last_at && a.changed_at === b.changed_at && a.cut_at === b.cut_at;
 
 /**
  * What was loaded, brought up to date with what the list says of its runs now: the lines written since, and a run that
- * began since. Undefined when there is nothing new. What was loaded of older actions stays.
+ * began since. Undefined when there is nothing new. The oldest actions go when it gets too much, unless the user `asked`
+ * for older ones.
  */
 export async function readNew<P extends Part>(
-  had: { runs: P[]; read: Read },
+  had: { runs: P[]; read: Read; asked?: boolean },
   listed: P[],
   page: (id: string, after?: number) => Promise<Lines>,
 ): Promise<{ runs: P[]; read: Read } | undefined> {
@@ -249,7 +276,7 @@ export async function readNew<P extends Part>(
       }
     read.push(all);
   }
-  return { runs, read };
+  return { runs, read: had.asked ? read : bounded(read) };
 }
 
 /** The runs without the tool calls that stand in two of them: a recording that got too long goes on in a new one, and the
@@ -281,7 +308,8 @@ function once(all: Story[]): Story[] {
 export function toldOf(had: Read, runs: Part[]): { story: Story; steps: Step[]; worked: number } {
   const all = once(had.map((l, i) => within(l, runs[i]!)).reverse());
   const [first, last] = [all[0], all.at(-1)];
-  if (!first || !last) return { story: storyOf({ rows: [], start: [], unread: 0, next: null }), steps: [], worked: 0 };
+  if (!first || !last)
+    return { story: storyOf({ rows: [], pages: [], start: [], unread: 0, next: null }), steps: [], worked: 0 };
   const worked = all.reduce((n, s) => n + s.to - s.from, 0);
   const steps = all.flatMap((s, i) => {
     const those = stepsOf(s);

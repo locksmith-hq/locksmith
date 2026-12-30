@@ -133,9 +133,20 @@ export interface Lines {
   end?: number;
 }
 
+/** One answer among the `rows`: where it begins, which is what the older ones come before, and what it added. */
+interface Page {
+  from: number;
+  rows: number;
+  /** In characters. */
+  size: number;
+  unread: number;
+}
+
 /** What is loaded of a recording: its end, and as much before that as was asked for. */
 export interface Loaded {
   rows: Row[];
+  /** What the rows came in, the oldest first. */
+  pages: Page[];
   /** The first lines, which name the agent and its process, while they are not part of `rows`. */
   start: Row[];
   unread: number;
@@ -144,11 +155,19 @@ export interface Loaded {
   end?: number;
 }
 
+const pageOf = (page: Lines, got: ReturnType<typeof parse>, from: number): Page => ({
+  from,
+  rows: got.rows.length,
+  size: page.body.length,
+  unread: got.unread,
+});
+
 /** What is loaded, with an older page put before it. */
 export function withOlder(had: Loaded | undefined, page: Lines): Loaded {
   const got = parse(page.body);
   return {
     rows: had ? [...got.rows, ...had.rows] : got.rows,
+    pages: [pageOf(page, got, page.next ?? 0), ...(had?.pages ?? [])],
     start: had?.start ?? parse(page.start?.body ?? "").rows,
     unread: (had?.unread ?? 0) + got.unread,
     next: page.next,
@@ -159,7 +178,31 @@ export function withOlder(had: Loaded | undefined, page: Lines): Loaded {
 /** What is loaded, with what was written since put after it. */
 export function withNewer(had: Loaded, page: Lines): Loaded {
   const got = parse(page.body);
-  return { ...had, rows: [...had.rows, ...got.rows], unread: had.unread + got.unread, end: page.end };
+  return {
+    ...had,
+    rows: [...had.rows, ...got.rows],
+    // An empty one begins where nothing is yet, so nothing can be asked for before it.
+    pages: page.body ? [...had.pages, pageOf(page, got, had.end ?? 0)] : had.pages,
+    unread: had.unread + got.unread,
+    end: page.end,
+  };
+}
+
+/** Lines of a recording's beginning that are kept: they name the agent and its process. The server sends 64 KB of it. */
+const START = 300;
+
+/** What is loaded without its `n` oldest pages, which can be loaded again. */
+export function withoutOldest(had: Loaded, n: number): Loaded {
+  const [gone, pages] = [had.pages.slice(0, n), had.pages.slice(n)];
+  const rows = gone.reduce((sum, p) => sum + p.rows, 0);
+  return {
+    ...had,
+    rows: had.rows.slice(rows),
+    pages,
+    start: had.next === null ? had.rows.slice(0, Math.min(START, rows)) : had.start,
+    unread: had.unread - gone.reduce((sum, p) => sum + p.unread, 0),
+    next: pages[0]!.from,
+  };
 }
 
 /** The story of what is loaded, for one who changes it. */

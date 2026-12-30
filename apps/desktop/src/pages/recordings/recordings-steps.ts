@@ -278,7 +278,7 @@ function newStepsOf(s: Story): Step[] {
 }
 
 /** Read without asking, in characters. A longer recording goes on with a button. */
-const AT_ONCE = 6_000_000;
+export const AT_ONCE = 6_000_000;
 
 /**
  * Reads a recording from its end back. `tell` hears of every page, so the newest actions show while older ones load. The

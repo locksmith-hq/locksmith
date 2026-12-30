@@ -6,13 +6,17 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use ls_flows::catalog::{AUDIT_CHECKPOINT, SECRET_READ, SECRET_WRITE};
+use ls_flows::{CriticalFlow, Priority, Trigger};
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
+use tracing_subscriber::registry::LookupSpan;
 
 #[derive(Debug, Clone)]
 struct Captured {
     level: Level,
+    /// The name of the span the event was logged in.
+    span: Option<&'static str>,
     fields: Vec<(String, String)>,
 }
 
@@ -39,12 +43,13 @@ impl Visit for Fields {
     }
 }
 
-impl<S: Subscriber> Layer<S> for Capture {
-    fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Capture {
+    fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
         let mut fields = Fields(Vec::new());
         event.record(&mut fields);
         self.0.lock().unwrap().push(Captured {
             level: *event.metadata().level(),
+            span: ctx.event_span(event).map(|s| s.name()),
             fields: fields.0,
         });
     }
@@ -220,4 +225,55 @@ fn map_err_question_mark_pattern_compiles_and_fails_once() {
         assert!(run().is_err());
     });
     assert_eq!(errors(&events).len(), 1, "{events:?}");
+}
+
+#[test]
+fn work_done_in_scope_is_logged_in_the_flows_span() {
+    let events = capture(|| {
+        let flow = SECRET_READ.start();
+        assert_eq!(flow.flow().id, "secret.read");
+        let value = flow.in_scope(|| {
+            tracing::info!("inside");
+            7
+        });
+        assert_eq!(value, 7, "the work's result comes back");
+        tracing::info!("outside");
+        flow.ok();
+    });
+    let span_of = |message| {
+        let event = events.iter().find(|e| e.get("message") == Some(message));
+        event.expect("the event").span
+    };
+    assert_eq!(span_of("inside"), Some("critical_flow"), "{events:?}");
+    assert_eq!(span_of("outside"), None, "{events:?}");
+}
+
+/// Alerts are routed by this label, so each priority must say its own name.
+#[test]
+fn a_failure_names_the_priority_of_its_flow() {
+    const fn flow(priority: Priority) -> CriticalFlow {
+        CriticalFlow {
+            id: "x.y",
+            name: "X",
+            priority,
+            trigger: Trigger::EveryFailure,
+            runbook: "docs/runbooks/x.y.md",
+        }
+    }
+    static FLOWS: [CriticalFlow; 4] = [
+        flow(Priority::P1),
+        flow(Priority::P2),
+        flow(Priority::P3),
+        flow(Priority::P4),
+    ];
+    let events = capture(|| {
+        for f in &FLOWS {
+            f.start().fail_with("broken", &"it broke");
+        }
+    });
+    let named: Vec<_> = errors(&events)
+        .iter()
+        .map(|e| e.get("flow.priority"))
+        .collect();
+    assert_eq!(named, [Some("P1"), Some("P2"), Some("P3"), Some("P4")]);
 }

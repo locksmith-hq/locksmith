@@ -74,6 +74,10 @@ let recordings: Array<
 let bodies: Record<string, string[]>;
 let listFails: boolean;
 let olderFails: boolean;
+/** What the computer knows of a secret, by recording. */
+let about: (id: string, secret: object) => unknown;
+/** From where older pages were asked for. */
+let readBack: number[];
 let here: Here | null;
 /** How the files an agent was blocked from are now, by path. */
 let states: Record<string, FileState>;
@@ -101,6 +105,8 @@ beforeEach(() => {
   bodies = {};
   listFails = false;
   olderFails = false;
+  about = () => null;
+  readBack = [];
   here = null;
   states = {};
   findings = undefined;
@@ -138,6 +144,10 @@ beforeEach(() => {
       return (args as { of: { what: string; at: number }[] }).of.map(
         (f) => states[`${f.what} ${f.at}`] ?? states[f.what] ?? null,
       );
+    if (command === "plugin:recordings|recording_about") {
+      const { id, secret } = args as { id: string; secret: object };
+      return about(id, secret);
+    }
     if (command === "plugin:recordings|recording_page") {
       const { id, before, after } = args as { id: string; before?: number; after?: number };
       if (after !== undefined) {
@@ -145,6 +155,7 @@ beforeEach(() => {
         if (pageFails) throw new Error("the recorder is busy");
         return since[id];
       }
+      if (before) readBack.push(before);
       if (pageFails && before) throw new Error("the server is busy");
       const pages = bodies[id] ?? [body];
       // From the end back, and with the newest page how the recording began.
@@ -1812,4 +1823,44 @@ test("a secret read from a temporary file is told, also when the file is gone, a
   expect(rows.getByRole("button", { name: /k3Jx81/ })).toHaveTextContent("tmp.k3Jx81/tmpDeleted");
   expect(rows.getByRole("button", { name: /tmp\.b/ })).toHaveTextContent(/^tmp\.b\/tmp$/);
   expect(box.queryByRole("button", { name: /finding|Fix/ })).toBeNull();
+});
+
+test("on this computer the details of a secret are found at once, without reading back to them", async () => {
+  recordings = [{ ...complete, id: "rec_p", secret_reads: ["/p/.env", "/p/lost"] }];
+  bodies = { rec_p: [step(1, "one"), step(2, "two"), step(3, "three", long)] };
+  const read = { t: 2.1e9, pid: 2, do: "secret_read", path: "/p/.env", program: "node" };
+  const asked: object[] = [];
+  let answers = 0;
+  about = (_, secret) => {
+    asked.push(secret);
+    if (++answers === 1) throw new Error("the recorder is busy");
+    return { body: `${step(2, "node read.js")}\n${JSON.stringify(read)}\n`, next: 1, end: 9, start: { body: begin } };
+  };
+  await show();
+  const box = within(await screen.findByRole("region", { name: "Secrets" }));
+  await userEvent.click(box.getByRole("button", { name: /^2 .*read/i }));
+  await userEvent.click(box.getByRole("button", { name: /^\.env/ }));
+  await userEvent.click(await box.findByRole("button", { name: "Try again" }));
+  const commands = await box.findByRole("list", { name: "Commands" });
+  expect(commands).toHaveTextContent("node read.js");
+  expect(asked[1]).toEqual({ kind: "read", what: "/p/.env" });
+  // The page that was found does not tell of this one, and it does not go on looking.
+  await userEvent.click(box.getByRole("button", { name: /^lost/ }));
+  expect(await box.findByText("The recording does not say which command it was.")).toBeInTheDocument();
+  expect(readBack).toEqual([]);
+});
+
+test("older actions that were asked for stay, however much a busy agent adds", async () => {
+  features = [];
+  recordings = [{ ...running, id: "rec_p", lines: 3 }];
+  bodies = { rec_p: [step(1, "one"), step(2, "two", long)] };
+  await show();
+  await screen.findByRole("button", { name: "Ran two" });
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await screen.findByRole("button", { name: "Ran one and two" });
+  recordings = [{ ...running, id: "rec_p", lines: 9000, last_at: "2026-12-26T10:36:00Z" }];
+  since = { rec_p: { body: `${step(3, "three")}\n`, next: null, end: 160 } };
+  await tell("live", ["recordings"]);
+  expect(await screen.findByRole("button", { name: "Ran 3 commands" })).toBeInTheDocument();
+  expect(readOn).toEqual([["rec_p", 100]]);
 });

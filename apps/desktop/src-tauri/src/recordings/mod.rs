@@ -31,6 +31,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             recordings_list,
             recording_page,
+            recording_about,
             recorded_here,
             working_here,
             temporary_here,
@@ -248,6 +249,16 @@ async fn recording_page(
         Ok(with_end(page, after))
     })
     .await
+}
+
+/// The page of a recording on this computer that last tells of this secret. None when it is not here or does not say.
+#[tauri::command]
+async fn recording_about(
+    id: String,
+    conversation: Option<String>,
+    secret: local::Secret,
+) -> Result<Option<Value>> {
+    crate::blocking(move || local::about(&id, conversation.as_deref(), &secret)).await
 }
 
 /// The server's page, with how many lines of the recording come before what follows it.

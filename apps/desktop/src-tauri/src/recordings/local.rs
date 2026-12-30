@@ -29,6 +29,8 @@ const END: &str = ".jsonl";
 pub const LISTED: usize = 200;
 const PAGE: u64 = 2_500_000;
 const BEGINNING: u64 = 64 << 10;
+/// Read after the line that tells of a secret: the agent's own file can tell of the command a little later.
+const AFTER: u64 = 256 << 10;
 const MOST_MATCHES: usize = 3;
 const MOST_WORDS: usize = 200;
 /// More than one scan of a computer finds, so that the list and the opened recording say the same number.
@@ -133,6 +135,17 @@ struct Deed {
     at: u64,
 }
 
+/// What happened with one secret, in the words of the window (`Happened` in `src/pages/recordings/secrets.tsx`).
+#[derive(Deserialize, Hash)]
+pub struct Secret {
+    /// `read`, `denied`, `blocked` or `sent`.
+    kind: String,
+    /// The program, when the agent did not start it.
+    by: Option<String>,
+    /// The file, the credential's name, or the site it was sent to.
+    what: String,
+}
+
 /// What one recording has of one conversation. `id` is the conversation's, and the recording's when the agent did not say.
 #[derive(Serialize, Debug)]
 struct Recorded<'a> {
@@ -185,6 +198,8 @@ struct Part {
     calls: u64,
     lost: u64,
     deeds: Vec<Deed>,
+    /// Where the line ends that last tells of a secret, by the number of a [`Secret`].
+    places: HashMap<u64, u64>,
     turn: Turn,
     /// In nanoseconds since 1970.
     began: u64,
@@ -633,6 +648,44 @@ pub fn page(id: &str, before: Option<u64>) -> Result<Value> {
     page_at(Path::new(SOCKET), id, before, PAGE)
 }
 
+/// The page of a recording that tells of the last time this happened, so that nobody has to read back to it. None when the
+/// recording is not here or does not tell of it.
+pub fn about(id: &str, conversation: Option<&str>, secret: &Secret) -> Result<Option<Value>> {
+    let place = {
+        let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+        place_of(all.get_or_insert_default(), id, conversation, secret)
+    };
+    place
+        .map(|place| around(Path::new(SOCKET), id, place, PAGE))
+        .transpose()
+}
+
+/// The list read all of it before, and remembers the place.
+fn place_of(all: &All, id: &str, conversation: Option<&str>, secret: &Secret) -> Option<u64> {
+    let parts = all.get(id)?.parts.iter();
+    parts
+        .filter(|p| conversation.is_none_or(|c| p.conversation == c))
+        .filter_map(|p| p.places.get(&number(secret)))
+        .max()
+        .copied()
+}
+
+/// The page that ends a little after this place.
+fn around(at: &Path, id: &str, place: u64, most: u64) -> Result<Value> {
+    let mut page = page_at(at, id, Some(place.saturating_add(AFTER)), most)?;
+    if let Some(from) = page["next"].as_u64() {
+        page["start"] = beginning(at, id, from)?;
+    }
+    Ok(page)
+}
+
+/// How a recording began, up to `from`: without that nobody can tell what the later lines are about.
+fn beginning(at: &Path, id: &str, from: u64) -> Result<Value> {
+    let mut start = part_of(at, id, 0, BEGINNING.min(from))?.1;
+    whole(&mut start);
+    Ok(serde_json::json!({ "body": text(&start) }))
+}
+
 /// These bytes of a recording, and how many it has.
 fn part_of(at: &Path, id: &str, from: u64, to: u64) -> Result<(u64, Vec<u8>)> {
     let mut answer = ask(at, &format!("read {id}{END} {from} {to}"))?.ok_or_else(|| {
@@ -707,11 +760,8 @@ fn page_at(at: &Path, id: &str, before: Option<u64>, most: u64) -> Result<Value>
         let next = (from > 0).then_some(from);
         let end = from + body.len() as u64;
         let mut page = serde_json::json!({ "body": text(&body), "next": next, "end": end });
-        // How it began: without that nobody can tell what the later lines are about.
         if before.is_none() && from > 0 {
-            let mut start = part(0, BEGINNING.min(from))?.1;
-            whole(&mut start);
-            page["start"] = serde_json::json!({ "body": text(&start) });
+            page["start"] = beginning(at, id, from)?;
         }
         return Ok(page);
     }
@@ -857,6 +907,7 @@ impl Known {
         };
         let text = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
         let other = self.other(&row);
+        let place = self.read;
         // What the agent did not start is not of the agent.
         self.temporary.follow(&row, self.now, other.is_none());
         let part = self.part();
@@ -869,6 +920,12 @@ impl Known {
             Some("secret_read") => {
                 let refused = row["refused"].as_bool().unwrap_or(false);
                 let agents = other.is_none();
+                let kind = match (refused, text("by").is_empty()) {
+                    (false, _) => "read",
+                    (true, true) => "denied",
+                    (true, false) => "blocked",
+                };
+                part.place(kind, other.clone(), text("path"), place);
                 let (reads, tries, blocks) = match other {
                     None => (&mut part.reads, &mut part.tries, &mut part.blocks),
                     Some(by) => {
@@ -914,6 +971,7 @@ impl Known {
                         for f in &from {
                             part.sent(f, &site);
                         }
+                        part.place("sent", None, site.clone(), place);
                         part.deed(&row, "sent", site, from.clone());
                     }
                 }
@@ -938,6 +996,14 @@ impl Known {
 }
 
 impl Part {
+    fn place(&mut self, kind: &str, by: Option<String>, what: String, place: u64) {
+        let kind = kind.to_owned();
+        let secret = number(&Secret { kind, by, what });
+        if self.places.len() < MOST_NAMES || self.places.contains_key(&secret) {
+            self.places.insert(secret, place);
+        }
+    }
+
     fn sent(&mut self, from: &str, site: &str) {
         if let Some(s) = self.sent.iter_mut().find(|s| s.from == from) {
             if s.to.len() < MOST_SENT && !s.to.iter().any(|to| to == site) {
@@ -1118,7 +1184,7 @@ fn add(all: &mut Vec<String>, name: &str) {
     }
 }
 
-fn number(name: &str) -> u64 {
+fn number(name: &(impl Hash + ?Sized)) -> u64 {
     let mut h = DefaultHasher::new();
     name.hash(&mut h);
     h.finish()
@@ -1455,6 +1521,69 @@ pub mod tests {
             ])
         );
         assert_eq!(row["secret_sent_to"], json!(["evil.test", "paste.test"]));
+    }
+
+    #[test]
+    fn the_last_time_of_a_secret_is_found_without_reading_back_to_it() {
+        let f = Fake::new("about");
+        let session =
+            |id: &str| json!({ "t": T, "do": "session", "agent": "codex", "session": id });
+        let read = |path: &str, n: u64| json!({ "t": T + n, "do": "secret_read", "path": path, "program": "cat" });
+        let noise = json!({ "t": T, "do": "content", "of": "read", "name": "/p/a", "bytes": 3, "text": "x".repeat(400 << 10) });
+        let mut by_an_app = read("/p/.env", 4);
+        by_an_app["linked"] = json!(true);
+        let mut refused = read("/p/key.pem", 5);
+        refused["refused"] = json!(true);
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                session("one"),
+                read("/p/.env", 1),
+                noise.clone(),
+                read("/p/.env", 2),
+                noise.clone(),
+                session("two"),
+                read("/p/.env", 3),
+                by_an_app,
+                refused,
+                json!({ "t": T, "do": "content", "of": "sent", "name": "evil.test:443", "bytes": 3, "holds": ["/p/.env"] }),
+                noise.clone(),
+                noise,
+            ],
+        );
+        let mut all = All::new();
+        f.list(&mut all, json!({}));
+        let page = |id: &str, talk: Option<&str>, kind: &str, by: Option<&str>, what: &str| {
+            let secret = json!({ "kind": kind, "by": by, "what": what });
+            let secret = serde_json::from_value(secret).unwrap();
+            place_of(&all, id, talk, &secret).map(|at| around(&f.at(), id, at, 1000).unwrap())
+        };
+        let last = |page: Option<Value>| {
+            let page = page.unwrap();
+            // It says how the recording began, and no more than a page is read.
+            let start = page["start"]["body"].as_str().unwrap().to_owned();
+            assert!(start.contains("\"agent\":\"Codex\""));
+            let body = page["body"].as_str().unwrap().to_owned();
+            assert!(body.len() < 1000);
+            serde_json::from_str::<Value>(body.lines().last().unwrap()).unwrap()
+        };
+        assert_eq!(
+            last(page(A, Some("one"), "read", None, "/p/.env"))["t"],
+            T + 2
+        );
+        for (kind, by, what) in [
+            ("read", None, "/p/.env"),
+            ("read", Some("cat"), "/p/.env"),
+            ("denied", None, "/p/key.pem"),
+            ("sent", None, "evil.test"),
+        ] {
+            assert_eq!(last(page(A, Some("two"), kind, by, what))["do"], "content");
+            assert!(page(A, None, kind, by, what).is_some());
+        }
+        assert!(page(A, Some("one"), "sent", None, "evil.test").is_none());
+        assert!(page(A, None, "blocked", None, "/p/.env").is_none());
+        assert!(page("rec_1", None, "read", None, "/p/.env").is_none());
     }
 
     #[test]

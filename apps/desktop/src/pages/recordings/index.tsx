@@ -80,7 +80,7 @@ import {
   type Part,
   type Read,
 } from "./recordings-conversations";
-import { placesOf, type Deed, type Lines } from "./recordings-model";
+import { placesOf, withOlder, type Deed, type Lines } from "./recordings-model";
 import {
   ACTIONS as DONE,
   WHEN,
@@ -103,7 +103,7 @@ import {
 } from "./recordings-table";
 import { filesChanged, filesRead, folderOf, type Step } from "./recordings-steps";
 import { SECRETS, isAmong, isIdle } from "./recordings-state";
-import { Secrets, happenedIn } from "./secrets";
+import { Secrets, happenedIn, type Happened } from "./secrets";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
 
 /** What was recorded of an agent on this computer. Times are milliseconds since 1970. */
@@ -188,6 +188,27 @@ async function allRuns(r: Talk): Promise<Recording[]> {
 }
 /** One page of a recording's lines, as `GET /v1/recordings/{id}` returns it: the newest, or what came before one. */
 const recordingPage = (id: string, before?: number) => call<Lines>("plugin:recordings|recording_page", { id, before });
+/** The page that last tells of this secret. None when the recording is not on this computer. */
+const pageAbout = ({ id, conversation }: Recording, { kind, by, what }: Happened) =>
+  call<Lines | null>("plugin:recordings|recording_about", {
+    id,
+    conversation: conversation?.body,
+    secret: { kind, by, what },
+  });
+/** The same with what did it, from the newest of these runs that tells of it. */
+async function lastTime(h: Happened, runs: Recording[]): Promise<Happened | undefined> {
+  let told: Happened | undefined;
+  for (const run of runs) {
+    const page = await pageAbout(run, h);
+    if (!page) continue;
+    const { steps } = toldOf([withOlder(undefined, page)], [run]);
+    const same = happenedIn({}, steps).filter((x) => x.kind === h.kind && x.what === h.what);
+    // The page can begin after the program that was not the agent's, and then does not name it.
+    told = { ...h, tries: (same.find((x) => x.by === h.by) ?? same[0])?.tries ?? [] };
+    if (told.tries.length) break;
+  }
+  return told;
+}
 /** What was written after a page, or the newest page. */
 const newerPage = (id: string, after?: number) => call<Lines>("plugin:recordings|recording_page", { id, after });
 
@@ -530,10 +551,10 @@ function openedBefore(): Map<string, Opened> {
 }
 /** More lines than this since then are read faster from the end back, as for one that was never opened. */
 const MISSED = 5000;
-function stillGood(had: Opened | undefined, listed: Talk): Opened | undefined {
+function stillGood(had: Opened | undefined, listed: Talk, long = false): Opened | undefined {
   const lines = (runs: Recording[]) => new Map(runs.map((r) => [partOf(r), r.lines]));
   const were = lines(had?.runs ?? []);
-  const missed = listed.runs.some((r) => r.lines - (were.get(partOf(r)) ?? r.lines) > MISSED);
+  const missed = !long && listed.runs.some((r) => r.lines - (were.get(partOf(r)) ?? r.lines) > MISSED);
   // It was read on this computer, and is the server's now, or the other way around: it was changed here, or is gone here.
   const ids = new Map(had?.runs.map((r) => [r.name, r.id]));
   const elsewhere = listed.runs.some((r) => (ids.get(r.name) ?? r.id) !== r.id);
@@ -628,7 +649,8 @@ function Detail({
     turn.current = turn.current.then(async () => {
       if (!latest.current || !here.current) return;
       // The user was elsewhere for long: what is shown stays until its newest page is there.
-      if (!stillGood(latest.current, listed)) return load(undefined, true);
+      // Not when older actions were asked for: a busy agent would send that back to the end again and again.
+      if (!stillGood(latest.current, listed, latest.current.asked)) return load(undefined, true);
       // One that cannot be read now is tried with the next news.
       const next = await readNew(latest.current, listed.runs, newerPage).catch(() => undefined);
       if (next && here.current) show({ ...next, asked: latest.current.asked });
@@ -677,9 +699,15 @@ function Detail({
     () => recording.files_read ?? (older ? undefined : filesRead(steps)),
     [older, recording, steps],
   );
+  const find = useCallback(async (did: Happened[]) => {
+    const all = await Promise.all(did.map((h) => lastTime(h, latest.current!.runs)));
+    return all.some(Boolean) ? all.filter((h) => !!h) : undefined;
+  }, []);
+  // Another one with every page: one that comes before `loading` was drawn changes nothing else, and who waits for more
+  // would wait forever.
   const further = useMemo(
-    () => (older ? { loading, failed: !!failed, load: () => void (busy.current || load()) } : undefined),
-    [older, loading, failed, load],
+    () => (older ? { loading, failed: !!failed, load: () => void (busy.current || load()), find } : undefined),
+    [older, loading, failed, load, find, got],
   );
   const short = useCallback((text: string) => home(folder ? text.replaceAll(folder, "") : text), [folder]);
   const drawn = moments.slice(0, most);

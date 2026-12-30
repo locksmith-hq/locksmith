@@ -154,6 +154,8 @@ interface Older {
   loading: boolean;
   failed: boolean;
   load: () => void;
+  /** What did these the last time, without reading back to it. Undefined when the recording is not on this computer. */
+  find: (did: Happened[]) => Promise<Happened[] | undefined>;
 }
 /** How many folders tell one file from another of the same name. */
 const FOLDERS = 3;
@@ -469,6 +471,30 @@ function Exposed({ exposed, all, home, go, older }: { exposed: Known[]; all: Hap
   );
 }
 
+/** What did these, found once while it is `far` back. `found`: undefined while it is looked for, null when nobody here
+ * can say. */
+function useFound(did: Happened[], far: boolean, older?: Older) {
+  const [found, setFound] = useState<Happened[] | null>();
+  const [failed, setFailed] = useState(false);
+  const [times, setTimes] = useState(0);
+  // The recording goes on while this is open, which gives new objects of the same.
+  const latest = useRef({ did, older });
+  latest.current = { did, older };
+  const key = did.map(idOf).join();
+  useEffect(() => {
+    if (!far) return;
+    let on = true;
+    setFound(undefined);
+    setFailed(false);
+    latest.current.older!.find(latest.current.did).then(
+      (all) => on && setFound(all ?? null),
+      () => on && setFailed(true),
+    );
+    return () => void (on = false);
+  }, [far, key, times]);
+  return { found, failed, again: () => setTimes((n) => n + 1) };
+}
+
 /** What is known of one line that was opened: where the file is, and below it what did it or tried, the newest first. */
 function Told({
   did,
@@ -484,16 +510,22 @@ function Told({
   is?: string | false;
 } & Omit<Shared, "go">) {
   const [every, setEvery] = useState(false);
-  const tries = did.flatMap((h) => h.tries.map((t) => ({ ...t, h }))).sort((x, y) => y.at - x.at);
-  // Only an opened line draws this, so opening it reads back until it is found, or until nothing is left.
+  const loaded = did.some((h) => h.tries.length);
+  const far = !loaded && !!older;
+  // Only an opened line draws this. On this computer what did it is found at once, however long the recording is.
+  const { found, failed, again } = useFound(did, far, older);
+  const tries = (loaded ? did : (found ?? [])).flatMap((h) => h.tries.map((t) => ({ ...t, h })));
+  tries.sort((x, y) => y.at - x.at);
   const none = !tries.length;
+  // Any other recording is read back until it is there, or until nothing is left.
+  const back = far && found === null;
   // A read that failed before this was opened says nothing about the next one.
   const tried = useRef(false);
   useEffect(() => {
-    if (!none || !older || older.loading || (older.failed && tried.current)) return;
+    if (!back || !older || older.loading || (older.failed && tried.current)) return;
     tried.current = true;
     older.load();
-  }, [none, older]);
+  }, [back, older]);
   const shown = path && home(path);
   const name = shown ? nameOf(shown) : "";
   return (
@@ -510,7 +542,10 @@ function Told({
         </div>
       )}
       {none ? (
-        <NoneYet older={older} />
+        <NoneYet
+          state={!far || found ? "unknown" : (back ? older.failed : failed) ? "failed" : "loading"}
+          again={back ? older.load : again}
+        />
       ) : (
         <ul className="m-0 list-none divide-y divide-border p-0" aria-label="Commands">
           {tries.slice(0, every ? undefined : TRIES).map((t, i) => {
@@ -548,20 +583,20 @@ function Told({
 }
 
 /** While what did it is not found, and when it never will be. */
-function NoneYet({ older }: Pick<Shared, "older">) {
-  if (older?.failed)
+function NoneYet({ state, again }: { state: "loading" | "failed" | "unknown"; again: () => void }) {
+  if (state === "failed")
     return (
       <div className="flex flex-wrap items-center gap-3 px-3 py-2.5">
         <p className="m-0">The details could not be loaded.</p>
-        <Button type="button" variant="outline" size="sm" onClick={older.load}>
+        <Button type="button" variant="outline" size="sm" onClick={again}>
           Try again
         </Button>
       </div>
     );
   return (
-    <p className="m-0 flex items-center gap-3 px-3 py-2.5" role={older && "status"}>
-      {older && <Spinner className="size-4" aria-hidden="true" />}
-      {older ? "Loading details…" : "The recording does not say which command it was."}
+    <p className="m-0 flex items-center gap-3 px-3 py-2.5" role={state === "loading" ? "status" : undefined}>
+      {state === "loading" && <Spinner className="size-4" aria-hidden="true" />}
+      {state === "loading" ? "Loading details…" : "The recording does not say which command it was."}
     </p>
   );
 }

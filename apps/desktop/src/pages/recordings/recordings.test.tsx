@@ -1864,3 +1864,53 @@ test("older actions that were asked for stay, however much a busy agent adds", a
   expect(await screen.findByRole("button", { name: "Ran 3 commands" })).toBeInTheDocument();
   expect(readOn).toEqual([["rec_p", 100]]);
 });
+
+test("a program that the page does not name is never told as the agent, nor the agent as that program", async () => {
+  const file = "/p/.env";
+  recordings = [
+    {
+      ...complete,
+      id: "rec_p",
+      secret_reads: [file],
+      secret_others: [{ by: "Shop", reads: [file], tries: [], blocks: [] }],
+    },
+  ];
+  bodies = { rec_p: [step(1, "one"), step(9, "nine", long)] };
+  // `picked_up`, which names Shop, came before this page.
+  about = () => ({
+    body: `${jsonl([
+      { t: 2e9, pid: 1, do: "start", child: 5 },
+      { t: 2e9, pid: 5, do: "args", args: ["cat", file] },
+      { t: 2e9, pid: 5, do: "secret_read", path: file, program: "cat" },
+      { t: 3e9, pid: 9, do: "secret_read", linked: true, path: file, program: "shop-desktop" },
+    ])}\n`,
+    next: 1,
+    end: 9,
+    start: { body: begin },
+  });
+  await show();
+  const box = within(await screen.findByRole("region", { name: "Secrets" }));
+  await userEvent.click(box.getByRole("button", { name: /^1 secret read(?! by)/ }));
+  const mine = await box.findByRole("list", { name: "Commands" });
+  expect(within(mine).getAllByRole("listitem")).toHaveLength(1);
+  expect(mine).toHaveTextContent("cat /p/.env");
+  await userEvent.click(box.getByRole("button", { name: /^1 secret read by Shop/ }));
+  await waitFor(() => expect(box.getAllByRole("list", { name: "Commands" })).toHaveLength(2));
+  const shops = box.getAllByRole("list", { name: "Commands" }).find((l) => l !== mine)!;
+  expect(within(shops).getAllByRole("listitem")).toHaveLength(1);
+  expect(shops).not.toHaveTextContent("cat");
+  expect(readBack).toEqual([]);
+});
+
+test("a program that began before the page goes by its name, and is no command to copy", async () => {
+  recordings = [{ ...complete, id: "rec_p", secret_reads: ["/p/.env"] }];
+  bodies = { rec_p: [step(1, "one"), step(9, "nine", long)] };
+  const read = { t: 3e9, pid: 7, do: "secret_read", path: "/p/.env", program: "node" };
+  about = () => ({ body: `${step(2, "two")}\n${JSON.stringify(read)}\n`, next: 1, end: 9, start: { body: begin } });
+  await show();
+  const box = within(await screen.findByRole("region", { name: "Secrets" }));
+  await userEvent.click(box.getByRole("button", { name: /^1 secret read/ }));
+  const list = await box.findByRole("list", { name: "Commands" });
+  expect(list).toHaveTextContent(/^node, started earlier/);
+  expect(within(list).queryByRole("button", { name: /Copy command/ })).not.toBeInTheDocument();
+});

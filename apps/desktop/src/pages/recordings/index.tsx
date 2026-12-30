@@ -202,9 +202,10 @@ async function lastTime(h: Happened, runs: Recording[]): Promise<Happened | unde
     const page = await pageAbout(run, h);
     if (!page) continue;
     const { steps } = toldOf([withOlder(undefined, page)], [run]);
-    const same = happenedIn({}, steps).filter((x) => x.kind === h.kind && x.what === h.what);
-    // The page can begin after the program that was not the agent's, and then does not name it.
-    told = { ...h, tries: (same.find((x) => x.by === h.by) ?? same[0])?.tries ?? [] };
+    const same = happenedIn({}, steps, run.secret_others).filter((x) => x.kind === h.kind && x.what === h.what);
+    // The summary does not say of what was sent whether another program sent it, so that is told here.
+    const it = same.find((x) => x.by === h.by) ?? (h.kind === "sent" ? same[0] : undefined);
+    told = { ...h, ...(it?.by && { by: it.by }), tries: it?.tries ?? [] };
     if (told.tries.length) break;
   }
   return told;

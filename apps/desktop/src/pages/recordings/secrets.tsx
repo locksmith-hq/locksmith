@@ -27,7 +27,7 @@ import { useFindings, type Finding } from "../findings/store";
 import { Cut } from "./cut";
 import { Unfolds } from "./moving";
 import { names, plural } from "./recordings-moments";
-import { otherOf, type Deed } from "./recordings-model";
+import { EARLIER, otherOf, type Deed } from "./recordings-model";
 import { SECRETS, nameOf, type Others, type Secret } from "./recordings-state";
 import { host, type Step } from "./recordings-steps";
 import { inLines } from "./shell";
@@ -67,6 +67,8 @@ interface Try {
   at: number;
   /** None when the agent did it itself. */
   command?: string;
+  /** The program, when it began before what is loaded, so that its command is not known. */
+  earlier?: string;
   times: number;
 }
 
@@ -104,20 +106,35 @@ export function happenedIn(all: Partial<Record<Secret, string[]>>, steps: Step[]
   for (const s of steps) {
     // What the agent itself did with secrets has steps of its own.
     if (s.kind === "agent") continue;
-    const command = s.kind === "run" || s.kind === "program" ? s.what : undefined;
+    const text = s.kind === "run" || s.kind === "program" ? s.what : undefined;
+    // These words stand for a command that is not loaded, and are none.
+    const unknown = text === EARLIER;
+    const command = unknown ? undefined : text;
     // One command that opens a file again and again tried once.
     const here = new Map<Happened, Try>();
     const add = (h: Happened, d: Deed) => {
       const had = here.get(h);
-      here.set(h, { at: Math.max(had?.at ?? 0, d.t * 1000), command, times: (had?.times ?? 0) + d.times });
+      const program = s.commands.find((c) => c.program)?.program;
+      here.set(h, {
+        at: Math.max(had?.at ?? 0, d.t * 1000),
+        command,
+        ...(unknown && { earlier: program ? `${program}, started earlier` : "A program that started earlier" }),
+        times: (had?.times ?? 0) + d.times,
+      });
     };
-    for (const [d, by] of s.commands.flatMap((c) => c.deeds.map((d) => [d, otherOf(c)] as const))) {
+    for (const [d, c] of s.commands.flatMap((c) => c.deeds.map((d) => [d, c] as const))) {
+      const by = otherOf(c);
+      // Another program did it, and the line that names it is not loaded. It is never told as the agent's.
+      const unnamed = !by && c.linked;
       if (d.secret) {
-        const h = of(OF[d.secret], d.what, by);
+        const kind = OF[d.secret];
+        const those = unnamed ? [...found.values()].filter((h) => h.by && h.kind === kind && h.what === d.what) : [];
+        if (unnamed && those.length !== 1) continue;
+        const h = those[0] ?? of(kind, d.what, by);
         if (d.temporary) h.temporary = gone.has(d.what) ? "deleted" : "there";
         add(h, d);
       }
-      if (d.secretsOf) {
+      if (d.secretsOf && !unnamed) {
         const h = of("sent", host(d.what));
         h.from = [...new Set([...h.from, ...d.secretsOf])];
         add(h, d);
@@ -549,7 +566,7 @@ function Told({
       ) : (
         <ul className="m-0 list-none divide-y divide-border p-0" aria-label="Commands">
           {tries.slice(0, every ? undefined : TRIES).map((t, i) => {
-            const Icon = t.command ? Terminal : t.h.by ? AppWindow : Bot;
+            const Icon = t.h.by && !t.command ? AppWindow : t.command || t.earlier ? Terminal : Bot;
             return (
               <li key={`${i} ${t.at}`} className="flex min-w-0 items-start gap-3 px-3 py-2.5">
                 <Icon className="mt-0.5 size-4 flex-none" aria-hidden="true" />
@@ -558,7 +575,9 @@ function Told({
                     <code className="font-mono text-xs leading-5 whitespace-pre-wrap">{inLines(home(t.command))}</code>
                   </ClampedText>
                 ) : (
-                  <span className="min-w-0 flex-1 leading-5 text-foreground">{t.h.by ?? "The agent itself"}</span>
+                  <span className="min-w-0 flex-1 leading-5 text-foreground">
+                    {t.h.by ?? t.earlier ?? "The agent itself"}
+                  </span>
                 )}
                 {did.length > 1 && <span className="flex-none leading-5">{SECRETS[t.h.kind]}</span>}
                 {t.times > 1 && <span className="flex-none leading-5">{t.times} times</span>}

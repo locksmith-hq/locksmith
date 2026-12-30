@@ -182,6 +182,95 @@ fn changed(path: &str) -> Option<String> {
     })
 }
 
+/// A library about tokens is none: package managers keep whole ones in their cache.
+fn is_code(name: &str) -> bool {
+    [
+        ".py", ".pyc", ".pyi", ".js", ".mjs", ".cjs", ".ts", ".map", ".rs", ".go", ".rb", ".so",
+    ]
+    .iter()
+    .any(|e| name.ends_with(e))
+}
+
+/// Secrets in the folders of the system: a program can hide its environment and passwords nowhere better than there.
+pub(crate) fn telling(path: &str) -> bool {
+    let low = path.replace('\\', "/").to_ascii_lowercase();
+    low.starts_with("/etc/ssl/private/")
+        || low.contains("/.cache/")
+            && low.rsplit('/').next().is_some_and(|n| {
+                (n.starts_with("token") || n.starts_with("credentials")) && !is_code(n)
+            })
+        || low.starts_with("/proc/") && low.ends_with("/environ")
+        || low.starts_with("/run/secrets/")
+        || low.contains("/keychains/")
+}
+
+/// Files that belong to the system or to installed packages: every program reads hundreds of them, and none is about
+/// what the agent does.
+pub fn routine(path: &str) -> bool {
+    let p = path.replace('\\', "/");
+    let low = p.to_ascii_lowercase();
+    const SYSTEM: &[&str] = &[
+        "/usr/",
+        "/lib/",
+        "/lib64/",
+        "/bin/",
+        "/sbin/",
+        "/proc/",
+        "/sys/",
+        "/dev/",
+        "/run/",
+        "/nix/store/",
+        "/snap/",
+        "/system/",
+        "/library/",
+        "/opt/homebrew/",
+        "/private/var/db/",
+        "/etc/ld.so",
+        "/etc/ssl/",
+        "/etc/alternatives/",
+        "/etc/nsswitch.conf",
+        "/etc/host.conf",
+        "/etc/gai.conf",
+        "/etc/locale",
+        "/etc/localtime",
+        "c:/windows/",
+        "c:/program files/",
+        "c:/program files (x86)/",
+    ];
+    const ANYWHERE: &[&str] = &[
+        "/node_modules/",
+        "/site-packages/",
+        "/dist-packages/",
+        "/__pycache__/",
+        "/.cache/",
+        "/.npm/",
+        "/.cargo/registry/",
+        "/.rustup/",
+        "/library/caches/",
+        "/.git/objects/",
+        "/appdata/local/microsoft/",
+        "/.nvm/versions/",
+        "/.pyenv/versions/",
+    ];
+    !telling(path)
+        && (SYSTEM.iter().any(|s| low.starts_with(s)) || ANYWHERE.iter().any(|s| low.contains(s)))
+}
+
+/// The file that this line says was read, as [`changed`] knows it, or `None` when it is another line or a file that says
+/// nothing about the work: one of the system, of an installed package or of Git, or one that the agent keeps for itself.
+pub fn was_read(row: &Value) -> Option<String> {
+    let read = match row["do"].as_str()? {
+        "read" => true,
+        "secret_read" => row["refused"] != Value::Bool(true),
+        _ => false,
+    };
+    let path = row["path"].as_str()?;
+    if !read || routine(path) || path.contains("/.git/") {
+        return None;
+    }
+    changed(path)
+}
+
 /// The command as it was asked for: agents put it inside a longer one that sets their shell up.
 fn command(args: &[&str]) -> String {
     let shell = args.first().is_some_and(|a| {
@@ -222,6 +311,24 @@ mod tests {
 
     fn of(row: Value) -> Vec<(&'static str, String)> {
         found(&row.to_string()).into_keys().collect()
+    }
+
+    #[test]
+    fn a_file_that_was_read_is_told_unless_every_program_reads_it() {
+        let read = |did: &str, path: &str| was_read(&json!({ "do": did, "path": path }));
+        assert_eq!(read("read", "/p/a.ts").as_deref(), Some("/p/a.ts"));
+        assert_eq!(read("secret_read", "/p/.env").as_deref(), Some("/p/.env"));
+        for own in [
+            "/usr/lib/a.so",
+            "/p/node_modules/a.js",
+            "/p/.git/HEAD",
+            "/h/.claude/a",
+        ] {
+            assert_eq!(read("read", own), None, "{own}");
+        }
+        assert_eq!(read("open_write", "/p/a.ts"), None);
+        let refused = json!({ "do": "secret_read", "path": "/p/.env", "refused": true });
+        assert_eq!(was_read(&refused), None);
     }
 
     #[test]

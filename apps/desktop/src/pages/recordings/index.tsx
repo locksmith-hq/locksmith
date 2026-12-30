@@ -101,7 +101,7 @@ import {
   calledOf,
   type At,
 } from "./recordings-table";
-import { filesChanged, folderOf, type Step } from "./recordings-steps";
+import { filesChanged, filesRead, folderOf, type Step } from "./recordings-steps";
 import { SECRETS, isAmong, isIdle } from "./recordings-state";
 import { Secrets, happenedIn } from "./secrets";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
@@ -139,6 +139,8 @@ interface Recording extends Part {
   folder: string;
   /** How many files it changed. */
   files: number;
+  /** How many it read, but not those of the system and of installed packages. Only this computer says so. */
+  files_read?: number;
   /** How many sites it reached. */
   sites: number;
   /** Whether its last line arrived; false while the agent still runs or the recorder was stopped. */
@@ -669,6 +671,11 @@ function Detail({
     [older, recording, steps, folder, story],
   );
 
+  // This computer counts them over the whole recording. A server does not, so there they are known once all is loaded.
+  const reads = useMemo(
+    () => recording.files_read ?? (older ? undefined : filesRead(steps)),
+    [older, recording, steps],
+  );
   const further = useMemo(
     () => (older ? { loading, failed: !!failed, load: () => void (busy.current || load()) } : undefined),
     [older, loading, failed, load],
@@ -712,16 +719,11 @@ function Detail({
             aria-label="Summary"
             role="group"
           >
-            {story.since && <span>Since {clock(story.since * 1000)}</span>}
             {/* Of the whole recording, or nothing: a number that grows as more is loaded says something wrong. */}
             {!older && ran > 0 && <Fact icon={Terminal}>{plural(ran, "command")}</Fact>}
-            {files > 0 && <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>}
-            {(recording.lost || story.lost) > 0 && (
-              <Fact icon={CircleAlert} tone="warning">
-                Some actions may be missing: this computer was too busy to record everything
-              </Fact>
-            )}
-            {places.total > 0 && <Sites {...places} />}
+            {reads !== undefined && <Fact icon={FileText}>{plural(reads, "file")} read</Fact>}
+            <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>
+            <Sites {...places} />
           </p>
         )}
         <Secrets all={secrets} began={Date.parse(recording.began_at)} home={home} go={go} older={further} />

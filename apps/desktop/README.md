@@ -90,7 +90,7 @@ the filters and the page of the list as they left them.
 steps of one kind that follow each other together ("Edited 3 files"); a click opens them. A secret that was sent always
 stands alone. An opened recording starts with its secrets (`secrets.tsx`): first what was sent out and every secret that
 is still in its file, by its name and with a button to its finding, then one line for each kind of the rest: read, denied
-by the system, blocked by Locksmith. Opening one reads the recording back by itself until its commands are found. A copy of a secret that was read from a temporary file has its own line. The scan
+by the system, blocked by Locksmith. Opening one reads the recording back by itself until its commands are found, each shown with its parts on lines of their own (`shell.ts`). A copy of a secret that was read from a temporary file has its own line. The scan
 of the computer never sees such a file, so it is no finding. No secret value is shown: the recorder removes it before a
 line is written.
 The `recordings-*.ts` files know nothing of the app, so another page that shows recordings can use them.

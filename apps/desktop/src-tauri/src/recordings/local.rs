@@ -3,11 +3,12 @@
 //! draws both alike. Nothing of them goes to the server, and nothing is written down: what was read is kept in memory.
 
 use super::Looking;
-use super::names::{FAILED, FILE, Found, KINDS, SENT, SITE, found};
+use super::names::{FAILED, FILE, Found, KINDS, SENT, SITE, found, was_read};
 use crate::error::{Kind, Result, err};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -74,6 +75,7 @@ struct Recording<'a> {
     began_at: String,
     last_at: String,
     files: usize,
+    files_read: usize,
     sites: usize,
     /// Which sites, the ones it reached most often first.
     site_names: Vec<&'a str>,
@@ -166,6 +168,9 @@ struct Part {
     began: u64,
     last: u64,
     finds: Found,
+    /// The files it changed and read, as numbers made from their names: a long recording has more than [`MOST_NAMES`].
+    changed: HashSet<u64>,
+    read: HashSet<u64>,
 }
 
 /// What the agent said of its own work.
@@ -641,6 +646,12 @@ impl Known {
             if told {
                 self.row_of(&line);
             }
+            if reads(&line)
+                && let Ok(row) = serde_json::from_str::<Value>(&line)
+                && let Some(path) = was_read(&row)
+            {
+                self.part().read.insert(number(&path));
+            }
         }
     }
 
@@ -702,6 +713,9 @@ impl Known {
     fn row_of(&mut self, line: &str) {
         let part = self.part();
         for (name, times) in found(line) {
+            if name.0 == FILE {
+                part.changed.insert(number(&name.1));
+            }
             if part.finds.len() < MOST_NAMES || part.finds.contains_key(&name) {
                 *part.finds.entry(name).or_default() += times;
             }
@@ -819,13 +833,15 @@ impl Part {
 #[derive(Clone)]
 struct Changed<'a> {
     files: usize,
+    read: usize,
     sites: usize,
     site_names: Vec<&'a str>,
 }
 
 impl<'a> Changed<'a> {
     fn of(parts: &[&'a Part]) -> Self {
-        let files: HashSet<&str> = parts.iter().flat_map(|p| p.of(FILE)).collect();
+        let files: HashSet<&u64> = parts.iter().flat_map(|p| &p.changed).collect();
+        let read: HashSet<&u64> = parts.iter().flat_map(|p| &p.read).collect();
         let mut times: HashMap<&str, i64> = HashMap::new();
         for ((_, name), n) in parts
             .iter()
@@ -838,6 +854,7 @@ impl<'a> Changed<'a> {
         sites.sort_by(|(a, m), (b, n)| n.cmp(m).then(a.cmp(b)));
         Self {
             files: files.len(),
+            read: read.len(),
             sites: sites.len(),
             site_names: sites
                 .into_iter()
@@ -896,6 +913,7 @@ impl<'a> Of<'a> {
             began_at: stamp(part.began),
             last_at: stamp(part.last),
             files: changed.files,
+            files_read: changed.read,
             sites: changed.sites,
             site_names: changed.site_names,
             matches,
@@ -916,6 +934,21 @@ fn telling(line: &str) -> bool {
         "read" | "saved" | "lookup" => false,
         _ => true,
     }
+}
+
+/// Whether a line says that a file was read, by the agent or what it started. An app that it only installed reads for
+/// itself: ours looks through the whole computer.
+fn reads(line: &str) -> bool {
+    line.split_once("\"do\":\"").is_some_and(|(head, rest)| {
+        (rest.starts_with("read\"") || rest.starts_with("secret_read\""))
+            && !head.contains("\"linked\":true")
+    })
+}
+
+fn number(name: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    name.hash(&mut h);
+    h.finish()
 }
 
 /// What a user calls a program: an app by its name, anything else by its file. The window does the same (`calledBy`).
@@ -1193,6 +1226,11 @@ mod tests {
         assert_eq!(a["secret_blocks"], json!(["/home/dana/invoices/.env"]));
         assert_eq!((&a["files"], &a["sites"]), (&json!(1), &json!(1)));
         assert_eq!((&a["lines"], &a["ended"]), (&json!(5), &json!(true)));
+        // It was refused the only file it tried to read.
+        assert_eq!(
+            (&a["files_read"], &list[0]["files_read"]),
+            (&json!(0), &json!(1))
+        );
         assert_eq!(a["began_at"], "2026-12-23T04:26:40.000Z");
         assert_eq!(a["last_at"], "2026-12-23T04:26:44.500Z");
         assert_eq!(a["changed_at"], Value::Null);
@@ -1286,6 +1324,8 @@ mod tests {
         let all = &mut All::new();
         let list = f.list(all, json!({ "secrets": "true" }));
         assert_eq!(list[0]["secret_reads"], json!(["/p/.env"]));
+        // What the others read is not what the agent read.
+        assert_eq!(list[0]["files_read"], 1);
         assert_eq!(
             list[0]["secret_others"],
             json!([

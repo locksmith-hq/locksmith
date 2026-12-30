@@ -600,7 +600,7 @@ test("a very long recording opens at its newest actions, and loads older ones at
   bodies = { rec_p: [step(1, "one"), step(2, "two"), step(3, "three", long)] };
   await show();
   const newest = await screen.findByRole("button", { name: "Ran three" });
-  expect(screen.getByRole("group", { name: "Summary" })).toHaveTextContent(/^Since/);
+  expect(screen.getByRole("group", { name: "Summary" })).not.toHaveTextContent("Since");
   expect(screen.getByText("Older actions are not loaded yet.")).toBeInTheDocument();
   const more = screen.getByRole("button", { name: "Load more" });
   expect(newest.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -611,7 +611,6 @@ test("a very long recording opens at its newest actions, and loads older ones at
   const steps = [...screen.getByRole("list", { name: "Ran 3 commands" }).children];
   expect(steps.map((s) => s.querySelector("code")!.textContent)).toEqual(["three", "two", "one"]);
   expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
-  expect(screen.getByRole("group", { name: "Summary" })).not.toHaveTextContent("Since");
 });
 
 test("what an agent does shows by itself in what is open", async () => {
@@ -1292,7 +1291,7 @@ const listed = [
   { t: 100e9, pid: 5, do: "connect", to: "127.0.0.1:3199", proto: "tcp" },
 ];
 test("while older actions are not loaded, the figures are those of the whole recording", async () => {
-  recordings = [Object.assign({ ...complete, files: 87, sites: 4 }, { lost: 12 })];
+  recordings = [Object.assign({ ...complete, files: 87, files_read: 1204, sites: 4 }, { lost: 12 })];
   // The older page cannot be read now.
   bodies = { rec_1: [jsonl([JSON.parse(begin)]), jsonl(listed)] };
   pageFails = true;
@@ -1300,7 +1299,9 @@ test("while older actions are not loaded, the figures are those of the whole rec
   const summary = await screen.findByRole("group", { name: "Summary" });
   expect(summary).toHaveTextContent("87 files changed");
   expect(summary).toHaveTextContent("4 sites reached");
-  expect(summary).toHaveTextContent("Some actions may be missing");
+  expect(summary).toHaveTextContent("1,204 files read");
+  // Nobody can do anything about those.
+  expect(summary).not.toHaveTextContent(/missing/);
   expect(summary).not.toHaveTextContent("command");
 });
 
@@ -1311,7 +1312,7 @@ test("this computer is not among the sites that were reached", async () => {
   const whole = await screen.findByRole("group", { name: "Summary" });
   expect(whole).toHaveTextContent("1 command");
   expect(whole).toHaveTextContent("1 file changed");
-  expect(whole).not.toHaveTextContent("reached");
+  expect(whole).toHaveTextContent("0 sites reached");
 });
 
 test("a call that is told again where a long recording goes on is one step", async () => {
@@ -1382,13 +1383,26 @@ test("a recording that went on in a new file is one, and a folder that waits for
   expect(items[0]).not.toHaveTextContent("spare");
 });
 
-test("that some of it may be missing is said on top", async () => {
-  recordings = [{ ...complete, id: "rec_g" }];
-  bodies = { rec_g: [`${step(1, "one")}\n` + jsonl([{ t: 2e9, pid: 1, do: "gap", lost: 1200 }])] };
+test("a recording that only the server has tells the files it read once all of it is loaded", async () => {
+  const opened = (t: number, path: string) => ({ t: t * 1e9, pid: 3, do: "read", path });
+  const some = [
+    { t: 1e9, pid: 1, do: "start", child: 3 },
+    { t: 1e9, pid: 3, do: "args", args: ["make"] },
+    opened(2, "/p/a.ts"),
+    opened(2, "/p/a.ts"),
+    opened(2, "/p/b.ts"),
+    opened(2, "/usr/lib/c.so"),
+    opened(2, "/p/.git/HEAD"),
+  ];
+  recordings = [complete];
+  bodies = { rec_1: [jsonl([JSON.parse(begin)]), jsonl(some)] };
+  pageFails = true;
   await show();
-  expect(await screen.findByRole("group", { name: "Summary" })).toHaveTextContent(
-    "Some actions may be missing: this computer was too busy to record everything",
-  );
+  const summary = await screen.findByRole("group", { name: "Summary" });
+  expect(summary).not.toHaveTextContent("read");
+  pageFails = false;
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(summary).toHaveTextContent("2 files read"));
 });
 
 test("a key that the list does not have leads to the list", async () => {
@@ -1473,8 +1487,9 @@ test("opening a secret loads what happened to it, however far back it is", async
   await userEvent.click(within(box).getByRole("button", { name: /^1 secret blocked/ }));
   expect(await within(box).findAllByText("The agent itself")).toHaveLength(1);
   expect(within(box).queryByText("Loading details…")).not.toBeInTheDocument();
-  // The time is beside the command, never on the line: only what is loaded has one.
-  expect(within(box).getByRole("button", { name: /^\.env/ })).not.toHaveTextContent(/\d:\d\d/);
+  // The only one is not named again on a line of its own, but where it is is told.
+  expect(within(box).queryByRole("button", { name: /^\.env/ })).not.toBeInTheDocument();
+  expect(box).toHaveTextContent("/p/.env");
   expect(within(box).getByRole("list", { name: "Commands" })).toHaveTextContent(/\d:\d\d:\d\d/);
 });
 

@@ -72,6 +72,11 @@ pub fn holds_secrets(path: &str) -> bool {
 /// A file that is called `.oauth_token`, `api-key` or `password.txt` is one, whatever wrote it. Code that is about them
 /// (`tokens.css`, `auth_token.py`) has an ending of its own.
 fn named_as_secret(path: &str) -> bool {
+    // Git keeps a file for each branch, and the user chose its name.
+    let git = path.split_once("/.git/").map_or("", |(_, p)| p);
+    if git.starts_with("refs/") || git.starts_with("logs/") || git.contains("/logs/") {
+        return false;
+    }
     let name = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
     let (stem, ending) = match name.rsplit_once('.') {
         // `.token` has no ending.
@@ -85,6 +90,8 @@ fn named_as_secret(path: &str) -> bool {
     // The colors and sizes of a design are kept in `tokens.json`.
     matches!(ending, "" | "txt" | "json" | "jwt")
         && name != "tokens.json"
+        // Lists of what nobody should choose are public.
+        && !stem.contains("common-password")
         && [
             "token",
             "tokens",
@@ -109,15 +116,23 @@ fn only_public(path: &str, text: &str) -> bool {
         && !text.contains("PRIVATE KEY")
 }
 
+/// A library about tokens is none: package managers keep whole ones in their cache.
+fn is_code(name: &str) -> bool {
+    [
+        ".py", ".pyc", ".pyi", ".js", ".mjs", ".cjs", ".ts", ".map", ".rs", ".go", ".rb", ".so",
+    ]
+    .iter()
+    .any(|e| name.ends_with(e))
+}
+
 /// Secrets in the folders of the system: a program can hide its environment and passwords nowhere better than there.
 pub(crate) fn telling(path: &str) -> bool {
     let low = path.replace('\\', "/").to_ascii_lowercase();
     low.starts_with("/etc/ssl/private/")
         || low.contains("/.cache/")
-            && low
-                .rsplit('/')
-                .next()
-                .is_some_and(|n| n.starts_with("token") || n.starts_with("credentials"))
+            && low.rsplit('/').next().is_some_and(|n| {
+                (n.starts_with("token") || n.starts_with("credentials")) && !is_code(n)
+            })
         || low.starts_with("/proc/") && low.ends_with("/environ")
         || low.starts_with("/run/secrets/")
         || low.contains("/keychains/")
@@ -335,10 +350,11 @@ impl Contents {
             return;
         }
         self.ready();
-        // What a row is about must stay findable, so only what looks like chance goes from there.
+        // What a row is about must stay findable, so only what looks like chance goes from there. So it is with the file
+        // that a text is of, and the text itself was cleaned of all when the row was made.
         let names = !matches!(
             act,
-            Act::Args { .. } | Act::Call { .. } | Act::Answer { .. } | Act::Content { .. }
+            Act::Args { .. } | Act::Call { .. } | Act::Answer { .. }
         );
         each_text(act, &mut |s| self.known(s, names));
     }
@@ -421,6 +437,16 @@ impl Contents {
         if !(SHORT..LONG).contains(&value.len()) || GONE.contains(value) {
             return;
         }
+        let has = |f: fn(&char) -> bool| value.chars().any(|c| f(&c));
+        let random = value.len() >= 16
+            && has(char::is_ascii_digit)
+            && has(char::is_ascii_alphabetic)
+            && !value.contains(['/', '\\', '.', ' ']);
+        // The password of a local database is often the name of the project or of the user. Every path has it, so taking
+        // it out hides no secret, only which file or command a row is about.
+        if !random && from.split(['/', '\\']).any(|folder| folder == value) {
+            return;
+        }
         let hash = |v: &str| -> [u8; 32] { Sha256::digest(v).into() };
         if self.known.contains(&hash(value)) {
             return;
@@ -452,14 +478,10 @@ impl Contents {
         if *web != value {
             looks.push(web);
         }
-        let has = |f: fn(&char) -> bool| value.chars().any(|c| f(&c));
         self.secrets.push(Secret {
             looks,
             from: from.to_owned(),
-            random: value.len() >= 16
-                && has(char::is_ascii_digit)
-                && has(char::is_ascii_alphabetic)
-                && !value.contains(['/', '\\', '.', ' ']),
+            random,
         });
     }
 
@@ -1077,6 +1099,40 @@ mod tests {
         let mut c = Contents::default();
         let (shown, _) = parts(c.file("read", "/p/.env", b"export A_LONG_SETTING_NAME=\nB=2\n", 9));
         assert_eq!(shown, format!("export A_LONG_SETTING_NAME= \nB= {GONE}\n"));
+    }
+
+    #[test]
+    fn the_name_of_the_project_or_the_user_is_no_secret_when_it_is_also_a_password() {
+        let mut c = Contents::default();
+        let env = b"DB_PASSWORD=acme-shop\nADMIN_PASS=dana.levy\nAPI_KEY=purple-monkey\n";
+        c.file("read", "/Users/dana.levy/acme-shop/.env", env, 9);
+        assert_eq!(c.found_in("/Users/dana.levy/acme-shop/.env"), Some(true));
+        let path = "/Users/dana.levy/acme-shop/src/purple-monkey.ts";
+        let (name, text) = match c.file("read", path, b"acme-shop purple-monkey", 9) {
+            Some(mut a) => {
+                c.row(&mut a);
+                match a {
+                    Act::Content { name, text, .. } => (name, text),
+                    a => panic!("{a:?}"),
+                }
+            }
+            None => panic!("nothing"),
+        };
+        assert_eq!((name.as_str(), text), (path, format!("acme-shop {GONE}")));
+        let mut a = Act::Args {
+            args: vec![format!("cat {path}")],
+        };
+        c.row(&mut a);
+        let args = vec![format!("cat /Users/dana.levy/acme-shop/src/{GONE}.ts")];
+        assert_eq!(a, Act::Args { args });
+        // One that nobody would call a folder is always taken out.
+        let key = "a8f5f167f44f4964e6c998dee827110c";
+        let from = format!("/p/{key}/.env");
+        c.file("read", &from, format!("T={key}").as_bytes(), 9);
+        let mut a = Act::Read { path: from };
+        c.row(&mut a);
+        let path = format!("/p/{GONE}/.env");
+        assert_eq!(a, Act::Read { path });
     }
 
     #[test]

@@ -219,11 +219,13 @@ function newStepsOf(s: Story): Step[] {
       continue;
     }
     const unasked = c.upkeep ? { unasked: true } : c.meanwhile && { meanwhile: true };
-    const title = c.through
-      ? { kind: "program" as const, verb: "Another program ran", what: c.text }
-      : c.inside
-        ? used(c)
-        : { kind: "run" as const, verb: "Ran", what: c.text };
+    const title = c.ours
+      ? { kind: "program" as const, verb: "Locksmith", what: "looked for keys left in files on this computer" }
+      : c.through
+        ? { kind: "program" as const, verb: "Another program ran", what: c.text }
+        : c.inside
+          ? used(c)
+          : { kind: "run" as const, verb: "Ran", what: c.text };
     under.set(c, add(c, { ...title, ...unasked }));
   }
   steps.sort((a, b) => a.t - b.t);

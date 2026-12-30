@@ -882,7 +882,12 @@ impl Sink {
             Act::Start { child } => drop(o.ours.remove(child)),
             Act::End { .. } => drop(o.ours.remove(&row.pid)),
             // The second one when it was opened by the user, or by `open`: the system starts it then, not the agent.
-            Act::Program { path } | Act::PickedUp { program: path, .. } => {
+            Act::Program { path }
+            | Act::PickedUp {
+                program: path,
+                followed: true,
+                ..
+            } => {
                 o.ours.remove(&row.pid);
                 // Of this very start: a number is used again, and a program can turn into another one.
                 let code = self.origins.get(&(row.pid, row.t))?.app.as_ref()?;

@@ -517,6 +517,31 @@ test("a program that opened a file the agent wrote is told apart, and lost actio
   expect(s.lost).toBe(7);
 });
 
+test("our own app's search for keys is one line, with no secret read", () => {
+  const app = "/Applications/Locksmith.app/Contents/MacOS/locksmith-desktop";
+  const at = (when: number, r: Row): Row => ({ ...r, t: when * 1e9 });
+  const read = at(3, row(8, "read", { path: "/home/d/web/.env" }));
+  const opened = tell([
+    at(1, agent()),
+    at(2, row(8, "picked_up", { path: app, written_by: 1, program: app, followed: true })),
+    at(2, row(8, "ours", { path: app })),
+    read,
+  ]);
+  const started = tell([
+    at(1, agent()),
+    at(1, row(1, "start", { child: 8 })),
+    at(2, row(8, "program", { path: app })),
+    at(2, row(8, "ours", { path: app })),
+    at(2, row(8, "args", { args: [app] })),
+    read,
+  ]);
+  for (const s of [opened, started]) {
+    const lines = stepsOf(s).map((x) => `${x.verb} ${x.what}`);
+    expect(lines).toEqual(["Started Codex", "Locksmith looked for keys left in files on this computer"]);
+    expect(s.commands.flatMap((c) => c.deeds).some((d) => d.secret)).toBe(false);
+  }
+});
+
 test("the agent's words cannot hide or turn around what is shown", () => {
   expect(plain("a\u202eb\u200bc\u0007d\ne")).toBe("a\ufffdb\ufffdc\ufffdd\ne");
 });

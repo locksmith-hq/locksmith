@@ -3,21 +3,17 @@
 // The window may not ask the API for the recordings paths, so the `recordings` Rust part asks for it with the user's
 // sign-in and hands the JSON here (`src-tauri/src/recordings`).
 // Secret values never arrive: the recorder removes them before a line is written, and this page shows only what it kept.
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { unwrap, type components } from "@locksmith/sdk";
-import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Alert, AlertDescription } from "@locksmith-hq/ui/alert";
-import { Badge } from "@locksmith-hq/ui/badge";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@locksmith-hq/ui/breadcrumb";
 import { Button } from "@locksmith-hq/ui/button";
 import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
@@ -26,14 +22,13 @@ import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
 import { Loader } from "@locksmith-hq/ui/loader";
-import { SessionCard } from "@locksmith-hq/ui/session-card";
-import { Timeline, TimelineItem, useArrivals } from "@locksmith-hq/ui/timeline";
+import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
+import { Timeline, TimelineItem } from "@locksmith-hq/ui/timeline";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import {
   Bot,
   Box,
   ChevronRight,
-  AppWindow,
   CircleAlert,
   Clock,
   FilePen,
@@ -55,10 +50,11 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { api, call, messageOf, remembered } from "../../lib/bridge";
-import { clock, date, shortClock } from "../../lib/clock";
+import { clock } from "../../lib/clock";
 import { useRead, type Topic } from "../../lib/read";
 import { Cut } from "./cut";
 import { Effects, quietOf, stopped } from "./effects";
+import { useHold } from "./hold";
 import { Appears, Unfolds } from "./moving";
 import {
   beside,
@@ -84,7 +80,7 @@ import {
   type Part,
   type Read,
 } from "./recordings-conversations";
-import { placesOf, plain, type Deed, type Lines } from "./recordings-model";
+import { placesOf, type Deed, type Lines } from "./recordings-model";
 import {
   ACTIONS as DONE,
   WHEN,
@@ -93,16 +89,21 @@ import {
   matching,
   projectOf,
   sinceOf,
-  timesOf,
-  titleOf,
-  type Did,
   type Looking,
 } from "./recordings-search";
 import { Sites } from "./recordings-sites";
+import {
+  AgentIcon,
+  FIRST_PAGE,
+  OlderRecordings,
+  RecordingsTable,
+  StateBadge,
+  calledOf,
+  type At,
+} from "./recordings-table";
 import { filesChanged, folderOf, type Step } from "./recordings-steps";
-import { SECRETS, STATUS, isAmong, isIdle, secretsOf, stateOf, type State } from "./recordings-state";
-import { MARK, Secrets, TONE, happenedIn } from "./secrets";
-import { Split, useSplit } from "./split";
+import { SECRETS, isAmong, isIdle } from "./recordings-state";
+import { Secrets, happenedIn } from "./secrets";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
 
 /** What was recorded of an agent on this computer. Times are milliseconds since 1970. */
@@ -221,31 +222,8 @@ async function entitled(): Promise<boolean> {
   }
 }
 
-/** The time now in milliseconds. It goes on by itself, `every` so many milliseconds, or not at all. */
-function useNow(every: number | undefined): number {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!every) return;
-    setNow(Date.now());
-    const timer = setInterval(() => document.visibilityState === "visible" && setNow(Date.now()), every);
-    return () => clearInterval(timer);
-  }, [every]);
-  return now;
-}
-
 /** What the list of recordings changes with: more was written on this computer. */
 const NEWS: Topic[] = ["recordings"];
-
-/** Its state, when there is something to say: that an agent is done is what one expects. */
-const Status = ({ r }: { r: Recording }) => {
-  const state = stateOf(r);
-  if (state === "complete") return null;
-  return (
-    <Badge variant={STATUS[state].variant} busy={state === "recording"}>
-      {STATUS[state].label}
-    </Badge>
-  );
-};
 
 const Failed = ({ error }: { error: string }) => (
   <Alert variant="destructive" className="mb-4">
@@ -256,9 +234,8 @@ const Failed = ({ error }: { error: string }) => (
 /** Moments and actions drawn before a button: an agent can do thousands of things. */
 const MOMENTS = 100;
 const ACTIONS = 12;
-/** The server lists this many recordings at a time, and the page draws this many. */
+/** The server lists this many recordings at a time. */
 const LISTED = 200;
-const CARDS = 30;
 
 const ICONS: Record<MomentKind, LucideIcon> = {
   asked: MessageSquare,
@@ -275,15 +252,6 @@ const ICONS: Record<MomentKind, LucideIcon> = {
   web: Globe,
   tool: Wrench,
   program: Workflow,
-};
-
-const FOUND: Record<Did, LucideIcon> = {
-  site: Globe,
-  file: FilePen,
-  command: Terminal,
-  secret: KeyRound,
-  sent: KeyRound,
-  failed: CircleAlert,
 };
 
 /** "4m 20s": how long something took. */
@@ -579,6 +547,8 @@ function Detail({
   looking?: Looking;
   go: (page: string) => void;
 }) {
+  const page = useRef<HTMLDivElement>(null);
+  useHold(page, "li");
   const [memory] = useState(() => openedBefore());
   const [got, setGot] = useState(() => stillGood(memory.get(listed.key), listed));
   /** The same, for what goes on while it is drawn. */
@@ -697,7 +667,7 @@ function Detail({
   const short = useCallback((text: string) => home(folder ? text.replaceAll(folder, "") : text), [folder]);
   const drawn = moments.slice(0, most);
 
-  if (!got) return <Side className="flex-1 pr-3">{failed ? <Failed error={failed} /> : <Loader />}</Side>;
+  if (!got) return failed ? <Failed error={failed} /> : <Loader />;
   const more = () => {
     latest.current!.asked = true;
     setMost(most + MOMENTS);
@@ -710,7 +680,7 @@ function Detail({
   );
   const ran = steps.filter((s) => s.kind === "run" && !beside(s)).length;
   return (
-    <Side className="flex-1 pr-3">
+    <div ref={page}>
       <Appears>
         {recording.changed_at && (
           <Alert variant="destructive" className="mb-4">
@@ -755,7 +725,7 @@ function Detail({
         {moments.length || only ? (
           <>
             <div className="mb-3 flex items-center gap-1.5 text-sm text-muted-foreground">
-              <h3 className="m-0 mr-1.5 text-sm font-semibold text-foreground">All activity</h3>
+              <h2 className="m-0 mr-1.5 text-sm font-semibold text-foreground">All activity</h2>
               {only && <>Only what matches {everything}</>}
             </div>
             {!none ? (
@@ -778,127 +748,20 @@ function Detail({
           </EmptyState>
         )}
         {failed && <Failed error={failed} />}
-        {(moments.length > most || older) && <Older loading={loading} left={older} onClick={more} />}
+        {(moments.length > most || older) && <OlderActions loading={loading} left={older} onClick={more} />}
       </Appears>
-    </Side>
+    </div>
   );
 }
 
 /** `left`: whether older actions are still on the server, not only hidden. */
-const Older = ({ loading, left, onClick }: { loading: boolean; left: boolean; onClick: () => void }) => (
+const OlderActions = ({ loading, left, onClick }: { loading: boolean; left: boolean; onClick: () => void }) => (
   <div className="mt-5 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
     <Button type="button" variant="outline" disabled={loading} onClick={onClick}>
       {loading ? "Loading…" : "Load more"}
     </Button>
     {left && !loading && "Older actions are not loaded yet."}
   </div>
-);
-
-/** "Today", "Yesterday" or the date. */
-function dayOf(ms: number, now = new Date()): string {
-  const at = new Date(ms);
-  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
-  if (days === 0) return "Today";
-  if (days === 1) return "Yesterday";
-  return date(ms);
-}
-
-/** When it was started last: where it is in the list goes by that. */
-const beganOf = (r: Talk) => r.started;
-
-/** What needs a word in a narrow list. */
-const SHORT: Partial<Record<State, string>> = { stopped: "Interrupted" };
-interface OfCard {
-  r: Talk;
-  strip: boolean;
-  selected: boolean;
-  /** Whether the list was read on this visit. What an agent did when it was read last says nothing of now. */
-  sure: boolean;
-  onClick: () => void;
-}
-/** The agent's name beside its icon: only read aloud when the icon is its own, and seen when it is a plain one. */
-const AgentName = ({ agent }: { agent: string }) => (
-  <span className={agentLogoFor(agent) ? "sr-only" : ""}>{agent}, </span>
-);
-
-/** One line for what it was about and one for where and how long. What it did is on the right, once it is open. `strip`:
- * only its icon. */
-const Card = ({ r, strip, selected, sure, onClick }: OfCard) => {
-  const name = titleOf(r);
-  const project = projectOf(r);
-  const state = stateOf(r);
-  // The time of one that runs is in seconds, and since when one waits in minutes.
-  const now = useNow(state === "recording" ? 1000 : state === "idle" ? 20_000 : undefined);
-  const quiet = Math.max(0, now - Date.parse(r.last_at));
-  const took =
-    state === "idle"
-      ? quiet < 60_000
-        ? "just now"
-        : `${span(Math.floor(quiet / 60_000) * 60)} ago`
-      : span((r.ran + (state === "recording" ? quiet : 0)) / 1000);
-  const match = r.matches?.[0];
-  const Icon = match && FOUND[match.kind];
-  return (
-    <SessionCard
-      className={`relative w-full py-2 [&_.ls-agent-logo]:size-7! ${
-        strip
-          ? "grid-cols-1 justify-items-center gap-0 px-0 [&_.ls-session-main]:sr-only"
-          : "grid-cols-[auto_minmax(0,1fr)] gap-2.5 px-2.5 [&_.ls-session-badge]:ml-auto [&_.ls-session-badge]:flex-none [&_.ls-session-main]:gap-0.5 [&_.ls-session-name]:line-clamp-2 [&_.ls-session-name]:whitespace-normal"
-      }`}
-      logo={agentLogoFor(r.agent)}
-      name={name || r.agent}
-      badge={<span className="@max-[235px]:sr-only">{shortClock(beganOf(r))}</span>}
-      detail={
-        <>
-          <span className="flex min-h-5.5 items-center gap-2">
-            <span className="min-w-0 flex-1 truncate">
-              {name && <AgentName agent={r.agent} />}
-              {project && project !== name ? `${project}, ${took}` : took}
-            </span>
-            <span className="flex flex-none items-center gap-2 text-xs">
-              {secretsOf(r).map(({ kind, label, title, names }) => {
-                const Mark = kind === "unknown" ? KeyRound : kind === "others" ? AppWindow : MARK[kind];
-                return (
-                  <span
-                    key={kind}
-                    className={`inline-flex items-center gap-1 ${kind === "unknown" || kind === "others" ? "text-(--warning-text)" : TONE[kind]}`}
-                    title={title}
-                  >
-                    <Mark className="size-3.5" aria-hidden="true" />
-                    <span aria-hidden="true">{names || "?"}</span>
-                    <span className="sr-only">{label}</span>
-                  </span>
-                );
-              })}
-              {state !== "complete" && (sure || r.changed_at || r.cut_at) && (
-                <Badge variant={STATUS[state].variant} busy={state === "recording"} title={STATUS[state].label}>
-                  {SHORT[state] ?? STATUS[state].label}
-                </Badge>
-              )}
-            </span>
-          </span>
-          {match && Icon && (
-            <span className="mt-0.5 flex items-center gap-1.5 text-foreground" title={home(match.body)}>
-              <Icon className="size-3.5 flex-none" aria-hidden="true" />
-              <span className="truncate">
-                {["file", "secret"].includes(match.kind) ? nameOf(match.body) : home(match.body)}
-              </span>
-              <span className="-ml-1.5 flex-none">, {timesOf(match.times)}</span>
-            </span>
-          )}
-        </>
-      }
-      selected={selected}
-      onClick={onClick}
-    />
-  );
-};
-
-/** A row of the list. */
-const Row = ({ r, children }: { r: Talk; children: ReactNode }) => (
-  <li title={[plain(r.title ?? ""), r.agent, r.folder && home(r.folder), clock(beganOf(r))].filter(Boolean).join("\n")}>
-    {children}
-  </li>
 );
 
 /** The agent whose recordings were asked for on another page, until this page opens. */
@@ -999,6 +862,14 @@ const merged = (had: Recording[], more: Recording[]) => {
   return [...had, ...more.filter((r) => !known.has(partOf(r)) && !changed.has(file(r)))];
 };
 
+/** Recordings that were loaded after the first page of a list. */
+interface Older {
+  key: string;
+  rows: Recording[];
+  end: boolean;
+}
+const OLDER = "recordings older";
+
 /** The newest recordings that match, and the older ones that were asked for since. */
 function useRecordings(query: Query) {
   const key = JSON.stringify(query);
@@ -1009,11 +880,13 @@ function useRecordings(query: Query) {
   } = useRead(
     async (local) => ({ key, rows: await recordingsList(undefined, askedIn(query), local) }),
     NEWS,
-    askedIn(query) ? undefined : "recordings",
+    // Whoever comes back from a recording finds the list as it was, of a search too.
+    askedIn(query) ? "recordings found" : "recordings",
   );
   usePlan(again);
-  const remembered = useRef(got);
-  const [older, setOlder] = useState<{ key: string; rows: Recording[]; end: boolean }>();
+  const had = useRef(got);
+  const [older, setOlder] = useState(() => remembered().get(OLDER) as Older | undefined);
+  useEffect(() => void (older && remembered().set(OLDER, older)), [older]);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState("");
   // What arrived under any search: the choices stay while one of them is picked.
@@ -1065,7 +938,7 @@ function useRecordings(query: Query) {
     /** Whether what is shown answers what is asked now. */
     fresh: got?.key === key,
     /** Whether it was read on this visit, not only remembered from the last one. */
-    current: got !== remembered.current,
+    current: got !== had.current,
     // A full answer can have more behind it.
     more: !!got && !mine?.end && (!!mine || got.rows.length >= LISTED),
     loading,
@@ -1077,243 +950,122 @@ function useRecordings(query: Query) {
 /** While the user types, nothing is asked. */
 const TYPING = 300;
 
-/** Gives the page what is left of the window below the title, so that its two sides scroll and the window does not. */
-function useFill() {
-  const ref = useRef<HTMLDivElement>(null);
-  const fill = useCallback(() => {
-    const [el, main] = [ref.current, ref.current?.closest("main")];
-    if (!el || !main) return;
-    const under = parseFloat(getComputedStyle(main).paddingBottom) || 0;
-    const top = el.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
-    el.style.height = `${Math.max(0, main.clientHeight - top)}px`;
-    // Down to the edge of the window: each side has the room below its own end.
-    el.style.marginBottom = `${-under}px`;
-  }, []);
-  // What is above it can come and go with any render.
-  useLayoutEffect(fill);
-  useEffect(() => {
-    window.addEventListener("resize", fill);
-    // The banners above the window's pages change its height too.
-    const main = ref.current?.closest("main");
-    const seen = main && typeof ResizeObserver !== "undefined" ? new ResizeObserver(fill) : undefined;
-    if (main) seen?.observe(main);
-    return () => {
-      window.removeEventListener("resize", fill);
-      seen?.disconnect();
-    };
-  });
-  return ref;
+/** The list as the user left it, for when they come back from a recording. */
+interface Left {
+  query: Query;
+  at: At;
+  /** Whether agents that were only opened are listed too. */
+  idle: boolean;
 }
+const LEFT = "recordings left";
+const ALL: Query = { words: "", picks: {} };
+const left = (): Left =>
+  wanted
+    ? { query: { words: "", picks: { agent: [wanted] } }, at: FIRST_PAGE, idle: false }
+    : ((remembered().get(LEFT) as Left | undefined) ?? { query: ALL, at: FIRST_PAGE, idle: false });
 
-/**
- * One side: it scrolls on its own, and its end does not move the other. New things come in at its top, so what the user
- * reads further down stays where it is. Not every webview does that by itself. `news` names the list of recordings in it,
- * for its new ones to slide in, as the timeline's do by themselves.
- */
-function Side({ className, children, news }: { className: string; children: ReactNode; news?: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useArrivals(ref, { on: news !== undefined, entries: ":scope > section > ul > li", of: news });
-  const held = useRef<{ item: Element; at: number }>(undefined);
-  const from = (item: Element) => item.getBoundingClientRect().top - ref.current!.getBoundingClientRect().top;
-  const hold = () => {
-    const top = ref.current!.getBoundingClientRect().top;
-    const items = ref.current!.scrollTop > 0 ? [...ref.current!.querySelectorAll("li")] : [];
-    const item = items.find((i) => i.getBoundingClientRect().bottom > top);
-    held.current = item && { item, at: from(item) };
-  };
-  useLayoutEffect(() => {
-    if (!held.current?.item.isConnected) return;
-    const moved = from(held.current.item) - held.current.at;
-    if (moved) ref.current!.scrollTop += moved;
-  });
-  return (
-    <div
-      ref={ref}
-      onScroll={hold}
-      className={`min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain pb-7 [overflow-anchor:none] [scrollbar-width:thin] ${className}`}
-    >
-      {children}
-    </div>
-  );
+/** The recording that is opened from the list, and what was looked for: its page starts with it. */
+interface Handed {
+  recording: Talk;
+  looking?: Looking;
 }
+const HANDED = "recordings handed";
 
 const FADED = { opacity: 0 };
 const SHOWN = { opacity: 1, transition: { duration: 0.18 } };
 
-/** `item`: the conversation that another page leads to. */
-export function Page({ go, item }: { go: (page: string) => void; item?: string }) {
-  const [picks, setPicks] = useState<FilterValue>((): FilterValue => (wanted ? { agent: [wanted] } : {}));
-  const [typed, setTyped] = useState("");
-  const [words, setWords] = useState("");
+/** The list. A recording opens on a page of its own (`Item`). */
+export function Page({ go }: { go: (page: string) => void }) {
+  const [start] = useState(left);
+  const [query, setQuery] = useState(start.query);
+  const [typed, setTyped] = useState(start.query.words);
+  const [at, setAt] = useState(start.at);
+  const [idle, setIdle] = useState(start.idle);
+  const { words, picks } = query;
   useEffect(() => {
     wanted = "";
   }, []);
+  useEffect(() => void remembered().set(LEFT, { query, at, idle } satisfies Left), [query, at, idle]);
+  const ask = (next: Partial<Query>) => {
+    setQuery((had) => ({ ...had, ...next }));
+    setAt((had) => ({ ...had, page: 1 }));
+  };
   useEffect(() => {
-    const timer = setTimeout(() => setWords(typed.trim()), TYPING);
+    if (typed.trim() === words) return;
+    const timer = setTimeout(() => ask({ words: typed.trim() }), TYPING);
     return () => clearTimeout(timer);
-  }, [typed]);
+  }, [typed, words]);
   const plan = useRead(entitled, [], PLAN_NOW);
   const here = useHere();
-  const query = useMemo(() => ({ words, picks }), [words, picks]);
   const { data: all, known, error, again, fresh, current, more, loading, failed, loadMore } = useRecordings(query);
   // The server tells which have to do with secrets, not what became of them.
   const found = useMemo(
     () => all && conversationsOf(all).filter((r) => !picks.secrets?.length || isAmong(r, picks.secrets)),
     [all, picks.secrets],
   );
-  const [most, setMost] = useState(CARDS);
-  useEffect(() => setMost(CARDS), [query]);
   // An agent that was only opened has nothing to tell. A search still finds it.
-  const [idle, setIdle] = useState(false);
   const idles = useMemo(() => (askedIn(query) ? [] : (found ?? []).filter(isIdle)), [found, query]);
   const data = useMemo(
     () => (idle || idles.length === found?.length ? found : found?.filter((r) => !idles.includes(r))),
     [found, idle, idles],
   );
-  const split = useSplit();
-  const fill = useFill();
-  const [picked, setPicked] = useState<string>();
-  const searching = !!askedIn(query);
-  // The first one is opened until the user picks. It stays open when another begins above it.
-  const first = useRef<{ query: Query; key?: string }>({ query });
-  if (first.current.query !== query) first.current = { query };
-  const open = data?.find((r) => r.key === picked) ?? data?.find((r) => r.key === first.current.key) ?? data?.[0];
-  if (fresh) first.current.key = open?.key;
-  // It may be on an older page of the list, so those are read until it is there.
-  const [goal, setGoal] = useState(item);
-  const [lost, setLost] = useState<"gone" | "failed">();
-  useEffect(() => {
-    if (!goal || !data) return;
-    const at = data.findIndex((r) => r.runs.some((p) => p.id === goal || p.conversation?.body === goal));
-    if (at >= 0) {
-      setPicked(data[at]!.key);
-      setMost((n) => Math.max(n, at + 1));
-      setGoal(undefined);
-    } else if (failed) {
-      setLost("failed");
-      setGoal(undefined);
-    } else if (error) setGoal(undefined);
-    else if (fresh && current && !loading) {
-      if (more) void loadMore();
-      else {
-        setLost("gone");
-        setGoal(undefined);
-      }
-    }
-  }, [goal, data, error, failed, fresh, current, loading, more, loadMore]);
-  useEffect(() => {
-    if (open && !goal) see(open);
-  }, [open, goal]);
-
+  const page = useRef<HTMLDivElement>(null);
+  useHold(page, "tbody > tr");
   // The list after a wait fades in. One that was remembered is there.
   const waited = useRef(!data);
-  const cards = data?.slice(0, most) ?? [];
-
+  const searching = !!askedIn(query);
   const free = plan.data === false;
-  if (!data || goal) return error ? <Failed error={error} /> : <Loader />;
+  if (!data) return error ? <Failed error={error} /> : <Loader />;
+
   const options = (of: (r: Recording) => string, picked: string[] = []) =>
     [...new Set([...known.map(of), ...picked])].filter(Boolean).sort((a, b) => a.localeCompare(b));
-  const bar = (known.length > 0 || searching) && (
-    <FilterBar
-      className="mb-5"
-      defaultValue={picks}
-      onChange={setPicks}
-      filters={[
-        { key: "did", label: "Action", options: DID },
-        { key: "secrets", label: "Secrets", options: Object.values(SECRETS), single: true },
-        { key: "agent", label: "Agent", options: options((r) => called(r.agent), picks.agent) },
-        { key: "project", label: "Project", options: options(projectOf) },
-        { key: "when", label: "When", options: WHEN, single: true },
-      ]}
-    >
-      <InputGroup className="w-80 max-w-full">
-        <InputGroupAddon>
-          <Search />
-        </InputGroupAddon>
-        <InputGroupInput
-          type="search"
-          aria-label="Search recordings"
-          placeholder="Name, site, file or command"
-          maxLength={200}
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-        />
-      </InputGroup>
-    </FilterBar>
+  const agents = Object.keys(picks).join() === "agent" && !words ? picks.agent!.join(" or ") : "";
+  const none = !searching ? (
+    <EmptyState title="No recordings yet">
+      {!free && here.data?.state === "on" && !here.data.id && here.data.sends !== false
+        ? "This computer was set up from another workspace or by an administrator, so its recordings are not here."
+        : "What agents do on this computer shows here once it is recorded."}
+    </EmptyState>
+  ) : agents ? (
+    <EmptyState title={`No recordings of ${agents} yet`}>They show here from the next time it works.</EmptyState>
+  ) : (
+    <EmptyState kind="no-results" size="compact" title="No recording matches">
+      Remove a filter, or search for something else.
+    </EmptyState>
   );
-  const older = (data.length > most || more) && (
-    <div className="grid gap-3">
-      {failed && <Failed error={failed} />}
-      <Button
-        type="button"
-        variant="outline"
-        className="h-auto min-h-8 px-1 whitespace-normal"
-        disabled={loading || !fresh}
-        onClick={() => {
-          setMost(most + CARDS);
-          if (data.length <= most + CARDS && more) void loadMore();
-        }}
-      >
-        {loading ? "Loading…" : "Load more"}
-      </Button>
-    </div>
-  );
-  if (!open) {
-    const agents = Object.keys(picks).join() === "agent" && !words ? picks.agent!.join(" or ") : "";
-    return (
-      // The same element as below: the filters stay open when the last recording goes.
-      <motion.div ref={fill} className="flex flex-col" initial={waited.current && FADED} animate={SHOWN}>
-        {error && <Failed error={error} />}
-        <ThisComputer here={here} free={free} onChange={again} />
-        {bar}
-        {!searching ? (
-          <EmptyState title="No recordings yet">
-            {!free && here.data?.state === "on" && !here.data.id && here.data.sends !== false
-              ? "This computer was set up from another workspace or by an administrator, so its recordings are not here."
-              : "What agents do on this computer shows here once it is recorded."}
-          </EmptyState>
-        ) : agents ? (
-          <EmptyState title={`No recordings of ${agents} yet`}>They show here from the next time it works.</EmptyState>
-        ) : (
-          <EmptyState kind="no-results" size="compact" title="No recording matches">
-            Remove a filter, or search for something else.
-          </EmptyState>
-        )}
-      </motion.div>
-    );
-  }
-  const days = new Map<string, Talk[]>();
-  for (const r of cards) {
-    const day = dayOf(beganOf(r));
-    days.set(day, [...(days.get(day) ?? []), r]);
-  }
   return (
-    <motion.div ref={fill} className="flex flex-col" initial={waited.current && FADED} animate={SHOWN}>
+    <motion.div ref={page} initial={waited.current && FADED} animate={SHOWN}>
       {error && <Failed error={error} />}
       <ThisComputer here={here} free={free} onChange={again} />
-      {bar}
-      {lost && !picked && (
-        <Alert className="mb-4">
-          <AlertDescription>
-            {lost === "gone" ? "That recording is no longer on this computer." : "That recording could not be loaded."}
-            {lost === "failed" && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setLost(undefined);
-                  setGoal(item);
-                  void loadMore();
-                }}
-              >
-                Try again
-              </Button>
-            )}
-          </AlertDescription>
-        </Alert>
+      {(known.length > 0 || searching) && (
+        <FilterBar
+          className="mb-5"
+          defaultValue={picks}
+          onChange={(next) => ask({ picks: next })}
+          filters={[
+            { key: "did", label: "Action", options: DID },
+            { key: "secrets", label: "Secrets", options: Object.values(SECRETS), single: true },
+            { key: "agent", label: "Agent", options: options((r) => called(r.agent), picks.agent) },
+            { key: "project", label: "Project", options: options(projectOf, picks.project) },
+            { key: "when", label: "When", options: WHEN, single: true },
+          ]}
+        >
+          <InputGroup className="w-80 max-w-full">
+            <InputGroupAddon>
+              <Search />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              aria-label="Search recordings"
+              placeholder="Name, site, file or command"
+              maxLength={200}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+            />
+          </InputGroup>
+        </FilterBar>
       )}
-      {searching && (
+      {searching && data.length > 0 && (
         <p className="m-0 mb-4 text-sm text-muted-foreground" role="status">
           {!fresh
             ? "Searching…"
@@ -1322,63 +1074,151 @@ export function Page({ go, item }: { go: (page: string) => void; item?: string }
               : `${plural(data.length, "recording")} ${data.length === 1 ? "matches" : "match"}`}
         </p>
       )}
-      <div
-        className="grid min-h-60 flex-1 grid-rows-[minmax(0,1fr)] gap-3"
-        style={{ gridTemplateColumns: `minmax(0, ${split.width}px) auto minmax(320px, 1fr)` }}
-      >
-        <Side className="@container grid content-start gap-4 pr-3" news={JSON.stringify(query)}>
-          {[...days].map(([day, some]) => (
-            <section key={day}>
-              <h2 className="m-0 mb-1 text-xs font-medium text-muted-foreground">{day}</h2>
-              <ul className="flex flex-col gap-0.5" aria-label={`Recordings of ${day}`}>
-                {some.map((r) => (
-                  <Row key={r.key} r={r}>
-                    <Card
-                      r={r}
-                      strip={split.strip}
-                      sure={current}
-                      selected={r.key === open.key}
-                      onClick={() => setPicked(r.key)}
-                    />
-                  </Row>
-                ))}
-              </ul>
-            </section>
-          ))}
-          {older}
-          {idles.length > 0 && data !== found && (
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              className="h-auto justify-start p-0 text-xs whitespace-normal"
-              onClick={() => setIdle(true)}
-            >
-              Show {idles.length} in which nothing was done
-            </Button>
-          )}
-        </Side>
-        <Split {...split} />
-        <section className="flex min-h-0 min-w-0 flex-col pl-1" aria-label={`${open.agent} on ${open.computer}`}>
-          <div className="mb-3 flex min-h-9 items-center gap-3">
-            <AgentLogo logo={agentLogoFor(open.agent)} size={34} className="flex-none" />
+      {data.length === 0 ? (
+        none
+      ) : (
+        <RecordingsTable
+          rows={data}
+          at={at}
+          onAt={setAt}
+          sure={current}
+          when={(ms) => <TimeStamp at={ms} />}
+          open={(r) => {
+            const looking = lookingIn(r, { did: didOf(picks.did), words });
+            remembered().set(HANDED, { recording: r, looking } satisfies Handed);
+            go(`recordings/${r.key}`);
+          }}
+        />
+      )}
+      {failed && (
+        <div className="mt-4">
+          <Failed error={failed} />
+        </div>
+      )}
+      {more && (
+        <OlderRecordings
+          text={
+            searching
+              ? `The newest ${data.length} that match are loaded.`
+              : `The newest ${data.length} recordings are loaded.`
+          }
+          busy={loading || !fresh}
+          onClick={() => void loadMore()}
+        />
+      )}
+      {idles.length > 0 && data !== found && (
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="mt-3 h-auto p-0 text-[13px] whitespace-normal"
+          onClick={() => setIdle(true)}
+        >
+          Show {idles.length} in which nothing was done
+        </Button>
+      )}
+    </motion.div>
+  );
+}
+
+/** Whether a link names this one: by its key, one of its runs, or the agent's id of the conversation. */
+const isOf = (r: Talk, item: string) =>
+  r.key === item || r.runs.some((p) => p.id === item || p.conversation?.body === item);
+/** Whether both are the same file of the recorder. One that was changed on this computer has another id since. */
+const sameFile = (a: Talk, b: Talk) =>
+  a.runs.some((p) => b.runs.some((q) => p.name === q.name && p.conversation?.body === q.conversation?.body));
+
+/** The page of one recording. Other pages link to it as `recordings/<id>`. */
+export function Item({ item, go }: { item: string; go: (page: string) => void }) {
+  const [handed] = useState(() => {
+    const it = remembered().get(HANDED) as Handed | undefined;
+    remembered().delete(HANDED);
+    return it && isOf(it.recording, item) ? it : undefined;
+  });
+  const { data, error, fresh, current, more, loading, failed, loadMore } = useRecordings(ALL);
+  const last = useRef(handed?.recording);
+  const open = useMemo(() => {
+    const all = conversationsOf(data ?? []);
+    const had = last.current;
+    return all.find((r) => isOf(r, item)) ?? (had && (all.find((r) => sameFile(r, had)) ?? had));
+  }, [data, item]);
+  last.current = open;
+  // It may be on an older page of the list, so those are read until it is there.
+  const look = !open && fresh && current && !loading && !failed;
+  useEffect(() => {
+    if (look && more) void loadMore();
+  }, [look, more, loadMore]);
+  useEffect(() => {
+    if (open) see(open);
+  }, [open]);
+  const name = open ? calledOf(open) : "Recording";
+  return (
+    // A line that crosses a very wide window is hard to follow.
+    <div className="mx-auto max-w-6xl">
+      <Breadcrumb className="mb-3 text-sm">
+        <BreadcrumbList>
+          <BreadcrumbItem>
+            <BreadcrumbLink asChild>
+              <button type="button" onClick={() => go("recordings")}>
+                Recordings
+              </button>
+            </BreadcrumbLink>
+          </BreadcrumbItem>
+          <BreadcrumbSeparator />
+          <BreadcrumbItem className="min-w-0">
+            <BreadcrumbPage className="line-clamp-1 font-sans wrap-anywhere">{name}</BreadcrumbPage>
+          </BreadcrumbItem>
+        </BreadcrumbList>
+      </Breadcrumb>
+      {open ? (
+        <>
+          <header className="mb-5 flex items-start gap-3.5">
+            <AgentIcon agent={open.agent} size={38} />
             <div className="min-w-0 flex-1">
-              <h2 className="m-0 text-lg font-semibold">
-                <Cut className="block truncate">{titleOf(open) || open.agent}</Cut>
-              </h2>
+              <h1 className="m-0 text-2xl leading-8 font-bold tracking-tight">
+                <Cut>{name}</Cut>
+              </h1>
               <p className="m-0 truncate text-sm text-muted-foreground">
-                {titleOf(open) && <AgentName agent={open.agent} />}
                 {projectOf(open) && `${home(open.folder)} on `}
                 {open.computer}
               </p>
             </div>
-            <Status r={open} />
-          </div>
+            <span className="flex h-8 flex-none items-center">
+              <StateBadge r={open} />
+            </span>
+          </header>
           {/* Another recording begins at its top. */}
-          <Detail key={open.key} recording={open} looking={lookingIn(open, { did: didOf(picks.did), words })} go={go} />
-        </section>
-      </div>
-    </motion.div>
+          <Detail key={open.key} recording={open} looking={handed?.looking} go={go} />
+        </>
+      ) : failed ? (
+        <EmptyState
+          kind="error"
+          title="That recording could not be loaded"
+          action={
+            <Button type="button" variant="outline" onClick={() => void loadMore()}>
+              Try again
+            </Button>
+          }
+        >
+          {failed}
+        </EmptyState>
+      ) : error ? (
+        <Failed error={error} />
+      ) : look && !more ? (
+        <EmptyState
+          title="That recording is no longer on this computer"
+          action={
+            <Button type="button" variant="outline" onClick={() => go("recordings")}>
+              Back to recordings
+            </Button>
+          }
+        >
+          This computer keeps recordings for a month.
+        </EmptyState>
+      ) : (
+        <Loader />
+      )}
+    </div>
   );
 }
 

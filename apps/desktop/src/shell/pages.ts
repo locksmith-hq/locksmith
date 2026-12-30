@@ -63,6 +63,7 @@ export const PAGES: readonly PageEntry[] = [
     name: "Recordings",
     icon: Radio,
     Page: recordings.Page,
+    Item: recordings.Item,
     useCount: recordings.useCount,
     Banner: recordings.Banner,
   },

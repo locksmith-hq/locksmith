@@ -37,13 +37,13 @@ const NOW: Record<Exclude<Now, "exposed">, string> = {
 /** The worst first. */
 const KINDS = Object.keys(SECRETS) as Secret[];
 /** The colour of each. What did no harm is not red. */
-export const TONE: Record<Secret, string> = {
+const TONE: Record<Secret, string> = {
   sent: "text-(--destructive-text)",
   read: "text-(--destructive-text)",
   denied: "text-(--warning-text)",
   blocked: "text-primary",
 };
-export const MARK: Record<Secret, LucideIcon> = { sent: Send, read: KeyRound, denied: KeyRound, blocked: ShieldCheck };
+const MARK: Record<Secret, LucideIcon> = { sent: Send, read: KeyRound, denied: KeyRound, blocked: ShieldCheck };
 const OF: Record<NonNullable<Deed["secret"]>, Secret> = { read: "read", refused: "denied", blocked: "blocked" };
 
 /** One command that did it, or tried. */

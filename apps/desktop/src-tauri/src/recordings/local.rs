@@ -225,6 +225,8 @@ fn list_at(
     // Each is read before the first is told: what a conversation changed is counted over all its recordings.
     let files = read_at(at, all, files)?;
     let mut out = vec![];
+    // A long conversation is in many recordings, and each has a row.
+    let mut changed: HashMap<&str, Changed> = HashMap::new();
     for id in &files {
         if out.len() >= most {
             break;
@@ -242,7 +244,17 @@ fn list_at(
                     known,
                     part,
                 };
-                let row = of.row(all, matches);
+                let conversation = part.conversation.as_str();
+                let changed = if conversation.is_empty() {
+                    Changed::of(&[part])
+                } else {
+                    *changed.entry(conversation).or_insert_with(|| {
+                        let parts = all.values().flat_map(|k| &k.parts);
+                        let parts = parts.filter(|p| p.conversation == conversation);
+                        Changed::of(&parts.collect::<Vec<_>>())
+                    })
+                };
+                let row = of.row(changed, matches);
                 out.push(serde_json::to_value(row).map_err(|_| unread())?);
             }
         }
@@ -681,6 +693,26 @@ impl Part {
     }
 }
 
+/// How many files and sites a conversation has over all its recordings.
+#[derive(Clone, Copy)]
+struct Changed {
+    files: usize,
+    sites: usize,
+}
+
+impl Changed {
+    fn of(parts: &[&Part]) -> Self {
+        let count = |kind| {
+            let names: HashSet<&str> = parts.iter().flat_map(|p| p.of(kind)).collect();
+            names.len()
+        };
+        Self {
+            files: count(FILE),
+            sites: count(SITE),
+        }
+    }
+}
+
 /// A row of the list, before it is told.
 struct Of<'a> {
     id: &'a str,
@@ -690,19 +722,10 @@ struct Of<'a> {
 }
 
 impl<'a> Of<'a> {
-    fn row(&self, all: &'a All, matches: Vec<Match<'a>>) -> Recording<'a> {
+    fn row(&self, changed: Changed, matches: Vec<Match<'a>>) -> Recording<'a> {
         let (known, part) = (self.known, self.part);
         let id = part.conversation.as_str();
         let said = !id.is_empty();
-        let mut runs = vec![part];
-        if said {
-            let others = all.values().flat_map(|k| &k.parts);
-            runs.extend(others.filter(|p| p.conversation == id));
-        }
-        let count = |kind| {
-            let names: HashSet<&str> = runs.iter().flat_map(|p| p.of(kind)).collect();
-            names.len()
-        };
         Recording {
             id: self.id,
             name: format!("{}{END}", self.id),
@@ -727,8 +750,8 @@ impl<'a> Of<'a> {
             cut_at: None,
             began_at: stamp(part.began),
             last_at: stamp(part.last),
-            files: count(FILE),
-            sites: count(SITE),
+            files: changed.files,
+            sites: changed.sites,
             matches,
         }
     }

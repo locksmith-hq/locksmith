@@ -65,7 +65,7 @@ Without the server the page goes by the plan it last heard of.
 
 **It is live, without a timer.** `recordings/follow.rs` keeps a connection to the recorder, which says that something was
 written (what was blocked is written too), never what. The part passes that on as the `live` topic `recordings`, at most
-twice a second and only while a window can be seen. The list is read again, and an open recording gets only the lines after those it has (`readNew`). What the user looks at does not move.
+once in two seconds and only while a window can be seen. The list is read again, and an open recording gets only the lines after those it has (`readNew`). What the user looks at does not move.
 A recorder from before `follow` says no: then the page reads again when the window comes to the front.
 
 **The timeline** has the newest on top, so a recording is read from its end back. "Load more" goes on to older actions, and

@@ -3,7 +3,7 @@
 
 import { plain } from "./recordings-model";
 
-export type State = "changed" | "stopped" | "complete" | "recording" | "cut";
+export type State = "changed" | "stopped" | "complete" | "recording" | "idle" | "cut";
 
 /** What a program did with secrets that the agent installed and did not start: an app that was opened later, a script that a
  * schedule runs. */
@@ -21,6 +21,10 @@ interface Of {
   cut_at: string | null;
   /** When the last thing happened, by the computer's clock. */
   last_at: string;
+  /** Whether the recorder on this computer still writes it, so the agent is open. Not known of other computers. */
+  open?: boolean | null;
+  /** Whether the agent works on what the user asked, by what it says itself. Not every agent does. */
+  working?: boolean | null;
   secret_reads: string[];
   secret_tries: string[];
   secret_blocks: string[];
@@ -37,26 +41,41 @@ export function activityOf(r: { files: number; sites: number }, short = false): 
   return parts.join(", ") || "No changes";
 }
 
-/** An agent that waits for its user writes nothing, and neither does a computer that is asleep or off. */
+/** What an agent does shows at once, so one that does not say whether it works is idle after a minute of nothing. */
+const STILL = 60_000;
+/** Nobody knows of one that is not on this computer whether it is open. */
 const QUIET = 10 * 60_000;
+/** One that said it works, and then nothing for this long, was stopped in a way that it did not write down. */
+const STUCK = 30 * 60_000;
 
 /** `now` in seconds. */
-export function stateOf(r: Of, now = Date.now() / 1000): State {
+export function stateOf(
+  r: Pick<Of, "ended" | "changed_at" | "cut_at" | "last_at" | "open" | "working">,
+  now = Date.now() / 1000,
+): State {
   if (r.changed_at) return "changed";
   if (r.cut_at) return "stopped";
   if (r.ended) return "complete";
-  return now * 1000 - Date.parse(r.last_at) < QUIET ? "recording" : "cut";
+  const quiet = now * 1000 - Date.parse(r.last_at);
+  const open = r.open ?? quiet < QUIET;
+  if (!open) return "cut";
+  return r.working !== false && quiet < (r.working ? STUCK : STILL) ? "recording" : "idle";
 }
 
 /** A short start and nothing else: no question, no tool, no file, no secret. */
 export const isIdle = (r: Of & { calls?: number; files: number; worked: number }) =>
-  r.calls === 0 && r.files === 0 && r.worked < 60_000 && stateOf(r) !== "recording" && secretsOf(r).length === 0;
+  r.calls === 0 &&
+  r.files === 0 &&
+  r.worked < 60_000 &&
+  !["recording", "idle"].includes(stateOf(r)) &&
+  secretsOf(r).length === 0;
 
 export const STATUS: Record<State, { label: string; variant: "default" | "destructive" | "secondary" | "outline" }> = {
   changed: { label: "Tampered", variant: "destructive" },
   stopped: { label: "Recording interrupted", variant: "destructive" },
   complete: { label: "Finished", variant: "secondary" },
   recording: { label: "Running", variant: "default" },
+  idle: { label: "Idle", variant: "secondary" },
   cut: { label: "Inactive", variant: "outline" },
 };
 

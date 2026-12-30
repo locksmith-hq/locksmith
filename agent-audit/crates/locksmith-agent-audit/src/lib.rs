@@ -11,10 +11,13 @@ pub mod beside;
 pub mod hook;
 #[cfg(any(test, target_os = "macos"))]
 mod leave;
+#[cfg(any(test, target_os = "macos"))]
+mod lines;
 #[cfg(unix)]
 mod local;
 #[cfg(target_os = "macos")]
 mod ours;
+mod pack;
 pub mod place;
 mod read;
 pub mod record;

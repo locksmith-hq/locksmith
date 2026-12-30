@@ -5,11 +5,14 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"; work="$(cd "$work" && pwd -P)"; kept="$(mktemp -d)"
 keys="$work/keys.keychain-db"
-trap 'security delete-keychain "$keys" 2>/dev/null || true; rm -rf "$work"; sudo rm -rf "$kept"' EXIT
+# `codesign` finds a key only in one of the keychains that the user's programs search.
+search=(); while IFS= read -r l; do l="${l#*\"}"; search+=("${l%\"}"); done < <(security list-keychains -d user)
+trap 'security list-keychains -d user -s ${search[@]+"${search[@]}"}; security delete-keychain "$keys" 2>/dev/null || true; rm -rf "$work"; sudo rm -rf "$kept"' EXIT
 cd "$work"
 
 security create-keychain -p test "$keys"
 security unlock-keychain -p test "$keys"
+security list-keychains -d user -s "$keys" ${search[@]+"${search[@]}"}
 cat >req.conf <<'C'
 [req]
 distinguished_name = name

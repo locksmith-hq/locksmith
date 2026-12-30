@@ -68,6 +68,8 @@ export interface Command {
   meanwhile?: boolean;
   /** The id of the tool call it was started for, when the agent puts that in its environment. */
   forCall?: string;
+  /** The id of the tool call that it stands for. */
+  call?: string;
   /** How it failed; a command that ended well has none. */
   failed?: string;
   /** The conversation of the tool call it belongs to, by the agent's own id. */
@@ -209,9 +211,9 @@ const place = (r: Row) => (r.host ? `${str(r.host)} (${str(r.to)})` : str(r.to))
 /** Programs of the same computer talking to each other, its own name server included, and connections to nowhere. */
 const near = (r: Row) => /^(unix:|address family |127\.0\.0\.\d+:53$)/.test(str(r.to));
 
-/** Whether what was sent stayed on this computer. The address says so: the name beside it is the program's own word. As
+/** Whether the other side is this computer, so that nothing left it. The address says so: the name beside it is the program's own word. As
  * `here` of the recorder's names.rs. */
-const here = (name: string) =>
+export const here = (name: string) =>
   /^((localhost|127\.\d+\.\d+\.\d+)(:\d+)?|::1|\[::1\](:\d+)?)$/i.test(/ \(([^()]*)\)$/.exec(name)?.[1] ?? name);
 
 type Said = Omit<Deed, "t" | "times">;
@@ -309,11 +311,11 @@ interface Call {
 
 /** Folders where agents keep their settings, logs and sessions. */
 const AGENTS_OWN =
-  /\/\.(claude|codex|gemini|cursor|cline|copilot|kiro|windsurf|devin)(\.json|\/|$)|\/(\.config|\.local\/(share|state)|\.cache)\/(opencode|cline|cursor|github-copilot|locksmith)\/|^\/proc\/\d+\/|\/locksmith\/calls\/|^\/tmp\/claude-(\d+(\/|$)|\w+-cwd$)|^\/run\/user\/\d+\/cc-socks(\/|$)/i;
+  /\/\.(claude|codex|gemini|cursor|cline|copilot|kiro|windsurf|devin)(\.json|\/|$)|\/(\.config|\.local\/(share|state)|\.cache)\/(opencode|cline|cursor|github-copilot|locksmith)\/|^\/proc\/\d+\/|\/locksmith\/calls\/|^(\/private)?\/tmp\/claude-(\d+(\/|$)|\w+-cwd$)|^\/run\/user\/\d+\/cc-socks(\/|$)/i;
 
-/** What the shells of agents read and set up around every command. */
+/** What the shells of agents read and set up around every command, and the file that keeps what a command prints. */
 const SHELLS_OWN =
-  /^\/proc\/\d+\/coredump_filter( |$)|\/\.claude\/(shell-snapshots|rm-guard)\/|^\/tmp\/claude-\w+-cwd$/;
+  /^\/proc\/\d+\/coredump_filter( |$)|\/\.claude\/(shell-snapshots|rm-guard)\/|^(\/private)?\/tmp\/claude-(\w+-cwd|\d+\/.*\/tasks\/\w+\.output)$/;
 
 /** What Claude Code's guard writes while it checks a command: its own view of the project's Git, mostly. */
 const GUARDS_OWN = /\/\.claude\/rm-guard\/\w+\/(git-view\.\w+(\/|$)|words$)/;
@@ -468,7 +470,7 @@ function under(story: Story, calls: Call[], hooks: Set<Command>) {
     for (const d of c.deeds)
       if (
         SHELLS_OWN.test(d.what) &&
-        (d.kind === "read" || GUARDS_OWN.test(d.what) || /^\/(proc|tmp)\//.test(d.what)) &&
+        (d.kind === "read" || GUARDS_OWN.test(d.what) || /^(\/private)?\/(proc|tmp)\//.test(d.what)) &&
         !telling(d)
       )
         d.own = true;
@@ -500,6 +502,7 @@ function under(story: Story, calls: Call[], hooks: Set<Command>) {
       if (asked && !says(c.text, asked) && byId(c) !== call) continue;
       call.command = c;
       c.tool = call.tool;
+      if (call.id) c.call = call.id;
       if (call.until < Infinity) c.until = call.until;
       if (asked && !is(c.text, asked)) c.ran = c.text;
       // Words that were cut off say less than the command itself.
@@ -528,6 +531,7 @@ function under(story: Story, calls: Call[], hooks: Set<Command>) {
       ...(call.until < Infinity && { until: call.until }),
       text: words[0] ?? "",
       tool: call.tool,
+      ...(call.id && { call: call.id }),
       inside: true,
       ...(call.bad && { failed: "Failed" }),
       conversation: call.session,
@@ -907,7 +911,8 @@ export function count(s: Story): Counts {
   let secrets = 0;
   const deeds = s.commands.flatMap((c) => (dull(c) ? [] : c.deeds.filter((x) => !x.own)));
   for (const d of deeds) {
-    if (d.kind === "network" && !["Looked up", "Listened on"].includes(d.verb)) places.add(d.what.split(" (")[0]!);
+    if (d.kind === "network" && !["Looked up", "Listened on"].includes(d.verb) && !here(d.what))
+      places.add(d.what.split(" (")[0]!);
     if (d.secretsOf) secrets++;
     if (d.secret) ({ read, refused, blocked })[d.secret].add(d.what);
   }

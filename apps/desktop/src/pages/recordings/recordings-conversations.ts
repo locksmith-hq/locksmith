@@ -36,6 +36,8 @@ export interface Part {
   secret_others?: Others[];
   /** What the user asked and which tools the agent called, together. A server does not count them. */
   calls?: number;
+  /** Events that are not in it, because the computer was too busy. A server does not count them. */
+  lost?: number;
   matches?: Match[];
 }
 
@@ -45,6 +47,8 @@ export type Conversation<P extends Part = Part> = P & {
   runs: P[];
   /** How long the runs took, in milliseconds: not the time between them. */
   worked: number;
+  /** The same since it was started last. */
+  ran: number;
   /** When the agent was started last. One that runs for long has several recordings, each going on where one was full. */
   started: number;
 };
@@ -100,7 +104,7 @@ export function conversationsOf<P extends Part>(parts: P[]): Conversation<P>[] {
     const key = keyOf(p);
     const had = all.get(key);
     if (!had) {
-      all.set(key, { ...p, key, runs: [p], worked: 0, started: 0 });
+      all.set(key, { ...p, key, runs: [p], worked: 0, ran: 0, started: 0 });
       continue;
     }
     // Files and sites are counted over all runs already.
@@ -111,6 +115,7 @@ export function conversationsOf<P extends Part>(parts: P[]): Conversation<P>[] {
       runs: [...had.runs, p],
       lines: had.lines + p.lines,
       ...(had.calls !== undefined && p.calls !== undefined && { calls: had.calls + p.calls }),
+      ...((had.lost || p.lost) && { lost: (had.lost ?? 0) + (p.lost ?? 0) }),
       changed_at: had.changed_at ?? p.changed_at,
       cut_at: had.cut_at ?? p.cut_at,
       began_at: earlier(had.began_at, p.began_at),
@@ -129,6 +134,7 @@ export function conversationsOf<P extends Part>(parts: P[]): Conversation<P>[] {
     const spans = spansOf(c.runs);
     c.worked = spans.reduce((n, s) => n + s.to - s.from, 0);
     c.started = spans[0]!.from;
+    c.ran = spans[0]!.to - spans[0]!.from;
   }
   return [...all.values()].sort((a, b) => b.started - a.started);
 }
@@ -246,10 +252,34 @@ export async function readNew<P extends Part>(
   return { runs, read };
 }
 
+/** The runs without the tool calls that stand in two of them: a recording that got too long goes on in a new one, and the
+ * agent's own file can tell of a call again there. The one that has its command stays, or else the first. */
+function once(all: Story[]): Story[] {
+  const by = new Map<string, Command>();
+  const again = new Set<Command>();
+  for (const s of all)
+    for (const c of s.commands) {
+      if (!c.call) continue;
+      const id = `${c.conversation} ${c.call}`;
+      const had = by.get(id);
+      if (!had) by.set(id, c);
+      else if (c.inside || had.inside) {
+        const [stays, goes] = c.inside ? [had, c] : [c, had];
+        again.add(goes);
+        by.set(id, stays);
+      }
+    }
+  if (again.size === 0) return all;
+  return all.map((s) => {
+    const commands = s.commands.filter((c) => !again.has(c) || c.deeds.length > 0);
+    return commands.length === s.commands.length ? s : { ...s, commands };
+  });
+}
+
 /** The steps of all that is loaded, the oldest first, and one story of it for the figures. `worked`: how many seconds the
  * runs took, without the time between them. */
 export function toldOf(had: Read, runs: Part[]): { story: Story; steps: Step[]; worked: number } {
-  const all = had.map((l, i) => within(l, runs[i]!)).reverse();
+  const all = once(had.map((l, i) => within(l, runs[i]!)).reverse());
   const [first, last] = [all[0], all.at(-1)];
   if (!first || !last) return { story: storyOf({ rows: [], start: [], unread: 0, next: null }), steps: [], worked: 0 };
   const worked = all.reduce((n, s) => n + s.to - s.from, 0);

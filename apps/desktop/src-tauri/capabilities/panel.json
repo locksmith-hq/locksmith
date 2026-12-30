@@ -9,6 +9,7 @@
     "allow-api",
     "agents:default",
     "presence:default",
-    "panel:default"
+    "panel:default",
+    "recordings:allow-working-here"
   ]
 }

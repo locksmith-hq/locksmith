@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -21,6 +21,7 @@ const agent = (name: string, rest: Partial<Agent> = {}): Agent => ({
   name,
   protected: "yes",
   folders: [],
+  open: 1,
   since: null,
   seen: null,
   put_back: null,
@@ -90,7 +91,7 @@ afterEach(async () => {
 const stat = (label: string) =>
   screen.getAllByText(label).flatMap((e) => e.closest<HTMLElement>("[data-slot=stat]") ?? [])[0]!;
 const panel = (title: string) => screen.getByRole("heading", { name: title }).closest<HTMLElement>("[data-slot=card]")!;
-const settled = () => screen.findByText(/^\/ \d/);
+const settled = () => waitFor(() => expect(stat("Agents running")).toHaveTextContent(/\d/));
 
 test("what the hooks blocked counts once, also when the recorder heard of it too", () => {
   const tries = triesOf({
@@ -162,7 +163,7 @@ test("more agents than fit are one row", () => {
 
 test("Home shows what agents did with secrets on this computer", async () => {
   const now = Date.now();
-  agents = [agent("Codex", { since: now / 1000 - 60, folders: ["shop"] }), agent("Cursor")];
+  agents = [agent("Codex", { since: now / 1000 - 60, open: 3, folders: ["shop"] }), agent("Cursor")];
   findings = [
     finding(1, "npm-token", now),
     finding(2, "stripe-live-key", now),
@@ -177,7 +178,7 @@ test("Home shows what agents did with secrets on this computer", async () => {
   ];
   render(<home.Page go={go} />);
   await settled();
-  expect(stat("Agents running")).toHaveTextContent("1/ 2All protected");
+  expect(stat("Agents running")).toHaveTextContent("3All protected");
   expect(stat("New findings")).toHaveTextContent("23 open");
   expect(stat("Reads blocked")).toHaveTextContent("1");
   expect(stat("Secrets sent")).toHaveTextContent("1Last by Codex");
@@ -197,7 +198,7 @@ test("Home shows what agents did with secrets on this computer", async () => {
     expect.stringContaining("~/p/2/.env"),
     expect.stringContaining("~/p/1/.env"),
   ]);
-  expect(within(panel("Running now")).getByRole("button", { name: "Recordings of Codex" })).toBeVisible();
+  expect(within(panel("Open now")).getByRole("button", { name: "Recordings of Codex" })).toBeVisible();
   for (const name of ["Agents", "All 3", "Recordings"]) await userEvent.click(screen.getByRole("button", { name }));
   expect(go.mock.calls).toEqual([["agents"], ["findings"], ["recordings"]]);
   go.mockClear();
@@ -272,7 +273,7 @@ test("only agents that cannot read secret files are called protected", async () 
   agents = [agent("Gemini CLI", { protected: "hooks_off", since: 1 })];
   render(<home.Page go={go} />);
   await settled();
-  expect(within(panel("Running now")).getByRole("listitem")).toHaveTextContent("Unprotected");
+  expect(within(panel("Open now")).getByRole("listitem")).toHaveTextContent("Unprotected");
 });
 
 test("it starts with what waits for the user", async () => {
@@ -301,7 +302,7 @@ test("a part that cannot be read says why and hides nothing else", async () => {
   await settled();
   expect(await screen.findByText("Locksmith is starting")).toBeVisible();
   expect(await screen.findByText("No list")).toBeVisible();
-  expect(within(panel("Running now")).getByText("Cursor")).toBeVisible();
+  expect(within(panel("Open now")).getByText("Cursor")).toBeVisible();
   expect(stat("New findings")).toHaveTextContent("0 open");
   cleanup();
   fails = { "plugin:agents|agents": "No agents", "plugin:findings|found": "No scan" };

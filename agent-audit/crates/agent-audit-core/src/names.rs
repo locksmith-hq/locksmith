@@ -56,10 +56,8 @@ fn names(row: &Value) -> Vec<(&'static str, String)> {
     match text("do") {
         "connect" | "send" => {
             let (host, to) = (text("host"), text("to"));
-            // Programs of the same computer talking to each other, its own name server included.
-            let near = to.starts_with("unix:")
-                || to.starts_with("address family ")
-                || (to.starts_with("127.0.0.") && to.ends_with(":53"));
+            // What is on this computer, its own name server included, is no site.
+            let near = to.starts_with("unix:") || to.starts_with("address family ") || here(to);
             if near {
                 return vec![];
             }
@@ -122,10 +120,11 @@ fn changed(path: &str) -> Option<String> {
         "claude", "codex", "gemini", "cursor", "cline", "copilot", "kiro", "windsurf", "devin",
     ];
     // Devices, and what macOS keeps for the programs that run.
-    const SYSTEM: [&str; 8] = [
+    const SYSTEM: [&str; 9] = [
         "/dev/",
         "/proc/",
         "/tmp/claude-",
+        "/private/tmp/claude-",
         "/private/var/folders/",
         "/private/var/db/",
         "/var/folders/",
@@ -139,7 +138,18 @@ fn changed(path: &str) -> Option<String> {
             .is_some_and(|(_, p)| p.starts_with("Library/Caches/"))
         || FOLDERS
             .iter()
-            .any(|f| path.contains(&format!("/.{f}/")) || path.ends_with(&format!("/.{f}.json")))
+            .any(|f| {
+                // Settings are written beside the old ones first: `.claude.json.tmp.1`, and `.claude.json.lock` meanwhile.
+                let own = format!("/.{f}");
+                path.match_indices(&own).any(|(at, _)| {
+                    let rest = &path[at + own.len()..];
+                    rest.is_empty() || rest.starts_with('/') || rest.starts_with(".json")
+                })
+            })
+        || path.contains("/cc-socks/")
+        // Git writes its list anew also when it is only asked what changed, as agents do when they start.
+        || path.ends_with("/.git/index")
+        || path.ends_with("/.git/index.lock")
         || path.contains("/locksmith/calls/")
         // What npm keeps for itself.
         || path.contains("/.npm/_");
@@ -204,7 +214,14 @@ mod tests {
         );
         assert_eq!(site("192.0.2.1:443", ""), [(SITE, "192.0.2.1".to_owned())]);
         assert!(site("unix:/run/x", "").is_empty());
-        assert!(site("127.0.0.53:53", "").is_empty());
+        for near in ["127.0.0.53:53", "127.0.0.1:5432", "[::1]:80"] {
+            assert!(
+                site(near, "").is_empty() && site(near, "a.test").is_empty(),
+                "{near}"
+            );
+        }
+        // The name is the program's own word, so it does not make another computer this one.
+        assert_eq!(site("192.0.2.1:443", "localhost").len(), 1);
         let sent = json!({ "do": "content", "of": "sent", "name": "a.test (192.0.2.1:443)", "text": "hello", "holds": ["/p/.env"] });
         assert_eq!(of(sent), [(SENT, "a.test".to_owned())]);
         assert!(
@@ -253,12 +270,19 @@ mod tests {
             "/Library/Caches/com.apple.aned/x",
             "/Users/a/Library/Caches/x/y",
             "/private/var/folders/zz/T/x",
+            "/private/tmp/claude-501/x/tasks/a.output",
             "/home/a/.claude/todos/1",
+            "/home/a/.claude",
             "/home/a/.claude.json",
+            "/home/a/.claude.json.tmp.12.3",
+            "/home/a/.claude.json.lock",
+            "/tmp/cc-socks/12.sock",
+            "/p/.git/index.lock",
             "/home/a/.npm/_logs/1-debug-0.log",
         ] {
             assert!(wrote(own).is_empty(), "{own}");
         }
+        assert_eq!(wrote("/p/.claude.md").len(), 1);
         assert_eq!(
             of(json!({ "do": "rename", "from": "/p/a", "path": "/p/b" })),
             [(FILE, "/p/a".to_owned()), (FILE, "/p/b".to_owned())]

@@ -2,6 +2,7 @@
 //! `pktap` (which program sent what). Reading their output needs no permission from Apple, only administrator rights
 //! and Full Disk Access.
 use crate::Fail;
+use crate::lines::in_order;
 use crate::record::{Origin, Sink, What};
 use crate::safe::Account;
 use crate::whole::{News, Platform, Running, already_running};
@@ -10,7 +11,7 @@ mod unix;
 use agent_audit_core::Act;
 use agent_audit_core::agents::Agents;
 use agent_audit_core::macos::{
-    Packet, Packets, Security, TCPDUMP, known, packets as worth_reading,
+    Line, Packet, Packets, Security, TCPDUMP, known, packets as worth_reading,
 };
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
@@ -170,8 +171,8 @@ pub fn record(
     }
     std::thread::spawn(move || {
         let (mut s, mut holes, mut upto) = (Security::default(), 0, 0);
-        for l in std::iter::once(first).chain(lines.lines().map_while(Result::ok)) {
-            let seen = s.line(l.trim_end());
+        in_order(first.into_bytes(), lines, Line::read, |l| {
+            let seen = s.take(l);
             for b in std::mem::take(&mut s.began) {
                 let from = Origin {
                     folder: b.folder.map(Into::into),
@@ -180,7 +181,7 @@ pub fn record(
                 };
                 // Before what the program did.
                 if tell.send(News::Began(b.t, b.pid, from)).is_err() {
-                    return;
+                    return false;
                 }
             }
             for e in seen {
@@ -190,21 +191,22 @@ pub fn record(
                     p.forget(e.pid);
                 }
                 if tell.send(News::Did(e.t, e.pid, e.ppid, e.act)).is_err() {
-                    return;
+                    return false;
                 }
             }
             // On a busy Mac this is minutes after the packets of the same moment.
             if s.upto > upto + 100_000_000 {
                 upto = s.upto;
                 if tell.send(News::Upto(upto)).is_err() {
-                    return;
+                    return false;
                 }
             }
             if s.lost + s.unread > holes {
                 let _ = tell.send(News::Lost(s.lost + s.unread - holes));
                 holes = s.lost + s.unread;
             }
-        }
+            true
+        });
         let _ = tell.send(News::Broken(
             "macOS stopped reporting programs and files".into(),
         ));

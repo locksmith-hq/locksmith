@@ -31,6 +31,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             recordings_list,
             recording_page,
             recorded_here,
+            working_here,
             here::recorder_here,
             here::recorder_here_on,
             here::recorder_here_off,
@@ -185,6 +186,13 @@ pub fn forget() {
 async fn recorded_here<R: Runtime>(app: AppHandle<R>) -> Result<Option<Vec<Value>>> {
     follow::start(&app);
     crate::blocking(local::recorded).await
+}
+
+/// Which agents are open here and which of them work, by what the recorder has of them. None when nothing records here.
+#[tauri::command]
+async fn working_here<R: Runtime>(app: AppHandle<R>) -> Result<Option<Vec<Value>>> {
+    follow::start(&app);
+    crate::blocking(local::working).await
 }
 
 /// `GET /v1/recordings/{id}`: one recording's lines, a page at a time from its end back. `before` is the `next` of

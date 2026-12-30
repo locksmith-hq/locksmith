@@ -61,6 +61,7 @@ import { Cut } from "./cut";
 import { Effects, quietOf, stopped } from "./effects";
 import { Appears, Unfolds } from "./moving";
 import {
+  beside,
   headOf,
   home,
   momentsOf,
@@ -135,6 +136,8 @@ interface Recording extends Part {
   folder: string;
   /** How many files it changed. */
   files: number;
+  /** How many sites it reached. */
+  sites: number;
   /** Whether its last line arrived; false while the agent still runs or the recorder was stopped. */
   ended: boolean;
 }
@@ -214,6 +217,18 @@ async function entitled(): Promise<boolean> {
     if (!last) throw e;
     return now(last === "server");
   }
+}
+
+/** The time now in milliseconds. It goes on by itself, `every` so many milliseconds, or not at all. */
+function useNow(every: number | undefined): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!every) return;
+    setNow(Date.now());
+    const timer = setInterval(() => document.visibilityState === "visible" && setNow(Date.now()), every);
+    return () => clearInterval(timer);
+  }, [every]);
+  return now;
 }
 
 /** What the list of recordings changes with: more was written on this computer. */
@@ -301,6 +316,7 @@ interface OfMoment {
 const MomentItem = memo(Line, (a, b) => a.short === b.short && (a.m === b.m || sameMoment(a.m, b.m)));
 function Line({ m, short }: OfMoment) {
   const [open, setOpen] = useState(false);
+  const [itself, setItself] = useState(false);
   const took = m.until === undefined || m.kind === "agent" ? 0 : m.until - m.t;
   // What an opened line has inside is not said twice.
   const facts = [
@@ -324,12 +340,17 @@ function Line({ m, short }: OfMoment) {
         {span(took)}
       </Fact>
     ),
+    !open && m.itself.length > 0 && (
+      <Fact key="itself" icon={Workflow}>
+        {m.itself.length} by hooks
+      </Fact>
+    ),
   ].filter(Boolean);
   const detail = !open || m.kind === "program" ? m.detail : undefined;
   const Icon = ICONS[m.kind];
   // One command that the title only sums up.
   const { code } = m.steps.length === 1 && m.kind !== "server" ? headOf(m.steps[0]!) : {};
-  const time = new Date(m.t * 1000);
+  const time = new Date(m.latest * 1000);
   if (m.kind === "asked") {
     return (
       <TimelineItem icon={<Icon />} title="Request" when={clock(+time)} dateTime={time.toISOString()}>
@@ -378,9 +399,25 @@ function Line({ m, short }: OfMoment) {
               className="m-0 mt-2.5 list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-card p-0"
               aria-label={m.title}
             >
-              {[...m.steps].reverse().map((s) => (
-                <StepRow key={s.id} step={s} short={short} timed={m.steps.length > 1} />
-              ))}
+              {[...m.steps, ...(itself ? m.itself : [])]
+                .sort((a, b) => b.t - a.t)
+                .map((s) => (
+                  <StepRow key={s.id} step={s} short={short} timed={m.steps.length > 1 || itself} />
+                ))}
+              {m.itself.length > 0 && (
+                <li className="px-3 py-2">
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto w-fit p-0 text-xs"
+                    aria-expanded={itself}
+                    onClick={() => setItself(!itself)}
+                  >
+                    {itself ? "Hide" : "Show"} {plural(m.itself.length, "command")} by hooks and the agent itself
+                  </Button>
+                </li>
+              )}
             </ol>
           </Unfolds>
         </CollapsibleContent>
@@ -640,14 +677,17 @@ function Detail({
     const { secret_sent_to: sent, secret_reads: read, secret_tries: denied, secret_blocks: blocked } = recording;
     return happenedIn({ sent, read, denied, blocked }, steps, recording.secret_others);
   }, [recording, steps]);
-  const figures = useMemo(() => count(story), [story]);
+  const places = useMemo(() => (older ? recording.sites : count(story).places), [older, recording, story]);
   const folder = useMemo(() => folderOf(steps), [steps]);
-  const files = useMemo(() => filesChanged(steps, folder, story.sources.length > 0), [steps, folder, story]);
+  const files = useMemo(
+    () => (older ? recording.files : filesChanged(steps, folder, story.sources.length > 0)),
+    [older, recording, steps, folder, story],
+  );
 
   const short = useCallback((text: string) => home(folder ? text.replaceAll(folder, "") : text), [folder]);
   const drawn = moments.slice(0, most);
 
-  if (!got) return <Side className="flex-1 pr-1">{failed ? <Failed error={failed} /> : <Loader />}</Side>;
+  if (!got) return <Side className="flex-1 pr-3">{failed ? <Failed error={failed} /> : <Loader />}</Side>;
   const more = () => {
     setMost(most + MOMENTS);
     if (moments.length <= most + MOMENTS && older) load();
@@ -657,8 +697,9 @@ function Detail({
       Show everything
     </Button>
   );
+  const ran = steps.filter((s) => s.kind === "run" && !beside(s)).length;
   return (
-    <Side className="flex-1 pr-1">
+    <Side className="flex-1 pr-3">
       <Appears>
         {recording.changed_at && (
           <Alert variant="destructive" className="mb-4">
@@ -682,14 +723,15 @@ function Detail({
             role="group"
           >
             {story.since && <span>Since {clock(story.since * 1000)}</span>}
-            <Fact icon={Terminal}>{plural(steps.filter((s) => s.kind === "run").length, "command")}</Fact>
+            {/* Of the whole recording, or nothing: a number that grows as more is loaded says something wrong. */}
+            {!older && ran > 0 && <Fact icon={Terminal}>{plural(ran, "command")}</Fact>}
             {files > 0 && <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>}
-            {story.lost > 0 && (
+            {(recording.lost || story.lost) > 0 && (
               <Fact icon={CircleAlert} tone="warning">
                 Some actions may be missing: this computer was too busy to record everything
               </Fact>
             )}
-            {figures.places > 0 && <Fact icon={Globe}>{plural(figures.places, "site")} reached</Fact>}
+            {places > 0 && <Fact icon={Globe}>{plural(places, "site")} reached</Fact>}
           </p>
         )}
         <Secrets
@@ -755,25 +797,65 @@ const beganOf = (r: Talk) => r.started;
 
 /** What needs a word in a narrow list. */
 const SHORT: Partial<Record<State, string>> = { stopped: "Interrupted" };
+interface OfCard {
+  r: Talk;
+  strip: boolean;
+  selected: boolean;
+  /** Whether the list was read on this visit. What an agent did when it was read last says nothing of now. */
+  sure: boolean;
+  onClick: () => void;
+}
 /** One line for what it was and one for who did it. What it did is on the right, once it is open. `strip`: only its icon. */
-const Card = ({ r, strip, selected, onClick }: { r: Talk; strip: boolean; selected: boolean; onClick: () => void }) => {
+const Card = ({ r, strip, selected, sure, onClick }: OfCard) => {
   const project = projectOf(r);
-  const took = span(r.worked / 1000);
   const state = stateOf(r);
+  // The time of one that runs is in seconds, and since when one waits in minutes.
+  const now = useNow(state === "recording" ? 1000 : state === "idle" ? 20_000 : undefined);
+  const quiet = Math.max(0, now - Date.parse(r.last_at));
+  const took =
+    state === "idle"
+      ? quiet < 60_000
+        ? "just now"
+        : `${span(Math.floor(quiet / 60_000) * 60)} ago`
+      : span((r.ran + (state === "recording" ? quiet : 0)) / 1000);
   const match = r.matches?.[0];
   const Icon = match && FOUND[match.kind];
   return (
     <SessionCard
       className={`relative w-full py-2 [&_.ls-agent-logo]:size-7! ${
         strip
-          ? "grid-cols-1 justify-items-center gap-0 px-0 [&_.ls-session-aside]:sr-only [&_.ls-session-main]:sr-only"
-          : "gap-2.5 px-2.5 [&_.ls-session-aside]:flex-col [&_.ls-session-aside]:items-end [&_.ls-session-aside]:gap-1 [&_.ls-session-main]:gap-0.5"
+          ? "grid-cols-1 justify-items-center gap-0 px-0 [&_.ls-session-main]:sr-only"
+          : "grid-cols-[auto_minmax(0,1fr)] gap-2.5 px-2.5 [&_.ls-session-badge]:ml-auto [&_.ls-session-badge]:flex-none [&_.ls-session-main]:gap-0.5"
       }`}
       logo={agentLogoFor(r.agent)}
       name={project || r.agent}
+      badge={<span className="@max-[235px]:sr-only">{clock(beganOf(r))}</span>}
       detail={
         <>
-          <span className="block truncate">{project ? `${r.agent}, ${took}` : took}</span>
+          <span className="flex min-h-5.5 items-center gap-2">
+            <span className="min-w-0 flex-1 truncate">{project ? `${r.agent}, ${took}` : took}</span>
+            <span className="flex flex-none items-center gap-2 text-xs">
+              {secretsOf(r).map(({ kind, label, title, names }) => {
+                const Mark = kind === "unknown" ? KeyRound : kind === "others" ? AppWindow : MARK[kind];
+                return (
+                  <span
+                    key={kind}
+                    className={`inline-flex items-center gap-1 ${kind === "unknown" || kind === "others" ? "text-(--warning-text)" : TONE[kind]}`}
+                    title={title}
+                  >
+                    <Mark className="size-3.5" aria-hidden="true" />
+                    <span aria-hidden="true">{names || "?"}</span>
+                    <span className="sr-only">{label}</span>
+                  </span>
+                );
+              })}
+              {state !== "complete" && (sure || r.changed_at || r.cut_at) && (
+                <Badge variant={STATUS[state].variant} busy={state === "recording"} title={STATUS[state].label}>
+                  {SHORT[state] ?? STATUS[state].label}
+                </Badge>
+              )}
+            </span>
+          </span>
           {match && Icon && (
             <span className="mt-0.5 flex items-center gap-1.5 text-foreground" title={home(match.body)}>
               <Icon className="size-3.5 flex-none" aria-hidden="true" />
@@ -783,32 +865,6 @@ const Card = ({ r, strip, selected, onClick }: { r: Talk; strip: boolean; select
               <span className="-ml-1.5 flex-none">, {timesOf(match.times)}</span>
             </span>
           )}
-        </>
-      }
-      aside={
-        <>
-          <span className="text-xs text-muted-foreground @max-[235px]:sr-only">{clock(beganOf(r))}</span>
-          <span className="flex items-center gap-2 font-sans text-xs">
-            {secretsOf(r).map(({ kind, label, title, names }) => {
-              const Mark = kind === "unknown" ? KeyRound : kind === "others" ? AppWindow : MARK[kind];
-              return (
-                <span
-                  key={kind}
-                  className={`inline-flex items-center gap-1 ${kind === "unknown" || kind === "others" ? "text-(--warning-text)" : TONE[kind]}`}
-                  title={title}
-                >
-                  <Mark className="size-3.5" aria-hidden="true" />
-                  <span aria-hidden="true">{names || "?"}</span>
-                  <span className="sr-only">{label}</span>
-                </span>
-              );
-            })}
-            {state !== "complete" && (
-              <Badge variant={STATUS[state].variant} busy={state === "recording"} title={STATUS[state].label}>
-                {SHORT[state] ?? STATUS[state].label}
-              </Badge>
-            )}
-          </span>
         </>
       }
       selected={selected}
@@ -895,7 +951,7 @@ interface Query {
   picks: FilterValue;
 }
 /** The name the app has for an agent of the recorder. */
-const called = (agent: string) => Object.keys(ALSO).find((k) => ALSO[k]!.includes(agent)) ?? agent;
+export const called = (agent: string) => Object.keys(ALSO).find((k) => ALSO[k]!.includes(agent)) ?? agent;
 
 /** The same in the server's words, or nothing for every recording. */
 function askedIn({ words, picks }: Query): Record<string, string | undefined> | undefined {
@@ -1236,23 +1292,31 @@ export function Page({ go, item }: { go: (page: string) => void; item?: string }
       )}
       {searching && (
         <p className="m-0 mb-4 text-sm text-muted-foreground" role="status">
-          {more
-            ? `The newest ${data.length} recordings that match`
-            : `${plural(data.length, "recording")} ${data.length === 1 ? "matches" : "match"}`}
+          {!fresh
+            ? "Searching…"
+            : more
+              ? `The newest ${data.length} recordings that match`
+              : `${plural(data.length, "recording")} ${data.length === 1 ? "matches" : "match"}`}
         </p>
       )}
       <div
         className="grid min-h-60 flex-1 grid-rows-[minmax(0,1fr)] gap-3"
         style={{ gridTemplateColumns: `minmax(0, ${split.width}px) auto minmax(320px, 1fr)` }}
       >
-        <Side className="@container grid content-start gap-4 pr-1" news={JSON.stringify(query)}>
+        <Side className="@container grid content-start gap-4 pr-3" news={JSON.stringify(query)}>
           {[...days].map(([day, some]) => (
             <section key={day}>
               <h2 className="m-0 mb-1 text-xs font-medium text-muted-foreground">{day}</h2>
               <ul className="flex flex-col gap-0.5" aria-label={`Recordings of ${day}`}>
                 {some.map((r) => (
                   <Row key={r.key} r={r}>
-                    <Card r={r} strip={split.strip} selected={r.key === open.key} onClick={() => setPicked(r.key)} />
+                    <Card
+                      r={r}
+                      strip={split.strip}
+                      sure={current}
+                      selected={r.key === open.key}
+                      onClick={() => setPicked(r.key)}
+                    />
                   </Row>
                 ))}
               </ul>

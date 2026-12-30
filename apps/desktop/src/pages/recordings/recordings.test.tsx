@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { FileState } from "./secrets";
 import userEvent from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
@@ -38,6 +38,7 @@ const complete = {
   folder: "/home/dana/invoices",
   lines: 5,
   files: 1,
+  sites: 0,
   ended: true,
   changed_at: null as string | null,
   cut_at: null as string | null,
@@ -55,7 +56,9 @@ const cut = { ...complete, id: "rec_3", cut_at: "2026-12-26T11:30:00Z" };
 const running = { ...complete, id: "rec_4", ended: false };
 
 let features: string[];
-let recordings: Array<typeof complete & { secret_others?: Others[]; calls?: number }>;
+let recordings: Array<
+  typeof complete & { secret_others?: Others[]; calls?: number; open?: boolean; working?: boolean }
+>;
 /** Each recording's body, split into the pages the server would send; the default is one page. */
 let bodies: Record<string, string[]>;
 let listFails: boolean;
@@ -229,6 +232,32 @@ test("each recording has the project's name, its agent, when it began and how lo
   expect(items[4]).toHaveTextContent("Inactive");
 });
 
+test("time counts only while the agent works, and one that waits says since when", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now: Date.parse("2026-12-27T09:05:00Z") });
+  try {
+    const began_at = "2026-12-27T09:00:00Z";
+    const open = { ...running, began_at, open: true };
+    recordings = [
+      // A build that writes nothing for minutes, one that does not say whether it works, and one that is done.
+      { ...open, last_at: "2026-12-27T09:02:00Z", working: true },
+      { ...open, id: "rec_unsaid", last_at: "2026-12-27T09:04:59Z" },
+      { ...open, id: "rec_waits", last_at: "2026-12-27T09:02:00Z", working: false },
+    ];
+    render(<Page go={() => {}} />);
+    const items = await cards();
+    const shows = (...all: string[]) => all.forEach((x, i) => expect(items[i]).toHaveTextContent(x));
+    shows("Codex, 5m", "Codex, 5m", "Codex, 3m ago");
+    shows("Running", "Running", "Idle");
+    act(() => void vi.advanceTimersByTime(7000));
+    shows("Codex, 5m 7s", "Codex, 5m 7s", "Codex, 3m ago");
+    act(() => void vi.advanceTimersByTime(60_000));
+    shows("Codex, 6m 7s", "Codex, 1m ago", "Codex, 4m ago");
+    shows("Running", "Idle", "Idle");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a conversation that was taken up again is one entry, with all its runs", async () => {
   const talk = { conversation: { body: "019b", count: 1 } };
   const run = (t: number, what: string) =>
@@ -246,7 +275,7 @@ test("a conversation that was taken up again is one entry, with all its runs", a
   render(<Page go={() => {}} />);
   const items = await cards();
   expect(items).toHaveLength(2);
-  expect(items[0]).toHaveTextContent("Codex, 35m 17s");
+  expect(items[0]).toHaveTextContent("Codex, 5s");
   expect(items[0]).toHaveTextContent("Read .env");
   await userEvent.click(within(items[1]!).getByRole("button"));
   await userEvent.click(within(items[0]!).getByRole("button"));
@@ -341,6 +370,53 @@ test("recordings are under the day they began", async () => {
   expect(await screen.findByRole("list", { name: "Recordings of Today" })).toBeInTheDocument();
   expect(screen.getByRole("list", { name: "Recordings of Yesterday" })).toBeInTheDocument();
   expect(await cards()).toHaveLength(3);
+});
+
+test("a line has the time of its latest command, and keeps the hooks apart until they are asked for", async () => {
+  const at = (s: number) => s * 1e9;
+  const ran = (s: number, pid: number, ...args: string[]) => [
+    { t: at(s), pid: 1, do: "start", child: pid },
+    { t: at(s), pid, do: "args", args },
+  ];
+  const told = (s: number, what: string, id: string, more = {}) => ({
+    t: at(s),
+    pid: 90,
+    do: what,
+    agent: "codex",
+    session: "s",
+    id,
+    tool: "Bash",
+    ...more,
+  });
+  bodies = {
+    rec_1: [
+      jsonl([
+        { t: 1, pid: 1, do: "recording", agent: "Codex", platform: "linux", version: "0" },
+        ...ran(121, 2, "node", "hook.js"),
+        { t: at(121), pid: 2, do: "open_write", path: "/home/dana/log.txt" },
+        told(122, "call", "a", { asks: ["ls"] }),
+        ...ran(122, 3, "ls"),
+        told(123, "answer", "a"),
+        told(180, "call", "b", { asks: ["make all"] }),
+        ...ran(180, 4, "make", "all"),
+        told(181, "answer", "b"),
+      ]),
+    ],
+  };
+  recordings = [complete];
+  render(<Page go={() => {}} />);
+  const timeline = await screen.findByRole("list", { name: "What the agent did" });
+  const line = within(timeline).getByRole("button", { name: "Ran ls and make all" });
+  const item = line.closest("li")!;
+  expect(item).toHaveTextContent(clock(180_000));
+  expect(item).toHaveTextContent("1 by hooks");
+  expect(item).toHaveTextContent("Changed log.txt");
+  expect(screen.getByRole("group", { name: "Summary" })).toHaveTextContent("2 commands");
+  await userEvent.click(line);
+  const steps = within(timeline).getByRole("list", { name: "Ran ls and make all" });
+  expect(steps).not.toHaveTextContent("node hook.js");
+  await userEvent.click(within(steps).getByRole("button", { name: "Show 1 command by hooks and the agent itself" }));
+  expect(steps).toHaveTextContent("node hook.js");
 });
 
 test("the timeline is short, and every action is there on a click", async () => {
@@ -983,12 +1059,78 @@ test("a secret that went to a program of this computer is not told as one that w
   render(<Page go={() => {}} />);
   const box = await screen.findByRole("region", { name: "Secrets" });
   expect(within(box).getAllByRole("button")).toHaveLength(1);
-  expect(box).toHaveTextContent("1 secret sent out.env to 127.0.0.1:80");
+  expect(box).toHaveTextContent("1 secret sent out.env to 192.0.2.1");
   const timeline = screen.getByRole("list", { name: "What the agent did" });
   await userEvent.click(within(timeline).getAllByRole("button")[0]!);
   await userEvent.click(within(timeline).getByRole("button", { name: "Show every action" }));
   expect(timeline).toHaveTextContent("Sent to 127.0.0.1:4566, 9 bytes");
   expect(timeline).not.toHaveTextContent("127.0.0.1:4566, 9 bytes, with a secret");
+});
+
+const listed = [
+  { t: 100e9, pid: 1, do: "start", child: 5 },
+  { t: 100e9, pid: 5, do: "args", args: ["ls"] },
+  { t: 100e9, pid: 5, do: "open_write", path: "/p/a" },
+  { t: 100e9, pid: 5, do: "connect", to: "127.0.0.1:3199", proto: "tcp" },
+];
+test("while older actions are not loaded, the figures are those of the whole recording", async () => {
+  recordings = [Object.assign({ ...complete, files: 87, sites: 4 }, { lost: 12 })];
+  // The older page cannot be read now.
+  bodies = { rec_1: [jsonl([JSON.parse(begin)]), jsonl(listed)] };
+  pageFails = true;
+  render(<Page go={() => {}} />);
+  const summary = await screen.findByRole("group", { name: "Summary" });
+  expect(summary).toHaveTextContent("87 files changed");
+  expect(summary).toHaveTextContent("4 sites reached");
+  expect(summary).toHaveTextContent("Some actions may be missing");
+  expect(summary).not.toHaveTextContent("command");
+});
+
+test("this computer is not among the sites that were reached", async () => {
+  recordings = [complete];
+  bodies = { rec_1: [jsonl([JSON.parse(begin), ...listed])] };
+  render(<Page go={() => {}} />);
+  const whole = await screen.findByRole("group", { name: "Summary" });
+  expect(whole).toHaveTextContent("1 command");
+  expect(whole).toHaveTextContent("1 file changed");
+  expect(whole).not.toHaveTextContent("reached");
+});
+
+test("a call that is told again where a long recording goes on is one step", async () => {
+  const s = 1e9;
+  const talk = { conversation: { body: "s", count: 1 } };
+  const told = (t: number, what: string, more = {}) => ({
+    t: t * s,
+    pid: 90,
+    do: what,
+    agent: "codex",
+    session: "s",
+    id: "a",
+    tool: "Bash",
+    ...more,
+  });
+  const asks = { asks: ["make all"] };
+  recordings = [
+    { ...complete, ...talk, id: "rec_b", began_at: "2026-12-26T10:35:12Z", last_at: "2026-12-26T10:36:00Z" },
+    { ...complete, ...talk, id: "rec_a" },
+  ];
+  bodies = {
+    rec_a: [jsonl([JSON.parse(begin), told(3, "call", asks)])],
+    rec_b: [
+      jsonl([
+        JSON.parse(begin),
+        told(3, "call", asks),
+        { t: 3 * s, pid: 1, do: "start", child: 5 },
+        { t: 3 * s, pid: 5, do: "args", args: ["make", "all"] },
+        told(4, "answer"),
+      ]),
+    ],
+  };
+  render(<Page go={() => {}} />);
+  const timeline = await screen.findByRole("list", { name: "What the agent did" });
+  await waitFor(() => expect(within(timeline).getAllByText("Codex started")).toHaveLength(2));
+  expect(within(timeline).getByText("Ran make all")).toBeInTheDocument();
+  expect(timeline).not.toHaveTextContent("Used Bash");
 });
 
 test("an agent that was only opened is not in the list until it is asked for", async () => {

@@ -193,6 +193,12 @@ mod tests {
             assert!(is_secret(p, None), "{p}");
         }
         for p in [
+            "/w/.git/refs/heads/fix-token",
+            "/w/.git/logs/refs/remotes/origin/rotate-secret",
+            "/w/.git/worktrees/x/logs/refs/heads/api-key",
+            "/h/.cache/uv/archive-v0/x/token.cpython-313.pyc",
+            "/h/.cache/uv/archive-v0/x/credentials.py",
+            "/w/docker/keycloak-common-passwords.txt",
             "/w/.env.example",
             "/w/src/main.rs",
             "/h/.ssh/id_ed25519.pub",

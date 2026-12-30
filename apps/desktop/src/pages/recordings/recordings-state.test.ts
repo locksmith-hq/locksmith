@@ -46,8 +46,16 @@ test("a recording that cannot be trusted never looks clean", () => {
 test("whether an agent still works goes by its own events", () => {
   const now = Date.parse(clean.last_at) / 1000;
   const open = { ...clean, ended: false };
-  expect(stateOf(open, now + 5 * 60)).toBe("recording");
+  expect(stateOf(open, now + 59)).toBe("recording");
+  expect(stateOf(open, now + 5 * 60)).toBe("idle");
   expect(stateOf(open, now + 11 * 60)).toBe("cut");
+  // On this computer the recorder knows whether it is open, and some agents say whether they work.
+  const here = { ...open, open: true };
+  expect(stateOf(here, now + 3600)).toBe("idle");
+  expect(stateOf({ ...open, open: false }, now)).toBe("cut");
+  expect(stateOf({ ...here, working: true }, now + 5 * 60)).toBe("recording");
+  expect(stateOf({ ...here, working: true }, now + 31 * 60)).toBe("idle");
+  expect(stateOf({ ...here, working: false }, now)).toBe("idle");
   expect(stateOf(clean, now)).toBe("complete");
 });
 

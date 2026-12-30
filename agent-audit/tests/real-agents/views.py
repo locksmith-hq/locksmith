@@ -136,6 +136,14 @@ def chain(seen, step_calls, kind, pattern):
     return f"{above(row['pid'], row['t'], 12)}; all of it: {[(r['pid'], ms(r['t'])) for r in there[:20]]}; calls: {said}; their hooks: {hooks}"
 
 
+def turns(name, seen):
+    """What is wrong with when it worked. These agents write down that they are done, in the same file as their calls."""
+    if name not in ("claude-code", "codex") or not any(r["do"] == "call" and r.get("source") == "log" for r in seen.rows):
+        return []
+    said = [r["open"] for r in sorted((r for r in seen.rows if r["do"] == "turn"), key=lambda r: r["t"])]
+    return [] if said and said[0] and not said[-1] else [f"it worked and was done, and the recording says {said}"]
+
+
 def conversation(seen, own, files, heard):
     """What is wrong with the conversation that the recording says the agent worked on. It must be one, by an id that is the
     agent's own: in what it wrote down, in the name of a file of it, or in what it sent to its model. Gemini CLI has only the

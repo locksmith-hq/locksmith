@@ -14,7 +14,7 @@ import { ToggleGroup, ToggleGroupItem } from "@locksmith-hq/ui/toggle-group";
 import { api } from "../../lib/bridge";
 import { useRead } from "../../lib/read";
 import type { PageId } from "../../shell/pages";
-import { isRunning, isWaiting, StatusBadge, useAgents, type Agent } from "../agents/computer";
+import { countOf, isOpen, isWaiting, manyOf, StatusBadge, useAgents, type Agent } from "../agents/computer";
 import { kindOf, lookOf } from "../findings/kind";
 import { severityOf } from "../findings/severity";
 import { useFindings, type Finding } from "../findings/store";
@@ -81,32 +81,33 @@ const More = ({ children, onClick }: { children: ReactNode; onClick: () => void 
 );
 
 function Running({ agents, go }: { agents: Agent[]; go: (page: PageId) => void }) {
-  const running = agents.filter(isRunning);
-  const rest = agents.filter((a) => !isRunning(a));
+  const running = agents.filter(isOpen);
+  const rest = agents.filter((a) => !isOpen(a));
   return (
-    <Panel title="Running now" className="flex flex-col" tools={<More onClick={() => go("agents")}>Agents</More>}>
+    <Panel title="Open now" className="flex flex-col" tools={<More onClick={() => go("agents")}>Agents</More>}>
       <ul className="flex flex-1 flex-col gap-4">
         {running.map((a) => (
           <li key={a.id} className="flex items-center gap-3">
             <span className="relative">
               <AgentLogo name={a.name} size={36} />
-              <LiveDot className="absolute -right-0.5 -bottom-0.5 ring-2 ring-card" />
+              {a.working !== 0 && <LiveDot className="absolute -right-0.5 -bottom-0.5 ring-2 ring-card" />}
             </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">{a.name}</span>
               <span className="block truncate text-xs text-muted-foreground">
+                {manyOf(a) && `${manyOf(a)} · `}
                 {a.folders.length > 0 && `${a.folders.join(", ")} · `}
                 <TimeStamp at={a.since! * 1000} />
               </span>
             </span>
             <OfAgent agent={a} go={go} />
-            {a.protected !== "yes" && <StatusBadge agent={a} />}
+            {(a.protected !== "yes" || a.working === 0) && <StatusBadge agent={a} />}
           </li>
         ))}
         {!running.length && (
           <li className="text-sm text-muted-foreground">
             {agents.length
-              ? "No agent is running."
+              ? "No agent is open."
               : "No agents yet. They show here by themselves once they are installed."}
           </li>
         )}
@@ -347,10 +348,9 @@ export function Page({ go }: { go: (page: PageId) => void }) {
         <Stat
           label="Agents running"
           tone="live"
-          value={all ? all.filter(isRunning).length : "–"}
-          unit={all && `/ ${all.length}`}
+          value={all ? countOf(all).running : "–"}
           spark={audited ? steps.map((x) => x.agents) : undefined}
-          note={all && protection(all)}
+          note={all && [countOf(all).idle && `${countOf(all).idle} idle`, protection(all)].filter(Boolean).join(" · ")}
         />
         <Stat
           label="New findings"
@@ -404,7 +404,7 @@ export function Page({ go }: { go: (page: PageId) => void }) {
             <ByDay steps={steps} audited={audited} />
           )}
         </Panel>
-        {all ? <Running agents={all} go={go} /> : <Panel title="Running now">{!agents.error && loading}</Panel>}
+        {all ? <Running agents={all} go={go} /> : <Panel title="Open now">{!agents.error && loading}</Panel>}
       </div>
       <div className="grid grid-cols-2 gap-4 [&>*]:min-w-0">
         {report && sums ? (

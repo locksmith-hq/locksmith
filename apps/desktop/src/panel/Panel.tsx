@@ -8,7 +8,7 @@ import { Loader } from "@locksmith-hq/ui/loader";
 import { unwrap } from "@locksmith/sdk";
 import { api, call, messageOf, on, session as readSession, type Session } from "../lib/bridge";
 import { fromRecorder, useRead, type Topic } from "../lib/read";
-import { AgentRow, Group, isRunning, useAgents } from "../pages/agents/computer";
+import { AgentRow, Group, countedOf, isOpen, useAgents } from "../pages/agents/computer";
 import { read as readApprovals } from "../pages/approvals";
 import { Answer } from "../pages/approvals/Answer";
 import type { Approval } from "../pages/approvals/words";
@@ -78,12 +78,11 @@ function SignedIn({ session }: { session: Session }) {
     ];
     return () => stops.forEach((stop) => stop());
   }, []);
-  const active = agents.data?.filter(isRunning) ?? [];
-  const count = active.length === 1 ? "1 agent running" : `${active.length || "No"} agents running`;
+  const active = agents.data?.filter(isOpen) ?? [];
   return (
     <>
       <header className="flex items-center gap-3 border-b border-border px-4 py-3 text-sm">
-        <h1 className="font-semibold">{agents.data ? count : "Looking for agents"}</h1>
+        <h1 className="font-semibold">{agents.data ? countedOf(active) : "Looking for agents"}</h1>
         <span className="ml-auto truncate text-muted-foreground">
           {names?.find((w) => w.id === session.workspace)?.name}
         </span>
@@ -101,7 +100,7 @@ function SignedIn({ session }: { session: Session }) {
           </Alert>
         )}
         {active.length > 0 && (
-          <Group title="Running now">
+          <Group title="Open now">
             {active.map((a) => (
               <AgentRow key={a.id} agent={a} />
             ))}

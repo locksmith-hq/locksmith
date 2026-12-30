@@ -4,6 +4,7 @@ import {
   GIT,
   because,
   dull,
+  here,
   outcomes,
   storyOf,
   withOlder,
@@ -42,15 +43,19 @@ export interface Step {
   unasked?: boolean;
   /** It ran while a tool call did, which does not say that it asked for this. */
   meanwhile?: boolean;
-  /** How often in a row it did just this. */
+  /** How often in a row it did just this, and when it last began to. */
   times?: number;
+  latest?: number;
   effects: Effect[];
   /** The command itself, then those it started. */
   commands: Command[];
 }
 
-/** A site by its name, without the address and the usual port. */
-export const host = (what: string) => what.split(" (")[0]!.replace(/:443$/, "");
+/** A site by its name, without the address and the usual port. One elsewhere cannot pass for this computer. */
+export const host = (what: string) => {
+  const [name, address] = what.split(" (") as [string, string | undefined];
+  return (address && here(name) && !here(what) ? address.replace(/\)$/, "") : name).replace(/:443$/, "");
+};
 /** Git keeps its own files, which say nothing one by one. */
 const file = (d: Deed) => (d.verb === "Changed" ? d.what.replace(/ \([^()]*\)$/, "") : d.what).replace(GIT, "$1");
 
@@ -112,7 +117,8 @@ export function effectsOf(deeds: Deed[], except = ""): Effect[] {
       if (!QUIET.test(d.what)) add(d.kind, d.verb, d.what);
     } else if (d.kind === "process") add(d.kind, d.verb, d.what);
     else if (d.verb === "Listened on") add("network", d.verb, d.what);
-    else if (d.verb !== "Looked up") add("network", "Reached", host(d.what));
+    // The address of one on this computer stays: its name alone looks like a site.
+    else if (d.verb !== "Looked up") add("network", "Reached", here(d.what) ? d.what : host(d.what));
     else if (!reached.has(d.what)) add("network", d.verb, d.what);
   }
   return [...all.values()].sort((a, b) => rank(a) - rank(b));
@@ -238,6 +244,7 @@ function newStepsOf(s: Story): Step[] {
     if (!was || !alike) kept.push(step);
     else {
       was.times = (was.times ?? 1) + 1;
+      was.latest = step.t;
       if (step.until === undefined) delete was.until;
       else was.until = step.until;
       for (const c of step.commands) was.commands.push(c);

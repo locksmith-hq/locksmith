@@ -1,7 +1,7 @@
 //! Recording: one file per agent, and starting a command so that its very first action is seen.
 use crate::hook::now;
 use crate::place::Place;
-use crate::{Fail, platform, safe, send};
+use crate::{Fail, pack, platform, safe, send};
 use agent_audit_core::agents::Agents;
 use agent_audit_core::content::{Contents, LOOK, routine};
 use agent_audit_core::logs::{self, Log, Shape};
@@ -136,6 +136,8 @@ struct Open {
     /// Where the agent was started.
     folder: PathBuf,
     began: u64,
+    /// When the agent started, if that was before the recorder did.
+    up: Option<u64>,
     /// Its tool calls are those since then. One before is of an earlier recording, or of nobody's.
     since: u64,
     /// The tool calls in what each program sends to a model and gets from it.
@@ -381,6 +383,11 @@ pub struct Sink {
     keep: Keep,
     /// When old recordings were last looked for.
     tidied: u64,
+    /// Whether finished recordings are compressed.
+    #[cfg(target_os = "macos")]
+    pub packs: bool,
+    /// Old recordings are being compressed.
+    packing: Option<std::thread::JoinHandle<()>>,
     /// When this recorder started.
     started: u64,
     /// When the files that agents keep their sessions in were last looked at.
@@ -428,6 +435,9 @@ impl Sink {
         Self {
             keep,
             tidied: 0,
+            #[cfg(target_os = "macos")]
+            packs: false,
+            packing: None,
             started: now(),
             looked: 0,
             denied: vec![],
@@ -533,6 +543,7 @@ impl Sink {
                         folder: folder.clone().into(),
                         began: t,
                         since,
+                        up: None,
                         models: HashMap::new(),
                         sessions: HashMap::new(),
                         logs: HashMap::new(),
@@ -692,6 +703,9 @@ impl Sink {
     /// A program of this agent ran before the recorder did: the session it has open already was opened unseen.
     pub fn found(&mut self, root: u32, pid: u32, ppid: u32, it: Found) {
         if pid == root {
+            if let Some(o) = self.open.get_mut(&root) {
+                o.up = it.born;
+            }
             self.goes_on(root, it.born);
         }
         for path in it.writes {
@@ -736,6 +750,9 @@ impl Sink {
         let mut log = Log::new(&o.agent, &session.to_string_lossy(), o.since, Source::Log);
         if !new {
             log.was_there();
+        }
+        if let Some(up) = o.up {
+            log.up_since(up);
         }
         if shape == Shape::Database {
             self.shared.joins(root, path);
@@ -1269,7 +1286,12 @@ impl Sink {
     /// the server does not have to their end go last.
     fn tidy(&mut self, now: u64) -> std::io::Result<()> {
         const HOUR: u64 = 3_600_000_000_000;
-        if now.saturating_sub(self.tidied) < HOUR {
+        if self.packing.as_ref().is_some_and(|p| !p.is_finished()) {
+            return Ok(());
+        }
+        // Once they are, what still takes too much room goes.
+        let packed = self.packing.take().is_some();
+        if !packed && now.saturating_sub(self.tidied) < HOUR {
             return Ok(());
         }
         self.tidied = now;
@@ -1298,10 +1320,22 @@ impl Sink {
                 let t = t.map_or(0, |t| t.as_nanos() as u64);
                 let old = now.saturating_sub(t) > self.keep.days * 24 * HOUR;
                 let waits = send::waits(server.as_ref(), &path, m.len());
-                all.push((!old, waits, t, m.len(), path));
+                all.push((!old, waits, t, pack::room(&m), path));
             }
         }
         all.sort();
+        #[cfg(target_os = "macos")]
+        if self.packs && !packed {
+            let loose = |f: &&(bool, bool, u64, u64, PathBuf)| {
+                let m = std::fs::metadata(&f.4);
+                f.0 && now.saturating_sub(f.2) > HOUR && m.is_ok_and(|m| !pack::is_packed(&m))
+            };
+            let loose: Vec<_> = all.iter().filter(loose).map(|f| f.4.clone()).collect();
+            if !loose.is_empty() {
+                self.packing = Some(std::thread::spawn(move || pack::all(&loose)));
+                return Ok(());
+            }
+        }
         let open: u64 = self.open.values().map(|o| o.out.size()).sum();
         let mut room = open + all.iter().map(|f| f.3).sum::<u64>();
         for (recent, _, _, size, path) in all {
@@ -1493,11 +1527,18 @@ impl Sink {
                 }
             }
             // The new one says what the agent is in the middle of.
-            for (pid, (_, session)) in sessions {
-                let act = Act::Session {
-                    agent: agent.clone(),
-                    session,
-                };
+            let says = |(pid, (_, session))| {
+                let agent = agent.clone();
+                (pid, Act::Session { agent, session })
+            };
+            let mut middle: Vec<_> = sessions.into_iter().map(says).collect();
+            let logs = self
+                .open
+                .get(&root)
+                .into_iter()
+                .flat_map(|o| o.logs.values());
+            middle.extend(logs.filter_map(|k| Some((k.pid, k.log.now()?))));
+            for (pid, act) in middle {
                 self.put(
                     root,
                     Row {
@@ -1927,6 +1968,10 @@ pub fn watch(place: &Place, agents: &[String], keep: Keep) -> Result<ExitCode, F
     #[cfg(target_os = "macos")]
     crate::leave::start();
     let mut sink = Sink::new(folder, keep);
+    #[cfg(target_os = "macos")]
+    {
+        sink.packs = true;
+    }
     sink.on_since = only.on_since;
     platform::record(What::Every, &Agents::new(agents), &mut sink, &mut || {
         crate::service::say(None);
@@ -2142,6 +2187,31 @@ mod tests {
             assert_eq!((l.check, l.rows.len()), (Check::Whole, 3));
             assert_eq!(l.rows[1].act, Act::Delete { path: "/b".into() });
         }
+    }
+
+    #[test]
+    fn a_new_recording_says_that_the_agent_is_at_work() {
+        let d = folder();
+        let mut s = Sink::new(d.path().into(), Keep::default());
+        s.begin(5, "Claude Code", now());
+        let mut log = Log::new("Claude Code", "s", 0, Source::Log);
+        let asked = r#"{"type":"user","message":{"role":"user","content":"x"},"timestamp":"2026-12-28T09:22:21Z"}"#;
+        assert_eq!(log.json(&format!("{asked}\n"), now()).len(), 1);
+        let kept = Kept {
+            pid: 5,
+            ppid: 1,
+            shape: Shape::Lines,
+            log,
+            read: 0,
+            was: (0, None),
+        };
+        s.open.get_mut(&5).unwrap().logs.insert("/s".into(), kept);
+        std::fs::remove_file(&s.open[&5].path).unwrap();
+        s.flush().unwrap();
+        s.end(5, 0);
+        let rows = load(&s.done[1].0).unwrap().rows;
+        let works = |r: &&Row| matches!(r.act, Act::Turn { open: true, .. });
+        assert_eq!(rows.iter().filter(works).count(), 1);
     }
 
     #[test]

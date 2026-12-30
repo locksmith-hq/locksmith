@@ -1,7 +1,7 @@
 // A recording at a glance: the steps of recordings-steps.ts, put together into a few plain moments ("Read 4 files", "Ran
 // git commit and npm test"). What a reader must not miss (a secret that left, a program nobody asked for) always stands
 // alone. No React in here.
-import { EARLIER, GIT } from "./recordings-model";
+import { EARLIER, GIT, here } from "./recordings-model";
 import { BRIEF, type Effect, type Step } from "./recordings-steps";
 
 export type MomentKind =
@@ -26,8 +26,10 @@ export interface Moment {
   title: string;
   /** What it was about, by name. */
   detail?: string;
-  /** In seconds, as `until`. */
+  /** When its first step began, in seconds, as `latest` and `until`. */
   t: number;
+  /** When its last step began. */
+  latest: number;
   until?: number;
   /** How many of its steps failed. */
   failed: number;
@@ -35,6 +37,8 @@ export interface Moment {
   files: string[];
   sites: string[];
   steps: Step[];
+  /** What ran meanwhile, the agent's hooks mostly: no tool call is known to have asked for it. */
+  itself: Step[];
 }
 
 export const plural = (n: number, one: string, many = `${one}s`) =>
@@ -68,12 +72,15 @@ export function sameMoment(a: Moment, b: Moment): boolean {
     a.title === b.title &&
     a.detail === b.detail &&
     a.t === b.t &&
+    a.latest === b.latest &&
     a.until === b.until &&
     a.failed === b.failed &&
     list(a.files, b.files) &&
     list(a.sites, b.sites) &&
     a.steps.length === b.steps.length &&
-    a.steps.every((s, i) => step(s, b.steps[i]!))
+    a.steps.every((s, i) => step(s, b.steps[i]!)) &&
+    a.itself.length === b.itself.length &&
+    a.itself.every((s, i) => step(s, b.itself[i]!))
   );
 }
 
@@ -186,11 +193,18 @@ function commandKind(said: string[]): MomentKind {
 const started = (s: Step) => s.kind === "agent" && s.verb === "Started";
 const sends = (s: Step) => s.kind === "secret" || s.effects.some((e) => e.kind === "secret");
 
+/** One moment covers no more of the clock than this, in seconds, so that hours of commands are not one line. */
+const WINDOW = 120;
+/** A command that no tool call is known to have asked for: a hook mostly. */
+export const beside = (s: Step) => s.kind === "run" && !!(s.unasked || s.meanwhile);
+/** What the agent ran by itself. It stands with the work it ran beside. */
+const ITSELF = "itself";
+
 /** Steps of one group that follow each other are one moment. The ones with no group stand alone. */
 function groupOf(s: Step): string | undefined {
   if (sends(s) || ["asked", "agent", "program"].includes(s.kind)) return undefined;
   if (serverIn(s)) return "server";
-  return s.kind;
+  return beside(s) ? ITSELF : s.kind;
 }
 
 const distinct = (steps: Step[], kind: Effect["kind"]) => [
@@ -307,26 +321,40 @@ const changed = (steps: Step[]) =>
 
 /** The moments of a recording, from its start. */
 export function momentsOf(steps: Step[]): Moment[] {
-  const groups: { key?: string; steps: Step[] }[] = [];
+  const groups: { key?: string; window: number; steps: Step[]; itself: Step[] }[] = [];
   for (const s of steps) {
     const key = groupOf(s);
+    // By the clock and not from the first step: that one is another when older steps come.
+    const window = Math.floor(s.t / WINDOW);
     const last = groups.at(-1);
-    if (key && last?.key === key) last.steps.push(s);
-    else groups.push({ ...(key && { key }), steps: [s] });
+    const own = key === ITSELF;
+    if (key && last?.key && last.window === window && (own || last.key === key || last.key === ITSELF)) {
+      if (!own) last.key = key;
+      last[own ? "itself" : "steps"].push(s);
+    } else groups.push({ ...(key && { key }), window, steps: own ? [] : [s], itself: own ? [s] : [] });
   }
-  return groups.map(({ steps: all }) => {
+  return groups.map((g) => {
+    // Nothing but what no tool call asked for: that is what the line is about then.
+    const alone = g.steps.length === 0;
+    const all = alone ? g.itself : g.steps;
+    const aside = alone ? [] : g.itself;
     const ends = all.map((s) => s.until);
     const until = ends.every((x) => x !== undefined) ? Math.max(...(ends as number[])) : undefined;
     const own = started(all[0]!) || all[0]!.kind === "asked";
+    const said = words(all);
     return {
       id: all[0]!.id,
-      ...words(all),
+      ...said,
+      ...(alone && all.every((s) => s.unasked) && { title: `The agent itself ${said.title.replace(/^Ran/, "ran")}` }),
       t: all[0]!.t,
+      latest: Math.max(...all.map((s) => s.latest ?? s.t)),
       ...(until !== undefined && { until }),
       failed: all.filter((s) => s.failed).length,
-      files: own ? [] : changed(all),
-      sites: own || all.some(sends) ? [] : distinct(all, "network"),
+      // What nobody asked for is not hidden when it changed files or reached a site.
+      files: own ? [] : changed([...all, ...aside]),
+      sites: own || all.some(sends) ? [] : distinct([...all, ...aside], "network").filter((x) => !here(x)),
       steps: all,
+      itself: aside,
     };
   });
 }

@@ -105,3 +105,5 @@ aad98fc04c9db5d994a7d0704c59075413ae8146:crates/smith-cli/tests/agent.rs:generic
 # The made-up canary in the test of `smith vault move`; a constant of its own in a later commit of the same branch.
 24990b510c0e0a6550a47c25901aab986c64b0ff:crates/smith-cli/tests/vault_move.rs:generic-api-key:322
 24990b510c0e0a6550a47c25901aab986c64b0ff:crates/smith-cli/tests/vault_move.rs:generic-api-key:353
+# A made-up value in a test of paths; joined at run time in a later commit of the same branch.
+fdc5687f225e2c63247fae1fc220587a4385514d:agent-audit/crates/agent-audit-core/src/content.rs:generic-api-key:1129

@@ -7,6 +7,8 @@ const base = {
   name: "a",
   lines: 5,
   ended: false,
+  open: true,
+  working: null as boolean | null,
   changed_at: null,
   cut_at: null,
   secret_reads: [],
@@ -29,7 +31,10 @@ const rows = Array.from({ length: 25 }, (_, i) => {
     began_at: iso(ago + 6),
     last_at: iso(ago),
     calls: 4,
+    // The agent went on from each of them to the next.
+    ended: i < 24,
     ...(i === 24 && {
+      working: true,
       secret_reads: ["/home/dana/code/acme-api/.env.local", "/home/dana/code/acme-api/.env"],
       secret_others: [
         {
@@ -55,6 +60,19 @@ for (const i of [1, 2, 3])
     began_at: iso(i * 60),
     last_at: iso(i * 60 - 0.05),
   });
+// One that waits for its user.
+rows.push({
+  ...base,
+  ...rows[0]!,
+  id: "rec_waits",
+  agent: "Codex",
+  folder: "/home/dana/billing",
+  conversation: { body: "waits", count: 1 },
+  ended: false,
+  working: false,
+  began_at: iso(28),
+  last_at: iso(12),
+});
 const long =
   "cd /private/tmp/scratch; date; gh api repos/acme/shop/check-runs/1625/annotations --jq '.[].message' | cut -c1-200; " +
   "aws logs filter-log-events --region us-east-1 --log-group-name /aws/lambda/shop-api --output text | tail -3; ".repeat(
@@ -128,6 +146,7 @@ const page = (at: number) => {
 export default {
   "GET /v1/entitlements": { features: ["security_watch"] },
   "plugin:recordings|recordings_list": () => rows,
+  "plugin:recordings|working_here": () => rows.filter((r) => !r.ended),
   "plugin:recordings|recorder_here": () => ({ state: "on", current: true, id: "rcc_1", sends: true, blocks: null }),
   "plugin:recordings|recording_page": () => page(now),
   // The pages of the Findings sample.

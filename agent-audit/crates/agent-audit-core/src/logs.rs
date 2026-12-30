@@ -84,6 +84,14 @@ pub struct Log {
     clock: Option<u64>,
     /// A copy of another session is being read, up to the first turn after this moment.
     copied: Option<u64>,
+    /// This session is of a helper of the agent, whose turns are not those of the conversation.
+    helper: bool,
+    /// Whether the agent works on what the person asked, as was last told.
+    turn: Option<bool>,
+    /// When the program started, if that was before `since`.
+    up: Option<u64>,
+    /// The same from its lines between those two, until it is told.
+    earlier: Option<bool>,
 }
 
 /// What agents call the id of a conversation.
@@ -392,6 +400,40 @@ pub fn find(v: &Value, t: Option<u64>, depth: usize, out: &mut Vec<Found>) {
     }
 }
 
+/// Whether the agent works from this line on, or waits for the person, in the words of Codex and of Claude Code.
+fn turn(v: &Value) -> Option<bool> {
+    if let Some(said) = v.get("payload") {
+        return match text(said, &["type"])? {
+            "task_started" => Some(true),
+            "task_complete" | "turn_aborted" => Some(false),
+            _ => None,
+        };
+    }
+    // What a helper of the agent does is a part of the agent's own turn.
+    if v.get("isSidechain") == Some(&Value::Bool(true)) {
+        return None;
+    }
+    let message = v.get("message")?;
+    match text(v, &["type"])? {
+        "assistant" => match text(message, &["stop_reason"]) {
+            None | Some("tool_use" | "pause_turn") => Some(true),
+            Some(_) => Some(false),
+        },
+        "user" => {
+            let content = message.get("content")?;
+            let first = content.as_array().and_then(|a| a.first()?.get("text"));
+            let said = content.as_str().or_else(|| first?.as_str())?;
+            if said.starts_with("[Request interrupted") {
+                return Some(false);
+            }
+            // Its own notes, and commands that it carries out without the model, begin with a tag.
+            let noted = v.get("isMeta") == Some(&Value::Bool(true)) || said.starts_with('<');
+            (!noted).then_some(true)
+        }
+        _ => None,
+    }
+}
+
 /// `Claude Code` is `claude-code` for its hook, which has to be the same agent: see `Story`.
 fn hook_name(agent: &str) -> String {
     let low = agent.to_lowercase().replace(' ', "-");
@@ -415,7 +457,16 @@ impl Log {
             before: false,
             clock: None,
             copied: None,
+            helper: false,
+            turn: None,
+            up: None,
+            earlier: None,
         }
+    }
+
+    /// The program ran before the recorder did, from this moment on: what it was in the middle of is told too.
+    pub fn up_since(&mut self, t: u64) {
+        self.up = Some(t);
     }
 
     /// What is told from here on is of this conversation.
@@ -500,6 +551,7 @@ impl Log {
                     .iter()
                     .find_map(|k| moment(v.pointer(&format!("/{k}"))?));
                 self.copied = from.then(|| began.unwrap_or(0));
+                self.helper |= spawned.is_some() || !of(said, "parent_thread_id").is_empty();
             }
             return true;
         }
@@ -593,6 +645,10 @@ impl Log {
             "<timestamp>",
             "\"session_meta\"",
             "\"task_started\"",
+            "\"task_complete\"",
+            "\"turn_aborted\"",
+            "\"stop_reason\"",
+            "\"type\":\"user\"",
         ];
         let mut whole = whole;
         for l in lines.map(Some).chain([None]) {
@@ -617,8 +673,48 @@ impl Log {
             let mut found = vec![];
             find(&v, None, 0, &mut found);
             out.extend(self.tell(found, now));
+            out.extend(self.turned(&v));
         }
+        out.extend(self.caught_up());
         out
+    }
+
+    /// Whether the agent works on a message or waits for one, for a recording that goes on from here.
+    pub fn now(&self) -> Option<Act> {
+        self.turn.map(|open| Act::Turn {
+            agent: self.agent.clone(),
+            session: self.session.clone(),
+            open,
+        })
+    }
+
+    /// The row for a line with which the agent begins to work, or is done, when that was not told yet.
+    fn turned(&mut self, v: &Value) -> Vec<(u64, Act)> {
+        let open = turn(v).filter(|_| !self.helper);
+        // Without a time nobody knows what came first.
+        let (Some(open), Some(t)) = (open, v.get("timestamp").and_then(moment)) else {
+            return vec![];
+        };
+        if t < self.since {
+            if self.up.is_some_and(|up| t >= up) {
+                self.earlier = Some(open);
+            }
+            return vec![];
+        }
+        let mut out = Vec::from_iter(self.caught_up());
+        out.extend(self.goes_to(t, open));
+        out
+    }
+
+    /// The last of what came before the recorder did.
+    fn caught_up(&mut self) -> Option<(u64, Act)> {
+        let open = self.earlier.take()?;
+        self.goes_to(self.since, open)
+    }
+
+    fn goes_to(&mut self, t: u64, open: bool) -> Option<(u64, Act)> {
+        let new = self.turn.replace(open) != Some(open);
+        new.then(|| self.now().map(|act| (t, act))).flatten()
     }
 
     /// The newest rows of the table where `OpenCode` keeps the parts of a session.
@@ -700,7 +796,87 @@ mod tests {
     const T: u64 = 1_798_449_741_000_000_000;
 
     fn told(lines: &str) -> Vec<(u64, Act)> {
-        Log::new("x", "s", T, Source::Log).json(lines, T + 9_000_000_000)
+        let mut all = Log::new("x", "s", T, Source::Log).json(lines, T + 9_000_000_000);
+        all.retain(|x| !matches!(x.1, Act::Turn { .. }));
+        all
+    }
+
+    fn turns(lines: &[&str]) -> Vec<(u64, bool)> {
+        let lines = lines.join("\n") + "\n";
+        let all = Log::new("x", "s", T, Source::Log).json(&lines, T);
+        let turn = |(t, act)| match act {
+            Act::Turn { open, .. } => Some(((t - T) / 1_000_000_000, open)),
+            _ => None,
+        };
+        all.into_iter().filter_map(turn).collect()
+    }
+
+    #[test]
+    fn an_agent_works_until_its_last_answer_and_then_waits_for_the_person() {
+        // T is 09:22:21.
+        let says = |s: u64, kind: &str, message: &str| {
+            format!(
+                r#"{{"type":"{kind}","message":{message},"timestamp":"2026-12-28T09:22:{}Z"}}"#,
+                21 + s
+            )
+        };
+        let user = |s, text: &str| says(s, "user", &format!(r#"{{"content":"{text}"}}"#));
+        let model = |s, why: &str| {
+            says(
+                s,
+                "assistant",
+                &format!(r#"{{"content":[],"stop_reason":{why}}}"#),
+            )
+        };
+        let helper = |l: String| l.replacen('{', r#"{"isSidechain":true,"#, 1);
+        let claude = [
+            user(0, "fix it"),
+            model(1, "null"),
+            model(2, r#""tool_use""#),
+            helper(model(3, r#""end_turn""#)),
+            says(
+                4,
+                "user",
+                r#"{"content":[{"type":"tool_result","tool_use_id":"1","content":"x"}]}"#,
+            ),
+            model(5, r#""end_turn""#),
+            // A command that the agent itself carries out.
+            user(6, "<command-name>/model</command-name>"),
+            user(7, "go on"),
+            says(
+                8,
+                "user",
+                r#"{"content":[{"type":"text","text":"[Request interrupted by user]"}]}"#,
+            ),
+        ];
+        let claude: Vec<_> = claude.iter().map(String::as_str).collect();
+        assert_eq!(
+            turns(&claude),
+            [(0, true), (5, false), (7, true), (8, false)]
+        );
+
+        let event = |s: u64, kind: &str| {
+            format!(
+                r#"{{"timestamp":"2026-12-28T09:22:{}Z","type":"event_msg","payload":{{"type":"{kind}"}}}}"#,
+                21 + s
+            )
+        };
+        let codex = [
+            event(0, "task_started"),
+            event(1, "agent_message"),
+            event(2, "task_complete"),
+            event(3, "task_started"),
+            event(4, "turn_aborted"),
+        ];
+        let mut codex: Vec<_> = codex.iter().map(String::as_str).collect();
+        assert_eq!(
+            turns(&codex),
+            [(0, true), (2, false), (3, true), (4, false)]
+        );
+        // The turns of a helper say nothing of the conversation.
+        let meta = r#"{"timestamp":"2026-12-28T09:22:21Z","type":"session_meta","payload":{"type":"session_meta","session_id":"a","parent_thread_id":"a"}}"#;
+        codex.insert(0, meta);
+        assert_eq!(turns(&codex), []);
     }
 
     fn call(id: &str, tool: &str, asks: &[&str]) -> Act {
@@ -946,6 +1122,39 @@ mod tests {
         assert_eq!(more, [(T + 6, call("s:4", "Shell", &["ls"]))]);
         log.again();
         assert_eq!(log.json(&lines.concat(), T + 7), []);
+    }
+
+    #[test]
+    fn an_agent_that_ran_before_the_recorder_did_is_in_the_middle_of_its_turn() {
+        // Of an agent of before, that was killed; what this one was asked twice; its last answer.
+        let at = |s: u64, kind: &str| {
+            format!(
+                r#"{{"type":"event_msg","payload":{{"type":"{kind}"}},"timestamp":"2026-12-28T09:22:{}Z"}}"#,
+                21 + s
+            )
+        };
+        let old = [at(0, "task_started")].join("\n");
+        let asked = [
+            at(2, "task_started"),
+            at(3, "task_complete"),
+            at(4, "task_started"),
+        ];
+        let done = at(9, "task_complete");
+        let all = |lines: &[&str]| {
+            let mut log = Log::new("Codex", "s", T + 5_000_000_000, Source::Log);
+            log.up_since(T + 1_000_000_000);
+            let of = |(t, act)| match act {
+                Act::Turn { open, .. } => Some(((t - T) / 1_000_000_000, open)),
+                _ => None,
+            };
+            let told = lines.iter().flat_map(|l| log.json(&format!("{l}\n"), T));
+            told.filter_map(of).collect::<Vec<_>>()
+        };
+        let asked = asked.join("\n");
+        let whole = format!("{old}\n{asked}\n{done}");
+        assert_eq!(all(&[&whole]), [(5, true), (9, false)]);
+        assert_eq!(all(&[&old, &asked, &done]), [(5, true), (9, false)]);
+        assert_eq!(all(&[&old]), []);
     }
 
     #[test]

@@ -672,6 +672,26 @@ test("what nobody asked for is a step of its own when it changed files or used t
   expect(steps[0]!.commands.map((c) => c.text)).toContain("git write-tree");
 });
 
+test("what Claude Code keeps for itself around a command on a Mac is no file that the command changed", () => {
+  const own = ["/private/tmp/claude-ab12-cwd", "/private/tmp/claude-501/-Users-d-p/s1/tasks/b1c2.output"];
+  const s = tell([
+    agent(),
+    call("1", "Bash", ["ls"]),
+    ...ran(2, 1, "ls"),
+    ...[...own, "/private/tmp/claude-501/-Users-d-p/s1/scratchpad/a.py", "/private/tmp/claude.txt"].map((path) =>
+      row(2, "create", { path }),
+    ),
+    answered("1"),
+  ]);
+  expect(stepsOf(s)[1]!.effects).toEqual([
+    {
+      kind: "file",
+      verb: "Created",
+      names: ["/private/tmp/claude-501/-Users-d-p/s1/scratchpad/a.py", "/private/tmp/claude.txt"],
+    },
+  ]);
+});
+
 test("tools read as what they did", () => {
   const did = (tool: string, asks: string[], deed?: () => Row) => {
     const s = tell([agent(), call("1", tool, asks), ...(deed ? [deed()] : []), answered("1", tool)]);
@@ -739,6 +759,7 @@ test("what a step led to is one line for each kind of thing, the worst first", (
       d("file", "Changed", "/p/a (mode)"),
       d("network", "Looked up", "a.example"),
       d("network", "Connected to", "a.example (1.1.1.1:443)"),
+      d("network", "Connected to", "app.test (127.0.0.1:3000)"),
       d("network", "Looked up", "b.example"),
       d("network", "Listened on", "0.0.0.0:80"),
       d("process", "Signaled", "process 9 (signal 15)"),
@@ -749,7 +770,7 @@ test("what a step led to is one line for each kind of thing, the worst first", (
   expect(lines.map((e) => `${e.verb} ${e.names.join(", ")}`)).toEqual([
     "Sent a secret from /p/.env to a.example",
     "Created /p/.git",
-    "Reached a.example",
+    "Reached a.example, app.test (127.0.0.1:3000)",
     "Looked up b.example",
     "Listened on 0.0.0.0:80",
     "Signaled process 9 (signal 15)",
@@ -879,7 +900,8 @@ test("the state says what is known: changed first, then its end, then how long i
   expect(stateOf(recording({ changed_at: "2026-12-25T08:59:00Z" }), now)).toBe("changed");
   expect(stateOf(recording({ cut_at: "2026-12-25T08:59:00Z" }), now)).toBe("stopped");
   expect(stateOf(recording(), now)).toBe("complete");
-  expect(stateOf(recording({ ended: false }), now)).toBe("recording");
+  expect(stateOf(recording({ ended: false }), Date.parse(recording().last_at) / 1000)).toBe("recording");
+  expect(stateOf(recording({ ended: false }), now)).toBe("idle");
   expect(stateOf(recording({ ended: false }), now + 3600)).toBe("cut");
 });
 

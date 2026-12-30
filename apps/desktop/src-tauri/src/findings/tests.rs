@@ -176,6 +176,21 @@ fn the_window_never_gets_the_key() {
     assert!(!json.contains(&key[8..]), "{json}");
 }
 
+#[test]
+fn the_lines_around_a_key_are_of_its_file_as_it_is_now() {
+    let (home, text) = one_key();
+    let mut scan = home.scan();
+    let id = scan.findings[0].id;
+    let json = serde_json::to_string(&scan.around(id).unwrap()).unwrap();
+    assert!(json.contains("\"key\""), "{json}");
+    assert!(!json.contains(&stripe()[8..]), "{json}");
+    home.write("shop/.env", &format!("NEW=1\n{text}"));
+    let e = scan.around(id).unwrap_err();
+    assert!(e.message.contains("changed since the scan"));
+    assert!(scan.around(id).is_ok(), "it was read again");
+    assert!(scan.around(999).is_err());
+}
+
 const ENVIRONMENT: &str = "/v1/projects/prj_1/environments/env_1";
 const IDS: [[u8; 16]; 4] = [[1; 16], [2; 16], [3; 16], [9; 16]];
 

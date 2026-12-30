@@ -7,7 +7,8 @@ Two rules hold everywhere:
 
 - **Nothing secret is stored on the computer** but the sign-in, in the OS keystore (`src-tauri/src/session.rs`). No
   secret value is ever shown or kept. `findings` reads a key left in a file only to seal it for the workspace, or to take it out;
-  of a finding it keeps the file, the type, the name and the times (`findings.json` in the config folder).
+  of a finding it keeps the file, the type, the name and the times (`findings.json` in the config folder). The page of a
+  finding shows the lines around the key; `findings/around.rs` masks every secret on them before they reach the window.
 - **The window is not trusted.** It has no token. It asks Rust for one of a few commands, and
   `src-tauri/src/api.rs` lists the API paths it may use. It cannot approve a request: approving asks the user through the
   system first, in Rust (`presence`).

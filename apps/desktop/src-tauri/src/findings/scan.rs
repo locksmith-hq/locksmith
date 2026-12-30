@@ -234,7 +234,7 @@ fn is_sample(value: &str) -> bool {
 }
 
 /// The path of a file in its repository or the home folder, as `.locksmithignore` writes it.
-fn within(path: &Path, root: &Path) -> String {
+pub fn within(path: &Path, root: &Path) -> String {
     let within = path.strip_prefix(root).unwrap_or(path);
     within.to_string_lossy().replace('\\', "/")
 }
@@ -253,6 +253,15 @@ pub fn ignore_line(path: &Path, root: &Path, rule: &str) -> Option<String> {
     (ignore.covers(&within, rule) && !ignore.covers(&within, "")).then_some(line)
 }
 
+/// The name the rules read a file by. They read values without quotes only in files whose name says they are written so.
+pub fn read_as(within: &str) -> String {
+    if place::is_shell(within) {
+        format!("{within}.sh")
+    } else {
+        within.to_owned()
+    }
+}
+
 /// The keys in `data`, the content of `file`.
 pub fn keys(file: &File, data: &[u8]) -> Vec<Key> {
     let within = within(&file.path, &file.root);
@@ -260,14 +269,8 @@ pub fn keys(file: &File, data: &[u8]) -> Vec<Key> {
     // Offsets of a text with replaced bytes are not the file's, so nothing is offered to be changed there.
     let exact = std::str::from_utf8(data).is_ok();
     let text = Zeroizing::new(String::from_utf8_lossy(data).into_owned());
-    // The rules read values without quotes only in files whose name says they are written so.
-    let read_as = if place::is_shell(&within) {
-        format!("{within}.sh")
-    } else {
-        within.clone()
-    };
     let mut out: Vec<Key> = Vec::new();
-    for hit in rules::find(&read_as, &text) {
+    for hit in rules::find(&read_as(&within), &text) {
         if hit.confidence < Confidence::Medium
             || ignore.covers(&within, hit.rule)
             || (hit.rule != "private-key" && is_sample(&text[hit.at.clone()]))

@@ -1,4 +1,4 @@
-import type { Finding, Report, Resolved } from "./store";
+import type { Finding, Line, Report, Resolved } from "./store";
 
 const mask = "••••••••";
 let findings: Finding[] = [
@@ -137,6 +137,55 @@ let findings: Finding[] = [
     watched: "yes",
   },
 ];
+/** `<key>` and `<hidden>` stand for what is masked. */
+const lines = (first: number, ...text: string[]): Line[] =>
+  text.map((t, i) => ({
+    number: first + i,
+    parts: t
+      .split(/(<key>|<hidden>)/)
+      .filter(Boolean)
+      .map((p) => (p === "<key>" ? "key" : p === "<hidden>" ? "hidden" : { text: p })),
+  }));
+const around: Record<number, Line[]> = {
+  1: lines(1, "[default]", "aws_access_key_id = <hidden>", "aws_secret_access_key = <key>", "region = <hidden>"),
+  2: lines(
+    58,
+    "# Command line tools",
+    'export PATH="<hidden>"',
+    "export EDITOR=<hidden>",
+    "export GITHUB_TOKEN=<key>",
+    "",
+    "alias gs='<hidden>'",
+    "alias gp='<hidden>'",
+  ),
+  3: lines(
+    4,
+    '      "command": "npx",',
+    '      "args": ["-y", "<hidden>"],',
+    '      "env": {',
+    '        "NPM_TOKEN": "<key>"',
+    "      }",
+    "    }",
+    "  }",
+  ),
+  4: lines(
+    1,
+    "# Local settings of the API",
+    "PORT=3000",
+    "DATABASE_URL=<hidden>",
+    "STRIPE_KEY=<key>",
+    "STRIPE_API_VERSION=2026-10-01",
+    "",
+    "# Checkout",
+    "CURRENCY=<hidden>",
+    "STRIPE_SECRET=<key>",
+    "CHECKOUT_URL=http://localhost:3000/checkout",
+  ),
+  5: [...lines(1, "-----BEGIN PRIVATE KEY-----", "<key>"), ...lines(28, "-----END PRIVATE KEY-----")],
+  6: lines(13, "LOG_LEVEL=debug", "", "# Database", "MONGO_URL=<key>", "MONGO_POOL=10", "", "SMTP_HOST=<hidden>"),
+  7: lines(17, "MONGO_POOL=10", "", "SMTP_HOST=<hidden>", "SMTP_PASSWORD=<key>", "SMTP_PORT=587", "", "# Sign-in"),
+  8: lines(21, "SMTP_PORT=587", "", "# Sign-in", "SESSION_SECRET=<key>", "SESSION_DAYS=<hidden>"),
+};
 const added = new Set<string>();
 let resolved: Resolved[] = [
   {
@@ -195,6 +244,7 @@ export default {
     else added.delete(name);
     return report();
   },
+  "plugin:findings|lines_around": ({ id }: { id: number }) => around[id] ?? [],
   "plugin:findings|open_file": () => undefined,
   "plugin:findings|move_key": ({ id }: { id: number }) => {
     resolve([id], "moved");

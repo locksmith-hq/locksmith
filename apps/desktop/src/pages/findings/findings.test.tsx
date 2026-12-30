@@ -9,7 +9,7 @@ import type { Activity } from "../home/overview";
 import { Item, Page, useCount } from "./index";
 import { severityOf } from "./severity";
 import { forget } from "../../lib/bridge";
-import { show, type Finding, type Kept, type Outcome, type Report } from "./store";
+import { show, type Finding, type Kept, type Line, type Outcome, type Report } from "./store";
 
 const KEY: Finding = {
   id: 7,
@@ -50,6 +50,7 @@ let answers: Record<string, unknown>;
 let kept: Kept[];
 let calls: [string, unknown][];
 let activity: Activity;
+let around: Line[];
 const go = vi.fn();
 
 const environment = (id: string, name: string, production = false) => ({ id, name, production });
@@ -61,6 +62,11 @@ beforeEach(() => {
   kept = [];
   calls = [];
   activity = { kept: [], recorded: null };
+  around = [
+    { number: 3, parts: [{ text: "DB_PASSWORD=" }, "hidden"] },
+    { number: 4, parts: [{ text: "STRIPE_KEY=" }, "key", { text: " # live" }] },
+    { number: 9, parts: [{ text: "PORT=3000" }] },
+  ];
   go.mockClear();
   forget();
   answers = {
@@ -96,6 +102,7 @@ beforeEach(() => {
         return { kept, report: found };
       }
       if (command === "plugin:findings|open_file") return undefined;
+      if (command === "plugin:findings|lines_around") return around;
       if (command === "plugin:findings|add_folder") {
         const { name, on } = args as { name: string; on: boolean };
         const folders = found.folders.map((f) => (f.name === name ? { name, added: on } : f));
@@ -194,7 +201,6 @@ test("the page of a finding shows what is known about it, and leads back to the 
     "Open",
     "line 4",
     "Stripe live key",
-    "STRIPE_KEY=••••••••",
     "acme_api",
     "3d ago",
     "/.env.staging stripe-live-key",
@@ -203,8 +209,9 @@ test("the page of a finding shows what is known about it, and leads back to the 
   ])
     expect(screen.getByText(says)).toBeVisible();
   expect(screen.getAllByText(KEY.file)).toHaveLength(2);
-  for (const name of ["Critical severity", "High confidence", "First, move the key", "Then replace it with a new one"])
+  for (const name of ["Critical severity", "High confidence"])
     expect(screen.getByRole("heading", { level: 2, name })).toBeVisible();
+  expect(screen.getByText(/Move it to the workspace, .* then make a new one at its provider/)).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Findings" }));
   expect(go).toHaveBeenCalledWith("findings");
   unmount();
@@ -213,10 +220,34 @@ test("the page of a finding shows what is known about it, and leads back to the 
   render(<Item item="81" go={go} />);
   expect(await screen.findByRole("heading", { level: 1, name: "Private key" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Medium confidence" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "First, remove the key yourself" })).toBeVisible();
+  expect(screen.getByText(/could break the file, so take it out by hand/)).toBeVisible();
   expect(screen.getByText("private-key")).toBeVisible();
   for (const absent of ["Type", "Repository", "File changed", /Not a key/])
     expect(screen.queryByText(absent)).toBeNull();
+});
+
+test("the page of a finding shows its file around the key, and reads it again when it changed", async () => {
+  act(() => show(found));
+  render(<Item item="71" go={go} />);
+  const lines = within(await screen.findByRole("list", { name: "Lines around the key" }));
+  expect(calls).toContainEqual(["plugin:findings|lines_around", { id: 7 }]);
+  expect(lines.getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+    "3DB_PASSWORD=••••••••hidden",
+    "4STRIPE_KEY=••••••••the key, hidden # live",
+    "9PORT=3000",
+  ]);
+  expect(screen.getByText("⋮")).toBeInTheDocument();
+
+  // The file changes, so Rust refuses and the list is read again.
+  refuse["plugin:findings|lines_around"] = "The file changed since the scan. Look at the finding again.";
+  calls = [];
+  act(() => show({ ...found, findings: [{ ...KEY, modified: Date.now() }, PEM] }));
+  expect(await screen.findByText(/^The file changed since the scan/)).toBeVisible();
+  expect(screen.getByText("STRIPE_KEY=••••••••")).toBeVisible();
+  await waitFor(() => expect(calls.map(([c]) => c)).toContain("plugin:findings|found"));
+  delete refuse["plugin:findings|lines_around"];
+  act(() => show({ ...found, findings: [{ ...KEY, lines: [5] }, PEM] }));
+  expect(await screen.findByRole("list", { name: "Lines around the key" })).toBeVisible();
 });
 
 test("a finding offers only what can be done with it, in its menu and on its page", async () => {

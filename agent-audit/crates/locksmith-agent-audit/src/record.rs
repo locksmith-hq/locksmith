@@ -2658,7 +2658,9 @@ mod tests {
         let mut s = Sink::new(to.path().into(), Keep::default());
         let t = now() - 1_000_000;
         s.begin(5, "Claude Code", t);
-        let write = |file: &str, name: &str| {
+        // Each write is a second after the one before: the clock of Windows gives writes this close the same time.
+        let mut at = std::time::SystemTime::now();
+        let mut write = |file: &str, name: &str| {
             use std::io::Write;
             let path = real.join(file);
             let text = format!(
@@ -2670,6 +2672,8 @@ mod tests {
                 .open(&path)
                 .unwrap();
             f.write_all(text.as_bytes()).unwrap();
+            at += std::time::Duration::from_secs(1);
+            f.set_modified(at).unwrap();
             path.to_string_lossy().into_owned()
         };
         for (n, (file, name)) in [("one.jsonl", "One"), ("two.jsonl", "Two")]

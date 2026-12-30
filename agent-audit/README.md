@@ -199,7 +199,7 @@ Web requests in HTTP/2 and the messages of a WebSocket are kept as text, one ent
 (gzip, deflate, Brotli, Zstandard). Other programs with their own
 encryption (in Rust those with `ring` instead of AWS-LC) give the name only. `--names-only` turns contents off.
 The always-on recorder deletes finished recordings after 30 days, and the oldest when all take more than 2 GB (`--days`,
-`--megabytes`).
+`--megabytes`). When it makes room, recordings that the server does not have to their end go last.
 
 Hooks run as the person and write tool calls in the person's own folder, and the agent's session file is the person's too. The
 recorder adds the calls to the recording as they come. An agent could write there, so a tool call is what the agent *said*; the rest of the recording is what it did.
@@ -216,8 +216,8 @@ holds back only its own recording. It is tried again, at most every five minutes
 The server part is a paid feature and is not in this repository; the recorder works without it. The server only adds
 lines, and only ones that follow what it has.
 A recording that was changed, cut or deleted on the computer stays there as it was, is marked, and is written to the
-audit log. The recorder goes on in a new recording at once, so what the agent does next arrives too. The token can add
-lines and ask how many arrived, nothing else. It is in `server.conf` in the folder of the recordings; the system's own
+audit log. One that the recorder deleted itself is not: it notes those in `server.deleted` in the same folder. The recorder
+goes on in a new recording at once, so what the agent does next arrives too. The token can add lines and ask how many arrived, nothing else. It is in `server.conf` in the folder of the recordings; the system's own
 `curl` sends. On Linux the service has no network at all until it is connected.
 
 The server deletes a recording 90 days after its newest line. A computer that has not called for a week is marked, and the owners and

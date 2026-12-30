@@ -362,6 +362,8 @@ pub struct Sink {
     keep: Keep,
     /// When old recordings were last looked for.
     tidied: u64,
+    /// When this recorder started.
+    started: u64,
     /// When the files that agents keep their sessions in were last looked at.
     looked: u64,
     /// Everything that happened before this moment was handed over.
@@ -406,6 +408,7 @@ impl Sink {
         Self {
             keep,
             tidied: 0,
+            started: now(),
             looked: 0,
             denied: vec![],
             guard: Guarded::new(&folder),
@@ -1206,13 +1209,22 @@ impl Sink {
         }
     }
 
-    /// Deletes finished recordings that are too old, then the oldest while they take too much room.
+    /// Deletes finished recordings that are too old, then the oldest while they take too much room. Of those, the ones that
+    /// the server does not have to their end go last.
     fn tidy(&mut self, now: u64) -> std::io::Result<()> {
         const HOUR: u64 = 3_600_000_000_000;
         if now.saturating_sub(self.tidied) < HOUR {
             return Ok(());
         }
         self.tidied = now;
+        let server = send::Server::read(&self.folder);
+        // What the server has is known a moment after the start. Without an answer, room is made all the same.
+        let unknown = server.is_some()
+            && !send::knows(&self.folder)
+            && now.saturating_sub(self.started) < HOUR / 6;
+        if unknown {
+            self.tidied = now.saturating_sub(HOUR - HOUR / 60);
+        }
         let mut all = vec![];
         for f in std::fs::read_dir(&self.folder)? {
             let (path, m) = match f.and_then(|f| Ok((f.path(), f.metadata()?))) {
@@ -1227,17 +1239,23 @@ impl Sink {
             let ending = self.ending.iter().any(|e| e.0 == path);
             if ours && !ending && !self.open.values().any(|o| o.path == path) && !in_use(&path) {
                 let t = m.modified()?.duration_since(std::time::UNIX_EPOCH);
-                all.push((t.map_or(0, |t| t.as_nanos() as u64), m.len(), path));
+                let t = t.map_or(0, |t| t.as_nanos() as u64);
+                let old = now.saturating_sub(t) > self.keep.days * 24 * HOUR;
+                let waits = send::waits(server.as_ref(), &path, m.len());
+                all.push((!old, waits, t, m.len(), path));
             }
         }
         all.sort();
         let open: u64 = self.open.values().map(|o| o.out.size()).sum();
-        let mut room = open + all.iter().map(|f| f.1).sum::<u64>();
-        for (t, size, path) in all {
-            if now.saturating_sub(t) > self.keep.days * 24 * HOUR
-                || room > self.keep.megabytes << 20
-            {
+        let mut room = open + all.iter().map(|f| f.3).sum::<u64>();
+        for (recent, _, _, size, path) in all {
+            if !recent || !unknown && room > self.keep.megabytes << 20 {
+                let noted = server.is_none() || send::deleting(&path).is_ok();
                 std::fs::remove_file(&path)?;
+                // The disk was full, and now there is room.
+                if !noted && let Err(e) = send::deleting(&path) {
+                    eprintln!("Not noted that {} is deleted: {e}", path.display());
+                }
                 room -= size;
                 eprintln!("Deleted the old recording {}", path.display());
             }
@@ -2799,6 +2817,69 @@ mod tests {
                 "notes.txt"
             ]
         );
+    }
+
+    #[test]
+    fn room_is_made_once_it_is_known_what_the_server_has() {
+        let d = folder();
+        let conf = "# https://a.test 2020-01-01\n";
+        std::fs::write(d.path().join("server.conf"), conf).unwrap();
+        // The older one waits for the server, which has the newer one.
+        let at = |n: &str| d.path().join(n);
+        let (waits, has) = (
+            at("2020-01-02T000000-x-1.jsonl"),
+            at("2020-01-03T000000-x-1.jsonl"),
+        );
+        for (p, days) in [(&waits, 3), (&has, 2)] {
+            std::fs::write(p, vec![b'x'; 700 << 10]).unwrap();
+            let f = std::fs::File::options().write(true).open(p).unwrap();
+            let age = std::time::Duration::from_secs(days * 86_400);
+            f.set_modified(std::time::SystemTime::now() - age).unwrap();
+        }
+        let keep = Keep {
+            megabytes: 1,
+            ..Keep::default()
+        };
+        let mut s = Sink::new(d.path().into(), keep);
+        let t = now();
+        s.tidy(t).unwrap();
+        assert!(
+            waits.exists() && has.exists(),
+            "nobody asked the server yet"
+        );
+        send::has(&has, 700 << 10);
+        s.tidy(t + 61_000_000_000).unwrap();
+        assert!(waits.exists() && !has.exists());
+    }
+
+    #[test]
+    fn room_is_made_also_when_the_server_never_answers() {
+        let d = folder();
+        let conf = "# https://a.test 2020-01-02\n";
+        std::fs::write(d.path().join("server.conf"), conf).unwrap();
+        // The first is older and waits for the server. The second is from before this computer was connected.
+        let (waits, before) = ("2020-01-02T000000-x-1.jsonl", "2020-01-01T000000-x-1.jsonl");
+        for (name, days) in [(waits, 3), (before, 2)] {
+            let p = d.path().join(name);
+            std::fs::write(&p, vec![b'x'; 700 << 10]).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            let age = std::time::Duration::from_secs(days * 86_400);
+            f.set_modified(std::time::SystemTime::now() - age).unwrap();
+        }
+        let keep = Keep {
+            megabytes: 1,
+            ..Keep::default()
+        };
+        let mut s = Sink::new(d.path().into(), keep);
+        s.started -= 601_000_000_000;
+        s.tidy(now()).unwrap();
+        assert!(d.path().join(waits).exists() && !d.path().join(before).exists());
+        let noted = || std::fs::read_to_string(d.path().join("server.deleted")).unwrap();
+        assert!(noted().contains(before) && !noted().contains(waits));
+        // It does not wait for ever.
+        s.tidied = 0;
+        s.tidy(now() + 40 * 86_400_000_000_000).unwrap();
+        assert!(!d.path().join(waits).exists() && noted().contains(waits));
     }
 
     #[test]

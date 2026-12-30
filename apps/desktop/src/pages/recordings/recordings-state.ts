@@ -2,6 +2,7 @@
 // recording can be trusted, and what happened with secrets.
 
 import { plain } from "./recordings-model";
+import { home } from "./recordings-moments";
 
 export type State = "changed" | "stopped" | "complete" | "recording" | "idle" | "cut";
 
@@ -12,6 +13,12 @@ export interface Others {
   reads: string[];
   tries: string[];
   blocks: string[];
+}
+
+/** A file whose secrets left the computer, and the sites they went to. */
+export interface Sent {
+  from: string;
+  to: string[];
 }
 
 /** What a state is read from. */
@@ -30,7 +37,7 @@ interface Of {
   secret_blocks: string[];
   secret_sent_to: string[];
   secret_temporary?: string[];
-  secret_sent?: string[];
+  secret_sent?: Sent[];
   secret_others?: Others[];
 }
 
@@ -91,14 +98,26 @@ export const SECRETS: Record<Secret, string> = {
   blocked: "Blocked",
 };
 
-/** What the Secrets column says of one kind: "21 read". */
+/** One secret in the tooltip of an amount. */
+export interface SecretLine {
+  /** The file, or the name of a credential. Empty when only the site is known. */
+  name: string;
+  /** The folder of the file, which tells one `.env` from another. */
+  folder: string;
+  /** The sites it was sent to, or which program read it. */
+  note?: string;
+}
+
+/** What the Secrets column says of one kind: an icon with `count`, and the rest in its tooltip. */
 export interface SecretAmount {
   kind: Secret | "temporary" | "others" | "unknown";
   /** What came of the secrets of `others`. */
   of?: Secret[];
-  label: string;
-  /** Everything it stands for, in full. */
+  /** None when nobody knows. */
+  count: number | null;
+  /** The header of the tooltip: "2 secrets sent out". */
   title: string;
+  lines: SecretLine[];
 }
 
 /** Whether one of these, named as a filter names them, came of a secret. */
@@ -120,6 +139,13 @@ export const nameOf = (path: string) => {
   return folder.startsWith(".") ? `${folder}/${name}` : name;
 };
 
+/** Its name and, apart from that, its folder. */
+function lineOf(path: string, note?: string): SecretLine {
+  const name = nameOf(path);
+  const folder = home(path.slice(0, -name.length)).replace(/[\\/]$/, "");
+  return { name: plain(name), folder: plain(folder), ...(note && { note: plain(note) }) };
+}
+
 /** What becomes of a secret that a program the agent installed is after, the worst first. */
 const OTHERS = [
   ["reads", "read", "read by"],
@@ -127,59 +153,51 @@ const OTHERS = [
   ["blocks", "blocked", "blocked for"],
 ] as const satisfies [keyof Others, Secret, string][];
 
+const some = (n: number, noun = "secret") => `${n.toLocaleString()} ${noun}${n === 1 ? "" : "s"}`;
+
 /** What happened with how many secrets, the worst first. A recording that cannot be trusted never looks clean. */
 export function secretsOf(r: Of): SecretAmount[] {
   const all: SecretAmount[] = [];
-  const add = (kind: SecretAmount["kind"], names: string[], label: string, long: string) => {
-    if (names.length)
-      all.push({
-        kind,
-        label: `${names.length.toLocaleString()} ${label}`,
-        title: plain(`${long}: ${names.map(nameOf).join(", ")}`),
-      });
+  const add = (kind: SecretAmount["kind"], names: string[], title: string) => {
+    if (names.length) all.push({ kind, count: names.length, title, lines: names.map((n) => lineOf(n)) });
   };
   const to = r.secret_sent_to;
   if (to.length) {
     // A server knows where a secret went, and not how many went there.
-    const files = r.secret_sent ?? [];
-    const where = `${to.length.toLocaleString()} ${to.length === 1 ? "site" : "sites"}`;
+    const sent = r.secret_sent ?? [];
     all.push({
       kind: "sent",
-      label: files.length ? `${files.length.toLocaleString()} sent out` : `sent to ${where}`,
-      title: plain(
-        `${files.length ? `${files.map(nameOf).join(", ")} sent` : "A secret was sent"} to: ${to.join(", ")}`,
-      ),
+      count: sent.length || to.length,
+      title: sent.length ? `${some(sent.length)} sent out` : `Secrets sent to ${some(to.length, "site")}`,
+      lines: sent.length
+        ? sent.map((s) => lineOf(s.from, `to ${s.to.join(", ")}`))
+        : to.map((site) => ({ name: plain(site), folder: "" })),
     });
   }
-  add("read", r.secret_reads, "read", "Read by the agent");
-  add("temporary", r.secret_temporary ?? [], "temporary", "Temporary files, deleted since");
-  add("denied", r.secret_tries, "denied", "Denied by the system");
-  add("blocked", r.secret_blocks, "blocked", "Blocked by Locksmith");
-  // The worst that came of the secrets of programs the agent installed, and who they were.
+  const { secret_reads: read, secret_temporary: gone = [], secret_tries: denied, secret_blocks: blocked } = r;
+  add("read", read, `${some(read.length)} read by the agent`);
+  add("temporary", gone, `${some(gone.length, "temporary file")} with secrets, deleted since`);
+  add("denied", denied, `${some(denied.length)} denied by the system`);
+  add("blocked", blocked, `${some(blocked.length)} blocked by Locksmith`);
+  // What came of the secrets of programs that the agent installed, and who they were.
   const others = r.secret_others ?? [];
   const did = OTHERS.filter(([key]) => others.some((o) => o[key].length));
   if (did.length) {
-    const [key, , verb] = did[0]!;
-    const by = others.filter((o) => o[key].length);
-    const names = new Set(by.flatMap((o) => o[key]));
+    const names = new Set(others.flatMap((o) => did.flatMap(([key]) => o[key])));
     all.push({
       kind: "others",
       of: did.map(([, kind]) => kind),
-      label: plain(`${names.size.toLocaleString()} ${verb} ${by[0]!.by}${by.length > 1 ? ` +${by.length - 1}` : ""}`),
-      title: others
-        .flatMap((o) =>
-          did
-            .filter(([k]) => o[k].length)
-            .map(([k, , v]) => plain(`${o[k].length.toLocaleString()} ${v} ${o.by}, which the agent installed`)),
-        )
-        .join("\n"),
+      count: names.size,
+      title: `${some(names.size)} used by programs the agent installed`,
+      lines: others.flatMap((o) => did.flatMap(([key, , verb]) => o[key].map((n) => lineOf(n, `${verb} ${o.by}`)))),
     });
   }
   if (!all.length && (r.changed_at || r.cut_at))
     all.push({
       kind: "unknown",
-      label: "Unknown",
+      count: null,
       title: "The recording is not complete, so a secret may have been read without showing here.",
+      lines: [],
     });
   return all;
 }

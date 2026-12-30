@@ -48,7 +48,7 @@ const complete = {
   secret_blocks: [] as string[],
   secret_sent_to: [] as string[],
   secret_temporary: undefined as string[] | undefined,
-  secret_sent: undefined as string[] | undefined,
+  secret_sent: undefined as { from: string; to: string[] }[] | undefined,
   computer_id: "rcc_1",
   conversation: null as { body: string; count: number } | null,
   began_at: "2026-12-26T10:00:00Z",
@@ -232,6 +232,11 @@ const cell = (row: HTMLElement, column: string) => {
   const at = [...row.closest("table")!.querySelectorAll("th")].findIndex((h) => h.textContent === column);
   return row.children[at] as HTMLElement;
 };
+/** What the icons with a number stand for. */
+const amounts = (row: HTMLElement) =>
+  within(cell(row, "Secrets"))
+    .queryAllByRole("button")
+    .map((b) => b.getAttribute("aria-label"));
 const openRow = async (i: number) => userEvent.click((await cards())[i]!.querySelector("button")!);
 const back = () => userEvent.click(screen.getByRole("button", { name: "Recordings" }));
 /** The page of the first recording of the list. */
@@ -311,7 +316,7 @@ test("a conversation that was taken up again is one entry, with all its runs", a
   expect(items).toHaveLength(2);
   // Both runs, and not the day between them.
   expect(cell(items[0]!, "Duration")).toHaveTextContent("35m");
-  expect(cell(items[0]!, "Secrets")).toHaveTextContent(/^1 read$/);
+  expect(amounts(items[0]!)).toEqual(["1 secret read by the agent"]);
   await openRow(1);
   await screen.findByRole("list", { name: "What the agent did" });
   await back();
@@ -947,8 +952,8 @@ test("a recording in which an agent read secrets says so in the list, on top and
   };
   render(<Window />);
   const items = await cards();
-  expect(cell(items[0]!, "Secrets")).toHaveTextContent(/^1 read1 denied$/);
-  expect(cell(items[1]!, "Secrets")).toHaveTextContent(/^1 denied$/);
+  expect(amounts(items[0]!)).toEqual(["1 secret read by the agent", "1 secret denied by the system"]);
+  expect(amounts(items[1]!)).toEqual(["1 secret denied by the system"]);
   await openRow(0);
   const secrets = await screen.findByRole("region", { name: "Secrets" });
   expect(secrets).toHaveTextContent("1 secret read.env1 secret denied by systemshadow");
@@ -975,6 +980,8 @@ test("the list tells the amounts of secrets, over all runs of a conversation", a
       secret_reads: ["/p/.env", "/tmp/a"],
       secret_temporary: ["/tmp/a"],
       secret_blocks: ["/p/key.pem"],
+      secret_sent: [{ from: "/p/.env", to: ["paste.example"] }],
+      secret_sent_to: ["paste.example"],
     },
     {
       ...complete,
@@ -982,7 +989,7 @@ test("the list tells the amounts of secrets, over all runs of a conversation", a
       id: "rec_a",
       secret_reads: ["/p/.env", "/tmp/b"],
       secret_temporary: ["/tmp/b"],
-      secret_sent: ["/p/.env"],
+      secret_sent: [{ from: "/p/.env", to: ["paste.example", "a.test"] }],
       secret_sent_to: ["paste.example", "a.test"],
     },
     { ...complete, id: "rec_c" },
@@ -990,8 +997,19 @@ test("the list tells the amounts of secrets, over all runs of a conversation", a
   render(<Window />);
   const items = await cards();
   const secrets = items.map((r) => cell(r, "Secrets").textContent);
-  expect(secrets.sort()).toEqual(["3 read, 1 sent out2 temporary, 1 blocked", "None"]);
-  expect(screen.getByTitle(/\.env sent to: paste\.example, a\.test/)).toBeInTheDocument();
+  expect(secrets.sort()).toEqual(["3211", "None"]);
+  const row = items.find((r) => cell(r, "Secrets").textContent !== "None")!;
+  expect(amounts(row)).toEqual([
+    "3 secrets read by the agent",
+    "2 temporary files with secrets, deleted since",
+    "1 secret sent out",
+    "1 secret blocked by Locksmith",
+  ]);
+  // The tooltip has a header and names each secret and where it went. Pressing the number does not open the recording.
+  await userEvent.click(within(row).getByRole("button", { name: "1 secret sent out" }));
+  const tip = await screen.findByRole("tooltip");
+  expect(tip).toHaveTextContent(/^1 secret sent out\.env in \/pto paste\.example, a\.test$/);
+  expect(screen.getByRole("table", { name: "Recordings" })).toBeInTheDocument();
 });
 
 test("what Locksmith blocked shows in the list and the timeline, and is nothing to look at", async () => {
@@ -1006,7 +1024,7 @@ test("what Locksmith blocked shows in the list and the timeline, and is nothing 
     ],
   };
   render(<Window />);
-  expect(cell((await cards())[0]!, "Secrets")).toHaveTextContent(/^1 blocked$/);
+  expect(amounts((await cards())[0]!)).toEqual(["1 secret blocked by Locksmith"]);
   await openRow(0);
   const timeline = await screen.findByRole("list", { name: "What the agent did" });
   expect(timeline).toHaveTextContent("Blocked from reading .env");
@@ -1262,8 +1280,7 @@ test("what an app read that the agent installed has a line of its own, and files
   };
   render(<Window />);
   const row = (await cards())[0]!;
-  expect(cell(row, "Secrets")).toHaveTextContent(/^1 read2 read by Shop$/);
-  expect(within(row).getByTitle(/2 read by Shop, which the agent installed/)).toBeInTheDocument();
+  expect(amounts(row)).toEqual(["1 secret read by the agent", "2 secrets used by programs the agent installed"]);
   await openRow(0);
   const box = await screen.findByRole("region", { name: "Secrets" });
   const kinds = within(box).getAllByRole("button");
@@ -1572,7 +1589,7 @@ test("the Secrets filter shows only the recordings in which something was blocke
   await userEvent.click(screen.getByRole("button", { name: /^Filter/ }));
   await userEvent.click(await screen.findByRole("radio", { name: "Blocked" }));
   await waitFor(() => expect(screen.getByText("1 recording matches")).toBeInTheDocument());
-  expect((await cards())[0]).toHaveTextContent("1 blocked");
+  expect(amounts((await cards())[0]!)).toEqual(["1 secret blocked by Locksmith"]);
   expect(looked.at(-1)).toMatchObject({ secrets: "true" });
 });
 

@@ -80,8 +80,12 @@ for (const i of [1, 2, 3])
 Object.assign(rows[22]!, {
   secret_reads: Array.from({ length: 7 }, (_, i) => `/home/dana/code/app-${i}/.env`),
   secret_blocks: ["/home/dana/.aws/credentials", "/home/dana/.ssh/id_ed25519"],
-  secret_sent: ["/home/dana/code/app-1/.env"],
-  secret_sent_to: ["paste.example"],
+  secret_sent: [
+    { from: "/home/dana/code/app-1/.env", to: ["paste.example"] },
+    { from: "/home/dana/code/app-2/.env", to: ["paste.example", "hooks.example.com"] },
+  ],
+  secret_sent_to: ["paste.example", "hooks.example.com"],
+  secret_temporary: ["/home/dana/code/app-6/.env"],
 });
 Object.assign(rows[20]!, { secret_blocks: ["/home/dana/.aws/credentials"] });
 // One that waits for its user.

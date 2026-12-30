@@ -14,7 +14,7 @@ import {
   type Loaded,
   type Story,
 } from "./recordings-model";
-import type { Others } from "./recordings-state";
+import type { Others, Sent } from "./recordings-state";
 import { AT_ONCE, readBack, stepsOf, type Step } from "./recordings-steps";
 import type { Match } from "./recordings-search";
 
@@ -37,8 +37,8 @@ export interface Part {
   secret_sent_to: string[];
   /** Among the reads: the temporary files into which a secret was copied and that were deleted since. A server does not say. */
   secret_temporary?: string[];
-  /** The files whose secrets were sent out. A server does not say. */
-  secret_sent?: string[];
+  /** The files whose secrets were sent out, and where to. A server does not say. */
+  secret_sent?: Sent[];
   /** What programs did with secrets that the agent installed and did not start. A server does not tell them apart. */
   secret_others?: Others[];
   /** What the user asked and which tools the agent called, together. A server does not count them. */
@@ -102,6 +102,12 @@ const joined = (all: Others[]): Others[] =>
     const every = (key: "reads" | "tries" | "blocks") => [...new Set(of.flatMap((o) => o[key]))];
     return { by, reads: every("reads"), tries: every("tries"), blocks: every("blocks") };
   });
+/** Each file once, with every site it went to. */
+const sentOf = (all: Sent[]): Sent[] =>
+  [...new Set(all.map((s) => s.from))].map((from) => ({
+    from,
+    to: [...new Set(all.filter((s) => s.from === from).flatMap((s) => s.to))],
+  }));
 const earlier = (a: string, b: string) => (Date.parse(b) < Date.parse(a) ? b : a);
 const later = (a: string, b: string) => (Date.parse(b) > Date.parse(a) ? b : a);
 
@@ -137,7 +143,9 @@ export function conversationsOf<P extends Part>(parts: P[]): Conversation<P>[] {
       ...((had.secret_temporary || p.secret_temporary) && {
         secret_temporary: both(had.secret_temporary ?? [], p.secret_temporary ?? []),
       }),
-      ...((had.secret_sent || p.secret_sent) && { secret_sent: both(had.secret_sent ?? [], p.secret_sent ?? []) }),
+      ...((had.secret_sent || p.secret_sent) && {
+        secret_sent: sentOf([...(had.secret_sent ?? []), ...(p.secret_sent ?? [])]),
+      }),
       ...((had.secret_others || p.secret_others) && {
         secret_others: joined([...(had.secret_others ?? []), ...(p.secret_others ?? [])]),
       }),

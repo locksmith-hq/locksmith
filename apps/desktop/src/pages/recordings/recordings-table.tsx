@@ -1,17 +1,31 @@
 // The table of recordings, in the desktop app and in the console: a row for each conversation, which opens its page. The
 // console also says on which machine it was and whose. It knows nothing of where it is shown.
-import { Fragment, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { PagerBar } from "@locksmith-hq/ui/pager-bar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { CircleAlert, FilePen, Globe, KeyRound, Send, Terminal, type LucideIcon } from "lucide-react";
+import {
+  AppWindow,
+  Ban,
+  CircleAlert,
+  CircleQuestionMark,
+  FileClock,
+  FilePen,
+  Globe,
+  KeyRound,
+  Send,
+  ShieldCheck,
+  Terminal,
+  type LucideIcon,
+} from "lucide-react";
 import type { Conversation, Part } from "./recordings-conversations";
 import { plain } from "./recordings-model";
 import { home, nameOf } from "./recordings-moments";
 import { projectOf, timesOf, titleOf, type Did, type Match } from "./recordings-search";
-import { STATUS, activityOf, secretsOf, stateOf, type SecretAmount } from "./recordings-state";
+import { STATUS, activityOf, secretsOf, stateOf, type SecretAmount, type SecretLine } from "./recordings-state";
+import { Tip } from "./recordings-tip";
 
 /** What a row is made of. */
 export interface Listed extends Part {
@@ -66,42 +80,50 @@ export const StateBadge = ({ r, narrow }: { r: Parameters<typeof stateOf>[0]; na
   );
 };
 
-/** What came of the secrets, in amounts: "21 read, 2 sent out", and the rest below that. The names are in the tooltip. */
+/** What came of the secrets: an icon and a number for each kind, which name the secrets when the user points at them. */
 const SecretAmounts = ({ r }: { r: Listed }) => {
   const all = secretsOf(r);
   if (!all.length) return <span className="text-muted-foreground">None</span>;
-  const of = (kind: SecretAmount["kind"]) => all.filter((x) => x.kind === kind);
-  const out = [...of("read"), ...of("sent")];
-  const rest = [...of("temporary"), ...of("blocked"), ...of("denied"), ...of("others"), ...of("unknown")];
-  // Without either, the first of the rest leads.
-  const lead = out.length ? out : rest.splice(0, 1);
   return (
-    <span className="block whitespace-nowrap tabular-nums" title={all.map((x) => x.title).join("\n")}>
-      <span className="block max-w-56 truncate first-letter:uppercase">
-        <Labels of={lead} />
-      </span>
-      {rest.length > 0 && (
-        <span className="block max-w-56 truncate text-[13px] text-muted-foreground">
-          <Labels of={rest} />
-        </span>
-      )}
+    <span className="-mx-1.5 flex items-center gap-1 whitespace-nowrap">
+      {ORDER.flatMap((kind) => all.filter((x) => x.kind === kind)).map((x) => {
+        const [Icon, tone] = LOOK[x.kind];
+        return (
+          <Tip
+            key={x.kind}
+            label={x.title}
+            header={x.title}
+            lines={x.lines.map((line, i) => ({ key: `${i}`, body: <Line line={line} /> }))}
+            className={`gap-1.5 font-medium tabular-nums transition-colors hover:bg-muted ${tone}`}
+          >
+            <Icon className="size-4 flex-none" aria-hidden="true" />
+            {x.count === null ? "Unknown" : x.count.toLocaleString()}
+          </Tip>
+        );
+      })}
     </span>
   );
 };
-const Labels = ({ of }: { of: SecretAmount[] }) =>
-  of.map((x, i) => (
-    <Fragment key={x.kind}>
-      {i > 0 && ", "}
-      <span className={LOOK[x.kind]}>{x.label}</span>
-    </Fragment>
-  ));
+const Line = ({ line }: { line: SecretLine }) => (
+  <span className="flex gap-2">
+    <span className="mt-1.5 size-1 flex-none rounded-full bg-current opacity-60" aria-hidden="true" />
+    <span>
+      {line.name}
+      {line.folder && <span className="opacity-60"> in {line.folder}</span>}
+      {line.note && <span className="block opacity-80">{line.note}</span>}
+    </span>
+  </span>
+);
+const ORDER = ["read", "temporary", "sent", "blocked", "denied", "others", "unknown"] as const;
 /** Only what left the computer is red. What was blocked is good news, in the green of a running recording. */
-const LOOK: Partial<Record<SecretAmount["kind"], string>> = {
-  read: "font-medium text-(--warning-text)",
-  sent: "font-medium text-destructive",
-  blocked: "font-medium text-(--brand-text)",
-  others: "text-muted-foreground",
-  unknown: "text-muted-foreground",
+const LOOK: Record<SecretAmount["kind"], [LucideIcon, string]> = {
+  read: [KeyRound, "text-(--warning-text)"],
+  temporary: [FileClock, "text-muted-foreground"],
+  sent: [Send, "text-destructive"],
+  blocked: [ShieldCheck, "text-(--brand-text)"],
+  denied: [Ban, "text-muted-foreground"],
+  others: [AppWindow, "text-muted-foreground"],
+  unknown: [CircleQuestionMark, "text-muted-foreground"],
 };
 
 const FOUND: Record<Did, LucideIcon> = {

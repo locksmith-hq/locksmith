@@ -62,8 +62,8 @@ struct Recording<'a> {
     secret_sent_to: Vec<&'a str>,
     /// Among `secret_reads`: the temporary files into which a secret was copied and that were deleted since.
     secret_temporary: Vec<&'a str>,
-    /// The files whose secrets were sent to those sites.
-    secret_sent: &'a [String],
+    /// The files whose secrets were sent to those sites, each with where it went.
+    secret_sent: &'a [Sent],
     secret_others: &'a [Others],
     calls: u64,
     /// Events that are not in it, because the computer was too busy.
@@ -97,6 +97,13 @@ struct Others {
     reads: Vec<String>,
     tries: Vec<String>,
     blocks: Vec<String>,
+}
+
+/// A file whose secrets left the computer, and the sites they went to.
+#[derive(Serialize, Debug)]
+struct Sent {
+    from: String,
+    to: Vec<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -169,8 +176,8 @@ struct Part {
     temporary: Vec<String>,
     /// What was deleted, as in `changed`. The recorder can tell of a file with a secret after it is gone.
     deleted: HashSet<u64>,
-    /// The files whose secrets were sent out.
-    sent: Vec<String>,
+    /// The files whose secrets were sent out, and where to.
+    sent: Vec<Sent>,
     /// What the user asked and which tools the agent called.
     calls: u64,
     lost: u64,
@@ -863,7 +870,7 @@ impl Known {
                 for ((kind, site), _) in found(line) {
                     if kind == SENT {
                         for f in &from {
-                            add(&mut part.sent, f);
+                            part.sent(f, &site);
                         }
                         part.deed(&row, "sent", site, from.clone());
                     }
@@ -889,6 +896,19 @@ impl Known {
 }
 
 impl Part {
+    fn sent(&mut self, from: &str, site: &str) {
+        if let Some(s) = self.sent.iter_mut().find(|s| s.from == from) {
+            if s.to.len() < MOST_SENT && !s.to.iter().any(|to| to == site) {
+                s.to.push(site.to_owned());
+            }
+        } else if self.sent.len() < MOST_SECRETS {
+            self.sent.push(Sent {
+                from: from.to_owned(),
+                to: vec![site.to_owned()],
+            });
+        }
+    }
+
     fn deed(&mut self, row: &Value, outcome: &'static str, what: String, from: Vec<String>) {
         let t = row["t"].as_u64().unwrap_or_default();
         let at = t / 1_000_000;
@@ -1374,6 +1394,7 @@ mod tests {
                 json!({ "t": T, "do": "delete", "path": "/p/.env" }),
                 sent("evil.test:443", json!(["/p/.env", "/p/key.pem"])),
                 sent("paste.test:443", json!(["/p/.env"])),
+                sent("paste.test:443", json!(["/p/.env"])),
                 // This one did not leave the computer.
                 sent("127.0.0.1:80", json!(["/p/other"])),
             ],
@@ -1384,7 +1405,13 @@ mod tests {
             json!(["/p/.env", "/tmp/a", "/tmp/stays"])
         );
         assert_eq!(row["secret_temporary"], json!(["/tmp/a"]));
-        assert_eq!(row["secret_sent"], json!(["/p/.env", "/p/key.pem"]));
+        assert_eq!(
+            row["secret_sent"],
+            json!([
+                { "from": "/p/.env", "to": ["evil.test", "paste.test"] },
+                { "from": "/p/key.pem", "to": ["evil.test"] },
+            ])
+        );
         assert_eq!(row["secret_sent_to"], json!(["evil.test", "paste.test"]));
     }
 

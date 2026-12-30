@@ -84,7 +84,8 @@ signs in with its own file, such as `aws`, and the text beside such a zero says 
 (`recordings-table.tsx`) is the console's too, which adds the machine and the user and lists only recordings in which
 secrets were read or sent out. Here it has all of this computer. Whoever comes back from a recording finds the search,
 the filters and the page of the list as they left them.
-Its Secrets column tells amounts, with the names in the tooltip: files with secrets the agent read, how many of them were
+Its Secrets column has an icon and a number for each kind, and its tooltip (`recordings-tip.tsx`) lists the secrets, with
+the sites they were sent to: files with secrets the agent read, how many of them were
 temporary (a secret was copied into one, and it was deleted), files whose secrets were sent out, and what was blocked.
 What an app read that the agent installed is told apart and never in the number.
 Its Activity column counts the commands the agent called a tool for (`Called` in `recordings/local.rs`), not the programs

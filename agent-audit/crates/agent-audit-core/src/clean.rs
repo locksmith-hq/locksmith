@@ -49,9 +49,14 @@ impl Cleaner {
 
     /// Free text: a command, a path, a web address.
     pub fn text(&self, s: &str) -> String {
-        let login = self.login.replace_all(s, |c: &Captures<'_>| {
-            format!("{}{}{}{}{GONE}", &c[1], &c[2], &c[3], &c[4])
-        });
+        // All three flags have this in them, and few texts do.
+        let login = if s.contains("-u") {
+            self.login.replace_all(s, |c: &Captures<'_>| {
+                format!("{}{}{}{}{GONE}", &c[1], &c[2], &c[3], &c[4])
+            })
+        } else {
+            Cow::Borrowed(s)
+        };
         let flag = self.flag.replace_all(&login, |c: &Captures<'_>| {
             if self.secret_flag(&c[1]) {
                 format!("{}{}{GONE}", &c[1], &c[2])

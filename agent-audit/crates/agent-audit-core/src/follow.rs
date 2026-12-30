@@ -80,9 +80,11 @@ pub struct Follow {
     /// Processes that ended lately, and when: the network is told by another source, sometimes later than the end.
     ended: HashMap<u32, (Member, u64)>,
     /// When each process was last said to read a file.
-    read: HashMap<(u32, String), Told>,
+    read: HashMap<u32, HashMap<String, Told>>,
     /// What each process writes now. It is told once until the file is saved.
-    writes: HashSet<(u32, String)>,
+    writes: HashMap<u32, HashSet<String>>,
+    /// When those that ended too long ago were last forgotten.
+    tidied: u64,
 }
 
 impl Follow {
@@ -97,7 +99,8 @@ impl Follow {
             others: HashMap::new(),
             ended: HashMap::new(),
             read: HashMap::new(),
-            writes: HashSet::new(),
+            writes: HashMap::new(),
+            tidied: 0,
         }
     }
 
@@ -225,20 +228,22 @@ impl Follow {
                 out.push(row(act));
             }
             Act::Read { ref path } => {
-                let file = (pid, path.clone());
-                if self.read.entry(file).or_default().again(t) {
+                let of = self.read.entry(pid).or_default();
+                if of.entry(path.clone()).or_default().again(t) {
                     out.push(row(act));
                 }
             }
             Act::Create { ref path } | Act::OpenWrite { ref path } => {
                 self.left(path, pid, root, t);
-                if self.writes.insert((pid, path.clone())) {
+                if self.writes.entry(pid).or_default().insert(path.clone()) {
                     out.push(row(act));
                 }
             }
             Act::Saved { ref path, .. } => {
                 self.left(path, pid, root, t);
-                self.writes.remove(&(pid, path.clone()));
+                if let Some(of) = self.writes.get_mut(&pid) {
+                    of.remove(path);
+                }
                 out.push(row(act));
             }
             Act::Rename { ref from, ref path } => {
@@ -252,8 +257,8 @@ impl Follow {
                 if is_hook(args) {
                     let members = &self.members;
                     let others = |pid: &u32| members.get(pid).is_none_or(|m| m.root != root);
-                    self.read.retain(|(pid, _), _| others(pid));
-                    self.writes.retain(|(pid, _)| others(pid));
+                    self.read.retain(|pid, _| others(pid));
+                    self.writes.retain(|pid, _| others(pid));
                 }
                 out.push(row(act));
             }
@@ -272,8 +277,8 @@ impl Follow {
 
     /// What this process reads and writes from now on is told anew.
     fn forget(&mut self, pid: u32) {
-        self.read.retain(|(p, _), _| *p != pid);
-        self.writes.retain(|(p, _)| *p != pid);
+        self.read.remove(&pid);
+        self.writes.remove(&pid);
     }
 
     /// A process id that starts anew: whoever had it is gone, also when nobody told of that end.
@@ -284,7 +289,11 @@ impl Follow {
     }
 
     fn leave(&mut self, pid: u32, root: Root, t: u64, out: &mut Vec<Out>) {
-        self.ended.retain(|_, e| e.1 + LATE > t);
+        // Not at each end: a build starts and ends a thousand programs a second.
+        if t > self.tidied + LATE / 10 {
+            self.tidied = t;
+            self.ended.retain(|_, e| e.1 + LATE > t);
+        }
         if let Some(m) = self.members.remove(&pid).filter(|_| t > 0) {
             self.ended.insert(pid, (m, t));
         }

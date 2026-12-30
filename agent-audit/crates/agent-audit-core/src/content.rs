@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use zeroize::{Zeroize, Zeroizing};
 
 /// How much of a file or a connection is looked at.
@@ -24,8 +25,8 @@ const LONG: usize = 8 * 1024;
 /// So many secrets are known at once, and so many of one file: whoever makes up more must not slow the recorder down.
 const MOST: usize = 2000;
 const OF_ONE_FILE: usize = 100;
-/// So many are looked for one by one before the search for all of them is built again.
-const FRESH: usize = 32;
+/// So many are looked for one by one before a search for all of them is built.
+const FRESH: usize = 8;
 
 struct Secret {
     /// The value, then how it looks in base64 and in a web address.
@@ -41,8 +42,69 @@ struct Finder {
     all: AhoCorasick,
     /// Which secret each pattern is of.
     of: Vec<usize>,
-    /// How many secrets it knows. The ones after these are looked for one by one.
-    knows: usize,
+    /// The secrets that it knows.
+    knows: Range<usize>,
+}
+
+/// How each look begins. Hardly any text has one of them, and that is known at a tenth of the time that a search takes, so
+/// the search is only for those that do. Nothing is built again when there is one more.
+struct Begins {
+    /// A bit for each value the first four bytes can have, made shorter, and one for the next four.
+    first: Box<[u64; 1024]>,
+    second: Box<[u64; 1024]>,
+    all: HashSet<[u8; SHORT]>,
+}
+
+impl Default for Begins {
+    fn default() -> Self {
+        Self {
+            first: Box::new([0; 1024]),
+            second: Box::new([0; 1024]),
+            all: HashSet::new(),
+        }
+    }
+}
+
+impl Begins {
+    fn bit(four: &[u8; 4]) -> (usize, u64) {
+        let n = u32::from_le_bytes(*four).wrapping_mul(0x9e37_79b1) >> 16;
+        (n as usize / 64, 1 << (n % 64))
+    }
+
+    fn add(&mut self, look: &str) {
+        let Some(begin) = look.as_bytes().first_chunk::<SHORT>() else {
+            return;
+        };
+        let [a, b] = begin.as_chunks::<4>().0 else {
+            return;
+        };
+        let ((i, x), (j, y)) = (Self::bit(a), Self::bit(b));
+        self.first[i] |= x;
+        self.second[j] |= y;
+        self.all.insert(*begin);
+    }
+
+    /// Whether one of them may be in the text.
+    fn may_be_in(&self, text: &str) -> bool {
+        text.as_bytes().array_windows::<SHORT>().any(|w| {
+            let has = |bits: &[u64; 1024], four: &[u8; 4]| {
+                let (i, x) = Self::bit(four);
+                bits[i] & x != 0
+            };
+            let [a, b] = w.as_chunks::<4>().0 else {
+                return true;
+            };
+            has(&self.first, a) && has(&self.second, b) && self.all.contains(w)
+        })
+    }
+}
+
+impl Drop for Begins {
+    fn drop(&mut self) {
+        for mut begin in self.all.drain() {
+            begin.zeroize();
+        }
+    }
 }
 
 /// The contents one agent handled.
@@ -50,7 +112,11 @@ struct Finder {
 pub struct Contents {
     clean: Cleaner,
     secrets: Vec<Secret>,
-    finder: Option<Finder>,
+    /// Each knows those after the one before it. The ones after the last are looked for one by one.
+    finders: Vec<Finder>,
+    begins: Begins,
+    /// The length of the longest of their looks.
+    longest: usize,
     /// Hashes of the values.
     known: HashSet<[u8; 32]>,
     /// The files a secret was found in, the short ones that are not looked for later included.
@@ -349,7 +415,6 @@ impl Contents {
         if self.secrets.is_empty() {
             return;
         }
-        self.ready();
         // What a row is about must stay findable, so only what looks like chance goes from there. So it is with the file
         // that a text is of, and the text itself was cleaned of all when the row was made.
         let names = !matches!(
@@ -359,33 +424,52 @@ impl Contents {
         each_text(act, &mut |s| self.known(s, names));
     }
 
-    /// Builds the search again once enough was learned.
+    fn indexed(&self) -> usize {
+        self.finders.last().map_or(0, |f| f.knows.end)
+    }
+
+    /// Builds a search once enough was learned. To build one for all of them each time would take longer than looking, so
+    /// the new ones get their own, and those that are not much larger are put together with it.
     fn ready(&mut self) {
-        let knows = self.finder.as_ref().map_or(0, |f| f.knows);
-        if self.secrets.len() - knows < FRESH {
+        let mut from = self.indexed();
+        let to = self.secrets.len();
+        if to - from < FRESH {
             return;
         }
+        while let Some(f) = self.finders.pop_if(|f| f.knows.len() < 4 * (to - from)) {
+            from = f.knows.start;
+        }
         let (mut looks, mut of) = (vec![], vec![]);
-        for (i, x) in self.secrets.iter().enumerate() {
+        for (i, x) in self.secrets.iter().enumerate().skip(from) {
             looks.extend(x.looks.iter().map(|v| v.as_str()));
             of.resize(looks.len(), i);
         }
-        let knows = self.secrets.len();
-        self.finder = AhoCorasick::new(looks)
-            .ok()
-            .map(|all| Finder { all, of, knows });
+        // Without it these are looked for one by one.
+        if let Ok(all) = AhoCorasick::new(looks) {
+            let knows = from..to;
+            self.finders.push(Finder { all, of, knows });
+        }
+    }
+
+    /// The part of a text that is told, with room for a secret that begins in it.
+    fn shown<'a>(&self, s: &'a str) -> &'a str {
+        let told = s.char_indices().nth(KEEP).map_or(s.len(), |(i, _)| i);
+        let end = s.len().min(told + self.longest);
+        &s[..s.ceil_char_boundary(end)]
     }
 
     /// The secrets that are in a text.
-    fn in_text(&self, s: &str) -> BTreeSet<usize> {
+    fn in_text(&mut self, s: &str) -> BTreeSet<usize> {
         let mut found = BTreeSet::new();
-        let mut knows = 0;
-        if let Some(f) = &self.finder {
-            knows = f.knows;
+        if !self.begins.may_be_in(s) {
+            return found;
+        }
+        self.ready();
+        for f in &self.finders {
             let all = f.all.find_overlapping_iter(s);
             found.extend(all.map(|m| f.of[m.pattern().as_usize()]));
         }
-        for (i, x) in self.secrets.iter().enumerate().skip(knows) {
+        for (i, x) in self.secrets.iter().enumerate().skip(self.indexed()) {
             if x.looks.iter().any(|v| s.contains(v.as_str())) {
                 found.insert(i);
             }
@@ -393,7 +477,7 @@ impl Contents {
         found
     }
 
-    fn known(&self, s: &mut String, only_random: bool) {
+    fn known(&mut self, s: &mut String, only_random: bool) {
         for i in self.in_text(s) {
             let x = &self.secrets[i];
             if only_random && !x.random {
@@ -456,7 +540,11 @@ impl Contents {
             for x in self.secrets.drain(..MOST / 4) {
                 self.known.remove(&hash(&x.looks[0]));
             }
-            self.finder = None;
+            self.finders.clear();
+            self.begins = Begins::default();
+            for look in self.secrets.iter().flat_map(|x| &x.looks) {
+                self.begins.add(look);
+            }
         }
         self.known.insert(hash(value));
         // Base64 depends on where in a group of three the value starts.
@@ -478,6 +566,8 @@ impl Contents {
         if *web != value {
             looks.push(web);
         }
+        looks.iter().for_each(|l| self.begins.add(l));
+        self.longest = looks.iter().map(|l| l.len()).fold(self.longest, usize::max);
         self.secrets.push(Secret {
             looks,
             from: from.to_owned(),
@@ -552,7 +642,6 @@ impl Contents {
 
     /// Without secrets: those of the files that were read, and everything that looks like one.
     fn cleaned(&mut self, text: &str) -> String {
-        self.ready();
         let mut s = Zeroizing::new(text.to_owned());
         self.known(&mut s, false);
         self.clean.text(&s)
@@ -577,10 +666,11 @@ impl Contents {
             None if bytes.contains(&0) && !holds_secrets(path) => return None,
             None => Zeroizing::new(readable(bytes)),
         };
-        let text = if holds_secrets(path) && is_json(&whole) {
+        let secret = holds_secrets(path);
+        let mut text = if secret && is_json(&whole) {
             let most = self.secrets.len() + OF_ONE_FILE;
             Zeroizing::new(self.json(&whole, path, most))
-        } else if holds_secrets(path) {
+        } else if secret {
             let mut out = String::new();
             let most = if only_public(path, &whole) {
                 0
@@ -657,29 +747,38 @@ impl Contents {
                 && !crate::story::agent_folder(&path.replace('\\', "/"));
             if origin && clean.contains(GONE) {
                 // What the rules took out is what is worth knowing again.
-                fn split(s: &str) -> HashSet<&str> {
-                    s.split(|c: char| c.is_whitespace() || "\"'`,;=<>()".contains(c))
-                        .collect()
+                fn words(s: &str) -> impl Iterator<Item = &str> {
+                    let ends = |c| {
+                        matches!(
+                            c,
+                            '"' | '\'' | '`' | ',' | ';' | '=' | '<' | '>' | '(' | ')'
+                        )
+                    };
+                    s.split(move |c: char| ends(c) || c.is_whitespace())
+                        .filter(|w| w.len() >= 12 && made_up(w))
                 }
-                let left = split(&clean);
-                for w in split(&whole)
-                    .difference(&left)
-                    .filter(|w| w.len() >= 12 && made_up(w))
-                    .take(OF_ONE_FILE)
-                {
+                let mut gone: HashSet<&str> = words(&whole).collect();
+                if !gone.is_empty() {
+                    words(&clean).for_each(|w| _ = gone.remove(w));
+                }
+                for w in gone.into_iter().take(OF_ONE_FILE) {
                     self.learn(w, path);
                 }
             }
+            // Most files have nothing of what was read before. Where the rules took nothing out, only what is told
+            // has to be looked at.
+            let looked = if *clean == **whole {
+                self.shown(&clean)
+            } else {
+                &whole
+            };
+            if self.in_text(looked).is_empty() {
+                return Some(told(of, path, size, &clean));
+            }
             whole
         };
-        Some(Act::Content {
-            of: of.into(),
-            name: path.into(),
-            bytes: size,
-            text: cut(&self.cleaned(&text)),
-            holds: vec![],
-            later: false,
-        })
+        text = Zeroizing::new(self.cleaned(&text));
+        Some(told(of, path, size, &text))
     }
 
     /// What went over a connection. `holds` names the files whose secrets left with it. An agent's sign-in at its own
@@ -688,7 +787,6 @@ impl Contents {
         let opened = model::opened(bytes).map(Zeroizing::new);
         let bytes = opened.as_deref().map_or(bytes, Vec::as_slice);
         let raw = String::from_utf8_lossy(bytes);
-        self.ready();
         let found = self.in_text(&raw);
         wipe(raw);
         let said = Zeroizing::new(model::told(bytes).unwrap_or_else(|| {
@@ -741,11 +839,23 @@ fn of_nothing(value: &str) -> bool {
 /// The rules also take out ordinary words next to a name like `keywords`, and addresses of people. In a file that is not
 /// for secrets, only what nobody would write as words is one that is worth knowing again.
 fn made_up(w: &str) -> bool {
-    !w.contains('@')
+    w.bytes().any(|b| b.is_ascii_digit())
+        && !w.contains('@')
         && w.split(['-', '_', '/', '.', ':']).any(|part| {
-            let digits = part.chars().filter(char::is_ascii_digit).count();
+            let digits = part.bytes().filter(u8::is_ascii_digit).count();
             part.len() >= 8 && digits > 0 && digits < part.len()
         })
+}
+
+fn told(of: &str, path: &str, bytes: u64, clean: &str) -> Act {
+    Act::Content {
+        of: of.into(),
+        name: path.into(),
+        bytes,
+        text: cut(clean),
+        holds: vec![],
+        later: false,
+    }
 }
 
 /// After cleaning, so half a secret is never what is left at the end.
@@ -917,6 +1027,58 @@ mod tests {
             parts(Some(c.wire("sent", "a:1", t.as_bytes(), 9))).1,
             ["/p/notes.md"]
         );
+    }
+
+    #[test]
+    fn each_secret_is_known_from_when_it_was_read_until_too_many_came_after_it() {
+        let mut c = Contents::default();
+        let value = |n: usize| format!("Zq{n:05}xK{:05}", n * 7 % 99_991);
+        let sent = |c: &mut Contents, n: usize| {
+            let text = format!("POST / HTTP/1.1\r\n\r\n{}", value(n));
+            match c.wire("sent", "example.com:443", text.as_bytes(), 9) {
+                Act::Content { holds, text, .. } => (holds, text.contains(&value(n))),
+                other => panic!("{other:?}"),
+            }
+        };
+        for n in 0..=MOST {
+            let line = format!("API_KEY={}\n", value(n));
+            c.file("read", &format!("/h/{n}/.env"), line.as_bytes(), 9);
+            if n % 97 == 0 || n < 40 {
+                for old in [0, n / 3, n / 2, n] {
+                    let gone = n == MOST && old < MOST / 4;
+                    let from = if gone {
+                        vec![]
+                    } else {
+                        vec![format!("/h/{old}/.env")]
+                    };
+                    assert_eq!(sent(&mut c, old), (from, gone), "{old} of {n}");
+                }
+            }
+        }
+        assert_eq!(sent(&mut c, MOST), (vec![format!("/h/{MOST}/.env")], false));
+        assert_eq!(sent(&mut c, 0), (vec![], true));
+    }
+
+    #[test]
+    fn a_secret_that_is_half_in_the_part_that_is_told_shows_nothing_of_itself() {
+        let mut c = Contents::default();
+        let key = ["correct", "horse", "Battery", "9"].join("-");
+        c.file(
+            "read",
+            "/h/.env",
+            format!("DB_PASSWORD={key}\n").as_bytes(),
+            9,
+        );
+        for before in KEEP - key.len() - 2..KEEP + 2 {
+            let text = format!(
+                "{}{key} and more",
+                "a ".repeat(before / 2) + &"b".repeat(before % 2)
+            );
+            match c.file("read", &format!("/h/{before}.txt"), text.as_bytes(), 9) {
+                Some(Act::Content { text, .. }) => assert!(!text.contains("corr"), "{before}"),
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     #[test]
@@ -1126,7 +1288,7 @@ mod tests {
         let args = vec![format!("cat /Users/dana.levy/acme-shop/src/{GONE}.ts")];
         assert_eq!(a, Act::Args { args });
         // One that nobody would call a folder is always taken out.
-        let key = "a8f5f167f44f4964e6c998dee827110c";
+        let key = "a8f5f167".repeat(4);
         let from = format!("/p/{key}/.env");
         c.file("read", &from, format!("T={key}").as_bytes(), 9);
         let mut a = Act::Read { path: from };

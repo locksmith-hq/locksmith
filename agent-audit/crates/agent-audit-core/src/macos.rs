@@ -6,7 +6,9 @@
 //! reported, never skipped in silence.
 use crate::row::Act;
 use crate::wire::Piece;
+use serde::Deserialize;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -93,201 +95,251 @@ pub struct Security {
     pub upto: u64,
 }
 
-impl Security {
-    /// One line of `eslogger`.
-    pub fn line(&mut self, l: &str) -> Vec<Seen> {
-        let Ok(v) = serde_json::from_str::<Value>(l) else {
-            self.unread += 1;
-            return vec![];
+/// What one line of `eslogger` says by itself.
+#[derive(Default)]
+pub struct Line {
+    seq: Option<u64>,
+    t: Option<u64>,
+    began: Option<Began>,
+    /// `None` when this version could not read it.
+    seen: Option<Vec<Seen>>,
+}
+
+/// The parts of a line that are read. Half of it is about the program that did it, over and over, and that is only skipped.
+#[derive(Deserialize)]
+struct Message<'a> {
+    #[serde(borrow, default)]
+    time: Cow<'a, str>,
+    global_seq_num: Option<u64>,
+    process: Option<Process>,
+    #[serde(default)]
+    event: Value,
+}
+#[derive(Deserialize)]
+struct Process {
+    ppid: u32,
+    audit_token: Token,
+}
+#[derive(Deserialize)]
+struct Token {
+    pid: u32,
+}
+
+impl Line {
+    /// Needs none of the others, so several can be read at once.
+    pub fn read(l: &str) -> Self {
+        let Ok(m) = serde_json::from_str::<Message>(l) else {
+            return Self::default();
         };
-        if let Some(n) = v["global_seq_num"].as_u64() {
+        let t = OffsetDateTime::parse(&m.time, &Rfc3339).ok();
+        let t = t.map(|t| t.unix_timestamp_nanos() as u64);
+        let mut began = None;
+        let seen = t
+            .zip(m.process)
+            .and_then(|(t, by)| acts(t, by.audit_token.pid, by.ppid, &m.event, &mut began));
+        Self {
+            seq: m.global_seq_num,
+            t,
+            began,
+            seen,
+        }
+    }
+}
+
+impl Security {
+    /// One line of `eslogger`, in the order they came.
+    pub fn line(&mut self, l: &str) -> Vec<Seen> {
+        self.take(Line::read(l))
+    }
+
+    /// The same, for a line that was read already.
+    pub fn take(&mut self, l: Line) -> Vec<Seen> {
+        if let Some(n) = l.seq {
             if let Some(want) = self.next.filter(|w| n > *w) {
                 self.lost += n - want;
             }
             self.next = Some(n + 1);
         }
-        self.read(&v).unwrap_or_else(|| {
+        self.upto = self.upto.max(l.t.unwrap_or(0));
+        self.began.extend(l.began);
+        l.seen.unwrap_or_else(|| {
             self.unread += 1;
             vec![]
         })
     }
+}
 
-    fn read(&mut self, v: &Value) -> Option<Vec<Seen>> {
-        let t = OffsetDateTime::parse(v["time"].as_str()?, &Rfc3339)
-            .ok()?
-            .unix_timestamp_nanos() as u64;
-        self.upto = self.upto.max(t);
-        let pid = pid(&v["process"])?;
-        let ppid = v["process"]["ppid"].as_u64()? as u32;
-        let (kind, e) = v["event"].as_object()?.iter().next()?;
-        let file = |f: &Value| f["path"].as_str().map(str::to_owned);
-        // A new name is a folder and a name; a name that existed is a file.
-        let place = |d: &Value| {
-            file(&d["existing_file"]).or_else(|| {
-                Some(join(
-                    d["new_path"]["dir"]["path"].as_str()?,
-                    d["new_path"]["filename"].as_str()?,
-                ))
-            })
-        };
-        let in_dir =
-            |dir: &str, name: &str| Some(join(e[dir]["path"].as_str()?, e[name].as_str()?));
-        let change = |what: &str| {
-            Some(vec![Act::Change {
-                path: file(&e["target"])?,
-                what: vec![what.into()],
-            }])
-        };
-        let acts = match kind.as_str() {
-            "fork" => vec![Act::Start {
-                child: pid_of(&e["child"])?,
-            }],
-            "exec" => {
-                let path = file(&e["target"]["executable"])?;
-                let args = e["args"]
-                    .as_array()?
-                    .iter()
-                    .filter_map(|a| a.as_str().map(str::to_owned))
-                    .collect();
-                let id = |name: &str| Some(e["target"]["audit_token"][name].as_u64()? as u32);
-                self.began.push(Began {
-                    t,
-                    pid,
-                    folder: file(&e["cwd"]),
-                    ids: id("euid").zip(id("egid")),
-                    app: as_app(&e["target"]),
-                });
-                let said = e["env"].as_array().into_iter().flatten().filter_map(|v| {
-                    let (name, value) = v.as_str()?.split_once('=')?;
-                    crate::hooks::call_id(name, value)
-                });
-                [Act::Program { path }, Act::Args { args }]
-                    .into_iter()
-                    .chain(said)
-                    .collect()
+fn acts(
+    t: u64,
+    pid: u32,
+    ppid: u32,
+    event: &Value,
+    began: &mut Option<Began>,
+) -> Option<Vec<Seen>> {
+    let (kind, e) = event.as_object()?.iter().next()?;
+    let file = |f: &Value| f["path"].as_str().map(str::to_owned);
+    // A new name is a folder and a name; a name that existed is a file.
+    let place = |d: &Value| {
+        file(&d["existing_file"]).or_else(|| {
+            Some(join(
+                d["new_path"]["dir"]["path"].as_str()?,
+                d["new_path"]["filename"].as_str()?,
+            ))
+        })
+    };
+    let in_dir = |dir: &str, name: &str| Some(join(e[dir]["path"].as_str()?, e[name].as_str()?));
+    let change = |what: &str| {
+        Some(vec![Act::Change {
+            path: file(&e["target"])?,
+            what: vec![what.into()],
+        }])
+    };
+    let acts = match kind.as_str() {
+        "fork" => vec![Act::Start {
+            child: pid_of(&e["child"])?,
+        }],
+        "exec" => {
+            let path = file(&e["target"]["executable"])?;
+            let args = e["args"]
+                .as_array()?
+                .iter()
+                .filter_map(|a| a.as_str().map(str::to_owned))
+                .collect();
+            let id = |name: &str| Some(e["target"]["audit_token"][name].as_u64()? as u32);
+            *began = Some(Began {
+                t,
+                pid,
+                folder: file(&e["cwd"]),
+                ids: id("euid").zip(id("egid")),
+                app: as_app(&e["target"]),
+            });
+            let said = e["env"].as_array().into_iter().flatten().filter_map(|v| {
+                let (name, value) = v.as_str()?.split_once('=')?;
+                crate::hooks::call_id(name, value)
+            });
+            [Act::Program { path }, Act::Args { args }]
+                .into_iter()
+                .chain(said)
+                .collect()
+        }
+        "exit" => {
+            let s = e["stat"].as_i64()?;
+            vec![Act::End {
+                code: s >> 8 & 255,
+                signal: (s & 127) as u32,
+            }]
+        }
+        "open" => {
+            let (path, flags) = (file(&e["file"])?, e["fflag"].as_u64()?);
+            let folder = e["file"]["stat"]["st_mode"]
+                .as_u64()
+                .is_some_and(|m| m & 0o170_000 == 0o040_000);
+            // Listing a folder is no reading.
+            if folder || terminal_or_null(&e["file"]) {
+                vec![]
+            } else if flags & 2 != 0 {
+                vec![Act::OpenWrite { path }]
+            } else {
+                vec![Act::Read { path }]
             }
-            "exit" => {
-                let s = e["stat"].as_i64()?;
-                vec![Act::End {
-                    code: s >> 8 & 255,
-                    signal: (s & 127) as u32,
-                }]
-            }
-            "open" => {
-                let (path, flags) = (file(&e["file"])?, e["fflag"].as_u64()?);
-                let folder = e["file"]["stat"]["st_mode"]
-                    .as_u64()
-                    .is_some_and(|m| m & 0o170_000 == 0o040_000);
-                // Listing a folder is no reading.
-                if folder || terminal_or_null(&e["file"]) {
-                    vec![]
-                } else if flags & 2 != 0 {
-                    vec![Act::OpenWrite { path }]
-                } else {
-                    vec![Act::Read { path }]
-                }
-            }
-            "close" if e["modified"].as_bool()? && !terminal_or_null(&e["target"]) => {
-                let f = &e["target"];
-                vec![Act::Saved {
-                    path: file(f)?,
-                    size: f["stat"]["st_size"].as_u64(),
-                }]
-            }
-            "create" => {
-                let (d, path) = (&e["destination"], place(&e["destination"])?);
-                let mode = d["new_path"]["mode"]
-                    .as_u64()
-                    .or_else(|| d["existing_file"]["stat"]["st_mode"].as_u64())
-                    .unwrap_or(0);
-                vec![if mode & 0o170_000 == 0o040_000 {
-                    Act::Mkdir { path }
-                } else if mode & 0o170_000 == 0o120_000 {
-                    Act::Symlink { path }
-                } else {
-                    Act::Create { path }
-                }]
-            }
-            "mknod" => vec![Act::Mknod {
-                path: place(&e["destination"])
-                    .or_else(|| in_dir("target_dir", "target_filename"))?,
-            }],
-            "unlink" => {
-                let path = file(&e["target"])?;
-                let folder = e["target"]["stat"]["st_mode"]
-                    .as_u64()
-                    .is_some_and(|m| m & 0o170_000 == 0o040_000);
-                vec![if folder {
-                    Act::Rmdir { path }
-                } else {
-                    Act::Delete { path }
-                }]
-            }
-            "rename" => vec![Act::Rename {
-                from: file(&e["source"])?,
-                path: place(&e["destination"])?,
-            }],
-            "link" => vec![Act::Link {
-                path: in_dir("target_dir", "target_filename")?,
-            }],
-            "clone" => vec![
+        }
+        "close" if e["modified"].as_bool()? && !terminal_or_null(&e["target"]) => {
+            let f = &e["target"];
+            vec![Act::Saved {
+                path: file(f)?,
+                size: f["stat"]["st_size"].as_u64(),
+            }]
+        }
+        "create" => {
+            let (d, path) = (&e["destination"], place(&e["destination"])?);
+            let mode = d["new_path"]["mode"]
+                .as_u64()
+                .or_else(|| d["existing_file"]["stat"]["st_mode"].as_u64())
+                .unwrap_or(0);
+            vec![if mode & 0o170_000 == 0o040_000 {
+                Act::Mkdir { path }
+            } else if mode & 0o170_000 == 0o120_000 {
+                Act::Symlink { path }
+            } else {
+                Act::Create { path }
+            }]
+        }
+        "mknod" => vec![Act::Mknod {
+            path: place(&e["destination"]).or_else(|| in_dir("target_dir", "target_filename"))?,
+        }],
+        "unlink" => {
+            let path = file(&e["target"])?;
+            let folder = e["target"]["stat"]["st_mode"]
+                .as_u64()
+                .is_some_and(|m| m & 0o170_000 == 0o040_000);
+            vec![if folder {
+                Act::Rmdir { path }
+            } else {
+                Act::Delete { path }
+            }]
+        }
+        "rename" => vec![Act::Rename {
+            from: file(&e["source"])?,
+            path: place(&e["destination"])?,
+        }],
+        "link" => vec![Act::Link {
+            path: in_dir("target_dir", "target_filename")?,
+        }],
+        "clone" => vec![
+            Act::Read {
+                path: file(&e["source"])?,
+            },
+            Act::Create {
+                path: in_dir("target_dir", "target_name")?,
+            },
+        ],
+        "copyfile" => {
+            let to = file(&e["target_file"]).or_else(|| in_dir("target_dir", "target_name"))?;
+            vec![
                 Act::Read {
                     path: file(&e["source"])?,
                 },
-                Act::Create {
-                    path: in_dir("target_dir", "target_name")?,
-                },
-            ],
-            "copyfile" => {
-                let to = file(&e["target_file"]).or_else(|| in_dir("target_dir", "target_name"))?;
-                vec![
-                    Act::Read {
-                        path: file(&e["source"])?,
-                    },
-                    Act::Create { path: to },
-                ]
-            }
-            "exchangedata" => vec![
-                Act::OpenWrite {
-                    path: file(&e["file1"])?,
-                },
-                Act::OpenWrite {
-                    path: file(&e["file2"])?,
-                },
-            ],
-            // A file mapped to be written and shared: a change that no write reports.
-            "mmap" if e["protection"].as_u64()? & 2 != 0 && e["flags"].as_u64()? & 1 != 0 => {
-                vec![Act::OpenWrite {
-                    path: file(&e["source"])?,
-                }]
-            }
-            "truncate" => change("length")?,
-            "setmode" => change(&format!("permissions {:o}", e["mode"].as_u64()? & 0o7777))?,
-            "setowner" => change("owner")?,
-            "setextattr" | "deleteextattr" => {
-                change(&format!("attribute {}", e["extattr"].as_str()?))?
-            }
-            "uipc_connect" => vec![Act::Connect {
-                to: format!("unix:{}", file(&e["file"])?),
-                proto: "unix".into(),
-                host: String::new(),
-            }],
-            "uipc_bind" => vec![Act::Listen {
-                to: format!("unix:{}", in_dir("dir", "filename")?),
-                proto: "unix".into(),
-            }],
-            "signal" => vec![Act::Signal {
-                target: pid_of(&e["target"])?,
-                signal: e["sig"].as_u64()? as u32,
-            }],
-            _ => vec![],
-        };
-        Some(
-            acts.into_iter()
-                .map(|act| Seen { t, pid, ppid, act })
-                .collect(),
-        )
-    }
+                Act::Create { path: to },
+            ]
+        }
+        "exchangedata" => vec![
+            Act::OpenWrite {
+                path: file(&e["file1"])?,
+            },
+            Act::OpenWrite {
+                path: file(&e["file2"])?,
+            },
+        ],
+        // A file mapped to be written and shared: a change that no write reports.
+        "mmap" if e["protection"].as_u64()? & 2 != 0 && e["flags"].as_u64()? & 1 != 0 => {
+            vec![Act::OpenWrite {
+                path: file(&e["source"])?,
+            }]
+        }
+        "truncate" => change("length")?,
+        "setmode" => change(&format!("permissions {:o}", e["mode"].as_u64()? & 0o7777))?,
+        "setowner" => change("owner")?,
+        "setextattr" | "deleteextattr" => change(&format!("attribute {}", e["extattr"].as_str()?))?,
+        "uipc_connect" => vec![Act::Connect {
+            to: format!("unix:{}", file(&e["file"])?),
+            proto: "unix".into(),
+            host: String::new(),
+        }],
+        "uipc_bind" => vec![Act::Listen {
+            to: format!("unix:{}", in_dir("dir", "filename")?),
+            proto: "unix".into(),
+        }],
+        "signal" => vec![Act::Signal {
+            target: pid_of(&e["target"])?,
+            signal: e["sig"].as_u64()? as u32,
+        }],
+        _ => vec![],
+    };
+    Some(
+        acts.into_iter()
+            .map(|act| Seen { t, pid, ppid, act })
+            .collect(),
+    )
 }
 
 /// `/dev/null`, a terminal, `/dev/dtracehelper` that every program opens when it starts: a device that keeps nothing.
@@ -304,7 +356,6 @@ fn terminal_or_null(file: &Value) -> bool {
 fn pid_of(p: &Value) -> Option<u32> {
     Some(p["audit_token"]["pid"].as_u64()? as u32)
 }
-use pid_of as pid;
 
 fn join(dir: &str, name: &str) -> String {
     format!("{}/{name}", dir.trim_end_matches('/'))

@@ -27,6 +27,7 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
+use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use regex::{Captures, Regex};
 
 /// What a redacted value is replaced with.
@@ -72,6 +73,16 @@ pub const DENY_SUBSTRINGS: [&str; 12] = [
     "seed",
     "otp",
 ];
+
+fn any_of(words: &[&str]) -> AhoCorasick {
+    AhoCorasick::builder()
+        .ascii_case_insensitive(true)
+        .kind(Some(AhoCorasickKind::DFA))
+        .build(words)
+        .expect("built-in names")
+}
+static DENIED: LazyLock<AhoCorasick> = LazyLock::new(|| any_of(&DENY_SUBSTRINGS));
+static PERSONAL: LazyLock<AhoCorasick> = LazyLock::new(|| any_of(&PERSONAL_NAMES));
 
 /// Names that contain a deny-listed word but carry no secret.
 const ALLOWED_NAMES: [&str; 1] = ["critical_flow"];
@@ -123,13 +134,28 @@ static SHAPES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\bwhsec_[A-Za-z0-9+/=]{10,}".to_owned(),
         // Locksmith's own tokens (a short display prefix such as `lsk_1234abcd` stays).
         format!(r"\b(?:{locksmith})_[A-Za-z0-9_\-]{{16,}}"),
-        // URL userinfo (`https://user:pass@host`, `https://token@host`).
-        r"(?P<keep>\b[A-Za-z][A-Za-z0-9+.\-]*://)[^/\s@?#]+(?P<after>@)".to_owned(),
     ]
     .iter()
     .map(|p| Regex::new(p).expect("built-in redaction pattern"))
     .collect()
 });
+
+/// URL userinfo (`https://user:pass@host`, `https://token@host`).
+static USERINFO: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?P<keep>\b[A-Za-z][A-Za-z0-9+.\-]*://)[^/\s@?#]+(?P<after>@)")
+        .expect("userinfo pattern")
+});
+
+/// Whether [`USERINFO`] can match: a few in a thousand long texts have it, and the pattern begins with any letter, so
+/// looking for it takes as long as for all the other shapes.
+fn may_have_userinfo(text: &str) -> bool {
+    text.match_indices("://").any(|(i, sep)| {
+        let rest = &text[i + sep.len()..];
+        let ends = |c: char| matches!(c, '/' | '@' | '?' | '#') || c.is_whitespace();
+        rest.find(ends)
+            .is_some_and(|end| rest[end..].starts_with('@'))
+    })
+}
 
 /// `?name=value` / `&name=value` in URLs and query strings.
 static QUERY_PARAM: LazyLock<Regex> = LazyLock::new(|| {
@@ -312,6 +338,13 @@ impl Redactor {
 
     /// Whether a field or attribute named `name` must have its value replaced whole.
     pub fn is_denied_name(&self, name: &str) -> bool {
+        // Most names in a text are ordinary ones, and this is asked for each.
+        let may_be = DENIED.is_match(name)
+            || !self.extra_names.is_empty()
+            || !self.personal_data && PERSONAL.is_match(name);
+        if !may_be {
+            return false;
+        }
         let lower = name.to_ascii_lowercase();
         let lower = lower.strip_prefix("r#").unwrap_or(&lower);
         if !self.personal_data && is_personal_name(lower) {
@@ -347,7 +380,13 @@ impl Redactor {
     /// `text` with every secret shape replaced. Borrowed when nothing matched.
     pub fn scrub<'a>(&self, text: &'a str) -> Cow<'a, str> {
         let mut out = Cow::Borrowed(text);
-        for re in SHAPES.iter().chain(self.extra_patterns.iter()) {
+        for re in SHAPES.iter() {
+            replace(&mut out, re, keep_then_marker);
+        }
+        if may_have_userinfo(&out) {
+            replace(&mut out, &USERINFO, keep_then_marker);
+        }
+        for re in &self.extra_patterns {
             replace(&mut out, re, keep_then_marker);
         }
         replace(&mut out, &QUERY_PARAM, |c: &Captures<'_>| {

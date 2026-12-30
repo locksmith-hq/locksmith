@@ -88,6 +88,10 @@ pub struct Log {
     helper: bool,
     /// Whether the agent works on what the person asked, as was last told.
     turn: Option<bool>,
+    /// When the program started, if that was before `since`.
+    up: Option<u64>,
+    /// The same from its lines between those two, until it is told.
+    earlier: Option<bool>,
 }
 
 /// What agents call the id of a conversation.
@@ -455,7 +459,14 @@ impl Log {
             copied: None,
             helper: false,
             turn: None,
+            up: None,
+            earlier: None,
         }
+    }
+
+    /// The program ran before the recorder did, from this moment on: what it was in the middle of is told too.
+    pub fn up_since(&mut self, t: u64) {
+        self.up = Some(t);
     }
 
     /// What is told from here on is of this conversation.
@@ -664,6 +675,7 @@ impl Log {
             out.extend(self.tell(found, now));
             out.extend(self.turned(&v));
         }
+        out.extend(self.caught_up());
         out
     }
 
@@ -677,22 +689,32 @@ impl Log {
     }
 
     /// The row for a line with which the agent begins to work, or is done, when that was not told yet.
-    fn turned(&mut self, v: &Value) -> Option<(u64, Act)> {
-        let open = turn(v).filter(|_| !self.helper)?;
+    fn turned(&mut self, v: &Value) -> Vec<(u64, Act)> {
+        let open = turn(v).filter(|_| !self.helper);
         // Without a time nobody knows what came first.
-        let t = moment(v.get("timestamp")?).filter(|t| *t >= self.since)?;
-        if self.turn.replace(open) == Some(open) {
-            return None;
+        let (Some(open), Some(t)) = (open, v.get("timestamp").and_then(moment)) else {
+            return vec![];
+        };
+        if t < self.since {
+            if self.up.is_some_and(|up| t >= up) {
+                self.earlier = Some(open);
+            }
+            return vec![];
         }
-        let (agent, session) = (self.agent.clone(), self.session.clone());
-        Some((
-            t,
-            Act::Turn {
-                agent,
-                session,
-                open,
-            },
-        ))
+        let mut out = Vec::from_iter(self.caught_up());
+        out.extend(self.goes_to(t, open));
+        out
+    }
+
+    /// The last of what came before the recorder did.
+    fn caught_up(&mut self) -> Option<(u64, Act)> {
+        let open = self.earlier.take()?;
+        self.goes_to(self.since, open)
+    }
+
+    fn goes_to(&mut self, t: u64, open: bool) -> Option<(u64, Act)> {
+        let new = self.turn.replace(open) != Some(open);
+        new.then(|| self.now().map(|act| (t, act))).flatten()
     }
 
     /// The newest rows of the table where `OpenCode` keeps the parts of a session.
@@ -1100,6 +1122,39 @@ mod tests {
         assert_eq!(more, [(T + 6, call("s:4", "Shell", &["ls"]))]);
         log.again();
         assert_eq!(log.json(&lines.concat(), T + 7), []);
+    }
+
+    #[test]
+    fn an_agent_that_ran_before_the_recorder_did_is_in_the_middle_of_its_turn() {
+        // Of an agent of before, that was killed; what this one was asked twice; its last answer.
+        let at = |s: u64, kind: &str| {
+            format!(
+                r#"{{"type":"event_msg","payload":{{"type":"{kind}"}},"timestamp":"2026-12-28T09:22:{}Z"}}"#,
+                21 + s
+            )
+        };
+        let old = [at(0, "task_started")].join("\n");
+        let asked = [
+            at(2, "task_started"),
+            at(3, "task_complete"),
+            at(4, "task_started"),
+        ];
+        let done = at(9, "task_complete");
+        let all = |lines: &[&str]| {
+            let mut log = Log::new("Codex", "s", T + 5_000_000_000, Source::Log);
+            log.up_since(T + 1_000_000_000);
+            let of = |(t, act)| match act {
+                Act::Turn { open, .. } => Some(((t - T) / 1_000_000_000, open)),
+                _ => None,
+            };
+            let told = lines.iter().flat_map(|l| log.json(&format!("{l}\n"), T));
+            told.filter_map(of).collect::<Vec<_>>()
+        };
+        let asked = asked.join("\n");
+        let whole = format!("{old}\n{asked}\n{done}");
+        assert_eq!(all(&[&whole]), [(5, true), (9, false)]);
+        assert_eq!(all(&[&old, &asked, &done]), [(5, true), (9, false)]);
+        assert_eq!(all(&[&old]), []);
     }
 
     #[test]

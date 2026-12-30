@@ -136,6 +136,8 @@ struct Open {
     /// Where the agent was started.
     folder: PathBuf,
     began: u64,
+    /// When the agent started, if that was before the recorder did.
+    up: Option<u64>,
     /// Its tool calls are those since then. One before is of an earlier recording, or of nobody's.
     since: u64,
     /// The tool calls in what each program sends to a model and gets from it.
@@ -541,6 +543,7 @@ impl Sink {
                         folder: folder.clone().into(),
                         began: t,
                         since,
+                        up: None,
                         models: HashMap::new(),
                         sessions: HashMap::new(),
                         logs: HashMap::new(),
@@ -700,6 +703,9 @@ impl Sink {
     /// A program of this agent ran before the recorder did: the session it has open already was opened unseen.
     pub fn found(&mut self, root: u32, pid: u32, ppid: u32, it: Found) {
         if pid == root {
+            if let Some(o) = self.open.get_mut(&root) {
+                o.up = it.born;
+            }
             self.goes_on(root, it.born);
         }
         for path in it.writes {
@@ -744,6 +750,9 @@ impl Sink {
         let mut log = Log::new(&o.agent, &session.to_string_lossy(), o.since, Source::Log);
         if !new {
             log.was_there();
+        }
+        if let Some(up) = o.up {
+            log.up_since(up);
         }
         if shape == Shape::Database {
             self.shared.joins(root, path);

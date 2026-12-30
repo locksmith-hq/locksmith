@@ -103,6 +103,8 @@ fn only_the_time(row: &Value) -> bool {
     row["t"].as_u64().is_some_and(|t| t < FIXED)
         && text("name").starts_with("clients2.google.com:80")
         && asked.starts_with("GET /time/1/current?")
+        // What was cut off could have held one.
+        && !asked.ends_with('…')
         && !asked
             .split(['?', '&', ' ', '\r', '\n'])
             .filter(|p| !p.starts_with("cup2key=") && !p.starts_with("cup2hreq="))
@@ -292,6 +294,7 @@ mod tests {
             &asked.replace("Host: ", "Cookie: [REDACTED]\r\nHost: ")
         ));
         assert!(sent(old, google, &asked.replace("GET", "POST")));
+        assert!(sent(old, google, &format!("{asked}…")));
     }
 
     #[test]

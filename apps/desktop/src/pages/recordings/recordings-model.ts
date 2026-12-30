@@ -266,6 +266,8 @@ const onlyTheTime = (r: Row) =>
   r.t < FIXED &&
   str(r.name).startsWith("clients2.google.com:80") &&
   str(r.text).startsWith("GET /time/1/current?") &&
+  // What was cut off could have held one.
+  !str(r.text).endsWith("…") &&
   !str(r.text)
     .replace(/[?&]cup2(key|hreq)=[^&\s]*/g, "")
     .includes("[REDACTED]");

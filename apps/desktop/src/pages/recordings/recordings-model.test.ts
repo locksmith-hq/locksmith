@@ -412,6 +412,7 @@ test("an older recording does not call it a secret that Chrome asked Google for 
   expect(secrets(google, asked)).toBe(0);
   expect(secrets(google, asked, { t: 1_798_675_200e9 })).toBe(1);
   expect(secrets(google, `${asked}\r\nCookie: [REDACTED]`)).toBe(1);
+  expect(secrets(google, `${asked}…`)).toBe(1);
   expect(secrets("a.example:80", asked)).toBe(1);
 });
 

@@ -5,21 +5,25 @@ import { ChevronRight } from "lucide-react";
 import { AgentLogo } from "@locksmith-hq/ui/agent-logo";
 import { Button } from "@locksmith-hq/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
+import { ago, TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import { momentsOf, type Moment, type useActivity } from "../home/overview";
 import { LOOK } from "../home/SecretFlow";
-import { SORTS, type Times } from "./severity";
+import { plain } from "../recordings/recordings-model";
+import { Amount, Amounts, type AmountLine } from "../recordings/secret-amount";
+import type { Times } from "./severity";
 import type { Finding } from "./store";
 
 type Of = keyof Times;
 type File = Pick<Finding, "file" | "watched">;
 const OF = ["read", "sent"] as const;
+const LABELS = { read: "Agent reads", sent: "Sent out" };
+const LOADING = "Loading";
 
 /** What is recorded of any finding's file. */
 export function useMoments({ data, unheard }: ReturnType<typeof useActivity>) {
   const recorded = data?.recorded;
-  const unknown = data ? (unheard ?? "Known only once this computer is recorded") : "Loading";
+  const unknown = data ? (unheard ?? "Known only once this computer is recorded") : LOADING;
   return useMemo(() => {
     const all = recorded ? momentsOf(recorded) : undefined;
     const momentsAt = ({ file }: File) => all?.get(file) ?? [];
@@ -58,24 +62,71 @@ function meaning(of: Of, { file, times, unknown }: Counted) {
 
 const lit = (of: Of, n: number | null) => (n ? `${LOOK[of].weak} ${LOOK[of].text}` : "text-muted-foreground");
 
-/** A count in the list. */
-export function Count({ of, ...counted }: Counted & { of: Of }) {
-  const n = counted.times[of];
-  const Icon = LOOK[of].icon;
+const often = (n: number) => (n === 1 ? "once" : `${n.toLocaleString()} times`);
+
+/** Each agent once, the one that did it last first, and what it sent where. */
+function byAgent(moments: Moment[]): AmountLine[] {
+  const now = Date.now();
+  return [...new Set(moments.map((m) => m.agent))].map((agent) => {
+    const its = moments.filter((m) => m.agent === agent);
+    const to = [...new Set(its.map((m) => plain(m.to)).filter(Boolean))];
+    return {
+      name: <Agent name={agent} />,
+      aside: `${its.length > 1 ? `${often(its.length)}, last ` : ""}${ago(its[0]!.at, now)}`,
+      to,
+    };
+  });
+}
+const Agent = ({ name }: { name: string }) => (
+  <span className="inline-flex items-center gap-1.5">
+    <AgentLogo name={name} size={16} />
+    {plain(name)}
+  </span>
+);
+
+/** What agents did with a finding's file, in the list. */
+export function Secrets({ moments, ...counted }: Counted & { file: Finding; moments: Moment[] }) {
+  const { file, times, unknown } = counted;
+  const { blocked } = file;
+  const did = OF.filter((of) => times[of]);
+  // Nothing is said while it loads, or every row would start with a question mark.
+  if (unknown === LOADING && !blocked && times.sent === null) return <span className="text-muted-foreground">–</span>;
+  if (!did.length && !blocked) {
+    if (times.read === null)
+      return (
+        <Amounts>
+          <Amount kind="unknown" count={null} title={meaning("read", counted)} lines={[]} />
+        </Amounts>
+      );
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="text-muted-foreground">None</span>
+        </TooltipTrigger>
+        <TooltipContent>{meaning("read", counted)}</TooltipContent>
+      </Tooltip>
+    );
+  }
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span
-          role="img"
-          aria-label={`${SORTS[of].label} of ${counted.file.file}: ${n ?? "not known"}`}
-          className={`inline-flex h-6 items-center gap-1.5 rounded-md text-sm tabular-nums ${n ? "px-2 font-medium" : "min-w-6"} ${lit(of, n)}`}
-        >
-          {!!n && <Icon className="size-3.5" aria-hidden="true" />}
-          {n ?? "–"}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>{meaning(of, counted)}</TooltipContent>
-    </Tooltip>
+    <Amounts>
+      {did.map((of) => (
+        <Amount
+          key={of}
+          kind={of}
+          count={times[of]}
+          title={`${of === "read" ? "Read by agents" : "Sent out"} ${often(times[of]!)} ${LATELY}`}
+          lines={byAgent(moments.filter((m) => m.outcome === of))}
+        />
+      ))}
+      {blocked && (
+        <Amount
+          kind="blocked"
+          count={blocked.times}
+          title={`Blocked by Locksmith ${often(blocked.times)} ${LATELY}`}
+          lines={[{ name: <Agent name={blocked.agent} />, aside: `last ${ago(blocked.at, Date.now())}` }]}
+        />
+      )}
+    </Amounts>
   );
 }
 
@@ -88,12 +139,7 @@ export function Counters({ moments, ...counted }: Counted & { moments: Moment[] 
         const Icon = LOOK[of].icon;
         const last = moments.find((m) => m.outcome === of);
         return (
-          <div
-            key={of}
-            role="group"
-            aria-label={SORTS[of].label}
-            className="flex gap-3.5 rounded-lg border bg-card p-4"
-          >
+          <div key={of} role="group" aria-label={LABELS[of]} className="flex gap-3.5 rounded-lg border bg-card p-4">
             <span
               className={`flex size-10 flex-none items-center justify-center rounded-md ${n ? "" : "bg-muted"} ${lit(of, n)}`}
             >
@@ -102,7 +148,7 @@ export function Counters({ moments, ...counted }: Counted & { moments: Moment[] 
             <div className="min-w-0 text-sm">
               <p className="flex items-baseline gap-2">
                 <span className="text-xl leading-6 font-semibold tabular-nums">{n ?? "–"}</span>
-                <span className="font-medium">{SORTS[of].label}</span>
+                <span className="font-medium">{LABELS[of]}</span>
               </p>
               <p className="mt-0.5 text-muted-foreground">
                 {last ? (

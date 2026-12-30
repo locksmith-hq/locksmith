@@ -99,7 +99,7 @@ export const SECRETS: Record<Secret, string> = {
 };
 
 /** One secret in the tooltip of an amount. */
-export interface SecretLine {
+interface SecretLine {
   /** The file, or the name of a credential. Empty when only the site is known. */
   name: string;
   /** The folder of the file, which tells one `.env` from another. */

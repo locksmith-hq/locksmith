@@ -21,7 +21,7 @@ import { TimeStamp } from "@locksmith-hq/ui/time-stamp";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@locksmith-hq/ui/tooltip";
 import { messageOf, remembered } from "../../lib/bridge";
 import { useActivity } from "../home/overview";
-import { Count, useMoments } from "./Counts";
+import { Secrets, useMoments } from "./Counts";
 import { intoView, useActions } from "./actions";
 import { kindOf, linesText, list, lookOf } from "./kind";
 import { Resolved } from "./Resolved";
@@ -90,7 +90,7 @@ export function Page({ go }: { go: (page: string) => void }) {
 function Open({ go }: { go: (page: string) => void }) {
   const { report, error, scanning } = useFindings();
   const { actionsOf, open, remove, failed, setFailed, dialogs } = useActions();
-  const { timesOf, unknown } = useMoments(useActivity());
+  const { timesOf, momentsAt, unknown } = useMoments(useActivity());
   const [picked, setPicked] = useState(new Set<number>());
   const [sort, setSort] = useState<Sort>(left().sort ?? { key: "severity", turned: false });
   const sortBy = (next: Sort) => {
@@ -197,8 +197,7 @@ function Open({ go }: { go: (page: string) => void }) {
                 <SortHead of="type" sort={sort} onSort={sortBy} className="max-lg:hidden" />
                 <SortHead of="confidence" sort={sort} onSort={sortBy} className="max-lg:hidden" />
                 <SortHead of="severity" sort={sort} onSort={sortBy} />
-                <SortHead of="read" sort={sort} onSort={sortBy} />
-                <SortHead of="sent" sort={sort} onSort={sortBy} />
+                <SortHead of="secrets" sort={sort} onSort={sortBy} />
                 <TableHead className="w-px">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -254,10 +253,7 @@ function Open({ go }: { go: (page: string) => void }) {
                         </Pill>
                       </TableCell>
                       <TableCell>
-                        <Count of="read" file={f} times={timesOf(f)} unknown={unknown} />
-                      </TableCell>
-                      <TableCell>
-                        <Count of="sent" file={f} times={timesOf(f)} unknown={unknown} />
+                        <Secrets file={f} times={timesOf(f)} moments={momentsAt(f)} unknown={unknown} />
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1">
@@ -282,7 +278,7 @@ function Open({ go }: { go: (page: string) => void }) {
                     {why && (
                       <TableRow className="hover:bg-transparent!">
                         <TableCell />
-                        <TableCell colSpan={7} className="pt-0 pb-4 whitespace-normal">
+                        <TableCell colSpan={6} className="pt-0 pb-4 whitespace-normal">
                           <Alert variant="destructive">
                             <AlertDescription>{why}</AlertDescription>
                           </Alert>

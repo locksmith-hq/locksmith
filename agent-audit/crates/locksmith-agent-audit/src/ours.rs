@@ -4,7 +4,7 @@
 //! An agent could call its own program by the name of the app, change the app, or start it with a library of its own. So a
 //! program is the app only when
 //! - the system started it from code with this hash, and runs it hardened: no library that is not part of it, no debugger,
-//!   and no change while it runs (`agent_audit_core::macos`), and
+//!   and no change while it runs (`agent_audit_core::macos`), with no variable that asks for a library, and
 //! - this very code is signed with the key of Locksmith's builds. The recorder is built with the fingerprint of that
 //!   certificate. One that was built without it knows no app.
 use agent_audit_core::macos::APP;

@@ -63,7 +63,7 @@ const rank = (e: Effect) =>
 const SECRETS = { read: "Read secrets from", refused: "Tried to read secrets from", blocked: "Blocked from reading" };
 
 /** What the user's own profile loads into every shell. It is among the secrets of the recording, not in each title. */
-const STARTUP = "Its shell started with secrets from";
+export const STARTUP = "Its shell started with secrets from";
 
 /** Files that were there only while the step ran. */
 export const BRIEF = "Made and deleted";

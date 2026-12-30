@@ -11,16 +11,16 @@ const SEVERITIES = [
     name: "Critical",
     tone: undefined,
     look: PURPLE,
-    why: "it opens a cloud account, a database, payments or other keys",
+    why: "It opens a cloud account, a database, payments or other keys",
   },
-  { name: "High", tone: "danger", look: undefined, why: "it opens a service, code or packages" },
+  { name: "High", tone: "danger", look: undefined, why: "It opens a service, code or packages" },
   {
     name: "Medium",
     tone: "warning",
     look: undefined,
-    why: "it can only send messages, or its name does not say what it opens",
+    why: "It can only send messages, or its name does not say what it opens",
   },
-  { name: "Low", tone: undefined, look: undefined, why: "an ID, a public key or a test key opens little by itself" },
+  { name: "Low", tone: undefined, look: undefined, why: "An ID, a public key or a test key opens little by itself" },
 ] as const;
 
 type Severity = (typeof SEVERITIES)[number];

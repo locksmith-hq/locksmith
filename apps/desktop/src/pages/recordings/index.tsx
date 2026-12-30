@@ -21,6 +21,7 @@ import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
+import { CopyButton } from "@locksmith-hq/ui/copy-button";
 import { EmptyState } from "@locksmith-hq/ui/empty-state";
 import { FilterBar, type FilterValue } from "@locksmith-hq/ui/filter-bar";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@locksmith-hq/ui/input-group";
@@ -56,6 +57,8 @@ import { motion } from "motion/react";
 import { api, call, messageOf, remembered } from "../../lib/bridge";
 import { clock, date } from "../../lib/clock";
 import { useRead, type Topic } from "../../lib/read";
+import { Cut } from "./cut";
+import { Effects, quietOf, stopped } from "./effects";
 import { Appears, Unfolds } from "./moving";
 import {
   headOf,
@@ -93,7 +96,7 @@ import {
   type Did,
   type Looking,
 } from "./recordings-search";
-import { filesChanged, folderOf, type Effect, type Step } from "./recordings-steps";
+import { filesChanged, folderOf, type Step } from "./recordings-steps";
 import { SECRETS, STATUS, isAmong, isIdle, secretsOf, stateOf, type State } from "./recordings-state";
 import { MARK, Secrets, TONE, happenedIn } from "./secrets";
 import { Split, useSplit } from "./split";
@@ -216,9 +219,6 @@ async function entitled(): Promise<boolean> {
 /** What the list of recordings changes with: more was written on this computer. */
 const NEWS: Topic[] = ["recordings"];
 
-/** Locksmith kept the secret from the agent, so nothing is wrong. */
-const stopped = (words: string) => words.startsWith("Blocked");
-
 /** Its state, when there is something to say: that an agent is done is what one expects. */
 const Status = ({ r }: { r: Recording }) => {
   const state = stateOf(r);
@@ -229,30 +229,6 @@ const Status = ({ r }: { r: Recording }) => {
     </Badge>
   );
 };
-
-/** Up to two lines of a text of any length. What is cut shows in full in a tooltip. */
-function Cut({ children, className = "line-clamp-2 wrap-anywhere" }: { children: string; className?: string }) {
-  const text = useRef<HTMLSpanElement>(null);
-  const [open, setOpen] = useState(false);
-  const isCut = () => {
-    const el = text.current;
-    return !!el && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
-  };
-  return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip open={open} onOpenChange={(to) => setOpen(to && isCut())}>
-        <TooltipTrigger asChild>
-          <span ref={text} className={`min-w-0 ${className}`}>
-            {children}
-          </span>
-        </TooltipTrigger>
-        <TooltipContent className="max-w-lg" side="bottom" align="start" collisionPadding={12}>
-          <span className="block max-h-80 overflow-y-auto text-left whitespace-pre-wrap wrap-anywhere">{children}</span>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  );
-}
 
 const Failed = ({ error }: { error: string }) => (
   <Alert variant="destructive" className="mb-4">
@@ -293,14 +269,6 @@ const FOUND: Record<Did, LucideIcon> = {
   failed: CircleAlert,
 };
 
-const EFFECTS: Record<Effect["kind"], LucideIcon> = {
-  secret: KeyRound,
-  file: FilePen,
-  network: Globe,
-  process: Terminal,
-  read: FileText,
-};
-
 /** "4m 20s": how long something took. */
 function span(took: number): string {
   const s = Math.max(1, Math.round(took));
@@ -334,18 +302,19 @@ const MomentItem = memo(Line, (a, b) => a.short === b.short && (a.m === b.m || s
 function Line({ m, short }: OfMoment) {
   const [open, setOpen] = useState(false);
   const took = m.until === undefined || m.kind === "agent" ? 0 : m.until - m.t;
+  // What an opened line has inside is not said twice.
   const facts = [
-    m.failed > 0 && (
+    !open && m.failed > 0 && (
       <Fact key="failed" icon={CircleAlert} tone="warning">
         {m.steps.length === 1 ? "Failed" : `${m.failed} failed`}
       </Fact>
     ),
-    m.files.length > 0 && (
+    !open && m.files.length > 0 && (
       <Fact key="files" icon={FilePen}>
         <span className="wrap-anywhere">Changed {names(m.files.map(nameOf), 2)}</span>
       </Fact>
     ),
-    m.sites.length > 0 && (
+    !open && m.sites.length > 0 && (
       <Fact key="sites" icon={Globe}>
         {m.sites.length === 1 ? `Reached ${m.sites[0]}` : `${m.sites.length} sites reached`}
       </Fact>
@@ -356,6 +325,7 @@ function Line({ m, short }: OfMoment) {
       </Fact>
     ),
   ].filter(Boolean);
+  const detail = !open || m.kind === "program" ? m.detail : undefined;
   const Icon = ICONS[m.kind];
   // One command that the title only sums up.
   const { code } = m.steps.length === 1 && m.kind !== "server" ? headOf(m.steps[0]!) : {};
@@ -391,25 +361,25 @@ function Line({ m, short }: OfMoment) {
         when={clock(+time)}
         dateTime={time.toISOString()}
       >
-        {code && (
+        {code && !open && (
           <code className="mb-1 block font-mono text-xs">
             <Cut className="block truncate">{short(code)}</Cut>
           </code>
         )}
-        {(m.detail || facts.length > 0) && (
+        {(detail || facts.length > 0) && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5">
-            {m.detail && <Cut>{m.detail}</Cut>}
+            {detail && <Cut>{detail}</Cut>}
             {facts}
           </div>
         )}
         <CollapsibleContent forceMount>
           <Unfolds open={open}>
             <ol
-              className="m-0 mt-2 grid list-none gap-3 rounded-lg border border-border bg-card p-3"
+              className="m-0 mt-2.5 list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-card p-0"
               aria-label={m.title}
             >
               {[...m.steps].reverse().map((s) => (
-                <StepRow key={s.id} step={s} short={short} />
+                <StepRow key={s.id} step={s} short={short} timed={m.steps.length > 1} />
               ))}
             </ol>
           </Unfolds>
@@ -420,55 +390,66 @@ function Line({ m, short }: OfMoment) {
 }
 
 /** One thing the agent did, with what it led to, and every single action behind that. */
-function StepRow({ step, short }: { step: Step; short: (path: string) => string }) {
+function StepRow({ step, short, timed }: { step: Step; short: (path: string) => string; timed: boolean }) {
   const [all, setAll] = useState(false);
   const deeds = step.commands.flatMap((c) => c.deeds).filter((d) => !d.own);
   const command = step.kind === "run" || step.kind === "program";
   const started = step.commands.slice(1).filter((c) => !c.agent);
+  const quiet = quietOf(step.effects, short);
+  const more = deeds.length > 0 || started.length > 0;
+  const Icon = command ? Terminal : ICONS[headOf(step).kind];
   return (
-    <li className="grid min-w-0 gap-1.5 [&+&]:border-t [&+&]:border-border [&+&]:pt-3">
-      <div className="flex min-w-0 items-start gap-3">
-        <ClampedText lines={3} className="min-w-0 flex-1 text-foreground">
+    <li className="min-w-0">
+      <div className="flex min-w-0 items-start gap-3 bg-muted px-3 py-2.5">
+        <Icon className="mt-0.5 size-4 flex-none text-muted-foreground" aria-hidden="true" />
+        <ClampedText lines={2} className="min-w-0 flex-1 text-foreground">
           {command ? (
             <code className="font-mono text-xs whitespace-pre-wrap">{home(step.what)}</code>
           ) : (
             `${step.verb} ${short(step.what)}`
           )}
         </ClampedText>
-        <time className="flex-none font-mono text-xs" dateTime={new Date(step.t * 1000).toISOString()}>
-          {clock(step.t * 1000)}
-        </time>
+        {timed && (
+          <time className="flex-none font-mono text-xs leading-5" dateTime={new Date(step.t * 1000).toISOString()}>
+            {clock(step.t * 1000)}
+          </time>
+        )}
+        {command && <CopyButton value={step.what} label="command" />}
       </div>
       {step.failed && (
-        <Fact icon={CircleAlert} tone="warning">
-          {step.failed}
-        </Fact>
+        <div className="border-t border-border px-3 py-2">
+          <Fact icon={CircleAlert} tone="warning">
+            {step.failed}
+          </Fact>
+        </div>
       )}
-      {step.effects.map((e) => (
-        <Fact
-          key={`${e.kind} ${e.verb}`}
-          icon={stopped(e.verb) ? ShieldCheck : EFFECTS[e.kind]}
-          tone={e.kind === "secret" && !stopped(e.verb) ? "danger" : undefined}
-        >
-          <span className="wrap-anywhere">
-            {short(e.verb)}{" "}
-            {e.kind === "read" && e.names.length > 3 ? plural(e.names.length, "file") : names(e.names.map(short))}
-          </span>
-        </Fact>
-      ))}
-      {(deeds.length > 0 || started.length > 0) && (
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="h-auto w-fit p-0 text-xs"
-          aria-expanded={all}
-          onClick={() => setAll(!all)}
-        >
-          {all ? "Hide every action" : "Show every action"}
-        </Button>
+      <Effects effects={step.effects} short={short} />
+      {(more || quiet.length > 0) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-3 py-2 text-xs">
+          {quiet.map((q) => (
+            <Fact key={q} icon={FileText}>
+              <span className="wrap-anywhere">{q}</span>
+            </Fact>
+          ))}
+          {more && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="ml-auto h-auto w-fit p-0 text-xs"
+              aria-expanded={all}
+              onClick={() => setAll(!all)}
+            >
+              {all ? "Hide every action" : "Show every action"}
+            </Button>
+          )}
+        </div>
       )}
-      {all && <Actions deeds={deeds} programs={started.map((c) => c.text)} />}
+      {all && (
+        <div className="grid gap-1.5 px-3 pb-3">
+          <Actions deeds={deeds} programs={started.map((c) => c.text)} />
+        </div>
+      )}
     </li>
   );
 }

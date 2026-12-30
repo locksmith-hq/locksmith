@@ -62,10 +62,10 @@ test("a secret that was read stands alone, and one that was sent is said first",
       ran("ls"),
     ),
   ).toEqual([
-    ["secret", "Read secrets from .env and id_rsa", "By cat"],
+    ["secret", "Read secrets from 2 files", ".env and id_rsa"],
     ["secret", "Sent a secret from .env to a.test", "By curl"],
-    ["secret", "Read secrets from .env and id_rsa"],
-    ["secret", "Read secrets from .env and id_rsa", "By the agent itself"],
+    ["secret", "Read secrets from 2 files", ".env and id_rsa"],
+    ["secret", "Read secrets from 2 files", ".env and id_rsa"],
     ["command", "Ran ls"],
   ]);
 });

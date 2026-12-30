@@ -397,6 +397,14 @@ test("what failed, how long it took and what the user asked are in the timeline"
     expect(timeline).toHaveTextContent(words);
   await userEvent.click(within(timeline).getByRole("button", { name: "Ran npm test" }));
   expect(timeline).toHaveTextContent("Failed with code 1");
+  // What its rows say is not said above them too.
+  expect(timeline).not.toHaveTextContent("Changed f0, f1 and 13 more");
+  const did = within(timeline).getByRole("list", { name: "What it did" });
+  expect(within(did).getAllByRole("listitem")).toHaveLength(8);
+  expect(did).toHaveTextContent("Created f0");
+  await userEvent.click(within(timeline).getByRole("button", { name: "Show 9 more" }));
+  expect(within(did).getAllByRole("listitem")).toHaveLength(17);
+  expect(did).toHaveTextContent("Reached b.test");
   await userEvent.click(within(timeline).getByRole("button", { name: "Show every action" }));
   const actions = within(timeline).getByRole("list", { name: "Every action" });
   expect(within(actions).getAllByRole("listitem")).toHaveLength(12);
@@ -484,7 +492,7 @@ test("a very long recording opens at its newest actions, and loads older ones at
   await screen.findByRole("button", { name: "Ran two and three" });
   await userEvent.click(screen.getByRole("button", { name: "Load more" }));
   await userEvent.click(await screen.findByRole("button", { name: "Ran 3 commands" }));
-  const steps = within(screen.getByRole("list", { name: "Ran 3 commands" })).getAllByRole("listitem");
+  const steps = [...screen.getByRole("list", { name: "Ran 3 commands" }).children];
   expect(steps.map((s) => s.querySelector("code")!.textContent)).toEqual(["three", "two", "one"]);
   expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
   expect(screen.getByRole("group", { name: "Summary" })).not.toHaveTextContent("Since");
@@ -766,7 +774,9 @@ test("a recording in which an agent read secrets says so in the list, on top and
   const line = within(timeline).getByRole("button", { name: "Read secrets from .env" });
   expect(timeline).toHaveTextContent("By cat");
   await userEvent.click(line);
-  expect(timeline).toHaveTextContent("Tried to read secrets from /etc/shadow");
+  expect(timeline).toHaveTextContent("Secret read .env");
+  expect(timeline).toHaveTextContent("Read denied shadow /etc");
+  expect(timeline).not.toHaveTextContent("By cat");
   await userEvent.click(within(timeline).getByRole("button", { name: "Show every action" }));
   expect(within(timeline).getByRole("list", { name: "Every action" })).toHaveTextContent(
     "Read /home/dana/invoices/.env, holds secrets",

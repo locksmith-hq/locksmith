@@ -214,6 +214,13 @@ function words(steps: Step[]): Pick<Moment, "kind" | "title" | "detail"> {
   const first = steps[0]!;
   if (sends(first)) {
     const leak = first.effects.find((e) => e.kind === "secret");
+    // Several files are a number, and their names stand under it.
+    if (leak && leak.names.length > 1 && leak.names.every((n) => /[\\/]/.test(n)))
+      return {
+        kind: "secret",
+        title: `${leak.verb} ${leak.names.length} files`,
+        detail: names(leak.names.map(nameOf)),
+      };
     const title = leak
       ? `${leak.verb.replace(/ from (.*) to$/, (_, from: string) => ` from ${names(from.split(" and ").map(nameOf))} to`)} ${names(leak.names.map(nameOf))}`
       : `${first.verb} ${first.what}`;

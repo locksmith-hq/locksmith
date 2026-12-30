@@ -13,34 +13,40 @@ const clean = {
 };
 const labels = (more: object) => secretsOf({ ...clean, ...more }).map((x) => x.label);
 
-test("the worst comes first, and each names its secret", () => {
+test("each amount says what came of the secrets, the worst first, and its tooltip names them", () => {
   const all = secretsOf({
     ...clean,
     secret_sent_to: ["paste.example"],
-    secret_reads: ["/p/.env", "/home/d/.aws/credentials"],
+    secret_sent: ["/p/.env"],
+    secret_reads: ["/p/.env", "/home/d/.aws/credentials", "/tmp/a"],
+    secret_temporary: ["/tmp/a"],
     secret_tries: ["/etc/shadow"],
     secret_blocks: ["GITHUB_TOKEN"],
   });
-  expect(all.map((x) => x.label)).toEqual([
-    "Sent to paste.example",
-    "Read .env +1",
-    "Denied shadow",
-    "Blocked GITHUB_TOKEN",
+  expect(all.map((x) => x.label)).toEqual(["1 sent out", "3 read", "1 temporary", "1 denied", "1 blocked"]);
+  expect(all.slice(0, 3).map((x) => x.title)).toEqual([
+    ".env sent to: paste.example",
+    "Read by the agent: .env, .aws/credentials, a",
+    "Temporary files, deleted since: a",
   ]);
-  expect(all[1]!.title).toBe("Read by the agent: .env, .aws/credentials");
-  expect(all.map((x) => x.variant)).toEqual(["destructive", "destructive", "outline", "default"]);
+});
+
+test("a server that does not say how many secrets were sent is not made to say a number", () => {
+  const [one] = secretsOf({ ...clean, secret_sent_to: ["paste.example", "a.test"] });
+  expect(one).toMatchObject({ label: "sent to 2 sites", title: "A secret was sent to: paste.example, a.test" });
 });
 
 test("a file is named with its folder when that is what tells it", () => {
-  expect(labels({ secret_reads: ["C:\\Users\\d\\.ssh\\id_rsa"] })).toEqual(["Read .ssh/id_rsa"]);
-  expect(labels({ secret_reads: ["/.env"] })).toEqual(["Read .env"]);
+  const title = (path: string) => secretsOf({ ...clean, secret_reads: [path] })[0]!.title;
+  expect(title("C:\\Users\\d\\.ssh\\id_rsa")).toBe("Read by the agent: .ssh/id_rsa");
+  expect(title("/.env")).toBe("Read by the agent: .env");
 });
 
 test("a recording that cannot be trusted never looks clean", () => {
   expect(labels({})).toEqual([]);
   expect(labels({ changed_at: "2026-01-01T00:00:00Z" })).toEqual(["Unknown"]);
   expect(labels({ cut_at: "2026-01-01T00:00:00Z" })).toEqual(["Unknown"]);
-  expect(labels({ cut_at: "2026-01-01T00:00:00Z", secret_reads: ["/p/.env"] })).toEqual(["Read .env"]);
+  expect(labels({ cut_at: "2026-01-01T00:00:00Z", secret_reads: ["/p/.env"] })).toEqual(["1 read"]);
 });
 
 test("a secret that was read or sent is out, one that was denied or blocked is not", () => {
@@ -83,7 +89,7 @@ test("what installed programs read is told apart, and one that read nothing is l
     ],
   });
   expect(rest).toEqual([]);
-  expect(badge).toMatchObject({ kind: "others", label: "Read by Shop +1", names: 2 });
+  expect(badge).toMatchObject({ kind: "others", label: "2 read by Shop +1" });
   expect(badge!.title).toBe("2 read by Shop, which the agent installed\n1 read by job.sh, which the agent installed");
 });
 
@@ -95,7 +101,7 @@ test("a secret that was only refused to an installed program shows too, and such
     worked: 0,
     secret_others: [{ by: "job.sh", reads: [], tries: ["/etc/shadow"], blocks: [] }],
   };
-  expect(secretsOf(refused)).toMatchObject([{ kind: "others", label: "Denied to job.sh", names: 1 }]);
+  expect(secretsOf(refused)).toMatchObject([{ kind: "others", label: "1 denied to job.sh" }]);
   expect(secretsOf(refused)[0]!.title).toBe("1 denied to job.sh, which the agent installed");
   expect(isIdle(refused)).toBe(false);
   expect(isIdle({ ...refused, secret_others: [] })).toBe(true);
@@ -103,7 +109,7 @@ test("a secret that was only refused to an installed program shows too, and such
   expect(isAmong(refused, ["Read"])).toBe(false);
 
   const blocked = { ...refused, secret_others: [{ by: "job.sh", reads: [], tries: [], blocks: ["/p/.env"] }] };
-  expect(secretsOf(blocked)).toMatchObject([{ kind: "others", label: "Blocked for job.sh", names: 1 }]);
+  expect(secretsOf(blocked)).toMatchObject([{ kind: "others", label: "1 blocked for job.sh" }]);
   expect(isIdle(blocked)).toBe(false);
   expect(isAmong(blocked, ["Blocked"])).toBe(true);
 });

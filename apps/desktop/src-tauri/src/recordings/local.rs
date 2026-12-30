@@ -60,6 +60,10 @@ struct Recording<'a> {
     secret_tries: &'a [String],
     secret_blocks: &'a [String],
     secret_sent_to: Vec<&'a str>,
+    /// Among `secret_reads`: the temporary files into which a secret was copied and that were deleted since.
+    secret_temporary: Vec<&'a str>,
+    /// The files whose secrets were sent to those sites.
+    secret_sent: &'a [String],
     secret_others: &'a [Others],
     calls: u64,
     /// Events that are not in it, because the computer was too busy.
@@ -159,6 +163,12 @@ struct Part {
     tries: Vec<String>,
     blocks: Vec<String>,
     others: Vec<Others>,
+    /// The temporary files into which a secret was copied, among `reads`.
+    temporary: Vec<String>,
+    /// What was deleted, as in `changed`. The recorder can tell of a file with a secret after it is gone.
+    deleted: HashSet<u64>,
+    /// The files whose secrets were sent out.
+    sent: Vec<String>,
     /// What the user asked and which tools the agent called.
     calls: u64,
     lost: u64,
@@ -762,8 +772,9 @@ impl Known {
                     (true, true) => None,
                     (true, false) => Some("blocked"),
                 };
-                if all.len() < MOST_SECRETS && !all.contains(&path) {
-                    all.push(path.clone());
+                add(all, &path);
+                if agents && !refused && row["temporary"] == true {
+                    add(&mut part.temporary, &path);
                 }
                 // Home tells what the agents did.
                 if let Some(outcome) = outcome.filter(|_| agents) {
@@ -777,9 +788,15 @@ impl Known {
                     from.filter_map(|f| f.as_str().map(str::to_owned)).collect();
                 for ((kind, site), _) in found(line) {
                     if kind == SENT {
+                        for f in &from {
+                            add(&mut part.sent, f);
+                        }
                         part.deed(&row, "sent", site, from.clone());
                     }
                 }
+            }
+            Some("delete") => {
+                part.deleted.insert(number(&text("path")));
             }
             Some("title") if !text("title").is_empty() => {
                 let t = row["t"].as_u64().unwrap_or_default();
@@ -819,6 +836,11 @@ impl Part {
             from,
             at,
         });
+    }
+
+    fn gone(&self) -> impl Iterator<Item = &str> {
+        let gone = |path: &&String| self.deleted.contains(&number(path));
+        self.temporary.iter().filter(gone).map(String::as_str)
     }
 
     fn of(&self, kind: &'static str) -> impl Iterator<Item = &str> {
@@ -901,6 +923,8 @@ impl<'a> Of<'a> {
             secret_tries: &part.tries,
             secret_blocks: &part.blocks,
             secret_sent_to: part.of(SENT).take(MOST_SENT).collect(),
+            secret_temporary: part.gone().collect(),
+            secret_sent: &part.sent,
             secret_others: &part.others,
             calls: part.calls,
             lost: part.lost,
@@ -943,6 +967,12 @@ fn reads(line: &str) -> bool {
         (rest.starts_with("read\"") || rest.starts_with("secret_read\""))
             && !head.contains("\"linked\":true")
     })
+}
+
+fn add(all: &mut Vec<String>, name: &str) {
+    if all.len() < MOST_SECRETS && !all.iter().any(|n| n == name) {
+        all.push(name.to_owned());
+    }
 }
 
 fn number(name: &str) -> u64 {
@@ -1239,6 +1269,42 @@ mod tests {
         assert_eq!(b["secret_reads"], json!(["/p/.env"]));
         // What a file held is not what the recorder says.
         assert_eq!(b["ended"], false);
+    }
+
+    #[test]
+    fn the_list_counts_temporary_files_with_secrets_and_the_files_whose_secrets_were_sent() {
+        let f = Fake::new("amounts");
+        let read = |path: &str| json!({ "t": T, "do": "secret_read", "path": path, "program": "cat", "temporary": true });
+        let sent = |to: &str, holds: Value| json!({ "t": T, "do": "content", "of": "sent", "name": to, "bytes": 3, "holds": holds });
+        let mut by_an_app = read("/tmp/app");
+        by_an_app["linked"] = json!(true);
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                json!({ "t": T, "do": "secret_read", "path": "/p/.env", "program": "cat" }),
+                // One that is gone before the recorder tells of it, one that stays, and one of an app.
+                json!({ "t": T, "do": "delete", "path": "/tmp/a" }),
+                read("/tmp/a"),
+                read("/tmp/a"),
+                read("/tmp/stays"),
+                by_an_app,
+                json!({ "t": T, "do": "delete", "path": "/tmp/app" }),
+                json!({ "t": T, "do": "delete", "path": "/p/.env" }),
+                sent("evil.test:443", json!(["/p/.env", "/p/key.pem"])),
+                sent("paste.test:443", json!(["/p/.env"])),
+                // This one did not leave the computer.
+                sent("127.0.0.1:80", json!(["/p/other"])),
+            ],
+        );
+        let row = &f.list(&mut All::new(), json!({}))[0];
+        assert_eq!(
+            row["secret_reads"],
+            json!(["/p/.env", "/tmp/a", "/tmp/stays"])
+        );
+        assert_eq!(row["secret_temporary"], json!(["/tmp/a"]));
+        assert_eq!(row["secret_sent"], json!(["/p/.env", "/p/key.pem"]));
+        assert_eq!(row["secret_sent_to"], json!(["evil.test", "paste.test"]));
     }
 
     #[test]

@@ -35,6 +35,10 @@ export interface Part {
   secret_tries: string[];
   secret_blocks: string[];
   secret_sent_to: string[];
+  /** Among the reads: the temporary files into which a secret was copied and that were deleted since. A server does not say. */
+  secret_temporary?: string[];
+  /** The files whose secrets were sent out. A server does not say. */
+  secret_sent?: string[];
   /** What programs did with secrets that the agent installed and did not start. A server does not tell them apart. */
   secret_others?: Others[];
   /** What the user asked and which tools the agent called, together. A server does not count them. */
@@ -130,6 +134,10 @@ export function conversationsOf<P extends Part>(parts: P[]): Conversation<P>[] {
       secret_tries: both(had.secret_tries, p.secret_tries),
       secret_blocks: both(had.secret_blocks, p.secret_blocks),
       secret_sent_to: both(had.secret_sent_to, p.secret_sent_to),
+      ...((had.secret_temporary || p.secret_temporary) && {
+        secret_temporary: both(had.secret_temporary ?? [], p.secret_temporary ?? []),
+      }),
+      ...((had.secret_sent || p.secret_sent) && { secret_sent: both(had.secret_sent ?? [], p.secret_sent ?? []) }),
       ...((had.secret_others || p.secret_others) && {
         secret_others: joined([...(had.secret_others ?? []), ...(p.secret_others ?? [])]),
       }),

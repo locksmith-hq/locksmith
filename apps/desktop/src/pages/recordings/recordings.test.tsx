@@ -47,6 +47,8 @@ const complete = {
   secret_tries: [] as string[],
   secret_blocks: [] as string[],
   secret_sent_to: [] as string[],
+  secret_temporary: undefined as string[] | undefined,
+  secret_sent: undefined as string[] | undefined,
   computer_id: "rcc_1",
   conversation: null as { body: string; count: number } | null,
   began_at: "2026-12-26T10:00:00Z",
@@ -309,7 +311,7 @@ test("a conversation that was taken up again is one entry, with all its runs", a
   expect(items).toHaveLength(2);
   // Both runs, and not the day between them.
   expect(cell(items[0]!, "Duration")).toHaveTextContent("35m");
-  expect(items[0]).toHaveTextContent("Read .env");
+  expect(cell(items[0]!, "Secrets")).toHaveTextContent(/^1 read$/);
   await openRow(1);
   await screen.findByRole("list", { name: "What the agent did" });
   await back();
@@ -945,8 +947,8 @@ test("a recording in which an agent read secrets says so in the list, on top and
   };
   render(<Window />);
   const items = await cards();
-  expect(items[0]).toHaveTextContent("Read .env");
-  expect(items[1]).toHaveTextContent("Denied shadow");
+  expect(cell(items[0]!, "Secrets")).toHaveTextContent(/^1 read1 denied$/);
+  expect(cell(items[1]!, "Secrets")).toHaveTextContent(/^1 denied$/);
   await openRow(0);
   const secrets = await screen.findByRole("region", { name: "Secrets" });
   expect(secrets).toHaveTextContent("1 secret read.env1 secret denied by systemshadow");
@@ -963,6 +965,35 @@ test("a recording in which an agent read secrets says so in the list, on top and
   );
 });
 
+test("the list tells the amounts of secrets, over all runs of a conversation", async () => {
+  const talk = { conversation: { body: "c", count: 1 }, computer_id: "rcc_1" };
+  recordings = [
+    {
+      ...complete,
+      ...talk,
+      id: "rec_b",
+      secret_reads: ["/p/.env", "/tmp/a"],
+      secret_temporary: ["/tmp/a"],
+      secret_blocks: ["/p/key.pem"],
+    },
+    {
+      ...complete,
+      ...talk,
+      id: "rec_a",
+      secret_reads: ["/p/.env", "/tmp/b"],
+      secret_temporary: ["/tmp/b"],
+      secret_sent: ["/p/.env"],
+      secret_sent_to: ["paste.example", "a.test"],
+    },
+    { ...complete, id: "rec_c" },
+  ];
+  render(<Window />);
+  const items = await cards();
+  const secrets = items.map((r) => cell(r, "Secrets").textContent);
+  expect(secrets.sort()).toEqual(["3 read, 1 sent out2 temporary, 1 blocked", "None"]);
+  expect(screen.getByTitle(/\.env sent to: paste\.example, a\.test/)).toBeInTheDocument();
+});
+
 test("what Locksmith blocked shows in the list and the timeline, and is nothing to look at", async () => {
   recordings = [{ ...complete, id: "rec_b", secret_blocks: ["/home/dana/invoices/.env"] }];
   const s = 1e9;
@@ -975,7 +1006,7 @@ test("what Locksmith blocked shows in the list and the timeline, and is nothing 
     ],
   };
   render(<Window />);
-  expect((await cards())[0]).toHaveTextContent("Blocked .env");
+  expect(cell((await cards())[0]!, "Secrets")).toHaveTextContent(/^1 blocked$/);
   await openRow(0);
   const timeline = await screen.findByRole("list", { name: "What the agent did" });
   expect(timeline).toHaveTextContent("Blocked from reading .env");
@@ -1231,7 +1262,7 @@ test("what an app read that the agent installed has a line of its own, and files
   };
   render(<Window />);
   const row = (await cards())[0]!;
-  expect(row).toHaveTextContent("Read .env+1 more");
+  expect(cell(row, "Secrets")).toHaveTextContent(/^1 read2 read by Shop$/);
   expect(within(row).getByTitle(/2 read by Shop, which the agent installed/)).toBeInTheDocument();
   await openRow(0);
   const box = await screen.findByRole("region", { name: "Secrets" });
@@ -1531,7 +1562,7 @@ test("the Secrets filter shows only the recordings in which something was blocke
   await userEvent.click(screen.getByRole("button", { name: /^Filter/ }));
   await userEvent.click(await screen.findByRole("radio", { name: "Blocked" }));
   await waitFor(() => expect(screen.getByText("1 recording matches")).toBeInTheDocument());
-  expect((await cards())[0]).toHaveTextContent("Blocked key.pem");
+  expect((await cards())[0]).toHaveTextContent("1 blocked");
   expect(looked.at(-1)).toMatchObject({ secrets: "true" });
 });
 

@@ -29,6 +29,8 @@ interface Of {
   secret_tries: string[];
   secret_blocks: string[];
   secret_sent_to: string[];
+  secret_temporary?: string[];
+  secret_sent?: string[];
   secret_others?: Others[];
 }
 
@@ -88,24 +90,22 @@ export const SECRETS: Record<Secret, string> = {
   blocked: "Blocked",
 };
 
-/** What the Secrets column shows. What did no harm is not red. */
-export interface SecretBadge {
-  kind: Secret | "others" | "unknown";
+/** What the Secrets column says of one kind: "21 read". */
+export interface SecretAmount {
+  kind: Secret | "temporary" | "others" | "unknown";
   /** What came of the secrets of `others`. */
   of?: Secret[];
   label: string;
   /** Everything it stands for, in full. */
   title: string;
-  /** How many files, credentials or sites it is about. */
-  names: number;
-  variant: "default" | "destructive" | "outline";
-  className?: string;
 }
 
 /** Whether one of these, named as a filter names them, came of a secret. */
 export const isAmong = (r: Of, picked: string[]) =>
   secretsOf(r).some(({ kind, of = [] }) =>
-    (kind === "others" ? of : kind === "unknown" ? [] : [kind]).some((k) => picked.includes(SECRETS[k])),
+    (kind === "others" ? of : kind === "unknown" || kind === "temporary" ? [] : [kind]).some((k) =>
+      picked.includes(SECRETS[k]),
+    ),
   );
 
 /** Whether a secret got to the agent or out of the computer. What was denied or blocked did not. */
@@ -118,58 +118,60 @@ export const nameOf = (path: string) => {
   if (!path.replace(/^[\\/]/, "").match(/[\\/]/)) return path.replace(/^[\\/]/, "");
   return folder.startsWith(".") ? `${folder}/${name}` : name;
 };
-const first = (names: string[]) => names[0] + (names.length > 1 ? ` +${names.length - 1}` : "");
 
 /** What becomes of a secret that a program the agent installed is after, the worst first. */
 const OTHERS = [
-  ["reads", "read", "Read by"],
-  ["tries", "denied", "Denied to"],
-  ["blocks", "blocked", "Blocked for"],
+  ["reads", "read", "read by"],
+  ["tries", "denied", "denied to"],
+  ["blocks", "blocked", "blocked for"],
 ] as const satisfies [keyof Others, Secret, string][];
 
-/** What happened with which secrets, the worst first. A recording that cannot be trusted never looks clean. */
-export function secretsOf(r: Of): SecretBadge[] {
-  const all: SecretBadge[] = [];
-  const add = (names: string[], badge: Omit<SecretBadge, "label" | "title" | "names">, verb: string, long: string) => {
+/** What happened with how many secrets, the worst first. A recording that cannot be trusted never looks clean. */
+export function secretsOf(r: Of): SecretAmount[] {
+  const all: SecretAmount[] = [];
+  const add = (kind: SecretAmount["kind"], names: string[], label: string, long: string) => {
     if (names.length)
       all.push({
-        ...badge,
-        label: plain(`${verb} ${first(names)}`),
-        title: plain(`${long}: ${names.join(", ")}`),
-        names: names.length,
+        kind,
+        label: `${names.length.toLocaleString()} ${label}`,
+        title: plain(`${long}: ${names.map(nameOf).join(", ")}`),
       });
   };
-  add(r.secret_sent_to, { kind: "sent", variant: "destructive" }, "Sent to", "A secret was sent to");
-  add(r.secret_reads.map(nameOf), { kind: "read", variant: "destructive" }, "Read", "Read by the agent");
-  add(
-    r.secret_tries.map(nameOf),
-    { kind: "denied", variant: "outline", className: "text-(--warning-text)" },
-    "Denied",
-    "Denied by the system",
-  );
-  add(r.secret_blocks.map(nameOf), { kind: "blocked", variant: "default" }, "Blocked", "Blocked by Locksmith");
+  const to = r.secret_sent_to;
+  if (to.length) {
+    // A server knows where a secret went, and not how many went there.
+    const files = r.secret_sent ?? [];
+    const where = `${to.length.toLocaleString()} ${to.length === 1 ? "site" : "sites"}`;
+    all.push({
+      kind: "sent",
+      label: files.length ? `${files.length.toLocaleString()} sent out` : `sent to ${where}`,
+      title: plain(
+        `${files.length ? `${files.map(nameOf).join(", ")} sent` : "A secret was sent"} to: ${to.join(", ")}`,
+      ),
+    });
+  }
+  add("read", r.secret_reads, "read", "Read by the agent");
+  add("temporary", r.secret_temporary ?? [], "temporary", "Temporary files, deleted since");
+  add("denied", r.secret_tries, "denied", "Denied by the system");
+  add("blocked", r.secret_blocks, "blocked", "Blocked by Locksmith");
   // The worst that came of the secrets of programs the agent installed, and who they were.
   const others = r.secret_others ?? [];
   const did = OTHERS.filter(([key]) => others.some((o) => o[key].length));
   if (did.length) {
     const [key, , verb] = did[0]!;
-    const those = did.flatMap(([k]) => others.flatMap((o) => o[k]));
+    const by = others.filter((o) => o[key].length);
+    const names = new Set(by.flatMap((o) => o[key]));
     all.push({
       kind: "others",
       of: did.map(([, kind]) => kind),
-      label: plain(`${verb} ${first(others.filter((o) => o[key].length).map((o) => o.by))}`),
+      label: plain(`${names.size.toLocaleString()} ${verb} ${by[0]!.by}${by.length > 1 ? ` +${by.length - 1}` : ""}`),
       title: others
         .flatMap((o) =>
           did
             .filter(([k]) => o[k].length)
-            .map(([k, , v]) =>
-              plain(`${o[k].length.toLocaleString()} ${v.toLowerCase()} ${o.by}, which the agent installed`),
-            ),
+            .map(([k, , v]) => plain(`${o[k].length.toLocaleString()} ${v} ${o.by}, which the agent installed`)),
         )
         .join("\n"),
-      names: new Set(those).size,
-      variant: "outline",
-      className: "text-(--warning-text)",
     });
   }
   if (!all.length && (r.changed_at || r.cut_at))
@@ -177,8 +179,6 @@ export function secretsOf(r: Of): SecretBadge[] {
       kind: "unknown",
       label: "Unknown",
       title: "The recording is not complete, so a secret may have been read without showing here.",
-      names: 0,
-      variant: "outline",
     });
   return all;
 }

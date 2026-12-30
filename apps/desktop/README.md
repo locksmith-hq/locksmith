@@ -84,6 +84,9 @@ signs in with its own file, such as `aws`, and the text beside such a zero says 
 (`recordings-table.tsx`) is the console's too, which adds the machine and the user and lists only recordings in which
 secrets were read or sent out. Here it has all of this computer. Whoever comes back from a recording finds the search,
 the filters and the page of the list as they left them.
+Its Secrets column tells amounts, with the names in the tooltip: files with secrets the agent read, how many of them were
+temporary (a secret was copied into one, and it was deleted), files whose secrets were sent out, and what was blocked.
+What an app read that the agent installed is told apart and never in the number.
 
 **The timeline** has the newest on top, so a recording is read from its end back. "Load more" goes on to older actions, and
 "Load older recordings" under the table to older recordings. A conversation that was taken up again is one entry. `recordings-moments.ts` puts

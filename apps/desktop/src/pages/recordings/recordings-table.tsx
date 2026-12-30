@@ -1,27 +1,17 @@
 // The table of recordings, in the desktop app and in the console: a row for each conversation, which opens its page. The
 // console also says on which machine it was and whose. It knows nothing of where it is shown.
-import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { AgentLogo, agentLogoFor } from "@locksmith-hq/ui/agent-logo";
 import { Badge } from "@locksmith-hq/ui/badge";
 import { Button } from "@locksmith-hq/ui/button";
 import { PagerBar } from "@locksmith-hq/ui/pager-bar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
-import {
-  AppWindow,
-  CircleAlert,
-  FilePen,
-  Globe,
-  KeyRound,
-  Send,
-  ShieldCheck,
-  Terminal,
-  type LucideIcon,
-} from "lucide-react";
+import { CircleAlert, FilePen, Globe, KeyRound, Send, Terminal, type LucideIcon } from "lucide-react";
 import type { Conversation, Part } from "./recordings-conversations";
 import { plain } from "./recordings-model";
 import { home, nameOf } from "./recordings-moments";
 import { projectOf, timesOf, titleOf, type Did, type Match } from "./recordings-search";
-import { STATUS, activityOf, secretsOf, stateOf, type SecretBadge } from "./recordings-state";
+import { STATUS, activityOf, secretsOf, stateOf, type SecretAmount } from "./recordings-state";
 
 /** What a row is made of. */
 export interface Listed extends Part {
@@ -58,6 +48,9 @@ export const AgentIcon = ({ agent, size = 28 }: { agent: string; size?: number }
 export const StateBadge = ({ r, narrow }: { r: Parameters<typeof stateOf>[0]; narrow?: boolean }) => {
   const state = stateOf(r);
   const { variant, label } = STATUS[state];
+  // A column of badges that all say the same is noise, so only what is going on or went wrong has one.
+  if (narrow && variant !== "default" && variant !== "destructive")
+    return <span className="text-muted-foreground">{label}</span>;
   return (
     <Badge variant={variant} busy={state === "recording"} title={label}>
       {narrow && state === "stopped" ? "Interrupted" : label}
@@ -65,30 +58,39 @@ export const StateBadge = ({ r, narrow }: { r: Parameters<typeof stateOf>[0]; na
   );
 };
 
-const MARK: Record<SecretBadge["kind"], LucideIcon> = {
-  sent: Send,
-  read: KeyRound,
-  denied: KeyRound,
-  blocked: ShieldCheck,
-  others: AppWindow,
-  unknown: KeyRound,
-};
-
-/** The worst thing that happened with secrets. The rest is a count, with all of it in the tooltip. */
-const SecretBadges = ({ r }: { r: Listed }) => {
+/** What came of the secrets, in amounts: "21 read, 2 sent out", and the rest below that. The names are in the tooltip. */
+const SecretAmounts = ({ r }: { r: Listed }) => {
   const all = secretsOf(r);
-  const [worst, ...rest] = all;
-  if (!worst) return null;
-  const Mark = MARK[worst.kind];
+  if (!all.length) return <span className="text-muted-foreground">None</span>;
+  const of = (kind: SecretAmount["kind"]) => all.filter((x) => x.kind === kind);
+  const out = [...of("read"), ...of("sent")];
+  const rest = [...of("temporary"), ...of("blocked"), ...of("denied"), ...of("others"), ...of("unknown")];
+  // Without either, the first of the rest leads.
+  const lead = out.length ? out : rest.splice(0, 1);
   return (
-    <span className="flex items-center gap-1.5 whitespace-nowrap" title={all.map((x) => x.title).join("\n")}>
-      <Badge variant={worst.variant} className={worst.className}>
-        <Mark />
-        <span className="max-w-44 truncate">{worst.label}</span>
-      </Badge>
-      {rest.length > 0 && <span className="text-[13px] text-muted-foreground">+{rest.length} more</span>}
+    <span className="block whitespace-nowrap tabular-nums" title={all.map((x) => x.title).join("\n")}>
+      <span className="block max-w-56 truncate first-letter:uppercase">
+        {lead.map((x, i) => (
+          <Fragment key={x.kind}>
+            {i > 0 && ", "}
+            <span className={LOOK[x.kind]}>{x.label}</span>
+          </Fragment>
+        ))}
+      </span>
+      {rest.length > 0 && (
+        <span className="block max-w-56 truncate text-[13px] text-muted-foreground">
+          {rest.map((x) => x.label).join(", ")}
+        </span>
+      )}
     </span>
   );
+};
+/** Only what left the computer is red. */
+const LOOK: Partial<Record<SecretAmount["kind"], string>> = {
+  read: "font-medium text-(--warning-text)",
+  sent: "font-medium text-destructive",
+  others: "text-muted-foreground",
+  unknown: "text-muted-foreground",
 };
 
 const FOUND: Record<Did, LucideIcon> = {
@@ -257,7 +259,7 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
                   {(sure || ["complete", "changed", "stopped"].includes(state)) && <StateBadge r={r} narrow />}
                 </TableCell>
                 <TableCell>
-                  <SecretBadges r={r} />
+                  <SecretAmounts r={r} />
                 </TableCell>
                 <TableCell className={`text-muted-foreground ${room.activity}`} title={activityOf(r)}>
                   <span className="whitespace-nowrap">{activityOf(r, true)}</span>

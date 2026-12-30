@@ -49,6 +49,7 @@ const rows = Array.from({ length: 25 }, (_, i) => {
         "/home/dana/code/acme-api/.env",
         "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs",
       ],
+      secret_temporary: ["/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs"],
       secret_others: [
         {
           by: "Shop",
@@ -74,6 +75,14 @@ for (const i of [1, 2, 3])
     began_at: iso(i * 60),
     last_at: iso(i * 60 - 0.05),
   });
+// What the list says of secrets.
+Object.assign(rows[22]!, {
+  secret_reads: Array.from({ length: 7 }, (_, i) => `/home/dana/code/app-${i}/.env`),
+  secret_blocks: ["/home/dana/.aws/credentials", "/home/dana/.ssh/id_ed25519"],
+  secret_sent: ["/home/dana/code/app-1/.env"],
+  secret_sent_to: ["paste.example"],
+});
+Object.assign(rows[20]!, { secret_blocks: ["/home/dana/.aws/credentials"] });
 // One that waits for its user.
 rows.push({
   ...base,

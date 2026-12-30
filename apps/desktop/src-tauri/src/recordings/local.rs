@@ -3,11 +3,12 @@
 //! draws both alike. Nothing of them goes to the server, and nothing is written down: what was read is kept in memory.
 
 use super::Looking;
-use super::names::{FAILED, FILE, Found, KINDS, SENT, SITE, found};
+use super::names::{FAILED, FILE, Found, KINDS, SENT, SITE, found, was_read};
 use crate::error::{Kind, Result, err};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -59,6 +60,10 @@ struct Recording<'a> {
     secret_tries: &'a [String],
     secret_blocks: &'a [String],
     secret_sent_to: Vec<&'a str>,
+    /// Among `secret_reads`: the temporary files into which a secret was copied and that were deleted since.
+    secret_temporary: Vec<&'a str>,
+    /// The files whose secrets were sent to those sites, each with where it went.
+    secret_sent: &'a [Sent],
     secret_others: &'a [Others],
     calls: u64,
     /// Events that are not in it, because the computer was too busy.
@@ -73,7 +78,10 @@ struct Recording<'a> {
     cut_at: Option<()>,
     began_at: String,
     last_at: String,
+    /// Commands the agent called a tool for. None when it does not say which tools it calls.
+    commands: Option<usize>,
     files: usize,
+    files_read: usize,
     sites: usize,
     /// Which sites, the ones it reached most often first.
     site_names: Vec<&'a str>,
@@ -89,6 +97,13 @@ struct Others {
     reads: Vec<String>,
     tries: Vec<String>,
     blocks: Vec<String>,
+}
+
+/// A file whose secrets left the computer, and the sites they went to.
+#[derive(Serialize, Debug)]
+struct Sent {
+    from: String,
+    to: Vec<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -157,6 +172,12 @@ struct Part {
     tries: Vec<String>,
     blocks: Vec<String>,
     others: Vec<Others>,
+    /// The temporary files into which a secret was copied, among `reads`.
+    temporary: Vec<String>,
+    /// What was deleted, as in `changed`. The recorder can tell of a file with a secret after it is gone.
+    deleted: HashSet<u64>,
+    /// The files whose secrets were sent out, and where to.
+    sent: Vec<Sent>,
     /// What the user asked and which tools the agent called.
     calls: u64,
     lost: u64,
@@ -166,6 +187,81 @@ struct Part {
     began: u64,
     last: u64,
     finds: Found,
+    /// The files it changed and read, as numbers made from their names: a long recording has more than [`MOST_NAMES`].
+    changed: HashSet<u64>,
+    read: HashSet<u64>,
+    called: Called,
+}
+
+/// The tool calls that ran a command, by who told of them: a call that the agent's hook and its session file both tell is
+/// one. As in `changed`, numbers, because a recording that goes on in a new file has some calls again.
+#[derive(Default)]
+struct Called {
+    /// Whether anything told of a call, of any tool.
+    any: bool,
+    hook: HashSet<u64>,
+    log: HashSet<u64>,
+    model: HashSet<u64>,
+}
+
+impl Called {
+    fn follow(&mut self, row: &Value) {
+        self.any = true;
+        if !runs_commands(row["tool"].as_str().unwrap_or_default()) {
+            return;
+        }
+        let id = row["id"].as_str().unwrap_or_default();
+        // Without an id, its moment tells it from the others.
+        let id = if id.is_empty() {
+            row["t"].to_string()
+        } else {
+            id.to_owned()
+        };
+        let of = match row["source"].as_str() {
+            Some("log") => &mut self.log,
+            Some("model") => &mut self.model,
+            _ => &mut self.hook,
+        };
+        of.insert(number(&id));
+    }
+
+    /// The one that knows most, and what went to a model only when there is nothing else (`sources` in the window).
+    fn count(all: &[&Self]) -> Option<usize> {
+        let count = |of: fn(&Self) -> &HashSet<u64>| {
+            all.iter().flat_map(|c| of(c)).collect::<HashSet<_>>().len()
+        };
+        let known = count(|c| &c.hook).max(count(|c| &c.log));
+        all.iter().any(|c| c.any).then(|| {
+            if known > 0 {
+                known
+            } else {
+                count(|c| &c.model)
+            }
+        })
+    }
+}
+
+/// Whether an agent calls its tool that runs a command this: `Bash`, `run_shell_command`, `exec_command`.
+fn runs_commands(tool: &str) -> bool {
+    const TOOLS: [&str; 15] = [
+        "bash",
+        "exec",
+        "execcommand",
+        "executebash",
+        "executecommand",
+        "localshell",
+        "powershell",
+        "runcommand",
+        "runcommands",
+        "runinterminal",
+        "runshellcommand",
+        "runterminalcmd",
+        "runterminalcommand",
+        "shell",
+        "shellcommand",
+    ];
+    let name = tool.replace('_', "").to_ascii_lowercase();
+    TOOLS.contains(&name.as_str())
 }
 
 /// What the agent said of its own work.
@@ -641,6 +737,12 @@ impl Known {
             if told {
                 self.row_of(&line);
             }
+            if reads(&line)
+                && let Ok(row) = serde_json::from_str::<Value>(&line)
+                && let Some(path) = was_read(&row)
+            {
+                self.part().read.insert(number(&path));
+            }
         }
     }
 
@@ -702,6 +804,9 @@ impl Known {
     fn row_of(&mut self, line: &str) {
         let part = self.part();
         for (name, times) in found(line) {
+            if name.0 == FILE {
+                part.changed.insert(number(&name.1));
+            }
             if part.finds.len() < MOST_NAMES || part.finds.contains_key(&name) {
                 *part.finds.entry(name).or_default() += times;
             }
@@ -748,8 +853,9 @@ impl Known {
                     (true, true) => None,
                     (true, false) => Some("blocked"),
                 };
-                if all.len() < MOST_SECRETS && !all.contains(&path) {
-                    all.push(path.clone());
+                add(all, &path);
+                if agents && !refused && row["temporary"] == true {
+                    add(&mut part.temporary, &path);
                 }
                 // Home tells what the agents did.
                 if let Some(outcome) = outcome.filter(|_| agents) {
@@ -763,15 +869,25 @@ impl Known {
                     from.filter_map(|f| f.as_str().map(str::to_owned)).collect();
                 for ((kind, site), _) in found(line) {
                     if kind == SENT {
+                        for f in &from {
+                            part.sent(f, &site);
+                        }
                         part.deed(&row, "sent", site, from.clone());
                     }
                 }
+            }
+            Some("delete") => {
+                part.deleted.insert(number(&text("path")));
             }
             Some("title") if !text("title").is_empty() => {
                 let t = row["t"].as_u64().unwrap_or_default();
                 self.titles.insert(text("session"), (t, text("title")));
             }
-            Some("call" | "prompt") => part.calls += 1,
+            Some("call") => {
+                part.calls += 1;
+                part.called.follow(&row);
+            }
+            Some("prompt") => part.calls += 1,
             Some("gap") => part.lost += row["lost"].as_u64().unwrap_or_default(),
             Some("summary") => self.ended = true,
             _ => {}
@@ -780,6 +896,19 @@ impl Known {
 }
 
 impl Part {
+    fn sent(&mut self, from: &str, site: &str) {
+        if let Some(s) = self.sent.iter_mut().find(|s| s.from == from) {
+            if s.to.len() < MOST_SENT && !s.to.iter().any(|to| to == site) {
+                s.to.push(site.to_owned());
+            }
+        } else if self.sent.len() < MOST_SECRETS {
+            self.sent.push(Sent {
+                from: from.to_owned(),
+                to: vec![site.to_owned()],
+            });
+        }
+    }
+
     fn deed(&mut self, row: &Value, outcome: &'static str, what: String, from: Vec<String>) {
         let t = row["t"].as_u64().unwrap_or_default();
         let at = t / 1_000_000;
@@ -807,6 +936,11 @@ impl Part {
         });
     }
 
+    fn gone(&self) -> impl Iterator<Item = &str> {
+        let gone = |path: &&String| self.deleted.contains(&number(path));
+        self.temporary.iter().filter(gone).map(String::as_str)
+    }
+
     fn of(&self, kind: &'static str) -> impl Iterator<Item = &str> {
         self.finds
             .keys()
@@ -815,17 +949,20 @@ impl Part {
     }
 }
 
-/// How many files and which sites a conversation has over all its recordings.
+/// How many commands and files and which sites a conversation has over all its recordings.
 #[derive(Clone)]
 struct Changed<'a> {
+    commands: Option<usize>,
     files: usize,
+    read: usize,
     sites: usize,
     site_names: Vec<&'a str>,
 }
 
 impl<'a> Changed<'a> {
     fn of(parts: &[&'a Part]) -> Self {
-        let files: HashSet<&str> = parts.iter().flat_map(|p| p.of(FILE)).collect();
+        let files: HashSet<&u64> = parts.iter().flat_map(|p| &p.changed).collect();
+        let read: HashSet<&u64> = parts.iter().flat_map(|p| &p.read).collect();
         let mut times: HashMap<&str, i64> = HashMap::new();
         for ((_, name), n) in parts
             .iter()
@@ -837,7 +974,9 @@ impl<'a> Changed<'a> {
         let mut sites: Vec<_> = times.into_iter().collect();
         sites.sort_by(|(a, m), (b, n)| n.cmp(m).then(a.cmp(b)));
         Self {
+            commands: Called::count(&parts.iter().map(|p| &p.called).collect::<Vec<_>>()),
             files: files.len(),
+            read: read.len(),
             sites: sites.len(),
             site_names: sites
                 .into_iter()
@@ -884,6 +1023,8 @@ impl<'a> Of<'a> {
             secret_tries: &part.tries,
             secret_blocks: &part.blocks,
             secret_sent_to: part.of(SENT).take(MOST_SENT).collect(),
+            secret_temporary: part.gone().collect(),
+            secret_sent: &part.sent,
             secret_others: &part.others,
             calls: part.calls,
             lost: part.lost,
@@ -895,7 +1036,9 @@ impl<'a> Of<'a> {
             cut_at: None,
             began_at: stamp(part.began),
             last_at: stamp(part.last),
+            commands: changed.commands,
             files: changed.files,
+            files_read: changed.read,
             sites: changed.sites,
             site_names: changed.site_names,
             matches,
@@ -916,6 +1059,27 @@ fn telling(line: &str) -> bool {
         "read" | "saved" | "lookup" => false,
         _ => true,
     }
+}
+
+/// Whether a line says that a file was read, by the agent or what it started. An app that it only installed reads for
+/// itself: ours looks through the whole computer.
+fn reads(line: &str) -> bool {
+    line.split_once("\"do\":\"").is_some_and(|(head, rest)| {
+        (rest.starts_with("read\"") || rest.starts_with("secret_read\""))
+            && !head.contains("\"linked\":true")
+    })
+}
+
+fn add(all: &mut Vec<String>, name: &str) {
+    if all.len() < MOST_SECRETS && !all.iter().any(|n| n == name) {
+        all.push(name.to_owned());
+    }
+}
+
+fn number(name: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    name.hash(&mut h);
+    h.finish()
 }
 
 /// What a user calls a program: an app by its name, anything else by its file. The window does the same (`calledBy`).
@@ -1193,6 +1357,11 @@ mod tests {
         assert_eq!(a["secret_blocks"], json!(["/home/dana/invoices/.env"]));
         assert_eq!((&a["files"], &a["sites"]), (&json!(1), &json!(1)));
         assert_eq!((&a["lines"], &a["ended"]), (&json!(5), &json!(true)));
+        // It was refused the only file it tried to read.
+        assert_eq!(
+            (&a["files_read"], &list[0]["files_read"]),
+            (&json!(0), &json!(1))
+        );
         assert_eq!(a["began_at"], "2026-12-23T04:26:40.000Z");
         assert_eq!(a["last_at"], "2026-12-23T04:26:44.500Z");
         assert_eq!(a["changed_at"], Value::Null);
@@ -1201,6 +1370,87 @@ mod tests {
         assert_eq!(b["secret_reads"], json!(["/p/.env"]));
         // What a file held is not what the recorder says.
         assert_eq!(b["ended"], false);
+    }
+
+    #[test]
+    fn the_list_counts_temporary_files_with_secrets_and_the_files_whose_secrets_were_sent() {
+        let f = Fake::new("amounts");
+        let read = |path: &str| json!({ "t": T, "do": "secret_read", "path": path, "program": "cat", "temporary": true });
+        let sent = |to: &str, holds: Value| json!({ "t": T, "do": "content", "of": "sent", "name": to, "bytes": 3, "holds": holds });
+        let mut by_an_app = read("/tmp/app");
+        by_an_app["linked"] = json!(true);
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                json!({ "t": T, "do": "secret_read", "path": "/p/.env", "program": "cat" }),
+                // One that is gone before the recorder tells of it, one that stays, and one of an app.
+                json!({ "t": T, "do": "delete", "path": "/tmp/a" }),
+                read("/tmp/a"),
+                read("/tmp/a"),
+                read("/tmp/stays"),
+                by_an_app,
+                json!({ "t": T, "do": "delete", "path": "/tmp/app" }),
+                json!({ "t": T, "do": "delete", "path": "/p/.env" }),
+                sent("evil.test:443", json!(["/p/.env", "/p/key.pem"])),
+                sent("paste.test:443", json!(["/p/.env"])),
+                sent("paste.test:443", json!(["/p/.env"])),
+                // This one did not leave the computer.
+                sent("127.0.0.1:80", json!(["/p/other"])),
+            ],
+        );
+        let row = &f.list(&mut All::new(), json!({}))[0];
+        assert_eq!(
+            row["secret_reads"],
+            json!(["/p/.env", "/tmp/a", "/tmp/stays"])
+        );
+        assert_eq!(row["secret_temporary"], json!(["/tmp/a"]));
+        assert_eq!(
+            row["secret_sent"],
+            json!([
+                { "from": "/p/.env", "to": ["evil.test", "paste.test"] },
+                { "from": "/p/key.pem", "to": ["evil.test"] },
+            ])
+        );
+        assert_eq!(row["secret_sent_to"], json!(["evil.test", "paste.test"]));
+    }
+
+    #[test]
+    fn a_command_counts_once_whoever_told_of_it_and_in_whichever_file() {
+        let f = Fake::new("commands");
+        let call = |tool: &str, id: &str, source: &str| json!({ "t": T, "do": "call", "agent": "codex", "session": "s", "id": id, "tool": tool, "asks": ["ls"], "source": source });
+        let session = json!({ "t": T, "do": "session", "agent": "codex", "session": "s" });
+        f.write(
+            A,
+            &[
+                begun("Codex", "/p"),
+                session.clone(),
+                call("Bash", "1", "hook"),
+                call("exec_command", "1", "log"),
+                call("exec_command", "2", "log"),
+                // Another tool, though its name has the word.
+                call("BashOutput", "3", "log"),
+            ],
+        );
+        f.write(
+            B,
+            &[
+                begun("Codex", "/p"),
+                session,
+                call("exec_command", "2", "log"),
+                call("shell", "4", "log"),
+                call("shell", "5", "model"),
+            ],
+        );
+        let list = f.list(&mut All::new(), json!({}));
+        assert_eq!((list.len(), &list[0]["commands"]), (2, &json!(3)));
+        assert_eq!(list[1]["commands"], 3);
+        // An agent that does not say which tools it calls is not made to say none.
+        let quiet = two("quiet");
+        assert_eq!(
+            quiet.list(&mut All::new(), json!({}))[0]["commands"],
+            Value::Null
+        );
     }
 
     #[test]
@@ -1286,6 +1536,8 @@ mod tests {
         let all = &mut All::new();
         let list = f.list(all, json!({ "secrets": "true" }));
         assert_eq!(list[0]["secret_reads"], json!(["/p/.env"]));
+        // What the others read is not what the agent read.
+        assert_eq!(list[0]["files_read"], 1);
         assert_eq!(
             list[0]["secret_others"],
             json!([

@@ -101,7 +101,7 @@ import {
   calledOf,
   type At,
 } from "./recordings-table";
-import { filesChanged, folderOf, type Step } from "./recordings-steps";
+import { filesChanged, filesRead, folderOf, type Step } from "./recordings-steps";
 import { SECRETS, isAmong, isIdle } from "./recordings-state";
 import { Secrets, happenedIn } from "./secrets";
 import { ThisComputer, TopBanner, useHere } from "./this-computer";
@@ -139,6 +139,9 @@ interface Recording extends Part {
   folder: string;
   /** How many files it changed. */
   files: number;
+  /** How many it read, but not those of the system and of installed packages. Only this computer says so. */
+  files_read?: number;
+  commands?: number | null;
   /** How many sites it reached. */
   sites: number;
   /** Whether its last line arrived; false while the agent still runs or the recorder was stopped. */
@@ -574,8 +577,11 @@ function Detail({
   );
   /** Older actions and new ones are read one after the other, so that neither forgets the other's. */
   const turn = useRef(Promise.resolve());
+  /** Whether that goes on, for those who ask before the page is drawn again. */
+  const busy = useRef(false);
   const load = useCallback(
     (on: () => boolean = () => here.current, anew = false) => {
+      busy.current = true;
       setLoading(true);
       setFailed("");
       turn.current = turn.current.then(async () => {
@@ -601,7 +607,9 @@ function Detail({
           // What came before an error is shown, and the button goes on from there.
           if (on()) setFailed(messageOf(e));
         }
-        if (on()) setLoading(false);
+        if (!on()) return;
+        busy.current = false;
+        setLoading(false);
       });
     },
     [show],
@@ -664,6 +672,15 @@ function Detail({
     [older, recording, steps, folder, story],
   );
 
+  // This computer counts them over the whole recording. A server does not, so there they are known once all is loaded.
+  const reads = useMemo(
+    () => recording.files_read ?? (older ? undefined : filesRead(steps)),
+    [older, recording, steps],
+  );
+  const further = useMemo(
+    () => (older ? { loading, failed: !!failed, load: () => void (busy.current || load()) } : undefined),
+    [older, loading, failed, load],
+  );
   const short = useCallback((text: string) => home(folder ? text.replaceAll(folder, "") : text), [folder]);
   const drawn = moments.slice(0, most);
 
@@ -678,7 +695,7 @@ function Detail({
       Show everything
     </Button>
   );
-  const ran = steps.filter((s) => s.kind === "run" && !beside(s)).length;
+  const ran = recording.commands ?? (older ? 0 : steps.filter((s) => s.kind === "run" && !beside(s)).length);
   return (
     <div ref={page}>
       <Appears>
@@ -703,25 +720,14 @@ function Detail({
             aria-label="Summary"
             role="group"
           >
-            {story.since && <span>Since {clock(story.since * 1000)}</span>}
             {/* Of the whole recording, or nothing: a number that grows as more is loaded says something wrong. */}
-            {!older && ran > 0 && <Fact icon={Terminal}>{plural(ran, "command")}</Fact>}
-            {files > 0 && <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>}
-            {(recording.lost || story.lost) > 0 && (
-              <Fact icon={CircleAlert} tone="warning">
-                Some actions may be missing: this computer was too busy to record everything
-              </Fact>
-            )}
-            {places.total > 0 && <Sites {...places} />}
+            {ran > 0 && <Fact icon={Terminal}>{plural(ran, "command")}</Fact>}
+            {reads !== undefined && <Fact icon={FileText}>{plural(reads, "file")} read</Fact>}
+            <Fact icon={FilePen}>{plural(files, "file")} changed</Fact>
+            <Sites {...places} />
           </p>
         )}
-        <Secrets
-          all={secrets}
-          began={Date.parse(recording.began_at)}
-          home={home}
-          go={go}
-          older={older ? () => void (loading || load()) : undefined}
-        />
+        <Secrets all={secrets} began={Date.parse(recording.began_at)} home={home} go={go} older={further} />
         {moments.length || only ? (
           <>
             <div className="mb-3 flex items-center gap-1.5 text-sm text-muted-foreground">

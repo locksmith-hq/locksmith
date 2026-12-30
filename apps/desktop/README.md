@@ -84,13 +84,19 @@ signs in with its own file, such as `aws`, and the text beside such a zero says 
 (`recordings-table.tsx`) is the console's too, which adds the machine and the user and lists only recordings in which
 secrets were read or sent out. Here it has all of this computer. Whoever comes back from a recording finds the search,
 the filters and the page of the list as they left them.
+Its Secrets column has an icon and a number for each kind, and its tooltip (`recordings-tip.tsx`) lists the secrets, with
+the sites they were sent to: files with secrets the agent read, how many of them were
+temporary (a secret was copied into one, and it was deleted), files whose secrets were sent out, and what was blocked.
+What an app read that the agent installed is told apart and never in the number.
+Its Activity column counts the commands the agent called a tool for (`Called` in `recordings/local.rs`), not the programs
+that those started: one build starts thousands.
 
 **The timeline** has the newest on top, so a recording is read from its end back. "Load more" goes on to older actions, and
 "Load older recordings" under the table to older recordings. A conversation that was taken up again is one entry. `recordings-moments.ts` puts
 steps of one kind that follow each other together ("Edited 3 files"); a click opens them. A secret that was sent always
 stands alone. An opened recording starts with its secrets (`secrets.tsx`): first what was sent out and every secret that
 is still in its file, by its name and with a button to its finding, then one line for each kind of the rest: read, denied
-by the system, blocked by Locksmith. A copy of a secret that was read from a temporary file has its own line. The scan
+by the system, blocked by Locksmith. Opening one reads the recording back by itself until its commands are found, each shown with its parts on lines of their own (`shell.ts`). A copy of a secret that was read from a temporary file has its own line. The scan
 of the computer never sees such a file, so it is no finding. No secret value is shown: the recorder removes it before a
 line is written.
 The `recordings-*.ts` files know nothing of the app, so another page that shows recordings can use them.

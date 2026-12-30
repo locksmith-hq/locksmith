@@ -8,7 +8,10 @@ import { PagerBar } from "@locksmith-hq/ui/pager-bar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@locksmith-hq/ui/table";
 import {
   AppWindow,
+  Ban,
   CircleAlert,
+  CircleQuestionMark,
+  FileClock,
   FilePen,
   Globe,
   KeyRound,
@@ -21,13 +24,16 @@ import type { Conversation, Part } from "./recordings-conversations";
 import { plain } from "./recordings-model";
 import { home, nameOf } from "./recordings-moments";
 import { projectOf, timesOf, titleOf, type Did, type Match } from "./recordings-search";
-import { STATUS, activityOf, secretsOf, stateOf, type SecretBadge } from "./recordings-state";
+import { STATUS, activityOf, secretsOf, stateOf, type SecretAmount, type SecretLine } from "./recordings-state";
+import { Tip } from "./recordings-tip";
 
 /** What a row is made of. */
 export interface Listed extends Part {
   agent: string;
   /** The folder the agent was started in; empty when the recorder did not say. */
   folder: string;
+  /** What the agent called a tool for, over all runs. None when nobody said. */
+  commands?: number | null;
   files: number;
   sites: number;
   ended: boolean;
@@ -58,37 +64,87 @@ export const AgentIcon = ({ agent, size = 28 }: { agent: string; size?: number }
 export const StateBadge = ({ r, narrow }: { r: Parameters<typeof stateOf>[0]; narrow?: boolean }) => {
   const state = stateOf(r);
   const { variant, label } = STATUS[state];
+  // A column of badges that all say the same is noise, so only what is going on or went wrong has one.
+  if (narrow && variant !== "default" && variant !== "destructive")
+    return <span className={state === "complete" ? "text-(--info-text)" : "text-muted-foreground"}>{label}</span>;
   return (
-    <Badge variant={variant} busy={state === "recording"} title={label}>
+    <Badge
+      variant={variant}
+      busy={state === "recording"}
+      title={label}
+      // A calm blue: it is done, and nothing is wrong.
+      className={state === "complete" ? "bg-(--info-weak) text-(--info-text)" : undefined}
+    >
       {narrow && state === "stopped" ? "Interrupted" : label}
     </Badge>
   );
 };
 
-const MARK: Record<SecretBadge["kind"], LucideIcon> = {
-  sent: Send,
-  read: KeyRound,
-  denied: KeyRound,
-  blocked: ShieldCheck,
-  others: AppWindow,
-  unknown: KeyRound,
-};
-
-/** The worst thing that happened with secrets. The rest is a count, with all of it in the tooltip. */
-const SecretBadges = ({ r }: { r: Listed }) => {
+/** What came of the secrets: an icon and a number for each kind, which name the secrets when the user points at them. */
+const SecretAmounts = ({ r }: { r: Listed }) => {
   const all = secretsOf(r);
-  const [worst, ...rest] = all;
-  if (!worst) return null;
-  const Mark = MARK[worst.kind];
+  if (!all.length) return <span className="text-muted-foreground">None</span>;
   return (
-    <span className="flex items-center gap-1.5 whitespace-nowrap" title={all.map((x) => x.title).join("\n")}>
-      <Badge variant={worst.variant} className={worst.className}>
-        <Mark />
-        <span className="max-w-44 truncate">{worst.label}</span>
-      </Badge>
-      {rest.length > 0 && <span className="text-[13px] text-muted-foreground">+{rest.length} more</span>}
+    <span className="-mx-1.5 flex items-center gap-1 whitespace-nowrap">
+      {ORDER.flatMap((kind) => all.filter((x) => x.kind === kind)).map((x) => {
+        const { icon: Icon, text, weak } = LOOK[x.kind];
+        return (
+          <Tip
+            key={x.kind}
+            label={x.title}
+            header={
+              <span
+                className={`flex items-center gap-2.5 bg-linear-to-r to-transparent px-3 py-2.5 text-[13px] leading-5 font-semibold ${weak} ${x.lines.length ? "border-b" : ""}`}
+              >
+                <Icon className={`size-4.5 flex-none ${text}`} aria-hidden="true" />
+                {x.title}
+              </span>
+            }
+            lines={x.lines.map((line, i) => ({ key: `${i}`, body: <Line line={line} tone={text} /> }))}
+            className={`gap-1.5 font-medium tabular-nums transition-colors hover:bg-muted ${text}`}
+          >
+            <Icon className="size-4 flex-none" aria-hidden="true" />
+            {x.count === null ? "Unknown" : x.count.toLocaleString()}
+          </Tip>
+        );
+      })}
     </span>
   );
+};
+/** A secret, and below it, on a line that leads there, each site it went to. */
+const Line = ({ line, tone }: { line: SecretLine; tone: string }) => (
+  <span className="block text-[13px] leading-5">
+    <span className="flex items-baseline gap-2.5">
+      <span className={`size-1.5 flex-none -translate-y-0.5 rounded-full bg-current ${tone}`} aria-hidden="true" />
+      <span className="font-medium">{line.name}</span>
+      {line.folder && (
+        <span className="ml-auto pl-4 text-right text-xs leading-5 text-muted-foreground">{line.folder}</span>
+      )}
+    </span>
+    {line.note && <span className="block pl-4 text-xs leading-5 text-muted-foreground">{line.note}</span>}
+    {line.to?.map((site, i) => (
+      <span key={site} className={`relative flex items-center gap-1.5 pt-1 pl-5 ${tone}`}>
+        <span
+          className={`absolute left-[2.5px] w-3 rounded-bl-md border-b border-l border-current opacity-50 ${i ? "-top-3 h-6.5" : "-top-1.5 h-5"}`}
+          aria-hidden="true"
+        />
+        <Globe className="size-3.5 flex-none" aria-hidden="true" />
+        {site}
+      </span>
+    ))}
+  </span>
+);
+const ORDER = ["read", "temporary", "sent", "blocked", "denied", "others", "unknown"] as const;
+const GREY = { text: "text-muted-foreground", weak: "from-muted" };
+/** Only what left the computer is red. What was blocked is good news, in the green of a running recording. */
+const LOOK: Record<SecretAmount["kind"], { icon: LucideIcon; text: string; weak: string }> = {
+  read: { icon: KeyRound, text: "text-(--warning-text)", weak: "from-(--warning-chip)" },
+  temporary: { icon: FileClock, ...GREY },
+  sent: { icon: Send, text: "text-destructive", weak: "from-(--destructive-weak)" },
+  blocked: { icon: ShieldCheck, text: "text-(--brand-text)", weak: "from-(--brand-weak)" },
+  denied: { icon: Ban, ...GREY },
+  others: { icon: AppWindow, ...GREY },
+  unknown: { icon: CircleQuestionMark, ...GREY },
 };
 
 const FOUND: Record<Did, LucideIcon> = {
@@ -257,10 +313,17 @@ export function RecordingsTable<R extends Listed>(p: RecordingsTableProps<R>) {
                   {(sure || ["complete", "changed", "stopped"].includes(state)) && <StateBadge r={r} narrow />}
                 </TableCell>
                 <TableCell>
-                  <SecretBadges r={r} />
+                  <SecretAmounts r={r} />
                 </TableCell>
                 <TableCell className={`text-muted-foreground ${room.activity}`} title={activityOf(r)}>
-                  <span className="whitespace-nowrap">{activityOf(r, true)}</span>
+                  <span className="block whitespace-nowrap">
+                    {activityOf(r.commands ? { commands: r.commands, files: 0, sites: 0 } : r, true)}
+                  </span>
+                  {!!r.commands && r.files + r.sites > 0 && (
+                    <span className="block text-[13px] whitespace-nowrap">
+                      {activityOf({ files: r.files, sites: r.sites }, true)}
+                    </span>
+                  )}
                 </TableCell>
               </TableRow>
             );

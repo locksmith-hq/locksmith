@@ -47,6 +47,8 @@ const complete = {
   secret_tries: [] as string[],
   secret_blocks: [] as string[],
   secret_sent_to: [] as string[],
+  secret_temporary: undefined as string[] | undefined,
+  secret_sent: undefined as { from: string; to: string[] }[] | undefined,
   computer_id: "rcc_1",
   conversation: null as { body: string; count: number } | null,
   began_at: "2026-12-26T10:00:00Z",
@@ -230,6 +232,11 @@ const cell = (row: HTMLElement, column: string) => {
   const at = [...row.closest("table")!.querySelectorAll("th")].findIndex((h) => h.textContent === column);
   return row.children[at] as HTMLElement;
 };
+/** What the icons with a number stand for. */
+const amounts = (row: HTMLElement) =>
+  within(cell(row, "Secrets"))
+    .queryAllByRole("button")
+    .map((b) => b.getAttribute("aria-label"));
 const openRow = async (i: number) => userEvent.click((await cards())[i]!.querySelector("button")!);
 const back = () => userEvent.click(screen.getByRole("button", { name: "Recordings" }));
 /** The page of the first recording of the list. */
@@ -309,7 +316,7 @@ test("a conversation that was taken up again is one entry, with all its runs", a
   expect(items).toHaveLength(2);
   // Both runs, and not the day between them.
   expect(cell(items[0]!, "Duration")).toHaveTextContent("35m");
-  expect(items[0]).toHaveTextContent("Read .env");
+  expect(amounts(items[0]!)).toEqual(["1 secret read by the agent"]);
   await openRow(1);
   await screen.findByRole("list", { name: "What the agent did" });
   await back();
@@ -600,7 +607,7 @@ test("a very long recording opens at its newest actions, and loads older ones at
   bodies = { rec_p: [step(1, "one"), step(2, "two"), step(3, "three", long)] };
   await show();
   const newest = await screen.findByRole("button", { name: "Ran three" });
-  expect(screen.getByRole("group", { name: "Summary" })).toHaveTextContent(/^Since/);
+  expect(screen.getByRole("group", { name: "Summary" })).not.toHaveTextContent("Since");
   expect(screen.getByText("Older actions are not loaded yet.")).toBeInTheDocument();
   const more = screen.getByRole("button", { name: "Load more" });
   expect(newest.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -611,7 +618,6 @@ test("a very long recording opens at its newest actions, and loads older ones at
   const steps = [...screen.getByRole("list", { name: "Ran 3 commands" }).children];
   expect(steps.map((s) => s.querySelector("code")!.textContent)).toEqual(["three", "two", "one"]);
   expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
-  expect(screen.getByRole("group", { name: "Summary" })).not.toHaveTextContent("Since");
 });
 
 test("what an agent does shows by itself in what is open", async () => {
@@ -946,8 +952,8 @@ test("a recording in which an agent read secrets says so in the list, on top and
   };
   render(<Window />);
   const items = await cards();
-  expect(items[0]).toHaveTextContent("Read .env");
-  expect(items[1]).toHaveTextContent("Denied shadow");
+  expect(amounts(items[0]!)).toEqual(["1 secret read by the agent", "1 secret denied by the system"]);
+  expect(amounts(items[1]!)).toEqual(["1 secret denied by the system"]);
   await openRow(0);
   const secrets = await screen.findByRole("region", { name: "Secrets" });
   expect(secrets).toHaveTextContent("1 secret read.env1 secret denied by systemshadow");
@@ -964,6 +970,48 @@ test("a recording in which an agent read secrets says so in the list, on top and
   );
 });
 
+test("the list tells the amounts of secrets, over all runs of a conversation", async () => {
+  const talk = { conversation: { body: "c", count: 1 }, computer_id: "rcc_1" };
+  recordings = [
+    {
+      ...complete,
+      ...talk,
+      id: "rec_b",
+      secret_reads: ["/p/.env", "/tmp/a"],
+      secret_temporary: ["/tmp/a"],
+      secret_blocks: ["/p/key.pem"],
+      secret_sent: [{ from: "/p/.env", to: ["paste.example"] }],
+      secret_sent_to: ["paste.example"],
+    },
+    {
+      ...complete,
+      ...talk,
+      id: "rec_a",
+      secret_reads: ["/p/.env", "/tmp/b"],
+      secret_temporary: ["/tmp/b"],
+      secret_sent: [{ from: "/p/.env", to: ["paste.example", "a.test"] }],
+      secret_sent_to: ["paste.example", "a.test"],
+    },
+    { ...complete, id: "rec_c" },
+  ];
+  render(<Window />);
+  const items = await cards();
+  const secrets = items.map((r) => cell(r, "Secrets").textContent);
+  expect(secrets.sort()).toEqual(["3211", "None"]);
+  const row = items.find((r) => cell(r, "Secrets").textContent !== "None")!;
+  expect(amounts(row)).toEqual([
+    "3 secrets read by the agent",
+    "2 temporary files with secrets, deleted since",
+    "1 secret sent out",
+    "1 secret blocked by Locksmith",
+  ]);
+  // The tooltip has a header and names each secret and where it went. Pressing the number does not open the recording.
+  await userEvent.click(within(row).getByRole("button", { name: "1 secret sent out" }));
+  const tip = await screen.findByRole("tooltip");
+  expect(tip).toHaveTextContent(/^1 secret sent out\.env\/ppaste\.examplea\.test$/);
+  expect(screen.getByRole("table", { name: "Recordings" })).toBeInTheDocument();
+});
+
 test("what Locksmith blocked shows in the list and the timeline, and is nothing to look at", async () => {
   recordings = [{ ...complete, id: "rec_b", secret_blocks: ["/home/dana/invoices/.env"] }];
   const s = 1e9;
@@ -976,7 +1024,7 @@ test("what Locksmith blocked shows in the list and the timeline, and is nothing 
     ],
   };
   render(<Window />);
-  expect((await cards())[0]).toHaveTextContent("Blocked .env");
+  expect(amounts((await cards())[0]!)).toEqual(["1 secret blocked by Locksmith"]);
   await openRow(0);
   const timeline = await screen.findByRole("list", { name: "What the agent did" });
   expect(timeline).toHaveTextContent("Blocked from reading .env");
@@ -1232,8 +1280,7 @@ test("what an app read that the agent installed has a line of its own, and files
   };
   render(<Window />);
   const row = (await cards())[0]!;
-  expect(row).toHaveTextContent("Read .env+1 more");
-  expect(within(row).getByTitle(/2 read by Shop, which the agent installed/)).toBeInTheDocument();
+  expect(amounts(row)).toEqual(["1 secret read by the agent", "2 secrets used by programs the agent installed"]);
   await openRow(0);
   const box = await screen.findByRole("region", { name: "Secrets" });
   const kinds = within(box).getAllByRole("button");
@@ -1292,7 +1339,7 @@ const listed = [
   { t: 100e9, pid: 5, do: "connect", to: "127.0.0.1:3199", proto: "tcp" },
 ];
 test("while older actions are not loaded, the figures are those of the whole recording", async () => {
-  recordings = [Object.assign({ ...complete, files: 87, sites: 4 }, { lost: 12 })];
+  recordings = [Object.assign({ ...complete, files: 87, files_read: 1204, sites: 4 }, { lost: 12 })];
   // The older page cannot be read now.
   bodies = { rec_1: [jsonl([JSON.parse(begin)]), jsonl(listed)] };
   pageFails = true;
@@ -1300,8 +1347,20 @@ test("while older actions are not loaded, the figures are those of the whole rec
   const summary = await screen.findByRole("group", { name: "Summary" });
   expect(summary).toHaveTextContent("87 files changed");
   expect(summary).toHaveTextContent("4 sites reached");
-  expect(summary).toHaveTextContent("Some actions may be missing");
+  expect(summary).toHaveTextContent("1,204 files read");
+  // Nobody can do anything about those.
+  expect(summary).not.toHaveTextContent(/missing/);
   expect(summary).not.toHaveTextContent("command");
+});
+
+test("the commands of the whole recording are told in the list and on its page", async () => {
+  recordings = [Object.assign({ ...complete, files: 87, sites: 4 }, { commands: 1204 })];
+  bodies = { rec_1: [jsonl([JSON.parse(begin)]), jsonl(listed)] };
+  pageFails = true;
+  render(<Window />);
+  expect(cell((await cards())[0]!, "Activity")).toHaveTextContent(/^1,204 commands87 files, 4 sites$/);
+  await openRow(0);
+  expect(await screen.findByRole("group", { name: "Summary" })).toHaveTextContent("1,204 commands");
 });
 
 test("this computer is not among the sites that were reached", async () => {
@@ -1311,7 +1370,7 @@ test("this computer is not among the sites that were reached", async () => {
   const whole = await screen.findByRole("group", { name: "Summary" });
   expect(whole).toHaveTextContent("1 command");
   expect(whole).toHaveTextContent("1 file changed");
-  expect(whole).not.toHaveTextContent("reached");
+  expect(whole).toHaveTextContent("0 sites reached");
 });
 
 test("a call that is told again where a long recording goes on is one step", async () => {
@@ -1382,13 +1441,26 @@ test("a recording that went on in a new file is one, and a folder that waits for
   expect(items[0]).not.toHaveTextContent("spare");
 });
 
-test("that some of it may be missing is said on top", async () => {
-  recordings = [{ ...complete, id: "rec_g" }];
-  bodies = { rec_g: [`${step(1, "one")}\n` + jsonl([{ t: 2e9, pid: 1, do: "gap", lost: 1200 }])] };
+test("a recording that only the server has tells the files it read once all of it is loaded", async () => {
+  const opened = (t: number, path: string) => ({ t: t * 1e9, pid: 3, do: "read", path });
+  const some = [
+    { t: 1e9, pid: 1, do: "start", child: 3 },
+    { t: 1e9, pid: 3, do: "args", args: ["make"] },
+    opened(2, "/p/a.ts"),
+    opened(2, "/p/a.ts"),
+    opened(2, "/p/b.ts"),
+    opened(2, "/usr/lib/c.so"),
+    opened(2, "/p/.git/HEAD"),
+  ];
+  recordings = [complete];
+  bodies = { rec_1: [jsonl([JSON.parse(begin)]), jsonl(some)] };
+  pageFails = true;
   await show();
-  expect(await screen.findByRole("group", { name: "Summary" })).toHaveTextContent(
-    "Some actions may be missing: this computer was too busy to record everything",
-  );
+  const summary = await screen.findByRole("group", { name: "Summary" });
+  expect(summary).not.toHaveTextContent("read");
+  pageFails = false;
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(summary).toHaveTextContent("2 files read"));
 });
 
 test("a key that the list does not have leads to the list", async () => {
@@ -1453,26 +1525,57 @@ test("a recording without secrets has no such section", async () => {
   expect(screen.queryByRole("region", { name: "Secrets" })).not.toBeInTheDocument();
 });
 
-test("what happened to a secret further back is loaded from its line", async () => {
+const blocked = (t: number, path: string) => ({ t, pid: 1, do: "secret_read", path, refused: true, by: "Locksmith" });
+const started = { t: 1, pid: 1, do: "recording", agent: "Codex", platform: "linux", version: "0" };
+
+test("opening a secret loads what happened to it, however far back it is", async () => {
   recordings = [{ ...complete, id: "rec_b", secret_blocks: ["/p/.env"] }];
   bodies = {
     rec_b: [
-      jsonl([
-        { t: 1, pid: 1, do: "recording", agent: "Codex", platform: "linux", version: "0" },
-        { t: 1e9, pid: 1, do: "secret_read", path: "/p/.env", refused: true, by: "Locksmith" },
-      ]),
+      jsonl([started, blocked(1e9, "/p/.env")]),
       step(2, "two", long),
+      step(3, "three", long),
+      step(4, "four", long),
     ],
   };
   await show();
   const box = await screen.findByRole("region", { name: "Secrets" });
+  // Nothing more is read until the user opens it.
+  await screen.findByRole("button", { name: "Load more" });
   await userEvent.click(within(box).getByRole("button", { name: /^1 secret blocked/ }));
-  expect(box).toHaveTextContent("It happened further back, which is not loaded yet.");
-  await userEvent.click(within(box).getByRole("button", { name: "Load older actions" }));
   expect(await within(box).findAllByText("The agent itself")).toHaveLength(1);
-  // The time is beside the command, never on the line: only what is loaded has one.
-  expect(within(box).getByRole("button", { name: /^\.env/ })).not.toHaveTextContent(/\d:\d\d/);
+  expect(within(box).queryByText("Loading details…")).not.toBeInTheDocument();
+  // The only one is not named again on a line of its own, but where it is is told.
+  expect(within(box).queryByRole("button", { name: /^\.env/ })).not.toBeInTheDocument();
+  expect(box).toHaveTextContent("/p/.env");
   expect(within(box).getByRole("list", { name: "Commands" })).toHaveTextContent(/\d:\d\d:\d\d/);
+});
+
+test("a read that failed before a secret was opened does not keep its details away", async () => {
+  recordings = [{ ...complete, id: "rec_b", secret_blocks: ["/p/.env"] }];
+  bodies = { rec_b: [jsonl([started, blocked(1e9, "/p/.env")]), step(2, "two", long)] };
+  await show();
+  const box = await screen.findByRole("region", { name: "Secrets" });
+  pageFails = true;
+  await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+  expect(await screen.findByText("the server is busy")).toBeInTheDocument();
+  pageFails = false;
+  await userEvent.click(within(box).getByRole("button", { name: /^1 secret blocked/ }));
+  expect(await within(box).findByText("The agent itself")).toBeInTheDocument();
+});
+
+test("a secret whose details cannot be loaded says so, and one the recording does not tell of ends", async () => {
+  recordings = [{ ...complete, id: "rec_b", secret_blocks: ["/p/.env"] }];
+  bodies = { rec_b: [jsonl([started]), step(2, "two", long), step(3, "three", long)] };
+  await show();
+  const box = await screen.findByRole("region", { name: "Secrets" });
+  await screen.findByRole("button", { name: "Load more" });
+  pageFails = true;
+  await userEvent.click(within(box).getByRole("button", { name: /^1 secret blocked/ }));
+  expect(await within(box).findByText("The details could not be loaded.")).toBeInTheDocument();
+  pageFails = false;
+  await userEvent.click(within(box).getByRole("button", { name: "Try again" }));
+  expect(await within(box).findByText("The recording does not say which command it was.")).toBeInTheDocument();
 });
 
 test("the Secrets filter shows only the recordings in which something was blocked", async () => {
@@ -1486,7 +1589,7 @@ test("the Secrets filter shows only the recordings in which something was blocke
   await userEvent.click(screen.getByRole("button", { name: /^Filter/ }));
   await userEvent.click(await screen.findByRole("radio", { name: "Blocked" }));
   await waitFor(() => expect(screen.getByText("1 recording matches")).toBeInTheDocument());
-  expect((await cards())[0]).toHaveTextContent("Blocked key.pem");
+  expect(amounts((await cards())[0]!)).toEqual(["1 secret blocked by Locksmith"]);
   expect(looked.at(-1)).toMatchObject({ secrets: "true" });
 });
 
@@ -1668,7 +1771,7 @@ test("the sites reached are named in a tooltip, with the keyboard too", async ()
   act(() => sites.focus());
   const tip = await screen.findByRole("tooltip");
   expect(tip).toHaveTextContent(/b\.testa\.test/);
-  const list = document.querySelector("[data-slot=tooltip-content] > span")!;
+  const list = document.querySelector("[data-slot=tooltip-content] [data-list]")!;
   const scrollBy = vi.fn();
   list.scrollBy = scrollBy;
   await userEvent.keyboard("{ArrowDown}{ArrowUp}x");

@@ -1,10 +1,24 @@
 // What happened with secrets in a recording, above everything else. First what the user has to do something about, one row
 // for each secret by its name: what was sent out, and what is still in its file. The rest is one line for each kind, the
 // worst first, which opens. The recording says only how a file was then, so each also says how it is now.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@locksmith-hq/ui/button";
+import { ClampedText } from "@locksmith-hq/ui/clamped-text";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@locksmith-hq/ui/collapsible";
-import { AppWindow, ChevronDown, ChevronRight, KeyRound, Send, ShieldCheck, type LucideIcon } from "lucide-react";
+import { CopyButton } from "@locksmith-hq/ui/copy-button";
+import { Spinner } from "@locksmith-hq/ui/spinner";
+import {
+  AppWindow,
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  KeyRound,
+  Send,
+  ShieldCheck,
+  Terminal,
+  type LucideIcon,
+} from "lucide-react";
 import { call, on } from "../../lib/bridge";
 import { clock } from "../../lib/clock";
 import { useRead } from "../../lib/read";
@@ -16,6 +30,7 @@ import { names, plural } from "./recordings-moments";
 import { otherOf, type Deed } from "./recordings-model";
 import { SECRETS, nameOf, type Others, type Secret } from "./recordings-state";
 import { host, type Step } from "./recordings-steps";
+import { inLines } from "./shell";
 
 /** How a file is now, as `findings|states` says it (`src-tauri/src/findings/blocks.rs`). */
 type Now = "exposed" | "moved" | "removed" | "clean" | "missing" | "not_scanned";
@@ -126,12 +141,19 @@ const isFile = (what: string) => what.startsWith("/");
 const FIX = 3;
 const ROWS = 5;
 const TRIES = 3;
+/** Lines of a long command before a button. */
+const LINES = 5;
 type Known = { h: Happened; now?: Now; pages: number[] };
 interface Shared {
   home: (path: string) => string;
   go: (page: string) => void;
-  /** Loads more of the recording, when there is more. */
-  older?: () => void;
+  /** The part of the recording that is not loaded, when there is one. */
+  older?: Older;
+}
+interface Older {
+  loading: boolean;
+  failed: boolean;
+  load: () => void;
 }
 /** How many folders tell one file from another of the same name. */
 const FOLDERS = 3;
@@ -342,7 +364,7 @@ function SecretRow({
                   ))}
                 </ul>
               )}
-              <Commands did={did} home={home} older={older} />
+              <Told did={did} home={home} older={older} />
             </div>
           </Unfolds>
         </CollapsibleContent>
@@ -447,53 +469,100 @@ function Exposed({ exposed, all, home, go, older }: { exposed: Known[]; all: Hap
   );
 }
 
-/** What did it, or tried, the newest first. */
-function Commands({ did, home, older }: { did: Happened[] } & Omit<Shared, "go">) {
+/** What is known of one line that was opened: where the file is, and below it what did it or tried, the newest first. */
+function Told({
+  did,
+  home,
+  older,
+  path,
+  is,
+}: {
+  did: Happened[];
+  /** Where the file is, when the line above does not say all of it. */
+  path?: string;
+  /** How the file is now, when the line above does not say it. */
+  is?: string | false;
+} & Omit<Shared, "go">) {
   const [every, setEvery] = useState(false);
   const tries = did.flatMap((h) => h.tries.map((t) => ({ ...t, h }))).sort((x, y) => y.at - x.at);
-  if (!tries.length)
-    return (
-      <div className="grid justify-items-start gap-2 text-xs text-muted-foreground">
-        <p className="m-0">
-          {older
-            ? "It happened further back, which is not loaded yet."
-            : "The recording does not say which command it was."}
-        </p>
-        {older && (
-          <Button type="button" variant="outline" size="sm" onClick={older}>
-            Load older actions
+  // Only an opened line draws this, so opening it reads back until it is found, or until nothing is left.
+  const none = !tries.length;
+  // A read that failed before this was opened says nothing about the next one.
+  const tried = useRef(false);
+  useEffect(() => {
+    if (!none || !older || older.loading || (older.failed && tried.current)) return;
+    tried.current = true;
+    older.load();
+  }, [none, older]);
+  const shown = path && home(path);
+  const name = shown ? nameOf(shown) : "";
+  return (
+    <div className="divide-y divide-border overflow-hidden rounded-lg border border-border text-xs text-muted-foreground">
+      {path && shown && (
+        <div className="flex min-w-0 items-start gap-3 bg-muted px-3 py-2.5">
+          <FileText className="mt-0.5 size-4 flex-none" aria-hidden="true" />
+          <span className="min-w-0 flex-1 font-mono leading-5 wrap-anywhere">
+            {shown.slice(0, shown.length - name.length)}
+            <span className="text-foreground">{name}</span>
+          </span>
+          {is && <span className="flex-none leading-5">{is}</span>}
+          <CopyButton value={path} label="path" />
+        </div>
+      )}
+      {none ? (
+        <NoneYet older={older} />
+      ) : (
+        <ul className="m-0 list-none divide-y divide-border p-0" aria-label="Commands">
+          {tries.slice(0, every ? undefined : TRIES).map((t, i) => {
+            const Icon = t.command ? Terminal : t.h.by ? AppWindow : Bot;
+            return (
+              <li key={`${i} ${t.at}`} className="flex min-w-0 items-start gap-3 px-3 py-2.5">
+                <Icon className="mt-0.5 size-4 flex-none" aria-hidden="true" />
+                {t.command ? (
+                  <ClampedText lines={LINES} className="min-w-0 flex-1 text-foreground">
+                    <code className="font-mono text-xs leading-5 whitespace-pre-wrap">{inLines(home(t.command))}</code>
+                  </ClampedText>
+                ) : (
+                  <span className="min-w-0 flex-1 leading-5 text-foreground">{t.h.by ?? "The agent itself"}</span>
+                )}
+                {did.length > 1 && <span className="flex-none leading-5">{SECRETS[t.h.kind]}</span>}
+                {t.times > 1 && <span className="flex-none leading-5">{t.times} times</span>}
+                <time className="flex-none font-mono leading-5" dateTime={new Date(t.at).toISOString()}>
+                  {clock(t.at)}
+                </time>
+                {t.command && <CopyButton value={t.command} label="command" />}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {tries.length > TRIES && !every && (
+        <div className="px-3 py-2">
+          <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setEvery(true)}>
+            Show {plural(tries.length - TRIES, "more command")}
           </Button>
-        )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** While what did it is not found, and when it never will be. */
+function NoneYet({ older }: Pick<Shared, "older">) {
+  if (older?.failed)
+    return (
+      <div className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+        <p className="m-0">The details could not be loaded.</p>
+        <Button type="button" variant="outline" size="sm" onClick={older.load}>
+          Try again
+        </Button>
       </div>
     );
   return (
-    <div className="grid grid-cols-1 gap-1.5 text-xs leading-5 text-muted-foreground">
-      <ul className="m-0 grid list-none grid-cols-1 gap-1.5 p-0" aria-label="Commands">
-        {tries.slice(0, every ? undefined : TRIES).map((t, i) => (
-          <li key={`${i} ${t.at}`} className="flex min-w-0 items-baseline gap-4">
-            <span className="flex min-w-0 flex-1">
-              {t.command ? <Cut className="truncate font-mono">{home(t.command)}</Cut> : (t.h.by ?? "The agent itself")}
-            </span>
-            {did.length > 1 && <span className="flex-none">{SECRETS[t.h.kind]}</span>}
-            {t.times > 1 && <span className="flex-none">{t.times} times</span>}
-            <time className="flex-none tabular-nums" dateTime={new Date(t.at).toISOString()}>
-              {clock(t.at)}
-            </time>
-          </li>
-        ))}
-      </ul>
-      {tries.length > TRIES && !every && (
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="h-auto justify-self-start p-0 text-xs"
-          onClick={() => setEvery(true)}
-        >
-          Show {plural(tries.length - TRIES, "more command")}
-        </Button>
-      )}
-    </div>
+    <p className="m-0 flex items-center gap-3 px-3 py-2.5" role={older && "status"}>
+      {older && <Spinner className="size-4" aria-hidden="true" />}
+      {older ? "Loading details…" : "The recording does not say which command it was."}
+    </p>
   );
 }
 
@@ -516,6 +585,7 @@ function Kind({
 } & Shared) {
   const [open, setOpen] = useState(false);
   const [most, setMost] = useState(false);
+  const only = rows.length === 1 ? rows[0] : undefined;
   const Icon = by ? AppWindow : MARK[kind];
   const list = `${temporary ? "Temporary files: " : ""}${SECRETS[kind]}${by ? ` by ${by}` : ""}`;
   const tone = others ? "text-muted-foreground" : by ? "text-(--warning-text)" : TONE[kind];
@@ -551,9 +621,21 @@ function Kind({
       <CollapsibleContent forceMount>
         <Unfolds open={open}>
           <ul className="m-0 mb-3 grid list-none grid-cols-1 p-0 pl-[1.125rem]" aria-label={list}>
-            {some.map(({ h, now, pages }) => (
-              <Row key={h.what} h={h} now={now} pages={pages} alone={rows.length === 1} {...shared} />
-            ))}
+            {/* The line above names the only one already. */}
+            {only ? (
+              <li className="grid grid-cols-1 gap-2 px-2 pt-1">
+                <Told
+                  did={[only.h]}
+                  path={isFile(only.h.what) ? only.h.what : undefined}
+                  is={nowOf(only.h, only.now)}
+                  home={shared.home}
+                  older={shared.older}
+                />
+                <ToFinding pages={only.pages} go={shared.go} />
+              </li>
+            ) : (
+              some.map((k) => <Row key={k.h.what} {...k} {...shared} />)
+            )}
             {(some.length < rows.length || most) && (
               <li className="px-2 py-1">
                 <Button
@@ -575,13 +657,12 @@ function Kind({
   );
 }
 
-/** One file and what was done with it. The only one of its kind is open with it. When it happened is inside, beside each
- * command: it is known only for what is loaded, so some lines would have a time and others none. */
-function Row({ h, now, pages, alone, home, go, older }: Known & { alone: boolean } & Shared) {
-  const [open, setOpen] = useState(alone);
+/** One file and what was done with it. When it happened is inside, beside each command: it is known only for what is
+ * loaded, so some lines would have a time and others none. */
+function Row({ h, now, pages, home, go, older }: Known & Shared) {
+  const [open, setOpen] = useState(false);
   const file = isFile(h.what);
-  const path = file ? home(h.what) : "";
-  const folder = file ? folderOf(path) : "";
+  const folder = file ? folderOf(home(h.what)) : "";
   const times = h.tries.reduce((n, t) => n + t.times, 0);
   const is = nowOf(h, now);
   return (
@@ -605,20 +686,9 @@ function Row({ h, now, pages, alone, home, go, older }: Known & { alone: boolean
         <CollapsibleContent forceMount>
           <Unfolds open={open}>
             <div className="grid grid-cols-1 gap-2 px-2 pt-1 pb-3">
-              {/* The line above has only the end of it. */}
-              {folder.startsWith("…") && <p className="m-0 text-xs wrap-anywhere text-muted-foreground">{path}</p>}
-              <Commands did={[h]} home={home} older={older} />
-              {pages.length > 0 && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="justify-self-start"
-                  onClick={() => go(pages.length === 1 ? `findings/${pages[0]}` : "findings")}
-                >
-                  {pages.length === 1 ? "Open finding" : "Open findings"}
-                </Button>
-              )}
+              {/* The line above can have only the end of it. */}
+              <Told did={[h]} home={home} older={older} path={folder.startsWith("…") ? h.what : undefined} />
+              <ToFinding pages={pages} go={go} />
             </div>
           </Unfolds>
         </CollapsibleContent>
@@ -626,3 +696,16 @@ function Row({ h, now, pages, alone, home, go, older }: Known & { alone: boolean
     </Collapsible>
   );
 }
+
+const ToFinding = ({ pages, go }: Pick<Known, "pages"> & Pick<Shared, "go">) =>
+  pages.length > 0 && (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="justify-self-start"
+      onClick={() => go(pages.length === 1 ? `findings/${pages[0]}` : "findings")}
+    >
+      {pages.length === 1 ? "Open finding" : "Open findings"}
+    </Button>
+  );

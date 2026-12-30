@@ -4,6 +4,8 @@
 use crate::clean::{Cleaner, GONE, each_text, wipe};
 use crate::model;
 use crate::names::here;
+pub use crate::names::routine;
+pub(crate) use crate::names::telling;
 use crate::row::Act;
 use crate::secret::{is_temporary, its_own};
 use aho_corasick::AhoCorasick;
@@ -202,80 +204,6 @@ fn only_public(path: &str, text: &str) -> bool {
     [".pem", ".crt", ".cer"].iter().any(|e| path.ends_with(e))
         && (text.contains("-----BEGIN CERTIFICATE") || text.contains("-----BEGIN PUBLIC KEY"))
         && !text.contains("PRIVATE KEY")
-}
-
-/// A library about tokens is none: package managers keep whole ones in their cache.
-fn is_code(name: &str) -> bool {
-    [
-        ".py", ".pyc", ".pyi", ".js", ".mjs", ".cjs", ".ts", ".map", ".rs", ".go", ".rb", ".so",
-    ]
-    .iter()
-    .any(|e| name.ends_with(e))
-}
-
-/// Secrets in the folders of the system: a program can hide its environment and passwords nowhere better than there.
-pub(crate) fn telling(path: &str) -> bool {
-    let low = path.replace('\\', "/").to_ascii_lowercase();
-    low.starts_with("/etc/ssl/private/")
-        || low.contains("/.cache/")
-            && low.rsplit('/').next().is_some_and(|n| {
-                (n.starts_with("token") || n.starts_with("credentials")) && !is_code(n)
-            })
-        || low.starts_with("/proc/") && low.ends_with("/environ")
-        || low.starts_with("/run/secrets/")
-        || low.contains("/keychains/")
-}
-
-/// Files that belong to the system or to installed packages: every program reads hundreds of them, and none is about
-/// what the agent does.
-pub fn routine(path: &str) -> bool {
-    let p = path.replace('\\', "/");
-    let low = p.to_ascii_lowercase();
-    const SYSTEM: &[&str] = &[
-        "/usr/",
-        "/lib/",
-        "/lib64/",
-        "/bin/",
-        "/sbin/",
-        "/proc/",
-        "/sys/",
-        "/dev/",
-        "/run/",
-        "/nix/store/",
-        "/snap/",
-        "/system/",
-        "/library/",
-        "/opt/homebrew/",
-        "/private/var/db/",
-        "/etc/ld.so",
-        "/etc/ssl/",
-        "/etc/alternatives/",
-        "/etc/nsswitch.conf",
-        "/etc/host.conf",
-        "/etc/gai.conf",
-        "/etc/locale",
-        "/etc/localtime",
-        "c:/windows/",
-        "c:/program files/",
-        "c:/program files (x86)/",
-    ];
-    const ANYWHERE: &[&str] = &[
-        "/node_modules/",
-        "/site-packages/",
-        "/dist-packages/",
-        "/__pycache__/",
-        "/.cache/",
-        "/.npm/",
-        "/.cargo/registry/",
-        "/.rustup/",
-        "/library/caches/",
-        "/.git/objects/",
-        "/appdata/local/microsoft/",
-        "/.nvm/versions/",
-        "/.pyenv/versions/",
-    ];
-    !telling(path)
-        && (SYSTEM.iter().any(|s| low.starts_with(s)) || ANYWHERE.iter().any(|s| low.contains(s)))
 }
 
 /// What Windows' own tools often write: two bytes for each letter, with a mark in front.

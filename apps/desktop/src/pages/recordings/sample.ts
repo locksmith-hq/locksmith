@@ -15,7 +15,9 @@ const base = {
   secret_tries: [],
   secret_blocks: [],
   secret_sent_to: [],
+  commands: 26,
   files: 3,
+  files_read: 48,
   sites: 1,
   account: "",
   user_email: null,
@@ -43,7 +45,12 @@ const rows = Array.from({ length: 25 }, (_, i) => {
     ended: i < 24,
     ...(i === 24 && {
       working: true,
-      secret_reads: ["/home/dana/code/acme-api/.env.local", "/home/dana/code/acme-api/.env", "/tmp/tmp.k3Jx81"],
+      secret_reads: [
+        "/home/dana/code/acme-api/.env.local",
+        "/home/dana/code/acme-api/.env",
+        "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs",
+      ],
+      secret_temporary: ["/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs"],
       secret_others: [
         {
           by: "Shop",
@@ -69,6 +76,18 @@ for (const i of [1, 2, 3])
     began_at: iso(i * 60),
     last_at: iso(i * 60 - 0.05),
   });
+// What the list says of secrets.
+Object.assign(rows[22]!, {
+  secret_reads: Array.from({ length: 7 }, (_, i) => `/home/dana/code/app-${i}/.env`),
+  secret_blocks: ["/home/dana/.aws/credentials", "/home/dana/.ssh/id_ed25519"],
+  secret_sent: [
+    { from: "/home/dana/code/app-1/.env", to: ["paste.example"] },
+    { from: "/home/dana/code/app-2/.env", to: ["paste.example", "hooks.example.com"] },
+  ],
+  secret_sent_to: ["paste.example", "hooks.example.com"],
+  secret_temporary: ["/home/dana/code/app-6/.env"],
+});
+Object.assign(rows[20]!, { secret_blocks: ["/home/dana/.aws/credentials"] });
 // One that waits for its user.
 rows.push({
   ...base,
@@ -159,7 +178,11 @@ const page = (at: number) => {
   r.push({ t: t + 4e9, pid: 1, do: "start", child: 70 });
   did(4, {
     do: "args",
-    args: ["bash", "-c", `cd ${root}; M=origin/HEAD; git show "\${M}:src/server.ts" | grep -n -A62 'listen'`],
+    args: [
+      "bash",
+      "-c",
+      `cd ${root}; export DOCKER_HOST=unix://$HOME/.rd/docker.sock; T=$(mktemp -d); git archive HEAD backend | tar -x -C $T && cd $T/backend; M=origin/HEAD; git show "\${M}:src/server.ts" | grep -n -A62 'listen'; cargo test --test rotation`,
+    ],
   });
   for (const file of [".env", ".env.local"]) did(4, { do: "secret_read", path: `${root}/${file}`, program: "git" });
   for (let i = 0; i < 6; i++) did(4, { do: "read", path: `${root}/src/routes/r${i}.ts` });
@@ -170,8 +193,13 @@ const page = (at: number) => {
     for (let n = 0; n <= (i < 3 ? 3 - i : 0); n++)
       did(5, { do: "connect", to: `192.0.2.${i + 2}:443`, proto: "tcp", host });
   // A copy of the secrets, read and thrown away.
-  did(5, { do: "secret_read", path: "/tmp/tmp.k3Jx81", program: "grep", temporary: true });
-  did(6, { do: "delete", path: "/tmp/tmp.k3Jx81" });
+  did(5, {
+    do: "secret_read",
+    path: "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs",
+    program: "grep",
+    temporary: true,
+  });
+  did(6, { do: "delete", path: "/private/var/folders/7g/6z_x0000gn/T/tmp.k3Jx81/backend/tests/rotation.rs" });
   did(6, { do: "end", code: 0, signal: 0 });
   return { body: r.map((x) => JSON.stringify(x)).join("\n"), next: null };
 };

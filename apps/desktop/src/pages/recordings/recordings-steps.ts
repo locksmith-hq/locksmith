@@ -369,6 +369,17 @@ export function filesChanged(steps: Step[], folder: string, told: boolean): numb
   return new Set(all.filter((f) => !GIT.test(f))).size;
 }
 
+/** The files that the work read. Those of the system, of installed packages and of Git are not among the effects. */
+export function filesRead(steps: Step[]): number {
+  const all = steps.flatMap((s) => [
+    ...(s.kind === "read" && s.verb === "Read" ? [s.what] : []),
+    ...s.effects
+      .filter((e) => (e.kind === "read" && e.verb === "Read") || e.verb === SECRETS.read)
+      .flatMap((e) => e.names),
+  ]);
+  return new Set(all).size;
+}
+
 export type Show = "all" | "file" | "network" | "secret" | "failed";
 
 /** The steps with something of this kind that has these words. `deeds` are the ones that matched, when not the step itself did. */

@@ -127,7 +127,7 @@ impl Known {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{agent_did, came_with, cannot_record, handled, start};
+pub use mac::{agent_did, came_with, cannot_record, handled, shipped, start};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -160,6 +160,13 @@ mod mac {
         if let Err(e) = known().set(app_around(&program)) {
             eprintln!("The recorder will not leave with the app: {e}");
         }
+    }
+
+    /// The recorder in the app this one came with, which may be of a newer version now.
+    pub fn shipped() -> Option<PathBuf> {
+        let app = known().app()?;
+        let helper = "Contents/Helpers/Locksmith.app/Contents/MacOS/locksmith-agent-audit";
+        Some(app.join(helper)).filter(|p| p.exists())
     }
 
     /// Everything the agents do comes by here.

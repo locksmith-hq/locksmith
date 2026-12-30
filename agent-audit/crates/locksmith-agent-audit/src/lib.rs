@@ -21,6 +21,8 @@ mod pack;
 pub mod place;
 mod read;
 pub mod record;
+#[cfg(any(test, target_os = "macos"))]
+mod renew;
 mod safe;
 #[cfg(windows)]
 mod scm;

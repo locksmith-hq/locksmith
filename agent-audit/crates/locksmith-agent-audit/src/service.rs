@@ -4,6 +4,7 @@ use crate::record::Keep;
 use crate::{Fail, record::is_admin};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 /// How each system starts a program by itself. The same code knows all three, so a test on one checks them all.
 #[derive(Clone, Copy, PartialEq)]
@@ -58,10 +59,10 @@ const SAYS: &str = "/var/run/locksmith-agent-audit.state";
 /// On macOS the recorder is the program of a small app, so that the settings show it as Locksmith, with the icon. This is
 /// what tells that app from the big one, which has the same name.
 #[cfg(unix)]
-const APP_ID: &str = "com.withlocksmith.agent-audit";
+pub const APP_ID: &str = "com.withlocksmith.agent-audit";
 /// All there is in that app beside the program. Its signature covers them.
 #[cfg(unix)]
-const APP_FILES: [&str; 3] = [
+pub const APP_FILES: [&str; 3] = [
     "Info.plist",
     "Resources/icon.icns",
     "_CodeSignature/CodeResources",
@@ -179,7 +180,7 @@ fn installed() -> Option<PathBuf> {
 }
 
 /// The app a program of macOS is in: `X.app/Contents/MacOS/program`.
-fn app_of(program: &Path) -> Option<&Path> {
+pub fn app_of(program: &Path) -> Option<&Path> {
     let contents = program.parent()?.parent()?;
     (contents.file_name()? == "Contents").then(|| contents.parent())?
 }
@@ -405,7 +406,10 @@ fn put_app(from: &Path, to: &Path, app: &Path) -> Result<(), Fail> {
     if app.exists() {
         std::fs::rename(app, &old)?;
     }
-    std::fs::rename(&new, app)?;
+    if let Err(e) = std::fs::rename(&new, app) {
+        let _ = std::fs::rename(&old, app);
+        return Err(e.into());
+    }
     let _ = std::fs::remove_dir_all(&old);
     Ok(())
 }
@@ -554,16 +558,49 @@ pub fn setup(
 /// Puts this version in place of the installed one, which keeps its settings.
 pub fn update(more: &dyn Beside) -> Result<(), Fail> {
     need_admin()?;
+    let done = replace(more);
+    // The recorder that started this one is stopped by now, so nobody else takes the copy away.
+    #[cfg(target_os = "macos")]
+    if std::env::current_exe().is_ok_and(|me| crate::renew::is_staged(&me)) {
+        crate::renew::clean();
+    }
+    done
+}
+
+/// Does it until it works, a few times: what was stopped a moment ago may not have ended yet, and a recorder that is not
+/// started again records nothing.
+fn in_the_end(mut start: impl FnMut() -> Result<(), Fail>, wait: Duration) -> Result<(), Fail> {
+    for _ in 0..5 {
+        if start().is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(wait);
+    }
+    start()
+}
+
+fn replace(more: &dyn Beside) -> Result<(), Fail> {
     let p = plan(HERE, &[]);
     if !p.file.exists() {
         return Err("it is not installed".into());
     }
-    for l in &p.stop {
-        let _ = call(l);
+    let stop = || {
+        for l in &p.stop {
+            let _ = call(l);
+        }
+    };
+    // Windows does not replace a program that runs. Elsewhere the one from before records until all is ready, so what
+    // fails here stops nothing.
+    if HERE == System::Windows {
+        stop();
     }
-    put_here(&std::env::current_exe()?)?;
+    let me = std::env::current_exe()?;
+    put_here(&me)?;
+    // One that the recorder checked and started itself is a copy, of the app that is known already.
     #[cfg(target_os = "macos")]
-    crate::leave::came_with(&std::env::current_exe()?);
+    if !crate::renew::is_staged(&me) {
+        crate::leave::came_with(&me);
+    }
     let was = std::fs::read_to_string(&p.file)?;
     let now = with_runtime(&moved(&was, &program(HERE)));
     if now != was {
@@ -574,8 +611,11 @@ pub fn update(more: &dyn Beside) -> Result<(), Fail> {
     crate::hook::for_everyone(Path::new("/"));
     #[cfg(unix)]
     crate::hook::for_each_person(&program(HERE));
+    if HERE != System::Windows {
+        stop();
+    }
     let _ = std::fs::remove_file(SAYS);
-    p.start.iter().try_for_each(|l| call(l))?;
+    in_the_end(|| p.start.iter().try_for_each(call), Duration::from_secs(2))?;
     more.updated()?;
     println!("Updated to {}.", env!("CARGO_PKG_VERSION"));
     Ok(())
@@ -585,6 +625,8 @@ pub fn uninstall(place: &crate::place::Place, more: &dyn Beside) -> Result<(), F
     need_admin()?;
     let p = plan(HERE, &[]);
     more.uninstall(place)?;
+    #[cfg(target_os = "macos")]
+    crate::renew::clean();
     #[cfg(target_os = "linux")]
     if crate::start::stop(place) && !p.file.exists() {
         crate::hook::for_nobody(Path::new("/"));
@@ -610,7 +652,7 @@ pub fn uninstall(place: &crate::place::Place, more: &dyn Beside) -> Result<(), F
         if gone.is_ok() || HERE != System::Windows {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200));
         gone = std::fs::remove_file(program(HERE));
     }
     if HERE == System::MacOs {
@@ -650,9 +692,16 @@ pub fn status(place: &crate::place::Place, as_data: bool) -> Result<(), Fail> {
         let current =
             installed && same(&std::env::current_exe()?, &place)? && place == program(HERE);
         let running = state == State::On;
+        #[cfg(target_os = "macos")]
+        // It is stopped for a moment when the new one was just put in place.
+        let renewing = installed
+            && (!current || state == State::NotRunning)
+            && crate::renew::soon_here(&std::env::current_exe()?);
+        #[cfg(not(target_os = "macos"))]
+        let renewing = false;
         println!(
             "{}",
-            serde_json::json!({"version": version, "installed": installed, "current": current, "state": state, "program": place, "running": running, "recordings": folder, "server": server, "sending": sending})
+            serde_json::json!({"version": version, "installed": installed, "current": current, "renewing": renewing, "state": state, "program": place, "running": running, "recordings": folder, "server": server, "sending": sending})
         );
         return Ok(());
     }
@@ -716,6 +765,23 @@ mod tests {
         assert!(how(&s(Some(0), None), 600).contains("10 minutes ago"));
         let bad = how(&s(Some(0), Some("offline")), 36_000);
         assert!(bad.contains("NOT ARRIVING: offline") && bad.contains("10 hours ago"));
+    }
+
+    #[test]
+    fn a_recorder_that_does_not_start_at_once_is_started_again() {
+        let mut tries = 0;
+        let mut works_at = |n| {
+            tries = 0;
+            let start = || {
+                tries += 1;
+                (tries >= n).then_some(()).ok_or("busy".into())
+            };
+            let done = in_the_end(start, Duration::ZERO).is_ok();
+            (done, tries)
+        };
+        assert_eq!(works_at(1), (true, 1));
+        assert_eq!(works_at(4), (true, 4));
+        assert_eq!(works_at(9), (false, 6));
     }
 
     #[test]

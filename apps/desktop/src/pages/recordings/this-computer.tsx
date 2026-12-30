@@ -18,6 +18,8 @@ export interface Here {
   state: "off" | "on" | "needs_access" | "not_running";
   /** Whether the installed recorder is the one this app came with. */
   current: boolean;
+  /** Whether the installed recorder is about to put the new one in place by itself, without the password. */
+  renewing?: boolean;
   /** Which of the workspace's computers this is, when this app turned it on there. */
   id: string | null;
   /** Whether its recordings also go to a server, this workspace's or another. Null when the recorder is too old to say. */
@@ -37,12 +39,21 @@ interface Blocks {
 
 /** macOS starts the recorder again within 10 seconds, so what the user just allowed may show a moment later. */
 const AGAIN = 12_000;
+/** A new version is in place some seconds after the app's. */
+const RENEWS = 5_000;
 
 /** `data` is null when this build came without a recorder. */
 export function useHere(): Read<Here | null> {
   const read = useRead(() => call<Here | null>("plugin:recordings|recorder_here"), [], "recorder");
   const { again } = read;
   const waits = read.data?.state === "needs_access";
+  const { data } = read;
+  useEffect(() => {
+    if (!data?.renewing) return;
+    // Each answer waits for the next, until it is done or the recorder says that it is not.
+    const timer = setTimeout(again, RENEWS);
+    return () => clearTimeout(timer);
+  }, [data, again]);
   useEffect(() => {
     if (!waits) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -79,7 +90,8 @@ type Left = Exclude<Here["state"], "on"> | "update";
 const elsewhere = ({ id, sends }: Here) => !id && sends === true;
 
 /** The update comes before Full Disk Access: macOS asks for that again after it. Starting it again updates it as well. */
-function leftOf({ state, current }: Here): Left | undefined {
+function leftOf({ state, current, renewing }: Here): Left | undefined {
+  if (renewing && state !== "off") return undefined;
   if (!current && (state === "on" || state === "needs_access")) return "update";
   return state === "on" ? undefined : state;
 }

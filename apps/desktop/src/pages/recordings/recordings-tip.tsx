@@ -50,26 +50,33 @@ export function Tip({ label, className = "", children, header, lines, more }: Ti
             {children}
           </button>
         </TooltipTrigger>
-        <TooltipContent side="bottom" align="start" sideOffset={6} collisionPadding={12} className="block p-0">
-          {header && <span className="block px-2.5 pt-2 font-semibold">{header}</span>}
+        <TooltipContent
+          side="bottom"
+          align="start"
+          sideOffset={6}
+          collisionPadding={12}
+          // A small card like the menus, not the plate that says one word, so it needs no arrow either.
+          className="block max-w-sm min-w-52 overflow-hidden rounded-xl border border-(--input) bg-popover p-0 text-popover-foreground shadow-lg [&>span>svg.bg-foreground]:hidden!"
+        >
+          {header}
           {lines.length > 0 && (
             <span
               ref={list}
-              className={`grid overflow-y-auto overscroll-contain px-2.5 pt-1.5 ${lines.length > FITS ? "max-h-60 mask-b-from-80% pb-8" : "pb-1.5"}`}
+              data-list=""
+              className={`grid gap-2 overflow-y-auto overscroll-contain px-3 pt-2.5 ${lines.length > FITS ? "max-h-72 mask-b-from-80% pb-8" : "pb-3"}`}
             >
               {lines.map(({ key, body }, i) => (
                 <span
                   key={key}
-                  className="animate-in py-0.5 wrap-anywhere duration-200 fill-mode-backwards fade-in-0 slide-in-from-left-1.5 motion-reduce:animate-none"
+                  className="animate-in wrap-anywhere duration-200 fill-mode-backwards fade-in-0 slide-in-from-left-1.5 motion-reduce:animate-none"
                   style={{ animationDelay: `${i < CASCADE ? i * 25 : 0}ms` }}
                 >
                   {body}
                 </span>
               ))}
-              {more && <span className="py-0.5 opacity-70">{more}</span>}
+              {more && <span className="text-muted-foreground">{more}</span>}
             </span>
           )}
-          {header && !lines.length && <span className="block pb-2" />}
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

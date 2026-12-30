@@ -1008,7 +1008,7 @@ test("the list tells the amounts of secrets, over all runs of a conversation", a
   // The tooltip has a header and names each secret and where it went. Pressing the number does not open the recording.
   await userEvent.click(within(row).getByRole("button", { name: "1 secret sent out" }));
   const tip = await screen.findByRole("tooltip");
-  expect(tip).toHaveTextContent(/^1 secret sent out\.env in \/pto paste\.example, a\.test$/);
+  expect(tip).toHaveTextContent(/^1 secret sent out\.env\/ppaste\.examplea\.test$/);
   expect(screen.getByRole("table", { name: "Recordings" })).toBeInTheDocument();
 });
 
@@ -1771,7 +1771,7 @@ test("the sites reached are named in a tooltip, with the keyboard too", async ()
   act(() => sites.focus());
   const tip = await screen.findByRole("tooltip");
   expect(tip).toHaveTextContent(/b\.testa\.test/);
-  const list = document.querySelector("[data-slot=tooltip-content] > span")!;
+  const list = document.querySelector("[data-slot=tooltip-content] [data-list]")!;
   const scrollBy = vi.fn();
   list.scrollBy = scrollBy;
   await userEvent.keyboard("{ArrowDown}{ArrowUp}x");

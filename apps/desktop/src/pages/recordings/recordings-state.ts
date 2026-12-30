@@ -104,7 +104,9 @@ export interface SecretLine {
   name: string;
   /** The folder of the file, which tells one `.env` from another. */
   folder: string;
-  /** The sites it was sent to, or which program read it. */
+  /** The sites it was sent to. */
+  to?: string[];
+  /** Which program had it: "read by Shop". */
   note?: string;
 }
 
@@ -140,10 +142,13 @@ export const nameOf = (path: string) => {
 };
 
 /** Its name and, apart from that, its folder. */
-function lineOf(path: string, note?: string): SecretLine {
+function lineOf(path: string, more: Pick<SecretLine, "to" | "note"> = {}): SecretLine {
   const name = nameOf(path);
   const folder = home(path.slice(0, -name.length)).replace(/[\\/]$/, "");
-  return { name: plain(name), folder: plain(folder), ...(note && { note: plain(note) }) };
+  // What is right in the home folder says so in its name.
+  return folder === "~"
+    ? { name: plain(`~/${name}`), folder: "", ...more }
+    : { name: plain(name), folder: plain(folder), ...more };
 }
 
 /** What becomes of a secret that a program the agent installed is after, the worst first. */
@@ -170,7 +175,7 @@ export function secretsOf(r: Of): SecretAmount[] {
       count: sent.length || to.length,
       title: sent.length ? `${some(sent.length)} sent out` : `Secrets sent to ${some(to.length, "site")}`,
       lines: sent.length
-        ? sent.map((s) => lineOf(s.from, `to ${s.to.join(", ")}`))
+        ? sent.map((s) => lineOf(s.from, { to: s.to.map(plain) }))
         : to.map((site) => ({ name: plain(site), folder: "" })),
     });
   }
@@ -189,7 +194,9 @@ export function secretsOf(r: Of): SecretAmount[] {
       of: did.map(([, kind]) => kind),
       count: names.size,
       title: `${some(names.size)} used by programs the agent installed`,
-      lines: others.flatMap((o) => did.flatMap(([key, , verb]) => o[key].map((n) => lineOf(n, `${verb} ${o.by}`)))),
+      lines: others.flatMap((o) =>
+        did.flatMap(([key, , verb]) => o[key].map((n) => lineOf(n, { note: plain(`${verb} ${o.by}`) }))),
+      ),
     });
   }
   if (!all.length && (r.changed_at || r.cut_at))

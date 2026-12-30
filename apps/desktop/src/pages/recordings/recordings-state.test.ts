@@ -30,10 +30,10 @@ test("each amount says what came of the secrets, the worst first, and names them
     ["denied", 1, "1 secret denied by the system"],
     ["blocked", 1, "1 secret blocked by Locksmith"],
   ]);
-  expect(all[0]!.lines).toEqual([{ name: ".env", folder: "~/p", note: "to paste.example, a.test" }]);
+  expect(all[0]!.lines).toEqual([{ name: ".env", folder: "~/p", to: ["paste.example", "a.test"] }]);
   expect(all[1]!.lines).toEqual([
     { name: ".env", folder: "~/p" },
-    { name: ".aws/credentials", folder: "~" },
+    { name: "~/.aws/credentials", folder: "" },
     { name: "a", folder: "/tmp" },
   ]);
   expect(all[4]!.lines).toEqual([{ name: "GITHUB_TOKEN", folder: "" }]);

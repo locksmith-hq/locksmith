@@ -52,9 +52,15 @@ export const StateBadge = ({ r, narrow }: { r: Parameters<typeof stateOf>[0]; na
   const { variant, label } = STATUS[state];
   // A column of badges that all say the same is noise, so only what is going on or went wrong has one.
   if (narrow && variant !== "default" && variant !== "destructive")
-    return <span className="text-muted-foreground">{label}</span>;
+    return <span className={state === "complete" ? "text-(--info-text)" : "text-muted-foreground"}>{label}</span>;
   return (
-    <Badge variant={variant} busy={state === "recording"} title={label}>
+    <Badge
+      variant={variant}
+      busy={state === "recording"}
+      title={label}
+      // A calm blue: it is done, and nothing is wrong.
+      className={state === "complete" ? "bg-(--info-weak) text-(--info-text)" : undefined}
+    >
       {narrow && state === "stopped" ? "Interrupted" : label}
     </Badge>
   );

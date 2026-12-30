@@ -170,8 +170,10 @@ test("a waking database is waited for, then the start page says so", async () =>
 test("signing out ends the API session, then the issuer's", async () => {
   const a = mk();
   await a.start();
+  const seen: string[] = [];
+  a.subscribe((n) => seen.push(n.status));
   await a.signOut();
-  expect(a.getState().status).toBe("signed-out");
+  expect(seen).toEqual(["loading"]); // the sign-in page waits for the issuer to send the browser back
   expect(posted("/v1/auth/sign-out")).toHaveLength(1);
   expect(posted("/v1/auth/logout")).toHaveLength(1);
   expect(nav).toEqual([

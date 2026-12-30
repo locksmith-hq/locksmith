@@ -100,6 +100,9 @@ async function loadGate() {
   return paid.Gate;
 }
 
+/** The browser may restore a page it left for the issuer just as it was, its loader included: load it again. */
+const startOverWhenRestored = () => addEventListener("pageshow", (e) => e.persisted && location.reload());
+
 /** Reads the control plane when one is configured. False when the person has to sign in first. */
 async function open(): Promise<boolean> {
   if (globalThis.isSecureContext === false) {
@@ -167,7 +170,7 @@ async function open(): Promise<boolean> {
   if (s.status === "loading") {
     // Back from the issuer's page without signing in, the browser may restore this page as it was: start over,
     // and this time the sign-in page shows (one trip to the issuer per tab).
-    addEventListener("pageshow", (e) => e.persisted && location.reload());
+    startOverWhenRestored();
     return false;
   }
   if (s.status !== "signed-in") {
@@ -175,7 +178,14 @@ async function open(): Promise<boolean> {
     return false;
   }
   // A session that ends later (expiry, Sign out) goes back to the sign-in page.
-  auth.subscribe((n) => n.status === "signed-out" && page(n.notice));
+  auth.subscribe((n) => {
+    if (n.status === "signed-out") page(n.notice);
+    // Signing out: off to the issuer, which sends the browser back to the sign-in page.
+    if (n.status === "loading") {
+      startOverWhenRestored();
+      root.render(<Loader fill label="Signing out" />);
+    }
+  });
   const token = () => auth.token();
   // Signed in by the session cookie: a 401 means it ended, and the person goes back to the sign-in page.
   const cookie = auth.cookie ? { onUnauthorized: () => auth.ended?.() } : undefined;

@@ -37,6 +37,21 @@ test("sends a code when it opens, then a right code finishes", async () => {
   expect(api.verify).toHaveBeenCalledTimes(1);
 });
 
+test("a code entered before the API has answered the send is checked once it has", async () => {
+  let answer = (_: CodeStatus) => {};
+  const api = fake({ send: vi.fn(() => new Promise<CodeStatus>((ok) => (answer = ok))) });
+  const done = vi.fn();
+  render(<EmailCodeForm api={api} done={done} />);
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
+  // The email is already there: mail is quicker than the answer to the call that sent it.
+  fireEvent.change(screen.getByLabelText("Code"), { target: { value: "123456" } });
+  expect(api.verify).not.toHaveBeenCalled();
+  answer(base);
+  await waitFor(() => expect(done).toHaveBeenCalled());
+  expect(api.verify).toHaveBeenCalledTimes(1);
+  expect(api.verify).toHaveBeenCalledWith("123456");
+});
+
 test("a code still live after a reload is not sent again", async () => {
   const live = { ...base, code_expires_at: new Date(Date.now() + 300_000).toISOString() };
   const api = fake({ status: vi.fn(async () => live) });

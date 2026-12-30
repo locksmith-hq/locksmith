@@ -100,12 +100,16 @@ export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void })
   const [problem, setProblem] = useState<string>();
   const [wait, setWait] = useState(0);
   const [recovery, setRecovery] = useState(false);
+  // The email can arrive before the API has answered the call that sent it. A code entered by then waits for the answer.
+  const sending = useRef(false);
+  const [early, setEarly] = useState(false);
   const app = status?.authenticator ?? false;
   const started = useRef(false);
 
   const sendCode = () => {
     setProblem(undefined);
     setBusy(true);
+    sending.current = true;
     api
       .send()
       .then((s) => {
@@ -114,7 +118,10 @@ export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void })
         if (s.proven) done();
       })
       .catch((e: unknown) => setProblem(message(e)))
-      .finally(() => setBusy(false));
+      .finally(() => {
+        sending.current = false;
+        setBusy(false);
+      });
   };
 
   useEffect(() => {
@@ -140,6 +147,7 @@ export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void })
   }, [wait]);
 
   const verify = (digits: string) => {
+    if (sending.current) return setEarly(true);
     if (busy) return;
     if (recovery && !digits.trim()) return setProblem("Enter one of your recovery codes.");
     if (!recovery && digits.length !== 6)
@@ -158,6 +166,12 @@ export function EmailCodeForm({ api, done }: { api: CodeApi; done: () => void })
       })
       .finally(() => setBusy(false));
   };
+
+  useEffect(() => {
+    if (busy || !early) return;
+    setEarly(false);
+    if (code.length === 6 && !status?.proven) verify(code);
+  }, [busy, early]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();

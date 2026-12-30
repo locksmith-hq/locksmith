@@ -13,6 +13,7 @@ import {
   tell,
   withNewer,
   withOlder,
+  withoutOldest,
   type Row,
   type Story,
 } from "./recordings-model";
@@ -952,4 +953,51 @@ test("a recording that goes on from another knows whose the actions are that cam
   expect(s.from).toBe(5);
   expect(s.commands).toHaveLength(2);
   expect(s.commands[1]).toMatchObject({ through: "/Shop.app/shop", deeds: [{ what: "/p/.env" }] });
+});
+
+test("a call without an answer ends when the next one of its session began, if that one was answered", () => {
+  const call = (id: string, session = "s") =>
+    row(1, "call", { session, id, tool: "Bash", asks: [`make ${id}`], source: "log" });
+  const rows = [
+    agent(),
+    call("a"),
+    call("b"),
+    call("other", "u"),
+    call("c"),
+    row(1, "answer", { session: "s", id: "c", tool: "Bash", source: "log" }),
+  ];
+  const until = Object.fromEntries(tell(rows).commands.map((c) => [c.call, c.until]));
+  expect(until.b).toBeCloseTo(rows[4]!.t / 1e9, 1);
+  expect(until.c).toBeCloseTo(rows[5]!.t / 1e9, 1);
+  // What followed these was not answered itself, or is of another session.
+  expect([until.a, until.other]).toEqual([undefined, undefined]);
+});
+
+test("what ran during a long call is that call's, after shorter ones have come and gone", () => {
+  const told = (what: string, id: string, asks: string) =>
+    row(1, what, { session: "s", id, tool: "Bash", asks: [asks], source: "log" });
+  const rows = [agent(), told("call", "long", "/p/late")];
+  for (let i = 0; i < 20; i++) rows.push(told("call", `${i}`, `/p/${i}`), told("answer", `${i}`, ""));
+  rows.push(row(1, "open_write", { path: "/p/late" }), row(1, "open_write", { path: "/p/3" }));
+  rows.push(told("answer", "long", ""));
+  const { commands } = tell(rows);
+  expect(commands.find((c) => c.call === "long")!.deeds.map((d) => d.what)).toEqual(["/p/late"]);
+  // The call that named this one was over.
+  expect(commands.find((c) => c.call === "3")!.deeds).toEqual([]);
+});
+
+test("the oldest pages can go, and come back as they were", () => {
+  const line = (n: number) => `{"t":${n},"pid":1,"do":"exit"}\n`;
+  const first = `{"t":1,"pid":1,"do":"recording","agent":"Codex"}\nnonsense\n`;
+  let had = withOlder(undefined, { body: first, next: null, end: 2 });
+  had = withNewer(had, { body: line(2), next: 3, end: 3 });
+  had = withNewer(had, { body: "", next: null, end: 3 });
+  const all = withNewer(had, { body: line(3), next: null, end: 4 });
+  const less = withoutOldest(all, 2);
+  expect(less.rows.map((r) => r.t)).toEqual([3]);
+  expect(less).toMatchObject({ next: 3, end: 4, unread: 0 });
+  expect(storyOf(less)).toMatchObject({ agent: "Codex", since: 3e-9 });
+  const back = withOlder(withOlder(less, { body: line(2), next: 2 }), { body: first, next: null });
+  expect(back).toMatchObject({ rows: all.rows, next: null, end: 4, unread: 1 });
+  expect(storyOf(back)).toEqual(storyOf(all));
 });

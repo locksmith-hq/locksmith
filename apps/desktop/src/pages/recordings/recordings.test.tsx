@@ -135,7 +135,7 @@ beforeEach(() => {
       if (pageFails && before) throw new Error("the server is busy");
       const pages = bodies[id] ?? [body];
       // From the end back, and with the newest page how the recording began.
-      const at = (before ?? pages.length) - 1;
+      const at = Math.min(before ?? pages.length, pages.length) - 1;
       return { body: pages[at], next: at || null, end: 100, ...(!before && at > 0 && { start: { body: begin } }) };
     }
     if (command === "api") {
@@ -635,6 +635,63 @@ test("a run that began since and is longer than a page can be read back to its b
   let all = now.read;
   while (isMore(all, now.runs)) await goOn(all, now.runs, lines, (read) => ((all = read), true));
   expect(all.map((l) => l.next)).toEqual([null, null]);
+});
+
+/** A line that says nothing, of so many million characters. */
+const heavy = (t: number, millions: number) =>
+  JSON.stringify({ t: t * 1_000_000, pid: 1, do: "nothing", pad: "x".repeat(millions * 1e6) });
+
+test("what is loaded while an agent goes on is bounded, from the oldest run on, unless older actions were asked for", async () => {
+  const run = (id: string, day: number, lines = 1): Part => ({
+    ...complete,
+    id,
+    lines,
+    conversation: { body: "talk", count: 1 },
+    began_at: `2026-12-${day}T10:00:00Z`,
+  });
+  const [old, later] = [run("rec_a", 20), run("rec_b", 21)];
+  const first = (t: number, millions: number) =>
+    withOlder(undefined, { body: `${heavy(t, millions)}\n`, next: null, end: 1 });
+  const had = { runs: [later, old], read: [first(5, 4), first(1, 4)] };
+  const now = [run("rec_b", 21, 2), old];
+  const newer = () => Promise.resolve({ body: `${heavy(6, 2)}\n`, next: null, end: 2 });
+  const next = (await readNew(had, now, newer))!;
+  // Six million and a little more: the older run goes, and then the first page of the newer one.
+  expect(next.read.map((l) => [l.next, l.rows.map((r) => r.t)])).toEqual([[1, [6_000_000]]]);
+  expect(isMore(next.read, next.runs)).toBe(true);
+  const asked = (await readNew({ ...had, asked: true }, now, newer))!;
+  expect(asked.read.map((l) => l.rows.length)).toEqual([2, 1]);
+  // Less than that stays as it is.
+  const little = { runs: [later, old], read: [first(5, 2), first(1, 4)] };
+  expect((await readNew(little, now, newer))!.read.map((l) => l.rows.length)).toEqual([2, 1]);
+});
+
+test("the oldest actions of a recording that goes on for long go, its secrets stay, and all of it can be loaded again", async () => {
+  features = [];
+  recordings = [{ ...running, id: "rec_p", lines: 3, secret_reads: ["/p/.env"] }];
+  const secret = { t: 1_100_000, pid: 5, do: "secret_read", path: "/p/.env", program: "node" };
+  const beginning = [begin, step(2, "one"), JSON.stringify(secret), heavy(1, 7)].join("\n");
+  bodies = { rec_p: [beginning] };
+  render(<Page go={() => {}} />);
+  await waitFor(() => expect(screen.getByRole("list", { name: "What the agent did" })).toHaveTextContent("one"));
+  const goesOn = async (n: number, name: string, millions: number, from: number) => {
+    recordings = [{ ...recordings[0]!, lines: 3 + n, last_at: `2026-12-26T10:36:0${n}Z` }];
+    since = { rec_p: { body: `${step(n, name)}\n${heavy(n, millions)}\n`, next: null, end: from } };
+    await tell("live", ["recordings"]);
+  };
+  await goesOn(3, "two", 3, 1);
+  expect(await screen.findByRole("button", { name: "Ran two" })).toBeInTheDocument();
+  expect(screen.getByText("Older actions are not loaded yet.")).toBeInTheDocument();
+  expect(screen.getByRole("list", { name: "What the agent did" })).not.toHaveTextContent("one");
+  expect(screen.getAllByText(/\.env/).length).toBeGreaterThan(0);
+  // The page before is the one that was there.
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(screen.getByRole("list", { name: "What the agent did" })).toHaveTextContent("one"));
+  expect(screen.queryByText("Older actions are not loaded yet.")).not.toBeInTheDocument();
+  // They were asked for, so now they stay.
+  await goesOn(4, "three", 3, 2);
+  await waitFor(() => expect(screen.getByRole("list", { name: "What the agent did" })).toHaveTextContent("three"));
+  expect(screen.getByRole("list", { name: "What the agent did" })).toHaveTextContent("one");
 });
 
 test("what cannot be read now is read with the next news", async () => {

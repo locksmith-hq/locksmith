@@ -133,9 +133,20 @@ export interface Lines {
   end?: number;
 }
 
+/** One answer among the `rows`: where it begins, which is what the older ones come before, and what it added. */
+interface Page {
+  from: number;
+  rows: number;
+  /** In characters. */
+  size: number;
+  unread: number;
+}
+
 /** What is loaded of a recording: its end, and as much before that as was asked for. */
 export interface Loaded {
   rows: Row[];
+  /** What the rows came in, the oldest first. */
+  pages: Page[];
   /** The first lines, which name the agent and its process, while they are not part of `rows`. */
   start: Row[];
   unread: number;
@@ -144,11 +155,19 @@ export interface Loaded {
   end?: number;
 }
 
+const pageOf = (page: Lines, got: ReturnType<typeof parse>, from: number): Page => ({
+  from,
+  rows: got.rows.length,
+  size: page.body.length,
+  unread: got.unread,
+});
+
 /** What is loaded, with an older page put before it. */
 export function withOlder(had: Loaded | undefined, page: Lines): Loaded {
   const got = parse(page.body);
   return {
     rows: had ? [...got.rows, ...had.rows] : got.rows,
+    pages: [pageOf(page, got, page.next ?? 0), ...(had?.pages ?? [])],
     start: had?.start ?? parse(page.start?.body ?? "").rows,
     unread: (had?.unread ?? 0) + got.unread,
     next: page.next,
@@ -159,7 +178,31 @@ export function withOlder(had: Loaded | undefined, page: Lines): Loaded {
 /** What is loaded, with what was written since put after it. */
 export function withNewer(had: Loaded, page: Lines): Loaded {
   const got = parse(page.body);
-  return { ...had, rows: [...had.rows, ...got.rows], unread: had.unread + got.unread, end: page.end };
+  return {
+    ...had,
+    rows: [...had.rows, ...got.rows],
+    // An empty one begins where nothing is yet, so nothing can be asked for before it.
+    pages: page.body ? [...had.pages, pageOf(page, got, had.end ?? 0)] : had.pages,
+    unread: had.unread + got.unread,
+    end: page.end,
+  };
+}
+
+/** Lines of a recording's beginning that are kept: they name the agent and its process. The server sends 64 KB of it. */
+const START = 300;
+
+/** What is loaded without its `n` oldest pages, which can be loaded again. */
+export function withoutOldest(had: Loaded, n: number): Loaded {
+  const [gone, pages] = [had.pages.slice(0, n), had.pages.slice(n)];
+  const rows = gone.reduce((sum, p) => sum + p.rows, 0);
+  return {
+    ...had,
+    rows: had.rows.slice(rows),
+    pages,
+    start: had.next === null ? had.rows.slice(0, Math.min(START, rows)) : had.start,
+    unread: had.unread - gone.reduce((sum, p) => sum + p.unread, 0),
+    next: pages[0]!.from,
+  };
 }
 
 /** The story of what is loaded, for one who changes it. */
@@ -398,15 +441,48 @@ function names(d: Deed, words: string): boolean {
   return what.startsWith(all) && (/[/]$/.test(all) || /^[ ./:(]/.test(what.slice(all.length)));
 }
 
+/** `Map.groupBy`, which the webview of the oldest macOS that the app runs on does not have. */
+function grouped<K, T>(all: T[], key: (x: T) => K): Map<K, T[]> {
+  const of = new Map<K, T[]>();
+  for (const x of all) {
+    const had = of.get(key(x));
+    if (had) had.push(x);
+    else of.set(key(x), [x]);
+  }
+  return of;
+}
+
+/** Finds the calls that ran at a moment without going over all of them: there are thousands, and as many moments. */
+function whileRunning(calls: Call[]): (t: number) => Call[] {
+  const open = calls.filter((c) => c.until === Infinity);
+  const ended = calls.filter((c) => c.until < Infinity).sort((a, b) => a.t - b.t);
+  /** When the last of the calls up to each one ended: before that moment there is nothing more to find. */
+  const ends: number[] = [];
+  for (const c of ended) ends.push(Math.max(ends.at(-1) ?? 0, c.until));
+  return (t) => {
+    const now = open.filter((c) => c.t <= t);
+    let [from, to] = [0, ended.length];
+    while (from < to) {
+      const mid = (from + to) >> 1;
+      if (ended[mid]!.t <= t) from = mid + 1;
+      else to = mid;
+    }
+    for (let i = from - 1; i >= 0 && ends[i]! >= t; i--) if (ended[i]!.until >= t) now.push(ended[i]!);
+    return now;
+  };
+}
+
 /** Puts what happened under the tool calls that asked for it (`Story::above` of the recorder). */
 function under(story: Story, calls: Call[], hooks: Set<Command>) {
   if (calls.length === 0) return;
   story.hooked = true;
   // Agents give no answer for a call they refuse: it ended when the next one began.
-  calls.forEach((c, i) => {
-    const next = calls.slice(i + 1).find((x) => x.session === c.session);
-    if (c.until === Infinity && next && next.until < Infinity) c.until = next.t;
-  });
+  const next = new Map<string, { t: number; answered: boolean }>();
+  for (const c of [...calls].reverse()) {
+    const [after, answered] = [next.get(c.session), c.until < Infinity];
+    if (!answered && after?.answered) c.until = after.t;
+    next.set(c.session, { t: c.t, answered });
+  }
   const callers = new Set(calls.flatMap((c) => c.by ?? []));
   for (const c of story.commands) {
     if (c.agent && callers.size > 0 && !callers.has(c))
@@ -415,7 +491,7 @@ function under(story: Story, calls: Call[], hooks: Set<Command>) {
   }
   // Before the first call that is loaded, the one that asked for a command may be missing.
   const known = story.since ? (calls.find((c) => c.t >= story.since!)?.t ?? Infinity) : 0;
-  const running = (t: number) => calls.filter((c) => c.t <= t && t <= c.until);
+  const running = whileRunning(calls);
   const boss = (c: Command | undefined): Command | undefined => (!c || c.agent ? c : boss(c.parent));
   /** The call that fits best, and none when two do as well: which of them it was cannot be known. */
   const only = (all: Call[], fits: (c: Call) => number): Call | "none" | undefined => {
@@ -427,7 +503,8 @@ function under(story: Story, calls: Call[], hooks: Set<Command>) {
     else some = some.filter((c) => c.t === Math.max(...some.map((x) => x.t)));
     return some.length === 1 ? some[0] : "none";
   };
-  const byId = (c: Command) => calls.find((x) => x.id === c.forCall && (!x.by || x.by === c.parent));
+  const ids = grouped(calls, (x) => x.id);
+  const byId = (c: Command) => ids.get(c.forCall!)?.find((x) => !x.by || x.by === c.parent);
   // The recorder's own hook is no part of a call. What else the script of a hook starts is told: somebody may have
   // changed that script.
   const ours = (c: Command) =>
@@ -475,6 +552,7 @@ function under(story: Story, calls: Call[], hooks: Set<Command>) {
       )
         d.own = true;
   }
+  const started = grouped(story.commands, (c) => c.parent);
   for (const c of story.commands) {
     const call = callOf(c);
     if (c.agent) continue;
@@ -514,7 +592,7 @@ function under(story: Story, calls: Call[], hooks: Set<Command>) {
       for (const d of c.deeds) into.deeds.push(d);
       into.routine += c.routine;
       if (c.failed) into.failed = c.failed;
-      for (const x of story.commands) if (x.parent === c) x.parent = into;
+      for (const x of started.get(c) ?? []) x.parent = into;
       gone.add(c);
     }
   }
@@ -628,6 +706,9 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
   /** The command a process belongs to now, and whether it only came with the process that started it. */
   const at = new Map<number, { command: Command; inherited: boolean }>();
   const calls: Call[] = [];
+  /** The ones without an answer yet, and what names each call. */
+  const open = new Set<Call>();
+  const named = new Set<string>();
   const from = sources(rows);
   story.sources = [...new Set(from.values())];
   /** The call each new process was started for, until its command is known. */
@@ -685,9 +766,10 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
   };
   /** A file that was written under another name first is one thing to a reader: the file. */
   const swapped = (c: Command, from: string, path: string): boolean => {
+    if (!from.startsWith(path)) return false;
     const was = newest(c.deeds, (d) => d.what === from && ["Created", "Wrote"].includes(d.verb));
-    if (!was || !from.startsWith(path)) return false;
-    c.deeds.splice(c.deeds.indexOf(was), 1);
+    if (!was) return false;
+    c.deeds.splice(c.deeds.lastIndexOf(was), 1);
     add(c, was.t * 1e9, { ...was, verb: "Wrote", what: path });
     return true;
   };
@@ -697,6 +779,7 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
       before = false;
       // The answers to these calls are among the missing lines.
       for (const c of calls) c.until = Math.min(c.until, since);
+      open.clear();
     }
     if (r.t > 0) {
       story.from ||= r.t / 1e9;
@@ -762,23 +845,26 @@ export function tell(all: Row[], unread = 0, since = 0): Story {
         if (from.get(str(r.agent)) !== source(r)) break;
         const [id, session, asked] = [str(r.id), str(r.session), caller(r)];
         // An agent with two hooks (the computer's and the person's own) says everything twice.
-        if (id && calls.some((c) => c.id === id && c.session === session)) break;
-        calls.push({ id, session, ...asked, tool: str(r.tool), asks: list(r.asks), until: Infinity });
+        const name = JSON.stringify([id, session]);
+        if (id && named.has(name)) break;
+        named.add(name);
+        const call = { id, session, ...asked, tool: str(r.tool), asks: list(r.asks), until: Infinity };
+        calls.push(call);
+        open.add(call);
         break;
       }
       case "answer": {
         if ((from.get(str(r.agent)) ?? source(r)) !== source(r)) break;
         const [id, session, tool] = [str(r.id), str(r.session), str(r.tool)];
         const { t } = caller(r);
-        const open = calls.find(
-          (c) => c.until === Infinity && c.session === session && (id ? c.id === id : c.tool === tool),
-        );
-        // The same program may tell of both.
-        if (open)
-          Object.assign(open, {
-            until: source(r) !== "hook" ? r.t / 1e9 + 0.001 : t > open.t ? t : r.t / 1e9,
-            bad: r.ok === false,
-          });
+        for (const c of open) {
+          if (c.session !== session || (id ? c.id !== id : c.tool !== tool)) continue;
+          // The same program may tell of both.
+          c.until = source(r) !== "hook" ? r.t / 1e9 + 0.001 : t > c.t ? t : r.t / 1e9;
+          c.bad = r.ok === false;
+          open.delete(c);
+          break;
+        }
         break;
       }
       case "prompt":

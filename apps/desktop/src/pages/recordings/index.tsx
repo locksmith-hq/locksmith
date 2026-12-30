@@ -543,6 +543,8 @@ function Actions({ deeds, programs }: { deeds: Deed[]; programs: string[] }) {
 interface Opened {
   runs: Recording[];
   read: Read;
+  /** Whether older actions were asked for: they stay then, however long it gets. */
+  asked?: boolean;
 }
 /** Recordings that show at once when they are opened again. Each can be many megabytes. */
 const OPENED = 4;
@@ -607,6 +609,7 @@ function Detail({
         if (!on()) return;
         try {
           const had = anew ? undefined : latest.current;
+          if (had) had.asked = true;
           // Its newest page does not wait for the list of its runs.
           const newest = now.current.runs[0]!.id;
           let first = had ? undefined : recordingPage(newest);
@@ -618,7 +621,7 @@ function Detail({
             return early ?? recordingPage(id, before);
           };
           await readOn(had?.read ?? [], runs, page, (read) => {
-            if (on()) show({ runs, read });
+            if (on()) show({ runs, read, asked: had?.asked });
             return on();
           });
         } catch (e) {
@@ -647,7 +650,7 @@ function Detail({
       if (!stillGood(latest.current, listed)) return load(undefined, true);
       // One that cannot be read now is tried with the next news.
       const next = await readNew(latest.current, listed.runs, newerPage).catch(() => undefined);
-      if (next && here.current) show(next);
+      if (next && here.current) show({ ...next, asked: latest.current.asked });
     });
   }, [listed, show, load]);
   const recording = useMemo(() => conversationsOf(got?.runs ?? listed.runs)[0]!, [got, listed]);
@@ -689,6 +692,7 @@ function Detail({
 
   if (!got) return <Side className="flex-1 pr-3">{failed ? <Failed error={failed} /> : <Loader />}</Side>;
   const more = () => {
+    latest.current!.asked = true;
     setMost(most + MOMENTS);
     if (moments.length <= most + MOMENTS && older) load();
   };

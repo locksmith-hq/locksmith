@@ -34,6 +34,8 @@ const STATE: &str = "server.state";
 /// The recordings that the recorder itself deleted lately, one `seconds name` on a line. A recorder that starts again
 /// must not take them for ones that somebody else deleted.
 const DELETED: &str = "server.deleted";
+/// How long that list gets before the old ones leave it.
+const MOST_DELETED: u64 = 64 << 10;
 /// How long a new line waits at most while the server answers.
 const EVERY: Duration = Duration::from_secs(2);
 const DAY: Duration = Duration::from_secs(86_400);
@@ -513,7 +515,9 @@ impl Sender {
         let ours = std::fs::read_to_string(self.folder.join(DELETED)).unwrap_or_default();
         let ours: BTreeSet<_> = ours.lines().filter_map(|l| l.split_once(' ')).collect();
         let ours: BTreeSet<_> = ours.into_iter().map(|(_, name)| name).collect();
-        for (_, far) in lost.iter_mut().filter(|(n, _)| ours.contains(n.as_str())) {
+        for (_, far) in lost.iter_mut().filter(|(n, _)| {
+            ours.contains(n.as_str()) || names(&OURS).contains(&self.folder.join(n))
+        }) {
             // No more of it comes.
             far.ended = true;
         }
@@ -686,17 +690,12 @@ impl Sender {
 
     /// Notes which files need not be kept for the server any longer.
     fn arrived(&self, files: &BTreeMap<String, (u64, Option<SystemTime>)>) {
-        let mut all = names(&ARRIVED);
-        all.retain(|p, _| p.parent() != Some(&self.folder));
-        for (name, (size, _)) in files {
-            if self
-                .far
-                .get(name)
-                .is_some_and(|f| f.over || f.at == Some(*size))
-            {
-                all.insert(self.folder.join(name), *size);
-            }
-        }
+        let whole = files.iter().filter(|(name, (size, _))| {
+            let far = self.far.get(*name);
+            far.is_some_and(|f| f.over || f.at == Some(*size))
+        });
+        let whole = whole.map(|(name, (size, _))| (name.clone(), *size));
+        names(&ARRIVED).insert(self.folder.clone(), whole.collect());
     }
 
     /// The server has another number of lines: what was on its way when the last one was stopped may have arrived after
@@ -847,37 +846,63 @@ pub fn replaced(file: &Path) {
     names(&REPLACED).push(file.to_owned());
 }
 
-/// How long each recording was when the server had all of it, or took no more.
-static ARRIVED: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+/// How long each recording was when the server had all of it, or took no more. By folder, once a round was finished.
+static ARRIVED: Mutex<BTreeMap<PathBuf, BTreeMap<String, u64>>> = Mutex::new(BTreeMap::new());
+/// What this recorder deleted itself, also when that could not be written down.
+static OURS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Whether it is known what the server has of the recordings in this folder.
+pub fn knows(folder: &Path) -> bool {
+    names(&ARRIVED).contains_key(folder)
+}
 
 /// Whether the server is still to get lines of this recording, which is `size` long.
 pub fn waits(server: Option<&Server>, file: &Path, size: u64) -> bool {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
-    server.is_some_and(|s| *name >= *s.since) && names(&ARRIVED).get(file) != Some(&size)
+    let folder = file.parent().unwrap_or(Path::new(""));
+    let arrived = |s: Option<&BTreeMap<_, _>>| s.is_some_and(|s| s.get(&*name) == Some(&size));
+    server.is_some_and(|s| *name >= *s.since) && !arrived(names(&ARRIVED).get(folder))
 }
 
-/// The recorder is about to delete this recording, to make room or because it is old. That is no change that the
-/// server is told of, also not by the recorder that starts next.
+/// The server has all of this one.
+#[cfg(test)]
+pub fn has(file: &Path, size: u64) {
+    let name = file.file_name().unwrap().to_string_lossy().into_owned();
+    let mut all = names(&ARRIVED);
+    let folder = all.entry(file.parent().unwrap().into()).or_default();
+    folder.insert(name, size);
+}
+
+/// The recorder deletes this recording, to make room or because it is old. That is no change that the server is told of,
+/// also not by the recorder that starts next. Only added to, a line at a time: more than one program may do so at once.
 pub fn deleting(file: &Path) -> std::io::Result<()> {
+    names(&OURS).insert(file.to_owned());
     let folder = file.parent().unwrap_or(Path::new(""));
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let now = crate::hook::now() / 1_000_000_000;
-    // After a day nobody asks for them: see `Far::lost`.
-    let recent = |l: &&str| {
-        let at = l.split_once(' ').and_then(|(at, _)| at.parse::<u64>().ok());
-        at.is_some_and(|at| now.saturating_sub(at) < 2 * DAY.as_secs())
-    };
-    let before = std::fs::read_to_string(folder.join(DELETED)).unwrap_or_default();
-    let mut all: String = before
-        .lines()
-        .filter(recent)
-        .map(|l| format!("{l}\n"))
-        .collect();
-    all += &format!("{now} {name}\n");
-    let beside = folder.join(DELETED).with_extension("new");
-    let _ = std::fs::remove_file(&beside);
-    agent_audit_core::store::create_private(&beside)?.write_all(all.as_bytes())?;
-    std::fs::rename(&beside, folder.join(DELETED))
+    let list = folder.join(DELETED);
+    if std::fs::metadata(&list).is_ok_and(|m| m.len() > MOST_DELETED) {
+        // After a day nobody asks for them: see `Far::lost`.
+        let recent = |l: &&str| {
+            let at = l.split_once(' ').and_then(|(at, _)| at.parse::<u64>().ok());
+            at.is_some_and(|at| now.saturating_sub(at) < 2 * DAY.as_secs())
+        };
+        let all = std::fs::read_to_string(&list)?;
+        let all: Vec<_> = all.lines().filter(recent).collect();
+        // Not the name that `starting_now` uses for the settings.
+        let beside = folder.join(format!("{DELETED}.new"));
+        let _ = std::fs::remove_file(&beside);
+        agent_audit_core::store::create_private(&beside)?
+            .write_all((all.join("\n") + "\n").as_bytes())?;
+        std::fs::rename(&beside, &list)?;
+    }
+    let mut to = std::fs::OpenOptions::new();
+    to.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut to, 0o600);
+    // On a line of its own, whatever a full disk left of the last one.
+    to.open(list)?
+        .write_all(format!("\n{now} {name}\n").as_bytes())
 }
 
 /// The next whole lines of a file, or [`GONE`] when it is shorter than what was sent.
@@ -1880,6 +1905,7 @@ mod tests {
             deleting(&ours).unwrap();
             std::fs::remove_file(&ours).unwrap();
             if restart {
+                names(&OURS).remove(&ours);
                 s = Sender::new(d.path().into());
             } else {
                 assert!(!s.news("2026-12-25"));
@@ -1895,15 +1921,41 @@ mod tests {
     }
 
     #[test]
-    fn the_note_of_what_was_deleted_keeps_two_days() {
+    fn what_this_recorder_deleted_is_not_told_when_the_disk_is_full() {
+        let d = tempfile::tempdir().unwrap();
+        let (path, name) = (
+            d.path().join("2026-12-25T1-full-1.jsonl"),
+            "2026-12-25T1-full-1.jsonl",
+        );
+        std::fs::write(&path, "a\n").unwrap();
+        // Nothing can be written there.
+        std::fs::create_dir(d.path().join(DELETED)).unwrap();
+        let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        round(&mut s, &mut f).unwrap();
+        assert!(deleting(&path).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(!s.news("2026-12-25"));
+        round(&mut s, &mut f).unwrap();
+        assert!(!s.far[name].over && !no_more(name));
+    }
+
+    #[test]
+    fn the_note_of_what_was_deleted_forgets_the_old_ones_when_it_is_long() {
         let d = tempfile::tempdir().unwrap();
         let now = crate::hook::now() / 1_000_000_000;
         let (old, new) = (now - 200_000, now - 100_000);
-        let before = format!("{old} old.jsonl\nbroken\n{new} new.jsonl\n");
+        let before =
+            format!("{old} old.jsonl\n").repeat(4000) + &format!("broken\n{new} new.jsonl\n");
         std::fs::write(d.path().join(DELETED), before).unwrap();
+        // The new settings, on their way to their place.
+        std::fs::write(d.path().join("server.new"), "x").unwrap();
         deleting(&d.path().join(NAME)).unwrap();
+        assert!(d.path().join("server.new").exists());
         let text = std::fs::read_to_string(d.path().join(DELETED)).unwrap();
-        let left: Vec<_> = text.lines().map(|l| l.split_once(' ').unwrap().1).collect();
+        let left: Vec<_> = text
+            .lines()
+            .filter_map(|l| Some(l.split_once(' ')?.1))
+            .collect();
         assert_eq!(left, ["new.jsonl", NAME]);
     }
 
@@ -1922,8 +1974,9 @@ mod tests {
         assert!(!waits(Some(&server), &d.path().join("2026-12-24.jsonl"), 2));
         assert!(!waits(None, &path, 2));
         let (mut s, mut f) = (Sender::new(d.path().into()), Fake::default());
+        assert!(!knows(d.path()));
         round(&mut s, &mut f).unwrap();
-        assert!(!waits(Some(&server), &path, 2));
+        assert!(knows(d.path()) && !waits(Some(&server), &path, 2));
         // It went on.
         assert!(waits(Some(&server), &path, 4));
     }

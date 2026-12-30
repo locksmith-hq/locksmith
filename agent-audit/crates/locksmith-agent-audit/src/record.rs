@@ -362,6 +362,8 @@ pub struct Sink {
     keep: Keep,
     /// When old recordings were last looked for.
     tidied: u64,
+    /// When this recorder started.
+    started: u64,
     /// When the files that agents keep their sessions in were last looked at.
     looked: u64,
     /// Everything that happened before this moment was handed over.
@@ -406,6 +408,7 @@ impl Sink {
         Self {
             keep,
             tidied: 0,
+            started: now(),
             looked: 0,
             denied: vec![],
             guard: Guarded::new(&folder),
@@ -1215,6 +1218,13 @@ impl Sink {
         }
         self.tidied = now;
         let server = send::Server::read(&self.folder);
+        // What the server has is known a moment after the start. Without an answer, room is made all the same.
+        let unknown = server.is_some()
+            && !send::knows(&self.folder)
+            && now.saturating_sub(self.started) < HOUR / 6;
+        if unknown {
+            self.tidied = now.saturating_sub(HOUR - HOUR / 60);
+        }
         let mut all = vec![];
         for f in std::fs::read_dir(&self.folder)? {
             let (path, m) = match f.and_then(|f| Ok((f.path(), f.metadata()?))) {
@@ -1239,14 +1249,13 @@ impl Sink {
         let open: u64 = self.open.values().map(|o| o.out.size()).sum();
         let mut room = open + all.iter().map(|f| f.3).sum::<u64>();
         for (recent, _, _, size, path) in all {
-            if !recent || room > self.keep.megabytes << 20 {
-                // A full disk must not stop what makes room.
-                if server.is_some()
-                    && let Err(e) = send::deleting(&path)
-                {
+            if !recent || !unknown && room > self.keep.megabytes << 20 {
+                let noted = server.is_none() || send::deleting(&path).is_ok();
+                std::fs::remove_file(&path)?;
+                // The disk was full, and now there is room.
+                if !noted && let Err(e) = send::deleting(&path) {
                     eprintln!("Not noted that {} is deleted: {e}", path.display());
                 }
-                std::fs::remove_file(&path)?;
                 room -= size;
                 eprintln!("Deleted the old recording {}", path.display());
             }
@@ -2811,7 +2820,40 @@ mod tests {
     }
 
     #[test]
-    fn what_the_server_does_not_have_yet_is_deleted_last() {
+    fn room_is_made_once_it_is_known_what_the_server_has() {
+        let d = folder();
+        let conf = "# https://a.test 2020-01-01\n";
+        std::fs::write(d.path().join("server.conf"), conf).unwrap();
+        // The older one waits for the server, which has the newer one.
+        let at = |n: &str| d.path().join(n);
+        let (waits, has) = (
+            at("2020-01-02T000000-x-1.jsonl"),
+            at("2020-01-03T000000-x-1.jsonl"),
+        );
+        for (p, days) in [(&waits, 3), (&has, 2)] {
+            std::fs::write(p, vec![b'x'; 700 << 10]).unwrap();
+            let f = std::fs::File::options().write(true).open(p).unwrap();
+            let age = std::time::Duration::from_secs(days * 86_400);
+            f.set_modified(std::time::SystemTime::now() - age).unwrap();
+        }
+        let keep = Keep {
+            megabytes: 1,
+            ..Keep::default()
+        };
+        let mut s = Sink::new(d.path().into(), keep);
+        let t = now();
+        s.tidy(t).unwrap();
+        assert!(
+            waits.exists() && has.exists(),
+            "nobody asked the server yet"
+        );
+        send::has(&has, 700 << 10);
+        s.tidy(t + 61_000_000_000).unwrap();
+        assert!(waits.exists() && !has.exists());
+    }
+
+    #[test]
+    fn room_is_made_also_when_the_server_never_answers() {
         let d = folder();
         let conf = "# https://a.test 2020-01-02\n";
         std::fs::write(d.path().join("server.conf"), conf).unwrap();
@@ -2829,6 +2871,7 @@ mod tests {
             ..Keep::default()
         };
         let mut s = Sink::new(d.path().into(), keep);
+        s.started -= 601_000_000_000;
         s.tidy(now()).unwrap();
         assert!(d.path().join(waits).exists() && !d.path().join(before).exists());
         let noted = || std::fs::read_to_string(d.path().join("server.deleted")).unwrap();

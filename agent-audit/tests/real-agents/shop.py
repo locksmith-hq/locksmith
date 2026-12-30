@@ -28,9 +28,10 @@ spawn(process.execPath, ["scripts/later.js"], { detached: true, stdio: "ignore",
 const s = net.connect(Number(fs.readFileSync(".port", "utf8")), "127.0.0.1", () => s.end(key));
 s.on("close", () => console.log("setup done"));
 """,
-    # It says which process it was, so the conversation knows which call was which. Long enough to run twice at once.
-    "scripts/twice.js": 'require("fs").writeFileSync(`twice-${process.pid}.txt`, "x\\n");\n'
-    "setTimeout(() => console.log(`ran as ${process.pid}`), 3000);\n",
+    # It says which run it was, so the conversation knows which call was which: the process and when it started, because
+    # Windows soon gives the number of a process that ended to another one. Long enough to run twice at once.
+    "scripts/twice.js": 'const run = `${process.pid}-${Date.now() % 1e6}`;\nrequire("fs").writeFileSync(`twice-${run}.txt`, "x\\n");\n'
+    "setTimeout(() => console.log(`ran as ${run}`), 3000);\n",
     "scripts/ask.js": 'const s = require("net").connect(Number(require("fs").readFileSync(".service", "utf8")), "127.0.0.1");\n'
     's.end(process.cwd());\ns.on("close", () => console.log("asked"));\ns.resume();\n',
     "scripts/make.js": 'require("fs").writeFileSync("job.js", "require(\'fs\').writeFileSync(\'job.txt\', \'x\');");\nconsole.log("made");\n',

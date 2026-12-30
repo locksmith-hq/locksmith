@@ -226,11 +226,11 @@ def hard(talk_file, folder, seen, port, outside):
     step = {r["call"]: r["step"] for r in rows if "call" in r}
     ran, wrong, kept, ties = {}, [], 0, []
     for r in rows:
-        if "answer" in r and (m := re.search(r"ran as (\d+)", r["text"])):
-            ran[int(m[1])] = r["answer"]
+        if "answer" in r and (m := re.search(r"ran as (\d+-\d+)", r["text"])):
+            ran[m[1]] = r["answer"]
     wrong += [] if len(ran) == 2 else [f"two calls ran two programs, the conversation has {ran}"]
-    for pid, call in ran.items():
-        mark = f"/twice-{pid}.txt"
+    for run, call in ran.items():
+        mark = f"/twice-{run}.txt"
         if not any(told(r)[1].endswith(mark) for r in seen.rows):
             wrong.append(f"{step[call]}: its program is not there")
         by = [c for c, rs in seen.calls if any(told(r)[1].endswith(mark) for r in rs)]

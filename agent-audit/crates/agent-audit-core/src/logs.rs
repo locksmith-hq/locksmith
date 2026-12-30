@@ -646,7 +646,8 @@ impl Log {
                     let mut one = vec![];
                     find(&v, None, 0, &mut one);
                     // OpenCode says that a tool starts when it gets to it, and the tool can be at work by then. The row is
-                    // made when the model asks for the tool, which is always before.
+                    // made when it reads that the model asks for the tool, which is before that, but not always before the
+                    // tool is at work: `Story` allows for the rest.
                     let made = made.and_then(|m| u64::try_from(m).ok()?.checked_mul(1_000_000));
                     for f in &mut one {
                         if let (What::Call { .. }, Some(m)) = (&f.what, made) {

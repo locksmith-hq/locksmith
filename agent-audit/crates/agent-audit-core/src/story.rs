@@ -205,6 +205,9 @@ struct Life {
     through: Option<String>,
 }
 
+/// How long after a tool began its agent may write the call down. The most seen was 0.4 s, on a slow Mac.
+const LATE: u64 = 1_000_000_000;
+
 /// Of a call: whose it is, its words as [`unquoted`] has them, and when it ran. An agent runs its hook before and after a
 /// call, but not every agent waits for it, and a hook needs a moment to write. So the times are the ones at which the
 /// agent started the hooks.
@@ -631,9 +634,30 @@ impl Story {
             };
             self.calls[i].asks.iter().map(one).max().unwrap_or(0)
         };
-        let c = self.only(Some(r.pid), r.t, fits)??;
+        let c = match self.only(Some(r.pid), r.t, fits) {
+            Some(c) => c?,
+            None => self.about_to(r, fits)?,
+        };
         let i = self.calls.iter().position(|x| std::ptr::eq(x, c))?;
         Some((c, if fits(i) == 2 { Tie::Words } else { Tie::Time }))
+    }
+
+    /// The next call for this very file, when the agent's own log or its model told of it a moment after the file was
+    /// touched. The time there is when the agent got to write the call down, and on a busy computer the tool is at work by
+    /// then: `OpenCode` starts it while it still waits to save its answer. A hook is waited for, so its time is right.
+    fn about_to(&self, r: &Row, fits: impl Fn(usize) -> usize) -> Option<&Call> {
+        let soon = |i: &usize| {
+            let told = &self.told[*i];
+            self.calls[*i].source != Source::Hook
+                && told.agent == Some(r.pid)
+                && (r.t..=r.t.saturating_add(LATE)).contains(&told.from)
+                && fits(*i) == 2
+        };
+        let all: Vec<usize> = (0..self.calls.len()).filter(soon).collect();
+        let first = all.iter().copied().min_by_key(|i| self.told[*i].from)?;
+        // Another call for this file that began while the first one ran could as well be the one.
+        let alone = |i: &usize| *i == first || !self.told[first].runs(self.told[*i].from);
+        all.iter().all(alone).then(|| &self.calls[first])
     }
 
     /// How the program of a call ended, for agents that do not say whether it worked.
@@ -1678,6 +1702,55 @@ mod tests {
         ]);
         let did = st.by_call();
         assert_eq!((did[0].rows.len(), did[0].meanwhile.len()), (1, 1));
+    }
+
+    #[test]
+    fn a_file_touched_a_moment_before_the_log_tells_of_the_call_is_the_calls() {
+        let ms = 1_000_000;
+        let read = |t, p: &str| r(t * ms, 10, Act::Read { path: s(p) });
+        let of = |source, asks: &[(u64, &str)], reads: &[(u64, &str)]| {
+            let mut rows = vec![r(1, 10, args("opencode run x"))];
+            for (n, (t, path)) in asks.iter().enumerate() {
+                let id = n.to_string();
+                let (mut ask, mut over) = (call(&id, path), answer(&id));
+                for a in [&mut ask, &mut over] {
+                    if let Act::Call { source: x, .. } | Act::Answer { source: x, .. } = a {
+                        *x = source;
+                    }
+                }
+                rows.extend([r(t * ms, 10, ask), r((t + 200) * ms, 10, over)]);
+            }
+            rows.extend(reads.iter().map(|(t, p)| read(*t, p)));
+            let st = Story::new(rows);
+            let n = |d: &Did| {
+                d.rows
+                    .iter()
+                    .filter(|r| matches!(r.act, Act::Read { .. }))
+                    .count()
+            };
+            st.by_call().iter().map(n).collect::<Vec<_>>()
+        };
+        let (a, b) = ("/w/a.js", "/w/b.js");
+        assert_eq!(of(Source::Log, &[(5000, a)], &[(4627, a)]), [1]);
+        // Long before, another file, or a hook, which the agent waits for: the agent's own work.
+        assert_eq!(of(Source::Log, &[(5000, a)], &[(3900, a)]), [0]);
+        assert_eq!(of(Source::Log, &[(5000, a)], &[(4627, b)]), [0]);
+        assert_eq!(of(Source::Hook, &[(5000, a)], &[(4627, a)]), [0]);
+        // The call that runs comes first, then the next one. Two that run at once say nothing.
+        let twice = [(5000, a), (5500, a)];
+        assert_eq!(of(Source::Log, &twice, &[(5100, a), (5300, a)]), [1, 1]);
+        assert_eq!(
+            of(Source::Log, &[(5000, a), (5000, a)], &[(4900, a)]),
+            [0, 0]
+        );
+        assert_eq!(
+            of(
+                Source::Log,
+                &[(5000, a), (5001, a)],
+                &[(4900, a), (4901, a)]
+            ),
+            [0, 0]
+        );
     }
 
     #[test]

@@ -168,7 +168,9 @@ A tie to a call is never a guess. It is one of these, in this order:
 
 1. **The call's id**, which Codex gives to each program it starts, and OpenCode with our plugin.
 2. **The words.** The agent started a program with exactly the command of the one call that ran then, or touched the very
-   file that the call names. When two calls with the same words run at once, neither is tied.
+   file that the call names. When two calls with the same words run at once, neither is tied. When only the agent's own log
+   told of the call, the same file touched up to a second before is the call's too: on a busy computer an agent writes a call
+   down after its tool began.
 
 What only happened while a call ran is shown apart, as "meanwhile".
 

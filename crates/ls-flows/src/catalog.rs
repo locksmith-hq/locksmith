@@ -1,16 +1,15 @@
 //! The free core's critical flows (design: "First flows to declare").
 //!
-//! They live here, not next to their call sites, so the rule generator (`flow-rules`) sees every
-//! one of them without linking the services: the generated rules file is complete by
-//! construction. A call site imports its flow from here (`ls_flows::catalog::SECRET_READ`).
+//! They live here, not next to their call sites, so the alert-rule generator in the private
+//! `locksmith-cloud` repository sees every one of them without linking the services. A call site imports its flow from here (`ls_flows::catalog::SECRET_READ`).
 //! Paid flows are declared the same way in the private build's own crates and registered with
-//! [`crate::register!`]; that build runs its own generator over [`crate::all`].
+//! [`crate::register!`].
 //!
 //! Adding a flow: declare it below as the `static` named for its id (`secret.read` is
-//! `SECRET_READ`), register it, write `docs/runbooks/<id>.md`, call it at its call site, then run
-//! `cargo run -p ls-flows --bin flow-rules`. A flow a service alerts on needs a call site
-//! (`SECRET_READ.start()`) in the services or crates, or its rule could never fire; the
-//! `call_sites` test checks it. A flow that runs only in the browser is a
+//! `SECRET_READ`), register it and call it at its call site. Its alert rule and its runbook are
+//! made in `locksmith-cloud` when that repository moves to a commit with the flow. A flow a
+//! service alerts on needs a call site (`SECRET_READ.start()`) in the services or crates, or its
+//! rule could never fire; the `call_sites` test checks it. A flow that runs only in the browser is a
 //! [`Trigger::SentryIssue`].
 
 use crate::{CriticalFlow, Failures, Priority, Trigger, register};

@@ -10,8 +10,10 @@
 //!   the failure was reported. The telemetry stage maps `critical = true` to the critical level
 //!   (OTel `FATAL`, text `CRITICAL`); before it does, the event is a plain error with the field;
 //! - the counter `locksmith_critical_flow_total{flow, outcome}` through the global meter (a no-op
-//!   until a service installs a meter provider);
-//! - its Grafana alert rule, written by `cargo run -p ls-flows --bin flow-rules` ([`rules`]).
+//!   until a service installs a meter provider).
+//!
+//! The Grafana alert rules and the runbooks made from these declarations are in the private
+//! `locksmith-cloud` repository, which generates the rules from [`all`].
 //!
 //! ```
 //! # #[derive(Debug)] struct ReadError;
@@ -53,7 +55,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use opentelemetry::KeyValue;
 
 pub mod catalog;
-pub mod rules;
 
 #[doc(hidden)]
 pub use inventory;
@@ -95,7 +96,7 @@ impl Priority {
 /// When a flow's alert fires.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Trigger {
-    /// On any single failure: a Loki rule on the critical failure event.
+    /// On any single failure: a rule on the critical failure event in the log.
     EveryFailure,
     /// When the share of failed runs (`failure` and `abandoned`) over `window_secs` is above
     /// `above` (0 to 1), or when `or_at_least` failures were reported, whatever their share. Two
@@ -114,8 +115,8 @@ pub enum Trigger {
     /// When no run succeeded within `window_secs` while the service reported any flow at all: a
     /// PromQL rule on [`COUNTER`]. For scheduled jobs and webhooks.
     Absent { window_secs: u64 },
-    /// A browser flow: the console reports it to Sentry, which alerts on the issue. The
-    /// generator writes no Grafana rule for it, only its entry in the TypeScript list.
+    /// A browser flow: the console reports it to Sentry, which alerts on the issue. It gets no
+    /// Grafana rule.
     SentryIssue,
 }
 
@@ -135,7 +136,7 @@ pub struct CriticalFlow {
     pub name: &'static str,
     pub priority: Priority,
     pub trigger: Trigger,
-    /// Repository path of the runbook: `docs/runbooks/<id>.md`.
+    /// Path of the runbook, `docs/runbooks/<id>.md`, in the repository that holds the alert rules.
     pub runbook: &'static str,
 }
 
@@ -145,8 +146,8 @@ pub struct Registered(pub &'static CriticalFlow);
 
 inventory::collect!(Registered);
 
-/// Register a `static` [`CriticalFlow`] so [`all`], the rule generator and the TypeScript list
-/// see it. Flows declared outside this crate join the registry of any binary that links them.
+/// Register a `static` [`CriticalFlow`] so [`all`] and the alert-rule generator see it.
+/// Flows declared outside this crate join the registry of any binary that links them.
 #[macro_export]
 macro_rules! register {
     ($flow:path) => {
@@ -479,19 +480,6 @@ mod tests {
         };
         let problems = validate([&BAD]).unwrap_err();
         assert_eq!(problems.len(), 6, "{problems:?}");
-    }
-
-    #[test]
-    fn every_runbook_exists() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for f in all() {
-            assert!(
-                root.join(f.runbook).is_file(),
-                "{} names {}, which does not exist",
-                f.id,
-                f.runbook
-            );
-        }
     }
 
     #[test]

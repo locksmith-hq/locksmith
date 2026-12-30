@@ -3,7 +3,7 @@
 # Prefer drawing: list a unit here only when no diagram reader needs it to understand how Locksmith works.
 crates/ls-pg-test           test support: a throwaway Postgres container for integration tests
 crates/ls-tenant-lint       build-time lint that the tenant context is set per transaction; not a runtime part
-crates/ls-flows             critical-flow registry and alert-rule generator; observability plumbing linked into the services, on no request path
+crates/ls-flows             critical-flow registry; observability plumbing linked into the services, on no request path
 crates/locksmith-audit      operator CLI that verifies and exports the audit ledger; the ledger itself is drawn
 apps/desktop                desktop app (Tauri), a client of the API like the console; it keeps nothing but the sign-in on the computer
 apps/docs                   public documentation website; no runtime role

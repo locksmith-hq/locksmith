@@ -106,11 +106,7 @@ same(
   crates(".claude/skills/a/SKILL.md", "services/server/src/main.rs"),
   "-p ls-server",
 );
-same(
-  "crates for a Grafana rule",
-  crates("infra/observability/rules/critical-flows.yaml").includes("-p ls-flows"),
-  true,
-);
+same("crates for a Grafana dashboard", crates("infra/observability/dashboards/critical-flows.json"), "");
 same("crates for Cargo.lock", crates("Cargo.lock"), "--workspace");
 same("crates for an unknown file", crates("new-folder/file"), "--workspace");
 
@@ -126,7 +122,7 @@ for (const f of tracked)
 // include_str! or join(), or any string that is the path of a file of this repository.
 const files = new Set(tracked);
 // Strings that name a file here but are not read from this repository.
-const NOT_READ = [/^\.(claude|github)\//, /^docs\/runbooks\//]; // agent settings the tests write; links in alerts
+const NOT_READ = [/^\.(claude|github)\//]; // agent settings the tests write
 const manifests = new Set(tracked.filter((f) => f.endsWith("/Cargo.toml")).map(dirname));
 const crateOf = (f) => (manifests.has(f) || f === "." ? f : crateOf(dirname(f)));
 const seen = new Map();

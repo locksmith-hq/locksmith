@@ -18,7 +18,7 @@ IGNORE = re.compile(
     r"|tests/(kit/(?!oracle\.py$)|adversarial/(?!gateway/residuals\.toml$))"
     r"|tests/playwright/.*\.(tsx?|md|json)$|docs/.*\.(md|html|svg|png|txt)$|(apps/)?[^/]+\.md$"
     r"|\.(claude|changeset|githooks)/|\.github/(?!workflows/ci\.yml$)"
-    r"|infra/(docker|helm)/|infra/README\.md$|infra/compose/(?![^/]+\.b64$)|integrations/README\.md$"
+    r"|infra/(docker|helm|observability)/|infra/README\.md$|infra/compose/(?![^/]+\.b64$)|integrations/README\.md$"
     r"|scripts/(?!(apt-install\.sh|affected-crates\.py|coverage\.py|coverage\.toml|junit-annotate\.py)$)"
     r"|(package|package-lock|turbo|knip|context7|renovate|\.oxfmtrc|\.oxlintrc|\.mcp)\.json$"
     r"|(\.npmrc|\.nvmrc|\.gitignore|\.gitleaks\.toml|\.gitleaksignore|\.git-blame-ignore-revs|\.dockerignore|install\.sh)$"
@@ -29,7 +29,6 @@ IGNORE = re.compile(
 READERS = {
     "integrations/": {"ls-agents", "ls-hooks", "smith-cli", "locksmith-mcp"},
     ".claude-plugin/": {"smith-cli"},
-    "infra/observability/": {"ls-flows"},
     "infra/compose/dev-checkpoint-ml-dsa-key.b64": {"ls-audit"},
     "docs/schemas/doctor.v1.json": {"smith-cli", "ls-diag"},
     "tests/kit/oracle.py": {"ls-gateway"},

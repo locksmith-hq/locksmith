@@ -21,7 +21,7 @@ unread: &unread
   - '!{.gitleaks.toml,.gitleaksignore,.git-blame-ignore-revs,.mcp.json,.dockerignore,renovate.json,install.sh,LICENSE*}'
   - '!scripts/!(apt-install.sh|affected-crates.py|coverage.py|coverage.toml|junit-annotate.py|web-coverage.ts)'
   - '!scripts/*/**'
-  - '!infra/{docker,helm}/**'
+  - '!infra/{docker,helm,observability}/**'
   - '!infra/README.md'
   - '!integrations/README.md'
   - '!docs/**/*.{md,html,svg,png,txt}'
@@ -93,7 +93,6 @@ adversarial:
   - '!design-system/**'
   - '!packages/**'
   - '!{deny.toml,rustfmt.toml}'
-  - '!infra/observability/**'
   - '!scripts/{affected-crates.py,coverage.py,coverage.toml,junit-annotate.py}'
   - '!.github/workflows/{ci,ci-platforms}.yml'
 

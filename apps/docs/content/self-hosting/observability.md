@@ -1,5 +1,5 @@
 ---
-description: Send a self-hosted install's logs, traces and metrics to OpenTelemetry, and load the critical-flow alert rules and dashboard into Grafana.
+description: Send a self-hosted install's logs, traces and metrics to OpenTelemetry, load the critical-flow dashboard into Grafana and alert on failures.
 nav: Observability
 runs: [self-hosted]
 ---
@@ -43,31 +43,45 @@ Locksmith marks the operations users depend on most as critical flows: reading a
 gateway relay, MCP tool calls, KMS operations and the audit log. When one fails, its service logs a failure event
 with the flow's name (`critical_flow`), the error and its causes.
 
-The repository holds Grafana files that alert on them, in
-[`infra/observability`](https://github.com/locksmith-hq/locksmith/tree/main/infra/observability):
+Each run also counts in the metric `locksmith_critical_flow_total`, with the labels `flow` and `outcome` (`ok`,
+`refused`, `failure`, `abandoned` or `cancelled`). `refused` is an expected refusal, such as a missing permission, and
+is not a failure.
 
-| File | What it is |
-|---|---|
-| `rules/critical-flows.yaml` | Grafana alert rules, one or two per critical flow (a flow with a failure share also alerts on a number of failures), each with a priority (P1 or P2), a failure threshold and a runbook link |
-| `dashboards/critical-flows.json` | The Critical flows dashboard: alerts, runs by flow and outcome, failure share and the failure events |
-| `dashboards/provisioning.yaml` | A Grafana dashboard provider that loads the dashboard from a folder |
+### Alert on a failure
 
-The bundled stack does not load them. To use them in your Grafana:
+Send logs and metrics to your collector, as above, and make an alert rule in your own monitoring. In Grafana with Loki,
+this query counts the failures of each flow. Alert when it is above 0:
 
-1. Send logs and metrics to it over OTLP, as above.
-2. Make sure its Loki data source has the uid `loki` and its Prometheus data source the uid `prometheus`: the rules
-   and the dashboard name them by uid.
-3. Copy `rules/critical-flows.yaml` into Grafana's `provisioning/alerting` folder.
-4. Load the dashboard in one of two ways:
-   - Import `dashboards/critical-flows.json` in **Dashboards > New > Import**.
-   - Or provision it: put `critical-flows.json` in a folder of your choice on the Grafana host, set `options.path`
-     in `dashboards/provisioning.yaml` to that folder (the path in the file is the bundled container's), and copy
-     the YAML into Grafana's `provisioning/dashboards` folder.
-5. Restart Grafana.
-6. Route the alerts with a Grafana contact point. The rules carry the labels `flow` and `priority` to match on.
+```logql
+sum by (critical_flow) (count_over_time(
+  {service_name=~".+"} | critical_flow!="" | (detected_level=~"critical|fatal" or critical="true") [5m]
+))
+```
 
-Take the files from the same release as your install. Each alert links to its runbook in
-[`docs/runbooks`](https://github.com/locksmith-hq/locksmith/tree/main/docs/runbooks).
+For flows where some failures are normal, such as the gateway relay (`gateway.relay`), alert on the share of failed
+runs instead. This Prometheus query is above 0.05 when more than 5% failed:
+
+```promql
+sum(increase(locksmith_critical_flow_total{flow="gateway.relay",outcome=~"failure|abandoned"}[5m]))
+  / sum(increase(locksmith_critical_flow_total{flow="gateway.relay"}[5m]))
+```
+
+### The Critical flows dashboard
+
+The repository has a Grafana dashboard with the runs by flow and outcome, the failure share, the failure events and
+the alerts that fire, in
+[`infra/observability/dashboards`](https://github.com/locksmith-hq/locksmith/tree/main/infra/observability/dashboards).
+The bundled stack does not load it. To use it in your Grafana:
+
+1. Make sure the Loki data source has the uid `loki` and the Prometheus data source the uid `prometheus`: the dashboard
+   names them by uid.
+2. Load the dashboard in one of two ways:
+   - Import `critical-flows.json` in **Dashboards > New > Import**.
+   - Or provision it: put `critical-flows.json` in a folder of your choice on the Grafana host, set `options.path` in
+     `provisioning.yaml` to that folder (the path in the file is the bundled container's), copy the YAML into Grafana's
+     `provisioning/dashboards` folder and restart Grafana.
+
+Take the files from the same release as your install.
 
 ## Logs for a support request
 

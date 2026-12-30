@@ -553,10 +553,21 @@ impl Contents {
             })
     }
 
+    /// A temporary file is no more: the next one of its name can be anything.
+    pub fn gone(&mut self, path: &str) {
+        if is_temporary(path) {
+            self.sure.remove(path);
+            self.seen.remove(path);
+            self.with.remove(path);
+        }
+    }
+
     /// A temporary file has another name now.
     pub fn renamed(&mut self, from: &str, path: &str) {
-        self.sure.remove(path);
-        if let Some(had) = self.sure.remove(from)
+        self.gone(path);
+        let had = self.sure.remove(from);
+        self.gone(from);
+        if let Some(had) = had
             && is_temporary(path)
         {
             self.sure.insert(path.to_owned(), had);
@@ -1128,6 +1139,12 @@ mod tests {
         c.renamed("/tmp/b", "/tmp/c");
         assert!(c.left_in("/tmp/b", &[]).is_empty());
         assert_eq!(c.left_in("/tmp/c", &[]), of_env[..1]);
+        // The same is written again under the first name, and what is gone says nothing of the next file.
+        let again = format!("x {stripe}");
+        c.file("saved", "/tmp/b", again.as_bytes(), 9, false);
+        assert_eq!(c.left_in("/tmp/b", &[]), of_env[..1]);
+        c.gone("/tmp/b");
+        assert!(c.left_in("/tmp/b", &[]).is_empty());
 
         // A new one has the name that stands before it, unless that may be a value.
         for (text, name) in [

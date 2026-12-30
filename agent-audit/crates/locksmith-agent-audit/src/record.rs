@@ -666,7 +666,13 @@ impl Sink {
         let (t, pid, ppid, linked) = (row.t, row.pid, row.ppid, row.linked);
         // Before its file is forgotten, or the process that made it.
         let left = match &row.act {
-            Act::Delete { path } => self.left(root, &row, path),
+            Act::Delete { path } => {
+                let left = self.left(root, &row, path);
+                if let Some(o) = self.open.get_mut(&root) {
+                    o.contents.gone(path);
+                }
+                left
+            }
             Act::End { .. } => self.unsaid(root, &row),
             _ => vec![],
         };
@@ -3203,6 +3209,10 @@ mod tests {
             },
         );
         see(8, delete(moved));
+        // Another file of the first name, which nobody could look into.
+        std::fs::remove_file(&there).unwrap();
+        see(10, create(&there));
+        see(10, delete(&there));
         s.end(5, 0);
         let rows = load(&s.done[0].0).unwrap().rows;
         let all = serde_json::to_string(&rows).unwrap();

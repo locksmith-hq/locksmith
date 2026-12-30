@@ -42,8 +42,6 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
-/// What happened. Program output and the text of a prompt are never here, only the name an agent gives a conversation. What files and connections held is only in
-/// [`Act::Content`], without its secrets.
 /// What is known of a secret in a temporary file. Never its value, nor anything made from that.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Left {
@@ -58,6 +56,8 @@ pub struct Left {
     pub from: String,
 }
 
+/// What happened. Program output and the text of a prompt are never here, only the name an agent gives a conversation. What files and connections held is only in
+/// [`Act::Content`], without its secrets.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Act {

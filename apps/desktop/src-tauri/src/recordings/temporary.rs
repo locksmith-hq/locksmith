@@ -9,7 +9,7 @@ use crate::findings::kept::Kept;
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -20,13 +20,18 @@ const DISMISSED: &str = "dismissed.json";
 const FORGET: u64 = 400 * 24 * 60 * 60 * 1000;
 /// Of one recording.
 const MOST: usize = 2_000;
+const MOST_MADE: usize = 10_000;
 const MOST_EVENTS: usize = 200;
 /// Characters of a command line: an agent's shell gets whole scripts.
 const MOST_COMMAND: usize = 1_000;
 
 /// The temporary files with secrets of one recording, in the order they were written.
 #[derive(Default)]
-pub struct Temporary(Vec<File>);
+pub struct Temporary {
+    files: Vec<File>,
+    /// The temporary files that the agent wrote and that are still there. What it only read, somebody else left.
+    made: HashSet<String>,
+}
 
 struct File {
     /// Its name now, and those it had before.
@@ -66,6 +71,12 @@ impl Temporary {
         let text = |key: &str| row[key].as_str().unwrap_or_default();
         let t = row["t"].as_u64().unwrap_or_default();
         let (secrets, path) = match row["do"].as_str() {
+            Some("create" | "open_write") => {
+                if agents && is_temporary(text("path")) && self.made.len() < MOST_MADE {
+                    self.made.insert(text("path").to_owned());
+                }
+                return;
+            }
             Some("left_secrets") if agents => {
                 let of = |s: &Value| {
                     let text = |key: &str| s[key].as_str().unwrap_or_default().to_owned();
@@ -81,7 +92,7 @@ impl Temporary {
             }
             // A recorder from before it told their names says only that there were some.
             Some("secret_read") if agents && row["temporary"] == true && row["refused"] != true => {
-                if self.there(text("path")).is_some() {
+                if !self.made.contains(text("path")) || self.there(text("path")).is_some() {
                     return;
                 }
                 let unknown = Secret {
@@ -91,12 +102,16 @@ impl Temporary {
                 (vec![unknown], text("path"))
             }
             Some("delete") => {
+                self.made.remove(text("path"));
                 if let Some(f) = self.there(text("path")) {
                     f.over = Some((t, None));
                 }
                 return;
             }
             Some("rename") => {
+                if self.made.remove(text("from")) && is_temporary(text("path")) {
+                    self.made.insert(text("path").to_owned());
+                }
                 // What had this name before is no more.
                 if let Some(f) = self.there(text("path")) {
                     f.over = Some((t, None));
@@ -115,8 +130,8 @@ impl Temporary {
         if let Some(f) = self.there(path) {
             f.secrets.retain(|s| !s.is_unknown());
             f.secrets.extend(secrets);
-        } else if self.0.len() < MOST {
-            self.0.push(File {
+        } else if self.files.len() < MOST {
+            self.files.push(File {
                 names: vec![path.to_owned()],
                 part,
                 program: text("program").to_owned(),
@@ -127,7 +142,7 @@ impl Temporary {
     }
 
     fn there(&mut self, path: &str) -> Option<&mut File> {
-        let mut all = self.0.iter_mut().rev();
+        let mut all = self.files.iter_mut().rev();
         all.find(|f| f.over.is_none() && f.path() == path)
     }
 }
@@ -186,7 +201,7 @@ fn each<'a>(
     ids: &'a [String],
 ) -> impl Iterator<Item = (&'a str, &'a File, &'a Secret)> {
     ids.iter().flat_map(|id| {
-        let files = all.get(id).into_iter().flat_map(|k| &k.temporary.0);
+        let files = all.get(id).into_iter().flat_map(|k| &k.temporary.files);
         files.flat_map(move |f| f.secrets.iter().map(move |s| (id.as_str(), f, s)))
     })
 }
@@ -409,7 +424,7 @@ pub fn dismiss(config: &Path, keys: &[String], on: bool) -> Result<()> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(0, |d| d.as_millis() as u64);
     let mut all = dismissed(config);
-    for key in keys.iter().take(MOST) {
+    for key in keys {
         let good = key.len() == 24 && key.bytes().all(|b| b.is_ascii_hexdigit());
         if on && good {
             all.value.insert(key.clone(), now);
@@ -462,7 +477,10 @@ mod tests {
                 left(7, "/tmp/a", json!([{ "from": "/p/key" }])),
                 json!({ "t": T + 8_000_000_000, "do": "rename", "from": "/tmp/a", "path": "/tmp/b" }),
                 json!({ "t": T + 9_000_000_000, "do": "rename", "from": "/tmp/b", "path": "/p/shop/key" }),
-                // From a recorder that told no names yet.
+                // From a recorder that told no names yet. The second was not of the agent.
+                json!({ "t": T + 9_000_000_000, "do": "create", "path": "/tmp/new" }),
+                json!({ "t": T + 9_000_000_000, "do": "rename", "from": "/tmp/new", "path": "/tmp/old" }),
+                json!({ "t": T + 10_000_000_000, "do": "secret_read", "path": "/tmp/theirs", "program": "cat", "temporary": true }),
                 json!({ "t": T + 10_000_000_000, "do": "secret_read", "path": "/tmp/old", "program": "curl", "temporary": true }),
                 json!({ "t": T + 10_000_000_000, "do": "secret_read", "path": there, "program": "curl", "temporary": true }),
                 // What an installed app does is not the agent's.

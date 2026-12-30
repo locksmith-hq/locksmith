@@ -138,7 +138,18 @@ fn changed(path: &str) -> Option<String> {
             .is_some_and(|(_, p)| p.starts_with("Library/Caches/"))
         || FOLDERS
             .iter()
-            .any(|f| path.contains(&format!("/.{f}/")) || path.ends_with(&format!("/.{f}.json")))
+            .any(|f| {
+                // Settings are written beside the old ones first: `.claude.json.tmp.1`, and `.claude.json.lock` meanwhile.
+                let own = format!("/.{f}");
+                path.match_indices(&own).any(|(at, _)| {
+                    let rest = &path[at + own.len()..];
+                    rest.is_empty() || rest.starts_with('/') || rest.starts_with(".json")
+                })
+            })
+        || path.contains("/cc-socks/")
+        // Git writes its list anew also when it is only asked what changed, as agents do when they start.
+        || path.ends_with("/.git/index")
+        || path.ends_with("/.git/index.lock")
         || path.contains("/locksmith/calls/")
         // What npm keeps for itself.
         || path.contains("/.npm/_");
@@ -261,11 +272,17 @@ mod tests {
             "/private/var/folders/zz/T/x",
             "/private/tmp/claude-501/x/tasks/a.output",
             "/home/a/.claude/todos/1",
+            "/home/a/.claude",
             "/home/a/.claude.json",
+            "/home/a/.claude.json.tmp.12.3",
+            "/home/a/.claude.json.lock",
+            "/tmp/cc-socks/12.sock",
+            "/p/.git/index.lock",
             "/home/a/.npm/_logs/1-debug-0.log",
         ] {
             assert!(wrote(own).is_empty(), "{own}");
         }
+        assert_eq!(wrote("/p/.claude.md").len(), 1);
         assert_eq!(
             of(json!({ "do": "rename", "from": "/p/a", "path": "/p/b" })),
             [(FILE, "/p/a".to_owned()), (FILE, "/p/b".to_owned())]

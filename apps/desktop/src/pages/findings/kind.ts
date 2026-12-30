@@ -4,6 +4,7 @@ import { Cloud, Database, FileKey2, GitBranch, KeyRound, LockKeyhole, RectangleE
 const WORDS: Record<string, string> = {
   api: "API",
   aws: "AWS",
+  devops: "DevOps",
   digitalocean: "DigitalOcean",
   gcp: "GCP",
   github: "GitHub",

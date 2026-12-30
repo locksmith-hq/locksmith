@@ -78,8 +78,9 @@ signs in with its own file, such as `aws`, and the text beside such a zero says 
 **The timeline** has the newest on top, so a recording is read from its end back. "Load more" goes on to older actions, and
 the one under the list to older recordings. A conversation that was taken up again is one entry. `recordings-moments.ts` puts
 steps of one kind that follow each other together ("Edited 3 files"); a click opens them. A secret that was sent always
-stands alone. An opened recording starts with its secrets (`secrets.tsx`), the worst first: sent, read, denied by the
-system, blocked by Locksmith. No secret value is shown: the recorder removes it before a line is written.
+stands alone. An opened recording starts with its secrets (`secrets.tsx`): first what was sent out and every secret that
+is still in its file, by its name and with a button to its finding, then one line for each kind of the rest: read, denied
+by the system, blocked by Locksmith. No secret value is shown: the recorder removes it before a line is written.
 The `recordings-*.ts` files know nothing of the app, so another page that shows recordings can use them.
 
 **Agent Audit is turned on here.** `this-computer.tsx` says what recording still needs, with the one step that is left, and

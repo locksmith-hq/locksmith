@@ -424,7 +424,7 @@ test("the timeline is short, and every action is there on a click", async () => 
   render(<Page go={() => {}} />);
   const timeline = await screen.findByRole("list", { name: "What the agent did" });
   expect(timeline).toHaveTextContent("Codex started");
-  expect(screen.getByRole("region", { name: "Secrets" })).toHaveTextContent("1 secret sent out");
+  expect(screen.getByRole("region", { name: "Secrets" })).toHaveTextContent("1 secret was sent out");
   const leak = within(timeline).getByRole("button", { name: "Sent a secret from .env to api.test" });
   expect(timeline).toHaveTextContent("By make build");
   expect(timeline).not.toHaveTextContent("/p/out.txt");
@@ -937,7 +937,7 @@ test("what Locksmith blocked shows in the list and the timeline, and is nothing 
   expect(result.current).toBeUndefined();
 });
 
-test("an opened recording starts with its secrets, the worst first, and each opens to what did it", async () => {
+test("an opened recording starts with its secrets, those to do something about by name, and each opens to what did it", async () => {
   const go = vi.fn();
   const p = "/home/dana/invoices";
   recordings = [
@@ -963,9 +963,10 @@ test("an opened recording starts with its secrets, the worst first, and each ope
     folders: [],
     findings: [
       { ...key, id: 1, page: 1, rule: "stripe-live-key", change: { name: "STRIPE_KEY", edits: [] } },
-      { ...key, id: 2, page: 2, rule: "private-key", change: null },
+      { ...key, id: 2, page: 2, lines: [7], rule: "private-key", change: null },
+      { ...key, id: 3, page: 3, lines: [9], rule: "hard-coded-secret", change: { name: "TOKEN", edits: [] } },
     ],
-    resolved: [{ page: 3, rule: "npm-token", name: "NPM_TOKEN" }],
+    resolved: [],
   };
   const s = 1e9;
   const no = { do: "secret_read", refused: true, by: "Locksmith" };
@@ -996,54 +997,111 @@ test("an opened recording starts with its secrets, the worst first, and each ope
     ],
   };
   render(<Page go={go} />);
-  const box = await screen.findByRole("region", { name: "Secrets" });
-  // One line for each kind. Of what was blocked, the file that is still exposed is first.
-  await within(box).findByText("1 still exposed");
-  const kinds = within(box).getAllByRole("button");
-  expect(kinds.map((l) => l.textContent)).toEqual([
-    "1 secret sent out.npmrc to evil.test",
-    "1 secret read.npmrc",
-    "7 secrets blocked.env, the GitHub token, key.pem and 4 more1 still exposed",
+  const box = within(await screen.findByRole("region", { name: "Secrets" }));
+  const exposed = within(await box.findByRole("list", { name: "Still exposed" }));
+  expect(box.getAllByRole("heading").map((h) => h.textContent)).toEqual([
+    "1 secret was sent out",
+    "3 secrets are still exposed",
   ]);
+  // Nothing was read, so nobody is told that it was.
+  expect(box.getByText("Locksmith kept them from the agent.")).toBeInTheDocument();
+  expect(box.getByText("It left this computer, so replace it.")).toBeInTheDocument();
+  expect(box.getByRole("list", { name: "Sent out" })).toHaveTextContent("~/invoices/.npmrcto evil.testSent once");
 
-  // The only one of its kind opens with it.
-  await userEvent.click(kinds[0]!);
-  expect(box).toHaveTextContent("It left this computer, so replace it.");
-  await userEvent.click(kinds[0]!);
+  // One row for each key of the file, by its name, and each leads to its finding.
+  expect(exposed.getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+    "Stripe live key~/invoices/.env, line 1Blocked 8 timesFix",
+    "Private key~/invoices/.env, line 7Blocked 8 timesFix",
+    "TOKEN~/invoices/.env, line 9Blocked 8 timesFix",
+  ]);
+  for (const name of ["Stripe live key", "Private key", "TOKEN"])
+    await userEvent.click(exposed.getByRole("button", { name: `Fix ${name}` }));
+  expect(go.mock.calls).toEqual([["findings/1"], ["findings/2"], ["findings/3"]]);
 
-  await userEvent.click(kinds[2]!);
-  const list = within(within(box).getByRole("list", { name: "Blocked" }));
-  const line = (name: RegExp) => list.getByRole("button", { name });
-  expect(line(/^\.env/)).toHaveTextContent(/^\.env~\/invoices8 timesStill exposed/);
-  expect(line(/^key\.pem/)).toHaveTextContent(/^key\.pem~\/invoicesMoved to workspace/);
-  expect(list.queryByRole("button", { name: /^c\.key/ })).not.toBeInTheDocument();
-  await userEvent.click(line(/^Show 2 more$/));
-  expect(line(/^c\.key/)).toBeInTheDocument();
-
-  await userEvent.click(line(/^\.env/));
-  const did = within(list.getByRole("list", { name: "Commands" }));
+  await userEvent.click(exposed.getByRole("button", { name: "Blocked 8 times: Stripe live key" }));
+  const did = within(exposed.getByRole("list", { name: "Commands" }));
   expect(did.getAllByText(/KEY_/).map((e) => e.textContent)).toEqual(
     [7, 6, 5].map((n) => `grep KEY_${n} ~/invoices/.env`),
   );
   expect(did.getAllByText("2 times")).toHaveLength(3);
-  await userEvent.click(line(/^Show 1 more command$/));
+  await userEvent.click(exposed.getByRole("button", { name: "Show 1 more command" }));
   expect(did.getByText("grep KEY_4 ~/invoices/.env")).toBeInTheDocument();
-  // Each key of the file leads to its finding, and one whose name is not known to the list.
-  for (const name of ["STRIPE_KEY", "Private key", "NPM_TOKEN"])
-    await userEvent.click(line(new RegExp(`^Open finding ${name}$`)));
-  expect(go.mock.calls).toEqual([["findings/1"], ["findings/2"], ["findings/3"]]);
+
+  // The rest is one line for each kind.
+  expect(box.getByRole("button", { name: /^1 secret read/ })).toHaveTextContent("1 secret read.npmrc");
+  const others = box.getByRole("button", { name: /^6 others blocked/ });
+  expect(others).toHaveTextContent("6 others blockedthe GitHub token, key.pem, old.key and 3 more");
+  await userEvent.click(others);
+  const list = within(box.getByRole("list", { name: "Blocked" }));
+  const line = (name: RegExp) => list.getByRole("button", { name });
+  expect(line(/^key\.pem/)).toHaveTextContent(/^key\.pem~\/invoicesMoved to workspace$/);
   await userEvent.click(line(/^key\.pem/));
   await userEvent.click(line(/^Open finding$/));
   expect(go).toHaveBeenLastCalledWith("findings/4");
-  await userEvent.click(line(/^key\.pem/));
-  await userEvent.click(line(/^\.env/));
-
   await userEvent.click(line(/^the GitHub token/i));
   expect(list.getByText("The agent itself")).toBeInTheDocument();
   await userEvent.click(line(/^old\.key/));
-  expect(box).toHaveTextContent("The recording does not say which command it was.");
-  await userEvent.click(line(/^Show fewer$/));
-  expect(list.queryByRole("button", { name: /^c\.key/ })).not.toBeInTheDocument();
+  expect(list.getByText("The recording does not say which command it was.")).toBeInTheDocument();
+});
+
+test("many exposed secrets are three rows and a button, and the clean files one line", async () => {
+  const p = "/home/dana/invoices";
+  const files = Array.from({ length: 12 }, (_, i) => `${p}/f${i}.env`);
+  recordings = [{ ...complete, id: "rec_m", secret_reads: files, secret_blocks: [files[0]!] }];
+  states = Object.fromEntries(
+    files.map((f, i) => [f, i < 5 ? { now: "exposed", pages: [i + 1] } : { now: "clean", pages: [] }]),
+  );
+  findings = {
+    folders: [],
+    findings: [0, 1, 2, 3].map((i) => ({
+      id: i + 1,
+      page: i + 1,
+      file: `~/invoices/f${i}.env`,
+      lines: [1],
+      rule: "npm-token",
+      change: null,
+    })),
+    resolved: [],
+  };
+  const go = vi.fn();
+  render(<Page go={go} />);
+  const box = within(await screen.findByRole("region", { name: "Secrets" }));
+  expect(await box.findByRole("heading", { name: "5 secrets are still exposed" })).toBeInTheDocument();
+  expect(box.getByText("The agent read 12 files that can hold secrets.")).toBeInTheDocument();
+  const exposed = within(box.getByRole("list", { name: "Still exposed" }));
+  expect(exposed.getAllByRole("listitem")).toHaveLength(3);
+  expect(exposed.getAllByRole("listitem")[0]).toHaveTextContent("npm token~/invoices/f0.envRead, blocked");
+  await userEvent.click(box.getByRole("button", { name: "Show 2 more" }));
+  // The list of findings does not have this one yet, so the file gives it its name.
+  await userEvent.click(exposed.getByRole("button", { name: "Fix f4.env" }));
+  expect(go).toHaveBeenLastCalledWith("findings/5");
+  await userEvent.click(box.getByRole("button", { name: "Show fewer" }));
+  expect(exposed.getAllByRole("listitem")).toHaveLength(3);
+
+  const clean = box.getByRole("button", { name: "7 other files have no known secret" });
+  await userEvent.click(clean);
+  const list = within(box.getByRole("list", { name: "Read" }));
+  expect(list.queryByRole("button", { name: /^f11/ })).not.toBeInTheDocument();
+  await userEvent.click(list.getByRole("button", { name: "Show 2 more" }));
+  expect(list.getByRole("button", { name: /^f11/ })).toHaveTextContent("No known secret");
+  await userEvent.click(list.getByRole("button", { name: "Show fewer" }));
+  expect(list.queryByRole("button", { name: /^f11/ })).not.toBeInTheDocument();
+});
+
+test.each([
+  ["denied", { secret_tries: ["/p/.env"] }, "The system did not let the agent read it."],
+  [
+    "read by a program",
+    { secret_others: [{ by: "Shop", reads: ["/p/.env"], tries: [], blocks: [] }] },
+    "A program that the agent installed read it.",
+  ],
+])("an exposed secret says who was after it: %s", async (_, what, note) => {
+  recordings = [{ ...complete, id: "rec_b", ...what }];
+  states = { "/p/.env": { now: "exposed", pages: [8] } };
+  render(<Page go={() => {}} />);
+  const box = within(await screen.findByRole("region", { name: "Secrets" }));
+  expect(await box.findByRole("heading", { name: "1 secret is still exposed" })).toBeInTheDocument();
+  expect(box.getByText(note)).toBeInTheDocument();
 });
 
 test("what an app read that the agent installed has a line of its own, and files of one name say where they are", async () => {
@@ -1116,7 +1174,8 @@ test("a secret that went to a program of this computer is not told as one that w
   render(<Page go={() => {}} />);
   const box = await screen.findByRole("region", { name: "Secrets" });
   expect(within(box).getAllByRole("button")).toHaveLength(1);
-  expect(box).toHaveTextContent("1 secret sent out.env to 192.0.2.1");
+  expect(box).toHaveTextContent("1 secret was sent out");
+  expect(within(box).getByRole("list", { name: "Sent out" })).toHaveTextContent("/p/.envto 192.0.2.1Sent once");
   const timeline = screen.getByRole("list", { name: "What the agent did" });
   await userEvent.click(within(timeline).getAllByRole("button")[0]!);
   await userEvent.click(within(timeline).getByRole("button", { name: "Show every action" }));
@@ -1238,8 +1297,7 @@ test("a key that the list does not have leads to the list", async () => {
   findings = { folders: [], findings: [], resolved: [] };
   render(<Page go={go} />);
   const box = await screen.findByRole("region", { name: "Secrets" });
-  await userEvent.click(within(box).getByRole("button", { name: /^1 secret blocked/ }));
-  await userEvent.click(await within(box).findByRole("button", { name: "Open findings" }));
+  await userEvent.click(await within(box).findByRole("button", { name: "Fix .env" }));
   expect(go).toHaveBeenCalledWith("findings");
 });
 

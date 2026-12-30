@@ -1,22 +1,29 @@
 name: Release retry
 # GitHub's hosted macOS arm64 pool sometimes has no runner for a queued job; after a while GitHub cancels the job with
-# "The job was not acquired by Runner of type hosted even after multiple attempts" and the release fails. When a
-# Release run fails only that way, this re-runs its failed jobs (at most twice), so nobody has to.
+# "The job was not acquired by Runner of type hosted even after multiple attempts" and the run fails. When a Release or
+# ci-platforms run fails only that way, this re-runs its failed jobs (at most twice), so nobody has to.
+# It checks out and runs no code: for a pull request too, it only asks GitHub to start the same jobs again.
 on:
   workflow_run:
-    workflows: [Release]
+    workflows: [Release, ci-platforms]
     types: [completed]
 permissions:
   actions: write
   checks: read
 jobs:
   retry:
-    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       RUN: ${{ github.event.workflow_run.id }}
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      WORKFLOW: ${{ github.event.workflow_run.name }}
+      WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+      EVENT: ${{ github.event.workflow_run.event }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
     steps:
       # The re-run is started as the locksmith-release App: an attempt started with the default token would end
       # without starting this workflow again, so there would be only one retry.
@@ -28,7 +35,7 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_KEY }}
           # Only the re-run; the annotations are read with the workflow's own token.
           permission-actions: write
-      - name: Re-run a release that only lacked a runner
+      - name: Re-run what only lacked a runner
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           READ_TOKEN: ${{ github.token }}
@@ -43,5 +50,11 @@ jobs:
               exit 0
             fi
           done
+          # A newer run of the branch tests what this one would, and a re-run would push it out of the queue they share.
+          if [ "$WORKFLOW" = ci-platforms ]; then
+            newest=$(GH_TOKEN=$READ_TOKEN gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW_ID/runs" \
+              -f branch="$BRANCH" -f event="$EVENT" -F per_page=1 --jq '.workflow_runs[0].id')
+            [ "$newest" = "$RUN" ] || { echo "run $newest of $BRANCH is newer; leaving this one"; exit 0; }
+          fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/rerun-failed-jobs"
-          echo "Re-ran the failed jobs of Release run $RUN (attempt $ATTEMPT): no hosted runner was acquired." >>"$GITHUB_STEP_SUMMARY"
+          echo "Re-ran the failed jobs of $WORKFLOW run $RUN (attempt $ATTEMPT): no hosted runner was acquired." >>"$GITHUB_STEP_SUMMARY"

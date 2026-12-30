@@ -5,8 +5,8 @@ rules:
     ignore:
       # issue_comment: the job runs only for a comment by the owner (tomer555), with a read-only contents token.
       - claude-mention.yml
-      # workflow_run: these run only after a `ci` or Release run of a push to main (or a tag), never for a pull
-      # request's code, and check out that commit, not a branch a contributor controls.
+      # workflow_run: it checks out nothing and runs no code of the run it follows. It only asks GitHub to start that
+      # run's jobs again, for branches of this repository, never a fork's.
       - release-retry.yml
   artipacked:
     ignore:
